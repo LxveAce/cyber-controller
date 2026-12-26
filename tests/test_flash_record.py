@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import functools
 import getpass
 import json
 import os
@@ -18,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from src.core import flash_core, tool_process
+from src.core import backup, flash_core, tool_process
 from tests.golden.flash import cases as rules
 from tests.golden.flash import record
 from tests.golden.flash.cases import Board, Computer, File, Handed, Request, Start, Variant
@@ -152,10 +153,21 @@ def _a_case(mode: str = "full") -> tuple[rules.Case, rules.Listing]:
                          Request(build=build.name, mode=mode)), listing
 
 
+A_BOARD = Board("esp32c6", 8)
+
+
 def _fails(words: str, mode: str = "full") -> None:
     case, listing = _a_case(mode)
     with pytest.raises(record.NotProvidedFor, match=words):
         record.run(case, rules.STORED, listing)
+
+
+def _fails_for(words: str, profile: str, request: Request, board: Board = Board("", None),
+               computer: Computer = Computer()) -> None:
+    """The same of a case that needs no release."""
+    with pytest.raises(record.NotProvidedFor, match=words):
+        record.run(rules.case_of(profile, "", board, request, computer), rules.STORED,
+                   rules.Listing("", ()))
 
 
 def _as_the_board_is_read(monkeypatch, do) -> None:
@@ -171,12 +183,13 @@ def _as_the_board_is_read(monkeypatch, do) -> None:
 
 
 def _as_the_board_is_written(monkeypatch, do) -> None:
-    """Have the app *do* one thing more with the file it is about to hand over last."""
+    """Have the app *do* one thing more with the file it is about to hand over last, and hand
+    over what comes of that."""
     start = flash_core._run_stream
 
     def and_do(command, *args, **how):
         if isinstance(command.touches, tool_process.WriteMark):
-            do(Path(command[-1]))
+            command[-1] = str(do(Path(command[-1])) or command[-1])
         return start(command, *args, **how)
 
     monkeypatch.setattr(flash_core, "_run_stream", and_do)
@@ -328,23 +341,85 @@ def test_a_file_with_the_bytes_of_another_build_fails_the_case(monkeypatch) -> N
     case, listing = _a_case("app")
     other = next(file for file in record._release_of("marauder", listing).files
                  if file.role == "app" and case.request.build not in file.names)
-    _as_the_board_is_written(monkeypatch, lambda app: app.write_bytes(other.body))
+    _as_the_board_is_written(monkeypatch, lambda app: app.write_bytes(other.body) and app)
     _fails(f"{case.request.build} was handed over with the bytes of {min(other.names)}", "app")
 
 
 def test_a_file_that_is_not_there_fails_the_case(monkeypatch) -> None:
     _as_the_board_is_written(monkeypatch, Path.unlink)
-    _fails(f"{_a_case()[0].request.build} was handed over and is not there")
+    _fails(f"{_a_case()[0].request.build} is no file, and not where a tool writes one")
+
+
+@pytest.mark.parametrize("command", [
+    lambda path: flash_core.esptool_argv("read_flash", "0x8000", "0xc00", path),
+    lambda path: flash_core.esptool_argv("read_flash", "0x0", "0x400000", path),
+    lambda path: [shutil.which("nrfutil"), "pkg", "generate", path],
+], ids=["a partition table", "a backup", "a package"])
+def test_what_a_tool_writes_has_its_place(monkeypatch, command) -> None:
+    _as_the_board_is_read(monkeypatch, lambda on_line: flash_core._run_stream(
+        _on_the_computer(command(str(Path.home() / "new.bin"))), on_line))
+    _fails_for("<home>/new.bin is no file, and not where a tool writes one", "marauder",
+               Request(job="backup"), A_BOARD, Computer(programs=("nrfutil",)))
+
+
+@pytest.mark.parametrize("hands, words", [
+    (lambda kept: kept, "was handed over itself, and not a copy of it"),
+    (lambda kept: shutil.copy(kept, tempfile.mkdtemp()),
+     "was handed over with bytes of no file of the case"),
+], ids=["itself", "a copy made only now"])
+@pytest.mark.parametrize("store, asked", [
+    ("backups", Request(job="restore", file="backup.bin")),
+    ("firmware-files", Request(job="file", file="app.bin")),
+    ("firmware-files", Request(job="file", file="raw.bin", place="0x210000")),
+], ids=["a backup", "a file", "a file at a place"])
+def test_a_kept_file_is_handed_over_as_the_app_looked_at_it(monkeypatch, store: str, asked,
+                                                            hands, words: str) -> None:
+    _as_the_board_is_written(monkeypatch, lambda _copy: hands(
+        Path.home() / ".cyber-controller" / store / asked.file))
+    _fails_for(f"{asked.file} {words}", "marauder", asked, A_BOARD)
+
+
+@pytest.mark.parametrize("name, change, words", [
+    ("new_path", lambda new_path, _chip, label: new_path("esp32", label),
+     "the backups[0][0] 'esp32c6_<when>.bin' is now 'esp32_<when>.bin'"),
+    ("write_meta", lambda write_meta, path, **how: write_meta(path, **{**how, "chip": "esp32"}),
+     "the backups[1][1] 'chip=esp32c6' is now 'chip=esp32'"),
+    ("write_meta", lambda write_meta, path, **how: (
+        os.truncate(path, 4096) or write_meta(path, **how)),
+     "the backups[0][1] 8388608 is now 4096"),
+    ("let_go", lambda let_go, path, **_how: let_go(path, made=False), "is now nothing"),
+], ids=["its name", "what lies beside it", "its size", "gone"])
+def test_a_backup_that_is_not_what_was_read_fails_the_case(monkeypatch, name: str, change,
+                                                           words: str) -> None:
+    monkeypatch.setattr(backup, name, functools.partial(change, getattr(backup, name)))
+    _fails_for(re.escape(words), "marauder", Request(job="backup"), A_BOARD)
+
+
+def test_a_backup_of_a_release_is_not_restored_by_another_form(monkeypatch) -> None:
+    """The app's writer and its reader agree with each other where both are changed."""
+    write, read = backup.write_meta, backup._read_meta
+
+    def writes(path, **how) -> str:
+        digest, beside = write(path, **how), Path(f"{path}.meta")
+        beside.write_text(beside.read_text().replace("chip=", "model="))
+        return digest
+
+    def reads(path) -> dict:
+        lines = read(path)
+        return {**lines, "chip": lines.get("model", "")}
+
+    monkeypatch.setattr(backup, "write_meta", writes)
+    monkeypatch.setattr(backup, "_read_meta", reads)
+    case = rules.case_of("marauder", "", A_BOARD, Request(job="restore", file="backup.bin"))
+    handed = record.run(case, rules.STORED, rules.Listing("", ()))
+    assert handed.refused["message"].startswith("Nothing was written. backup.bin has no record of")
 
 
 def test_a_drive_that_was_not_the_one_written_fails_the_case(monkeypatch) -> None:
     verify = record._Bench._verify_write
     monkeypatch.setattr(record._Bench, "_verify_write", lambda bench, path, _device, *more: (
         verify(bench, path, "drive two", *more)))
-    profile, request = _image("one.img", "drive one")
-    with pytest.raises(record.NotProvidedFor, match="verified than was written: drive two"):
-        record.run(rules.case_of(profile, "", Board("", None), request), rules.STORED,
-                   rules.Listing("", ()))
+    _fails_for("verified than was written: drive two", *_image("one.img", "drive one"))
 
 
 @pytest.mark.parametrize("profile, asked, words", [

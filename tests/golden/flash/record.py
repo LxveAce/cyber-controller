@@ -42,9 +42,7 @@ from typing import Callable, Iterable, Iterator, NamedTuple, Sequence
 import requests
 
 from src.core import (
-    backup,
     downloads,
-    firmware_files,
     flash_backends,
     flash_badges,  # noqa: F401 - loaded before a program's start is a stray
     flash_core,
@@ -608,6 +606,8 @@ class _Bench(contextlib.ExitStack):
         self.said: list[str] = []
         self.starts: list[Start] = []
         self.commands: list[str] = []
+        self.read: list[str] = []
+        self.original = self.given = ""
         self.handed: list[File] = []
         self.own = _of_the_person(request.file, board.chip) if request.file else ()
         self._known: dict[str, list[StandIn]] = collections.defaultdict(list)
@@ -691,6 +691,9 @@ class _Bench(contextlib.ExitStack):
         self.root = root
         self.home, self.temp, self.programs = (
             os.path.join(root, name) for name in ("home", "temp", "programs"))
+        # The app's two stores by their names, so that one it moved is seen.
+        self.backups, self.files = (os.path.join(self.home, ".cyber-controller", name)
+                                    for name in ("backups", "firmware-files"))
         for folder in (self.home, self.temp, self.programs):
             os.mkdir(folder)
         for name in ("HOME", "USERPROFILE"):
@@ -893,6 +896,9 @@ class _Bench(contextlib.ExitStack):
                 shown.append(word)
                 continue
             place = before if before.startswith("0x") else ""
+            in_temp = self._where(word) == "temp"
+            if os.path.exists(word) and not in_temp and word != self.given:
+                self.stray(f"{self._plain(word)} was handed over itself, and not a copy of it.")
             if os.path.isdir(word):
                 files += [self._file("", os.path.join(word, name))
                           for name in sorted(os.listdir(word))]
@@ -900,14 +906,16 @@ class _Bench(contextlib.ExitStack):
             elif os.path.exists(word):
                 files.append(self._file(place, word))
                 shown.append(f"<{files[-1].role}>")
-            elif args[-4:-2] in (["read_flash", hex(_TABLE_AT)], ["read-flash", hex(_TABLE_AT)]):
+            elif in_temp and args[-4:-2] in (["read_flash", hex(_TABLE_AT)],
+                                             ["read-flash", hex(_TABLE_AT)]):
                 shown.append("<the board's partition table>")
-            elif "read_flash" in args or "read-flash" in args:
+            elif os.path.dirname(word) == self.backups and (
+                    "read_flash" in args or "read-flash" in args):
                 shown.append("<backup>")
-            elif args[:2] in _MAKES_A_PACKAGE and word == args[-1]:
+            elif in_temp and args[:2] in _MAKES_A_PACKAGE and word == args[-1]:
                 shown.append("<package>")
             else:
-                self.stray(f"{os.path.basename(word)} was handed over and is not there.")
+                self.stray(f"{self._plain(word)} is no file, and not where a tool writes one.")
         return tuple(shown), files
 
     def _file(self, place: str, path: str) -> File:
@@ -916,8 +924,7 @@ class _Bench(contextlib.ExitStack):
         name = os.path.basename(path)
         if not os.path.isfile(path):
             self.stray(f"{self._plain(path)} is not there.")
-        with open(path, "rb") as file:
-            same = self._known.get(hashlib.file_digest(file, "sha256").hexdigest(), ())
+        same = self._known.get(_digest(path), ())
         for known in same:
             if name in known.names:
                 return File(place, known.role, name, known.source, known.pin)
@@ -942,6 +949,8 @@ class _Bench(contextlib.ExitStack):
             return 2, ["A fatal error occurred: Failed to read the flash."]
         if command in (_READS_THE_TABLE, _READS_IT_ALL):
             self._read_into(after[2], int(after[0], 16), int(after[1], 16))
+            if command == _READS_IT_ALL:
+                self.read.append(_digest(after[2]))
             return 0, [f"Read {int(after[1], 16)} bytes at {after[0]}."]
         return 0, [line for place in after if place.startswith("0x")
                    for line in (f"Wrote 16 bytes at {int(place, 16):#010x}.",
@@ -949,6 +958,10 @@ class _Bench(contextlib.ExitStack):
 
     def _says_what_it_is(self) -> tuple[int, list[str]]:
         chip, flash_mb = self.board.chip, self.board.flash_mb
+        if self.original:
+            # A kept file can change once the app has looked at it. A tool that is then handed
+            # that file, or a copy made only now, gets bytes that are none of the case's.
+            Path(self.original).write_bytes(_altered(self.own[0].body))
         if not chip:
             return 2, ["A fatal error occurred: Failed to connect to ESP32: "
                        "No serial data received."]
@@ -1015,17 +1028,17 @@ class _Bench(contextlib.ExitStack):
             image = {"name": asked.build, "url": _image_address(asked.build)}
             return engine.flash_sd_image(profile, image, asked.place, heard, confirmed=True,
                                          expected_target=_card(asked.place))
-        store = {"restore": backup, "file": firmware_files}[asked.job]
-        file = self.own[0]
-        path = os.path.join(store.folder(), asked.file)
-        with open(path, "wb") as kept:
-            kept.write(file.body)
+        store = {"restore": self.backups, "file": self.files}[asked.job]
+        body, digest = self.own[0].body, _sha256(self.own[0].body)
+        os.makedirs(store, exist_ok=True)
+        self.original = os.path.join(store, asked.file)
+        Path(self.original).write_bytes(body)
         if asked.job == "file":
             return engine.flash_file_outcome(PORT, asked.file, heard, place=asked.place,
-                                             sha256=_sha256(file.body), **speed)
-        backup.write_meta(path, chip=_made_for(asked.file, self.board.chip), port=PORT,
-                          flash_size=hex(4 * MIB), size_detected=True)
-        return engine.restore_outcome(PORT, asked.file, heard, sha256=_sha256(file.body), **speed)
+                                             sha256=digest, **speed)
+        Path(f"{self.original}.meta").write_text("\n".join(_beside_a_backup(
+            _made_for(asked.file, self.board.chip), 4, digest, "20260102_030405")) + "\n")
+        return engine.restore_outcome(PORT, asked.file, heard, sha256=digest, **speed)
 
     def prepare(self, profile: str, release: _Release) -> Handed:
         """Do the case's job with *release* as the one GitHub has, so that its files are kept.
@@ -1063,7 +1076,7 @@ class _Bench(contextlib.ExitStack):
         if self.chosen:
             firmware.raw = {**firmware.raw, "uf2_selected_drive": self.chosen}
         if asked.file:
-            firmware.local_path = os.path.join(self.home, asked.file)
+            self.given = firmware.local_path = os.path.join(self.home, asked.file)
             if asked.file == "bundle":
                 os.makedirs(firmware.local_path, exist_ok=True)
                 files = {os.path.join(firmware.local_path, *part.names): part for part in self.own}
@@ -1078,6 +1091,23 @@ class _Bench(contextlib.ExitStack):
         """Each file that was copied to a drive, with the drive."""
         return {os.path.join(folder, name): drive for drive, folder in self.drives.items()
                 for name in sorted(os.listdir(folder)) if name != _INFORMATION}
+
+    def _hold_the_backups(self) -> None:
+        """Each read of the whole flash is one backup in the store, under the name and with the
+        lines beside it that a restore goes by."""
+        label = "before flash" if self.request.backup_first else ""
+        flash_mb = self.board.flash_mb
+        name = "_".join([self.board.chip, _WHEN, *label.split()]) + ".bin"
+        known = tuple(file for digest in self.read for file in (
+            (name, (flash_mb or 4) * MIB, digest),
+            (f"{name}.meta", *_beside_a_backup(self.board.chip, flash_mb, digest, _WHEN, label))))
+        now = []
+        for path in sorted(Path(self.backups).glob("*")):
+            if path.name.removesuffix(".meta") != self.request.file:
+                holds = (path.stat().st_size, _digest(path)) if path.suffix != ".meta" else (
+                    _at_any_time(line) for line in path.read_text(encoding="utf-8").splitlines())
+                now.append((_at_any_time(path.name), *holds))
+        self.hold("the backups", known, tuple(now))
 
     def _plain(self, text: str) -> str:
         """*text* with a name in the place of each folder of the case, and what lies in one named
@@ -1095,6 +1125,7 @@ class _Bench(contextlib.ExitStack):
         does not provide for."""
         self.handed += [self._file(drive, path) for path, drive in self._on_the_drives().items()]
         self.held_to_the_case()
+        self._hold_the_backups()
         refused = None
         if not getattr(outcome, "ok", outcome):
             message = getattr(outcome, "message", self.said[-1] if self.said else "")
@@ -1113,6 +1144,30 @@ class _Swapped(contextlib.ExitStack):
         super().__init__()
         self.callback(setattr, owner, name, getattr(owner, name))
         setattr(owner, name, value)
+
+
+def _digest(path: str | Path) -> str:
+    with open(path, "rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+#: What stands for the time a backup was taken at.
+_WHEN = "<when>"
+
+
+def _at_any_time(text: str) -> str:
+    """*text* without a time, and without the number of a second backup within that second."""
+    return re.sub(r"_\d+(?=\.bin)", "", re.sub(r"\d{8}_\d{6}", _WHEN, text))
+
+
+def _beside_a_backup(chip: str, flash_mb: int | None, digest: str, when: str,
+                     label: str = "") -> list[str]:
+    """The lines beside a backup, as releases of the app have written them. They are spelled out,
+    since the app's own writer and reader could change together, and a backup that is kept already
+    could then not be restored."""
+    return [f"chip={chip}", f"port={PORT}", f"flash_size={hex((flash_mb or 4) * MIB)}",
+            f"size_detected={flash_mb is not None}", f"sha256={digest}", f"timestamp={when}",
+            *([f"label={label}"] if label else [])]
 
 
 def _qflipper_index() -> dict[str, bytes]:
