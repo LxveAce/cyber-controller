@@ -21,6 +21,7 @@ ROOT_NAME = ".cyber-controller"
 ROOT_VARIABLE = "CC_DATA_DIR"
 #: The folders the data folder has to lie in, split as a search path is. It moves nothing: the
 #: test run sets it, so that no test reaches a person's own folder.
+#: The limit is held by the path as written: a link inside one of these folders may lead out.
 WITHIN_VARIABLE = "CC_DATA_WITHIN"
 
 
