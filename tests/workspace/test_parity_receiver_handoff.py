@@ -334,6 +334,30 @@ def test_refuse_stale_unreviewed_or_changed_inputs(desk):
     assert not d.drive.running()
 
 
+@pytest.mark.parametrize(("status", "message"), [
+    (409, "Drive could not start. A recording was kept. Check saved drives."),
+    (503, "Drive could not start. Recording or input status is uncertain. "
+          "Check saved drives and inputs before retrying."),
+])
+def test_refused_drive_reports_what_was_kept(desk, monkeypatch, status, message):
+    data = checked(desk, MESH)
+    token = review(desk, data)
+    watch = desk.field.service("alert_watch")
+    source = desk.field.service("lora")
+    stop = source.stop
+
+    def close():
+        stop()
+        return {"lost": 1, "ok": status != 503}
+
+    monkeypatch.setattr(source, "stop", close)
+    monkeypatch.setattr(watch, "start", lambda *_: {"ok": False, "reason": "private refusal"})
+    reply = desk.send(START, data, token)
+    assert reply.status_code == status, reply.json
+    assert reply.json["error"] == message
+    assert "private refusal" not in reply.get_data(as_text=True)
+
+
 if __name__ == "__main__":
     with TemporaryDirectory() as folder, desktop(Path(folder)) as d:
         d.owner.delay = True

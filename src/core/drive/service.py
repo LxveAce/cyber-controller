@@ -1,6 +1,7 @@
 """Coordinate the recorder and the sources acquired for one live drive."""
 
 import json
+import logging
 import os
 import shutil
 import time
@@ -57,6 +58,15 @@ _board_rows = sequence(structure(
     port=identifier, started=boolean, silent_s=optional(integer), stale=boolean,
     wifi=integer, ble=integer, bt=integer, firsts=integer, first_at=optional(epoch),
 ), 64)
+
+
+class StartKept(ValueError):
+    said = "Drive could not start. A recording was kept. Check saved drives."
+
+
+class StartUncertain(RuntimeError):
+    said = ("Drive could not start. Recording or input status is uncertain. "
+            "Check saved drives and inputs before retrying.")
 
 
 def saved_boards(store, session):
@@ -569,12 +579,24 @@ class DriveService:
             if fresh:
                 recorder.publish()
                 uploads = _DriveUploads(service("uploads"), store, session)
-        except BaseException:
-            if fresh:
-                drive.refuse()
-            else:
+        except BaseException as refusal:
+            if not fresh:
                 drive.finish(True)
-            raise
+                raise
+            try:
+                saved = drive.refuse()
+            except Exception as close_error:
+                if not isinstance(refusal, Exception):
+                    raise refusal from close_error
+                cause = close_error
+            else:
+                if saved is None or not isinstance(refusal, Exception):
+                    raise
+                if saved.state == "stopped":
+                    raise StartKept(str(refusal)) from refusal
+                cause = refusal
+            logging.getLogger(__name__).error(StartUncertain.said, exc_info=cause)
+            raise StartUncertain(str(refusal)) from cause
         self._uploads = uploads
         self._active = drive
         return recorder.session

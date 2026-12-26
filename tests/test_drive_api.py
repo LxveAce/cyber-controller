@@ -1,5 +1,7 @@
 import gzip
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
+from threading import Event
 from time import time
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -167,3 +169,50 @@ def test_lan_gpsd_changes_require_a_direct_local_request(drive):
     assert client.post(url, json=prefs).status_code == 200
     assert ctx.load_settings()["gps"] == prefs["gps"]
     services["position"].set_source.assert_called_once_with("gpsd")
+
+
+def test_start_in_progress_is_not_a_saved_drive(drive):
+    client, _, services = drive
+    entered, release = Event(), Event()
+    ids = []
+
+    def wait(key, options):
+        ids.append(key)
+        entered.set()
+        assert release.wait(10)
+        return {"ok": False}
+
+    services["boards"].start = wait
+    url = "/api/drive/sessions"
+    with ThreadPoolExecutor(1) as pool:
+        pending = pool.submit(client.application.test_client().post, url, json={"sources": ["boards"]})
+        try:
+            assert entered.wait(5)
+            assert client.get(url).json["rows"] == []
+            assert client.get(url + "/" + ids[0]).status_code == 404
+        finally:
+            release.set()
+        assert pending.result(5).status_code == 400
+
+
+@pytest.mark.parametrize(("status", "message"), [
+    (400, "Drive could not start. A recording was kept. Check saved drives."),
+    (503, "Drive could not start. Recording or input status is uncertain. "
+          "Check saved drives and inputs before retrying."),
+])
+def test_refused_drive_reports_what_was_kept(drive, monkeypatch, status, message):
+    client, ctx, services = drive
+    watch = services["alert_watch"]
+    source = services["boards"]
+    stop = source.stop
+
+    def close():
+        stop()
+        return {"lost": 1, "ok": status != 503}
+
+    monkeypatch.setattr(source, "stop", close)
+    monkeypatch.setattr(watch, "start", lambda *_: {"ok": False, "reason": "private refusal"})
+    reply = client.post("/api/drive/sessions", json={"sources": ["boards"]})
+    assert reply.status_code == status, reply.json
+    assert reply.json["error"] == message
+    assert "private refusal" not in reply.get_data(as_text=True)

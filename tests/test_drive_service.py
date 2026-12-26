@@ -135,12 +135,16 @@ def test_refused_input_undoes_only_its_own_empty_session(field, name, case, monk
     source = field.service(name)
     start = source.start
     monkeypatch.setattr(source, "start", refuse)
-    with pytest.raises(ValueError, match=f"{name}: input busy"):
+    expected = service.StartKept if case == "recorded" else ValueError
+    with pytest.raises(expected, match=f"{name}: input busy") as caught:
         if case == "resume":
             field.drive.resume(prior.id)
         else:
             field.drive.start(request)
     assert not field.drive.state()["active"]
+    assert type(caught.value) is expected
+    if case == "recorded":
+        assert str(caught.value.__cause__) == str(caught.value)
     remove.assert_not_called()
     assert field.drive._uploads is uploads
     assert store.load(prior.id).state == "stopped"
@@ -192,8 +196,10 @@ def test_rollback_with_only_one_non_observation(field, stream, checkpoint):
         return {"ok": False, "reason": "input busy"}
 
     field.service("aircraft").start = refuse
-    with pytest.raises(ValueError, match="aircraft: input busy"):
+    expected = ValueError if stream == "track" else service.StartKept
+    with pytest.raises(expected, match="aircraft: input busy") as caught:
         field.drive.start({"sources": ["aircraft"]})
+    assert type(caught.value) is expected
     if stream == "track":
         assert not list((store.root / "sessions").iterdir())
         return
@@ -393,12 +399,22 @@ def test_input_belongs_to_another_drive(field):
     assert not list((field.service("drive_store").root / "sessions").iterdir())
 
 
-def test_unclosed_input_keeps_even_an_empty_drive(field):
+@pytest.mark.parametrize("save_fails", [True, False])
+def test_unclosed_input_keeps_even_an_empty_drive(field, save_fails, monkeypatch, caplog):
+    store = field.service("drive_store")
+    if save_fails:
+        monkeypatch.setattr(store, "publish", Mock(side_effect=OSError("full")))
     field.service("hostradio").stop = lambda: {"ok": False}
     field.service("aircraft").start = lambda *_: {"ok": False, "reason": "busy"}
-    with pytest.raises(RuntimeError, match="hostradio did not stop"):
+    with pytest.raises(service.StartUncertain, match="aircraft: busy") as caught:
         field.drive.start({"sources": ["hostradio", "aircraft"]})
-    saved, = field.service("drive_store").list()
+    assert str(caught.value.__cause__) == "hostradio did not stop."
+    records = [r for r in caplog.records if r.message == service.StartUncertain.said]
+    assert len(records) == 1 and records[0].exc_info[1] is caught.value.__cause__
+    if save_fails:
+        assert not store.list()
+        return
+    saved, = store.list()
     assert saved.state == "stopped" and not saved.counts["rows"]
 
 
@@ -431,8 +447,9 @@ def test_manifest_unwritable_after_a_row(field, monkeypatch):
     field.service("aircraft").start = refuse
     publish = Mock(side_effect=OSError("full"))
     monkeypatch.setattr(store, "publish", publish)
-    with pytest.raises(ValueError, match="input busy"):
+    with pytest.raises(service.StartUncertain, match="input busy") as caught:
         field.drive.start({"sources": ["aircraft"]})
+    assert str(caught.value.__cause__) == "aircraft: input busy"
     publish.assert_called_once()
     assert not store.list()
 
@@ -471,7 +488,7 @@ def test_row_arriving_during_input_close_is_kept(field):
 
     field.service("hostradio").stop = close
     field.service("aircraft").start = lambda *_: {"ok": False, "reason": "busy"}
-    with pytest.raises(ValueError, match="busy"):
+    with pytest.raises(service.StartKept, match="busy"):
         field.drive.start({"sources": ["hostradio", "aircraft"]})
     saved, = store.list()
     assert len(store.read(saved.id, "observations", 0, 2).rows) == 1
@@ -507,8 +524,24 @@ def test_board_line_before_refusal_survives_a_checkpoint(field, monkeypatch):
         return {"ok": False, "reason": "busy"}
 
     monkeypatch.setattr(boards, "start", refuse)
-    with pytest.raises(ValueError, match="boards: busy"):
+    with pytest.raises(service.StartKept, match="boards: busy"):
         field.drive.start({"sources": ["boards"], "boards": {"ports": ["board"]}})
     saved, = store.list()
     assert service.saved_boards(store, saved)[0]["wifi"] == 1
+    assert len(store.read(saved.id, "observations", 0, 2).rows) == 1
+
+
+def test_interrupted_start_keeps_a_row_and_propagates_the_interrupt(field):
+    store = field.service("drive_store")
+    interrupt = KeyboardInterrupt()
+
+    def interrupted(key, options):
+        field.hub.publish("observation", replace(BASE, session_id=key))
+        raise interrupt
+
+    field.service("aircraft").start = interrupted
+    with pytest.raises(KeyboardInterrupt) as caught:
+        field.drive.start({"sources": ["aircraft"]})
+    assert caught.value is interrupt
+    saved, = store.list()
     assert len(store.read(saved.id, "observations", 0, 2).rows) == 1

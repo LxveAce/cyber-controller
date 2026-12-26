@@ -183,6 +183,31 @@ def test_only_a_local_unfiltered_document_can_start(tmp_path):
         ingestor.feed.on.assert_not_called()
 
 
+@pytest.mark.parametrize(("status", "message"), [
+    (409, "Drive could not start. A recording was kept. Check saved drives."),
+    (503, "Drive could not start. Recording or input status is uncertain. "
+          "Check saved drives and inputs before retrying."),
+])
+def test_refused_drive_reports_what_was_kept(workspace, monkeypatch, status, message):
+    send, field, _, _ = workspace
+    data = preflight(send)
+    token = send("drive.begin", data).json["decision"]
+    watch = field.service("alert_watch")
+    source = field.service("boards")
+    stop = source.stop
+
+    def close():
+        stop()
+        return {"lost": 1, "ok": status != 503}
+
+    monkeypatch.setattr(source, "stop", close)
+    monkeypatch.setattr(watch, "start", lambda *_: {"ok": False, "reason": "private refusal"})
+    reply = send("drive.begin", data, token)
+    assert reply.status_code == status, reply.json
+    assert reply.json["error"] == message
+    assert "private refusal" not in reply.get_data(as_text=True)
+
+
 if __name__ == "__main__":
     with TemporaryDirectory() as folder, opened(Path(folder)) as (client, _, field, ingestor):
         for line in sys.stdin:

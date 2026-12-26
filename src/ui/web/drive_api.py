@@ -13,7 +13,7 @@ from src.core.aircraft.files import write_drive_files
 from src.core.drive import exports, report
 from src.core.drive.board_feed import BoardsUnavailable, session_ports
 from src.core.drive.recorder import DriveRecorder, IgnoreList
-from src.core.drive.service import SOURCE_NAMES, saved_boards
+from src.core.drive.service import SOURCE_NAMES, StartKept, StartUncertain, saved_boards
 from src.core.field.codec import Page, boolean, choice, identifier, integer, text
 from src.core.lora.files import write_mesh_files
 
@@ -44,6 +44,10 @@ def _respond(view):
             return {"error": "Session or recording not found."}, 404
         except BoardsUnavailable as error:
             return {"error": str(error)}, 400
+        except StartKept as error:
+            return {"error": error.said}, 400
+        except StartUncertain as error:
+            return {"error": error.said}, 503
         except ValueError:
             return {"error": "Invalid drive request or session data."}, 400
         except (OSError, RuntimeError):

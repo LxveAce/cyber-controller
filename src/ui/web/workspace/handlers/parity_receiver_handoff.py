@@ -9,7 +9,7 @@ from weakref import ref
 
 from flask import abort, session
 
-from src.core.drive.service import DriveService
+from src.core.drive.service import DriveService, StartKept, StartUncertain
 from src.core.lora.session import _turns
 
 from .wire_input_state import _state
@@ -207,6 +207,10 @@ def bind(services):
                     abort(409, "Drive ownership changed. Check sources again.")
                 try:
                     inputs.start(drive, field, draft)
+                except StartKept as error:
+                    abort(409, error.said)
+                except StartUncertain as error:
+                    abort(503, error.said)
                 except ValueError:
                     abort(409, "Could not start the drive. Check the selected sources.")
                 generation += 1
