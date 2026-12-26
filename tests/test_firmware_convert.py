@@ -722,6 +722,24 @@ def test_a_key_that_shape_two_does_not_know_is_refused_by_its_name(old, steps, v
     assert SECRET not in str(exc)
 
 
+OF_THE_FAMILY = sorted(
+    row.rpartition(".")[2] for row in ROWS
+    if re.fullmatch(r"resolver_params\(github_release\)\.chip_uf2_boards\.(?!emit)\w+", row))
+
+
+@pytest.mark.parametrize("name", OF_THE_FAMILY)
+def test_a_key_beside_the_method_is_not_taken_for_one_of_the_object_around_it(name):
+    """Today's reader looks for it one object higher, and takes its own default where it is not
+    there."""
+    steps = ("resolver_params", "chip_uf2_boards")
+    value = {**at(OLD, steps), "chip_group": 1, "version_group": 2}[name]
+    old = changed(OLD, (*steps, name), without=True) if name in at(OLD, steps) else OLD
+    exc = refusal(changed(old, (*steps, "emit", name), value))
+
+    assert exc is not None, "it was read"
+    assert (exc.key, exc.problem) == (place_of((*steps, "emit", name)), "is not a known key")
+
+
 @pytest.mark.parametrize("place, value", [
     ("boards", SECRET), ("boards[0]", SECRET), ("boards[0].flash_mode", SECRET),
     ("boards[2].has_display", SECRET), ("boards[0].partitions.app.offset", SECRET),

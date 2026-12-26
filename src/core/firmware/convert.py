@@ -271,8 +271,10 @@ class _OldFile:
         old = _Object("resolver_params.chip_uf2_boards.emit", family.holds.pop("emit"))
         self.expect(isinstance(old.holds, dict), old.at, _AN_OBJECT)
         for name in list(old.holds):
-            self.expect(name not in family.holds, _under(old.at, name),
-                        'stands in "chip_uf2_boards" too')
+            place = _under(old.at, name)
+            self.expect(name not in family.holds, place, 'stands in "chip_uf2_boards" too')
+            # In the old shape the others count in "chip_uf2_boards" itself, and not in here.
+            self.expect(name == "method", place, "is not a known key")
             self.move(old, name, family)
 
     def notes(self, old: _Object) -> dict[str, Any]:
