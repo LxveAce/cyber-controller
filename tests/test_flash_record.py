@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import dataclasses
 import functools
 import getpass
 import json
@@ -14,12 +15,14 @@ import shutil
 import socket
 import sys
 import tempfile
+import types
 import urllib.error
 from pathlib import Path
 
 import pytest
 
-from src.core import backup, flash_core, tool_process
+from src.core import backup, flash_core, flash_engine, tool_process
+from src.core.backends import sd_backend
 from tests.golden.flash import cases as rules
 from tests.golden.flash import record
 from tests.golden.flash.cases import Board, Computer, File, Handed, Request, Start, Variant
@@ -415,11 +418,64 @@ def test_a_backup_of_a_release_is_not_restored_by_another_form(monkeypatch) -> N
     assert handed.refused["message"].startswith("Nothing was written. backup.bin has no record of")
 
 
-def test_a_drive_that_was_not_the_one_written_fails_the_case(monkeypatch) -> None:
-    verify = record._Bench._verify_write
-    monkeypatch.setattr(record._Bench, "_verify_write", lambda bench, path, _device, *more: (
-        verify(bench, path, "drive two", *more)))
-    _fails_for("verified than was written: drive two", *_image("one.img", "drive one"))
+WRONG_WRITES = {
+    "another medium": ("write_image", lambda write, path, target, *more, **how: write(
+        path, dataclasses.replace(target, medium_id="other"), *more, **how),
+        "the target.medium_id 'medium' is now 'other'"),
+    "not confirmed": ("write_image", lambda write, *more, **how: write(
+        *more, **{**how, "confirmed": False}), "the target.confirmed True is now False"),
+    "no last look": ("write_image", lambda write, *more, **how: write(
+        *more, **{**how, "before_open": None}), "the target.before_open True is now False"),
+    "written twice": ("write_image", lambda write, *more, **how: (
+        write(*more, **how) or write(*more, **how)),
+        "done to the drives[1][0] 'check' is now 'write'"),
+    "not checked": ("verify_write", lambda _check, *_more: True, "is now nothing"),
+    "checked twice": ("verify_write", lambda check, *more: check(*more) and check(*more),
+                      "done to the drives[2] nothing is now ('check'"),
+    "another drive checked": ("verify_write", lambda check, path, _device, *more: check(
+        path, "drive two", *more), "done to the drives[1][1].place 'drive one' is now 'drive two'"),
+}
+
+
+@pytest.mark.parametrize("image", ["one.img", "two.img.xz"])
+@pytest.mark.parametrize("name, change, words", WRONG_WRITES.values(), ids=WRONG_WRITES)
+def test_a_drive_is_written_and_checked_once(monkeypatch, image: str, name: str, change,
+                                             words: str) -> None:
+    flash_sd = sd_backend.flash_sd
+
+    def changed(*args, **how) -> int:
+        with monkeypatch.context() as inside:
+            inside.setattr(sd_backend, name, functools.partial(change, getattr(sd_backend, name)))
+            return flash_sd(*args, **how)
+
+    monkeypatch.setattr(sd_backend, "flash_sd", changed)
+    _fails_for(re.escape(words), *_image(image, "drive one"))
+
+
+def _put_altered(source: str, target: str) -> str:
+    Path(target).write_bytes(record._altered(Path(source).read_bytes()))
+    return target
+
+
+NOT_THE_FILE = "firmware.uf2 was handed over with bytes of no file of the case"
+
+
+@pytest.mark.parametrize("copies, words", [
+    (lambda *both: shutil.copyfile(*both) and shutil.copyfile(*both),
+     "done to the drives[1] nothing is now ('copy'"),
+    (lambda *both: _put_altered(*both) and shutil.copyfile(*both), NOT_THE_FILE),
+    (lambda *both: shutil.copyfile(*both) and _put_altered(*both), NOT_THE_FILE),
+    (lambda source, target: shutil.copyfile(_put_altered(source, f"{source}.other"), target),
+     NOT_THE_FILE),
+    (shutil.move, "the files on the drives[0] nothing is now ('E:"),
+    (lambda source, target: shutil.copyfile(f"{source}.other", target),
+     "The stand-in for copyfile failed: FileNotFoundError"),
+], ids=["twice", "other bytes before", "other bytes after", "other bytes", "another way",
+        "a fault"])
+def test_a_file_is_copied_to_a_drive_once(monkeypatch, copies, words: str) -> None:
+    monkeypatch.setattr(flash_engine, "shutil", types.SimpleNamespace(
+        **{**vars(shutil), "copyfile": copies}))
+    _fails_for(re.escape(words), *UF2)
 
 
 @pytest.mark.parametrize("profile, asked, words", [

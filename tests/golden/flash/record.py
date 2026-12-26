@@ -609,6 +609,8 @@ class _Bench(contextlib.ExitStack):
         self.read: list[str] = []
         self.original = self.given = ""
         self.handed: list[File] = []
+        #: Each write, copy and check of a drive, in its order.
+        self.on_drives: list[tuple[str, File]] = []
         self.own = _of_the_person(request.file, board.chip) if request.file else ()
         self._known: dict[str, list[StandIn]] = collections.defaultdict(list)
         self._know((*release.files, *self.own, _MADE_BY_THE_APP, _MADE_BY_A_TOOL, _LOADER,
@@ -797,6 +799,8 @@ class _Bench(contextlib.ExitStack):
         self.put(sd_backend, "detect_sd_cards", lambda on_line: [_card(self.request.place)])
         self.put(sd_backend, "write_image", self._write_image)
         self.put(sd_backend, "verify_write", self._verify_write)
+        self._copyfile = shutil.copyfile
+        self.enter_context(_Swapped(shutil, "copyfile", self._copies))
         if self.computer.platform != "Windows" and os.name == "nt":
             # Asked only where the app takes the computer for one with accounts of this kind.
             self.put(os, "geteuid", lambda: 1000)
@@ -986,15 +990,32 @@ class _Bench(contextlib.ExitStack):
 
     def _write_image(self, path: str, target, on_line, on_progress=None, *, confirmed=False,
                      on_open=None, before_open=None) -> int:
-        if before_open is not None:
-            before_open()
-        self.handed.append(self._file(target.device, path))
+        """The app holds the drive against the whole of *target* before it opens it, so all of
+        that is what the drive is chosen by."""
+        self.hold("the target",
+                  {**_card(self.request.place), "confirmed": True, "before_open": True},
+                  {**vars(target), "confirmed": confirmed, "before_open": callable(before_open)})
+        before_open()
+        self.on_drives.append(("write", self._file(target.device, path)))
         return 0
 
     def _verify_write(self, path: str, device: str, on_line, on_progress=None) -> bool:
-        if self._file(device, path) not in self.handed:
-            self.stray(f"Another file or drive was verified than was written: {device}.")
+        self.on_drives.append(("check", self._file(device, path)))
         return True
+
+    def _copies(self, source, target, **how):
+        """``shutil.copyfile``. What fails in a copy to another place is the app's to answer."""
+        does = self._copyfile
+        if self._where(target) == "drives":
+            does = self._answers("copyfile", self._copy_to_a_drive)
+        return does(source, target, **how)
+
+    def _copy_to_a_drive(self, source: str, target: str, **how) -> str:
+        """The board takes a file as it comes, so each copy is noted with the bytes it has now."""
+        self._hold_the_drives()
+        self._copyfile(source, target, **how)
+        self.on_drives.append(("copy", self._file(self._on_the_drives()[target], target)))
+        return target
 
     # Asking the engine, and what came of it.
 
@@ -1003,6 +1024,7 @@ class _Bench(contextlib.ExitStack):
         self.starts.clear()
         self.commands.clear()
         self.handed.clear()
+        self.on_drives.clear()
         for copied in self._on_the_drives():
             os.remove(copied)
         flash_core._downloaded_paths.clear()
@@ -1092,6 +1114,13 @@ class _Bench(contextlib.ExitStack):
         return {os.path.join(folder, name): drive for drive, folder in self.drives.items()
                 for name in sorted(os.listdir(folder)) if name != _INFORMATION}
 
+    def _hold_the_drives(self) -> None:
+        """What lies on a drive was copied there, and nothing came there by another way."""
+        lies = (self._file(drive, path) for path, drive in self._on_the_drives().items())
+        self.hold("the files on the drives",
+                  tuple(sorted({file for does, file in self.on_drives if does == "copy"})),
+                  tuple(sorted(lies)))
+
     def _hold_the_backups(self) -> None:
         """Each read of the whole flash is one backup in the store, under the name and with the
         lines beside it that a restore goes by."""
@@ -1123,9 +1152,9 @@ class _Bench(contextlib.ExitStack):
     def what_was_handed(self, outcome) -> Handed:
         """What the last ``ask`` handed over, by its *outcome*, or what it came to that the case
         does not provide for."""
-        self.handed += [self._file(drive, path) for path, drive in self._on_the_drives().items()]
         self.held_to_the_case()
         self._hold_the_backups()
+        self._hold_the_drives()
         refused = None
         if not getattr(outcome, "ok", outcome):
             message = getattr(outcome, "message", self.said[-1] if self.said else "")
@@ -1134,6 +1163,13 @@ class _Bench(contextlib.ExitStack):
                                             for build in getattr(outcome, "choose_from", ())),
                        **{name: getattr(outcome, name, "")
                           for name in ("mode", "try_mode", "not_read")}}
+        # An image is written once and checked once. A flash that starts no tool is one copy.
+        does = () if refused or self.starts else (
+            "write", "check") if self.request.job == "drive" else ("copy",)
+        first = self.on_drives[0][1] if self.on_drives else None
+        self.hold("done to the drives", tuple((step, first) for step in does),
+                  tuple(self.on_drives))
+        self.handed += [file for step, file in self.on_drives if step != "check"]
         return Handed(tuple(self.starts), tuple(self.handed), refused)
 
 
