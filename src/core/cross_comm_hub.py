@@ -111,8 +111,12 @@ class CrossCommHub:
         self.captures = CaptureStore(self.bus, persist_path=captures_persist_path)
 
         # The correlator only observes bus events. The window timer calls sweep() to report
-        # timeouts.
-        self.correlator = CaptureCorrelator(self.bus)
+        # timeouts. The bus is in use by now, so an event can reach a service while it still
+        # subscribes. The hub holds each one first, or a close asked for from inside that event
+        # would not find the service that is in it. Nothing calls the ingestor until the hub
+        # registers it below.
+        self.correlator = CaptureCorrelator(self.bus, defer=True)
+        self.correlator.subscribe()
 
         self.ingestor = TargetIngestor(
             self.pool, captures=self.captures, devices=self.dm, journal=journal)
@@ -148,7 +152,9 @@ class CrossCommHub:
             self.dm.set_air_rule, self.dm.remove_air_rule, self.ingestor.prints_from_air,
         )
 
-        self.router = AutoRouter(self.bus, self._route, needs_confirm=self._needs_confirm)
+        self.router = AutoRouter(self.bus, self._route, needs_confirm=self._needs_confirm,
+                                 defer=True)
+        self.router.subscribe()
 
         from src.core.broadcast import BroadcastEngine
         self.broadcast = BroadcastEngine(self.dm, self.bus, busy=self._busy,

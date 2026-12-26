@@ -337,6 +337,8 @@ class AutoRouter:
         bus: EventBus,
         send_command: Callable[[str, str], str | RouteUncertain | None],
         needs_confirm: Callable[[str, str], bool] | None = None,
+        *,
+        defer: bool = False,
     ) -> None:
         """
         Args:
@@ -348,6 +350,7 @@ class AutoRouter:
             needs_confirm: Callable(port, text): would a person typing *text* to *port* have to
                 confirm it first? With it, a fire is checked the way a typed command is (see
                 :meth:`_refusal`). Without it, every match fires.
+            defer: Hear nothing until :meth:`subscribe`.
         """
         self._bus = bus
         self._send = send_command
@@ -364,6 +367,12 @@ class AutoRouter:
         from src.core.lifecycle import CallbackScope
 
         self._subscriptions = CallbackScope()
+        if not defer:
+            self.subscribe()
+
+    def subscribe(self) -> None:
+        """Start hearing sightings. The first can come before this returns, so an owner that
+        answers for it, as the hub does, holds the router before it asks for this."""
         for topic in ("target.added", SEEN_AGAIN):
             self._subscriptions.register(
                 lambda cb, topic=topic: self._bus.subscribe(topic, cb),

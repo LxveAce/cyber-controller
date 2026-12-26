@@ -26,7 +26,8 @@ class CaptureCorrelator:
     DEFAULT_WINDOW_S = 20.0
 
     def __init__(self, bus, clock: Callable[[], float] | None = None,
-                 window_s: float = DEFAULT_WINDOW_S) -> None:
+                 window_s: float = DEFAULT_WINDOW_S, *, defer: bool = False) -> None:
+        """With *defer* it hears nothing until :meth:`subscribe`."""
         self._bus = bus
         self._clock = clock or time.monotonic
         self._window_s = window_s
@@ -34,13 +35,19 @@ class CaptureCorrelator:
         self._pending: dict[tuple[str, str], dict] = {}
         self._lock = threading.Lock()
         self._subscriptions = CallbackScope()
+        if not defer:
+            self.subscribe()
+
+    def subscribe(self) -> None:
+        """Start hearing the bus. The first event can come before this returns, so an owner that
+        answers for it, as the hub does, holds the correlator before it asks for this."""
         try:
             for topic, callback in (("action.executed", self._on_action),
                                     ("capture.added", self._on_capture),
                                     ("capture.updated", self._on_capture)):
                 self._subscriptions.register(
-                    lambda cb, topic=topic: bus.subscribe(topic, cb),
-                    lambda cb, topic=topic: bus.unsubscribe(topic, cb),
+                    lambda cb, topic=topic: self._bus.subscribe(topic, cb),
+                    lambda cb, topic=topic: self._bus.unsubscribe(topic, cb),
                     callback,
                 )
         except BaseException as original:

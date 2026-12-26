@@ -9,10 +9,12 @@ from __future__ import annotations
 import http.client
 import socket
 import threading
+from types import SimpleNamespace
 
 import pytest
 
-from src.core.cross_comm import RoutingRule
+from src.core.cross_comm import SEEN_AGAIN, AutoRouter, RoutingRule
+from src.core.cross_comm_hub import CrossCommHub
 from src.core.flash_engine import FlashEngine
 from src.core.lifecycle import CallbackScope
 from src.core.observe.feed import AtClose
@@ -379,6 +381,50 @@ def test_a_callback_that_a_close_is_waiting_for_is_refused_and_does_not_hold_it_
     publishing.finish()
     assert type(ask.answer) is RuntimeError and str(ask.answer) == REFUSAL[door]
     assert rig.shut() == SHUT_BY[door]
+
+
+@pytest.mark.parametrize("door", ["hub", "runtime", "server"])
+@pytest.mark.parametrize("service", ["correlator", "router"])
+def test_a_close_asked_for_from_a_service_that_still_subscribes_changes_nothing(
+        service, door, monkeypatch):
+    """The bus is in use while the hub starts. An event can reach a service before the last of
+    its subscriptions is made, and a close asked for from inside it is refused all the same."""
+    dm, bus, pool, board = environment()
+    hub = CrossCommHub(dm, bus, pool, defer=True)
+    runtime = WebRuntimeCleanup(CallbackScope(), hub)
+    server = OwnedWebServer(lambda _port: (lambda _environ, _start: (), runtime))
+    ask = Ask({"hub": hub, "runtime": runtime, "server": server}[door])
+    if service == "correlator":
+        last = "capture.updated"
+        event = lambda: a_word_of_the_correlator(SimpleNamespace(bus=bus, board=board), ask)
+    else:
+        # A router that still subscribes has no rule, so nothing the app has is called by it.
+        monkeypatch.setattr(AutoRouter, "_on_target", ask)
+        last = SEEN_AGAIN
+        event = lambda: bus.publish(SEEN_AGAIN, {"mac": TARGET})
+    subscribe = bus.subscribe
+
+    def subscribing(topic, callback):
+        subscribe(topic, callback)
+        if topic == last:
+            Elsewhere(event).finish()
+
+    monkeypatch.setattr(bus, "subscribe", subscribing)
+    try:
+        starting = Elsewhere(hub.initialize)
+        assert ask.done.wait(PATIENCE), "nothing asked"
+        assert not hub._callbacks.closed and not runtime._fenced, "a refused close had begun"
+        assert type(ask.answer) is RuntimeError and str(ask.answer) == REFUSAL[door]
+        assert not server._stop_requested.is_set()
+
+        starting.finish()
+        dm._fire_conn_opened(board.port, board)
+        for callback in tuple(board.lines):
+            callback(AP_LINE % 1)
+        assert pool.count == 1, "a refused close stopped the reading of a board"
+    finally:
+        server.close()
+    assert runtime.closed and board.lines == []
 
 
 class IdleHub:
