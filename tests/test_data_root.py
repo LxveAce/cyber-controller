@@ -7,6 +7,7 @@ follow it only when it is set before the app starts.
 
 from __future__ import annotations
 
+import errno
 import json
 import logging
 import os
@@ -187,8 +188,9 @@ def test_a_place_with_a_path_of_its_own_asks_for_no_home(no_home, tmp_path, monk
             ask()
 
 
-#: Starts the app where neither the environment nor the password database names a home. The web page
-#: is built and not served, no port of this computer is looked at, and a running app is not in the way.
+#: Starts the app where neither the environment nor the password database names a home. The web
+#: page is built and not served, no port of this computer is looked at, and a running app is not in
+#: the way.
 START_WITH_NO_HOME = """
 import os, sys
 for name in ("HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH"):
@@ -223,7 +225,8 @@ sys.exit(app.main(sys.argv[1:]))
     (["--gate-status"], "access gate status"), (["--ui", "web", "--no-browser"], "health 200 OK")])
 def test_the_app_starts_with_no_home_when_its_folder_was_chosen(data_root, words, says):
     before = contents(TEST_HOME)
-    done = python("-c", START_WITH_NO_HOME, *words, CC_WEB_USER="admin", CC_WEB_PASS="test-pass-123")
+    done = python("-c", START_WITH_NO_HOME, *words, CC_WEB_USER="admin",
+                  CC_WEB_PASS="test-pass-123")
     assert done.returncode == 0, done.stderr
     assert says in done.stdout
     assert "Traceback" not in done.stderr
@@ -357,6 +360,25 @@ def test_a_path_that_goes_through_a_file_is_refused_and_the_file_is_named(
     assert said[0].startswith(f'CC_DATA_DIR is set to "{file / below}", ')
     assert f'"{file}" is a file' in said[0]
     assert contents(tmp_path) == {"notes.txt": b"a file"}
+
+
+@pytest.mark.parametrize("words", [[], ["--log-file", "own.log"]],
+                         ids=["the usual log file", "a log file of its own"])
+def test_a_folder_this_account_may_not_read_is_refused(
+        tmp_path, monkeypatch, data_root, start, words):
+    def listdir(path):
+        raise PermissionError(errno.EACCES, "Permission denied", str(path))
+
+    data_root.mkdir()
+    # Only the module under test asks through this: the names of ``os`` are used by Path too.
+    monkeypatch.setattr(install, "os", SimpleNamespace(**{**vars(os), "listdir": listdir}))
+    monkeypatch.chdir(tmp_path)
+
+    code, said = start(*words)
+
+    assert code == 2
+    assert "which cannot be read as a folder: Permission denied" in said[0]
+    assert contents(tmp_path) == {"data": None}
 
 
 def test_a_new_folder_below_folders_that_are_not_there_yet_is_taken(
@@ -605,11 +627,11 @@ def test_a_test_that_moves_the_folder_fixes_no_name_for_the_run(tmp_path):
     assert done.returncode == 0, done.stdout + done.stderr
 
 
-@pytest.fixture
-def folders(monkeypatch, tmp_path):
-    """Linux, for the account 1000. The folders are real ones below ``srv``. Who owns them and who
-    may write in them is told: root and no one else, unless ``told`` says otherwise. The app's
-    folder is ``shared/ace/data``, and it and ``ace`` are the account's own."""
+@pytest.fixture(params=["Linux", "Darwin"])
+def folders(request, monkeypatch, tmp_path):
+    """Linux and macOS, for the account 1000. The folders are real ones below ``srv``. Who owns
+    them and who may write in them is told: root and no one else, unless ``told`` says otherwise.
+    The app's folder is ``shared/ace/data``, and it and ``ace`` are the account's own."""
     srv = Path(os.path.realpath(tmp_path)) / "srv"
     ace = srv / "shared" / "ace"
     data = ace / "data"
@@ -633,7 +655,7 @@ def folders(monkeypatch, tmp_path):
     real_root = tmp_path / "roots-own"
     real_root.mkdir()
     told[Path(os.path.realpath(real_root))] = (0o700, 0)
-    monkeypatch.setattr(sd_backend, "platform", SimpleNamespace(system=lambda: "Linux"))
+    monkeypatch.setattr(sd_backend, "platform", SimpleNamespace(system=lambda: request.param))
     monkeypatch.setattr(sd_backend, "_own_home", lambda _uid: str(real_root))
     monkeypatch.setattr(sd_backend, "_CACHES_ANNOUNCED", set())
     monkeypatch.setattr(os, "geteuid", lambda: euid["uid"], raising=False)
@@ -652,6 +674,8 @@ def images() -> Path:
 @pytest.mark.parametrize("where, mode, uid, says", [
     ("shared", 0o777, 0, "it can be written by others (mode 777)"),
     ("shared", 0o775, 0, "it can be written by its group (mode 775)"),
+    # This bit gives new files the folder's group. It keeps nobody from renaming one.
+    ("shared", 0o2775, 0, "it can be written by its group (mode 2775)"),
     ("shared", 0o755, 1002, "it belongs to user 1002, not 1000"),
     ("shared", 0o1777, 1002, "it belongs to user 1002, not 1000"),
     ("shared", stat.S_IFLNK | 0o777, 0, "it is a link"),
@@ -688,6 +712,20 @@ def test_images_are_kept_below_a_chosen_folder_no_other_account_can_swap(
     above = list(reversed(folders.data.parents))
     assert folders.asked[:len(above)] == above, "from the top down, before anything is made"
     assert folders.made == [folders.data / "sd_images"]
+
+
+@pytest.mark.parametrize("where", ["ace", "data"])
+def test_the_folder_below_a_sticky_one_has_to_be_the_persons_or_the_systems(folders, where):
+    # The sticky bit keeps an account from renaming what is another's, not from being there first.
+    below = getattr(folders, where)
+    folders.told[below.parent] = (0o1777, 0)
+    folders.told[below] = (0o700, 1002)
+
+    with pytest.raises(ValueError) as refused:
+        images()
+
+    assert f"refusing the image folder {below}: it belongs to user 1002" in str(refused.value)
+    assert folders.made == []
 
 
 def test_no_folder_above_the_home_is_asked_when_none_was_chosen(monkeypatch, folders):

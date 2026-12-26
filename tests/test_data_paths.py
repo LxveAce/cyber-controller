@@ -309,6 +309,18 @@ def test_each_system_has_its_places_where_the_record_says(home, names, moved_roo
         assert is_at(found.kept(name), spelled(kind, root, name)), name
 
 
+@pytest.mark.parametrize("value", ["kept", " kept ", "..", "~"])
+def test_a_places_own_variable_is_taken_as_it_is_written(monkeypatch, value):
+    # A relative one goes by the folder the app was started in, and a name may hold spaces.
+    ask_from(monkeypatch)
+    for variable, name in VARIABLES.items():
+        for home in HOMES.values():
+            path = getattr(paths.resolve({variable: value}, home), PLACES[name]["kind"])(name)
+            assert (type(path), str(path)) == (type(home), value), variable
+        monkeypatch.setenv(variable, value)
+        assert str(getattr(paths, PLACES[name]["kind"])(name)) == value, variable
+
+
 @pytest.mark.parametrize("moved_root", [False, True], ids=["home", "CC_DATA_DIR"])
 @pytest.mark.parametrize("euid", [501, 0], ids=["a person", "root"])
 @pytest.mark.parametrize("system", ["Windows", "Linux", "Darwin"])
