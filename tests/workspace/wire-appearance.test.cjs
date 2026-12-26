@@ -32,25 +32,11 @@ function offlineClient(t) {
   };
 }
 
-test("keyboard review persists each change once and restores the signed-in workspace", {
-  skip: !process.env.CC_ISO_HOME && "Requires the isolated desktop test home"
-}, async t => {
-  let chromium;
-  try {
-    ({ chromium } = require("playwright-core"));
-  } catch {
-    return t.skip("Could not load playwright-core");
-  }
-  let browser;
-  try {
-    browser = await chromium.launch({channel: "chrome", headless: true,
-      args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
-  } catch (error) {
-    if (/distribution 'chrome' is not found|executable doesn't exist|chrome.*ENOENT/i.test(error.message)) {
-      return t.skip("Google Chrome is not installed");
-    }
-    throw error;
-  }
+test("keyboard review persists each change once and restores the signed-in workspace", async t => {
+  assert.ok(process.env.CC_ISO_HOME, "Needs an isolated home");
+  const { chromium } = require("playwright-core");
+  const browser = await chromium.launch({channel: "chrome", headless: true,
+    args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
   t.after(() => browser.close());
   const client = offlineClient(t);
   const page = await browser.newPage({viewport: {width: 1320, height: 960}, serviceWorkers: "block"});

@@ -121,174 +121,172 @@ test('recent observations keep the newest reading by kind and address within one
   assert.deepEqual(drive.recent(live, 'missing', 'all'), []);
 });
 
-if (process.env.DRIVE_PROOF || process.env.DRIVE_HEADLESS) {
-  test('offline shell handles review, keyboard, pause, GPS loss and recovery, access and layout', async t => {
-    const { chromium } = require('playwright-core');
-    const { withOfflinePage } = require('./headless.cjs');
-    const browser = await chromium.launch({ channel: 'chrome', headless: true,
-      args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'] });
-    t.after(() => browser.close());
-    const read = file => fs.readFileSync(path.join(workspace, file), 'utf8');
-    const html = read('shell.html').replace('{{ frame | tojson }}', read('kit/frame.json'))
-      .replace('{% if standalone %} data-standalone{% endif %}', ' data-workspace');
-    const proof = await withOfflinePage(browser, { viewport: { width: 1440, height: 960 } },
-      { html, fixtures: {}, mount() {} }, async page => {
-        const module = 'pages/capture/drive';
-        for (const name of ['kit/tokens', 'kit/frame', module]) await page.addStyleTag({ content: read(name + '.css') });
-        for (const name of ['kit/registry', 'kit/routes', 'kit/frame', module]) {
-          await page.addScriptTag({ content: read(name + '.js') });
-        }
-        await page.evaluate(({ catalog, snapshot, fixture, recording, stages }) => {
-          const state = { documentId: 'drive', revision: 1, host: 'browser', role: 'operator', connected: true,
-            session: 'Offline fixture', page: 'Drive', breadcrumb: 'Capture / Drive', devices: [], document: {} };
-          WorkspaceFrame.mount(document).update(state);
-          document.querySelector('.stage').hidden = true;
-          document.getElementById('page-name').hidden = true;
-          const nav = document.getElementById('navigation');
-          for (const stage of stages) {
-            const title = document.createElement('h3');
-            title.textContent = stage.label;
-            nav.append(title);
-            if (stage.id !== 'capture') continue;
-            for (const page of stage.pages) {
-              const link = document.createElement('a');
-              link.textContent = page.label;
-              if (page.slug === 'drive') link.setAttribute('aria-current', 'page');
-              nav.append(link);
-            }
+test('offline shell handles review, keyboard, pause, GPS loss and recovery, access and layout', async t => {
+  const { chromium } = require('playwright-core');
+  const { withOfflinePage } = require('./headless.cjs');
+  const browser = await chromium.launch({ channel: 'chrome', headless: true,
+    args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'] });
+  t.after(() => browser.close());
+  const read = file => fs.readFileSync(path.join(workspace, file), 'utf8');
+  const html = read('shell.html').replace('{{ frame | tojson }}', read('kit/frame.json'))
+    .replace('{% if standalone %} data-standalone{% endif %}', ' data-workspace');
+  const proof = await withOfflinePage(browser, { viewport: { width: 1440, height: 960 } },
+    { html, fixtures: {}, mount() {} }, async page => {
+      const module = 'pages/capture/drive';
+      for (const name of ['kit/tokens', 'kit/frame', module]) await page.addStyleTag({ content: read(name + '.css') });
+      for (const name of ['kit/registry', 'kit/routes', 'kit/frame', module]) {
+        await page.addScriptTag({ content: read(name + '.js') });
+      }
+      await page.evaluate(({ catalog, snapshot, fixture, recording, stages }) => {
+        const state = { documentId: 'drive', revision: 1, host: 'browser', role: 'operator', connected: true,
+          session: 'Offline fixture', page: 'Drive', breadcrumb: 'Capture / Drive', devices: [], document: {} };
+        WorkspaceFrame.mount(document).update(state);
+        document.querySelector('.stage').hidden = true;
+        document.getElementById('page-name').hidden = true;
+        const nav = document.getElementById('navigation');
+        for (const stage of stages) {
+          const title = document.createElement('h3');
+          title.textContent = stage.label;
+          nav.append(title);
+          if (stage.id !== 'capture') continue;
+          for (const page of stage.pages) {
+            const link = document.createElement('a');
+            link.textContent = page.label;
+            if (page.slug === 'drive') link.setAttribute('aria-current', 'page');
+            nav.append(link);
           }
-          window.events = [];
-          window.calls = [];
-          window.fixture = fixture;
-          window.view = WorkspaceRoutes.mountComponent(CCDrive, document.querySelector('#document'), {
-            ...state, fixture, registry: CCCommandRegistry.createRegistry(snapshot, catalog),
-            emit: event => events.push(event), requestStop: () => events.push('stop'),
-            simulate: async event => {
-              calls.push(event);
-              if (window.delay) return new Promise(resolve => { window.finish = resolve; });
-              const key = event.id.split('.')[1];
-              const next = structuredClone(event.request.literal ? recording : window.fixture);
-              const drive = next.drive;
-              if (event.request.literal) drive.session.mode = key;
-              if (key === 'pause') drive.state = 'paused';
-              if (key === 'resume') drive.state = 'running';
-              if (['stop', 'stopAll', 'save', 'discard'].includes(key)) {
-                drive.active = false;
-                drive.state = drive.session.state = key === 'discard' ? 'discarded' : 'stopped';
-                drive.session.parts = [{ filename: 'loop.csv', state: 'complete', rows: 29, bytes: 4096 }];
-              }
-              window.fixture = next;
-              return { ok: true, fixture: next, message: key === 'upload' ? 'Upload simulated.' : '' };
-            },
-          });
-        }, { catalog, snapshot, fixture: sample(), recording: recording(), stages: routes.stages });
-        const root = page.locator('#document');
-        const button = name => root.getByRole('button', { name, exact: true });
-        const field = name => ['Show', 'Recording mode', 'ESP32 (Marauder)', 'GPS (NMEA)'].includes(name)
-          ? root.getByRole('combobox', { name, exact: true }) : root.getByLabel(name, { exact: true });
-        const dialog = root.getByRole('dialog');
-        const press = key => page.keyboard.press(key);
-        const update = (revision, fixture, extra = {}) => page.evaluate(data => {
-          window.fixture = data.fixture;
-          view.update(data);
-        }, { documentId: 'drive', revision, fixture, ...extra });
-        const fits = async () => assert.deepEqual(await root.evaluate(el =>
-          [document.documentElement, el.closest('main'), el, ...el.querySelectorAll('*')]
-            .filter(n => n.clientWidth && n.scrollWidth > n.clientWidth)
-            .map(n => n.className || n.tagName)), []);
-        const approve = async name => {
-          await button(name).click();
-          assert.ok(await dialog.getByText('Cancel').evaluate(el => el === document.activeElement));
-          await dialog.getByRole('button', { name, exact: true }).click();
-        };
-        const start = 'Start drive · TX · WRITES';
-        const pause = 'Pause · WRITES';
-        assert.ok(await button(start).isDisabled());
-        await field('Session name').fill('North loop');
-        await press('Tab');
-        assert.ok(await field('Host radio').evaluate(el => el.matches(':focus-visible')));
-        await press('Tab');
-        await press('Space');
-        for (const port of ports) await field(port).check();
-        await press('F5');
-        assert.equal(await dialog.count(), 1);
-        await press('Escape');
-        assert.equal(await page.evaluate(() => calls.length), 0);
-        await field('Command').focus();
-        await press('Control+Enter');
-        await dialog.getByRole('button', { name: 'STOP ALL' }).click();
-        assert.equal(await page.evaluate(() => events.at(-1)), 'stop');
-        await approve(start);
-        assert.deepEqual(await page.evaluate(() => JSON.parse(calls[0].request.literal).ports), ports);
-        await approve(pause);
-        assert.match(await root.innerText(), /Paused/);
-        const loss = recording();
-        loss.drive.state = 'paused';
-        loss.drive.position = { usable: false, reason: 'stale', age_seconds: 32 };
-        await update(2, loss);
-        assert.match(await root.innerText(), /GPS lost/);
-        assert.ok(await button('Resume · TX · WRITES').isVisible());
-        await field('Show').selectOption('ble');
-        assert.doesNotMatch(await root.innerText(), /Orchard/);
-        await field('Show').selectOption('all');
-        await fits();
-        await button('Inputs').focus();
-        await page.evaluate(() => { document.querySelector('main').scrollTop = 0; });
-        const png = await page.screenshot();
-        for (const width of [980, 640, 390]) {
-          await page.setViewportSize({ width, height: 800 });
-          await fits();
         }
-        const restored = recording();
-        restored.drive.state = 'paused';
-        restored.drive.log.push('09:15:30  GPS recovered.');
-        await update(3, restored);
-        assert.match(await root.getByRole('heading', { name: 'Live status' }).locator('..').innerText(), /GPS recovered/);
-        assert.match(await root.innerText(), /Paused/);
-        await approve('Resume · TX · WRITES');
-        assert.match(await root.innerText(), /Recording.*North loop/);
-        await button('View on map').click();
-        assert.equal(await page.evaluate(() => events.at(-1).record), 'recording-04');
-        await button('Discard… · ERASES').click();
-        await update(4, recording());
-        assert.equal(await dialog.count(), 0);
-        await button('Stop and save').focus();
-        await press('Shift+F5');
-        assert.match(await root.innerText(), /Kept parts/);
+        window.events = [];
+        window.calls = [];
+        window.fixture = fixture;
+        window.view = WorkspaceRoutes.mountComponent(CCDrive, document.querySelector('#document'), {
+          ...state, fixture, registry: CCCommandRegistry.createRegistry(snapshot, catalog),
+          emit: event => events.push(event), requestStop: () => events.push('stop'),
+          simulate: async event => {
+            calls.push(event);
+            if (window.delay) return new Promise(resolve => { window.finish = resolve; });
+            const key = event.id.split('.')[1];
+            const next = structuredClone(event.request.literal ? recording : window.fixture);
+            const drive = next.drive;
+            if (event.request.literal) drive.session.mode = key;
+            if (key === 'pause') drive.state = 'paused';
+            if (key === 'resume') drive.state = 'running';
+            if (['stop', 'stopAll', 'save', 'discard'].includes(key)) {
+              drive.active = false;
+              drive.state = drive.session.state = key === 'discard' ? 'discarded' : 'stopped';
+              drive.session.parts = [{ filename: 'loop.csv', state: 'complete', rows: 29, bytes: 4096 }];
+            }
+            window.fixture = next;
+            return { ok: true, fixture: next, message: key === 'upload' ? 'Upload simulated.' : '' };
+          },
+        });
+      }, { catalog, snapshot, fixture: sample(), recording: recording(), stages: routes.stages });
+      const root = page.locator('#document');
+      const button = name => root.getByRole('button', { name, exact: true });
+      const field = name => ['Show', 'Recording mode', 'ESP32 (Marauder)', 'GPS (NMEA)'].includes(name)
+        ? root.getByRole('combobox', { name, exact: true }) : root.getByLabel(name, { exact: true });
+      const dialog = root.getByRole('dialog');
+      const press = key => page.keyboard.press(key);
+      const update = (revision, fixture, extra = {}) => page.evaluate(data => {
+        window.fixture = data.fixture;
+        view.update(data);
+      }, { documentId: 'drive', revision, fixture, ...extra });
+      const fits = async () => assert.deepEqual(await root.evaluate(el =>
+        [document.documentElement, el.closest('main'), el, ...el.querySelectorAll('*')]
+          .filter(n => n.clientWidth && n.scrollWidth > n.clientWidth)
+          .map(n => n.className || n.tagName)), []);
+      const approve = async name => {
+        await button(name).click();
+        assert.ok(await dialog.getByText('Cancel').evaluate(el => el === document.activeElement));
+        await dialog.getByRole('button', { name, exact: true }).click();
+      };
+      const start = 'Start drive · TX · WRITES';
+      const pause = 'Pause · WRITES';
+      assert.ok(await button(start).isDisabled());
+      await field('Session name').fill('North loop');
+      await press('Tab');
+      assert.ok(await field('Host radio').evaluate(el => el.matches(':focus-visible')));
+      await press('Tab');
+      await press('Space');
+      for (const port of ports) await field(port).check();
+      await press('F5');
+      assert.equal(await dialog.count(), 1);
+      await press('Escape');
+      assert.equal(await page.evaluate(() => calls.length), 0);
+      await field('Command').focus();
+      await press('Control+Enter');
+      await dialog.getByRole('button', { name: 'STOP ALL' }).click();
+      assert.equal(await page.evaluate(() => events.at(-1)), 'stop');
+      await approve(start);
+      assert.deepEqual(await page.evaluate(() => JSON.parse(calls[0].request.literal).ports), ports);
+      await approve(pause);
+      assert.match(await root.innerText(), /Paused/);
+      const loss = recording();
+      loss.drive.state = 'paused';
+      loss.drive.position = { usable: false, reason: 'stale', age_seconds: 32 };
+      await update(2, loss);
+      assert.match(await root.innerText(), /GPS lost/);
+      assert.ok(await button('Resume · TX · WRITES').isVisible());
+      await field('Show').selectOption('ble');
+      assert.doesNotMatch(await root.innerText(), /Orchard/);
+      await field('Show').selectOption('all');
+      await fits();
+      await button('Inputs').focus();
+      await page.evaluate(() => { document.querySelector('main').scrollTop = 0; });
+      const png = await page.screenshot();
+      for (const width of [980, 640, 390]) {
+        await page.setViewportSize({ width, height: 800 });
         await fits();
-        await approve('Upload · SHARES');
-        assert.match(await root.innerText(), /Upload simulated/);
-        await field('Recording mode').selectOption('single');
-        await field('ESP32 (Marauder)').selectOption('Board A');
-        await field('GPS (NMEA)').selectOption('GPS A');
-        await button('Browse…').click();
-        await field('CSV path').fill('test.csv');
-        await dialog.getByText('Select', { exact: true }).click();
-        assert.equal(await field('Output CSV').inputValue(), 'test.csv');
-        await fits();
-        await approve('Start wardrive · WRITES');
-        await button('Stop').click();
-        await field('Recording mode').selectOption('all');
-        await field('Board A').check();
-        await field('Board B').check();
-        await approve('Start all · WRITES');
-        await button('Stop all').click();
-        await page.evaluate(() => { window.delay = true; });
-        await button('Refresh ports').click();
-        await update(5, recording(), { role: 'viewer' });
-        await page.evaluate(data => finish({ ok: true, fixture: data }), sample());
-        await update(4, sample());
-        assert.doesNotMatch(await root.innerText(), /Board A|Stop and save|loop.csv/);
-        await update(6, recording(), { role: 'operator', status: 'stale' });
-        assert.ok(await button(pause).isDisabled());
-        await update(7, recording(), { denied: true });
-        assert.match(await root.innerText(), /Access denied/);
-        await update(8, { ...recording(), synthetic: false }, { denied: false, status: 'ready' });
-        assert.doesNotMatch(await root.innerText(), /North loop/);
-        await page.evaluate(() => view.destroy());
-        assert.equal(await root.innerText(), '');
-        return png;
-      });
-    if (process.env.DRIVE_PROOF) fs.writeFileSync(process.env.DRIVE_PROOF, proof, { flag: 'wx' });
-  });
-}
+      }
+      const restored = recording();
+      restored.drive.state = 'paused';
+      restored.drive.log.push('09:15:30  GPS recovered.');
+      await update(3, restored);
+      assert.match(await root.getByRole('heading', { name: 'Live status' }).locator('..').innerText(), /GPS recovered/);
+      assert.match(await root.innerText(), /Paused/);
+      await approve('Resume · TX · WRITES');
+      assert.match(await root.innerText(), /Recording.*North loop/);
+      await button('View on map').click();
+      assert.equal(await page.evaluate(() => events.at(-1).record), 'recording-04');
+      await button('Discard… · ERASES').click();
+      await update(4, recording());
+      assert.equal(await dialog.count(), 0);
+      await button('Stop and save').focus();
+      await press('Shift+F5');
+      assert.match(await root.innerText(), /Kept parts/);
+      await fits();
+      await approve('Upload · SHARES');
+      assert.match(await root.innerText(), /Upload simulated/);
+      await field('Recording mode').selectOption('single');
+      await field('ESP32 (Marauder)').selectOption('Board A');
+      await field('GPS (NMEA)').selectOption('GPS A');
+      await button('Browse…').click();
+      await field('CSV path').fill('test.csv');
+      await dialog.getByText('Select', { exact: true }).click();
+      assert.equal(await field('Output CSV').inputValue(), 'test.csv');
+      await fits();
+      await approve('Start wardrive · WRITES');
+      await button('Stop').click();
+      await field('Recording mode').selectOption('all');
+      await field('Board A').check();
+      await field('Board B').check();
+      await approve('Start all · WRITES');
+      await button('Stop all').click();
+      await page.evaluate(() => { window.delay = true; });
+      await button('Refresh ports').click();
+      await update(5, recording(), { role: 'viewer' });
+      await page.evaluate(data => finish({ ok: true, fixture: data }), sample());
+      await update(4, sample());
+      assert.doesNotMatch(await root.innerText(), /Board A|Stop and save|loop.csv/);
+      await update(6, recording(), { role: 'operator', status: 'stale' });
+      assert.ok(await button(pause).isDisabled());
+      await update(7, recording(), { denied: true });
+      assert.match(await root.innerText(), /Access denied/);
+      await update(8, { ...recording(), synthetic: false }, { denied: false, status: 'ready' });
+      assert.doesNotMatch(await root.innerText(), /North loop/);
+      await page.evaluate(() => view.destroy());
+      assert.equal(await root.innerText(), '');
+      return png;
+    });
+  if (process.env.DRIVE_PROOF) fs.writeFileSync(process.env.DRIVE_PROOF, proof, { flag: 'wx' });
+});

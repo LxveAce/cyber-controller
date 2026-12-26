@@ -11,8 +11,6 @@ const workspace = path.resolve(__dirname, "../../src/ui/web/workspace");
 const routes = require(path.join(workspace, "kit/routes.json"));
 const contract = require(path.join(workspace, "kit/contract.json"));
 
-require("./proof-review.test.cjs");
-
 test("contract 1 now adds self-declared extensions while retaining the page lifecycle", () => {
   assert.deepEqual(routes.extension, frozen.extension);
   const api = require(path.join(workspace, "kit/routes.js"));

@@ -107,107 +107,105 @@ test("byte selection uses the smallest covering field and copies only the highli
   assert.ok(context.actions(current, overlap).every(a => a.reason && !a.event));
 });
 
-if (process.env.CONTEXT_PROOF || process.env.CONTEXT_HEADLESS) {
-  test("offline keyboard, pointer, disabled actions, focus return and viewport edges", async t => {
-    const { chromium } = require("playwright-core");
-    const browser = await chromium.launch({ channel: "chrome", headless: true,
-      args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
-    t.after(() => browser.close());
-    const fixture = {
-      html: '<!doctype html><style>body{margin:0}main{display:grid;height:100vh;' +
-        'grid-template-rows:1fr 1fr}section{min-height:0;min-width:0}</style>' +
-        '<main data-workspace><section id="rows"></section><section id="details"></section></main>',
-      fixtures: {}, mount() {}
-    };
-    const viewport = { width: 1024, height: 480 };
-    const proof = await withOfflinePage(browser, { viewport }, fixture, async page => {
-      for (const name of ["tokens", "grid", "tree-split", "context"]) {
-        await page.addStyleTag({ path: path.join(kit, name + ".css") });
-      }
-      for (const name of ["routes", "tokens", "registry", "query", "grid", "tree-split", "context"]) {
-        await page.addScriptTag({ path: path.join(kit, name + ".js") });
-      }
-      await page.evaluate(async ({ access, snapshot, record }) => {
-        const registry = CCCommandRegistry.createRegistry(snapshot, CCContext.catalog);
-        const fields = [["id", "Record", "integer"], ["name", "Station", "string"],
-          ["count", "Count", "number"], ["ready", "Ready", "boolean"]]
-          .map(([id, label, type]) => ({ id, label, type }));
-        const page = [{ id: 7, name: "West", count: 42, ready: false },
-          { id: 8, name: "North", count: 0, ready: true }];
-        const grid = CCGrid.mount(document.querySelector("#rows"), {
-          ...access, table: "Samples", rowKey: "id", fields, schemaVersion: 1, emit() {},
-          post: () => ({ revision: access.revision, valid: true, total: 2, matched: 2, page, nextCursor: null })
-        });
-        await grid.ready;
-        window.split = CCTreeSplit.mount(document.querySelector("#details"), record);
-        window.events = [];
-        window.options = { ...access, grid, record, registry, capabilities: {},
-          emit: event => events.push(event) };
-        window.menu = WorkspaceRoutes.mountComponent(CCContext, document.querySelector("main"), options);
-      }, { access, snapshot, record });
-      const press = key => page.keyboard.press(key);
-      const focused = () => page.evaluate(() => document.activeElement.textContent);
-      const requests = () => page.evaluate(() => events.filter(e => e.type === "invoke")
-        .map(e => e.command.request));
-      const menu = page.getByRole("menu");
-      const bounds = async () => {
-        assert.ok(await menu.evaluate(node => {
-          const r = node.getBoundingClientRect();
-          return r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight &&
-            node.scrollWidth <= node.clientWidth && document.documentElement.scrollWidth <= innerWidth &&
-            document.documentElement.scrollHeight <= innerHeight;
-        }));
-      };
-      const cell = page.getByRole("gridcell", { name: "West", exact: true });
-      await cell.click();
-      await press("Shift+F10");
-      await bounds();
-      assert.match(await focused(), /Filter by this value/);
-      await press("ArrowUp");
-      assert.match(await focused(), /clipboard/i);
-      await press("Enter");
-      assert.deepEqual(await requests(), []);
-      await press("Escape");
-      assert.equal(await focused(), "West");
-      await press("ContextMenu");
-      await press("ArrowDown");
-      assert.match(await focused(), /Add to filter/);
-      const png = await page.screenshot();
-      await press("Enter");
-      assert.deepEqual(await requests(), [{ expression: '(' + access.expression + ') and name == "West"' }]);
-      await page.getByRole("treeitem", { name: /Name/ }).click({ button: "right" });
-      await press("Enter");
-      assert.deepEqual((await requests()).at(-1), { expression: 'sample.name == "AB"' });
-      await page.evaluate(() => menu.update({ ...options, capabilities: { clipboard: true } }));
-      await page.getByRole("gridcell", { name: /Offset 0,/ }).click();
-      await press("Shift+ArrowRight");
-      await press("Shift+F10");
-      await press("End");
-      await press("Enter");
-      assert.deepEqual((await requests()).at(-1), { text: "00 2a" });
-      await page.setViewportSize({ width: 500, height: 540 });
-      await page.evaluate(async () => {
-        const main = document.querySelector("main");
-        main.dataset.theme = "light";
-        main.dataset.density = "touch";
-        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+test("offline keyboard, pointer, disabled actions, focus return and viewport edges", async t => {
+  const { chromium } = require("playwright-core");
+  const browser = await chromium.launch({ channel: "chrome", headless: true,
+    args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
+  t.after(() => browser.close());
+  const fixture = {
+    html: '<!doctype html><style>body{margin:0}main{display:grid;height:100vh;' +
+      'grid-template-rows:1fr 1fr}section{min-height:0;min-width:0}</style>' +
+      '<main data-workspace><section id="rows"></section><section id="details"></section></main>',
+    fixtures: {}, mount() {}
+  };
+  const viewport = { width: 1024, height: 480 };
+  const proof = await withOfflinePage(browser, { viewport }, fixture, async page => {
+    for (const name of ["tokens", "grid", "tree-split", "context"]) {
+      await page.addStyleTag({ path: path.join(kit, name + ".css") });
+    }
+    for (const name of ["routes", "tokens", "registry", "query", "grid", "tree-split", "context"]) {
+      await page.addScriptTag({ path: path.join(kit, name + ".js") });
+    }
+    await page.evaluate(async ({ access, snapshot, record }) => {
+      const registry = CCCommandRegistry.createRegistry(snapshot, CCContext.catalog);
+      const fields = [["id", "Record", "integer"], ["name", "Station", "string"],
+        ["count", "Count", "number"], ["ready", "Ready", "boolean"]]
+        .map(([id, label, type]) => ({ id, label, type }));
+      const page = [{ id: 7, name: "West", count: 42, ready: false },
+        { id: 8, name: "North", count: 0, ready: true }];
+      const grid = CCGrid.mount(document.querySelector("#rows"), {
+        ...access, table: "Samples", rowKey: "id", fields, schemaVersion: 1, emit() {},
+        post: () => ({ revision: access.revision, valid: true, total: 2, matched: 2, page, nextCursor: null })
       });
-      await cell.evaluate(node => node.dispatchEvent(new MouseEvent("contextmenu",
-        { bubbles: true, cancelable: true, clientX: innerWidth - 1, clientY: innerHeight - 1 })));
-      await bounds();
-      assert.equal(await menu.evaluate(node => node.getBoundingClientRect().right), 500);
-      await press("End");
-      await press("Home");
-      assert.match(await focused(), /Filter by this value/);
-      await page.evaluate(() => menu.update({ ...options, revision: 5 }));
-      assert.equal(await menu.count(), 0);
-      await press("Enter");
-      assert.equal((await requests()).length, 3);
-      await page.evaluate(() => menu.destroy());
-      await cell.dispatchEvent("contextmenu");
-      assert.equal(await menu.count(), 0);
-      return png;
+      await grid.ready;
+      window.split = CCTreeSplit.mount(document.querySelector("#details"), record);
+      window.events = [];
+      window.options = { ...access, grid, record, registry, capabilities: {},
+        emit: event => events.push(event) };
+      window.menu = WorkspaceRoutes.mountComponent(CCContext, document.querySelector("main"), options);
+    }, { access, snapshot, record });
+    const press = key => page.keyboard.press(key);
+    const focused = () => page.evaluate(() => document.activeElement.textContent);
+    const requests = () => page.evaluate(() => events.filter(e => e.type === "invoke")
+      .map(e => e.command.request));
+    const menu = page.getByRole("menu");
+    const bounds = async () => {
+      assert.ok(await menu.evaluate(node => {
+        const r = node.getBoundingClientRect();
+        return r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight &&
+          node.scrollWidth <= node.clientWidth && document.documentElement.scrollWidth <= innerWidth &&
+          document.documentElement.scrollHeight <= innerHeight;
+      }));
+    };
+    const cell = page.getByRole("gridcell", { name: "West", exact: true });
+    await cell.click();
+    await press("Shift+F10");
+    await bounds();
+    assert.match(await focused(), /Filter by this value/);
+    await press("ArrowUp");
+    assert.match(await focused(), /clipboard/i);
+    await press("Enter");
+    assert.deepEqual(await requests(), []);
+    await press("Escape");
+    assert.equal(await focused(), "West");
+    await press("ContextMenu");
+    await press("ArrowDown");
+    assert.match(await focused(), /Add to filter/);
+    const png = await page.screenshot();
+    await press("Enter");
+    assert.deepEqual(await requests(), [{ expression: '(' + access.expression + ') and name == "West"' }]);
+    await page.getByRole("treeitem", { name: /Name/ }).click({ button: "right" });
+    await press("Enter");
+    assert.deepEqual((await requests()).at(-1), { expression: 'sample.name == "AB"' });
+    await page.evaluate(() => menu.update({ ...options, capabilities: { clipboard: true } }));
+    await page.getByRole("gridcell", { name: /Offset 0,/ }).click();
+    await press("Shift+ArrowRight");
+    await press("Shift+F10");
+    await press("End");
+    await press("Enter");
+    assert.deepEqual((await requests()).at(-1), { text: "00 2a" });
+    await page.setViewportSize({ width: 500, height: 540 });
+    await page.evaluate(async () => {
+      const main = document.querySelector("main");
+      main.dataset.theme = "light";
+      main.dataset.density = "touch";
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     });
-    if (process.env.CONTEXT_PROOF) await writeFile(process.env.CONTEXT_PROOF, proof, { flag: "wx" });
+    await cell.evaluate(node => node.dispatchEvent(new MouseEvent("contextmenu",
+      { bubbles: true, cancelable: true, clientX: innerWidth - 1, clientY: innerHeight - 1 })));
+    await bounds();
+    assert.equal(await menu.evaluate(node => node.getBoundingClientRect().right), 500);
+    await press("End");
+    await press("Home");
+    assert.match(await focused(), /Filter by this value/);
+    await page.evaluate(() => menu.update({ ...options, revision: 5 }));
+    assert.equal(await menu.count(), 0);
+    await press("Enter");
+    assert.equal((await requests()).length, 3);
+    await page.evaluate(() => menu.destroy());
+    await cell.dispatchEvent("contextmenu");
+    assert.equal(await menu.count(), 0);
+    return png;
   });
-}
+  if (process.env.CONTEXT_PROOF) await writeFile(process.env.CONTEXT_PROOF, proof, { flag: "wx" });
+});

@@ -137,188 +137,186 @@ test('session counts cover returned writes only', () => {
   assert.match(history.sessionSummary(data), /unavailable/);
 });
 
-if (process.env.HISTORY_PROOF) {
-  test('offline shell exercises keyboard, retention, reviews, access and overflow', async t => {
-    const { chromium } = require('playwright-core');
-    const { withOfflinePage } = require('./headless.cjs');
-    const browser = await chromium.launch({ channel: 'chrome', headless: true,
-      args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'] });
-    t.after(() => browser.close());
-    const read = name => fs.readFileSync(path.join(workspace, name), 'utf8');
-    const html = read('shell.html').replace('{{ frame | tojson }}', read('kit/frame.json'))
-      .replace('{% if standalone %} data-standalone{% endif %}', ' data-workspace');
-    const png = await withOfflinePage(browser, { viewport: { width: 1440, height: 900 },
-      locale: 'en-US', timezoneId: 'UTC' }, { html, fixtures: {}, mount() {} }, async page => {
-      for (const file of ['kit/tokens', 'kit/frame', 'kit/grid', base]) {
-        await page.addStyleTag({ content: read(file + '.css') });
-      }
-      for (const file of ['kit/registry', 'kit/routes', 'kit/frame', 'kit/grid', base]) {
-        await page.addScriptTag({ content: read(file + '.js') });
-      }
-      await page.evaluate(async ({ catalog, snapshot, capabilities, fixture, routes }) => {
-        const start = { documentId: 'sample', revision: 1, host: 'browser', role: 'operator',
-          session: 'Offline replay', connected: false, page: 'History',
-          breadcrumb: 'Reports / History', devices: [], document: {
-            total: fixture.eventLog.records.length + fixture.eventLog.actions.records.length,
-            dropped: fixture.eventLog.actions.dropped + fixture.eventLog.targets.dropped + fixture.eventLog.rules.dropped,
-          } };
-        const frame = WorkspaceFrame.mount(document, {
-          initial: start,
-          fetch: async () => ({ status: 503, json: async () => ({ error: 'Offline' }) }),
+test('offline shell exercises keyboard, retention, reviews, access and overflow', async t => {
+  const { chromium } = require('playwright-core');
+  const { withOfflinePage } = require('./headless.cjs');
+  const browser = await chromium.launch({ channel: 'chrome', headless: true,
+    args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'] });
+  t.after(() => browser.close());
+  const read = name => fs.readFileSync(path.join(workspace, name), 'utf8');
+  const html = read('shell.html').replace('{{ frame | tojson }}', read('kit/frame.json'))
+    .replace('{% if standalone %} data-standalone{% endif %}', ' data-workspace');
+  const png = await withOfflinePage(browser, { viewport: { width: 1440, height: 900 },
+    locale: 'en-US', timezoneId: 'UTC' }, { html, fixtures: {}, mount() {} }, async page => {
+    for (const file of ['kit/tokens', 'kit/frame', 'kit/grid', base]) {
+      await page.addStyleTag({ content: read(file + '.css') });
+    }
+    for (const file of ['kit/registry', 'kit/routes', 'kit/frame', 'kit/grid', base]) {
+      await page.addScriptTag({ content: read(file + '.js') });
+    }
+    await page.evaluate(async ({ catalog, snapshot, capabilities, fixture, routes }) => {
+      const start = { documentId: 'sample', revision: 1, host: 'browser', role: 'operator',
+        session: 'Offline replay', connected: false, page: 'History',
+        breadcrumb: 'Reports / History', devices: [], document: {
+          total: fixture.eventLog.records.length + fixture.eventLog.actions.records.length,
+          dropped: fixture.eventLog.actions.dropped + fixture.eventLog.targets.dropped + fixture.eventLog.rules.dropped,
+        } };
+      const frame = WorkspaceFrame.mount(document, {
+        initial: start,
+        fetch: async () => ({ status: 503, json: async () => ({ error: 'Offline' }) }),
+      });
+      document.querySelector('.stage').hidden = true;
+      const heading = document.createElement('div');
+      heading.className = 'stage';
+      heading.textContent = 'Reports';
+      document.querySelector('#page-name').before(heading);
+      window.events = [];
+      window.queries = [];
+      window.view = await WorkspaceRoutes.createRouter(routes).mountPage('history', CCHistory,
+        document.querySelector('#document'), {
+          ...start, fixture, capabilities, registry: CCCommandRegistry.createRegistry(snapshot, catalog),
+          requestStop: frame.requestStop,
+          emit(event) { events.push(event); },
+          queryFixture(url, query, rows) {
+            if (url !== '/api/work/query') throw Error('Unexpected query');
+            queries.push({ query, rows });
+            if (query.expression) return { revision: query.revision, requestRevision: query.requestRevision,
+              valid: false, diagnostic: { start: 0, end: query.expression.length } };
+            return { revision: query.revision, requestRevision: query.requestRevision,
+              valid: true, page: rows, total: rows.length, matched: rows.length, nextCursor: null };
+          },
         });
-        document.querySelector('.stage').hidden = true;
-        const heading = document.createElement('div');
-        heading.className = 'stage';
-        heading.textContent = 'Reports';
-        document.querySelector('#page-name').before(heading);
-        window.events = [];
-        window.queries = [];
-        window.view = await WorkspaceRoutes.createRouter(routes).mountPage('history', CCHistory,
-          document.querySelector('#document'), {
-            ...start, fixture, capabilities, registry: CCCommandRegistry.createRegistry(snapshot, catalog),
-            requestStop: frame.requestStop,
-            emit(event) { events.push(event); },
-            queryFixture(url, query, rows) {
-              if (url !== '/api/work/query') throw Error('Unexpected query');
-              queries.push({ query, rows });
-              if (query.expression) return { revision: query.revision, requestRevision: query.requestRevision,
-                valid: false, diagnostic: { start: 0, end: query.expression.length } };
-              return { revision: query.revision, requestRevision: query.requestRevision,
-                valid: true, page: rows, total: rows.length, matched: rows.length, nextCursor: null };
-            },
-          });
-      }, { catalog, snapshot, capabilities, fixture: sample(), routes });
+    }, { catalog, snapshot, capabilities, fixture: sample(), routes });
 
-      const area = page.locator('.report-history');
-      const button = (name, scope = area) => scope.getByRole('button', { name, exact: true });
-      const tab = name => area.getByRole('tab', { name, exact: true });
-      const dialog = area.getByRole('dialog');
-      const key = name => page.keyboard.press(name);
-      const focused = el => el.evaluate(node => node === document.activeElement);
-      const fits = async () => assert.deepEqual(await area.evaluate(el =>
-        [document.documentElement, el.closest('main'), el, ...el.querySelectorAll('*')]
-          .filter(n => n.clientWidth && !n.closest('.cg-viewport') && n.scrollWidth > n.clientWidth)
-          .map(n => [n.className || n.tagName, n.scrollWidth, n.clientWidth])), []);
-      let revision = 1;
-      const update = (fixture, role = 'operator') => page.evaluate(next => view.update(next),
-        { documentId: 'sample', revision: ++revision, fixture, role });
-      const actions = area.getByRole('region', { name: 'Action history', exact: true }).first();
-      const grid = area.getByRole('grid', { name: 'Action history' });
-      assert.equal(await page.evaluate(() => navigator.onLine), false);
-      assert.equal(await page.locator('#breadcrumb').innerText(), 'Reports / History');
-      assert.equal(await page.locator('#page-name').innerText(), 'History');
-      await grid.locator('[role=gridcell][tabindex="0"]').focus();
-      await key('ArrowRight');
-      await key('ArrowRight');
-      await key('Space');
-      assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Read status');
-      await key('ArrowDown');
-      await key('/');
-      assert.equal(await focused(area.getByLabel('Filter Action history')), true);
-      await page.keyboard.type('bad');
-      await key('Enter');
-      assert.match(await actions.innerText(), /Invalid filter.*Showing all rows/);
-      await key('Escape');
-      assert.equal(await area.getByLabel('Filter Action history').inputValue(), '');
-      await button('Clear', actions).click();
-      await button('Older', actions).click();
-      assert.match(await actions.innerText(), /11–12 of 12/);
-      await button('Newer', actions).click();
-      await button('Clear actions').focus();
-      await key('Enter');
-      assert.equal(await focused(button('Show retained')), true);
-      await button('Refresh').click();
-      assert.match(await actions.innerText(), /12 retained · 12 hidden · 2 dropped/);
-      assert.equal(await grid.count(), 0);
-      await button('Check the chain').focus();
-      await key('Enter');
-      assert.match(await area.innerText(), /Chain check failed at record 2 of 3/);
-      assert.match(await area.innerText(), /Rule outcome uncertain/);
-      assert.equal(await area.locator('.cg-body [role=row]').count(), 10);
-      await fits();
-      const proof = await page.screenshot();
-      const newer = sample();
-      newer.eventLog.actions.records.push({ sequence: 15, action: '<b>New entry</b>', status: 'sent' });
-      newer.eventLog.actions.latest = 15;
-      await update(newer);
-      assert.match(await actions.innerText(), /13 retained · 12 hidden.*<b>New entry<\/b>/s);
-      assert.equal(await actions.locator('b').count(), 0);
-      await button('Show retained').click();
-      assert.match(await actions.innerText(), /13 retained · 0 hidden/);
-      await button('Clear events').click();
-      assert.match(await area.innerText(), /12 retained · 12 hidden · 4 dropped/);
-      await tab('History').focus();
-      await key('ArrowRight');
-      assert.equal(await focused(tab('Stream')), true);
-      await button('Clear live events').click();
-      assert.match(await area.innerText(), /12 retained · 12 hidden/);
-      await key('Tab');
-      await tab('Stream').focus();
-      await key('ArrowRight');
-      assert.equal(await focused(tab('Activity Log')), true);
-      await button('Read session activity').click();
-      assert.match(await area.innerText(), /Broadcast writes 1/);
-      await button('Review export').click();
-      await button('Download JSON · SHARES').click();
-      assert.equal(await focused(button('Cancel export', dialog)), true);
-      await key('Escape');
-      assert.equal(await focused(button('Download JSON · SHARES')), true);
-      await key('Enter');
-      await button('Download JSON · SHARES', dialog).click();
-      const exported = await page.evaluate(() => events.find(event => event.id === 'history.download'));
-      assert.equal(exported.synthetic, true);
-      assert.equal(exported.redacted.chain.first_bad, 1);
-      await button('Cancel export').click();
-      const clear = button('Clear the log… · ERASES · ADMIN');
-      await clear.click();
-      assert.equal(await focused(button('Keep it')), true);
-      assert.equal(await dialog.locator('input[type=password]').isDisabled(), true);
-      await button('Clear the log · ERASES · ADMIN').click();
-      assert.match(await area.innerText(), /Partial clear/);
-      const older = button('Delete older file… · ERASES · ADMIN');
-      await older.click();
-      assert.match(await dialog.innerText(), /older.log/);
-      await update(sample());
-      assert.equal(await dialog.count(), 0);
-      await older.click();
-      await page.evaluate(() => document.dispatchEvent(new CustomEvent('deviceChanged')));
-      assert.equal(await dialog.count(), 0);
-      await update({ ...sample(), accessProved: false });
-      await older.click();
-      assert.equal(await button('Delete this older file · ERASES · ADMIN').isDisabled(), true);
-      await key('Escape');
-      await update(sample(), 'viewer');
-      assert.equal(await clear.isDisabled(), true);
-      assert.equal(await older.isDisabled(), true);
-      await update(sample());
-      await tab('Application Logs').click();
-      const remove = button('Remove · ERASES');
-      assert.equal(await remove.count(), 1);
-      await remove.click();
-      assert.match(await dialog.innerText(), /app-old.log/);
-      await button('Keep file').click();
-      assert.deepEqual(await page.evaluate(() => events.filter(e => e.type === 'simulation').map(e => e.id)),
-        ['history.download', 'history.clear']);
-      assert.doesNotMatch(await page.evaluate(() => JSON.stringify(queries) + document.body.innerHTML), /private-/);
-      await page.setViewportSize({ width: 512, height: 480 });
-      await fits();
-      await tab('History').click();
-      await fits();
-      await tab('Activity Log').click();
-      await clear.click();
-      await fits();
-      await key('Control+Shift+F12');
-      assert.equal(await dialog.count(), 0);
-      await update({ synthetic: true, status: 'denied' });
-      assert.match(await area.innerText(), /Access denied/);
-      await page.evaluate(fixture => view.update({ documentId: 'sample', revision: 1, fixture }), sample());
-      assert.doesNotMatch(await area.innerText(), /older.log/);
-      await update({ ...sample(), synthetic: false });
-      assert.match(await area.innerText(), /marked synthetic session/);
-      await page.evaluate(() => view.destroy());
-      assert.equal(await area.count(), 0);
-      return proof;
-    });
-    fs.writeFileSync(process.env.HISTORY_PROOF, png);
+    const area = page.locator('.report-history');
+    const button = (name, scope = area) => scope.getByRole('button', { name, exact: true });
+    const tab = name => area.getByRole('tab', { name, exact: true });
+    const dialog = area.getByRole('dialog');
+    const key = name => page.keyboard.press(name);
+    const focused = el => el.evaluate(node => node === document.activeElement);
+    const fits = async () => assert.deepEqual(await area.evaluate(el =>
+      [document.documentElement, el.closest('main'), el, ...el.querySelectorAll('*')]
+        .filter(n => n.clientWidth && !n.closest('.cg-viewport') && n.scrollWidth > n.clientWidth)
+        .map(n => [n.className || n.tagName, n.scrollWidth, n.clientWidth])), []);
+    let revision = 1;
+    const update = (fixture, role = 'operator') => page.evaluate(next => view.update(next),
+      { documentId: 'sample', revision: ++revision, fixture, role });
+    const actions = area.getByRole('region', { name: 'Action history', exact: true }).first();
+    const grid = area.getByRole('grid', { name: 'Action history' });
+    assert.equal(await page.evaluate(() => navigator.onLine), false);
+    assert.equal(await page.locator('#breadcrumb').innerText(), 'Reports / History');
+    assert.equal(await page.locator('#page-name').innerText(), 'History');
+    await grid.locator('[role=gridcell][tabindex="0"]').focus();
+    await key('ArrowRight');
+    await key('ArrowRight');
+    await key('Space');
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Read status');
+    await key('ArrowDown');
+    await key('/');
+    assert.equal(await focused(area.getByLabel('Filter Action history')), true);
+    await page.keyboard.type('bad');
+    await key('Enter');
+    assert.match(await actions.innerText(), /Invalid filter.*Showing all rows/);
+    await key('Escape');
+    assert.equal(await area.getByLabel('Filter Action history').inputValue(), '');
+    await button('Clear', actions).click();
+    await button('Older', actions).click();
+    assert.match(await actions.innerText(), /11–12 of 12/);
+    await button('Newer', actions).click();
+    await button('Clear actions').focus();
+    await key('Enter');
+    assert.equal(await focused(button('Show retained')), true);
+    await button('Refresh').click();
+    assert.match(await actions.innerText(), /12 retained · 12 hidden · 2 dropped/);
+    assert.equal(await grid.count(), 0);
+    await button('Check the chain').focus();
+    await key('Enter');
+    assert.match(await area.innerText(), /Chain check failed at record 2 of 3/);
+    assert.match(await area.innerText(), /Rule outcome uncertain/);
+    assert.equal(await area.locator('.cg-body [role=row]').count(), 10);
+    await fits();
+    const proof = await page.screenshot();
+    const newer = sample();
+    newer.eventLog.actions.records.push({ sequence: 15, action: '<b>New entry</b>', status: 'sent' });
+    newer.eventLog.actions.latest = 15;
+    await update(newer);
+    assert.match(await actions.innerText(), /13 retained · 12 hidden.*<b>New entry<\/b>/s);
+    assert.equal(await actions.locator('b').count(), 0);
+    await button('Show retained').click();
+    assert.match(await actions.innerText(), /13 retained · 0 hidden/);
+    await button('Clear events').click();
+    assert.match(await area.innerText(), /12 retained · 12 hidden · 4 dropped/);
+    await tab('History').focus();
+    await key('ArrowRight');
+    assert.equal(await focused(tab('Stream')), true);
+    await button('Clear live events').click();
+    assert.match(await area.innerText(), /12 retained · 12 hidden/);
+    await key('Tab');
+    await tab('Stream').focus();
+    await key('ArrowRight');
+    assert.equal(await focused(tab('Activity Log')), true);
+    await button('Read session activity').click();
+    assert.match(await area.innerText(), /Broadcast writes 1/);
+    await button('Review export').click();
+    await button('Download JSON · SHARES').click();
+    assert.equal(await focused(button('Cancel export', dialog)), true);
+    await key('Escape');
+    assert.equal(await focused(button('Download JSON · SHARES')), true);
+    await key('Enter');
+    await button('Download JSON · SHARES', dialog).click();
+    const exported = await page.evaluate(() => events.find(event => event.id === 'history.download'));
+    assert.equal(exported.synthetic, true);
+    assert.equal(exported.redacted.chain.first_bad, 1);
+    await button('Cancel export').click();
+    const clear = button('Clear the log… · ERASES · ADMIN');
+    await clear.click();
+    assert.equal(await focused(button('Keep it')), true);
+    assert.equal(await dialog.locator('input[type=password]').isDisabled(), true);
+    await button('Clear the log · ERASES · ADMIN').click();
+    assert.match(await area.innerText(), /Partial clear/);
+    const older = button('Delete older file… · ERASES · ADMIN');
+    await older.click();
+    assert.match(await dialog.innerText(), /older.log/);
+    await update(sample());
+    assert.equal(await dialog.count(), 0);
+    await older.click();
+    await page.evaluate(() => document.dispatchEvent(new CustomEvent('deviceChanged')));
+    assert.equal(await dialog.count(), 0);
+    await update({ ...sample(), accessProved: false });
+    await older.click();
+    assert.equal(await button('Delete this older file · ERASES · ADMIN').isDisabled(), true);
+    await key('Escape');
+    await update(sample(), 'viewer');
+    assert.equal(await clear.isDisabled(), true);
+    assert.equal(await older.isDisabled(), true);
+    await update(sample());
+    await tab('Application Logs').click();
+    const remove = button('Remove · ERASES');
+    assert.equal(await remove.count(), 1);
+    await remove.click();
+    assert.match(await dialog.innerText(), /app-old.log/);
+    await button('Keep file').click();
+    assert.deepEqual(await page.evaluate(() => events.filter(e => e.type === 'simulation').map(e => e.id)),
+      ['history.download', 'history.clear']);
+    assert.doesNotMatch(await page.evaluate(() => JSON.stringify(queries) + document.body.innerHTML), /private-/);
+    await page.setViewportSize({ width: 512, height: 480 });
+    await fits();
+    await tab('History').click();
+    await fits();
+    await tab('Activity Log').click();
+    await clear.click();
+    await fits();
+    await key('Control+Shift+F12');
+    assert.equal(await dialog.count(), 0);
+    await update({ synthetic: true, status: 'denied' });
+    assert.match(await area.innerText(), /Access denied/);
+    await page.evaluate(fixture => view.update({ documentId: 'sample', revision: 1, fixture }), sample());
+    assert.doesNotMatch(await area.innerText(), /older.log/);
+    await update({ ...sample(), synthetic: false });
+    assert.match(await area.innerText(), /marked synthetic session/);
+    await page.evaluate(() => view.destroy());
+    assert.equal(await area.count(), 0);
+    return proof;
   });
-}
+  if (process.env.HISTORY_PROOF) fs.writeFileSync(process.env.HISTORY_PROOF, png);
+});

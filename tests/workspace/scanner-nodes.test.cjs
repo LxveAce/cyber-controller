@@ -61,7 +61,7 @@ test('the registry checks fixture access, role, target, revision and consequence
   assert.ok(registry.reason('scanners.folder', { ...current, capabilities: { fixture: true } }));
 });
 
-if (process.env.SCANNER_NODES_PROOF) test('offline shell, keyboard, reviews and responsive panes', async t => {
+test('offline shell, keyboard, reviews and responsive panes', async t => {
   const { chromium } = require('playwright-core');
   const { withOfflinePage } = require('./headless.cjs');
   const browser = await chromium.launch({ channel: 'chrome', headless: true,
@@ -205,5 +205,5 @@ if (process.env.SCANNER_NODES_PROOF) test('offline shell, keyboard, reviews and 
       assert.equal(await root.innerText(), '');
       return proof;
     });
-  fs.writeFileSync(process.env.SCANNER_NODES_PROOF, png);
+  if (process.env.SCANNER_NODES_PROOF) fs.writeFileSync(process.env.SCANNER_NODES_PROOF, png);
 });

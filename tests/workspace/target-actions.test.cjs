@@ -90,151 +90,149 @@ test('receipt wording preserves uncertainty, partial writes and separate consent
   assert.match(actions.outcome(null, request), /unknown/i);
 });
 
-if (process.env.TARGET_ACTIONS_PROOF) {
-  test('offline shell reviews one visible selection and cancels stale consent', async t => {
-    const { chromium } = require('playwright-core');
-    const { withOfflinePage } = require('./headless.cjs');
-    const browser = await chromium.launch({ channel: 'chrome', headless: true,
-      args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'] });
-    t.after(() => browser.close());
-    const read = file => fs.readFileSync(path.join(dir, file), 'utf8');
-    const html = read('shell.html').replace('{{ frame | tojson }}', read('kit/frame.json'))
-      .replace('{% if standalone %} data-standalone{% endif %}', ' data-workspace');
-    const png = await withOfflinePage(browser, { viewport: { width: 1440, height: 900 } },
-      { html, fixtures: {}, mount() {} }, async page => {
-        const pane = 'pages/scan/target-actions';
-        for (const module of ['kit/tokens', 'kit/frame', 'kit/grid', pane]) {
-          await page.addStyleTag({ content: read(module + '.css') });
-        }
-        for (const module of ['kit/registry', 'kit/routes', 'kit/frame', 'kit/grid', pane]) {
-          await page.addScriptTag({ content: read(module + '.js') });
-        }
-        await page.evaluate(({ catalog, snapshot, fixture }) => {
-          const start = { documentId: 'pool', revision: 1, host: 'browser', role: 'operator',
-            session: 'Offline sample', connected: true, page: 'Targets', breadcrumb: 'Scan / Targets / Actions',
-            devices: [], document: {} };
-          const frame = WorkspaceFrame.mount(document);
-          let frameRevision = 1;
-          frame.update(start);
-          document.querySelector('.stage').hidden = true;
-          const scan = document.createElement('h3');
-          scan.textContent = 'Scan';
-          document.querySelector('#page-name').before(scan);
-          window.calls = [];
-          window.view = WorkspaceRoutes.mountComponent(CCTargetActions, document.querySelector('#document'), {
-            ...start, fixture, registry: CCCommandRegistry.createRegistry(snapshot, catalog),
-            requestStop() { window.stopRequested = true; },
-            emit(event) {
-              if (event.type === 'status') frame.update({ ...start, revision: ++frameRevision,
-                document: { shown: event.matched, total: event.total, selected: event.selected,
-                  dropped: event.dropped } });
-            },
-            queryFixture(url, q, rows) {
-              if (url !== '/api/work/query') throw Error('Unexpected query');
-              if (window.changedSource) rows[0].device_source = 'Replacement';
-              const filtered = q.expression === 'age <= 45' ? rows.filter(r => r.age <= 45) : rows;
-              return { valid: true, revision: q.revision, requestRevision: q.requestRevision,
-                matched: filtered.length, total: rows.length, page: filtered, nextCursor: null };
-            },
-            simulate(event) {
-              calls.push(event);
-              if (window.hold) return new Promise(resolve => window.finish = resolve);
-              return window.reply;
-            },
-          });
-        }, { catalog, snapshot, fixture: sample() });
-        const area = page.locator('.target-actions');
-        const button = name => area.getByRole('button', { name, exact: true });
-        const cell = name => area.getByRole('gridcell', { name, exact: true });
-        const keypress = k => page.keyboard.press(k);
-        const dialog = area.getByRole('dialog');
-        const update = (revision, fixture, extra = {}) => page.evaluate(next => view.update(next),
-          { documentId: 'pool', revision, fixture, ...extra });
-        const fits = async () => assert.deepEqual(await area.evaluate(el =>
-          [document.documentElement, el.closest('main'), el, ...el.querySelectorAll('*')]
-            .filter(n => !n.closest('.cg-viewport') && n.clientWidth && n.scrollWidth > n.clientWidth)
-            .map(n => n.className || n.tagName)), []);
-        await cell('Orchard').focus();
-        await keypress('Space');
-        const run = button('Review action · TX · lab-only');
-        await run.focus();
-        await keypress('Enter');
-        assert.equal(await dialog.getByRole('button', { name: 'Cancel' }).evaluate(el =>
-          el === document.activeElement), true);
-        assert.match(await dialog.innerText(), /Sample second line/);
-        await fits();
-        await keypress('Escape');
-        assert.ok(await run.evaluate(el => el === document.activeElement));
-        await button('Export').click();
-        assert.match(await dialog.innerText(), /selected rows only/);
-        assert.ok((await dialog.innerText()).includes(key));
-        await keypress('Escape');
-        await button('Export CSV… · WRITES').click();
-        assert.match(await dialog.innerText(), /Export all 2 targets/);
-        await keypress('Escape');
-        await run.click();
-        const changed = sample();
-        changed.boardRows[0].mac = 'other';
-        await update(2, changed);
-        assert.equal(await dialog.count(), 0);
-        await cell('Orchard').click();
-        assert.ok(await run.isDisabled());
-        assert.match(await area.innerText(), /identity/i);
-        assert.equal(await page.evaluate(() => calls.length), 0);
-        await update(3, sample());
-        await cell('<b>Sample</b>').click();
-        assert.equal(await area.locator('b').count(), 0);
-        await area.getByLabel('Live view', { exact: false }).check();
-        await area.getByText(/1 hidden/).first().waitFor();
-        assert.ok(await button('Copy MAC').isDisabled());
-        await cell('Orchard').click();
-        await run.click();
-        await page.evaluate(() => window.reply = { number_doubt: true, label: 'Check row again' });
-        await button('Simulate action').click();
-        assert.match(await dialog.innerText(), /Check row again/);
-        assert.equal(await page.evaluate(() => calls.length), 1);
-        await page.evaluate(() => window.reply = { status: 'unknown', written: 1, of: 2 });
-        await button('Acknowledge row and simulate').click();
-        assert.match(await area.innerText(), /Uncertain.*1 of 2/);
-        assert.equal(await page.evaluate(() => calls[1].request.acknowledge_number_doubt), true);
-        await area.getByLabel('Live view', { exact: false }).uncheck();
-        await cell('<b>Sample</b>').waitFor();
-        await run.focus();
-        const proof = await page.screenshot();
-        await run.click();
-        await button('STOP ALL').click();
-        assert.ok(await page.evaluate(() => window.stopRequested));
-        assert.equal(await dialog.count(), 0);
-        assert.match(await area.innerText(), /Uncertain write/);
-        assert.equal(await page.evaluate(() => calls.length), 2);
-        await button('Clear Pool · ERASES').click();
-        assert.match(await dialog.innerText(), /2 targets/);
-        await keypress('Escape');
-        await page.evaluate(() => window.hold = true);
-        await run.click();
-        await button('Simulate action').click();
-        await update(4, sample(), { role: 'viewer' });
-        await page.evaluate(() => finish({ sent: 0, error: 'Late reply' }));
-        await cell('Orchard').waitFor();
-        assert.doesNotMatch(await area.innerText(), /Late reply|lab-only|Clear Pool/);
-        await page.setViewportSize({ width: 640, height: 720 });
-        await fits();
-        await update(5, sample(), { role: 'operator' });
-        await cell('Orchard').click();
-        await run.click();
-        await fits();
-        await page.evaluate(() => window.changedSource = true);
-        await update(6, sample());
-        await cell('Orchard').click();
-        assert.match(await area.innerText(), /Target identity changed/);
-        assert.ok(await button('Copy MAC').isDisabled());
-        assert.equal(await run.count(), 0);
-        await update(7, sample(), { denied: true });
-        assert.doesNotMatch(await area.innerText(), /Orchard/);
-        await page.evaluate(() => view.destroy());
-        assert.equal(await area.count(), 0);
-        return proof;
-      });
-    fs.writeFileSync(process.env.TARGET_ACTIONS_PROOF, png);
-  });
-}
+test('offline shell reviews one visible selection and cancels stale consent', async t => {
+  const { chromium } = require('playwright-core');
+  const { withOfflinePage } = require('./headless.cjs');
+  const browser = await chromium.launch({ channel: 'chrome', headless: true,
+    args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'] });
+  t.after(() => browser.close());
+  const read = file => fs.readFileSync(path.join(dir, file), 'utf8');
+  const html = read('shell.html').replace('{{ frame | tojson }}', read('kit/frame.json'))
+    .replace('{% if standalone %} data-standalone{% endif %}', ' data-workspace');
+  const png = await withOfflinePage(browser, { viewport: { width: 1440, height: 900 } },
+    { html, fixtures: {}, mount() {} }, async page => {
+      const pane = 'pages/scan/target-actions';
+      for (const module of ['kit/tokens', 'kit/frame', 'kit/grid', pane]) {
+        await page.addStyleTag({ content: read(module + '.css') });
+      }
+      for (const module of ['kit/registry', 'kit/routes', 'kit/frame', 'kit/grid', pane]) {
+        await page.addScriptTag({ content: read(module + '.js') });
+      }
+      await page.evaluate(({ catalog, snapshot, fixture }) => {
+        const start = { documentId: 'pool', revision: 1, host: 'browser', role: 'operator',
+          session: 'Offline sample', connected: true, page: 'Targets', breadcrumb: 'Scan / Targets / Actions',
+          devices: [], document: {} };
+        const frame = WorkspaceFrame.mount(document);
+        let frameRevision = 1;
+        frame.update(start);
+        document.querySelector('.stage').hidden = true;
+        const scan = document.createElement('h3');
+        scan.textContent = 'Scan';
+        document.querySelector('#page-name').before(scan);
+        window.calls = [];
+        window.view = WorkspaceRoutes.mountComponent(CCTargetActions, document.querySelector('#document'), {
+          ...start, fixture, registry: CCCommandRegistry.createRegistry(snapshot, catalog),
+          requestStop() { window.stopRequested = true; },
+          emit(event) {
+            if (event.type === 'status') frame.update({ ...start, revision: ++frameRevision,
+              document: { shown: event.matched, total: event.total, selected: event.selected,
+                dropped: event.dropped } });
+          },
+          queryFixture(url, q, rows) {
+            if (url !== '/api/work/query') throw Error('Unexpected query');
+            if (window.changedSource) rows[0].device_source = 'Replacement';
+            const filtered = q.expression === 'age <= 45' ? rows.filter(r => r.age <= 45) : rows;
+            return { valid: true, revision: q.revision, requestRevision: q.requestRevision,
+              matched: filtered.length, total: rows.length, page: filtered, nextCursor: null };
+          },
+          simulate(event) {
+            calls.push(event);
+            if (window.hold) return new Promise(resolve => window.finish = resolve);
+            return window.reply;
+          },
+        });
+      }, { catalog, snapshot, fixture: sample() });
+      const area = page.locator('.target-actions');
+      const button = name => area.getByRole('button', { name, exact: true });
+      const cell = name => area.getByRole('gridcell', { name, exact: true });
+      const keypress = k => page.keyboard.press(k);
+      const dialog = area.getByRole('dialog');
+      const update = (revision, fixture, extra = {}) => page.evaluate(next => view.update(next),
+        { documentId: 'pool', revision, fixture, ...extra });
+      const fits = async () => assert.deepEqual(await area.evaluate(el =>
+        [document.documentElement, el.closest('main'), el, ...el.querySelectorAll('*')]
+          .filter(n => !n.closest('.cg-viewport') && n.clientWidth && n.scrollWidth > n.clientWidth)
+          .map(n => n.className || n.tagName)), []);
+      await cell('Orchard').focus();
+      await keypress('Space');
+      const run = button('Review action · TX · lab-only');
+      await run.focus();
+      await keypress('Enter');
+      assert.equal(await dialog.getByRole('button', { name: 'Cancel' }).evaluate(el =>
+        el === document.activeElement), true);
+      assert.match(await dialog.innerText(), /Sample second line/);
+      await fits();
+      await keypress('Escape');
+      assert.ok(await run.evaluate(el => el === document.activeElement));
+      await button('Export').click();
+      assert.match(await dialog.innerText(), /selected rows only/);
+      assert.ok((await dialog.innerText()).includes(key));
+      await keypress('Escape');
+      await button('Export CSV… · WRITES').click();
+      assert.match(await dialog.innerText(), /Export all 2 targets/);
+      await keypress('Escape');
+      await run.click();
+      const changed = sample();
+      changed.boardRows[0].mac = 'other';
+      await update(2, changed);
+      assert.equal(await dialog.count(), 0);
+      await cell('Orchard').click();
+      assert.ok(await run.isDisabled());
+      assert.match(await area.innerText(), /identity/i);
+      assert.equal(await page.evaluate(() => calls.length), 0);
+      await update(3, sample());
+      await cell('<b>Sample</b>').click();
+      assert.equal(await area.locator('b').count(), 0);
+      await area.getByLabel('Live view', { exact: false }).check();
+      await area.getByText(/1 hidden/).first().waitFor();
+      assert.ok(await button('Copy MAC').isDisabled());
+      await cell('Orchard').click();
+      await run.click();
+      await page.evaluate(() => window.reply = { number_doubt: true, label: 'Check row again' });
+      await button('Simulate action').click();
+      assert.match(await dialog.innerText(), /Check row again/);
+      assert.equal(await page.evaluate(() => calls.length), 1);
+      await page.evaluate(() => window.reply = { status: 'unknown', written: 1, of: 2 });
+      await button('Acknowledge row and simulate').click();
+      assert.match(await area.innerText(), /Uncertain.*1 of 2/);
+      assert.equal(await page.evaluate(() => calls[1].request.acknowledge_number_doubt), true);
+      await area.getByLabel('Live view', { exact: false }).uncheck();
+      await cell('<b>Sample</b>').waitFor();
+      await run.focus();
+      const proof = await page.screenshot();
+      await run.click();
+      await button('STOP ALL').click();
+      assert.ok(await page.evaluate(() => window.stopRequested));
+      assert.equal(await dialog.count(), 0);
+      assert.match(await area.innerText(), /Uncertain write/);
+      assert.equal(await page.evaluate(() => calls.length), 2);
+      await button('Clear Pool · ERASES').click();
+      assert.match(await dialog.innerText(), /2 targets/);
+      await keypress('Escape');
+      await page.evaluate(() => window.hold = true);
+      await run.click();
+      await button('Simulate action').click();
+      await update(4, sample(), { role: 'viewer' });
+      await page.evaluate(() => finish({ sent: 0, error: 'Late reply' }));
+      await cell('Orchard').waitFor();
+      assert.doesNotMatch(await area.innerText(), /Late reply|lab-only|Clear Pool/);
+      await page.setViewportSize({ width: 640, height: 720 });
+      await fits();
+      await update(5, sample(), { role: 'operator' });
+      await cell('Orchard').click();
+      await run.click();
+      await fits();
+      await page.evaluate(() => window.changedSource = true);
+      await update(6, sample());
+      await cell('Orchard').click();
+      assert.match(await area.innerText(), /Target identity changed/);
+      assert.ok(await button('Copy MAC').isDisabled());
+      assert.equal(await run.count(), 0);
+      await update(7, sample(), { denied: true });
+      assert.doesNotMatch(await area.innerText(), /Orchard/);
+      await page.evaluate(() => view.destroy());
+      assert.equal(await area.count(), 0);
+      return proof;
+    });
+  if (process.env.TARGET_ACTIONS_PROOF) fs.writeFileSync(process.env.TARGET_ACTIONS_PROOF, png);
+});

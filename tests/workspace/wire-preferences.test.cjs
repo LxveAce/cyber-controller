@@ -11,9 +11,8 @@ const origin = "https://workspace.invalid";
 const path = "/work/settings/preferences";
 const state = "/api/work/state";
 
-test("review display changes in the shell and restore only the signed-in profile", {
-  skip: !process.env.CC_ISO_HOME && "Requires an isolated home"
-}, async t => {
+test("review display changes in the shell and restore only the signed-in profile", async t => {
+  assert.ok(process.env.CC_ISO_HOME, "Needs an isolated home");
   const browser = await chromium.launch({channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
   const app = spawn("py", ["-3.12", "-u", "-m", "tests.workspace.test_wire_preferences"],

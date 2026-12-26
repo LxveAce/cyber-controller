@@ -65,7 +65,7 @@ test('only explicit creation reports Done, and no receipt verifies a board flash
   assert.match(protection.receipt(done, { build_dir: '', armed: true, brick: true }), /preview.*ARM.*T2/);
 });
 
-if (process.env.PROTECTION_PROOF) test('offline workspace reviews, refusals, keyboard and overflow', async t => {
+test('offline workspace reviews, refusals, keyboard and overflow', async t => {
   const { chromium } = require('playwright-core');
   const { withOfflinePage } = require('./headless.cjs');
   const browser = await chromium.launch({ channel: 'chrome', headless: true,
@@ -248,5 +248,5 @@ if (process.env.PROTECTION_PROOF) test('offline workspace reviews, refusals, key
     assert.equal(await area.count(), 0);
     return proof;
   });
-  fs.writeFileSync(process.env.PROTECTION_PROOF, png, { flag: 'wx' });
+  if (process.env.PROTECTION_PROOF) fs.writeFileSync(process.env.PROTECTION_PROOF, png, { flag: 'wx' });
 });

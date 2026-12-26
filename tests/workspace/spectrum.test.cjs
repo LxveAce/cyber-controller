@@ -93,8 +93,7 @@ test('empty, failed and mismatched results cannot establish a completed reading'
   assert.equal(spectrum.readSweep(sweep, { ...request, stop_hz: 93000000 }), null);
 });
 
-const proof = process.env.SPECTRUM_PROOF;
-if (proof || process.env.SPECTRUM_HEADLESS) test('offline shell exercises saved and simulated sweeps', async t => {
+test('offline shell exercises saved and simulated sweeps', async t => {
   const { chromium } = require('playwright-core');
   const { withOfflinePage } = require('./headless.cjs');
   const browser = await chromium.launch({ channel: 'chrome', headless: true,
@@ -282,5 +281,6 @@ if (proof || process.env.SPECTRUM_HEADLESS) test('offline shell exercises saved 
   }
   await exercise({ viewport: { width: 512, height: 384 }, deviceScaleFactor: 2, reducedMotion: 'reduce' });
   const png = await exercise({ viewport: { width: 1440, height: 900 } });
+  const proof = process.env.SPECTRUM_PROOF;
   if (proof) fs.writeFileSync(proof, png, { flag: 'wx' });
 });

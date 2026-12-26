@@ -119,7 +119,7 @@ function specimen() {
 }
 
 test('offline shell draws disjoint runs and preserves keyboard, access and layout boundaries',
-  { skip: !process.env.TRAILS_PROOF && !process.env.TRAILS_HEADLESS }, async t => {
+  async t => {
     const browser = await require('playwright-core').chromium.launch({ headless: true, channel: 'chrome',
       args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'] });
     t.after(() => browser.close());

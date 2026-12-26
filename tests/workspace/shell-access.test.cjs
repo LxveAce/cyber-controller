@@ -11,18 +11,9 @@ const inventory = origin + "/work/devices/inventory";
 const intent = "/api/broadcast/intent";
 
 async function workspace(t) {
-  let browser;
-  try {
-    const {chromium} = require("playwright-core");
-    browser = await chromium.launch({channel: "chrome", headless: true,
-      args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
-  } catch (error) {
-    if (error.code === "MODULE_NOT_FOUND" || /distribution .*not found|executable doesn't exist|ENOENT/i.test(error.message)) {
-      t.skip("The headless browser is unavailable.");
-      return;
-    }
-    throw error;
-  }
+  const {chromium} = require("playwright-core");
+  const browser = await chromium.launch({channel: "chrome", headless: true,
+    args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
   const app = spawn("py", ["-3.12", "-u", "-m", "tests.workspace.test_shell_access"], {
     windowsHide: true, stdio: ["pipe", "pipe", "inherit"]
   });

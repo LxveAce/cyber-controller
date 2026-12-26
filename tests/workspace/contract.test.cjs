@@ -334,9 +334,7 @@ async function stopDuringSend(browser) {
   }
 }
 
-test("offline route, keyboard, symbols, contrast, overflow and layout isolation", {
-  skip: !process.env.KIT_PROOF && !process.env.KIT_HEADLESS && "Set KIT_HEADLESS with playwright-core available"
-}, async t => {
+test("offline route, keyboard, symbols, contrast, overflow and layout isolation", async t => {
   const { chromium } = require("playwright-core");
   const browser = await chromium.launch({ channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });

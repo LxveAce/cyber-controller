@@ -108,7 +108,7 @@ async function bounds(page) {
   }));
 }
 
-if (process.env.HELP_PROOF) test("Offline shell, keyboard, report review and responsive layout", async t => {
+test("Offline shell, keyboard, report review and responsive layout", async t => {
   const { chromium } = require("playwright-core");
   const browser = await chromium.launch({ channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
@@ -255,5 +255,5 @@ if (process.env.HELP_PROOF) test("Offline shell, keyboard, report review and res
     assert.equal(await root.count(), 0);
     return proof;
   });
-  if (process.env.HELP_PROOF !== "check") fs.writeFileSync(process.env.HELP_PROOF, png, { flag: "wx" });
+  if (process.env.HELP_PROOF) fs.writeFileSync(process.env.HELP_PROOF, png, { flag: "wx" });
 });

@@ -28,13 +28,7 @@ test("the peer report shares the LoRa registry without changing listener access"
 });
 
 test("keyboard and button read the live session once each and refuse an expired document", async t => {
-  let chromium;
-  try {
-    ({ chromium } = require("playwright-core"));
-  } catch (error) {
-    if (process.env.RADIOS_PROOF || error.code !== "MODULE_NOT_FOUND") throw error;
-    return t.skip("playwright-core is unavailable");
-  }
+  const { chromium } = require("playwright-core");
   const browser = await chromium.launch({ channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
   t.after(() => browser.close());

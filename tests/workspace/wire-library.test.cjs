@@ -10,7 +10,6 @@ const test = require("node:test");
 const address = "/work/capture/library";
 const invoke = "/api/work/invoke";
 const origin = "https://workspace.invalid";
-const proof = process.env.WIRE_LIBRARY_PROOF;
 
 test("Library uses one local read with classified file inputs", () => {
   const root = "../../src/ui/web/workspace/";
@@ -24,17 +23,9 @@ test("Library uses one local read with classified file inputs", () => {
 });
 
 test("one keyboard delivery, new evidence per selection, stale refusal and teardown", async t => {
-  let browser;
-  try {
-    const {chromium} = require("playwright-core");
-    browser = await chromium.launch({headless: true, channel: "chrome",
-      args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
-  } catch (error) {
-    if (!proof && /Cannot find module|not installed|doesn't exist|ENOENT/.test(error.message)) {
-      return t.skip("Headless Chrome and playwright-core are required.");
-    }
-    throw error;
-  }
+  const {chromium} = require("playwright-core");
+  const browser = await chromium.launch({headless: true, channel: "chrome",
+    args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
   t.after(() => browser.close());
   const server = spawn("py", ["-3.12", "-u", "-m", "tests.workspace.test_wire_library"],
     {windowsHide: true, stdio: ["pipe", "pipe", "ignore"]});
@@ -120,6 +111,7 @@ test("one keyboard delivery, new evidence per selection, stale refusal and teard
   await open.press("Enter");
   await check(2);
   assert.equal(posts[1].result.survey.name, "south.csv");
+  const proof = process.env.WIRE_LIBRARY_PROOF;
   const screenshot = proof && await page.screenshot();
 
   const stale = posts[0].message;

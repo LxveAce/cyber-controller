@@ -105,8 +105,7 @@ test('CSV protects spreadsheet readers while JSONL preserves the original record
   assert.throws(() => decoders.exportText([row], 'html'));
 });
 
-const proof = process.env.DECODERS_PROOF;
-if (proof || process.env.DECODERS_HEADLESS) test('offline shell, keyboard, job review, counts and overflow', async t => {
+test('offline shell, keyboard, job review, counts and overflow', async t => {
   const { chromium } = require('playwright-core');
   const { withOfflinePage } = require('./headless.cjs');
   const browser = await chromium.launch({ channel: 'chrome', headless: true,
@@ -261,5 +260,6 @@ if (proof || process.env.DECODERS_HEADLESS) test('offline shell, keyboard, job r
   }
   await exercise({ viewport: { width: 512, height: 384 }, deviceScaleFactor: 2, reducedMotion: 'reduce' });
   const png = await exercise({ viewport: { width: 1440, height: 900 } });
+  const proof = process.env.DECODERS_PROOF;
   if (proof) fs.writeFileSync(proof, png, { flag: 'wx' });
 });

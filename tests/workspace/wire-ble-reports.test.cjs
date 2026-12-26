@@ -7,13 +7,7 @@ const {createInterface} = require("node:readline");
 const test = require("node:test");
 
 async function openPage(t, simulated) {
-  let chromium;
-  try {
-    ({chromium} = require("playwright-core"));
-  } catch {
-    t.skip("Playwright unavailable.");
-    return;
-  }
+  const {chromium} = require("playwright-core");
   const browser = await chromium.launch({channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
   const driver = simulated ? ["tests.workspace.wifi_shell", "ble"] : ["tests.workspace.test_wire_ble_reports"];

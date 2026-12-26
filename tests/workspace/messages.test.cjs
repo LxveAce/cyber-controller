@@ -219,20 +219,18 @@ async function exercise(page, harness, theme) {
   return png;
 }
 
-if (process.env.MESSAGES_PROOF || process.env.MESSAGES_HEADLESS) {
-  test("offline shell supports keyboard review, stop, revocation and narrow layouts", async t => {
-    const { chromium } = require("playwright-core");
-    const browser = await chromium.launch({ channel: "chrome", headless: true,
-      args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
-    t.after(() => browser.close());
-    let png;
-    for (const [theme, width, height] of [["dark", 1440, 900], ["light", 1024, 768], ["forced", 512, 384]]) {
-      const options = { viewport: { width, height }, reducedMotion: "reduce",
-        forcedColors: theme === "forced" ? "active" : "none", deviceScaleFactor: theme === "forced" ? 2 : 1 };
-      const image = await withOfflinePage(browser, options, specimen(), (page, harness) => exercise(page, harness, theme));
-      if (image) png = image;
-      t.diagnostic(theme + " keyboard and overflow passed at " + width + " × " + height);
-    }
-    if (process.env.MESSAGES_PROOF) writeFileSync(process.env.MESSAGES_PROOF, png, { flag: "wx" });
-  });
-}
+test("offline shell supports keyboard review, stop, revocation and narrow layouts", async t => {
+  const { chromium } = require("playwright-core");
+  const browser = await chromium.launch({ channel: "chrome", headless: true,
+    args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
+  t.after(() => browser.close());
+  let png;
+  for (const [theme, width, height] of [["dark", 1440, 900], ["light", 1024, 768], ["forced", 512, 384]]) {
+    const options = { viewport: { width, height }, reducedMotion: "reduce",
+      forcedColors: theme === "forced" ? "active" : "none", deviceScaleFactor: theme === "forced" ? 2 : 1 };
+    const image = await withOfflinePage(browser, options, specimen(), (page, harness) => exercise(page, harness, theme));
+    if (image) png = image;
+    t.diagnostic(theme + " keyboard and overflow passed at " + width + " × " + height);
+  }
+  if (process.env.MESSAGES_PROOF) writeFileSync(process.env.MESSAGES_PROOF, png, { flag: "wx" });
+});

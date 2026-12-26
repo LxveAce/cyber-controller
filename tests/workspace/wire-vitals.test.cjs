@@ -30,22 +30,9 @@ test("Inventory offers one standalone read in the grid and document", () => {
 });
 
 test("keyboard and panel submit saved replies through the signed-in workspace", async t => {
-  let chromium;
-  try {
-    ({ chromium } = require("playwright-core"));
-  } catch {
-    return t.skip("Could not load playwright-core");
-  }
-  let browser;
-  try {
-    browser = await chromium.launch({ channel: "chrome", headless: true,
-      args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
-  } catch (error) {
-    if (/distribution 'chrome' is not found|executable doesn't exist|spawn .*ENOENT/i.test(error.message)) {
-      return t.skip("Chrome is not installed");
-    }
-    throw error;
-  }
+  const { chromium } = require("playwright-core");
+  const browser = await chromium.launch({ channel: "chrome", headless: true,
+    args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
   t.after(() => browser.close());
   const python = spawn("py", ["-3.12", "-m", "tests.workspace.test_wire_vitals"],
     { windowsHide: true, stdio: ["pipe", "pipe", "inherit"] });

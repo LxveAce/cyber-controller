@@ -180,140 +180,138 @@ async function preview({ catalog, snapshot, routes }) {
   window.view = await router.mountPage('map-files', CCMapFiles, document.querySelector('#document'), ctx);
 }
 
-if (process.env.MAP_FILES_PROOF || process.env.MAP_FILES_HEADLESS) {
-  test('offline shell handles keyboard, cache gaps, one-time review, file pages and stale replies', async t => {
-    const { chromium } = require('playwright-core');
-    const { withOfflinePage } = require('./headless.cjs');
-    const browser = await chromium.launch({ channel: 'chrome', headless: true,
-      args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'] });
-    t.after(() => browser.close());
-    const viewport = { width: 1360, height: 860 };
-    const png = await withOfflinePage(browser, { viewport }, specimen(), async page => {
-      await page.evaluate(preview, { catalog, snapshot, routes });
-      const panel = page.locator('.map-files');
-      const command = key => panel.locator('[data-command="map-files.' + key + '"]');
-      const press = key => page.keyboard.press(key);
-      const tab = async key => {
-        await press('Tab');
-        assert.ok(await command(key).evaluate(el => el === document.activeElement &&
-          el.matches(':focus-visible') && getComputedStyle(el).outlineStyle !== 'none'), key);
-      };
-      const overflow = async () => assert.deepEqual(await page.evaluate(() =>
-        ['html', 'main', '#document', '.map-files', '.mf-bar', '.mf-line', '.mf-table'].flatMap(selector =>
-          [...document.querySelectorAll(selector)].filter(el => el.scrollWidth > el.clientWidth)
-            .map(el => [selector, el.scrollWidth, el.clientWidth]))), []);
-      const confirm = async key => {
-        await command(key).click();
-        assert.equal(await page.locator('dialog[open] :focus').textContent(), 'Cancel');
-        await press('Tab');
-        await press('Enter');
-      };
-      await command('retry').click();
-      await panel.locator('svg[role="img"] path').waitFor();
-      assert.match(await panel.innerText(), /Natural Earth · public domain/);
-      const bounds = panel.getByLabel('Area', { exact: true }).first();
-      await bounds.fill('1,,3,4');
+test('offline shell handles keyboard, cache gaps, one-time review, file pages and stale replies', async t => {
+  const { chromium } = require('playwright-core');
+  const { withOfflinePage } = require('./headless.cjs');
+  const browser = await chromium.launch({ channel: 'chrome', headless: true,
+    args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'] });
+  t.after(() => browser.close());
+  const viewport = { width: 1360, height: 860 };
+  const png = await withOfflinePage(browser, { viewport }, specimen(), async page => {
+    await page.evaluate(preview, { catalog, snapshot, routes });
+    const panel = page.locator('.map-files');
+    const command = key => panel.locator('[data-command="map-files.' + key + '"]');
+    const press = key => page.keyboard.press(key);
+    const tab = async key => {
+      await press('Tab');
+      assert.ok(await command(key).evaluate(el => el === document.activeElement &&
+        el.matches(':focus-visible') && getComputedStyle(el).outlineStyle !== 'none'), key);
+    };
+    const overflow = async () => assert.deepEqual(await page.evaluate(() =>
+      ['html', 'main', '#document', '.map-files', '.mf-bar', '.mf-line', '.mf-table'].flatMap(selector =>
+        [...document.querySelectorAll(selector)].filter(el => el.scrollWidth > el.clientWidth)
+          .map(el => [selector, el.scrollWidth, el.clientWidth]))), []);
+    const confirm = async key => {
+      await command(key).click();
+      assert.equal(await page.locator('dialog[open] :focus').textContent(), 'Cancel');
+      await press('Tab');
       await press('Enter');
-      assert.match(await panel.innerText(), /Enter S,W,N,E/);
-      await bounds.fill('-20,-20,20,20');
-      await press('Enter');
-      await command('world').click();
-      assert.equal(await bounds.inputValue(), '');
-      await command('coarse').focus();
-      await tab('tiles');
-      await press('Enter');
-      assert.equal(await page.evaluate(() => calls.length), 2);
-      const area = panel.getByLabel('Area', { exact: true }).last();
-      await area.fill('-20,-20,20,20');
-      await tab('show');
-      await press('Enter');
-      await panel.getByText(/Partial ·/).waitFor();
-      assert.match(await panel.innerText(), /1 missing · 1 failed/);
-      assert.match(await panel.innerText(), /© OpenStreetMap contributors © CARTO/);
-      await overflow();
-      await confirm('source');
-      assert.equal(await page.evaluate(() => calls.at(-1).body.missing.length), 1);
-      await command('download').click();
-      await press('Escape');
-      await page.locator('dialog[open]').waitFor({ state: 'detached' });
-      assert.equal(await page.evaluate(() => calls.at(-1).body.action), 'review');
-      await confirm('download');
-      assert.deepEqual(await page.evaluate(() => calls.at(-1).body),
-        { action: 'download', review: 'sample', count: 1, confirm: true });
-      assert.match(await panel.innerText(), /1 saved · 0 already cached/);
-      assert.ok(await command('download').isHidden());
-      await page.evaluate(() => { window.mode = 'failure'; });
-      await command('show').click();
-      await panel.getByText(/Could not load tiles/).waitFor();
-      assert.ok(await command('source').isDisabled());
-      await page.evaluate(() => { window.mode = 'empty'; });
-      await command('show').click();
-      await panel.getByText(/No tiles cached/).waitFor();
-      assert.ok(await panel.getByRole('img', { name: /coastline/ }).isVisible());
-      await confirm('source');
-      await panel.locator('select').selectOption('osm');
-      assert.ok(await command('download').isHidden());
-      await page.evaluate(() => { window.mode = 'delay'; });
-      await command('show').click();
-      await command('stop').click();
-      assert.match(await panel.innerText(), /Stopped/);
-      await command('reset').click();
-      assert.equal(await area.inputValue(), '');
-      await command('offline').focus();
-      await tab('files');
-      await press('Enter');
-      await command('folder').click();
-      assert.match(await panel.innerText(), /limited to 200/);
-      assert.equal(await command('choose').count(), 1);
-      await command('choose').click();
-      const file = panel.getByLabel('Full local path');
-      assert.equal(await file.inputValue(), '/demo/sample.geojson');
-      await press('Enter');
-      await panel.getByRole('grid').waitFor();
-      assert.match(await panel.innerText(), /26 camera rows · 2 rejected features/);
-      assert.match(await panel.innerText(), /© OpenStreetMap contributors · ODbL/);
-      assert.ok(await command('previous').isDisabled());
-      await tab('review');
-      await tab('next');
-      await overflow();
-      const proof = await page.screenshot();
-      await press('Enter');
-      assert.match(await panel.innerText(), /Rows 26 to 26 of 26/);
-      assert.ok(await command('next').isDisabled());
-      await command('previous').click();
-      await panel.locator('[role="gridcell"][tabindex="0"]').focus();
-      await press('ArrowDown');
-      assert.equal(await panel.locator('[role="gridcell"]:focus').textContent(), '2');
-      await command('save').click();
-      await page.evaluate(() => document.dispatchEvent(new CustomEvent('cancelConfirmation')));
-      assert.equal(await panel.getByRole('dialog').count(), 0);
-      await confirm('save');
-      assert.deepEqual(await page.evaluate(() => calls.at(-1).body),
-        { action: 'export', path: '/demo/sample.geojson', digest: 'demo-digest' });
-      assert.match(await panel.innerText(), /Saved to sample.csv/);
-      await page.setViewportSize({ width: 512, height: 460 });
-      await overflow();
-      await page.evaluate(() => { window.mode = 'late'; });
-      await command('review').click();
-      await file.fill('/demo/other.geojson');
-      await page.evaluate(() => finish());
-      assert.equal(await panel.getByRole('grid').count(), 0);
-      await page.evaluate(() => {
-        view.update({ ...start, role: 'viewer', revision: 2, fixture: { ...start.fixture, revision: 2 } });
-        view.update(start);
-      });
-      assert.ok(await command('files').isDisabled());
-      await command('tiles').click();
-      await overflow();
-      assert.ok(await command('source').isDisabled());
-      await page.evaluate(() => view.update({ ...start, revision: 3 }));
-      assert.match(await panel.innerText(), /Stale/);
-      await page.evaluate(() => view.update({ ...start, revision: 4, denied: true }));
-      assert.match(await panel.innerText(), /Access denied/);
-      await page.evaluate(() => view.destroy());
-      assert.equal(await panel.count(), 0);
-      return proof;
+    };
+    await command('retry').click();
+    await panel.locator('svg[role="img"] path').waitFor();
+    assert.match(await panel.innerText(), /Natural Earth · public domain/);
+    const bounds = panel.getByLabel('Area', { exact: true }).first();
+    await bounds.fill('1,,3,4');
+    await press('Enter');
+    assert.match(await panel.innerText(), /Enter S,W,N,E/);
+    await bounds.fill('-20,-20,20,20');
+    await press('Enter');
+    await command('world').click();
+    assert.equal(await bounds.inputValue(), '');
+    await command('coarse').focus();
+    await tab('tiles');
+    await press('Enter');
+    assert.equal(await page.evaluate(() => calls.length), 2);
+    const area = panel.getByLabel('Area', { exact: true }).last();
+    await area.fill('-20,-20,20,20');
+    await tab('show');
+    await press('Enter');
+    await panel.getByText(/Partial ·/).waitFor();
+    assert.match(await panel.innerText(), /1 missing · 1 failed/);
+    assert.match(await panel.innerText(), /© OpenStreetMap contributors © CARTO/);
+    await overflow();
+    await confirm('source');
+    assert.equal(await page.evaluate(() => calls.at(-1).body.missing.length), 1);
+    await command('download').click();
+    await press('Escape');
+    await page.locator('dialog[open]').waitFor({ state: 'detached' });
+    assert.equal(await page.evaluate(() => calls.at(-1).body.action), 'review');
+    await confirm('download');
+    assert.deepEqual(await page.evaluate(() => calls.at(-1).body),
+      { action: 'download', review: 'sample', count: 1, confirm: true });
+    assert.match(await panel.innerText(), /1 saved · 0 already cached/);
+    assert.ok(await command('download').isHidden());
+    await page.evaluate(() => { window.mode = 'failure'; });
+    await command('show').click();
+    await panel.getByText(/Could not load tiles/).waitFor();
+    assert.ok(await command('source').isDisabled());
+    await page.evaluate(() => { window.mode = 'empty'; });
+    await command('show').click();
+    await panel.getByText(/No tiles cached/).waitFor();
+    assert.ok(await panel.getByRole('img', { name: /coastline/ }).isVisible());
+    await confirm('source');
+    await panel.locator('select').selectOption('osm');
+    assert.ok(await command('download').isHidden());
+    await page.evaluate(() => { window.mode = 'delay'; });
+    await command('show').click();
+    await command('stop').click();
+    assert.match(await panel.innerText(), /Stopped/);
+    await command('reset').click();
+    assert.equal(await area.inputValue(), '');
+    await command('offline').focus();
+    await tab('files');
+    await press('Enter');
+    await command('folder').click();
+    assert.match(await panel.innerText(), /limited to 200/);
+    assert.equal(await command('choose').count(), 1);
+    await command('choose').click();
+    const file = panel.getByLabel('Full local path');
+    assert.equal(await file.inputValue(), '/demo/sample.geojson');
+    await press('Enter');
+    await panel.getByRole('grid').waitFor();
+    assert.match(await panel.innerText(), /26 camera rows · 2 rejected features/);
+    assert.match(await panel.innerText(), /© OpenStreetMap contributors · ODbL/);
+    assert.ok(await command('previous').isDisabled());
+    await tab('review');
+    await tab('next');
+    await overflow();
+    const proof = await page.screenshot();
+    await press('Enter');
+    assert.match(await panel.innerText(), /Rows 26 to 26 of 26/);
+    assert.ok(await command('next').isDisabled());
+    await command('previous').click();
+    await panel.locator('[role="gridcell"][tabindex="0"]').focus();
+    await press('ArrowDown');
+    assert.equal(await panel.locator('[role="gridcell"]:focus').textContent(), '2');
+    await command('save').click();
+    await page.evaluate(() => document.dispatchEvent(new CustomEvent('cancelConfirmation')));
+    assert.equal(await panel.getByRole('dialog').count(), 0);
+    await confirm('save');
+    assert.deepEqual(await page.evaluate(() => calls.at(-1).body),
+      { action: 'export', path: '/demo/sample.geojson', digest: 'demo-digest' });
+    assert.match(await panel.innerText(), /Saved to sample.csv/);
+    await page.setViewportSize({ width: 512, height: 460 });
+    await overflow();
+    await page.evaluate(() => { window.mode = 'late'; });
+    await command('review').click();
+    await file.fill('/demo/other.geojson');
+    await page.evaluate(() => finish());
+    assert.equal(await panel.getByRole('grid').count(), 0);
+    await page.evaluate(() => {
+      view.update({ ...start, role: 'viewer', revision: 2, fixture: { ...start.fixture, revision: 2 } });
+      view.update(start);
     });
-    if (process.env.MAP_FILES_PROOF) fs.writeFileSync(process.env.MAP_FILES_PROOF, png, { flag: 'wx' });
+    assert.ok(await command('files').isDisabled());
+    await command('tiles').click();
+    await overflow();
+    assert.ok(await command('source').isDisabled());
+    await page.evaluate(() => view.update({ ...start, revision: 3 }));
+    assert.match(await panel.innerText(), /Stale/);
+    await page.evaluate(() => view.update({ ...start, revision: 4, denied: true }));
+    assert.match(await panel.innerText(), /Access denied/);
+    await page.evaluate(() => view.destroy());
+    assert.equal(await panel.count(), 0);
+    return proof;
   });
-}
+  if (process.env.MAP_FILES_PROOF) fs.writeFileSync(process.env.MAP_FILES_PROOF, png, { flag: 'wx' });
+});

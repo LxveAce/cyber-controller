@@ -108,7 +108,7 @@ async function bounds(page) {
   }));
 }
 
-if (process.env.APPEARANCE_PROOF) test("offline shell restores choices, handles conflicts and keeps folder drafts private", async t => {
+test("offline shell restores choices, handles conflicts and keeps folder drafts private", async t => {
   const { chromium } = require("playwright-core");
   const browser = await chromium.launch({ channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
@@ -235,7 +235,7 @@ if (process.env.APPEARANCE_PROOF) test("offline shell restores choices, handles 
     assert.match(await page.locator(".appearance").innerText(), /Using Ace Purple/);
     assert.ok(await page.getByLabel("Theme", { exact: true }).isDisabled());
   });
-  if (process.env.APPEARANCE_PROOF !== "check") {
+  if (process.env.APPEARANCE_PROOF) {
     fs.writeFileSync(process.env.APPEARANCE_PROOF, proof, { flag: "wx" });
   }
 });

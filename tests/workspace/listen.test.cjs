@@ -81,7 +81,7 @@ test('the selected receiver needs explicit ownership evidence', () => {
   assert.match(listen.radioReason([], request.receiver_id), /no receiver/i);
 });
 
-if (process.env.LISTEN_PROOF || process.env.LISTEN_HEADLESS) test('offline Listen in the shared shell', async t => {
+test('offline Listen in the shared shell', async t => {
   const { chromium } = require('playwright-core');
   const { withOfflinePage } = require('./headless.cjs');
   const browser = await chromium.launch({ channel: 'chrome', headless: true,

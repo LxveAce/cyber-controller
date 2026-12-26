@@ -143,7 +143,7 @@ function specimen() {
   }
 }
 
-if (process.env.TERMINAL_PROOF || process.env.TERMINAL_HEADLESS) test(
+test(
   "offline dock routes, keyboard, confirmation, host isolation and overflow", async t => {
     const { chromium } = require("playwright-core");
     const browser = await chromium.launch({ channel: "chrome", headless: true,

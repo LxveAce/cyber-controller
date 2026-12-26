@@ -80,9 +80,8 @@ function specimen() {
   };
 }
 
-const proof = process.env.DRIVE_REPORT_PROOF;
 test('keyboard selection, cancellation, unavailable records and responsive results',
-  { skip: !proof && !process.env.DRIVE_REPORT_HEADLESS }, async t => {
+  async t => {
     const { chromium } = require('playwright-core');
     const browser = await chromium.launch({ channel: 'chrome', headless: true,
       args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'] });
@@ -183,5 +182,6 @@ test('keyboard selection, cancellation, unavailable records and responsive resul
       assert.equal(await root.count(), 0);
       return image;
     });
+    const proof = process.env.DRIVE_REPORT_PROOF;
     if (proof) fs.writeFileSync(proof, png);
   });

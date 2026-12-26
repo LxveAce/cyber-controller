@@ -210,8 +210,7 @@ test('the workspace says up to date, or that the version is unknown and offers b
   assert.deepEqual([p.named('Update to v1.21.1').hidden, p.named('Flash in full').hidden], [true, true]);
 });
 
-const headless = process.env.FIRMWARE_PROOF || process.env.FIRMWARE_HEADLESS;
-if (headless) test('offline shell, keyboard, selection, review and stale replies', async t => {
+test('offline shell, keyboard, selection, review and stale replies', async t => {
   const { chromium } = require('playwright-core');
   const { withOfflinePage } = require('./headless.cjs');
   const browser = await chromium.launch({ channel: 'chrome', headless: true,

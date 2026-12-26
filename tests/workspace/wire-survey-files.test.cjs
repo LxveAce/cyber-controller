@@ -30,13 +30,7 @@ test("one local file reader declares both input fields", () => {
 });
 
 test("Drive reads a selected file once through the palette and the import button", async t => {
-  let chromium;
-  try {
-    ({ chromium } = require("playwright-core"));
-  } catch (error) {
-    if (process.env.SURVEY_FILES_PROOF) throw error;
-    return t.skip("Headless Chrome requires playwright-core.");
-  }
+  const { chromium } = require("playwright-core");
   const browser = await chromium.launch({ channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
   t.after(() => browser.close());

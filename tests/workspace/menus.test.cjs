@@ -134,7 +134,7 @@ async function mount(harness) {
   document.querySelector("main").focus();
 }
 
-if (process.env.MENUS_PROOF) test("offline F10, nested navigation, focus, revisions and overflow", async t => {
+test("offline F10, nested navigation, focus, revisions and overflow", async t => {
   const { chromium } = require("playwright-core");
   const browser = await chromium.launch({ channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
@@ -241,6 +241,8 @@ if (process.env.MENUS_PROOF) test("offline F10, nested navigation, focus, revisi
     return png;
   });
   const file = process.env.MENUS_PROOF;
-  if (fs.existsSync(file)) assert.ok(proof.equals(fs.readFileSync(file)));
-  else fs.writeFileSync(file, proof, { flag: "wx" });
+  if (file) {
+    if (fs.existsSync(file)) assert.ok(proof.equals(fs.readFileSync(file)));
+    else fs.writeFileSync(file, proof, { flag: "wx" });
+  }
 });

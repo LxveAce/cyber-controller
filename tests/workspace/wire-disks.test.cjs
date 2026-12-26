@@ -33,13 +33,7 @@ function flask(t) {
 
 test("the signed-in disk page sends one read per selection and shows the actual result first",
   async t => {
-    let chromium;
-    try {
-      ({chromium} = require("playwright-core"));
-    } catch (error) {
-      if (process.env.WIRE_DISKS_PROOF) throw error;
-      return t.skip("The browser test requires playwright-core.");
-    }
+    const {chromium} = require("playwright-core");
     const browser = await chromium.launch({channel: "chrome", headless: true,
       args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
     t.after(() => browser.close());

@@ -126,8 +126,7 @@ test('a withheld suffix is distinct from a short capture and malformed hex is re
   }
 });
 
-const proof = process.env.PROTOCOLS_PROOF;
-if (proof || process.env.PROTOCOLS_HEADLESS) test('offline shell links keyboard focus, fields and bytes', async t => {
+test('offline shell links keyboard focus, fields and bytes', async t => {
   const { chromium } = require('playwright-core');
   const { withOfflinePage } = require('./headless.cjs');
   const browser = await chromium.launch({ channel: 'chrome', headless: true,
@@ -271,5 +270,6 @@ if (proof || process.env.PROTOCOLS_HEADLESS) test('offline shell links keyboard 
     assert.equal(await pane.count(), 0);
     return png;
   });
+  const proof = process.env.PROTOCOLS_PROOF;
   if (proof) fs.writeFileSync(proof, png, { flag: 'wx' });
 });

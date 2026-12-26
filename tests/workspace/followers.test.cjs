@@ -149,7 +149,7 @@ function specimen() {
 }
 
 test('offline shell supports keyboard selection, threshold, ignore, restore and revision changes',
-  { skip: !process.env.FOLLOWERS_PROOF && !process.env.FOLLOWERS_HEADLESS }, async t => {
+  async t => {
     const browser = await require('playwright-core').chromium.launch({ channel: 'chrome', headless: true,
       args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'] });
     t.after(() => browser.close());

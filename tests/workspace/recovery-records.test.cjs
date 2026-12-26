@@ -77,126 +77,124 @@ test('only synthetic records with distinct numeric references and known labels r
   assert.doesNotMatch(JSON.stringify(data), /private-sentinel/);
 });
 
-const proof = process.env.RECOVERY_RECORDS_PROOF;
-if (proof || process.env.RECOVERY_RECORDS_HEADLESS) {
-  test('offline frame checks keyboard, cancellation, redaction, revisions and overflow', async t => {
-    const { chromium } = require('playwright-core');
-    const { withOfflinePage } = require('./headless.cjs');
-    const browser = await chromium.launch({ channel: 'chrome', headless: true,
-      args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'] });
-    t.after(() => browser.close());
-    const read = file => fs.readFileSync(path.join(workspace, file), 'utf8');
-    const html = read('shell.html').replace('{{ frame | tojson }}', read('kit/frame.json'))
-      .replace('{% if standalone %} data-standalone{% endif %}', ' data-workspace');
-    const png = await withOfflinePage(browser, { viewport: { width: 1280, height: 800 } },
-      { html, fixtures: {}, mount() {} }, async page => {
-        for (const name of ['kit/tokens', 'kit/frame', 'kit/grid', pane]) {
-          await page.addStyleTag({ content: read(name + '.css') });
-        }
-        for (const name of ['kit/registry', 'kit/routes', 'kit/frame', 'kit/grid', pane]) {
-          await page.addScriptTag({ content: read(name + '.js') });
-        }
-        await page.evaluate(async ({ catalog, snapshot, fixture, routes, access }) => {
-          const frame = WorkspaceFrame.mount(document);
-          const start = { ...access, documentId: 'records', revision: 1, connected: true,
-            session: 'Synthetic fixture', page: 'Recovery', breadcrumb: 'Analyze / Recovery / Records',
-            devices: [], document: { shown: 5, total: 5, selected: 0 } };
-          frame.update(start);
-          document.querySelector('.stage').replaceChildren('Analyze');
-          const router = WorkspaceRoutes.createRouter(routes, { available: ['recovery', 'recovery-records'] });
-          window.fixture = fixture;
-          window.events = [];
-          window.view = await router.mountPage('recovery-records', CCRecoveryRecords,
-            document.querySelector('#document'), { ...start, fixture,
-              registry: CCCommandRegistry.createRegistry(snapshot, catalog),
-              emit: e => events.push(e), requestStop: () => events.push('stop') });
-        }, { catalog, snapshot, fixture: sample(), routes, access });
-        const area = page.locator('.recovery-records');
-        const button = name => area.getByRole('button', { name, exact: true });
-        const dialog = area.getByRole('dialog');
-        const status = area.locator('.rr-result');
-        const press = key => page.keyboard.press(key);
-        const layout = async () => {
-          assert.deepEqual(await page.evaluate(() =>
-            ['html', 'main', '#document', '.recovery-records', '.rr-line', 'dialog[open]']
-              .filter(s => [...document.querySelectorAll(s)].some(n => n.scrollWidth > n.clientWidth))), []);
-        };
-        await area.getByRole('gridcell', { name: 'Inline hashline' }).waitFor();
-        assert.match(await area.innerText(), /Missing tool/);
-        assert.match(await area.innerText(), /Redacted/);
-        const choose = button('Choose a Wi-Fi capture');
-        await choose.focus();
-        await press('Enter');
-        assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Cancel');
-        await press('Escape');
-        assert.ok(await choose.evaluate(n => n === document.activeElement && n.matches(':focus-visible')));
-        assert.match(await status.innerText(), /Import cancelled/);
-        await layout();
-        const shot = await page.screenshot();
-        await area.getByRole('gridcell').first().focus();
-        await press('ArrowDown');
-        await press('Enter');
-        assert.match(await status.innerText(), /Inline hashline/);
-        await area.getByRole('gridcell', { name: 'No file' }).dblclick();
-        assert.match(await status.innerText(), /No file/);
-        await button('Export').click();
-        assert.match(await dialog.innerText(), /1 record.*14/);
-        await press('Escape');
-        assert.match(await status.innerText(), /Review cancelled/);
-        await button('Export… · SHARES').click();
-        assert.match(await dialog.innerText(), /Export captures · 5 records/);
-        await dialog.getByRole('button', { name: 'Preview export' }).click();
-        assert.match(await status.innerText(), /No file written/);
-        await button('Stop').click();
-        assert.match(await status.innerText(), /Stop requested/);
-        await button('Optional external engines').click();
-        assert.ok(await button('Add exclusion (admin) · ADMIN').isDisabled());
-        assert.match(await dialog.innerText(), /Windows Defender/);
-        assert.doesNotMatch(await area.innerHTML(), /private-sentinel/);
-        await button('Enable… · ADMIN').click();
-        assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Cancel');
-        await button('Preview enable').click();
-        assert.match(await area.innerText(), /Sample engine · Detected/);
-        await button('Wordlist catalog').click();
-        assert.ok(await button('Installed ✓ · WRITES').isDisabled());
-        await press('Escape');
-        await button('Choose a wordlist').click();
-        await dialog.getByRole('combobox').selectOption('Sample B');
-        await button('Import sample').click();
-        await button('Choose a wordlist').click();
-        assert.equal(await dialog.getByRole('combobox').inputValue(), 'Sample B');
-        await page.setViewportSize({ width: 512, height: 480 });
-        await layout();
-        await press('Escape');
-        await layout();
-        await button('Export… · SHARES').click();
-        await page.evaluate(() => view.update({ documentId: 'records', revision: 2, fixture, role: 'viewer' }));
-        assert.equal(await dialog.count(), 0);
-        assert.equal(await choose.count(), 0);
-        await page.evaluate(() => {
-          view.update({ documentId: 'records', revision: 1, fixture, role: 'operator' });
-          view.invoke('recovery-records.export');
-        });
-        assert.equal(await dialog.count(), 0);
-        assert.doesNotMatch(await page.evaluate(() => JSON.stringify(events)), /private-sentinel/);
-        await page.evaluate(() => view.update({ documentId: 'records', revision: 3,
-          role: 'operator', fixture: { ...fixture, exportFailed: true } }));
-        await button('Export… · SHARES').click();
-        await button('Preview export').click();
-        assert.match(await status.innerText(), /Export failed/);
-        await page.evaluate(() => view.update({ documentId: 'records', revision: 4,
-          fixture: { ...fixture, synthetic: false } }));
-        assert.match(await area.innerText(), /unavailable/);
-        await page.evaluate(() => view.update({ documentId: 'records', revision: 5, status: 'denied', fixture }));
-        assert.match(await area.innerText(), /denied/);
-        assert.equal(await area.getByRole('grid').count(), 0);
-        await page.evaluate(() => view.destroy());
-        assert.equal(await area.count(), 0);
-        return shot;
+test('offline frame checks keyboard, cancellation, redaction, revisions and overflow', async t => {
+  const { chromium } = require('playwright-core');
+  const { withOfflinePage } = require('./headless.cjs');
+  const browser = await chromium.launch({ channel: 'chrome', headless: true,
+    args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'] });
+  t.after(() => browser.close());
+  const read = file => fs.readFileSync(path.join(workspace, file), 'utf8');
+  const html = read('shell.html').replace('{{ frame | tojson }}', read('kit/frame.json'))
+    .replace('{% if standalone %} data-standalone{% endif %}', ' data-workspace');
+  const png = await withOfflinePage(browser, { viewport: { width: 1280, height: 800 } },
+    { html, fixtures: {}, mount() {} }, async page => {
+      for (const name of ['kit/tokens', 'kit/frame', 'kit/grid', pane]) {
+        await page.addStyleTag({ content: read(name + '.css') });
+      }
+      for (const name of ['kit/registry', 'kit/routes', 'kit/frame', 'kit/grid', pane]) {
+        await page.addScriptTag({ content: read(name + '.js') });
+      }
+      await page.evaluate(async ({ catalog, snapshot, fixture, routes, access }) => {
+        const frame = WorkspaceFrame.mount(document);
+        const start = { ...access, documentId: 'records', revision: 1, connected: true,
+          session: 'Synthetic fixture', page: 'Recovery', breadcrumb: 'Analyze / Recovery / Records',
+          devices: [], document: { shown: 5, total: 5, selected: 0 } };
+        frame.update(start);
+        document.querySelector('.stage').replaceChildren('Analyze');
+        const router = WorkspaceRoutes.createRouter(routes, { available: ['recovery', 'recovery-records'] });
+        window.fixture = fixture;
+        window.events = [];
+        window.view = await router.mountPage('recovery-records', CCRecoveryRecords,
+          document.querySelector('#document'), { ...start, fixture,
+            registry: CCCommandRegistry.createRegistry(snapshot, catalog),
+            emit: e => events.push(e), requestStop: () => events.push('stop') });
+      }, { catalog, snapshot, fixture: sample(), routes, access });
+      const area = page.locator('.recovery-records');
+      const button = name => area.getByRole('button', { name, exact: true });
+      const dialog = area.getByRole('dialog');
+      const status = area.locator('.rr-result');
+      const press = key => page.keyboard.press(key);
+      const layout = async () => {
+        assert.deepEqual(await page.evaluate(() =>
+          ['html', 'main', '#document', '.recovery-records', '.rr-line', 'dialog[open]']
+            .filter(s => [...document.querySelectorAll(s)].some(n => n.scrollWidth > n.clientWidth))), []);
+      };
+      await area.getByRole('gridcell', { name: 'Inline hashline' }).waitFor();
+      assert.match(await area.innerText(), /Missing tool/);
+      assert.match(await area.innerText(), /Redacted/);
+      const choose = button('Choose a Wi-Fi capture');
+      await choose.focus();
+      await press('Enter');
+      assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Cancel');
+      await press('Escape');
+      assert.ok(await choose.evaluate(n => n === document.activeElement && n.matches(':focus-visible')));
+      assert.match(await status.innerText(), /Import cancelled/);
+      await layout();
+      const shot = await page.screenshot();
+      await area.getByRole('gridcell').first().focus();
+      await press('ArrowDown');
+      await press('Enter');
+      assert.match(await status.innerText(), /Inline hashline/);
+      await area.getByRole('gridcell', { name: 'No file' }).dblclick();
+      assert.match(await status.innerText(), /No file/);
+      await button('Export').click();
+      assert.match(await dialog.innerText(), /1 record.*14/);
+      await press('Escape');
+      assert.match(await status.innerText(), /Review cancelled/);
+      await button('Export… · SHARES').click();
+      assert.match(await dialog.innerText(), /Export captures · 5 records/);
+      await dialog.getByRole('button', { name: 'Preview export' }).click();
+      assert.match(await status.innerText(), /No file written/);
+      await button('Stop').click();
+      assert.match(await status.innerText(), /Stop requested/);
+      await button('Optional external engines').click();
+      assert.ok(await button('Add exclusion (admin) · ADMIN').isDisabled());
+      assert.match(await dialog.innerText(), /Windows Defender/);
+      assert.doesNotMatch(await area.innerHTML(), /private-sentinel/);
+      await button('Enable… · ADMIN').click();
+      assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Cancel');
+      await button('Preview enable').click();
+      assert.match(await area.innerText(), /Sample engine · Detected/);
+      await button('Wordlist catalog').click();
+      assert.ok(await button('Installed ✓ · WRITES').isDisabled());
+      await press('Escape');
+      await button('Choose a wordlist').click();
+      await dialog.getByRole('combobox').selectOption('Sample B');
+      await button('Import sample').click();
+      await button('Choose a wordlist').click();
+      assert.equal(await dialog.getByRole('combobox').inputValue(), 'Sample B');
+      await page.setViewportSize({ width: 512, height: 480 });
+      await layout();
+      await press('Escape');
+      await layout();
+      await button('Export… · SHARES').click();
+      await page.evaluate(() => view.update({ documentId: 'records', revision: 2, fixture, role: 'viewer' }));
+      assert.equal(await dialog.count(), 0);
+      assert.equal(await choose.count(), 0);
+      await page.evaluate(() => {
+        view.update({ documentId: 'records', revision: 1, fixture, role: 'operator' });
+        view.invoke('recovery-records.export');
       });
-    if (proof) {
-      assert.equal(path.basename(proof), 'recovery-records.png');
-      fs.writeFileSync(proof, png);
-    }
-  });
-}
+      assert.equal(await dialog.count(), 0);
+      assert.doesNotMatch(await page.evaluate(() => JSON.stringify(events)), /private-sentinel/);
+      await page.evaluate(() => view.update({ documentId: 'records', revision: 3,
+        role: 'operator', fixture: { ...fixture, exportFailed: true } }));
+      await button('Export… · SHARES').click();
+      await button('Preview export').click();
+      assert.match(await status.innerText(), /Export failed/);
+      await page.evaluate(() => view.update({ documentId: 'records', revision: 4,
+        fixture: { ...fixture, synthetic: false } }));
+      assert.match(await area.innerText(), /unavailable/);
+      await page.evaluate(() => view.update({ documentId: 'records', revision: 5, status: 'denied', fixture }));
+      assert.match(await area.innerText(), /denied/);
+      assert.equal(await area.getByRole('grid').count(), 0);
+      await page.evaluate(() => view.destroy());
+      assert.equal(await area.count(), 0);
+      return shot;
+    });
+  const proof = process.env.RECOVERY_RECORDS_PROOF;
+  if (proof) {
+    assert.equal(path.basename(proof), 'recovery-records.png');
+    fs.writeFileSync(proof, png);
+  }
+});

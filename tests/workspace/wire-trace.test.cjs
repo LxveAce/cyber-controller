@@ -38,22 +38,9 @@ async function menu(page) {
 }
 
 test("keyboard and form deliver once, show a lost link and refuse an expired document", async t => {
-  let chromium;
-  try {
-    ({chromium} = require("playwright-core"));
-  } catch {
-    return t.skip("Cannot load playwright-core.");
-  }
-  let browser;
-  try {
-    browser = await chromium.launch({channel: "chrome", headless: true,
-      args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
-  } catch (error) {
-    if (/distribution 'chrome' is not found|executable doesn't exist/i.test(error.message)) {
-      return t.skip("Chrome is not installed.");
-    }
-    throw error;
-  }
+  const {chromium} = require("playwright-core");
+  const browser = await chromium.launch({channel: "chrome", headless: true,
+    args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
   t.after(() => browser.close());
 
   const server = spawn("py", ["-3.12", "-u", "-m", "tests.workspace.test_wire_trace"],

@@ -137,7 +137,7 @@ async function bounds(page) {
   }));
 }
 
-if (process.env.NOTIFICATIONS_PROOF) test("offline shell retains notification choices, list reviews and sound assignments", async t => {
+test("offline shell retains notification choices, list reviews and sound assignments", async t => {
   const { chromium } = require("playwright-core");
   const browser = await chromium.launch({ channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });

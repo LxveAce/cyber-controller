@@ -29,13 +29,7 @@ test("one local read covers both text fields and requires no fixture", () => {
 });
 
 test("Drive reads mobile files through the signed-in shell and drops stale selections", async t => {
-  let chromium;
-  try {
-    ({ chromium } = require("playwright-core"));
-  } catch (error) {
-    if (process.env.MOBILE_FILES_PROOF || error.code !== "MODULE_NOT_FOUND") throw error;
-    return t.skip("Install playwright-core to run the headless shell.");
-  }
+  const { chromium } = require("playwright-core");
   const browser = await chromium.launch({ headless: true, channel: "chrome",
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
   t.after(() => browser.close());

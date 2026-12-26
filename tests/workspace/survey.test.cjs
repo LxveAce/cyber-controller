@@ -91,7 +91,7 @@ test('recorded responses keep plan and run evidence separate and retain uncertai
   assert.deepEqual(survey.response({ id: north }, null), { plan: 'Unknown', run: 'Unknown' });
 });
 
-if (process.env.SURVEY_PROOF) test('offline shell, keyboard review, recorded results and overflow', async t => {
+test('offline shell, keyboard review, recorded results and overflow', async t => {
   const { chromium } = require('playwright-core');
   const { withOfflinePage } = require('./headless.cjs');
   const browser = await chromium.launch({ channel: 'chrome', headless: true,
@@ -214,5 +214,5 @@ if (process.env.SURVEY_PROOF) test('offline shell, keyboard review, recorded res
       assert.equal(await root.innerText(), '');
       return png;
     });
-  fs.writeFileSync(process.env.SURVEY_PROOF, proof, { flag: 'wx' });
+  if (process.env.SURVEY_PROOF) fs.writeFileSync(process.env.SURVEY_PROOF, proof, { flag: 'wx' });
 });

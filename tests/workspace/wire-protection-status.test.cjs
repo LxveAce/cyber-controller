@@ -11,12 +11,7 @@ const command = "inventory.identityHistory";
 const label = "Read identification history";
 
 test("one keyboard read per selection, scoped identity, stale refusal and teardown", async t => {
-  let chromium;
-  try {
-    ({chromium} = require("playwright-core"));
-  } catch {
-    return t.skip("playwright-core is unavailable");
-  }
+  const {chromium} = require("playwright-core");
   const browser = await chromium.launch({channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
   t.after(() => browser.close());

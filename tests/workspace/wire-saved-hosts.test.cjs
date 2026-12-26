@@ -6,7 +6,6 @@ const {once} = require("node:events");
 const {createInterface} = require("node:readline");
 const test = require("node:test");
 
-const proof = process.env.SAVED_HOSTS_PROOF;
 const id = "hosts.saved";
 const manifest = require("../../src/ui/web/workspace/pages/scan/hosts/wire-saved-hosts.json");
 
@@ -18,25 +17,10 @@ test("saved history replaces only the preview read", () => {
   assert.deepEqual(item.requestSchema, {runId: "string"});
 });
 
-test("keyboard and page read the signed-in document through Flask", {
-  skip: !proof && !process.env.KIT_HEADLESS && "Set KIT_HEADLESS with playwright-core available"
-}, async t => {
-  let chromium;
-  try {
-    ({chromium} = require("playwright-core"));
-  } catch {
-    return t.skip("Could not load playwright-core.");
-  }
-  let browser;
-  try {
-    browser = await chromium.launch({channel: "chrome", headless: true,
-      args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
-  } catch (error) {
-    if (error.code === "ENOENT" || /not found|doesn't exist|ENOENT/i.test(error.message)) {
-      return t.skip("Chrome is not installed.");
-    }
-    throw error;
-  }
+test("keyboard and page read the signed-in document through Flask", async t => {
+  const {chromium} = require("playwright-core");
+  const browser = await chromium.launch({channel: "chrome", headless: true,
+    args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
   t.after(() => browser.close());
   const page = await browser.newPage({serviceWorkers: "block", viewport: {width: 1360, height: 850}});
   const server = spawn("py", ["-3.12", "-u", "-m", "tests.workspace.test_wire_saved_hosts"],
@@ -121,6 +105,7 @@ test("keyboard and page read the signed-in document through Flask", {
   assert.equal(await raw.textContent(), "Résumé <http>\r\nSecond line\n");
   assert.equal(await page.locator("#document pre:visible").count(), 1);
   assert.equal(await select.inputValue(), result.run.id);
+  const proof = process.env.SAVED_HOSTS_PROOF;
   if (proof) await page.screenshot({path: proof});
   await page.context().setOffline(true);
   await open.press("Enter");

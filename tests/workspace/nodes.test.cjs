@@ -108,7 +108,7 @@ test('only explicit receipts support completed removal or detachment', () => {
   assert.match(nodes.result('rotate', { status: 'ok' }), /re-flashed/);
 });
 
-if (process.env.NODES_PROOF) test('offline shell, keyboard review, access changes and overflow', async t => {
+test('offline shell, keyboard review, access changes and overflow', async t => {
   const { chromium } = require('playwright-core');
   const { withOfflinePage } = require('./headless.cjs');
   const browser = await chromium.launch({ channel: 'chrome', headless: true,
@@ -300,5 +300,5 @@ if (process.env.NODES_PROOF) test('offline shell, keyboard review, access change
       assert.equal(await area.count(), 0);
       return screenshot;
     });
-  fs.writeFileSync(process.env.NODES_PROOF, proof, { flag: 'wx' });
+  if (process.env.NODES_PROOF) fs.writeFileSync(process.env.NODES_PROOF, proof, { flag: 'wx' });
 });

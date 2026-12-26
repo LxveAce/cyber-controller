@@ -93,8 +93,7 @@ test('adapter support is scoped to the named interface', () => {
   assert.match(receivers.adapterStatus(radio, 'Wi-Fi A'), /Unavailable/);
 });
 
-const headless = process.env.RECEIVERS_PROOF || process.env.RECEIVERS_HEADLESS;
-if (headless) test('offline shell handles keyboard, roles, revisions and overflow', async t => {
+test('offline shell handles keyboard, roles, revisions and overflow', async t => {
   const { chromium } = require('playwright-core');
   const { withOfflinePage } = require('./headless.cjs');
   const browser = await chromium.launch({ channel: 'chrome', headless: true,

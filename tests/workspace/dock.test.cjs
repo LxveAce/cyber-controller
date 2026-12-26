@@ -146,7 +146,7 @@ function mountFixture() {
   for (const sample of [data.serial, data.host]) dock.receive({ ...identity, ...sample });
 }
 
-if (process.env.DOCK_PROOF) test("offline dock keyboard, layout and focus return", async t => {
+test("offline dock keyboard, layout and focus return", async t => {
   const { chromium } = require("playwright-core");
   const browser = await chromium.launch({ channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
@@ -308,6 +308,8 @@ if (process.env.DOCK_PROOF) test("offline dock keyboard, layout and focus return
     return png;
   });
   const file = process.env.DOCK_PROOF;
-  if (fs.existsSync(file)) assert.ok(proof.equals(fs.readFileSync(file)), "Saved dock image differs");
-  else fs.writeFileSync(file, proof, { flag: "wx" });
+  if (file) {
+    if (fs.existsSync(file)) assert.ok(proof.equals(fs.readFileSync(file)), "Saved dock image differs");
+    else fs.writeFileSync(file, proof, { flag: "wx" });
+  }
 });

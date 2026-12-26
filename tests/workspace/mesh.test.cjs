@@ -109,7 +109,7 @@ test('inbox is newest first, port scoped and never treats a send as delivery', (
   assert.match(mesh.outcome({}), /unknown/);
 });
 
-if (process.env.MESH_PROOF) test('offline shell, keyboard, overflow, review, stale data and access changes', async t => {
+test('offline shell, keyboard, overflow, review, stale data and access changes', async t => {
   const { chromium } = require('playwright-core');
   const { withOfflinePage } = require('./headless.cjs');
   const browser = await chromium.launch({ channel: 'chrome', headless: true,
@@ -284,5 +284,5 @@ if (process.env.MESH_PROOF) test('offline shell, keyboard, overflow, review, sta
       assert.equal(await root.count(), 0);
       return png;
     });
-  fs.writeFileSync(process.env.MESH_PROOF, proof);
+  if (process.env.MESH_PROOF) fs.writeFileSync(process.env.MESH_PROOF, proof);
 });

@@ -141,9 +141,8 @@ function specimen() {
   };
 }
 
-const proof = process.env.OFFLINE_PROOF;
 test('shell keyboard, responsive layout, stale reads and access changes',
-  { skip: !proof && !process.env.OFFLINE_HEADLESS }, async t => {
+  async t => {
     const { chromium } = require('playwright-core');
     const browser = await chromium.launch({ channel: 'chrome', headless: true,
       args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'] });
@@ -233,5 +232,6 @@ test('shell keyboard, responsive layout, stale reads and access changes',
       assert.equal(await root.count(), 0);
       return image;
     });
+    const proof = process.env.OFFLINE_PROOF;
     if (proof) fs.writeFileSync(proof, png);
   });

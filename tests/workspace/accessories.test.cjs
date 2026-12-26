@@ -94,7 +94,7 @@ test('tool success cannot verify device writes and failed operations keep their 
   assert.doesNotMatch(accessories.outcome('flipper.backup', { ok: true }), /Uncertain/);
 });
 
-if (process.env.ACCESSORIES_PROOF) test('offline workspace, keyboard, commands, revocation and layout', async t => {
+test('offline workspace, keyboard, commands, revocation and layout', async t => {
   const { chromium } = require('playwright-core');
   const { withOfflinePage } = require('./headless.cjs');
   const browser = await chromium.launch({ channel: 'chrome', headless: true,
@@ -177,7 +177,7 @@ if (process.env.ACCESSORIES_PROOF) test('offline workspace, keyboard, commands, 
       assert.match(await content.innerText(), /Gap/);
       assert.equal(await focus(), 'Report');
       await fit();
-      fs.writeFileSync(process.env.ACCESSORIES_PROOF, await page.screenshot());
+      if (process.env.ACCESSORIES_PROOF) fs.writeFileSync(process.env.ACCESSORIES_PROOF, await page.screenshot());
       await button('orbic.export').click();
       assert.match(await page.evaluate(() => window.exports[0].html), /Gap/);
       assert.deepEqual(await page.evaluate(() => calls), []);

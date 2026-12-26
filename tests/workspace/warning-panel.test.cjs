@@ -12,7 +12,6 @@ const {withOfflinePage} = require("./headless.cjs");
 const workspace = path.resolve(__dirname, "../../src/ui/web/workspace");
 const read = name => fs.readFileSync(path.join(workspace, name), "utf8");
 const manifest = JSON.parse(read("pages/capture/drive/warning.json"));
-const proof = process.env.WARNING_PROOF;
 const low = "Less than 128 MiB of storage remains.";
 const write = "Cannot save the recording.";
 const endpoint = "/api/drive/warnings";
@@ -206,6 +205,7 @@ test("Drive announces sustained position loss and recovery without moving keyboa
   assert.ok(await navigation.evaluate(el => el === document.activeElement));
   assert.match(await panel.innerText(), /Since 22:13:21 UTC · Announced 22:13:36 UTC/);
   assert.match(await panel.innerText(), /2 warnings/);
+  const proof = process.env.WARNING_PROOF;
   if (proof) {
     await panel.evaluate(el => el.scrollIntoView({block: "center"}));
     await page.screenshot({path: proof});

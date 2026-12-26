@@ -27,22 +27,9 @@ test("each board keeps its own evidence and only a device can confirm a stop", (
 });
 
 test("mounted Broadcast uses the signed-in factory over pipes", async t => {
-  let chromium;
-  try {
-    ({ chromium } = require("playwright-core"));
-  } catch {
-    return t.skip("Could not load playwright-core.");
-  }
-  let browser;
-  try {
-    browser = await chromium.launch({ channel: "chrome", headless: true,
-      args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
-  } catch (error) {
-    if (/distribution 'chrome' is not found|executable doesn't exist|spawn .*chrome.* ENOENT/i.test(error.message)) {
-      return t.skip("Chrome is not installed.");
-    }
-    throw error;
-  }
+  const { chromium } = require("playwright-core");
+  const browser = await chromium.launch({ channel: "chrome", headless: true,
+    args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
   t.after(() => browser.close());
   const page = await browser.newPage({ serviceWorkers: "block", viewport: { width: 1440, height: 900 } });
   const python = spawn("py", ["-3.12", "-m", "tests.workspace.test_wire_receipts"],

@@ -102,8 +102,7 @@ test('failed envelopes, empty results, unknown losses and radio states stay dist
     waiting_for_fix: true, radio_id: 'Sample' }), 'Drive listening · Sample · Waiting for position');
 });
 
-const proof = process.env.LORA_PACKETS_PROOF;
-if (proof || process.env.LORA_PACKETS_HEADLESS) test('offline shell, keyboard, layout and access changes', async t => {
+test('offline shell, keyboard, layout and access changes', async t => {
   const { chromium } = require('playwright-core');
   const { withOfflinePage } = require('./headless.cjs');
   const browser = await chromium.launch({ channel: 'chrome', headless: true,
@@ -284,5 +283,6 @@ if (proof || process.env.LORA_PACKETS_HEADLESS) test('offline shell, keyboard, l
       assert.equal(await area.count(), 0);
       return image;
     });
+  const proof = process.env.LORA_PACKETS_PROOF;
   if (proof) fs.writeFileSync(proof, png, { flag: 'wx' });
 });

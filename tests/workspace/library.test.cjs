@@ -102,7 +102,7 @@ test('import conflicts and changed files require separate decisions', () => {
   assert.equal(library.selectionReason([{ ...staged, changed: true }], true), '');
 });
 
-if (process.env.LIBRARY_PROOF) test('offline shell, keyboard, reviews, artifacts and responsive layout', async t => {
+test('offline shell, keyboard, reviews, artifacts and responsive layout', async t => {
   const { chromium } = require('playwright-core');
   const { withOfflinePage } = require('./headless.cjs');
   const browser = await chromium.launch({ channel: 'chrome', headless: true,

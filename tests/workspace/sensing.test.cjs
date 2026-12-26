@@ -172,7 +172,7 @@ async function bounds(page) {
     assert.deepEqual(overflow, []);
 }
 
-if (process.env.SENSING_PROOF) test("offline shell, evidence, keyboard, review and overflow", async t => {
+test("offline shell, evidence, keyboard, review and overflow", async t => {
     const browser = await require("playwright-core").chromium.launch({ channel: "chrome", headless: true,
         args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
     t.after(() => browser.close());
@@ -363,5 +363,5 @@ if (process.env.SENSING_PROOF) test("offline shell, evidence, keyboard, review a
         assert.ok(await grid.evaluate(el => el.scrollTop > 0));
         assert.ok(await grid.getByRole("row").count() <= 129);
     });
-    if (process.env.SENSING_PROOF !== "check") fs.writeFileSync(process.env.SENSING_PROOF, proof, { flag: "wx" });
+    if (process.env.SENSING_PROOF) fs.writeFileSync(process.env.SENSING_PROOF, proof, { flag: "wx" });
 });

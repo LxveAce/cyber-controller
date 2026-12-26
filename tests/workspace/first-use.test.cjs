@@ -19,13 +19,7 @@ async function until(check) {
 // A signed-in prerelease whose profile has not accepted the notice, in its own settings folder.
 // STOP ALL and the existing pages never reach it: the page records them and answers here.
 async function open(t, options = {}) {
-  let chromium;
-  try {
-    ({chromium} = require("playwright-core"));
-  } catch {
-    t.skip("playwright-core is unavailable");
-    return null;
-  }
+  const {chromium} = require("playwright-core");
   const browser = await chromium.launch({channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
   t.after(() => browser.close());

@@ -89,7 +89,7 @@ test('exit, progress, stop requests and incomplete reports never establish readb
   assert.equal(images.resultFor({ phase: 'failure', terminal: true }).state, 'failed');
 });
 
-if (process.env.OS_IMAGES_PROOF) test('offline shell, keyboard review, identity changes and readback', async t => {
+test('offline shell, keyboard review, identity changes and readback', async t => {
   const { chromium } = require('playwright-core');
   const { withOfflinePage } = require('./headless.cjs');
   const browser = await chromium.launch({ channel: 'chrome', headless: true,
@@ -279,5 +279,5 @@ if (process.env.OS_IMAGES_PROOF) test('offline shell, keyboard review, identity 
       assert.equal(await root.innerText(), '');
       return proof;
     });
-  fs.writeFileSync(process.env.OS_IMAGES_PROOF, png);
+  if (process.env.OS_IMAGES_PROOF) fs.writeFileSync(process.env.OS_IMAGES_PROOF, png);
 });

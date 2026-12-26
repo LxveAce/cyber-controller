@@ -13,17 +13,9 @@ const invoke = "/api/work/invoke";
 const commands = "/api/work/commands";
 
 test("keyboard reads saved topology, node status and withheld messages through Flask", async t => {
-  let browser;
-  try {
-    const {chromium} = require("playwright-core");
-    browser = await chromium.launch({headless: true, channel: "chrome",
-      args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
-  } catch (error) {
-    if (/Cannot find module|distribution .*not found|executable doesn't exist|ENOENT/i.test(error.message)) {
-      return t.skip("Headless Chrome or playwright-core unavailable.");
-    }
-    throw error;
-  }
+  const {chromium} = require("playwright-core");
+  const browser = await chromium.launch({headless: true, channel: "chrome",
+    args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
   const child = spawn("py", ["-3.12", "-m", "tests.workspace.test_wire_topology"], {
     windowsHide: true, stdio: ["pipe", "pipe", "inherit"]
   });

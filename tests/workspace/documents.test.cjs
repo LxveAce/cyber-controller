@@ -183,7 +183,7 @@ test("the registered detach slot explains why it is unavailable on a single wind
   }
 });
 
-if (process.env.DOCUMENTS_PROOF) test("offline tabs keep keyboard focus and clip overflow to the strip", async t => {
+test("offline tabs keep keyboard focus and clip overflow to the strip", async t => {
   const {chromium} = require("playwright-core");
   const chrome = await chromium.launch({channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
@@ -293,10 +293,12 @@ if (process.env.DOCUMENTS_PROOF) test("offline tabs keep keyboard focus and clip
     });
   }
   const file = process.env.DOCUMENTS_PROOF;
-  try {
-    await writeFile(file, proof, {flag: "wx"});
-  } catch (error) {
-    if (error.code !== "EEXIST") throw error;
-    assert.ok(proof.equals(await readFile(file)), "Saved tab strip differs from the current rendering");
+  if (file) {
+    try {
+      await writeFile(file, proof, {flag: "wx"});
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      assert.ok(proof.equals(await readFile(file)), "Saved tab strip differs from the current rendering");
+    }
   }
 });

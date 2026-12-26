@@ -121,7 +121,7 @@ function specimen() {
 }
 
 test('synthetic shell keeps comparisons independent, marks gaps and respects colour priority',
-  { skip: !process.env.STATISTICS_PROOF && !process.env.STATISTICS_HEADLESS }, async t => {
+  async t => {
     const browser = await require('playwright-core').chromium.launch({ channel: 'chrome', headless: true,
       args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'] });
     t.after(() => browser.close());

@@ -82,7 +82,7 @@ test("the divider reserves its target and respects both pane and list limits", (
   assert.equal(split.layout(min + list + target, 0.5, min, list, target).size, min);
 });
 
-if (process.env.TREE_SPLIT_PROOF) test("offline field and byte navigation, resize and tabs", async t => {
+test("offline field and byte navigation, resize and tabs", async t => {
   const { chromium } = require("playwright-core");
   const browser = await chromium.launch({
     channel: "chrome", headless: true,
@@ -272,5 +272,5 @@ if (process.env.TREE_SPLIT_PROOF) test("offline field and byte navigation, resiz
     assert.equal(await page.evaluate(() => devicePixelRatio), 2);
     assert.ok(await page.locator(".ts-bytes").evaluate(n => n.scrollWidth <= n.clientWidth));
   });
-  await writeFile(process.env.TREE_SPLIT_PROOF, proof, { flag: "wx" });
+  if (process.env.TREE_SPLIT_PROOF) await writeFile(process.env.TREE_SPLIT_PROOF, proof, { flag: "wx" });
 });

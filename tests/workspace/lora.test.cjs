@@ -72,8 +72,7 @@ test('node identity includes the network and preserves measured zeroes', () => {
   for (const field of ['hops', 'signal', 'age']) assert.equal(missing['peer.' + field], null);
 });
 
-const headless = process.env.LORA_PROOF || process.env.LORA_HEADLESS;
-if (headless) test('offline shell handles keyboard, listener changes, peer details and overflow', async t => {
+test('offline shell handles keyboard, listener changes, peer details and overflow', async t => {
   const { chromium } = require('playwright-core');
   const { withOfflinePage } = require('./headless.cjs');
   const browser = await chromium.launch({ channel: 'chrome', headless: true,

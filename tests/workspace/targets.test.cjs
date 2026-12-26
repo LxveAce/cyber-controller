@@ -126,7 +126,7 @@ async function bounds(page) {
   assert.deepEqual(overflow, []);
 }
 
-if (process.env.TARGETS_PROOF) test("offline shell selection, keyboard, identity, review and overflow", async t => {
+test("offline shell selection, keyboard, identity, review and overflow", async t => {
   const { chromium } = require("playwright-core");
   const browser = await chromium.launch({ channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
@@ -241,5 +241,5 @@ if (process.env.TARGETS_PROOF) test("offline shell selection, keyboard, identity
     assert.doesNotMatch(await root.innerText(), /Studio|Reader A/);
     return png;
   });
-  fs.writeFileSync(process.env.TARGETS_PROOF, proof);
+  if (process.env.TARGETS_PROOF) fs.writeFileSync(process.env.TARGETS_PROOF, proof);
 });

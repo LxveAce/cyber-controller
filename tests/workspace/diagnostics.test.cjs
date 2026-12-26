@@ -227,15 +227,13 @@ async function exercise(page, harness) {
   return png;
 }
 
-if (process.env.DIAGNOSTICS_PROOF || process.env.DIAGNOSTICS_HEADLESS) {
-  test("offline shell enforces review, keyboard navigation, cancellation and responsive layout", async t => {
-    const { chromium } = require("playwright-core");
-    const browser = await chromium.launch({ channel: "chrome", headless: true,
-      args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
-    t.after(() => browser.close());
-    const png = await withOfflinePage(browser, {
-      viewport: { width: 1366, height: 768 }, reducedMotion: "reduce"
-    }, specimen(), exercise);
-    if (process.env.DIAGNOSTICS_PROOF) writeFileSync(process.env.DIAGNOSTICS_PROOF, png, { flag: "wx" });
-  });
-}
+test("offline shell enforces review, keyboard navigation, cancellation and responsive layout", async t => {
+  const { chromium } = require("playwright-core");
+  const browser = await chromium.launch({ channel: "chrome", headless: true,
+    args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
+  t.after(() => browser.close());
+  const png = await withOfflinePage(browser, {
+    viewport: { width: 1366, height: 768 }, reducedMotion: "reduce"
+  }, specimen(), exercise);
+  if (process.env.DIAGNOSTICS_PROOF) writeFileSync(process.env.DIAGNOSTICS_PROOF, png, { flag: "wx" });
+});

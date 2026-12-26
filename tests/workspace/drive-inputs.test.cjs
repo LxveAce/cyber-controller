@@ -130,164 +130,162 @@ test('preference drafts preserve drive fields and validate before review', () =>
   }
 });
 
-if (process.env.DRIVE_INPUTS_PROOF || process.env.DRIVE_INPUTS_HEADLESS) {
-  test('offline shell exercises keyboard, consent, ownership, stale replies and overflow', async t => {
-    const { chromium } = require('playwright-core');
-    const { withOfflinePage } = require('./headless.cjs');
-    const browser = await chromium.launch({ channel: 'chrome', headless: true,
-      args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'] });
-    t.after(() => browser.close());
-    const read = file => fs.readFileSync(path.join(workspace, file), 'utf8');
-    const html = read('shell.html').replace(/<link .*?>|<script defer.*?<\/script>/g, '')
-      .replace('{{ frame | tojson }}', read('kit/frame.json'))
-      .replace('{% if standalone %} data-standalone{% endif %}', ' data-workspace');
-    const png = await withOfflinePage(browser, { viewport: { width: 1440, height: 900 } },
-      { html, fixtures: {}, mount() {} }, async page => {
-        const pane = 'pages/capture/drive-inputs';
-        for (const name of ['kit/tokens', 'kit/frame', pane]) {
-          await page.addStyleTag({ content: read(name + '.css') });
-        }
-        for (const name of ['kit/registry', 'kit/routes', 'kit/frame', pane]) {
-          await page.addScriptTag({ content: read(name + '.js') });
-        }
-        await page.evaluate(({ catalog, snapshot, fixture }) => {
-          const start = { documentId: 'inputs', revision: 1, host: 'browser', role: 'operator',
-            connected: true, session: 'Offline fixture', page: 'Drive', breadcrumb: 'Capture / Drive / Inputs',
-            devices: [], document: {} };
-          WorkspaceFrame.mount(document).update(start);
-          window.events = [];
-          window.calls = [];
-          window.view = WorkspaceRoutes.mountComponent(CCDriveInputs, document.querySelector('#document'), {
-            ...start, registry: CCCommandRegistry.createRegistry(snapshot, catalog), fixture,
-            emit: event => events.push(event), requestStop: () => events.push('stop'),
-            simulate: async event => {
-              calls.push(event);
-              if (window.delay) return new Promise(resolve => { window.finish = resolve; });
-              if (window.fail) return { ok: false };
-              const radio = fixture.hostradio;
-              if (event.id.endsWith('preferences')) fixture.prefs.drive.part_rows = event.request.part_rows;
-              if (event.id.endsWith('bluetoothStart')) radio.ble.running = true;
-              if (event.id.endsWith('bluetoothStop')) radio.ble.running = false;
-              if (event.id.endsWith('deepStart')) radio.deepscan.running = true;
-              if (event.id.endsWith('deepStop')) radio.deepscan.running = false;
-              if (event.id.endsWith('savePath')) radio.tshark_configured = true;
-              if (event.id.endsWith('clearPath')) radio.tshark_configured = false;
-              return { fixture, ok: true };
-            },
-          });
-        }, { catalog, snapshot, fixture: sample() });
-        const root = page.locator('#document');
-        const button = name => root.getByRole('button', { name, exact: true });
-        const field = name => root.getByLabel(name, { exact: true });
-        const key = k => page.keyboard.press(k);
-        const update = (revision, fixture, extra = {}) => page.evaluate(data => view.update(data),
-          { documentId: 'inputs', revision, fixture, ...extra });
-        const fits = async () => assert.deepEqual(await root.evaluate(el =>
-          [document.documentElement, el.closest('main'), el, ...el.querySelectorAll('*')]
-            .filter(n => n.clientWidth && n.scrollWidth > n.clientWidth)
-            .map(n => n.className || n.tagName)), []);
-        const approve = async name => {
-          await button(name).click();
-          const dialog = root.getByRole('dialog');
-          assert.ok(await dialog.getByText('Cancel').evaluate(el => el === document.activeElement));
-          await dialog.getByRole('button', { name }).click();
-        };
-        assert.match(await root.innerText(), /Synthetic fixture/);
-        await button('Refresh').focus();
-        await key('Tab');
-        assert.ok(await field('Demo A').evaluate(el => el.matches(':focus-visible')));
-        await key('Space');
-        await key('Tab');
-        await key('Space');
-        assert.deepEqual(await page.evaluate(() => events.at(-1).ports), ['Demo A', 'Demo B']);
-        assert.ok(await field('Demo C').isDisabled());
-        await button('Refresh').click();
-        assert.ok(await field('Demo B').isChecked());
-        const changed = sample();
-        changed.devices[1].owner = 'Other recording';
-        await update(2, changed);
-        assert.ok(await field('Demo A').isChecked());
-        assert.ok(!await field('Demo B').isChecked());
-        assert.deepEqual(await page.evaluate(() => events.at(-1).ports), ['Demo A']);
-        await update(3, sample());
-        assert.ok(!await field('Demo B').isChecked());
-        await field('Rows per part').fill('27');
-        await button('Save preferences · WRITES').click();
-        await key('Escape');
-        assert.ok(await button('Save preferences · WRITES').evaluate(el => el === document.activeElement));
-        assert.equal(await page.evaluate(() => calls.length), 1);
-        await approve('Save preferences · WRITES');
-        assert.equal(await page.evaluate(() => calls.at(-1).request.part_rows), 27);
-        assert.equal(await field('Rows per part').inputValue(), '27');
-        await field('Wi-Fi adapter').selectOption('Radio A');
-        await button('Sweep now · TX').click();
-        await root.getByRole('dialog').getByText('STOP ALL').click();
-        assert.equal(await page.evaluate(() => events.at(-1)), 'stop');
-        assert.equal(await page.evaluate(() => calls.length), 2);
-        await approve('Start Bluetooth · TX');
-        await button('Stop Bluetooth').click();
-        await field('Adapter').selectOption('Radio A');
-        assert.ok(await button('Start deep scan').isDisabled());
-        await field('Adapter').selectOption('Radio B');
-        await button('Start deep scan').click();
-        await button('Stop deep scan').click();
-        await field('tshark').fill('Demo path');
-        await approve('Save path · WRITES');
-        await approve('Clear path · WRITES');
-        assert.equal(await page.evaluate(() => calls.length), 8);
-        await page.evaluate(() => { window.delay = true; });
-        await button('Refresh adapters').click();
-        await update(4, recording());
-        await page.evaluate(fixture => finish({ fixture, ok: true }), sample());
-        await update(3, sample());
-        const text = await root.innerText();
-        for (const word of ['Recording 04', 'Location lost', 'Silent for 24 s', 'Start failed',
-          'Shared', 'Console', 'Survey', 'Receiver use', 'Unplaced 4', 'owner-authorized']) {
-          assert.ok(text.includes(word), word);
-        }
-        await button('Drive').focus();
-        await page.evaluate(() => { document.querySelector('main').scrollTop = 0; });
+test('offline shell exercises keyboard, consent, ownership, stale replies and overflow', async t => {
+  const { chromium } = require('playwright-core');
+  const { withOfflinePage } = require('./headless.cjs');
+  const browser = await chromium.launch({ channel: 'chrome', headless: true,
+    args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'] });
+  t.after(() => browser.close());
+  const read = file => fs.readFileSync(path.join(workspace, file), 'utf8');
+  const html = read('shell.html').replace(/<link .*?>|<script defer.*?<\/script>/g, '')
+    .replace('{{ frame | tojson }}', read('kit/frame.json'))
+    .replace('{% if standalone %} data-standalone{% endif %}', ' data-workspace');
+  const png = await withOfflinePage(browser, { viewport: { width: 1440, height: 900 } },
+    { html, fixtures: {}, mount() {} }, async page => {
+      const pane = 'pages/capture/drive-inputs';
+      for (const name of ['kit/tokens', 'kit/frame', pane]) {
+        await page.addStyleTag({ content: read(name + '.css') });
+      }
+      for (const name of ['kit/registry', 'kit/routes', 'kit/frame', pane]) {
+        await page.addScriptTag({ content: read(name + '.js') });
+      }
+      await page.evaluate(({ catalog, snapshot, fixture }) => {
+        const start = { documentId: 'inputs', revision: 1, host: 'browser', role: 'operator',
+          connected: true, session: 'Offline fixture', page: 'Drive', breadcrumb: 'Capture / Drive / Inputs',
+          devices: [], document: {} };
+        WorkspaceFrame.mount(document).update(start);
+        window.events = [];
+        window.calls = [];
+        window.view = WorkspaceRoutes.mountComponent(CCDriveInputs, document.querySelector('#document'), {
+          ...start, registry: CCCommandRegistry.createRegistry(snapshot, catalog), fixture,
+          emit: event => events.push(event), requestStop: () => events.push('stop'),
+          simulate: async event => {
+            calls.push(event);
+            if (window.delay) return new Promise(resolve => { window.finish = resolve; });
+            if (window.fail) return { ok: false };
+            const radio = fixture.hostradio;
+            if (event.id.endsWith('preferences')) fixture.prefs.drive.part_rows = event.request.part_rows;
+            if (event.id.endsWith('bluetoothStart')) radio.ble.running = true;
+            if (event.id.endsWith('bluetoothStop')) radio.ble.running = false;
+            if (event.id.endsWith('deepStart')) radio.deepscan.running = true;
+            if (event.id.endsWith('deepStop')) radio.deepscan.running = false;
+            if (event.id.endsWith('savePath')) radio.tshark_configured = true;
+            if (event.id.endsWith('clearPath')) radio.tshark_configured = false;
+            return { fixture, ok: true };
+          },
+        });
+      }, { catalog, snapshot, fixture: sample() });
+      const root = page.locator('#document');
+      const button = name => root.getByRole('button', { name, exact: true });
+      const field = name => root.getByLabel(name, { exact: true });
+      const key = k => page.keyboard.press(k);
+      const update = (revision, fixture, extra = {}) => page.evaluate(data => view.update(data),
+        { documentId: 'inputs', revision, fixture, ...extra });
+      const fits = async () => assert.deepEqual(await root.evaluate(el =>
+        [document.documentElement, el.closest('main'), el, ...el.querySelectorAll('*')]
+          .filter(n => n.clientWidth && n.scrollWidth > n.clientWidth)
+          .map(n => n.className || n.tagName)), []);
+      const approve = async name => {
+        await button(name).click();
+        const dialog = root.getByRole('dialog');
+        assert.ok(await dialog.getByText('Cancel').evaluate(el => el === document.activeElement));
+        await dialog.getByRole('button', { name }).click();
+      };
+      assert.match(await root.innerText(), /Synthetic fixture/);
+      await button('Refresh').focus();
+      await key('Tab');
+      assert.ok(await field('Demo A').evaluate(el => el.matches(':focus-visible')));
+      await key('Space');
+      await key('Tab');
+      await key('Space');
+      assert.deepEqual(await page.evaluate(() => events.at(-1).ports), ['Demo A', 'Demo B']);
+      assert.ok(await field('Demo C').isDisabled());
+      await button('Refresh').click();
+      assert.ok(await field('Demo B').isChecked());
+      const changed = sample();
+      changed.devices[1].owner = 'Other recording';
+      await update(2, changed);
+      assert.ok(await field('Demo A').isChecked());
+      assert.ok(!await field('Demo B').isChecked());
+      assert.deepEqual(await page.evaluate(() => events.at(-1).ports), ['Demo A']);
+      await update(3, sample());
+      assert.ok(!await field('Demo B').isChecked());
+      await field('Rows per part').fill('27');
+      await button('Save preferences · WRITES').click();
+      await key('Escape');
+      assert.ok(await button('Save preferences · WRITES').evaluate(el => el === document.activeElement));
+      assert.equal(await page.evaluate(() => calls.length), 1);
+      await approve('Save preferences · WRITES');
+      assert.equal(await page.evaluate(() => calls.at(-1).request.part_rows), 27);
+      assert.equal(await field('Rows per part').inputValue(), '27');
+      await field('Wi-Fi adapter').selectOption('Radio A');
+      await button('Sweep now · TX').click();
+      await root.getByRole('dialog').getByText('STOP ALL').click();
+      assert.equal(await page.evaluate(() => events.at(-1)), 'stop');
+      assert.equal(await page.evaluate(() => calls.length), 2);
+      await approve('Start Bluetooth · TX');
+      await button('Stop Bluetooth').click();
+      await field('Adapter').selectOption('Radio A');
+      assert.ok(await button('Start deep scan').isDisabled());
+      await field('Adapter').selectOption('Radio B');
+      await button('Start deep scan').click();
+      await button('Stop deep scan').click();
+      await field('tshark').fill('Demo path');
+      await approve('Save path · WRITES');
+      await approve('Clear path · WRITES');
+      assert.equal(await page.evaluate(() => calls.length), 8);
+      await page.evaluate(() => { window.delay = true; });
+      await button('Refresh adapters').click();
+      await update(4, recording());
+      await page.evaluate(fixture => finish({ fixture, ok: true }), sample());
+      await update(3, sample());
+      const text = await root.innerText();
+      for (const word of ['Recording 04', 'Location lost', 'Silent for 24 s', 'Start failed',
+        'Shared', 'Console', 'Survey', 'Receiver use', 'Unplaced 4', 'owner-authorized']) {
+        assert.ok(text.includes(word), word);
+      }
+      await button('Drive').focus();
+      await page.evaluate(() => { document.querySelector('main').scrollTop = 0; });
+      await fits();
+      const proof = await page.screenshot();
+      for (const width of [980, 640, 390]) {
+        await page.setViewportSize({ width, height: 800 });
         await fits();
-        const proof = await page.screenshot();
-        for (const width of [980, 640, 390]) {
-          await page.setViewportSize({ width, height: 800 });
-          await fits();
-        }
-        const restored = recording();
-        restored.drive.position = sample().drive.position;
-        await update(5, restored);
-        assert.doesNotMatch(await root.innerText(), /Location lost/);
-        assert.match(await root.innerText(), /Usable/);
-        const remote = sample();
-        remote.hostradio.local = false;
-        await update(6, remote);
-        assert.doesNotMatch(await root.innerText(), /Demo A|Radio A|Save path/);
-        await field('gpsd host').fill('example.invalid');
-        await button('Save preferences · WRITES').click();
-        assert.match(await root.innerText(), /Set a network GPS service at this computer/);
-        await update(7, sample(), { role: 'viewer' });
-        assert.equal(await root.locator('input, select, textarea').count(), 0);
-        await update(8, { ...sample(), synthetic: false }, { role: 'operator' });
-        assert.doesNotMatch(await root.innerText(), /Demo A/);
-        await update(9, sample(), { denied: true });
-        assert.match(await root.innerText(), /Access denied/);
-        await update(10, sample(), { denied: false, status: 'stale' });
-        assert.ok(await field('Demo A').isDisabled());
-        assert.ok(await button('Refresh adapters').isDisabled());
-        await update(11, sample(), { status: 'ready' });
-        await button('Save preferences · WRITES').click();
-        await page.evaluate(() => document.dispatchEvent(new CustomEvent('cancelConfirmation')));
-        assert.equal(await root.getByRole('dialog').count(), 0);
-        await page.evaluate(() => { window.delay = false; window.fail = true; });
-        await button('Refresh').click();
-        assert.match(await root.innerText(), /Fixture request failed/);
-        await button('Map').click();
-        assert.deepEqual(await page.evaluate(() => events.at(-1)),
-          { type: 'navigate', page: 'map', documentId: 'inputs', revision: 11 });
-        await page.evaluate(() => view.destroy());
-        assert.equal(await root.innerText(), '');
-        return proof;
-      });
-    if (process.env.DRIVE_INPUTS_PROOF) fs.writeFileSync(process.env.DRIVE_INPUTS_PROOF, png, { flag: 'wx' });
-  });
-}
+      }
+      const restored = recording();
+      restored.drive.position = sample().drive.position;
+      await update(5, restored);
+      assert.doesNotMatch(await root.innerText(), /Location lost/);
+      assert.match(await root.innerText(), /Usable/);
+      const remote = sample();
+      remote.hostradio.local = false;
+      await update(6, remote);
+      assert.doesNotMatch(await root.innerText(), /Demo A|Radio A|Save path/);
+      await field('gpsd host').fill('example.invalid');
+      await button('Save preferences · WRITES').click();
+      assert.match(await root.innerText(), /Set a network GPS service at this computer/);
+      await update(7, sample(), { role: 'viewer' });
+      assert.equal(await root.locator('input, select, textarea').count(), 0);
+      await update(8, { ...sample(), synthetic: false }, { role: 'operator' });
+      assert.doesNotMatch(await root.innerText(), /Demo A/);
+      await update(9, sample(), { denied: true });
+      assert.match(await root.innerText(), /Access denied/);
+      await update(10, sample(), { denied: false, status: 'stale' });
+      assert.ok(await field('Demo A').isDisabled());
+      assert.ok(await button('Refresh adapters').isDisabled());
+      await update(11, sample(), { status: 'ready' });
+      await button('Save preferences · WRITES').click();
+      await page.evaluate(() => document.dispatchEvent(new CustomEvent('cancelConfirmation')));
+      assert.equal(await root.getByRole('dialog').count(), 0);
+      await page.evaluate(() => { window.delay = false; window.fail = true; });
+      await button('Refresh').click();
+      assert.match(await root.innerText(), /Fixture request failed/);
+      await button('Map').click();
+      assert.deepEqual(await page.evaluate(() => events.at(-1)),
+        { type: 'navigate', page: 'map', documentId: 'inputs', revision: 11 });
+      await page.evaluate(() => view.destroy());
+      assert.equal(await root.innerText(), '');
+      return proof;
+    });
+  if (process.env.DRIVE_INPUTS_PROOF) fs.writeFileSync(process.env.DRIVE_INPUTS_PROOF, png, { flag: 'wx' });
+});

@@ -169,7 +169,7 @@ async function bounds(page) {
     assert.deepEqual(overflow, []);
 }
 
-if (process.env.HOSTS_PROOF) test("offline shell, replay, keyboard, reviews and overflow", async t => {
+test("offline shell, replay, keyboard, reviews and overflow", async t => {
     const { chromium } = require("playwright-core");
     const browser = await chromium.launch({ channel: "chrome", headless: true,
         args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
@@ -321,5 +321,5 @@ if (process.env.HOSTS_PROOF) test("offline shell, replay, keyboard, reviews and 
         await page.evaluate(() => window.view.destroy());
         assert.equal(await page.locator(".hosts-page").count(), 0);
     });
-    if (process.env.HOSTS_PROOF !== "check") fs.writeFileSync(process.env.HOSTS_PROOF, proof, { flag: "wx" });
+    if (process.env.HOSTS_PROOF) fs.writeFileSync(process.env.HOSTS_PROOF, proof, { flag: "wx" });
 });

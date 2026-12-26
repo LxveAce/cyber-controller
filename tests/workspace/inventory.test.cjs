@@ -81,7 +81,7 @@ test('connection and board results distinguish uncertainty, wrong port, cancella
   assert.match(inventory.result('board', receiver.port, { ...reply, chip: 'Example', flash_mb: 4 }), /4 MB/);
 });
 
-if (process.env.INVENTORY_PROOF || process.env.INVENTORY_HEADLESS) test('offline shell, hot plug, actions, keyboard and overflow', async t => {
+test('offline shell, hot plug, actions, keyboard and overflow', async t => {
   const { chromium } = require('playwright-core');
   const { withOfflinePage } = require('./headless.cjs');
   const browser = await chromium.launch({ channel: 'chrome', headless: true,

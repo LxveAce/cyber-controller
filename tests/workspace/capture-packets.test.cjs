@@ -84,8 +84,7 @@ test('only a matching explicit stop confirmation can complete a stop', () => {
   }
 });
 
-const proof = process.env.CAPTURE_PACKETS_PROOF;
-if (proof || process.env.CAPTURE_PACKETS_HEADLESS) test('offline capture in the shared shell', async t => {
+test('offline capture in the shared shell', async t => {
   const { chromium } = require('playwright-core');
   const { withOfflinePage } = require('./headless.cjs');
   const browser = await chromium.launch({ channel: 'chrome', headless: true,
@@ -237,5 +236,6 @@ if (proof || process.env.CAPTURE_PACKETS_HEADLESS) test('offline capture in the 
       assert.equal(await panel.count(), 0);
     });
   }
+  const proof = process.env.CAPTURE_PACKETS_PROOF;
   if (proof) fs.writeFileSync(proof, png, { flag: 'wx' });
 });

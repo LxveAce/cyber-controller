@@ -88,9 +88,8 @@ function overflow() {
     .filter(el => el.scrollWidth > el.clientWidth).map(el => el.className || el.tagName);
 }
 
-const proof = process.env.RECOVERY_PROOF;
 test('offline shell checks private selection, consent, keyboard and unavailable tools',
-  { skip: !proof && !process.env.RECOVERY_HEADLESS }, async t => {
+  async t => {
     const { chromium } = require('playwright-core');
     const browser = await chromium.launch({ channel: 'chrome', headless: true,
       args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'] });
@@ -197,6 +196,7 @@ test('offline shell checks private selection, consent, keyboard and unavailable 
         assert.deepEqual(await page.evaluate(overflow), []);
       });
     }
+    const proof = process.env.RECOVERY_PROOF;
     if (proof) {
       fs.mkdirSync(path.dirname(proof), { recursive: true });
       fs.writeFileSync(proof, png, { flag: 'wx' });

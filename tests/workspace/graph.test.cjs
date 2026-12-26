@@ -122,7 +122,7 @@ async function bounds(page) {
   assert.deepEqual(overflow, []);
 }
 
-if (process.env.GRAPH_PROOF) test("offline shell, linked selection, layout, keyboard, reviews and overflow", async t => {
+test("offline shell, linked selection, layout, keyboard, reviews and overflow", async t => {
   const { chromium } = require("playwright-core");
   const browser = await chromium.launch({ channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
@@ -230,5 +230,5 @@ if (process.env.GRAPH_PROOF) test("offline shell, linked selection, layout, keyb
     await bounds(page);
     await page.keyboard.press("Escape");
   });
-  fs.writeFileSync(process.env.GRAPH_PROOF, png);
+  if (process.env.GRAPH_PROOF) fs.writeFileSync(process.env.GRAPH_PROOF, png);
 });

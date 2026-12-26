@@ -10,17 +10,9 @@ const {bindings} = require("../../src/ui/web/workspace/handlers/wire_ports.json"
 const portCommands = new Set(bindings.map(binding => binding.id));
 
 async function inventoryPage(t, scenario) {
-  let browser;
-  try {
-    const {chromium} = require("playwright-core");
-    browser = await chromium.launch({channel: "chrome", headless: true,
-      args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
-  } catch (error) {
-    if (error.code === "MODULE_NOT_FOUND" || /distribution .*not found|executable doesn't exist|ENOENT/i.test(error.message)) {
-      return t.skip("The headless browser is unavailable.");
-    }
-    throw error;
-  }
+  const {chromium} = require("playwright-core");
+  const browser = await chromium.launch({channel: "chrome", headless: true,
+    args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
   const app = spawn("py", ["-3.12", "-u", "-m", "tests.workspace.test_wire_ports", scenario], {
     windowsHide: true, stdio: ["pipe", "pipe", "inherit"]
   });

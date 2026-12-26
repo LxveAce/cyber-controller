@@ -42,24 +42,11 @@ function observation(level) {
 }
 
 test("keyboard and page reads reach the signed-in Flask app once per action", {timeout: 45000}, async t => {
-  let chromium;
-  try {
-    ({chromium} = require("playwright-core"));
-  } catch {
-    return t.skip("Could not load playwright-core.");
-  }
-  let browser;
-  try {
-    browser = await chromium.launch({
-      channel: "chrome", headless: true,
-      args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]
-    });
-  } catch (error) {
-    if (/distribution 'chrome' is not found|executable doesn't exist|ENOENT/i.test(error.message)) {
-      return t.skip("Chrome is not installed.");
-    }
-    throw error;
-  }
+  const {chromium} = require("playwright-core");
+  const browser = await chromium.launch({
+    channel: "chrome", headless: true,
+    args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]
+  });
   t.after(() => browser.close());
   const child = spawn(process.platform === "win32" ? "py" : "python3",
     [...(process.platform === "win32" ? ["-3.12"] : []), "-m", "tests.workspace.test_wire_accessories"],

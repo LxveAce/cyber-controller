@@ -113,130 +113,128 @@ test("the first-run POST sends no notice data and distinguishes persistence prob
   assert.doesNotMatch(await submit({ due: false, problem: "local details" }), /local details/);
 });
 
-if (process.env.STARTUP_PROOF || process.env.STARTUP_HEADLESS) {
-  test("offline startup in the shell preserves keyboard access and ignores superseded replies", async t => {
-    const { chromium } = require("playwright-core");
-    const { withOfflinePage, press, checkLayout } = require("./headless.cjs");
-    const browser = await chromium.launch({ channel: "chrome", headless: true,
-      args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
-    t.after(() => browser.close());
-    const html = workspace("shell.html").replace(/<link .*?>|<script defer.*?<\/script>/g, "")
-      .replace("{{ frame | tojson }}", workspace("kit/frame.json"))
-      .replace("{% if standalone %} data-standalone{% endif %}", " data-workspace");
-    let proof;
-    for (const mode of ["dark", "light", "forced", "zoom"]) {
-      const zoom = mode === "zoom";
-      const options = { viewport: zoom ? { width: 512, height: 384 } : { width: 1024, height: 768 },
-        deviceScaleFactor: zoom ? 2 : 1, reducedMotion: "reduce",
-        forcedColors: mode === "forced" ? "active" : "none" };
-      await withOfflinePage(browser, options, { html, fixtures: {}, mount() {} }, async page => {
-        for (const file of ["tokens", "frame", "startup"]) {
-          await page.addStyleTag({ content: workspace("kit/" + file + ".css") });
-        }
-        for (const file of ["tokens", "routes", "registry", "frame", "startup"]) {
-          await page.addScriptTag({ content: workspace("kit/" + file + ".js") });
-        }
-        await page.evaluate(({ mode, initial, snapshot, catalog }) => {
-          document.body.dataset.theme = mode === "light" ? "light" : "dark";
-          if (mode === "light") document.body.dataset.density = "touch";
-          window.calls = [];
-          window.accepted = [];
-          document.addEventListener("firstRunAccepted", e => accepted.push(e.detail));
-          WorkspaceFrame.mount(document, { initial: { ...initial, devices: [], jobs: [], connected: true, safety: null },
-            fetch: async url => {
-              calls.push(url);
-              return { status: 200, json: async () => ({}) };
-            } });
-          document.querySelector("#stop-all").focus();
-          window.view = WorkspaceRoutes.mountComponent(CCStartup, document.querySelector("#announcements"), {
-            ...initial, starting: true, registry: CCCommandRegistry.createRegistry(snapshot, catalog),
-            csrf: () => "sample", fetch: async (url, options) => {
-              calls.push(url);
-              if (window.delay) await new Promise(resolve => { window.resume = resolve; });
-              return { ok: true, json: async () => window.answer };
-            },
-          });
-          let revision = initial.revision;
-          window.change = data => view.update({ documentId: initial.documentId, revision: ++revision, ...data });
-        }, { mode, initial, snapshot, catalog });
-        const dialog = page.locator("#startup");
-        const accept = page.locator("#first-run-accept");
-        assert.equal(await page.locator("progress:not([value])").count(), 1);
-        await checkLayout(page);
-        await page.evaluate(() => change({ starting: false, startupError: "private diagnostic" }));
-        assert.doesNotMatch(await dialog.innerText(), /private diagnostic/);
-        assert.match(await dialog.innerText(), /Startup error/);
-        await checkLayout(page);
-        await page.evaluate(() => change({ startupError: false }));
-        assert.equal(await page.getByRole("dialog", { name: "Authorized use only" }).count(), 1);
-        assert.equal(await page.locator("#first-run-text").textContent(), initial.first_run_text);
-        await press(page, "Shift+Tab", "startup-stop");
-        await press(page, "Shift+Tab", "first-run-accept");
-        await press(page, "Tab", "startup-stop");
-        await press(page, "Tab", "first-run-text");
-        await press(page, "Escape", "first-run-text");
-        await press(page, "F10", "first-run-text");
-        await press(page, "Tab", "first-run-accept");
-        await checkLayout(page);
-        assert.deepEqual(await page.evaluate(() => calls), []);
-        if (mode === "dark") proof = await page.screenshot();
-        await press(page, "Enter", "first-run-accept");
-        assert.match(await dialog.innerText(), /Could not save/);
-        await checkLayout(page);
-        await page.evaluate(() => { window.delay = true; window.answer = { due: false }; });
-        await page.keyboard.press("Enter");
-        assert.ok(await accept.isDisabled());
-        await page.evaluate(() => document.querySelector("#first-run-accept").click());
-        await page.keyboard.press("Control+Shift+F12");
-        await page.evaluate(() => resume());
-        assert.ok(await dialog.isVisible());
-        assert.match(await dialog.innerText(), /Acceptance unconfirmed/);
-        assert.match(await dialog.innerText(), /STOP ALL requested · Press 1/);
-        await page.locator("#startup-stop").click();
-        assert.match(await dialog.innerText(), /STOP ALL requested · Press 2/);
-        await checkLayout(page);
-        assert.deepEqual(await page.evaluate(() => calls), ["/api/first-run", "/api/first-run",
-          "/api/broadcast/intent", "/api/broadcast/intent"]);
-        await accept.click();
-        await page.keyboard.press("Escape");
-        await page.evaluate(() => resume());
-        assert.ok(await dialog.isVisible());
-        assert.ok(await accept.isEnabled());
-        await accept.click();
-        await page.evaluate(() => {
-          change({ first_run_text: "<b>Updated</b>\n\n" + "Long sample paragraph.\n\n".repeat(50) });
-          resume();
-          view.update({ documentId: "inventory", revision: 1, first_run_due: false });
-          view.update({ documentId: "other", revision: 99, first_run_due: false });
+test("offline startup in the shell preserves keyboard access and ignores superseded replies", async t => {
+  const { chromium } = require("playwright-core");
+  const { withOfflinePage, press, checkLayout } = require("./headless.cjs");
+  const browser = await chromium.launch({ channel: "chrome", headless: true,
+    args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
+  t.after(() => browser.close());
+  const html = workspace("shell.html").replace(/<link .*?>|<script defer.*?<\/script>/g, "")
+    .replace("{{ frame | tojson }}", workspace("kit/frame.json"))
+    .replace("{% if standalone %} data-standalone{% endif %}", " data-workspace");
+  let proof;
+  for (const mode of ["dark", "light", "forced", "zoom"]) {
+    const zoom = mode === "zoom";
+    const options = { viewport: zoom ? { width: 512, height: 384 } : { width: 1024, height: 768 },
+      deviceScaleFactor: zoom ? 2 : 1, reducedMotion: "reduce",
+      forcedColors: mode === "forced" ? "active" : "none" };
+    await withOfflinePage(browser, options, { html, fixtures: {}, mount() {} }, async page => {
+      for (const file of ["tokens", "frame", "startup"]) {
+        await page.addStyleTag({ content: workspace("kit/" + file + ".css") });
+      }
+      for (const file of ["tokens", "routes", "registry", "frame", "startup"]) {
+        await page.addScriptTag({ content: workspace("kit/" + file + ".js") });
+      }
+      await page.evaluate(({ mode, initial, snapshot, catalog }) => {
+        document.body.dataset.theme = mode === "light" ? "light" : "dark";
+        if (mode === "light") document.body.dataset.density = "touch";
+        window.calls = [];
+        window.accepted = [];
+        document.addEventListener("firstRunAccepted", e => accepted.push(e.detail));
+        WorkspaceFrame.mount(document, { initial: { ...initial, devices: [], jobs: [], connected: true, safety: null },
+          fetch: async url => {
+            calls.push(url);
+            return { status: 200, json: async () => ({}) };
+          } });
+        document.querySelector("#stop-all").focus();
+        window.view = WorkspaceRoutes.mountComponent(CCStartup, document.querySelector("#announcements"), {
+          ...initial, starting: true, registry: CCCommandRegistry.createRegistry(snapshot, catalog),
+          csrf: () => "sample", fetch: async (url, options) => {
+            calls.push(url);
+            if (window.delay) await new Promise(resolve => { window.resume = resolve; });
+            return { ok: true, json: async () => window.answer };
+          },
         });
-        assert.ok(await dialog.isVisible());
-        assert.equal(await dialog.locator("b").count(), 0);
-        assert.deepEqual(await page.evaluate(() => accepted), []);
-        assert.ok(await page.locator("#first-run-text").evaluate(el =>
-          el.scrollWidth <= el.clientWidth && el.scrollHeight > el.clientHeight));
-        await press(page, "Tab", "first-run-accept");
-        await page.evaluate(() => {
-          change({ first_run_text: "Revised notice", role: "unknown" });
-        });
-        assert.ok(await accept.isDisabled());
-        assert.match(await dialog.innerText(), /unavailable/i);
-        await page.evaluate(() => {
-          window.delay = false;
-          window.answer = { due: false, run_only: true, problem: "private diagnostic" };
-          change({ role: "viewer" });
-        });
-        await press(page, "Tab", "first-run-accept");
-        await press(page, "Enter", "stop-all", { closesDialog: true });
-        assert.match(await page.locator("#startup-outcome").innerText(), /session only/);
-        assert.deepEqual(await page.evaluate(() => accepted), [{ documentId: "inventory", revision: 6, due: false }]);
-        await page.evaluate(() => {
-          change({ first_run_due: false });
-          view.destroy();
-          change({ first_run_due: true });
-        });
-        assert.equal(await dialog.count(), 0);
+        let revision = initial.revision;
+        window.change = data => view.update({ documentId: initial.documentId, revision: ++revision, ...data });
+      }, { mode, initial, snapshot, catalog });
+      const dialog = page.locator("#startup");
+      const accept = page.locator("#first-run-accept");
+      assert.equal(await page.locator("progress:not([value])").count(), 1);
+      await checkLayout(page);
+      await page.evaluate(() => change({ starting: false, startupError: "private diagnostic" }));
+      assert.doesNotMatch(await dialog.innerText(), /private diagnostic/);
+      assert.match(await dialog.innerText(), /Startup error/);
+      await checkLayout(page);
+      await page.evaluate(() => change({ startupError: false }));
+      assert.equal(await page.getByRole("dialog", { name: "Authorized use only" }).count(), 1);
+      assert.equal(await page.locator("#first-run-text").textContent(), initial.first_run_text);
+      await press(page, "Shift+Tab", "startup-stop");
+      await press(page, "Shift+Tab", "first-run-accept");
+      await press(page, "Tab", "startup-stop");
+      await press(page, "Tab", "first-run-text");
+      await press(page, "Escape", "first-run-text");
+      await press(page, "F10", "first-run-text");
+      await press(page, "Tab", "first-run-accept");
+      await checkLayout(page);
+      assert.deepEqual(await page.evaluate(() => calls), []);
+      if (mode === "dark") proof = await page.screenshot();
+      await press(page, "Enter", "first-run-accept");
+      assert.match(await dialog.innerText(), /Could not save/);
+      await checkLayout(page);
+      await page.evaluate(() => { window.delay = true; window.answer = { due: false }; });
+      await page.keyboard.press("Enter");
+      assert.ok(await accept.isDisabled());
+      await page.evaluate(() => document.querySelector("#first-run-accept").click());
+      await page.keyboard.press("Control+Shift+F12");
+      await page.evaluate(() => resume());
+      assert.ok(await dialog.isVisible());
+      assert.match(await dialog.innerText(), /Acceptance unconfirmed/);
+      assert.match(await dialog.innerText(), /STOP ALL requested · Press 1/);
+      await page.locator("#startup-stop").click();
+      assert.match(await dialog.innerText(), /STOP ALL requested · Press 2/);
+      await checkLayout(page);
+      assert.deepEqual(await page.evaluate(() => calls), ["/api/first-run", "/api/first-run",
+        "/api/broadcast/intent", "/api/broadcast/intent"]);
+      await accept.click();
+      await page.keyboard.press("Escape");
+      await page.evaluate(() => resume());
+      assert.ok(await dialog.isVisible());
+      assert.ok(await accept.isEnabled());
+      await accept.click();
+      await page.evaluate(() => {
+        change({ first_run_text: "<b>Updated</b>\n\n" + "Long sample paragraph.\n\n".repeat(50) });
+        resume();
+        view.update({ documentId: "inventory", revision: 1, first_run_due: false });
+        view.update({ documentId: "other", revision: 99, first_run_due: false });
       });
-    }
-    if (process.env.STARTUP_PROOF) fs.writeFileSync(process.env.STARTUP_PROOF, proof, { flag: "wx" });
-  });
-}
+      assert.ok(await dialog.isVisible());
+      assert.equal(await dialog.locator("b").count(), 0);
+      assert.deepEqual(await page.evaluate(() => accepted), []);
+      assert.ok(await page.locator("#first-run-text").evaluate(el =>
+        el.scrollWidth <= el.clientWidth && el.scrollHeight > el.clientHeight));
+      await press(page, "Tab", "first-run-accept");
+      await page.evaluate(() => {
+        change({ first_run_text: "Revised notice", role: "unknown" });
+      });
+      assert.ok(await accept.isDisabled());
+      assert.match(await dialog.innerText(), /unavailable/i);
+      await page.evaluate(() => {
+        window.delay = false;
+        window.answer = { due: false, run_only: true, problem: "private diagnostic" };
+        change({ role: "viewer" });
+      });
+      await press(page, "Tab", "first-run-accept");
+      await press(page, "Enter", "stop-all", { closesDialog: true });
+      assert.match(await page.locator("#startup-outcome").innerText(), /session only/);
+      assert.deepEqual(await page.evaluate(() => accepted), [{ documentId: "inventory", revision: 6, due: false }]);
+      await page.evaluate(() => {
+        change({ first_run_due: false });
+        view.destroy();
+        change({ first_run_due: true });
+      });
+      assert.equal(await dialog.count(), 0);
+    });
+  }
+  if (process.env.STARTUP_PROOF) fs.writeFileSync(process.env.STARTUP_PROOF, proof, { flag: "wx" });
+});

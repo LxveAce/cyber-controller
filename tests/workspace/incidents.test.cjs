@@ -122,8 +122,7 @@ test('import sends only bounded bytes and requires the session header', async ()
   await assert.rejects(incidents.importFile(refused, file), /ended early/);
 });
 
-const proof = process.env.INCIDENTS_PROOF;
-if (proof || process.env.INCIDENTS_HEADLESS) test('offline shell, keyboard, exports and lifecycle', async t => {
+test('offline shell, keyboard, exports and lifecycle', async t => {
   const { chromium } = require('playwright-core');
   const { withOfflinePage } = require('./headless.cjs');
   const browser = await chromium.launch({ channel: 'chrome', headless: true,
@@ -276,6 +275,7 @@ if (proof || process.env.INCIDENTS_HEADLESS) test('offline shell, keyboard, expo
     assert.match(await panel.innerText(), /denied/i);
     await page.evaluate(() => view.destroy());
     assert.equal(await panel.count(), 0);
+    const proof = process.env.INCIDENTS_PROOF;
     if (proof) fs.writeFileSync(proof, png);
   });
 });

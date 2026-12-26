@@ -48,9 +48,8 @@ function shell(slug, display) {
     '<script>' + read("kit/tree-split.js") + '</script><script>' + read("kit/layouts.js") + '</script>';
 }
 
-test("saved splits, keyboard tabs, drawer, touch and opt-in gamepad at desktop and 200% zoom", {
-  skip: !process.env.CC_ISO_HOME && "Requires an isolated desktop test home"
-}, async t => {
+test("saved splits, keyboard tabs, drawer, touch and opt-in gamepad at desktop and 200% zoom", async t => {
+  assert.ok(process.env.CC_ISO_HOME, "Needs an isolated home");
   const { chromium } = require("playwright-core");
   const browser = await chromium.launch({channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});

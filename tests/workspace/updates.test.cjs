@@ -113,7 +113,7 @@ async function fits(page) {
   assert.deepEqual(overflow, []);
 }
 
-if (process.env.UPDATES_PROOF) test("offline shell exercises the keyboard, dialogs, revisions and narrow layout", async t => {
+test("offline shell exercises the keyboard, dialogs, revisions and narrow layout", async t => {
   const { chromium } = require("playwright-core");
   const browser = await chromium.launch({ channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
@@ -233,5 +233,5 @@ if (process.env.UPDATES_PROOF) test("offline shell exercises the keyboard, dialo
     assert.equal(await page.getByRole("dialog").count(), 0);
     assert.deepEqual(await page.evaluate(() => calls), []);
   });
-  if (process.env.UPDATES_PROOF !== "check") fs.writeFileSync(process.env.UPDATES_PROOF, proof, { flag: "wx" });
+  if (process.env.UPDATES_PROOF) fs.writeFileSync(process.env.UPDATES_PROOF, proof, { flag: "wx" });
 });

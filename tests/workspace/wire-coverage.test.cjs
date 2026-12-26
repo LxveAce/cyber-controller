@@ -12,23 +12,9 @@ const hub = "aaaa00000001";
 const reader = "bbbb00000002";
 
 test("keyboard and panel compare offline windows once per request through Flask", async t => {
-  let chromium;
-  try {
-    ({chromium} = require("playwright-core"));
-  } catch (error) {
-    if (process.env.WIRE_COVERAGE_PROOF) throw error;
-    return t.skip("Requires playwright-core.");
-  }
-  let browser;
-  try {
-    browser = await chromium.launch({channel: "chrome", headless: true,
-      args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
-  } catch (error) {
-    if (!process.env.WIRE_COVERAGE_PROOF && /not found|doesn't exist|ENOENT/i.test(error.message)) {
-      return t.skip("Requires Chrome.");
-    }
-    throw error;
-  }
+  const {chromium} = require("playwright-core");
+  const browser = await chromium.launch({channel: "chrome", headless: true,
+    args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
   const app = spawn("py", ["-3.12", "-m", "tests.workspace.test_wire_coverage"], {
     windowsHide: true, stdio: ["pipe", "pipe", "inherit"]
   });

@@ -101,12 +101,7 @@ function fixture() {
 }
 
 test('offline shell, keyboard, consent, data isolation and overflow', async t => {
-  let chromium;
-  try { ({ chromium } = require('playwright-core')); }
-  catch (error) {
-    if (process.env.BLE_PROOF || error.code !== 'MODULE_NOT_FOUND') throw error;
-    return t.skip('Headless proof requires playwright-core.');
-  }
+  const { chromium } = require('playwright-core');
   const { withOfflinePage } = require('./headless.cjs');
   const browser = await chromium.launch({ channel: 'chrome', headless: true,
     args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'] });

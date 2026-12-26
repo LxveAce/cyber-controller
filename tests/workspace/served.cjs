@@ -6,13 +6,7 @@ const {once} = require("node:events");
 const {createInterface} = require("node:readline");
 
 async function workspace(t, fixture) {
-  let chromium;
-  try {
-    ({chromium} = require("playwright-core"));
-  } catch {
-    t.skip("Playwright unavailable");
-    return;
-  }
+  const {chromium} = require("playwright-core");
   const server = spawn("py", ["-3.12", "-m", "tests.workspace.document_server", ...(fixture ? [fixture] : [])], {
     windowsHide: true, env: {...process.env, CC_WEB_USER: "admin", CC_WEB_PASS: "offline-test-only"}, stdio: ["pipe", "pipe", "inherit"]
   });

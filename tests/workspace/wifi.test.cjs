@@ -21,12 +21,7 @@ test("Scan / Wi-Fi has a page and separate controls for saving, reading and stop
 });
 
 test("a saved survey and a new survey stay separate in the shell", async t => {
-  let chromium;
-  try {
-    ({chromium} = require("playwright-core"));
-  } catch {
-    return t.skip("Playwright unavailable");
-  }
+  const {chromium} = require("playwright-core");
   const browser = await chromium.launch({channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
   const child = spawn("py", ["-3.12", "-m", "tests.workspace.wifi_shell"], {

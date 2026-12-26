@@ -183,160 +183,158 @@ test('backup, display detection and erase results require their own event and wo
   }
 });
 
-if (process.env.FIRMWARE_JOBS_PROOF || process.env.FIRMWARE_JOBS_HEADLESS) {
-  test('offline shell reviews, keyboard, ordered queue, interrupted progress and overflow', async t => {
-    const { chromium } = require('playwright-core');
-    const { withOfflinePage } = require('./headless.cjs');
-    const browser = await chromium.launch({ channel: 'chrome', headless: true,
-      args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'] });
-    t.after(() => browser.close());
-    const read = file => fs.readFileSync(path.join(root, file), 'utf8');
-    const html = read('shell.html').replace(/<link .*?>|<script defer.*?<\/script>/g, '')
-      .replace('{{ frame | tojson }}', read('kit/frame.json'))
-      .replace('{% if standalone %} data-standalone{% endif %}', ' data-workspace');
-    await withOfflinePage(browser, { viewport: { width: 1366, height: 900 } },
-      { html, fixtures: {}, mount() {} }, async page => {
-        for (const name of ['kit/tokens', 'kit/frame', 'pages/devices/firmware-jobs']) {
-          await page.addStyleTag({ content: read(name + '.css') });
-        }
-        for (const name of ['kit/registry', 'kit/routes', 'kit/frame', 'kit/run-bar', 'pages/devices/firmware-jobs']) {
-          await page.addScriptTag({ content: read(name + '.js') });
-        }
-        await page.evaluate(async ({ snapshot, catalog }) => {
-          const devices = ['USB A', 'USB B', 'USB C'].map(port => ({ id: port, label: port, port,
-            board: 'board on ' + port }));
-          window.devices = devices;
-          const profiles = [{ name: 'Panel', backend: 'fixture', port: 'handed', boards: [{ name: 'display' }] }];
-          const frame = WorkspaceFrame.mount(document);
-          const listeners = new Map();
-          const socket = { connected: true, on: (key, fn) => listeners.set(key, fn),
-            off: (key, fn) => { if (listeners.get(key) === fn) listeners.delete(key); } };
-          window.send = (name, data) => listeners.get(name)?.(data);
-          window.calls = [];
-          window.stops = 0;
-          const state = { documentId: 'firmware', revision: 1, host: 'browser', role: 'operator',
-            session: 'Offline sample', currentDevice: 'USB A', devices, connected: true, socket,
-            page: 'Firmware', breadcrumb: 'Devices / Firmware / Jobs',
-            registry: CCCommandRegistry.createRegistry(snapshot, catalog),
-            requestStop: () => window.stops++, emit() {},
-            chooseProfile: async () => 'Panel', save() {}, copy() {},
-            get: async url => url === '/api/devices' ? devices : { rows: profiles },
-            post: async (url, body) => {
-              calls.push([url, body]);
-              if (url === '/api/flash') return { port: body.port, profile: body.profile_id, flash: 'job-' + calls.length };
-              if (url === '/api/cancel') return { ...body, cancel_requested: true };
-              throw Error(url);
-            } };
-          frame.update(state);
-          window.view = WorkspaceRoutes.mountComponent(CCFirmwareJobs, document.getElementById('document'), state);
-          await view.ready;
-          window.change = extra => view.update({ ...state, revision: ++state.revision, ...extra });
-          window.remaining = () => listeners.size;
-        }, { snapshot, catalog });
-        const pane = page.getByRole('region', { name: 'Firmware jobs' });
-        const button = name => pane.getByRole('button', { name });
-        const dialog = page.getByRole('dialog');
-        const accept = () => dialog.getByRole('button').last().click();
-        const calls = () => page.evaluate(() => calls);
-        const send = (data, name = 'flash_progress') => page.evaluate(([name, data]) => send(name, data), [name, data]);
-        const fit = async () => assert.deepEqual(await page.evaluate(() => {
-          const pane = document.querySelector('.firmware-jobs');
-          return [document.documentElement, document.querySelector('main'), pane, ...pane.querySelectorAll('*')]
-            .filter(el => el.clientWidth && !(el instanceof HTMLInputElement) && el.scrollWidth > el.clientWidth + 1)
-            .map(el => el.className || el.tagName);
-        }), []);
-        await pane.getByLabel('Firmware Profile').selectOption('Panel');
-        await pane.getByLabel('Board / variant').selectOption('display');
-        await button(/^Flash ·/).focus();
-        await page.keyboard.press('Enter');
-        assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Cancel');
-        await page.keyboard.press('Shift+Tab');
-        assert.equal(await page.evaluate(() => document.activeElement.textContent), 'STOP ALL');
-        await page.keyboard.press('Escape');
-        assert.ok(await button(/^Flash ·/).evaluate(b => b.matches(':focus-visible')));
-        await button(/^Detect board/).click();
-        assert.match(await dialog.innerText(), /overwrites/);
-        await dialog.getByText('STOP ALL').click();
-        assert.equal(await page.evaluate(() => stops), 1);
-        await button(/^Erase Flash/).click();
-        await page.evaluate(() => change({}));
-        assert.equal(await dialog.count(), 0);
-        assert.deepEqual(await calls(), []);
-        for (const port of ['USB B', 'USB A', 'USB C']) {
-          await pane.getByRole('combobox', { name: 'Port', exact: true }).selectOption(port);
-          await button('Add to Queue').click();
-        }
-        await button(/^Up$/).nth(1).click();
-        await button(/^Flash queue/).click();
-        assert.match(await dialog.innerText(), /USB A[\s\S]+USB B[\s\S]+USB C/);
+test('offline shell reviews, keyboard, ordered queue, interrupted progress and overflow', async t => {
+  const { chromium } = require('playwright-core');
+  const { withOfflinePage } = require('./headless.cjs');
+  const browser = await chromium.launch({ channel: 'chrome', headless: true,
+    args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'] });
+  t.after(() => browser.close());
+  const read = file => fs.readFileSync(path.join(root, file), 'utf8');
+  const html = read('shell.html').replace(/<link .*?>|<script defer.*?<\/script>/g, '')
+    .replace('{{ frame | tojson }}', read('kit/frame.json'))
+    .replace('{% if standalone %} data-standalone{% endif %}', ' data-workspace');
+  await withOfflinePage(browser, { viewport: { width: 1366, height: 900 } },
+    { html, fixtures: {}, mount() {} }, async page => {
+      for (const name of ['kit/tokens', 'kit/frame', 'pages/devices/firmware-jobs']) {
+        await page.addStyleTag({ content: read(name + '.css') });
+      }
+      for (const name of ['kit/registry', 'kit/routes', 'kit/frame', 'kit/run-bar', 'pages/devices/firmware-jobs']) {
+        await page.addScriptTag({ content: read(name + '.js') });
+      }
+      await page.evaluate(async ({ snapshot, catalog }) => {
+        const devices = ['USB A', 'USB B', 'USB C'].map(port => ({ id: port, label: port, port,
+          board: 'board on ' + port }));
+        window.devices = devices;
+        const profiles = [{ name: 'Panel', backend: 'fixture', port: 'handed', boards: [{ name: 'display' }] }];
+        const frame = WorkspaceFrame.mount(document);
+        const listeners = new Map();
+        const socket = { connected: true, on: (key, fn) => listeners.set(key, fn),
+          off: (key, fn) => { if (listeners.get(key) === fn) listeners.delete(key); } };
+        window.send = (name, data) => listeners.get(name)?.(data);
+        window.calls = [];
+        window.stops = 0;
+        const state = { documentId: 'firmware', revision: 1, host: 'browser', role: 'operator',
+          session: 'Offline sample', currentDevice: 'USB A', devices, connected: true, socket,
+          page: 'Firmware', breadcrumb: 'Devices / Firmware / Jobs',
+          registry: CCCommandRegistry.createRegistry(snapshot, catalog),
+          requestStop: () => window.stops++, emit() {},
+          chooseProfile: async () => 'Panel', save() {}, copy() {},
+          get: async url => url === '/api/devices' ? devices : { rows: profiles },
+          post: async (url, body) => {
+            calls.push([url, body]);
+            if (url === '/api/flash') return { port: body.port, profile: body.profile_id, flash: 'job-' + calls.length };
+            if (url === '/api/cancel') return { ...body, cancel_requested: true };
+            throw Error(url);
+          } };
+        frame.update(state);
+        window.view = WorkspaceRoutes.mountComponent(CCFirmwareJobs, document.getElementById('document'), state);
+        await view.ready;
+        window.change = extra => view.update({ ...state, revision: ++state.revision, ...extra });
+        window.remaining = () => listeners.size;
+      }, { snapshot, catalog });
+      const pane = page.getByRole('region', { name: 'Firmware jobs' });
+      const button = name => pane.getByRole('button', { name });
+      const dialog = page.getByRole('dialog');
+      const accept = () => dialog.getByRole('button').last().click();
+      const calls = () => page.evaluate(() => calls);
+      const send = (data, name = 'flash_progress') => page.evaluate(([name, data]) => send(name, data), [name, data]);
+      const fit = async () => assert.deepEqual(await page.evaluate(() => {
+        const pane = document.querySelector('.firmware-jobs');
+        return [document.documentElement, document.querySelector('main'), pane, ...pane.querySelectorAll('*')]
+          .filter(el => el.clientWidth && !(el instanceof HTMLInputElement) && el.scrollWidth > el.clientWidth + 1)
+          .map(el => el.className || el.tagName);
+      }), []);
+      await pane.getByLabel('Firmware Profile').selectOption('Panel');
+      await pane.getByLabel('Board / variant').selectOption('display');
+      await button(/^Flash ·/).focus();
+      await page.keyboard.press('Enter');
+      assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Cancel');
+      await page.keyboard.press('Shift+Tab');
+      assert.equal(await page.evaluate(() => document.activeElement.textContent), 'STOP ALL');
+      await page.keyboard.press('Escape');
+      assert.ok(await button(/^Flash ·/).evaluate(b => b.matches(':focus-visible')));
+      await button(/^Detect board/).click();
+      assert.match(await dialog.innerText(), /overwrites/);
+      await dialog.getByText('STOP ALL').click();
+      assert.equal(await page.evaluate(() => stops), 1);
+      await button(/^Erase Flash/).click();
+      await page.evaluate(() => change({}));
+      assert.equal(await dialog.count(), 0);
+      assert.deepEqual(await calls(), []);
+      for (const port of ['USB B', 'USB A', 'USB C']) {
+        await pane.getByRole('combobox', { name: 'Port', exact: true }).selectOption(port);
+        await button('Add to Queue').click();
+      }
+      await button(/^Up$/).nth(1).click();
+      await button(/^Flash queue/).click();
+      assert.match(await dialog.innerText(), /USB A[\s\S]+USB B[\s\S]+USB C/);
+      await accept();
+      assert.equal((await calls()).length, 1);
+      // Each start names the board it was reviewed for.
+      assert.equal((await calls())[0][1].board, 'board on USB A');
+      await send(event('USB A', 'job-1', { ...verified, message: 'Image verified.' }));
+      assert.equal((await calls()).length, 2);
+      await send(event('USB B', 'job-2', { percent: 42, message: 'Writing image' }));
+      await button('Request safe stop').click();
+      await accept();
+      assert.deepEqual((await calls())[2], ['/api/cancel', { port: 'USB B', work: 'job-2' }]);
+      assert.match(await pane.innerText(), /Stop requested/);
+      await send(null, 'disconnect');
+      await send(null, 'connect');
+      await send(event('USB B', 'job-2', verified));
+      assert.match(await pane.innerText(), /Uncertain write/);
+      assert.equal((await calls()).length, 3);
+      assert.equal(await pane.getByRole('progressbar').nth(1).getAttribute('value'), '42');
+      await button(/^Flash ·/).click();
+      await accept();
+      await send(event('USB C', 'job-4', { percent: 68, message: 'Writing image · 68%' }));
+      await fit();
+      if (process.env.FIRMWARE_JOBS_PROOF) {
+        await page.screenshot({ path: process.env.FIRMWARE_JOBS_PROOF });
+      }
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.evaluate(() => { document.body.dataset.density = 'touch'; document.body.dataset.theme = 'light'; });
+      await fit();
+      await button(/^Cancel$/).click();
+      await fit();
+      await page.keyboard.press('Escape');
+      await send(event('USB C', 'job-4', { done: true, wrote: false, success: false, try_mode: 'app' }));
+      await button(/^Retry same build/).click();
+      assert.match(await dialog.innerText(), /App only/);
+      await accept();
+      assert.equal((await calls())[4][1].mode, 'app');
+      assert.equal((await calls())[4][1].board, 'board on USB C');
+      await send(event('USB C', 'job-5', verified));
+      await button(/^Clear queue/).click();
+      for (const port of ['USB A', 'USB B']) {
+        await pane.getByRole('combobox', { name: 'Port', exact: true }).selectOption(port);
+        await button('Add to Queue').click();
+      }
+      await button(/^Flash queue/).click();
+      await accept();
+      await send(null, 'disconnect');
+      await send(null, 'connect');
+      await send(event('USB A', 'job-6', verified));
+      assert.equal((await calls()).length, 6);
+      assert.match(await pane.innerText(), /Queue paused/);
+      assert.equal(await pane.getByRole('listitem').count(), 1);
+      // The queued job was reviewed for the board on USB B. Another board put there is not it.
+      await page.evaluate(() => change({ devices: devices.map(d => d.port === 'USB B' ?
+        { ...d, board: 'another board on USB B' } : d) }));
+      assert.ok(await button(/^Flash queue/).isDisabled());
+      assert.equal((await calls()).length, 6);
+      await pane.getByRole('combobox', { name: 'Port', exact: true }).selectOption('USB A');
+      for (const name of [/^Erase Flash/, /^Detect board/, /^Backup/]) {
+        await button(name).click();
         await accept();
-        assert.equal((await calls()).length, 1);
-        // Each start names the board it was reviewed for.
-        assert.equal((await calls())[0][1].board, 'board on USB A');
-        await send(event('USB A', 'job-1', { ...verified, message: 'Image verified.' }));
-        assert.equal((await calls()).length, 2);
-        await send(event('USB B', 'job-2', { percent: 42, message: 'Writing image' }));
-        await button('Request safe stop').click();
-        await accept();
-        assert.deepEqual((await calls())[2], ['/api/cancel', { port: 'USB B', work: 'job-2' }]);
-        assert.match(await pane.innerText(), /Stop requested/);
-        await send(null, 'disconnect');
-        await send(null, 'connect');
-        await send(event('USB B', 'job-2', verified));
-        assert.match(await pane.innerText(), /Uncertain write/);
-        assert.equal((await calls()).length, 3);
-        assert.equal(await pane.getByRole('progressbar').nth(1).getAttribute('value'), '42');
-        await button(/^Flash ·/).click();
-        await accept();
-        await send(event('USB C', 'job-4', { percent: 68, message: 'Writing image · 68%' }));
-        await fit();
-        if (process.env.FIRMWARE_JOBS_PROOF) {
-          await page.screenshot({ path: process.env.FIRMWARE_JOBS_PROOF });
-        }
-        await page.setViewportSize({ width: 390, height: 844 });
-        await page.evaluate(() => { document.body.dataset.density = 'touch'; document.body.dataset.theme = 'light'; });
-        await fit();
-        await button(/^Cancel$/).click();
-        await fit();
-        await page.keyboard.press('Escape');
-        await send(event('USB C', 'job-4', { done: true, wrote: false, success: false, try_mode: 'app' }));
-        await button(/^Retry same build/).click();
-        assert.match(await dialog.innerText(), /App only/);
-        await accept();
-        assert.equal((await calls())[4][1].mode, 'app');
-        assert.equal((await calls())[4][1].board, 'board on USB C');
-        await send(event('USB C', 'job-5', verified));
-        await button(/^Clear queue/).click();
-        for (const port of ['USB A', 'USB B']) {
-          await pane.getByRole('combobox', { name: 'Port', exact: true }).selectOption(port);
-          await button('Add to Queue').click();
-        }
-        await button(/^Flash queue/).click();
-        await accept();
-        await send(null, 'disconnect');
-        await send(null, 'connect');
-        await send(event('USB A', 'job-6', verified));
-        assert.equal((await calls()).length, 6);
-        assert.match(await pane.innerText(), /Queue paused/);
-        assert.equal(await pane.getByRole('listitem').count(), 1);
-        // The queued job was reviewed for the board on USB B. Another board put there is not it.
-        await page.evaluate(() => change({ devices: devices.map(d => d.port === 'USB B' ?
-          { ...d, board: 'another board on USB B' } : d) }));
-        assert.ok(await button(/^Flash queue/).isDisabled());
-        assert.equal((await calls()).length, 6);
-        await pane.getByRole('combobox', { name: 'Port', exact: true }).selectOption('USB A');
-        for (const name of [/^Erase Flash/, /^Detect board/, /^Backup/]) {
-          await button(name).click();
-          await accept();
-          const [url, body] = (await calls()).at(-1);
-          assert.ok(['/api/erase', '/api/board/cyd', '/api/backup'].includes(url), url);
-          assert.equal(body.board, 'board on USB A', url);
-        }
-        await page.evaluate(() => change({ role: 'viewer' }));
-        assert.match(await pane.innerText(), /Access denied/);
-        assert.doesNotMatch(await pane.innerText(), /USB C/);
-        await page.evaluate(() => view.destroy());
-        assert.equal(await page.evaluate(() => remaining()), 0);
-      });
-  });
-}
+        const [url, body] = (await calls()).at(-1);
+        assert.ok(['/api/erase', '/api/board/cyd', '/api/backup'].includes(url), url);
+        assert.equal(body.board, 'board on USB A', url);
+      }
+      await page.evaluate(() => change({ role: 'viewer' }));
+      assert.match(await pane.innerText(), /Access denied/);
+      assert.doesNotMatch(await pane.innerText(), /USB C/);
+      await page.evaluate(() => view.destroy());
+      assert.equal(await page.evaluate(() => remaining()), 0);
+    });
+});

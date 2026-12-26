@@ -16,13 +16,7 @@ const {createInterface} = require("node:readline");
 const origin = "https://workspace.invalid";
 
 async function open(t, {path = "/work/operate/broadcast", init = null, second = false, describe = null} = {}) {
-  let chromium;
-  try {
-    ({chromium} = require("playwright-core"));
-  } catch {
-    t.skip("Playwright unavailable");
-    return null;
-  }
+  const {chromium} = require("playwright-core");
   const browser = await chromium.launch({channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
   const child = spawn("py", ["-3.12", "-m", "tests.workspace.panel_shell",

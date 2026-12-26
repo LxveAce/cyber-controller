@@ -195,24 +195,22 @@ async function exercise(page, harness, capture) {
   return png;
 }
 
-if (process.env.CALCULATOR_PROOF || process.env.CALCULATOR_HEADLESS) {
-  test("offline shell supports keyboard calculation and responsive results", async t => {
-    const { chromium } = require("playwright-core");
-    const browser = await chromium.launch({ channel: "chrome", headless: true,
-      args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
-    t.after(() => browser.close());
-    let png;
-    for (const [mode, width, height] of [["dark", 1440, 900], ["light", 1024, 768],
-      ["forced", 1024, 768], ["zoom", 512, 384]]) {
-      const options = { viewport: { width, height }, reducedMotion: "reduce",
-        forcedColors: mode === "forced" ? "active" : "none", deviceScaleFactor: mode === "zoom" ? 2 : 1 };
-      await withOfflinePage(browser, options, specimen(), async (page, harness) => {
-        if (mode === "light") await page.evaluate(() => { document.body.dataset.theme = "light"; });
-        const image = await exercise(page, harness, mode === "dark");
-        if (image) png = image;
-      });
-      t.diagnostic(mode + " passed keyboard and overflow checks");
-    }
-    if (process.env.CALCULATOR_PROOF) writeFileSync(process.env.CALCULATOR_PROOF, png, { flag: "wx" });
-  });
-}
+test("offline shell supports keyboard calculation and responsive results", async t => {
+  const { chromium } = require("playwright-core");
+  const browser = await chromium.launch({ channel: "chrome", headless: true,
+    args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
+  t.after(() => browser.close());
+  let png;
+  for (const [mode, width, height] of [["dark", 1440, 900], ["light", 1024, 768],
+    ["forced", 1024, 768], ["zoom", 512, 384]]) {
+    const options = { viewport: { width, height }, reducedMotion: "reduce",
+      forcedColors: mode === "forced" ? "active" : "none", deviceScaleFactor: mode === "zoom" ? 2 : 1 };
+    await withOfflinePage(browser, options, specimen(), async (page, harness) => {
+      if (mode === "light") await page.evaluate(() => { document.body.dataset.theme = "light"; });
+      const image = await exercise(page, harness, mode === "dark");
+      if (image) png = image;
+    });
+    t.diagnostic(mode + " passed keyboard and overflow checks");
+  }
+  if (process.env.CALCULATOR_PROOF) writeFileSync(process.env.CALCULATOR_PROOF, png, { flag: "wx" });
+});

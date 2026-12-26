@@ -132,7 +132,7 @@ async function bounds(page) {
   assert.ok(stop && stop.x >= 0 && stop.y >= 0 && stop.x + stop.width <= page.viewportSize().width);
 }
 
-if (process.env.EQUIPMENT_PROOF) test("offline shell handles keyboard edits, replacement devices and stale results", async t => {
+test("offline shell handles keyboard edits, replacement devices and stale results", async t => {
   const { chromium } = require("playwright-core");
   const browser = await chromium.launch({ channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });

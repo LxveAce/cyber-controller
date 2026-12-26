@@ -24,17 +24,9 @@ test("gateway comparison has one read and no operation input", () => {
 });
 
 test("keyboard and button compare live controller reports through the Nodes document", async t => {
-  let browser;
-  try {
-    const { chromium } = require("playwright-core");
-    browser = await chromium.launch({ channel: "chrome", headless: true,
-      args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
-  } catch (error) {
-    if (/Cannot find module 'playwright-core'|distribution .*not found|executable doesn't exist/i.test(error.message)) {
-      return t.skip("Headless Chrome and playwright-core are required.");
-    }
-    throw error;
-  }
+  const { chromium } = require("playwright-core");
+  const browser = await chromium.launch({ channel: "chrome", headless: true,
+    args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
   const client = spawn("py", ["-3.12", "-m", "tests.workspace.test_wire_gateways"],
     { windowsHide: true, stdio: ["pipe", "pipe", "inherit"] });
   const closed = once(client, "close");

@@ -376,10 +376,7 @@ print(json.dumps(inventory_fixture(*json.load(sys.stdin))))
   }));
 }
 
-const proof = process.env.EXTENSIONS_PROOF;
-test("Inventory mounts two discovered extensions in the dock and without a dock", {
-  skip: !proof && !process.env.KIT_HEADLESS && "Set KIT_HEADLESS with playwright-core"
-}, async t => {
+test("Inventory mounts two discovered extensions in the dock and without a dock", async t => {
   const [routes, assets, snapshot] = extensionCatalog();
   const allowed = {...catalog, handlers: [...catalog.handlers, "inventory.names"]};
   const { chromium } = require("playwright-core");
@@ -410,6 +407,7 @@ test("Inventory mounts two discovered extensions in the dock and without a dock"
       await page.keyboard.press("ArrowRight");
       assert.equal(await panel.innerText(), "Receiver, Recorder");
       if (theme === "light") await page.keyboard.press("ArrowLeft");
+      const proof = process.env.EXTENSIONS_PROOF;
       if (proof) await page.screenshot({path: path.join(proof, theme + ".png")});
       if (theme === "light") await page.keyboard.press("ArrowRight");
       await page.evaluate(() => review.hotPlug());
@@ -428,8 +426,7 @@ test("Inventory mounts two discovered extensions in the dock and without a dock"
   }
 });
 
-const headless = process.env.PROOF_REVIEW_PNG || process.env.PROOF_REVIEW_HEADLESS;
-test("joined offline workspace", { skip: !headless && "Set PROOF_REVIEW_HEADLESS with playwright-core" }, async t => {
+test("joined offline workspace", async t => {
   const { chromium } = require("playwright-core");
   const browser = await chromium.launch({ channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });

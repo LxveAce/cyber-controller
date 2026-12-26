@@ -98,7 +98,7 @@ test('one port retains board, power and scanner evidence without declaring a fre
   assert.ok(!JSON.stringify(row).includes('private'));
 });
 
-if (process.env.HEALTH_PROOF) test('offline shell, keyboard, routes, overflow and snapshot lifecycle', async t => {
+test('offline shell, keyboard, routes, overflow and snapshot lifecycle', async t => {
   const { withOfflinePage } = require('./headless.cjs');
   const { chromium } = require('playwright-core');
   const browser = await chromium.launch({ channel: 'chrome', headless: true,
@@ -226,5 +226,5 @@ if (process.env.HEALTH_PROOF) test('offline shell, keyboard, routes, overflow an
       assert.equal(await root.innerText(), '');
       return png;
     });
-  fs.writeFileSync(process.env.HEALTH_PROOF, proof, { flag: 'wx' });
+  if (process.env.HEALTH_PROOF) fs.writeFileSync(process.env.HEALTH_PROOF, proof, { flag: 'wx' });
 });

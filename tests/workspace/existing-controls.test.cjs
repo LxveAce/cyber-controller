@@ -196,26 +196,24 @@ async function exercise(page, harness, mode) {
   return png;
 }
 
-if (process.env.EXISTING_CONTROLS_PROOF || process.env.EXISTING_CONTROLS_HEADLESS) {
-  test("offline keyboard order, focus return and overflow in the workspace shell", async t => {
-    const { chromium } = require("playwright-core");
-    const browser = await chromium.launch({ channel: "chrome", headless: true,
-      args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
-    t.after(() => browser.close());
-    let proof;
-    for (const [mode, width, height] of [
-      ["dark", 1024, 768], ["light", 1440, 900], ["forced", 640, 768],
-      ["zoom", 512, 384], ["touch", 480, 768],
-    ]) {
-      const options = { viewport: { width, height }, reducedMotion: "reduce",
-        forcedColors: mode === "forced" ? "active" : "none", deviceScaleFactor: mode === "zoom" ? 2 : 1 };
-      const image = await withOfflinePage(browser, options, specimen(),
-        (page, harness) => exercise(page, harness, mode));
-      if (image) proof = image;
-      t.diagnostic(mode + " passed keyboard and overflow checks");
-    }
-    if (process.env.EXISTING_CONTROLS_PROOF) {
-      writeFileSync(process.env.EXISTING_CONTROLS_PROOF, proof, { flag: "wx" });
-    }
-  });
-}
+test("offline keyboard order, focus return and overflow in the workspace shell", async t => {
+  const { chromium } = require("playwright-core");
+  const browser = await chromium.launch({ channel: "chrome", headless: true,
+    args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
+  t.after(() => browser.close());
+  let proof;
+  for (const [mode, width, height] of [
+    ["dark", 1024, 768], ["light", 1440, 900], ["forced", 640, 768],
+    ["zoom", 512, 384], ["touch", 480, 768],
+  ]) {
+    const options = { viewport: { width, height }, reducedMotion: "reduce",
+      forcedColors: mode === "forced" ? "active" : "none", deviceScaleFactor: mode === "zoom" ? 2 : 1 };
+    const image = await withOfflinePage(browser, options, specimen(),
+      (page, harness) => exercise(page, harness, mode));
+    if (image) proof = image;
+    t.diagnostic(mode + " passed keyboard and overflow checks");
+  }
+  if (process.env.EXISTING_CONTROLS_PROOF) {
+    writeFileSync(process.env.EXISTING_CONTROLS_PROOF, proof, { flag: "wx" });
+  }
+});

@@ -292,25 +292,23 @@ async function editFlow(page, harness) {
   assert.equal(await area.count(), 0);
 }
 
-if (process.env.MACROS_PROOF || process.env.MACROS_HEADLESS) {
-  test("offline shell exercises masked playback, keyboard focus, step evidence, editing and overflow", async t => {
-    const { chromium } = require("playwright-core");
-    const browser = await chromium.launch({ channel: "chrome", headless: true,
-      args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
-    t.after(() => browser.close());
-    let png;
-    for (const [mode, width, height] of [["dark", 1440, 900], ["light", 1024, 768],
-      ["forced", 1024, 768], ["zoom", 512, 384]]) {
-      const options = { viewport: { width, height }, reducedMotion: "reduce",
-        forcedColors: mode === "forced" ? "active" : "none", deviceScaleFactor: mode === "zoom" ? 2 : 1 };
-      await withOfflinePage(browser, options, specimen(), async (page, harness) => {
-        if (mode === "light") await page.evaluate(() => { document.body.dataset.theme = "light"; });
-        const image = await exercise(page, harness, mode === "dark");
-        if (image) png = image;
-      });
-      t.diagnostic(mode + " passed keyboard and overflow checks");
-    }
-    await withOfflinePage(browser, {}, specimen(), editFlow);
-    if (process.env.MACROS_PROOF) writeFileSync(process.env.MACROS_PROOF, png, { flag: "wx" });
-  });
-}
+test("offline shell exercises masked playback, keyboard focus, step evidence, editing and overflow", async t => {
+  const { chromium } = require("playwright-core");
+  const browser = await chromium.launch({ channel: "chrome", headless: true,
+    args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
+  t.after(() => browser.close());
+  let png;
+  for (const [mode, width, height] of [["dark", 1440, 900], ["light", 1024, 768],
+    ["forced", 1024, 768], ["zoom", 512, 384]]) {
+    const options = { viewport: { width, height }, reducedMotion: "reduce",
+      forcedColors: mode === "forced" ? "active" : "none", deviceScaleFactor: mode === "zoom" ? 2 : 1 };
+    await withOfflinePage(browser, options, specimen(), async (page, harness) => {
+      if (mode === "light") await page.evaluate(() => { document.body.dataset.theme = "light"; });
+      const image = await exercise(page, harness, mode === "dark");
+      if (image) png = image;
+    });
+    t.diagnostic(mode + " passed keyboard and overflow checks");
+  }
+  await withOfflinePage(browser, {}, specimen(), editFlow);
+  if (process.env.MACROS_PROOF) writeFileSync(process.env.MACROS_PROOF, png, { flag: "wx" });
+});

@@ -164,7 +164,7 @@ test('empty and unavailable sources report distinct states and suspend output', 
     }
 });
 
-if (process.env.GRID_PROOF) test('headless grid navigation, scrolling and layout', async t => {
+test('headless grid navigation, scrolling and layout', async t => {
     const { chromium } = require('playwright-core');
     const browser = await chromium.launch({ channel: 'chrome', headless: true });
     t.after(() => browser.close());

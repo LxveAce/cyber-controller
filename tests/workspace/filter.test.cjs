@@ -143,9 +143,7 @@ test("a stale revision or failed page retains rows while denial clears them", as
     assert.equal(denied.applied, null);
 });
 
-if (process.env.FILTER_HEADLESS || process.env.FILTER_PROOF) {
-    test("offline keyboard, server diagnostics and overflow", exerciseFilter);
-}
+  test("offline keyboard, server diagnostics and overflow", exerciseFilter);
 
 async function exerciseFilter(t) {
     const {chromium} = require("playwright-core");

@@ -37,21 +37,9 @@ async function menu(page, labels) {
 }
 
 test("keyboard selection, current owners and one passive handoff through Flask", async t => {
-  let chromium, browser;
-  try {
-    ({chromium} = require("playwright-core"));
-  } catch {
-    return t.skip("Could not load playwright-core.");
-  }
-  try {
-    browser = await chromium.launch({channel: "chrome", headless: true,
-      args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
-  } catch (error) {
-    if (/distribution .*not found|executable doesn't exist|ENOENT/i.test(error.message)) {
-      return t.skip("Chrome is not installed.");
-    }
-    throw error;
-  }
+  const {chromium} = require("playwright-core");
+  const browser = await chromium.launch({channel: "chrome", headless: true,
+    args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
   const app = desktop();
   t.after(async () => {
     await browser.close();
