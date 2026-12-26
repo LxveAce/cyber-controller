@@ -40,6 +40,7 @@ class Computer(NamedTuple):
     platform: str = "Windows"                     # or "Linux", "Darwin"
     network: str = "asked"                        # or what is kept, where GitHub is out of reach
     served: str = "as listed"                     # or what is wrong with a file of the release
+    package: str = "made"                         # how the computer's package step ends
 
 
 class Case(NamedTuple):
@@ -108,6 +109,9 @@ KEPT_FROM_ANOTHER = "kept from another release"
 #: which it comes.
 KEPT_ALTERED = "the kept copies altered"
 WHOLE_FOR_AN_APP = "a whole image for an app"
+LIST_ONLY = "only the list answers"
+MEMBER_TWICE = "member twice"
+MEMBER_MISSING = "member missing"
 
 #: The variables of the environment by which a person tells the app where a tool is, or lets it
 #: fetch one.
@@ -148,9 +152,12 @@ DIMENSIONS: dict[str, tuple] = {
                  "upload_image_tool_windows.exe"),
     "switches": ("", *SWITCHES),
     "platform": ("Windows", "Linux", "Darwin"),
-    "network": ("asked", "kept", KEPT_FROM_ANOTHER, "only the list kept", "nothing kept"),
+    "network": ("asked", "kept", KEPT_FROM_ANOTHER, "only the list kept", "nothing kept",
+                LIST_ONLY),
+    "package": ("made", "failed", "not seen gone", "ended well with no file"),
     "served": ("as listed", "the app altered", "the archive altered", "a boot file altered",
-               KEPT_ALTERED, "an app for another chip", WHOLE_FOR_AN_APP, "an empty file"),
+               KEPT_ALTERED, "an app for another chip", WHOLE_FOR_AN_APP, "an empty file",
+               MEMBER_TWICE, MEMBER_MISSING),
 }
 DIMENSIONS["job"] += tuple(LOCAL_IMAGES)
 DIMENSIONS["file"] += IMAGE_FILES
@@ -167,11 +174,12 @@ def fits(build: str, named: str) -> bool:
 def values_of(case: Case, builds: Sequence[Build]) -> dict[str, tuple]:
     """What *case* holds for each dimension, in a release that has *builds*: one value, or each
     program that is found and each switch that is set."""
-    named, chip = case.request.build, case.board.chip
+    named, chip = case.request.build.strip().lower(), case.board.chip
+    matches = [build for build in builds if build.name.lower() == named]
     if not named:
         way = NONE_NAMED
-    elif named in {build.name for build in builds}:
-        way = WHOLE_NAME if Build(named, chip) in builds else OF_ANOTHER_CHIP
+    elif matches:
+        way = WHOLE_NAME if not chip or any(b.chip == chip for b in matches) else OF_ANOTHER_CHIP
     else:
         way = (PART_OF_A_NAME if any(fits(build.name, named) for build in builds)
                else NOT_IN_THE_RELEASE)
@@ -179,7 +187,7 @@ def values_of(case: Case, builds: Sequence[Build]) -> dict[str, tuple]:
     one = {"listing": "a later tag" if case.listing.endswith(LATER) else listing,
            **case.board._asdict(), **case.request._asdict(), "build": way,
            "platform": case.computer.platform, "network": case.computer.network,
-           "served": case.computer.served}
+           "served": case.computer.served, "package": case.computer.package}
     return {**{name: (value,) for name, value in one.items()},
             "programs": case.computer.programs or ("",),
             "switches": tuple(name for name, _value in case.computer.switches) or ("",)}
@@ -232,6 +240,8 @@ def key_of(profile: str, listing: str, board: Board, request: Request,
         parts.append(computer.network)
     if computer.served != here.served:
         parts.append(computer.served)
+    if computer.package != here.package:
+        parts.append(computer.package)
     if listing.endswith(LATER):
         parts.append(LATER.strip())
     return "/".join(parts)

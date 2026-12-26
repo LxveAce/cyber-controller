@@ -14,6 +14,7 @@ prints is made up here: nothing in a record is a recording of a tool.
 from __future__ import annotations
 
 import argparse
+import builtins
 import collections
 import contextlib
 import csv
@@ -34,6 +35,7 @@ import tarfile
 import tempfile
 import urllib.error
 import urllib.request
+import warnings
 import zipfile
 import zlib
 from pathlib import Path
@@ -202,11 +204,15 @@ def _slot_data(seed: bytes) -> bytes:
     return (record + seed).ljust(_SLOT_DATA_BYTES, b"\xff")
 
 
-def _zip(members: dict[str, bytes]) -> bytes:
+def _zip(members: dict[str, bytes], duplicate: str = "") -> bytes:
     made = io.BytesIO()
     with zipfile.ZipFile(made, "w", zipfile.ZIP_DEFLATED) as archive:
         for name, body in members.items():
             archive.writestr(zipfile.ZipInfo(name), body)
+            if name == duplicate:
+                with warnings.catch_warnings():
+                    warnings.filterwarnings("ignore", "Duplicate name:", UserWarning)
+                    archive.writestr(zipfile.ZipInfo(name), body)
     return made.getvalue()
 
 
@@ -347,7 +353,7 @@ class _Release:
     the file that is listed or pinned. One that is the wrong kind of file is listed and pinned as
     it is, so that what it holds is all there is to tell it by."""
 
-    def __init__(self, profile: str, listing: Listing, served: str) -> None:
+    def __init__(self, profile: str, listing: Listing, served: str, named: str = "") -> None:
         self.path, self.served = profile_file(profile), served
         self.cfg = _profile(profile)
         self.core_id = profile_loader.core_id_for(self.cfg["id"])
@@ -363,11 +369,15 @@ class _Release:
         builds = self._resolved() if listed else []
         self.builds = [Build(build["name"], build["chip"]) for build in builds]
         self.pins = {pinned["name"]: pinned for pinned in params.get("assets") or ()}
+        self._wanted: dict[str, str] = {}
         for build in builds:
-            self._serve(build)
+            self._serve(build, wanted=build["name"].lower() == named.strip().lower())
         self._serve_boot_files([build["chip"] for build in builds])
         for address, members in self._archives.items():
-            self.answers[address] = _zip(members)
+            wanted = self._wanted.get(address, "")
+            if wanted and served == rules.MEMBER_MISSING:
+                del members[wanted]
+            self.answers[address] = _zip(members, wanted if served == rules.MEMBER_TWICE else "")
         if listing.files:
             self.answers[api] = self._listed(listing)
         self._alter([build["url"] for build in builds])
@@ -402,11 +412,12 @@ class _Release:
         with _Bench(Board("", None), Request(job=""), Computer(), STORED, self) as bench:
             try:
                 builds = profile.latest_release()[1]
-            except ValueError:
+            except ValueError as error:
                 # The app refuses a release whose pins are not filled in, and each case of it
                 # holds that refusal. Such a release has no build.
                 sources = (self.cfg.get("resolver_params") or {}).get("url_sources") or {}
-                if not any("<" in address for address in sources.values()):
+                if "unresolved placeholder in " not in str(error) or not any(
+                        "<" in address for address in sources.values()):
                     raise
                 builds = []
         bench.held_to_the_case()
@@ -415,7 +426,7 @@ class _Release:
     def _add(self, name: str, role: str, source: str, pin: str, body: bytes) -> None:
         self.files.append(StandIn(frozenset({name}), role, source, pin, body))
 
-    def _serve(self, build: dict) -> None:
+    def _serve(self, build: dict, *, wanted: bool) -> None:
         name, chip, address = build["name"], build["chip"], build["url"]
         method = build.get("flash_method") or self.cfg.get("backend") or "esptool"
         pin = build.get("sha256", "")
@@ -431,6 +442,8 @@ class _Release:
         if self.served == "an empty file":
             body = b""
         if member:
+            if wanted:
+                self._wanted[address] = member
             self._archives[address][member] = body
             self._add(_kept_member(archive, member), role, address, pin, body)
         elif method == "qflipper":
@@ -509,16 +522,27 @@ class _Release:
         archive["size"], archive["digest"] = len(whole), f"sha256:{_sha256(whole)}"
 
 
-_RELEASES: dict[tuple[str, str, str], _Release] = {}
+_RELEASES: dict[tuple[str, str, str, str], _Release] = {}
 
 
-def _release_of(profile: str, listing: Listing, served: str = "as listed") -> _Release:
+def _release_of(profile: str, listing: Listing, served: str = "as listed",
+                named: str = "") -> _Release:
     """The release, made once for each profile and listing of a process, and for each way its
     files are *served*."""
-    known = profile, repr(listing), served
+    if served not in (rules.MEMBER_MISSING, rules.MEMBER_TWICE):
+        named = ""
+    known = profile, repr(listing), served, named
     if known not in _RELEASES:
-        _RELEASES[known] = _Release(profile, listing, served)
+        _RELEASES[known] = _Release(profile, listing, served, named)
     return _RELEASES[known]
+
+
+class _Offline(urllib.error.URLError):
+    """Only a failure deliberately returned by the simulated network."""
+
+
+class _OfflineRequest(requests.ConnectionError):
+    """The same failure as seen by requests."""
 
 
 class _Network(GitHub):
@@ -533,7 +557,9 @@ class _Network(GitHub):
         if address not in self.files:
             self.bench.stray(f"The case serves nothing at {address}.")
         if self.bench.out_of_reach:
-            raise urllib.error.URLError(ConnectionError(OUT_OF_REACH))
+            api = (self.bench.release.cfg.get("resolver_params") or {}).get("api_url")
+            if self.bench.computer.network != rules.LIST_ONLY or address != api:
+                raise _Offline(ConnectionError(OUT_OF_REACH))
         if isinstance(request, str):
             request = urllib.request.Request(request)
         return super().open(request, timeout)
@@ -542,8 +568,8 @@ class _Network(GitHub):
         """``requests.get``."""
         try:
             return _Reply(self.open(address))
-        except urllib.error.URLError as failed:
-            raise requests.ConnectionError(str(failed.reason)) from failed
+        except _Offline as failed:
+            raise _OfflineRequest(str(failed.reason)) from failed
 
 
 class _Reply:
@@ -568,6 +594,93 @@ _DRIVES = {"Windows": ("E:\\", "F:\\"),
 _UF2_DRIVES = {"": ((0,), None), "none": ((), None), "two, none chosen": ((0, 1), None),
                "the second of two": ((0, 1), 1), "one that is gone": ((0,), 1)}
 _INFORMATION = "INFO_UF2.TXT"
+
+
+class _DriveOpens:
+    """Watch the bytes in write order. A second open counts even if it writes nothing,
+    and a seek and a repair cannot take back bytes the board has already received."""
+
+    def __init__(self, stack: contextlib.ExitStack, root: str, drives: dict[str, str]):
+        self.expected: list[tuple[str, str, str]] = []
+        self.opened = []
+        self.descriptors = {}
+        self.volumes = {os.path.normcase(folder) + os.sep: drive
+                        for drive, folder in drives.items()}
+        self.cards = {device: os.path.join(root, device) for device in ("drive one", "drive two")}
+        self.devices = {os.path.normcase(os.path.abspath(device)): device for device in self.cards}
+        self.os_open, self.write, self.close = os.open, os.write, os.close
+        for owner in (builtins, io):
+            stack.enter_context(mock.patch.object(owner, "open", self._watch(owner.open)))
+        for name, method in (("open", self._open), ("write", self._write), ("close", self._close)):
+            stack.enter_context(mock.patch.object(os, name, method))
+        # Keep shutil's data path visible to the same observer on POSIX.
+        for flag in ("_USE_CP_SENDFILE", "_HAS_FCOPYFILE"):
+            if hasattr(shutil, flag):
+                stack.enter_context(mock.patch.object(shutil, flag, False))
+
+    def _destination(self, path):
+        name = os.fsdecode(path)
+        full = os.path.abspath(name)
+        normalized = os.path.normcase(full)
+        if device := self.devices.get(normalized):
+            return self.cards[device], (device, "")
+        for folder, drive in self.volumes.items():
+            if normalized.startswith(folder):
+                return path, (drive, full[len(folder):])
+        return path, None
+
+    def _start(self, destination):
+        digest = hashlib.sha256()
+        self.opened.append((*destination, digest))
+        return digest
+
+    def _watch(self, original):
+        def watched(file, mode="r", *args, **kwargs):
+            if isinstance(file, int):
+                digest = self.descriptors.get(file)
+                stream = original(file, mode, *args, **kwargs)
+            else:
+                path, destination = self._destination(file)
+                stream = original(path, mode, *args, **kwargs)
+                if not destination or not any(flag in mode for flag in "wax+"):
+                    return stream
+                digest = self._start(destination)
+                self.descriptors[stream.fileno()] = digest
+            if digest is not None:
+                send = stream.write
+
+                def write(data):
+                    count = send(data)
+                    sent = data[:count]
+                    digest.update(sent.encode(stream.encoding) if isinstance(sent, str) else sent)
+                    return count
+
+                stream.write = write
+            return stream
+
+        return watched
+
+    def _open(self, path, flags, *args, **kwargs):
+        path, destination = self._destination(path)
+        fd = self.os_open(path, flags, *args, **kwargs)
+        self.descriptors.pop(fd, None)
+        if destination and flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND):
+            self.descriptors[fd] = self._start(destination)
+        return fd
+
+    def _write(self, fd, data):
+        count = self.write(fd, data)
+        if fd in self.descriptors:
+            self.descriptors[fd].update(data[:count])
+        return count
+
+    def _close(self, fd):
+        self.descriptors.pop(fd, None)
+        return self.close(fd)
+
+    def observed(self):
+        return tuple((drive, name, digest.hexdigest()) for drive, name, digest in self.opened)
+
 
 #: The switches that name a folder with the program in it, and not the program.
 _NAMES_A_FOLDER = ("CC_QFLIPPER_DIR", "RTLTOOL_HOME")
@@ -649,12 +762,10 @@ class _Bench(contextlib.ExitStack):
         def answers(*args, **how):
             try:
                 return does(*args, **how)
-            except NotProvidedFor:
+            except (NotProvidedFor, _Offline, _OfflineRequest, flash_engine._StoppedBeforeTheDrive):
                 raise
             except Exception as fault:
-                if not (self.out_of_reach and isinstance(
-                        fault, (urllib.error.URLError, requests.RequestException))):
-                    self.strays.append(f"The stand-in for {name} failed: {fault!r}.")
+                self.strays.append(f"The stand-in for {name} failed: {fault!r}.")
                 raise
 
         return answers
@@ -783,6 +894,12 @@ class _Bench(contextlib.ExitStack):
         self.put(sd_backend, "detect_sd_cards", lambda on_line: [_card(self.request.place)])
         self.put(sd_backend, "write_image", self._write_image)
         self.put(sd_backend, "verify_write", self._verify_write)
+        if hasattr(os, "sync"):
+            self.put(os, "sync", lambda: None)
+        self.writes = _DriveOpens(self, self.root, self.drives)
+        if self.request.job == "drive" or self.request.job in rules.LOCAL_IMAGES:
+            for path in self.writes.cards.values():
+                Path(path).touch()
         self._copyfile = shutil.copyfile
         self.enter_context(mock.patch.object(shutil, "copyfile", self._copies))
         if self.computer.platform != "Windows" and os.name == "nt":
@@ -902,6 +1019,8 @@ class _Bench(contextlib.ExitStack):
                 shown.append("<backup>")
             elif in_temp and args[:2] in _MAKES_A_PACKAGE and word == args[-1]:
                 shown.append("<package>")
+            elif word == self.missing_package:
+                shown.append("<missing package>")
             else:
                 self.stray(f"{self._plain(word)} is no file, and not where a tool writes one.")
         return tuple(shown), files
@@ -967,8 +1086,17 @@ class _Bench(contextlib.ExitStack):
 
     def _other_tool(self, args: list[str]) -> tuple[int, list[str]]:
         if args[:2] in _MAKES_A_PACKAGE:
+            if self.computer.package == "failed":
+                return 1, []
+            if self.computer.package == "not seen gone":
+                return 0, [tool_process.RunnerNotice(tool_process.NOT_SEEN_END)]
+            if self.computer.package == "ended well with no file":
+                self.missing_package = args[-1]
+                return 0, []
             with open(args[-1], "wb") as file:
                 file.write(_MADE_BY_A_TOOL.body)
+        elif self.missing_package in args:
+            return 1, []
         # The words by which the app knows that the Realtek tool ended well.
         return 0, ["verifying km0 km4 and app blocks....ok.", "done."]
 
@@ -984,12 +1112,16 @@ class _Bench(contextlib.ExitStack):
                        "on_open": callable(on_open)})
             if on_open:
                 on_open()
-            self.on_drives.append(("write", self._file(target.device, path)))
-            return 0
-        self.hold("the target",
-                  {**_card(self.request.place), "confirmed": True, "before_open": True},
-                  {**vars(target), "confirmed": confirmed, "before_open": callable(before_open)})
-        before_open()
+        else:
+            self.hold("the target",
+                      {**_card(self.request.place), "confirmed": True, "before_open": True},
+                      {**vars(target), "confirmed": confirmed, "before_open": callable(before_open)})
+            before_open()
+            self.hold("writing", True, self.engine.close_work()[0]["writing"])
+        self.writes.expected.append((target.device, "", _digest(path)))
+        if target.device not in self.writes.cards:
+            self.stray(f"No stand-in for {target.device!r}.")
+        Path(target.device).write_bytes(Path(path).read_bytes())
         self.on_drives.append(("write", self._file(target.device, path)))
         return 0
 
@@ -1008,7 +1140,10 @@ class _Bench(contextlib.ExitStack):
         """The board takes a file as it comes, so each copy is noted with the bytes it has now."""
         self._hold_the_drives()
         self._copyfile(source, target, **how)
-        self.on_drives.append(("copy", self._file(self._on_the_drives()[target], target)))
+        drive = self._on_the_drives()[os.fspath(target)]
+        if not self.writes.expected:
+            self.writes.expected.append((drive, os.path.basename(target), _digest(source)))
+        self.on_drives.append(("copy", self._file(drive, target)))
         return target
 
     # Asking the engine, and what came of it.
@@ -1017,13 +1152,17 @@ class _Bench(contextlib.ExitStack):
         """Do the case's job through the engine's own entry, in a new run of the app."""
         self.starts.clear()
         self.commands.clear()
+        self.missing_package = None
         self.handed.clear()
         self.on_drives.clear()
+        self.writes.expected.clear()
+        self.writes.opened.clear()
         for copied in self._on_the_drives():
             os.remove(copied)
         flash_core._downloaded_paths.clear()
         kept_files._KEPT_TO_THE_ACCOUNT.clear()
         engine = flash_engine.FlashEngine(arbiter=PortArbiter())
+        self.engine = engine
         asked = self.request
         # The usual speed is not handed on: it is the app's own default that has to give it.
         speed = {} if asked.baud == Request().baud else {"baud": asked.baud}
@@ -1143,7 +1282,8 @@ class _Bench(contextlib.ExitStack):
                 for name in sorted(os.listdir(folder)) if name != _INFORMATION}
 
     def _hold_the_drives(self) -> None:
-        """What lies on a drive was copied there, and nothing came there by another way."""
+        """Check every open first. A rename can also leave a file without opening it here."""
+        self.hold("drive opens", tuple(self.writes.expected), self.writes.observed())
         lies = (self._file(drive, path) for path, drive in self._on_the_drives().items())
         self.hold("the files on the drives",
                   tuple(sorted({file for does, file in self.on_drives if does == "copy"})),
@@ -1277,7 +1417,7 @@ def run(case: Case, variant: Variant, listing: Listing) -> Handed:
     if undeclared := rules.not_declared(case):
         raise ValueError("; ".join(undeclared))
     network, served = case.computer.network, case.computer.served
-    release = _release_of(case.profile, listing, served)
+    release = _release_of(case.profile, listing, served, case.request.build)
     keeps = []
     if network in ("kept", rules.KEPT_FROM_ANOTHER) or served == rules.KEPT_ALTERED:
         keeps.append(release)
@@ -1534,10 +1674,14 @@ def _count_the_others(recorded: Iterable[str]) -> list[str]:
             f"  {total:5}  in all"]
 
 
-def _by_dimension(cases: Sequence[Case], builds: dict[str, list[Build]]) -> list[str]:
+def _by_dimension(cases: Sequence[Case], listings: dict[str, Listing]) -> list[str]:
     held = collections.defaultdict(collections.Counter)
+    builds = {}
     for case in cases:
-        for name, values in rules.values_of(case, builds.get(case.profile, ())).items():
+        key = case.profile, case.listing
+        if case.request.build and key not in builds:
+            builds[key] = builds_of(case.profile, listings[case.listing])
+        for name, values in rules.values_of(case, builds.get(key, ())).items():
             held[name].update(values)
     lines = []
     for name, values in rules.DIMENSIONS.items():
@@ -1558,7 +1702,13 @@ def main(argv: list[str]) -> int:
     asked = parser.parse_args(argv)
     builds = builds_now(asked.folder)
     cases = _cases(asked.folder, builds)
-    print("\n".join((*_by_dimension(cases, builds), f"{len(cases)} cases in all")))
+    errors = [f"{case.key}: {ValueError('; '.join(issues))!r}" for case in cases
+              if (issues := rules.not_declared(case))]
+    if errors:
+        print("\n".join(errors))
+        return 1
+    listings = listings_of(asked.folder, cases)
+    print("\n".join((*_by_dimension(cases, listings), f"{len(cases)} cases in all")))
     if asked.count:
         print("\n".join(_count_the_others(builds)))
     alone = [name for name, values in rules.DIMENSIONS.items() if len(values) < 2]
@@ -1568,7 +1718,7 @@ def main(argv: list[str]) -> int:
         return 1
     if asked.count:
         return 0
-    handed, faults = run_each(cases, STORED, listings_of(asked.folder, cases))
+    handed, faults = run_each(cases, STORED, listings)
     if faults:
         print("\n".join((*faults, f"{len(faults)} cases came to something they do not provide "
                                   "for, or could not be run. Nothing was written.")))

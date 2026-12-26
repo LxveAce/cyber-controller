@@ -1,0 +1,23 @@
+{
+  "listings": {
+    "pico": {
+      "tag": "v1.2.3",
+      "repo": "meshtastic/firmware",
+      "files": [{"name": "firmware-rp2040-1.2.3.zip"}]
+    }
+  },
+  "cases": [
+    {"profile": "golden/flash/inputs/hex.json", "request": {"file": "firmware.hex"}, "computer": {"programs": ["adafruit-nrfutil"]}},
+    {"profile": "golden/flash/inputs/hex.json", "request": {"file": "firmware.hex"}, "computer": {"programs": ["adafruit-nrfutil"], "package": "failed"}},
+    {"profile": "golden/flash/inputs/hex.json", "request": {"file": "firmware.hex"}, "computer": {"programs": ["adafruit-nrfutil"], "package": "not seen gone"}},
+    {"profile": "golden/flash/inputs/hex.json", "request": {"file": "firmware.hex"}, "computer": {"programs": ["adafruit-nrfutil"], "package": "ended well with no file"}},
+    {"profile": "golden/flash/inputs/hex.json", "request": {"file": "firmware.hex"}, "computer": {"programs": ["nrfutil"]}},
+    {"profile": "golden/flash/inputs/hex.json", "request": {"file": "firmware.hex"}, "computer": {"programs": ["nrfutil"], "package": "failed"}},
+    {"profile": "golden/flash/inputs/hex.json", "request": {"file": "firmware.hex"}, "computer": {"programs": ["nrfutil"], "package": "not seen gone"}},
+    {"profile": "golden/flash/inputs/hex.json", "request": {"file": "firmware.hex"}, "computer": {"programs": ["nrfutil"], "package": "ended well with no file"}},
+
+    {"profile": "meshtastic", "listing": "pico", "request": {"build": "meshtastic-pico-1.2.3"}, "computer": {"network": "only the list answers"}},
+    {"profile": "meshtastic", "listing": "pico", "request": {"build": "meshtastic-pico-1.2.3"}, "computer": {"served": "member twice"}},
+    {"profile": "meshtastic", "listing": "pico", "request": {"build": "meshtastic-pico-1.2.3"}, "computer": {"served": "member missing"}}
+  ]
+}

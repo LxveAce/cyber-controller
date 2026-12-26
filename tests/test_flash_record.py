@@ -5,9 +5,12 @@
 """
 from __future__ import annotations
 
+import builtins
 import dataclasses
 import functools
 import getpass
+import hashlib
+import io
 import json
 import os
 import re
@@ -17,6 +20,7 @@ import sys
 import tempfile
 import types
 import urllib.error
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -281,6 +285,17 @@ def test_a_fault_of_the_resolver_is_no_release_without_builds(monkeypatch) -> No
     monkeypatch.setattr(flash_core.GenericProfile, "latest_release", fails)
     assert record.run_each([case], rules.STORED, {case.listing: listing}) == (
         {}, [f"{case.key}: ValueError('broken')"])
+    with pytest.raises(ValueError, match="broken"):
+        record.builds_of("bluestress", rules.Listing("", ()))
+
+
+def test_offline_does_not_hide_a_board_fault(monkeypatch) -> None:
+    def fails(_bench):
+        raise urllib.error.URLError("broken board")
+
+    monkeypatch.setattr(record._Bench, "_says_what_it_is", fails)
+    _fails_for("stand-in for run failed", "custom", Request(job="backup"),
+               computer=Computer(network="nothing kept"))
 
 
 def test_a_program_started_past_the_runner_fails_the_case(monkeypatch) -> None:
@@ -419,6 +434,8 @@ def test_a_backup_of_a_release_is_not_restored_by_another_form(monkeypatch) -> N
 
 
 WRONG_WRITES = {
+    "idle last look": ("write_image", lambda write, *more, **how: write(
+        *more, **{**how, "before_open": lambda: None}), "writing True is now False"),
     "another medium": ("write_image", lambda write, path, target, *more, **how: write(
         path, dataclasses.replace(target, medium_id="other"), *more, **how),
         "the target.medium_id 'medium' is now 'other'"),
@@ -457,6 +474,38 @@ def _put_altered(source: str, target: str) -> str:
     return target
 
 
+def test_a_second_open_of_the_drive_counts(monkeypatch) -> None:
+    write = record._Bench._write_image
+
+    def twice(bench, path, target, *args, **kwargs):
+        result = write(bench, path, target, *args, **kwargs)
+        with open(target.device, "wb") as out:
+            out.write(Path(path).read_bytes())
+        return result
+
+    monkeypatch.setattr(record._Bench, "_write_image", twice)
+    _fails_for("drive opens", *_image("one.img", "drive one"))
+
+
+def test_stop_at_the_drive_prevents_write_and_read_back(monkeypatch) -> None:
+    write = record._Bench._write_image
+    events = []
+
+    def stop(bench, path, target, *args, **kwargs):
+        events.append(bench.engine.cancel(target.device))
+        try:
+            return write(bench, path, target, *args, **kwargs)
+        finally:
+            events.extend(bench.on_drives)
+
+    monkeypatch.setattr(record._Bench, "_write_image", stop)
+    profile, asked = _image("two.img.xz", "drive one")
+    case = rules.case_of(profile, "", Board("", None), asked)
+    handed = record.run(case, rules.STORED, rules.Listing("", ()))
+    assert events == [flash_engine.ASKED]
+    assert not handed.files and handed.refused["message"] == flash_engine._cancelled("flash")
+
+
 @pytest.mark.parametrize("job, name", [("os", "arch.iso"), ("tails", "tails.img")])
 def test_a_local_image_reaches_the_chosen_drive(job: str, name: str) -> None:
     asked = Request(job=job, file=name, place="drive two")
@@ -471,9 +520,9 @@ NOT_THE_FILE = "firmware.uf2 was handed over with bytes of no file of the case"
 
 @pytest.mark.parametrize("copies, words", [
     (lambda *both: shutil.copyfile(*both) and shutil.copyfile(*both),
-     "done to the drives[1] nothing is now ('copy'"),
-    (lambda *both: _put_altered(*both) and shutil.copyfile(*both), NOT_THE_FILE),
-    (lambda *both: shutil.copyfile(*both) and _put_altered(*both), NOT_THE_FILE),
+     "drive opens[1] nothing is now"),
+    (lambda *both: _put_altered(*both) and shutil.copyfile(*both), "drive opens"),
+    (lambda *both: shutil.copyfile(*both) and _put_altered(*both), "drive opens"),
     (lambda source, target: shutil.copyfile(_put_altered(source, f"{source}.other"), target),
      NOT_THE_FILE),
     (shutil.move, "the files on the drives[0] nothing is now ('E:"),
@@ -485,6 +534,57 @@ def test_a_file_is_copied_to_a_drive_once(monkeypatch, copies, words: str) -> No
     monkeypatch.setattr(flash_engine, "shutil", types.SimpleNamespace(
         **{**vars(shutil), "copyfile": copies}))
     _fails_for(re.escape(words), *UF2)
+
+
+@pytest.mark.parametrize("extra", ["repair", "information", "temporary", "other", "repeat"])
+def test_each_open_on_either_volume_counts(monkeypatch, extra: str) -> None:
+    def copy(source, target):
+        shutil.copyfile(source, target)
+        path = Path(target)
+        if extra == "repair":
+            good = path.read_bytes()
+            path.write_bytes(record._altered(good))
+            path.write_bytes(good)
+        if extra == "information":
+            with open(path.with_name("INFO_UF2.TXT"), "wb") as out:
+                out.write(b"wrong")
+        if extra == "temporary":
+            temporary = path.with_suffix(".tmp")
+            temporary.touch()
+            temporary.unlink()
+        if extra == "other":
+            shutil.copyfile(source, path.parents[1] / "0" / path.name)
+        if extra == "repeat":
+            fd = os.open(path, os.O_WRONLY | getattr(os, "O_BINARY", 0))
+            try:
+                os.write(fd, path.read_bytes())
+            finally:
+                os.close(fd)
+        return target
+
+    monkeypatch.setattr(flash_engine, "shutil", types.SimpleNamespace(
+        **{**vars(shutil), "copyfile": copy}))
+    _fails_for("drive opens", *_uf2("the second of two"))
+
+
+def test_a_repair_in_one_open_cannot_undo_a_write(monkeypatch) -> None:
+    def copy(source, target):
+        good = Path(source).read_bytes()
+        with open(target, "wb") as out:
+            out.write(record._altered(good))
+            out.seek(0)
+            out.write(good)
+        return target
+
+    monkeypatch.setattr(shutil, "copyfile", copy)
+    _fails_for("drive opens", *UF2)
+
+
+def test_a_copy_never_flushes_the_host(monkeypatch) -> None:
+    calls = []
+    monkeypatch.setattr(os, "sync", lambda: calls.append("sync"), raising=False)
+    test_each_input_reaches_the_old_path(*INPUTS["Windows"])
+    assert not calls
 
 
 @pytest.mark.parametrize("profile, asked, words", [
@@ -565,7 +665,8 @@ def test_a_profile_is_flashed_at_its_own_speed_where_none_is_saved(tmp_path: Pat
 def test_what_a_case_put_in_place_is_taken_away(monkeypatch) -> None:
     monkeypatch.setenv("NO_COLOR", "mine")
     seams = [(tool_process, "run"), (flash_core, "_OPENER"), (flash_core, "esptool_version"),
-             (shutil, "which"), (tempfile, "tempdir")]
+             (shutil, "which"), (tempfile, "tempdir"), (builtins, "open"), (io, "open"),
+             (os, "open"), (os, "write"), (os, "close"), (shutil, "copyfile")]
     before = [getattr(owner, name) for owner, name in seams]
     environment, profile = dict(os.environ), flash_core.PROFILES["marauder"]
     case, listing = _a_case()
@@ -690,8 +791,12 @@ def test_each_input_reaches_the_old_path(asked: tuple[str, Request], computer: C
     """A file of the person's own stands in the place of a listing."""
     profile, request = asked
     case = rules.case_of(profile, "", Board("", None), request, computer)
-    handed = record.run(case, rules.STORED, rules.Listing("", ()))
-    assert not record.differences(case.key, expected, handed)
+    row = next(name for name, fields in INPUTS.items() if fields == (asked, computer, expected))
+    try:
+        handed = record.run(case, rules.STORED, rules.Listing("", ()))
+        assert not record.differences(row, expected, handed)
+    except record.NotProvidedFor as error:
+        raise record.NotProvidedFor(f"{row}: {error}") from error
 
 
 # The command.
@@ -729,6 +834,38 @@ def test_counting_writes_nothing(small: Path, capsys) -> None:
     said = capsys.readouterr().out
     assert "'esp32s3', no case" in said
     assert re.search(r"^\d+ cases in all$", said, re.MULTILINE)
+
+
+def test_a_build_is_counted_against_its_own_listing(tmp_path: Path, capsys) -> None:
+    one = {"tag": "v1.2.3", "repo": "meshtastic/firmware",
+           "files": [{"name": "firmware-rp2040-1.2.3.zip"}]}
+    other = {**one, "files": [{"name": "firmware-rp2350-1.2.3.zip"}]}
+    cases = [{"profile": "meshtastic", "listing": name, "key": name,
+              "request": {"build": "meshtastic-pico-1.2.3"}} for name in ("one", "other")]
+    (tmp_path / "cases.json").write_text(json.dumps(
+        {"listings": {"one": one, "other": other}, "cases": cases}), encoding="utf-8")
+    assert record.main(["--count", str(tmp_path)]) == 0
+    counts = capsys.readouterr().out
+    for way in (rules.WHOLE_NAME, rules.NOT_IN_THE_RELEASE):
+        assert f"  1  {way!r}" in counts
+
+
+@pytest.mark.parametrize("served, copies", [(rules.MEMBER_TWICE, 2), (rules.MEMBER_MISSING, 0)])
+def test_the_list_names_the_digest_of_the_archive_served(served: str, copies: int) -> None:
+    listing = record.listing_of(ROOT / "inputs", "pico")
+    release = record._release_of("meshtastic", listing, served, "meshtastic-pico-1.2.3")
+    body = release.answers[listing.files[0]["browser_download_url"]]
+    with zipfile.ZipFile(io.BytesIO(body)) as archive:
+        assert archive.namelist().count("firmware-pico-1.2.3.uf2") == copies
+    answer = json.loads(release.answers[release.cfg["resolver_params"]["api_url"]])
+    assert answer["assets"][0]["digest"] == "sha256:" + hashlib.sha256(body).hexdigest()
+
+
+def test_count_rejects_an_unknown_job(small: Path, capsys) -> None:
+    (small / "cases.json").write_text(json.dumps(
+        {"cases": [{"profile": "custom", "request": {"job": "eraze"}}]}), encoding="utf-8")
+    assert record.main(["--count", str(small)]) == 1
+    assert "job can not be 'eraze'" in capsys.readouterr().out
 
 
 def test_one_case_twice_is_not_recorded(small: Path) -> None:
