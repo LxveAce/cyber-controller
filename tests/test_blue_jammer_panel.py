@@ -26,11 +26,10 @@ def _drain(panel, qapp):
     import time
     q = panel._bj_queue
     if q is not None:
-        for _ in range(1000):
+        # The worker is idle a moment before its result arrives. Its last signal ends the wait.
+        for _ in range(5000):
             qapp.processEvents()
-            with q._cond:
-                idle = not q._deque and not q._processing
-            if idle:
+            if not panel._bj_queue_busy:
                 break
             time.sleep(0.002)
     qapp.processEvents()

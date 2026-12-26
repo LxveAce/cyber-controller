@@ -156,6 +156,8 @@ class _BjCommandQueue(QThread):
 
 
 class DeviceTab(QWidget):
+    # The BlueJammer controller reports from its worker thread.
+    _bj_said = pyqtSignal(str)
 
     def __init__(self, dm: DeviceManager, pool=None, ingestor=None, recorder=None) -> None:
         super().__init__()
@@ -175,6 +177,7 @@ class DeviceTab(QWidget):
         self._dms_auth = None  # Optional DeadManAuth instance, set by main window
         self._line_signal = _LineSignal()
         self._line_signal.line_received.connect(self._on_line_received)
+        self._bj_said.connect(self._bj_show)
         self._line_signal.notice_received.connect(self._on_notice_received)
         self._devtab_line_cbs: dict = {}  # port -> our on_line cb, so disconnect removes exactly it
         self._ingest_proto: dict[str, str] = {}  # port -> protocol_name the ingestor is parsing with
@@ -1162,7 +1165,10 @@ class DeviceTab(QWidget):
             raise ControlUnavailable(f"device web UI unreachable at {url} ({exc})") from exc
 
     def _bj_on_event(self, kind: str, mode: "Mode", transport: str) -> None:
-        self._terminal.append(f"[BlueJammer {kind}: {mode.value} via {transport}]")
+        self._bj_said.emit(f"[BlueJammer {kind}: {mode.value} via {transport}]")
+
+    def _bj_show(self, text: str) -> None:
+        self._terminal.append(text)
 
     def _bj_ensure_queue(self) -> "_BjCommandQueue":
         """Lazily create + start the single serializing worker (see :class:`_BjCommandQueue`)."""

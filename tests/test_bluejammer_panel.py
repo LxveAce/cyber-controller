@@ -39,11 +39,10 @@ def _drain_bj(tab, qapp):
     import time
     q = tab._bj_queue
     if q is not None:
-        for _ in range(1000):
+        # The worker is idle a moment before its result arrives. Its last signal ends the wait.
+        for _ in range(5000):
             qapp.processEvents()
-            with q._cond:
-                idle = not q._deque and not q._processing
-            if idle:
+            if not tab._bj_queue_busy:
                 break
             time.sleep(0.002)
     qapp.processEvents()
@@ -407,3 +406,30 @@ def test_arm_disabled_while_op_pending_reenabled_when_idle(qapp, monkeypatch):
 
     _drain_bj(tab, qapp)
     assert all(b.isEnabled() for b in tab._bj_arm_btns)
+
+
+def test_the_terminal_is_written_on_the_gui_thread(qapp, monkeypatch):
+    """The controller reports from the worker, and a text box may be touched on the GUI
+    thread only."""
+    import threading
+
+    from src.core.bluejammer_control import ControlMap, Mode
+    from src.ui.qt.device_tab import DeviceTab
+
+    monkeypatch.setattr(DeviceTab, "_bj_http_request", staticmethod(lambda *a: 200))
+    tab = _tab()
+    tab._bj_map = ControlMap(http_calls={Mode.IDLE: ("POST", "/mode", "idle")}, validated=True)
+    tab._bj_build_controller()
+    ran_on = []
+    append = tab._terminal.append
+
+    def noted(text):
+        if text.startswith("[BlueJammer"):
+            ran_on.append(threading.get_ident())
+        append(text)
+
+    monkeypatch.setattr(tab._terminal, "append", noted)
+    tab._bj_stop()
+    _drain_bj(tab, qapp)
+    assert ran_on == [threading.get_ident()]
+    assert "[BlueJammer sent: Idle" in tab._terminal.toPlainText()
