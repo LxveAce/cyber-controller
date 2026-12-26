@@ -366,3 +366,28 @@ def test_a_request_refused_before_its_view_gets_its_answer_and_builds_no_service
     assert ask(rig.client, path, "wrong") == ask(rig.client, path, _csrf="wrong") == wrong_token
     assert ask(rig.client, path + "/x", "tok") == elsewhere
     assert built == [] and rig.service.list() == [] and rig.engine.calls == []
+
+
+@pytest.mark.parametrize("path", [SCANS, INVOKE])
+def test_a_stranger_is_refused_while_the_saved_scans_are_read(rig, path):  # noqa: F811
+    listing, reading, release = rig.service.store.list, threading.Event(), threading.Event()
+
+    def slow():
+        reading.set()
+        release.wait(WAIT)
+        return listing()
+    rig.service.store.list = slow
+    rig.app.config["WORKSPACE_ENABLED"] = True
+    codes = []
+    window = threading.Thread(target=rig.service.list)
+    stranger = threading.Thread(target=lambda: codes.append(rig.app.test_client().post(
+        path, json=BUILTIN, headers={"X-Workspace-Decision": "any"}).status_code))
+    window.start()
+    try:
+        assert reading.wait(WAIT)
+        stranger.start()
+        stranger.join(5)
+        assert codes == [401]
+    finally:
+        release.set()
+        window.join()

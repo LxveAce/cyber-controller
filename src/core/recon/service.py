@@ -210,9 +210,9 @@ class ReconService:
     def admit(self) -> int:
         """Admit network work that will start later. Give what this returns to the start: once
         STOP ALL asks the network scans to stop, the start is refused, as one already running
-        would have been stopped."""
-        with self._lock:
-            return self._network_stops
+        would have been stopped. It waits for no lock: a request asks before its sign-in, and the
+        start compares the count under the lock that registers it."""
+        return self._network_stops
 
     def start_netscan(self, scope: netscan.Scope, options: netscan.Options, label: str,
                       started_by: str, *, authorized: bool = False,
