@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import sys
 import tempfile
 from pathlib import Path
@@ -40,11 +41,9 @@ def _first(found: list[str], what: str) -> str:
 def test_each_case_hands_over_what_the_record_holds(folder: Path, variant: Variant) -> None:
     stored = record.read(folder)[1]
     cases = [case for case in record.cases_of(folder) if case.key in stored]
-    listings = record.listings_of(folder, cases)
-    found = []
-    for case in cases:
-        found += record.differences(case.key, rules.as_variant(stored[case.key], variant),
-                                    record.run(case, variant, listings[case.listing]))
+    handed, found = record.run_each(cases, variant, record.listings_of(folder, cases))
+    for key, now in handed.items():
+        found += record.differences(key, rules.as_variant(stored[key], variant), now)
     assert not found, _first(found, "differences")
 
 
@@ -150,29 +149,54 @@ def _fails(words: str, mode: str = "full") -> None:
         record.run(case, rules.STORED, listing)
 
 
+def _as_the_board_is_read(monkeypatch, do) -> None:
+    """Have the app *do* one thing more, which is handed where the lines go."""
+    look = flash_core.read_board
+
+    def and_do(port, on_line):
+        do(on_line)
+        return look(port, on_line)
+
+    monkeypatch.setattr(flash_core, "read_board", and_do)
+
+
+def _as_the_board_is_written(monkeypatch, do) -> None:
+    """Have the app *do* one thing more with the file it is about to hand over last."""
+    start = flash_core._run_stream
+
+    def and_do(command, *args, **how):
+        if isinstance(command.touches, tool_process.WriteMark):
+            do(Path(command[-1]))
+        return start(command, *args, **how)
+
+    monkeypatch.setattr(flash_core, "_run_stream", and_do)
+
+
 def test_the_case_the_checks_below_use_is_a_good_one() -> None:
     case, listing = _a_case()
     assert record.run(case, rules.STORED, listing).refused is None
 
 
+def _on_the_computer(argv: list[str]) -> tool_process.Command:
+    return tool_process.Command(argv, tool_process.Touch.COMPUTER)
+
+
 @pytest.mark.parametrize("command, words", [
-    (flash_core.esptool_argv("version"), "does not provide for esptool version"),
-    (flash_core.esptool_argv("--port", "PORTX", "erase_flash"),
+    (_on_the_computer(flash_core.esptool_argv("version")), "does not provide for esptool version"),
+    (_on_the_computer(flash_core.esptool_argv("--port", "PORTX", "erase_flash")),
      "does not provide for esptool erase_flash"),
-    ([sys.executable, "-m", "pip"], "does not provide for a start of -m by <python>"),
-    ([str(ROOT / "some-tool"), "--version"], "does not provide for a start of some-tool"),
-    (flash_core.esptool_argv("--port", "PORTX", "flash_id", str(ROOT)),
+    (_on_the_computer([sys.executable, "-m", "pip"]),
+     "does not provide for a start of -m by <python>"),
+    (_on_the_computer([str(ROOT / "some-tool"), "--version"]),
+     "does not provide for a start of some-tool"),
+    (_on_the_computer(flash_core.esptool_argv("--port", "PORTX", "flash_id", str(ROOT))),
      "holds a path that is none of the case's files"),
-], ids=["another command", "an erase", "another module", "a program", "a path"])
+    (flash_core.esptool_argv("--port", "PORTX", "flash_id"),
+     "A start of esptool does not say what it touches"),
+], ids=["another command", "an erase", "another module", "a program", "a path", "a plain list"])
 def test_a_start_the_case_does_not_name_fails_it(monkeypatch, command: list[str],
                                                  words: str) -> None:
-    look = flash_core.read_board
-
-    def and_start_another(port, on_line):
-        flash_core._run_stream(tool_process.Command(command, tool_process.Touch.COMPUTER), on_line)
-        return look(port, on_line)
-
-    monkeypatch.setattr(flash_core, "read_board", and_start_another)
+    _as_the_board_is_read(monkeypatch, lambda on_line: flash_core._run_stream(command, on_line))
     _fails(words)
 
 
@@ -187,14 +211,14 @@ def test_a_fault_of_a_stand_in_is_no_refusal(monkeypatch) -> None:
 
 
 def test_a_program_started_past_the_runner_fails_the_case(monkeypatch) -> None:
-    look = flash_core.read_board
-
-    def and_start_another(port, on_line):
-        tool_process.subprocess.Popen(["some-tool"])
-        return look(port, on_line)
-
-    monkeypatch.setattr(flash_core, "read_board", and_start_another)
+    _as_the_board_is_read(
+        monkeypatch, lambda _on_line: tool_process.subprocess.Popen(["some-tool"]))
     _fails("started past the runner: some-tool")
+
+
+def test_a_host_that_is_looked_up_fails_the_case(monkeypatch) -> None:
+    _as_the_board_is_read(monkeypatch, lambda _on_line: socket.getaddrinfo("127.0.0.1", 9))
+    _fails("serves no address of 127.0.0.1")
 
 
 def test_an_address_the_case_does_not_serve_fails_it(monkeypatch) -> None:
@@ -221,15 +245,41 @@ def test_a_file_with_the_bytes_of_another_build_fails_the_case(monkeypatch) -> N
     case, listing = _a_case("app")
     other = next(file for file in record._release_of("marauder", listing).files
                  if file.role == "app" and case.request.build not in file.names)
-    start = flash_core._run_stream
-
-    def with_another_app(command, *args, **how):
-        if isinstance(command.touches, tool_process.WriteMark):
-            Path(command[-1]).write_bytes(other.body)
-        return start(command, *args, **how)
-
-    monkeypatch.setattr(flash_core, "_run_stream", with_another_app)
+    _as_the_board_is_written(monkeypatch, lambda app: app.write_bytes(other.body))
     _fails(f"{case.request.build} was handed over with the bytes of {min(other.names)}", "app")
+
+
+def test_a_file_that_is_not_there_fails_the_case(monkeypatch) -> None:
+    _as_the_board_is_written(monkeypatch, Path.unlink)
+    _fails(f"{_a_case()[0].request.build} was handed over and is not there")
+
+
+def test_a_drive_that_was_not_the_one_written_fails_the_case(monkeypatch) -> None:
+    verify = record._Bench._verify_write
+    monkeypatch.setattr(record._Bench, "_verify_write", lambda bench, path, _device, *more: (
+        verify(bench, path, "drive two", *more)))
+    profile, request = _image("one.img", "drive one")
+    with pytest.raises(record.NotProvidedFor, match="verified than was written: drive two"):
+        record.run(rules.case_of(profile, "", Board("", None), request), rules.STORED,
+                   rules.Listing("", ()))
+
+
+def test_a_switch_the_app_does_not_have_is_not_run() -> None:
+    case = rules.case_of("marauder", "", Board("", None),
+                         computer=Computer(switches=(("CC_NO_SWITCH", "1"),)))
+    with pytest.raises(ValueError, match="no switch of the app: CC_NO_SWITCH"):
+        record.run(case, rules.STORED, rules.Listing("", ()))
+
+
+def test_a_fault_names_its_case_and_the_others_are_run(monkeypatch) -> None:
+    first, listing = _a_case()
+    second = first._replace(key="another", request=Request(build=rules.NO_SUCH_BUILD))
+    answers = record._release_of("marauder", listing).answers
+    address = next(address for address in answers if address.endswith(first.request.build))
+    monkeypatch.delitem(answers, address)
+    handed, faults = record.run_each([first, second], rules.STORED, {first.listing: listing})
+    assert faults == [f"{first.key}: The case serves nothing at {address}."]
+    assert list(handed) == [second.key]
 
 
 def test_a_case_can_name_a_profile_made_for_a_record(tmp_path: Path) -> None:
@@ -396,6 +446,17 @@ def test_cases_that_cannot_be_meant_are_not_recorded(small: Path, cases: list[di
     (small / "cases.json").write_text(json.dumps({"cases": cases}), encoding="utf-8")
     with pytest.raises(ValueError, match=words):
         record.main([str(small)])
+    assert not (small / "record.json").exists()
+
+
+def test_a_case_that_came_to_a_fault_ends_the_command_with_1(small: Path, monkeypatch,
+                                                             capsys) -> None:
+    (small / "cases.json").write_text(json.dumps(
+        {"cases": [{"profile": "marauder", "request": {"job": "erase"}}]}), encoding="utf-8")
+    _as_the_board_is_read(monkeypatch, lambda _on_line: socket.getaddrinfo("127.0.0.1", 9))
+    assert record.main([str(small)]) == 1
+    said = capsys.readouterr().out
+    assert "marauder/chip not read/erase: The case serves no address of 127.0.0.1." in said
     assert not (small / "record.json").exists()
 
 

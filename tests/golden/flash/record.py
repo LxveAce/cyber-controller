@@ -1048,9 +1048,21 @@ def run(case: Case, variant: Variant, listing: Listing) -> Handed:
             bench.ask(case.profile)
         elif case.computer.network == "only the list kept":
             flash_core.get_profile(bench.release.core_id).latest_release()
-        bench.held_to_the_case()
         bench.out_of_reach = case.computer.network != "asked"
         return bench.what_was_handed(bench.ask(case.profile))
+
+
+def run_each(cases: Iterable[Case], variant: Variant,
+             listings: dict[str, Listing]) -> tuple[dict[str, Handed], list[str]]:
+    """What each of *cases* hands over by its key, and for each that came to something it does not
+    provide for, its key and what that was."""
+    handed, faults = {}, []
+    for case in cases:
+        try:
+            handed[case.key] = run(case, variant, listings[case.listing])
+        except NotProvidedFor as fault:
+            faults.append(f"{case.key}: {fault}")
+    return handed, faults
 
 
 def builds_of(profile: str, listing: Listing) -> list[Build]:
@@ -1300,8 +1312,11 @@ def main(argv: list[str]) -> int:
         return 1
     if asked.count:
         return 0
-    listings = listings_of(asked.folder, cases)
-    handed = {case.key: run(case, STORED, listings[case.listing]) for case in cases}
+    handed, faults = run_each(cases, STORED, listings_of(asked.folder, cases))
+    if faults:
+        print("\n".join((*faults, f"{len(faults)} cases came to something they do not provide "
+                                  "for. Nothing was written.")))
+        return 1
     with (asked.folder / "record.json").open("w", encoding="utf-8", newline="\n") as file:
         file.write(text_of(builds, handed))
     print(f"{asked.folder / 'record.json'} is written")
