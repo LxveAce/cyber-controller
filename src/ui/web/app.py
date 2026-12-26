@@ -46,6 +46,7 @@ from flask import (
     send_from_directory,
     session,
 )
+from flask.globals import request_ctx
 from flask_socketio import SocketIO, emit, join_room, leave_room
 
 from src.config import loadout
@@ -309,11 +310,15 @@ def create_app(
             lease.__enter__()
         except ScopeClosedError:
             return jsonify({"error": "application is closing"}), 503
-        g._cc_runtime_lease = lease
+        # Kept on the context of this one request. One made inside it, as a save of the workspace's
+        # appearance makes one, can share its ``g``, and a copy of its context on another thread
+        # shares its ``request``. The end of either would give this lease back too early.
+        request_ctx._cc_runtime_lease = lease
 
     @app.teardown_request
     def _leave_runtime_request(_error):
-        lease = g.pop("_cc_runtime_lease", None)
+        # A streamed answer can end its request twice, so the lease is taken off the first time.
+        lease = request_ctx.__dict__.pop("_cc_runtime_lease", None)
         if lease is not None:
             lease.__exit__(None, None, None)
     # The signing key persists with mode 0600. Session validity also depends on the generation.

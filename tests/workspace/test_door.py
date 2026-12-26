@@ -10,7 +10,8 @@ from pathlib import Path
 from unittest.mock import ANY, Mock, patch
 
 import pytest
-from flask import g, request
+from flask import request
+from flask.globals import request_ctx
 
 import build
 from src.models.device import Device
@@ -207,9 +208,9 @@ def test_wrapped_report_isolated_and_redacted(live):
     fixed = wire_reports.fixed_view
 
     def check_lease(*args, **kwargs):
-        lease = g._cc_runtime_lease
+        lease = request_ctx._cc_runtime_lease
         result = fixed(*args, **kwargs)
-        assert g._cc_runtime_lease is lease
+        assert request_ctx._cc_runtime_lease is lease
         return result
 
     def view():

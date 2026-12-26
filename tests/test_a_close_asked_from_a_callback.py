@@ -12,6 +12,7 @@ import threading
 from types import SimpleNamespace
 
 import pytest
+from flask import Response, copy_current_request_context, request, stream_with_context
 from werkzeug.serving import BaseWSGIServer
 
 from src.core.cross_comm import SEEN_AGAIN, AutoRouter, RoutingRule
@@ -264,6 +265,24 @@ def a_request(rig, ask):
     rig.get("/a-test-asks")
 
 
+def a_request_that_made_another(rig, ask):
+    def asked():
+        assert rig.server.app.test_client().get("/a-test-looks").status_code == 200
+        ask()
+
+    a_request(rig, asked)
+
+
+def a_request_that_borrowed_a_view(rig, ask):
+    """The workspace calls a view of the app inside a request it makes up for it."""
+    def asked():
+        with rig.server.app.request_context(dict(request.environ)):
+            pass
+        ask()
+
+    a_request(rig, asked)
+
+
 def a_subscriber_of_nobodys(rig, ask):
     rig.bus.subscribe(WORD, ask)
     rig.bus.publish(WORD)
@@ -279,6 +298,8 @@ WAITED_FOR = {
     a_word_of_the_hub: ("hub", "runtime", "server"),
     a_callback_of_the_app: ("runtime", "server"),
     a_request: ("runtime", "server"),
+    a_request_that_made_another: ("runtime", "server"),
+    a_request_that_borrowed_a_view: ("runtime", "server"),
     a_subscriber_of_nobodys: (),
 }
 
@@ -426,6 +447,92 @@ def test_a_close_asked_for_from_a_service_that_still_subscribes_changes_nothing(
     finally:
         server.close()
     assert runtime.closed and board.lines == []
+
+
+class CountedLease:
+    """A lease of the app's scope that counts how often it is given back."""
+
+    def __init__(self, lease):
+        self._lease = lease
+        self.given_back = 0
+
+    def __enter__(self):
+        return self._lease.__enter__()
+
+    def __exit__(self, *error):
+        self.given_back += 1
+        return self._lease.__exit__(*error)
+
+
+@pytest.fixture
+def leases(rig, monkeypatch):
+    """Every lease a request asks for, in turn."""
+    asked_for = []
+    activity = rig.runtime.callbacks.activity
+
+    def counted():
+        asked_for.append(CountedLease(activity()))
+        return asked_for[-1]
+
+    monkeypatch.setattr(rig.runtime.callbacks, "activity", counted)
+    return asked_for
+
+
+def raises(_app):
+    raise ValueError("a view of the test's own")
+
+
+def streams(_app):
+    return Response(stream_with_context(iter(["a", "b"])))
+
+
+def makes_another(app):
+    return app.test_client().get("/a-test-looks").get_data()
+
+
+def borrows_a_view(app):
+    with app.request_context(dict(request.environ)):
+        return "borrowed"
+
+
+def copies_itself_to_a_thread(_app):
+    Elsewhere(copy_current_request_context(lambda: None)).finish()
+    return "copied"
+
+
+@pytest.mark.parametrize("view, status, taken", [
+    pytest.param(raises, 500, 1, id="raises"),
+    pytest.param(streams, 200, 1, id="streams"),
+    pytest.param(makes_another, 200, 2, id="makes_another"),
+    pytest.param(borrows_a_view, 200, 1, id="borrows_a_view"),
+    pytest.param(copies_itself_to_a_thread, 200, 1, id="copies_itself_to_a_thread")])
+def test_a_request_keeps_its_lease_to_its_end_and_gives_it_back_once(rig, leases, view, status, taken):
+    app, scope = rig.server.app, rig.runtime.callbacks
+    held = []
+
+    def asked():
+        try:
+            return view(app)
+        finally:
+            held.append(scope.in_callback())
+
+    app.add_url_rule("/a-test-does", "a_test_does", asked)
+
+    answer = app.test_client().get("/a-test-does")
+    answer.get_data()
+
+    assert answer.status_code == status
+    assert held == [True], "the request had given its lease back before its end"
+    assert [lease.given_back for lease in leases] == [1] * taken
+    assert not scope.in_callback()
+
+
+def test_a_request_that_was_turned_away_has_no_lease_to_give_back(rig, leases):
+    rig.runtime.callbacks.fence()
+
+    assert rig.server.app.test_client().get("/a-test-looks").status_code == 503
+
+    assert [lease.given_back for lease in leases] == [0]
 
 
 class IdleHub:
