@@ -939,6 +939,16 @@ def test_the_command_prints_the_new_file_and_writes_none(tmp_path):
     assert file.read_text(encoding="utf-8") == json.dumps(OLD)
 
 
+def test_who_follows_the_example_of_the_command_ends_with_a_file_that_is_read(tmp_path):
+    given, made = re.search(r"convert (\S+) > (\S+)", convert.__doc__).groups()
+    (tmp_path / given).write_text(json.dumps(OLD), encoding="utf-8")
+    (tmp_path / made).parent.mkdir(exist_ok=True)
+    (tmp_path / made).write_bytes(run(tmp_path, given).stdout)
+
+    assert profile_of(convert.read(tmp_path / made), tmp_path / made).name == "Made up"
+    assert (tmp_path / given).read_text(encoding="utf-8") == json.dumps(OLD)
+
+
 @pytest.mark.parametrize("text, told", [
     ('{"resolver": "elsewhere"}', "made_up.json: resolver: has to be one of"),
     ('{"flash_cmd": 1}', "made_up.json: flash_cmd: is not a known key"),

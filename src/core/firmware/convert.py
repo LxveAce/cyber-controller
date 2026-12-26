@@ -3,7 +3,9 @@
 The code here names what moves, and only that. A key that keeps its name goes along unnamed, so a
 new key of shape 2 needs no line here, and ``schema.parse`` refuses a key that is none by its name.
 
-    py -3.12 -m src.core.firmware.convert old.json > new.json
+    py -3.12 -m src.core.firmware.convert old.json > converted/old.json
+
+The new file keeps the name of the old one, since a firmware goes by the name of its file.
 """
 from __future__ import annotations
 
