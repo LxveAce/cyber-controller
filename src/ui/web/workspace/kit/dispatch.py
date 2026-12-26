@@ -13,6 +13,7 @@ from typing import Callable
 from flask import abort, jsonify, request, session
 from werkzeug.exceptions import Conflict, HTTPException
 
+from src.ui.web.field_wiring import admitted_on_arrival
 from src.ui.web.gate_api import made_here
 
 from . import persistence, query
@@ -407,17 +408,23 @@ def register(app, bp, book, services, requires_auth, authorize):
         reopen = {"reopen": True} if isinstance(error, Closed) else {}
         return jsonify(error=error.description or error.name, refused=True, **reopen), error.code
 
+    def scan_admission():
+        """The scan service's stop count for a request that confirms a review."""
+        if not request.headers.get("X-Workspace-Decision"):
+            return None
+        recon = app.extensions.get("cc_recon")
+        return recon.admit() if recon is not None else None
+
+    admitted_on_arrival(app, "workspace.invoke", "admission", scan_admission)
+
     @bp.post("/api/work/invoke")
     @requires_auth
     @csrf
-    def invoke():
+    def invoke(*, admission):
         if (request.query_string or not request.is_json
                 or not 0 < (request.content_length or 0) <= 65536):
             abort(400)
         token = request.headers.get("X-Workspace-Decision")
-        # The body identifies the command, but reading it can outlast a STOP ALL.
-        recon = app.extensions.get("cc_recon") if token else None
-        admission = recon.admit() if recon is not None else None
         challenge = services.decisions.take(token) if services.decisions and token else None
         try:
             event = json.loads(request.get_data(), object_pairs_hook=_unique_keys)

@@ -25,6 +25,7 @@ from src.core.recon.nmap_xml import NmapXmlError
 from src.core.recon.radio_model import Sighting
 from src.core.recon.service import ReconBusy, ReconService
 from src.ui.web import gate_api
+from src.ui.web.field_wiring import admitted_on_arrival
 
 IMPORT_MAX_BYTES = 64 * 1024 * 1024
 _READ_CHUNK = 256 * 1024
@@ -461,15 +462,19 @@ def register(app, *, service: ReconService, requires_auth, requires_csrf, requir
         plan = _plan(body(), starting=False, made_here=gate_api.made_here(behind_proxy))
         return jsonify(plan.answer())
 
+    # Reading the targets and asking Nmap its version can take seconds: STOP ALL from the
+    # request's arrival on, also while it waits to be let in, keeps a network scan from
+    # starting. A radio job is left to its board's own stop. ``admit`` is looked up then and not
+    # here: an app that starts no scan is made with a service that has none.
+    admitted_on_arrival(app, "recon_start", "stops", lambda: service.admit())
+
+    # The workspace enters this view by name, for a radio job. No count is taken then, and -1 is
+    # never the service's: a network scan asked for that way is refused.
     @app.route("/api/recon/scans", methods=["POST"])
     @requires_auth
     @requires_csrf
     @refusals
-    def recon_start():
-        # Taken as the request arrives, before its targets are read or Nmap is asked its version
-        # (up to seconds): STOP ALL from now on, also while it waits to be let in, keeps a
-        # network scan from starting. A radio job is left to its board's own stop.
-        stops = service.admit()
+    def recon_start(*, stops=-1):
         data = body()
         plan = _plan(data, starting=True, made_here=gate_api.made_here(behind_proxy))
         confirmed = isinstance(data, dict) and data.get("confirm") is True

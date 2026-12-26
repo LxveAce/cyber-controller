@@ -236,23 +236,34 @@ class FieldContext:
             raise ExceptionGroup("Field services could not shut down", failures)
 
 
-def admit_upload(app, ctx=None):
-    """Capture the queue at URL matching, before request hooks or CSRF can read the body."""
-    def decorate(view):
-        @app.url_value_preprocessor
-        def admit(endpoint, values):
-            if endpoint != view.__name__:
-                return
-            # Don't build a service or wait for a builder before authentication.
-            field = ctx if ctx is not None else app.extensions["cc_field"]
-            if isinstance(field, FieldContext):
-                before = field._before_uploads
-                queue = field._services.get("uploads")
-            else:
-                before = None
-                queue = field.service("uploads")
-            values["upload_admission"] = (queue, queue.admit()) if queue is not None else (before, 0)
+def admitted_on_arrival(app, endpoint: str, name: str, take: Callable[[], object]) -> None:
+    """Hand the view of *endpoint* what *take* gives, as its argument *name*. It is taken when
+    the address is matched, before a request hook, the sign-in or the token check can read the
+    body: a STOP ALL that lands while the body arrives then counts against the request.
 
+    *take* runs for anyone who asks, signed in or not. It only reads a count: it builds no
+    service, waits for none, writes nothing and does not raise."""
+    @app.url_value_preprocessor
+    def admit(matched, values):
+        if matched == endpoint:
+            values[name] = take()
+
+
+def admit_upload(app, ctx=None):
+    """Hand an upload's view the queue and its stop count as they were on arrival."""
+    def admission():
+        # Don't build a service or wait for a builder before authentication.
+        field = ctx if ctx is not None else app.extensions["cc_field"]
+        if isinstance(field, FieldContext):
+            before = field._before_uploads
+            queue = field._services.get("uploads")
+        else:
+            before = None
+            queue = field.service("uploads")
+        return (queue, queue.admit()) if queue is not None else (before, 0)
+
+    def decorate(view):
+        admitted_on_arrival(app, view.__name__, "upload_admission", admission)
         return view
     return decorate
 

@@ -4389,10 +4389,16 @@ def create_app(
             "dropped": macro_recorder.recording_dropped,
         })
 
+    # A STOP ALL that comes while a run is sent, checked and prepared keeps it from starting, and
+    # once it plays only its own stop is read before a step. ``admit`` is looked up then and not
+    # here: an app that plays no macro is made with a recorder that has none.
+    field_wiring.admitted_on_arrival(app, "api_macros_run", "playback",
+                                     lambda: macro_recorder.admit())
+
     @app.route("/api/macros/run", methods=["POST"])
     @requires_auth
     @requires_csrf
-    def api_macros_run():
+    def api_macros_run(*, playback):
         # Resolve all placeholders before classifying steps for the connected firmware.
         # The filled values can change the danger level. Playback uses the same send checks
         # as individual commands, including consent when required by the Safety settings.
@@ -4407,9 +4413,6 @@ def create_app(
             resolve_macro,
         )
 
-        # The run is admitted now: a STOP ALL that comes while it is checked and prepared
-        # keeps it from starting, and once it plays only its own stop is read before a step.
-        playback = macro_recorder.admit()
         if not cmd_limiter.allow(_client_ip()):
             return jsonify({"error": "rate limited"}), 429
         data = _json_body()
