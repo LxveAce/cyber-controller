@@ -96,7 +96,7 @@ def test_startup_line_reports_bind_configuration_not_a_url(helpers, caplog):
     ready = app.LaunchReady()
     opened = []
     with caplog.at_level(logging.INFO, logger=LOGGER):
-        thread = app._open_browser_when_ready(ready, "::", 5443, opener=opened.append, wait=2.0)
+        thread = app._open_browser_when_ready(ready, "::", 5443, opener=lambda url: opened.append(url) or True, wait=2.0)
         ready.serving("https://[::1]:5443")
         wait_helper(thread)
     (line,) = messages(caplog, "bind configuration")
@@ -109,7 +109,7 @@ def test_startup_line_reports_bind_configuration_not_a_url(helpers, caplog):
 def test_opens_once_with_the_reported_url(helpers):
     ready = app.LaunchReady()
     opened = []
-    thread = app._open_browser_when_ready(ready, "::", 5443, opener=opened.append, wait=2.0)
+    thread = app._open_browser_when_ready(ready, "::", 5443, opener=lambda url: opened.append(url) or True, wait=2.0)
     threading.Timer(0.05, ready.serving, args=("https://[::1]:5443",)).start()
     wait_helper(thread)
     assert opened == ["https://[::1]:5443"]
@@ -168,7 +168,7 @@ def test_opener_failure_is_logged_with_the_reported_url(helpers, caplog):
     with caplog.at_level(logging.WARNING, logger=LOGGER):
         wait_helper(app._open_browser_when_ready(ready, "::", 5443, opener=broken, wait=1.0))
     assert messages(caplog, "Browser did not open") == [
-        "Browser did not open (no browser (double)); open https://[::1]:5443 yourself."
+        "Browser did not open. The browser opener failed. Open https://[::1]:5443 manually."
     ]
 
 
@@ -221,6 +221,7 @@ def test_launch_web_hands_the_signal_to_the_server_and_opens_its_url(helpers, we
     for thread in helpers.instances:
         thread.join(JOIN)
     assert code == 7
+    assert not web_app["kwargs"]["ready"].advice
     assert web_app["args"] == ARGS
     assert web_app["kwargs"]["host"] == "::"
     assert web_app["kwargs"]["port"] == 5443

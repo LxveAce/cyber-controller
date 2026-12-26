@@ -5640,7 +5640,10 @@ def _serve_owned(build, host, port, scheme, ssl_args, ready):
                         signalled = True
                         ready.serving(url)   # Publish the URL before waking waiters.
                     original_service_actions()
+                    if drain is not None:
+                        drain()
 
+                drain = getattr(ready, "drain", None)
                 server.service_actions = service_actions
             server.serve_forever()
         finally:

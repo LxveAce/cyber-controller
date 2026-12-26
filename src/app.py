@@ -9,6 +9,7 @@ import importlib.util
 import logging
 import multiprocessing
 import os
+import queue
 import signal
 import sys
 import threading
@@ -358,14 +359,15 @@ def _ctrl_c_handed_back():
 
 
 def _launch_web(dm, fe, bus, pool, health=None, macro=None,
-                host="127.0.0.1", port=5000, audit=None, open_browser=True) -> int:
+                host="127.0.0.1", port=5000, audit=None, open_browser=True,
+                desktop_fallback=False) -> int:
     log.info("Launching Flask web remote UI")
     try:
         from src.security.desktop_bootstrap import LOOPBACK_HOSTS, DesktopBootstrap
         from src.ui.web.app import launch_web
         # A windowed build has no console to show the URL. Open a browser once the server is
         # ready.
-        ready = LaunchReady()
+        ready = LaunchReady(desktop_fallback=desktop_fallback)
         bootstrap = None
         if not open_browser:
             log.info("Started with --no-browser, so no browser is opened.")
@@ -377,11 +379,17 @@ def _launch_web(dm, fe, bus, pool, health=None, macro=None,
                 # Use the same one-time sign-in as the desktop window. On a fresh install the
                 # password goes to a console the packaged app lacks.
                 bootstrap = DesktopBootstrap()
-                sign_in = f"/desktop-auth?token={quote(bootstrap.rotate(), safe='')}"
+                ready.bootstrap = bootstrap
+                sign_in = ready.sign_in_path()
             _open_browser_when_ready(ready, host, port, sign_in)
-        with _termination_as_interrupt():
-            return launch_web(dm, fe, bus, pool, host=host, port=port, audit=audit,
-                              desktop_token=bootstrap, ready=ready)
+        try:
+            with _termination_as_interrupt():
+                return launch_web(dm, fe, bus, pool, host=host, port=port, audit=audit,
+                                  desktop_token=bootstrap, ready=ready)
+        finally:
+            if not ready.url:
+                ready.cancelled = True
+                ready.event.set()
     except ImportError as exc:
         log.exception("Browser UI startup import failed (module: %s)",
                       exc.name or "unspecified; see traceback")
@@ -483,57 +491,142 @@ def _launch_desktop_qt(dm, fe, bus, pool, health=None, macro=None, audit=None) -
 _BROWSER_READY_SECONDS = 15.0
 
 
-class LaunchReady:
-    """Only this server's serving loop can signal readiness. A failed bind or an
-    unrelated listener cannot. Publish and log the actual URL before setting the event
-    so waiters see it and users can open it manually even without a browser helper.
-    """
+EXIT_ADVICE = (
+    "\n\nAfter work finishes, press Ctrl+C in the starting terminal or use System Monitor’s "
+    "Terminate (SIGTERM) for Cyber Controller, since closing the tab leaves it running.")
+_OPEN_SECONDS = 5.0
+_MANUAL_LOGIN = (
+    "Sign in with your configured web user and password or the generated password "
+    "printed in the starting terminal. If you have no terminal, restart Cyber Controller "
+    "from a terminal with --ui web.")
+_HELPER_FAILED = "Browser helper could not start."
+_OPEN_TIMEOUT = "The opener did not finish within five seconds."
 
-    def __init__(self) -> None:
+
+class LaunchReady:
+    """The serving owner publishes its address and handles notices on its own thread."""
+
+    def __init__(self, *, desktop_fallback=False) -> None:
         self.event = threading.Event()
         self.url: str | None = None
+        self.cancelled = False
+        self.bootstrap = None
+        self.retried = False
+        self.notices = queue.SimpleQueue()
+        self.advice = EXIT_ADVICE if desktop_fallback else ""
 
     def serving(self, url: str) -> None:
         self.url = url
         log.info("Web remote serving at %s", url)
         self.event.set()
 
+    def sign_in_path(self):
+        return f"/desktop-auth?token={quote(self.bootstrap.rotate(), safe='')}"
 
-def _open_browser_when_ready(ready: LaunchReady, host: str, port: int, path: str = "", *,
-                             opener=None, wait: float = _BROWSER_READY_SECONDS,
-                             clock=time.monotonic):
-    """Open the default browser once the server reports serving, in a daemon thread so it never
-    blocks the server. Opens nothing when no report arrives within the deadline or arrives late.
-    Returns the helper thread, or None when the helper itself could not start; the server still
-    runs. Readiness means the owned serving loop was reached, not that a page rendered. Before
-    readiness only the bind configuration is logged; the usable URL is the one the server
-    reports, never a guess from host and port (a guess is wrong for TLS and IPv6 binds).
+    def failed(self, reason):
+        if self.bootstrap:
+            self.bootstrap.invalidate()
+        if self.url:
+            log.warning("Browser did not open. %s Open %s manually.", reason, self.url)
+        else:
+            text = (f"Browser did not open. {reason} Look for the 'Web remote serving at' "
+                    f"line in the log. {self.advice}")
+            log.warning("%s", text)
+            if sys.stderr is not None:
+                print(text, file=sys.stderr)
+        self.notices.put(reason)
 
-    ``path`` is appended to the reported URL for the browser only. It carries the one-time
-    sign-in token, so it is never logged."""
-
-    def _go() -> None:
-        import webbrowser
-
-        deadline = clock() + wait
-        signalled = ready.event.wait(max(0.0, deadline - clock()))
-        if not signalled or clock() > deadline or not ready.url:
-            log.warning("Web remote did not report serving within %gs; not opening a browser. "
-                        "Check the server log above.", wait)
+    def drain(self):
+        if not self.url:
             return
         try:
-            (opener or webbrowser.open)(ready.url + path)
-        except Exception as exc:  # noqa: BLE001 — no usable browser is not a server failure
-            log.warning("Browser did not open (%s); open %s yourself.", exc, ready.url)
+            reason = self.notices.get_nowait()
+        except queue.Empty:
+            return
+        text = f"Browser did not open. {reason} Open {self.url} manually. {_MANUAL_LOGIN}"
+        if self.bootstrap and not self.retried and sys.stderr is None and can_show_windows():
+            self.retried = True
+            try:
+                if _ask_box(text + self.advice + "\n\nRetry one-time sign-in now?"):
+                    _open_browser_when_ready(self, None, None, self.sign_in_path())
+                return
+            except Exception:
+                log.warning("Could not show the browser retry prompt.")
+        _tell_user(text + self.advice)
 
-    log.info("Web remote bind configuration: host %s, port %s; the usable URL is logged when "
-             "the server reports serving.", host, port)
+
+def _open_system_browser(url, seconds):
+    if sys.platform.startswith("linux") and getattr(sys, "frozen", False):
+        import subprocess
+
+        from src.core.external_env import external_env
+        child = external_env(os.environ, platform=sys.platform, frozen=True)
+        result = subprocess.run(["xdg-open", url], env=child, timeout=seconds,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL)
+        return result.returncode == 0
+    import webbrowser
+    return webbrowser.open(url)
+
+
+def _open_browser_when_ready(ready: LaunchReady, host: str | None, port: int | None,
+                             path: str = "", *, opener=None, wait: float = _BROWSER_READY_SECONDS,
+                             clock=time.monotonic):
+    """Wait off the serving thread. Only the opener sees the one-time sign-in path."""
+    import subprocess
+
+    deadline = clock() + wait
+
+    def go():
+        signalled = ready.event.wait(max(0.0, deadline - clock()))
+        if ready.cancelled:
+            return
+        if not signalled or clock() >= deadline or not ready.url:
+            ready.failed(f"The server did not report serving within {wait:g}s.")
+            return
+        end = clock() + _OPEN_SECONDS
+        outcome = queue.Queue()
+
+        def open_url():
+            left = end - clock()
+            if left <= 0:
+                outcome.put(_OPEN_TIMEOUT)
+                return
+            try:
+                url = ready.url + path
+                ok = opener(url) if opener is not None else _open_system_browser(url, left)
+                reason = None if ok is True else "The system did not confirm a browser launch."
+            except subprocess.TimeoutExpired:
+                reason = _OPEN_TIMEOUT
+            except FileNotFoundError:
+                reason = "No browser opener was found."
+            except Exception:
+                # Child diagnostics and exception messages can contain the sign-in path.
+                reason = "The browser opener failed."
+            outcome.put(reason)
+
+        try:
+            threading.Thread(target=open_url, name="browser-opener", daemon=True).start()
+        except Exception:
+            ready.failed(_HELPER_FAILED)
+            return
+        try:
+            reason = outcome.get(timeout=max(0.0, end - clock()))
+        except queue.Empty:
+            reason = _OPEN_TIMEOUT
+        if clock() >= end:
+            reason = _OPEN_TIMEOUT
+        if reason:
+            ready.failed(reason)
+
+    if host is not None:
+        log.info("Web remote bind configuration: host %s, port %s; the usable URL is logged when "
+                 "the server reports serving.", host, port)
     try:
-        helper = threading.Thread(target=_go, name="open-web-browser", daemon=True)
+        helper = threading.Thread(target=go, name="open-web-browser", daemon=True)
         helper.start()
-    except Exception as exc:  # noqa: BLE001 — the browser helper is optional; the server is not
-        log.warning("Browser helper could not start (%s); no browser will open. Open the URL from "
-                    "the 'Web remote serving at' line yourself.", exc)
+    except Exception:
+        ready.failed(_HELPER_FAILED)
         return None
     return helper
 
