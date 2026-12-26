@@ -1214,9 +1214,9 @@ class MacroRecorder:
     def admit(self) -> Playback:
         """A stop of its own for a playback asked for now. Take it when the request comes in
         and pass it to :meth:`play`: a stop that comes while the request is checked and the
-        macro prepared then keeps the run from starting."""
-        with self._lock:
-            return Playback(self._stops)
+        macro prepared then keeps the run from starting. It waits for no lock, or a stop could
+        pass a request that waits here. The count is compared under the lock in :meth:`play`."""
+        return Playback(self._stops)
 
     def stop_playback(self) -> None:
         """Ask every run to stop after its current step, and keep every playback asked for

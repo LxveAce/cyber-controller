@@ -22,7 +22,7 @@ from flask import current_app, request, session
 from src.core.macro_recorder import STOPPED_BEFORE_START, Macro, MacroRecorder, MacroStep
 from src.core.recon.scan_store import ScanStore
 from src.core.recon.service import ReconService, ReconStopped
-from src.ui.web.field_wiring import FieldContext
+from src.ui.web.field_wiring import FieldContext, upload_stop_count
 from src.ui.web.workspace.kit import bindings
 from tests.test_web_broadcast_intents import ws  # noqa: F401
 from tests.test_web_recon_api import BUILTIN, rig, settings  # noqa: F401
@@ -129,6 +129,14 @@ def test_the_same_scan_without_a_stop_all_starts(rig, token, scan):  # noqa: F81
     assert [found.id for found in rig.service.list()] == [answer.get_json()["scan"]["id"]]
 
 
+def test_a_scan_asked_for_after_two_stop_alls_starts(rig):  # noqa: F811
+    send = Sender(rig.app, rig.client)
+    for _ in range(2):
+        send.other.post(INTENT, json={"verb": "stop_all"}, headers=send.headers)
+
+    assert send(SCANS, BUILTIN, stopped=False).status_code == 202
+
+
 def test_a_scan_view_entered_without_its_address_starts_no_network_scan(rig):  # noqa: F811
     _, headers = second_client(rig.app, rig.client)
     with rig.client.session_transaction() as signed:
@@ -171,6 +179,35 @@ def test_the_same_macro_without_a_stop_all_is_played(macro, token):
 
     assert answer.status_code == 202, answer.get_json()
     soon(lambda: macro.board.wire == ["scanap\n"])
+
+
+def test_a_macro_asked_for_while_the_recorder_is_busy_is_not_played_after_a_stop_all(macro):
+    lock, stop_all, answers = macro.recorder._lock, macro.send._stop_all, []
+
+    def free_the_recorder_then_stop():
+        lock.release()
+        stop_all()
+    macro.send._stop_all = free_the_recorder_then_stop
+    asking = threading.Thread(
+        target=lambda: answers.append(macro.send(MACROS, macro.run, stopped=True)))
+    lock.acquire()
+    asking.start()
+    asking.join(5)
+    if asking.is_alive():
+        lock.release()
+        pytest.fail("the request waited for the recorder before its stop count was taken")
+
+    assert answers[0].status_code == 409
+    assert answers[0].get_json() == {"error": STOPPED_BEFORE_START}
+    assert not macro.recorder.is_playing and macro.board.wire == ["stopscan\n"]
+
+
+def test_a_macro_asked_for_after_a_stop_all_is_played(macro):
+    assert macro.send.other.post(
+        INTENT, json={"verb": "stop_all"}, headers=macro.send.headers).status_code == 200
+
+    assert macro.send(MACROS, macro.run, stopped=False).status_code == 202
+    soon(lambda: macro.board.wire == ["stopscan\n", "scanap\n"])
 
 
 # A reviewed scan of the workspace.
@@ -274,6 +311,11 @@ def test_the_same_confirmed_scan_without_a_stop_all_starts(desk, online_map, map
     assert [found.id for found in desk.service.list()] == [answer.json["result"]["runId"]]
 
 
+def test_asking_for_the_review_of_a_scan_takes_no_count(desk, monkeypatch):
+    monkeypatch.setattr(desk.service, "admit", lambda: pytest.fail("a review starts nothing"))
+    reviewed_scan(desk)
+
+
 def test_the_count_is_the_one_of_the_scan_service_in_place_on_arrival(desk, tmp_path):
     event, confirmed = reviewed_scan(desk)
     later = ReconService(ScanStore(tmp_path / "later"), find_nmap=lambda _path: None)
@@ -366,6 +408,18 @@ def test_a_request_refused_before_its_view_gets_its_answer_and_builds_no_service
     assert ask(rig.client, path, "wrong") == ask(rig.client, path, _csrf="wrong") == wrong_token
     assert ask(rig.client, path + "/x", "tok") == elsewhere
     assert built == [] and rig.service.list() == [] and rig.engine.calls == []
+
+
+def test_an_upload_that_arrives_before_the_queue_is_made_counts_a_stop_all(rig):  # noqa: F811
+    field, queue = rig.app.extensions["cc_field"], object()
+    assert "uploads" not in field._services
+    with rig.app.test_request_context("/api/uploads/queue", method="POST", json={}):
+        rig.app.preprocess_request()
+        admission = request.view_args["upload_admission"]
+
+    assert upload_stop_count(field, queue, admission) == 0
+    field.ask_to_stop()
+    assert upload_stop_count(field, queue, admission) == -1
 
 
 @pytest.mark.parametrize("path", [SCANS, INVOKE])
