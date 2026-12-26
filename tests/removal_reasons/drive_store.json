@@ -1,0 +1,9 @@
+{
+  "src/core/drive/store.py": {
+    "SessionStore.release": {
+      "reason": "NEVER_FINISHED",
+      "counts": {"rmdir": 1},
+      "why": "A refused start releases only its own empty folders before it has written a manifest or any file."
+    }
+  }
+}

@@ -94,3 +94,43 @@ def test_interrupted_session_and_confirmed_removal(tmp_path, monkeypatch):
     store.delete(session.id, confirm=True)
     remove.assert_called_once()
     assert remove.call_args.args == (tmp_path / "sessions" / session.id,)
+
+
+def test_a_held_folder_is_no_drive_until_it_is_published(tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr("src.core.drive.store.time.time", lambda: 1700000000)
+    store = SessionStore(tmp_path)
+    other = SessionStore(tmp_path)
+    session = store.hold("live", "Walk")
+    key = session.id
+    spare = other.hold("live", "Walk")
+    assert spare.id != key
+    store.release(spare.id)
+    assert not other.folder(spare.id).exists()
+    for reader in (store, other):
+        assert reader.list() == reader.open_incomplete() == []
+        for operation, args, kwargs in (
+            (reader.load, (key,), {}),
+            (reader.save, (session,), {}),
+            (reader.append, (key, "track", [{}]), {}),
+            (reader.read, (key, "track", 0, 1), {}),
+            (reader.write_snapshot, (key, "aircraft", [{}]), {}),
+            (reader.add_original, (key, "sample.txt", b"data"), {}),
+            (reader.write_export, (key, "sample.txt", b"data"), {}),
+            (reader.delete, (key,), {"confirm": True}),
+        ):
+            with pytest.raises(FileNotFoundError):
+                operation(*args, **kwargs)
+    store.publish(session)
+    manifest = store.folder(key) / "session.json"
+    data = manifest.read_bytes()
+    other.publish(session)
+    assert manifest.read_bytes() == data
+    assert store.load(key) == other.load(key) == session
+    for name in ("note.txt", "exports/note.txt"):
+        held = store.hold("live", "Walk")
+        note = store.folder(held.id) / name
+        note.write_bytes(b"keep")
+        caplog.clear()
+        store.release(held.id)
+        assert note.read_bytes() == b"keep"
+        assert any(r.levelname == "WARNING" and r.exc_info for r in caplog.records)

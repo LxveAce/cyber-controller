@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from threading import Event, Thread
 from time import sleep
@@ -7,16 +8,20 @@ from unittest.mock import Mock
 import pytest
 
 from src.core.drive import board_feed, service
+from src.core.drive.recorder import DriveRecorder
 from src.core.drive.store import SessionStore
+from src.core.field import files
 from src.core.field.aircraft import Aircraft
+from src.core.field.alert import Alert
 from src.core.field.geo import Fix
 from src.core.field.hub import FieldHub
-from src.core.field.mesh import MeshPeer
+from src.core.field.mesh import MeshPacket, MeshPeer
 from src.core.field.source import SourceRef
 from src.core.observe.bridge import typed
+from src.core.observe.feed import Listening
 from src.core.uploads.ledger import Ledger
 from src.core.uploads.queue import UploadQueue
-from tests.test_board_road import HEARD, BoardInput
+from tests.test_board_road import BASE, HEARD, BoardInput
 
 
 @pytest.fixture
@@ -89,6 +94,7 @@ def test_preflight_refuses_before_creating_a_session(field):
 def test_start_once_and_stop_in_reverse_order(field):
     drive = field.drive
     session = drive.start({"sources": ["hostradio", "aircraft"], "aircraft": {"source": "auto"}})
+    assert field.service("drive_store").load(session.id).state == "running"
     assert drive.start({}).id == session.id
     assert drive.state()["state"] == "waiting"
     drive.cancel_all()
@@ -99,6 +105,144 @@ def test_start_once_and_stop_in_reverse_order(field):
         ("hostradio", "stop"),
     ]
     assert field.service("drive_store").load(session.id).state == "stopped"
+
+
+@pytest.mark.parametrize("name", [*service.SOURCE_NAMES, "alert_watch"])
+@pytest.mark.parametrize("case", ["empty", "recorded", "resume"])
+def test_refused_input_undoes_only_its_own_empty_session(field, name, case, monkeypatch):
+    store = field.service("drive_store")
+    field.services["scanners"] = field.services["lora"] = field.service("aircraft")
+    request = {"sources": ["hostradio" if name == "alert_watch" else name]}
+    prior = field.drive.start(request)
+    field.drive.stop(prior.id, keep=True)
+    uploads = field.drive._uploads
+    remove = Mock(side_effect=AssertionError)
+    monkeypatch.setattr(files, "remove_tree", remove)
+    monkeypatch.setattr(SessionStore, "delete", remove)
+    attempted = []
+
+    def refuse(session_id, *args):
+        attempted.append(session_id)
+        if case == "resume":
+            assert store.load(session_id).state == "running"
+        else:
+            with pytest.raises(FileNotFoundError):
+                store.load(session_id)
+        if case == "recorded":
+            field.hub.publish("observation", replace(BASE, session_id=session_id))
+        return {"ok": False, "reason": "input busy"}
+
+    source = field.service(name)
+    start = source.start
+    monkeypatch.setattr(source, "start", refuse)
+    with pytest.raises(ValueError, match=f"{name}: input busy"):
+        if case == "resume":
+            field.drive.resume(prior.id)
+        else:
+            field.drive.start(request)
+    assert not field.drive.state()["active"]
+    remove.assert_not_called()
+    assert field.drive._uploads is uploads
+    assert store.load(prior.id).state == "stopped"
+    assert (attempted[0] == prior.id) == (case == "resume")
+    if case == "recorded":
+        assert len(store.list()) == 2
+        assert len(store.read(attempted[0], "observations", 0, 2).rows) == 1
+    else:
+        assert [s.id for s in store.list()] == [prior.id]
+        assert list((store.root / "sessions").iterdir()) == [store.folder(prior.id)]
+    monkeypatch.setattr(source, "start", start)
+    assert field.drive.start(request).state == "running"
+
+
+@pytest.mark.parametrize("stream", ["track", "alerts", "mesh_packets", "mesh_nodes", "aircraft"])
+@pytest.mark.parametrize("checkpoint", [False, True])
+def test_rollback_with_only_one_non_observation(field, stream, checkpoint):
+    store = field.service("drive_store")
+    if stream == "track":
+        field.services["position"] = SimpleNamespace(
+            current=lambda: Fix(100, 1, 2, None, None, None, None, None, "3d", 4, "manual", True))
+
+    def refuse(session_id, options):
+        recorder = DriveRecorder.active(store, session_id)
+        if stream == "track":
+            recorder._sample_position()
+        elif stream == "alerts":
+            field.hub.publish("alert", Alert.from_json(dict(
+                id="event", time_utc=100, category="test", label="", confidence="low", evidence=[],
+                transport="mesh", key="ab123456", name="", vendor="", count=1, first_seen=100,
+                last_seen=100, sources=[], priority=1, state="new", incident="",
+            )))
+        elif stream == "mesh_packets":
+            field.hub.publish("mesh_packet", MeshPacket(
+                1, 100, "meshtastic", 915000000, 7, 125000, -60, 9, 8, "ab123456", "", {}, None))
+        elif stream == "mesh_nodes":
+            field.hub.publish("mesh_node", MeshPeer.from_json(dict(
+                network="meshtastic", node_id="ab123456", public_key="", name="", short_name="",
+                role="", first_seen=100, last_seen=100, heard=1, origin="air", via_mqtt=False,
+            )))
+        else:
+            field.hub.publish("aircraft", Aircraft.from_json(dict(
+                icao="ABC123", callsign="", category="", first_seen=100, last_seen=100,
+                messages=1, position_valid=False, source="external",
+            )))
+        if checkpoint:
+            recorder.checkpoint()
+            assert bool(store.list()) == (stream != "track")
+        return {"ok": False, "reason": "input busy"}
+
+    field.service("aircraft").start = refuse
+    with pytest.raises(ValueError, match="aircraft: input busy"):
+        field.drive.start({"sources": ["aircraft"]})
+    if stream == "track":
+        assert not list((store.root / "sessions").iterdir())
+        return
+    saved, = store.list()
+    assert saved.state == "stopped" and saved.counts["rows"] == 0
+    assert len(store.read(saved.id, stream, 0, 2).rows) == 1
+
+
+def test_passive_stop_after_preflight_leaves_no_empty_drive(field, monkeypatch):
+    boards, store = field.service("boards"), field.service("drive_store")
+    closing, release = Event(), Event()
+    preflight = field.drive.preflight
+    request = {"sources": ["boards"]}
+
+    def overlap(request):
+        answer = preflight(request)
+        assert answer["ok"]
+        boards.start(None, {})
+        return answer
+
+    close = Listening.close
+
+    def hold(listening, deadline):
+        closing.set()
+        assert release.wait(10)
+        return close(listening, deadline)
+
+    reserve = store.hold
+
+    def hold_during_stop(*args):
+        stops.append(pool.submit(boards.stop))
+        assert closing.wait(5)
+        return reserve(*args)
+
+    stops = []
+    with ThreadPoolExecutor(1) as pool, monkeypatch.context() as patch:
+        patch.setattr(field.drive, "preflight", overlap)
+        patch.setattr(Listening, "close", hold)
+        patch.setattr(store, "hold", hold_during_stop)
+        try:
+            with pytest.raises(ValueError, match="boards: Board input is still stopping."):
+                field.drive.start(request)
+        finally:
+            release.set()
+        assert stops[0].result(5)["ok"]
+    assert store.list() == []
+    assert not list((store.root / "sessions").iterdir())
+    retry = field.drive.start(request)
+    assert [s.id for s in store.list()] == [retry.id]
 
 
 def test_failed_start_releases_acquired_inputs(field):
@@ -227,3 +371,144 @@ def test_manual_mode_and_cancellation_do_not_prepare_uploads(field, tmp_path):
     field.drive.cancel_all()
     assert "mode" not in field.drive.state()["uploads"]
     queue.close()
+
+
+@pytest.mark.parametrize("error", [OSError("refused"), KeyboardInterrupt()])
+def test_input_raises_during_start(field, error):
+    field.service("aircraft").start = Mock(side_effect=error)
+    with pytest.raises(type(error)) as caught:
+        field.drive.start({"sources": ["hostradio", "aircraft"]})
+    assert caught.value is error
+    assert field.calls[-1] == ("hostradio", "stop")
+    assert not list((field.service("drive_store").root / "sessions").iterdir())
+
+
+def test_input_belongs_to_another_drive(field):
+    source = field.service("aircraft")
+    source.start = lambda *_: {"session_id": "another"}
+    source.stop = Mock()
+    with pytest.raises(ValueError, match="already in use"):
+        field.drive.start({"sources": ["aircraft"]})
+    source.stop.assert_not_called()
+    assert not list((field.service("drive_store").root / "sessions").iterdir())
+
+
+def test_unclosed_input_keeps_even_an_empty_drive(field):
+    field.service("hostradio").stop = lambda: {"ok": False}
+    field.service("aircraft").start = lambda *_: {"ok": False, "reason": "busy"}
+    with pytest.raises(RuntimeError, match="hostradio did not stop"):
+        field.drive.start({"sources": ["hostradio", "aircraft"]})
+    saved, = field.service("drive_store").list()
+    assert saved.state == "stopped" and not saved.counts["rows"]
+
+
+def test_upkeep_cannot_start(field, monkeypatch):
+    store = field.service("drive_store")
+    keys = []
+    hold = store.hold
+
+    def attempt(*args):
+        session = hold(*args)
+        keys.append(session.id)
+        return session
+
+    monkeypatch.setattr(store, "hold", attempt)
+    monkeypatch.setattr(Thread, "start", Mock(side_effect=RuntimeError("no threads")))
+    with pytest.raises(RuntimeError, match="no threads") as error:
+        field.drive.start({"sources": ["aircraft"]})
+    assert str(error.value) == "no threads" and not field.calls
+    assert not list((store.root / "sessions").iterdir())
+    assert DriveRecorder.active(store, keys[0]) is None
+
+
+def test_manifest_unwritable_after_a_row(field, monkeypatch):
+    store = field.service("drive_store")
+
+    def refuse(key, options):
+        field.hub.publish("observation", replace(BASE, session_id=key))
+        return {"ok": False, "reason": "input busy"}
+
+    field.service("aircraft").start = refuse
+    publish = Mock(side_effect=OSError("full"))
+    monkeypatch.setattr(store, "publish", publish)
+    with pytest.raises(ValueError, match="input busy"):
+        field.drive.start({"sources": ["aircraft"]})
+    publish.assert_called_once()
+    assert not store.list()
+
+
+def test_manifest_unwritable_after_all_inputs_start(field, monkeypatch):
+    store = field.service("drive_store")
+    monkeypatch.setattr(store, "publish", Mock(side_effect=OSError("full")))
+    with pytest.raises(OSError, match="full"):
+        field.drive.start({"sources": ["hostradio", "aircraft"]})
+    assert field.calls[-3:] == [("alert_watch", "stop"), ("aircraft", "stop"), ("hostradio", "stop")]
+    assert not list((store.root / "sessions").iterdir())
+
+
+def test_a_start_after_the_app_died(field, monkeypatch):
+    monkeypatch.setattr("src.core.drive.store.time.time", lambda: 1700000000)
+    store = field.service("drive_store")
+    held = store.hold("live", "")
+    running = replace(store.hold("live", ""), state="running")
+    store.publish(running)
+    for _ in range(2):
+        session = field.drive.start({"sources": ["aircraft"]})
+        assert session.id != held.id
+        field.drive.stop(session.id, keep=True)
+        assert held.id not in {s.id for s in store.list()}
+        assert sorted(p.name for p in store.folder(held.id).iterdir()) == ["exports", "originals"]
+        recovered = store.load(running.id)
+        assert recovered.state == "incomplete" and len(recovered.warnings) == 1
+
+
+def test_row_arriving_during_input_close_is_kept(field):
+    store = field.service("drive_store")
+
+    def close():
+        field.hub.publish("observation", replace(BASE, session_id=None))
+        return {"ok": True}
+
+    field.service("hostradio").stop = close
+    field.service("aircraft").start = lambda *_: {"ok": False, "reason": "busy"}
+    with pytest.raises(ValueError, match="busy"):
+        field.drive.start({"sources": ["hostradio", "aircraft"]})
+    saved, = store.list()
+    assert len(store.read(saved.id, "observations", 0, 2).rows) == 1
+
+
+def test_track_survives_an_accepted_start(field):
+    store = field.service("drive_store")
+    field.services["position"] = SimpleNamespace(
+        current=lambda: Fix(100, 1, 2, None, None, None, None, None, "3d", 4, "manual", True))
+
+    def accept(key, options):
+        recorder = DriveRecorder.active(store, key)
+        recorder._sample_position()
+        recorder.checkpoint()
+        assert not store.list()
+        return {"ok": True}
+
+    field.service("aircraft").start = accept
+    session = field.drive.start({"sources": ["aircraft"]})
+    field.drive.stop(session.id, keep=True)
+    assert len(store.read(session.id, "track", 0, 2).rows) == 1
+
+
+def test_board_line_before_refusal_survives_a_checkpoint(field, monkeypatch):
+    boards = field.service("boards")
+    store = field.service("drive_store")
+    monkeypatch.setattr(boards, "connected", lambda: ["board"])
+
+    def refuse(key, options):
+        field.hub.publish("observation", replace(BASE, session_id=key))
+        DriveRecorder.active(store, key).checkpoint()
+        assert store.load(key).counts["wifi"] == 1
+        return {"ok": False, "reason": "busy"}
+
+    monkeypatch.setattr(boards, "start", refuse)
+    with pytest.raises(ValueError, match="boards: busy"):
+        field.drive.start({"sources": ["boards"], "boards": {"ports": ["board"]}})
+    saved, = store.list()
+    assert service.saved_boards(store, saved)[0]["wifi"] == 1
+    assert len(store.read(saved.id, "observations", 0, 2).rows) == 1

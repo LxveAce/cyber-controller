@@ -1,5 +1,7 @@
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from errno import ENOSPC
+from threading import Event
 from types import SimpleNamespace
 
 import pytest
@@ -7,7 +9,13 @@ import pytest
 from src.core.alerts import drive_watch, evidence_log
 from src.core.alerts.dragon import DragonLink
 from src.core.drive import service
-from src.core.drive.recorder import DriveRecorder, IgnoreList, drive_evidence, latest_alerts, recover
+from src.core.drive.recorder import (
+    DriveRecorder,
+    IgnoreList,
+    drive_evidence,
+    latest_alerts,
+    recover,
+)
 from src.core.drive.store import SessionStore
 from src.core.field import files
 from src.core.field.aircraft import Aircraft
@@ -398,3 +406,134 @@ def test_evidence_respects_session_ignore_and_signal_filters_before_merging(tmp_
     rows = list(drive_evidence(store, session.id).entries())
     assert [r.state for r in rows] == ["silenced", "silenced"]
     assert watch.feed().rows[0]["count"] == 2
+
+
+@pytest.mark.parametrize("case", [
+    "observations", "ignored", "alerts", "mesh_packets", "mesh_nodes", "aircraft",
+    "dropped", "unsettled", "alert_suppressed", "evidence", "track",
+])
+def test_a_held_recorder_makes_its_drive_with_the_first_thing_heard(tmp_path, case):
+    store = SessionStore(tmp_path)
+    session = store.hold("live", "Walk")
+    t = session.started_at
+    prefs = {"ignore": ["skip"]}
+    recorder = DriveRecorder(store, session, None, prefs, {"disk_free_bytes": 1}, held=True)
+    recorder.count_alerts()
+    recorder.checkpoint()
+    assert recorder.warnings() and store.list() == []
+    alert = Alert.from_json(dict(
+        id="event", time_utc=t, category="test", label="", confidence="low", evidence=[],
+        transport="mesh", key="ab123456", name="", vendor="", count=1, first_seen=t,
+        last_seen=t, sources=[], priority=1, state="new", incident="",
+    ))
+    if case == "observations":
+        recorder.on_observation(sighting(t))
+    elif case == "ignored":
+        recorder.on_observation(sighting(t, name="skip"))
+    elif case == "alerts":
+        recorder.on_alert(alert)
+    elif case == "mesh_packets":
+        recorder.on_mesh_packet(MeshPacket(
+            1, t, "meshtastic", 915000000, 7, 125000, -60, 9, 8, "ab123456", "", {}, None))
+    elif case == "mesh_nodes":
+        recorder.on_mesh_node(MeshPeer.from_json(dict(
+            network="meshtastic", node_id="ab123456", public_key="", name="", short_name="",
+            role="", first_seen=t, last_seen=t, heard=1, origin="air", via_mqtt=False,
+        )))
+    elif case == "aircraft":
+        recorder.on_aircraft(Aircraft.from_json(dict(
+            icao="ABC123", callsign="", category="", first_seen=t, last_seen=t,
+            messages=1, position_valid=False, source="external",
+        )))
+    elif case == "dropped":
+        recorder.count_lost(1)
+    elif case == "unsettled":
+        recorder.count_lost(0, unsettled=True)
+    elif case == "alert_suppressed":
+        recorder.count_alerts(suppressed=1)
+    elif case == "evidence":
+        assert recorder.evidence.append(alert)
+    elif case == "track":
+        recorder.position = SimpleNamespace(current=lambda: Position(0).nearest(t))
+        recorder._sample_position()
+        recorder.checkpoint()
+        assert store.list() == []
+        assert recorder.refuse() is None
+        assert not store.folder(session.id).exists()
+        return
+    recorder.checkpoint()
+    other = SessionStore(tmp_path)
+    assert other.load(session.id).state == "running"
+    saved = recorder.refuse()
+    assert saved.state == "stopped" and other.load(session.id) == saved
+    if case == "evidence":
+        assert list(drive_evidence(other, session.id).entries()) == [alert]
+    elif case == "unsettled":
+        assert any(w.lasting for w in saved.warnings)
+    elif case in ("ignored", "dropped", "alert_suppressed"):
+        assert saved.counts[case] == 1
+    else:
+        assert len(other.read(session.id, case, 0, 2).rows) == 1
+
+
+@pytest.mark.parametrize("first", ["row", "refusal"])
+def test_a_row_and_a_refusal_have_one_order(tmp_path, first):
+    entered, resume = Event(), Event()
+
+    def nearest(at):
+        entered.set()
+        assert resume.wait(10)
+
+    store = SessionStore(tmp_path)
+    session = store.hold("live", "Walk")
+    position = SimpleNamespace(nearest=nearest)
+    recorder = DriveRecorder(store, session, position, {}, None, held=True)
+    with ThreadPoolExecutor(1) as pool:
+        row = pool.submit(recorder.on_observation, sighting(session.started_at))
+        try:
+            assert entered.wait(5)
+            if first == "refusal":
+                assert recorder.refuse() is None
+        finally:
+            resume.set()
+        row.result(5)
+    if first == "row":
+        assert recorder.refuse().state == "stopped"
+        assert len(store.read(session.id, "observations", 0, 2).rows) == 1
+    else:
+        assert not any(recorder.counters().values())
+        assert DriveRecorder.active(store, session.id) is None
+        recorder.finish(True)
+        recorder.checkpoint()
+        assert not store.folder(session.id).exists()
+
+
+def test_failed_first_publish_does_not_consume_the_batch(tmp_path, monkeypatch):
+    store = SessionStore(tmp_path)
+    session = store.hold("live", "Walk")
+    recorder = DriveRecorder(store, session, None, {}, None, held=True)
+    recorder.on_observation(sighting(100))
+    with monkeypatch.context() as patch:
+        def full(session):
+            raise OSError(ENOSPC, "full")
+
+        patch.setattr(store, "publish", full)
+        recorder.checkpoint()
+        assert not store.list()
+        assert recorder.counters()["pending"] == 1
+        assert any(w.lasting for w in recorder.warnings())
+    assert recorder.refuse().state == "stopped"
+    assert len(store.read(session.id, "observations", 0, 2).rows) == 1
+
+
+def test_refusal_cannot_release_a_later_hold(tmp_path, monkeypatch):
+    monkeypatch.setattr("src.core.drive.store.time.time", lambda: 1700000000)
+    store = SessionStore(tmp_path)
+    session = store.hold("live", "Walk")
+    recorder = DriveRecorder(store, session, None, {}, None, held=True)
+    assert recorder.refuse() is None
+    later = store.hold("live", "Walk")
+    assert later.id == session.id
+    assert recorder.refuse() is None
+    recorder.publish()
+    assert store.folder(later.id).is_dir() and not store.list()

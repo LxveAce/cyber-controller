@@ -80,7 +80,7 @@ def saved_boards(store, session):
 class _BoardRecorder(DriveRecorder):
     """Count accepted sightings before representative rows lose their source."""
 
-    def __init__(self, store, session, position, prefs, health):
+    def __init__(self, store, session, position, prefs, health, *, held: bool = False):
         self._board_lock = RLock()
         self._boards = {port: dict(port=port, wifi=0, ble=0, bt=0, firsts=0, first_at=None)
                         for port in session_ports(session)}
@@ -88,6 +88,10 @@ class _BoardRecorder(DriveRecorder):
         self._started_at = time.time()
         self._seen = set()
         self._counted = 0
+        damaged = 0 if held else self._restore_boards(store, session)
+        super().__init__(store, session, position, prefs, health, damaged=damaged, held=held)
+
+    def _restore_boards(self, store, session):
         for row in saved_boards(store, session):
             self._boards[row["port"]].update(row)
         cursor = 0
@@ -105,7 +109,7 @@ class _BoardRecorder(DriveRecorder):
             if len(page.rows) < 4096:
                 break
             cursor = page.next_cursor
-        super().__init__(store, session, position, prefs, health, damaged=damaged)
+        return damaged
 
     def on_observation(self, obs):
         if obs.source.family == "board":
@@ -167,13 +171,20 @@ class _Drive:
     choices: dict
     stopping: bool = False
 
-    def finish(self, keep):
+    def _close_inputs(self):
         self.stopping = True
         try:
             self.inputs.close()
-        except Exception:
+        except BaseException:
             self.recorder.finish(True)
             raise
+
+    def refuse(self):
+        self._close_inputs()
+        return self.recorder.refuse()
+
+    def finish(self, keep):
+        self._close_inputs()
         return self.recorder.finish(keep)
 
 
@@ -517,23 +528,27 @@ class DriveService:
         ports = check["preferences"].get("boards", {}).get("ports")
         if ports and set(ports).isdisjoint(service("boards").connected()):
             raise BoardsUnavailable("Start failed. None of the selected boards is available.")
-        if session is None:
+        fresh = session is None
+        if fresh:
             for unfinished in store.open_incomplete():
                 recover(store, unfinished)
-            session = store.create("live", request.get("name", ""))
             refs = tuple(self._sources(names, check["preferences"]))
-            session = replace(session, sources=refs)
+            session = replace(store.hold("live", request.get("name", "")), sources=refs)
         else:
             session = recover(store, session.id)
-        uploads = _DriveUploads(service("uploads"), store, session)
-        recorder_type = _BoardRecorder if session_ports(session) else DriveRecorder
-        recorder = recorder_type(store, session, service("position"), check["preferences"]["drive"],
-                                 self._ctx.health)
+            uploads = _DriveUploads(service("uploads"), store, session)
+        try:
+            recorder_type = _BoardRecorder if session_ports(session) else DriveRecorder
+            recorder = recorder_type(store, session, service("position"), check["preferences"]["drive"],
+                                     self._ctx.health, held=fresh)
+        except BaseException:
+            if fresh:
+                store.release(session.id)
+            raise
         # Source services receive the start request, not the merged settings.
         choices = _choices(names, recorder.prefs, request, active=True)
         drive = _Drive(recorder, ExitStack(), choices)
-        with ExitStack() as rollback:
-            rollback.callback(drive.finish, True)
+        try:
             for channel in ("observation", "aircraft", "mesh_node", "mesh_packet", "alert"):
                 handler = getattr(recorder, "on_" + channel)
                 drive.inputs.callback(self._ctx.hub.subscribe(channel, handler))
@@ -551,9 +566,17 @@ class DriveService:
                 drive.inputs.callback(_stop_input, name, source, recorder)
                 if name == "boards" and isinstance(recorder, _BoardRecorder):
                     recorder.started_ports = result["ports"]
-            self._uploads = uploads
-            self._active = drive
-            rollback.pop_all()
+            if fresh:
+                recorder.publish()
+                uploads = _DriveUploads(service("uploads"), store, session)
+        except BaseException:
+            if fresh:
+                drive.refuse()
+            else:
+                drive.finish(True)
+            raise
+        self._uploads = uploads
+        self._active = drive
         return recorder.session
 
     def stop(self, id: str, *, keep: bool, confirm_discard=False, upload_admission=None) -> DriveSession:

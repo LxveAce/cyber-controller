@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import time
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -16,7 +17,6 @@ from src.core.field import files
 from src.core.field.codec import Page, filename, integer, pattern
 from src.core.field.drive import DriveSession
 from src.core.field.source import FileKind, SourceFile
-
 
 _APPEND = {"observations", "track", "mesh_packets", "alerts"}
 _SNAPSHOTS = {"aircraft", "mesh_nodes"}
@@ -84,13 +84,16 @@ class SessionStore:
     def _sessions(self) -> Path:
         return _child(self.root, "sessions")
 
+    def folder(self, id: str) -> Path:
+        return _child(self._sessions, _session_id(id))
+
     def session_dir(self, id: str) -> Path:
-        folder = _child(self._sessions, _session_id(id))
+        folder = self.folder(id)
         if not _child(folder, "session.json").is_file():
             raise FileNotFoundError("unknown session")
         return folder
 
-    def create(self, origin: str, name: str) -> DriveSession:
+    def hold(self, origin: str, name: str) -> DriveSession:
         now = time.time()
         stem = datetime.fromtimestamp(now, UTC).strftime("%Y%m%d-%H%M%S")
         session = DriveSession.from_json(dict(
@@ -110,7 +113,20 @@ class SessionStore:
         session = replace(session, id=folder.name)
         (folder / "originals").mkdir()
         (folder / "exports").mkdir()
-        files.atomic_write(folder / "session.json", _line(session.to_json()).encode())
+        return session
+
+    def release(self, id: str) -> None:
+        try:
+            with self._io:
+                folder = self.folder(id)
+                for path in (_child(folder, "originals"), _child(folder, "exports"), folder):
+                    path.rmdir()
+        except (OSError, ValueError):
+            logging.getLogger(__name__).warning("Could not release the drive folder.", exc_info=True)
+
+    def create(self, origin: str, name: str) -> DriveSession:
+        session = self.hold(origin, name)
+        self.publish(session)
         return session
 
     def load(self, id: str) -> DriveSession:
@@ -122,10 +138,15 @@ class SessionStore:
         return session
 
     def save(self, session: DriveSession) -> None:
+        with self._io:
+            self.session_dir(session.id)
+            self.publish(session)
+
+    def publish(self, session: DriveSession) -> None:
         session = DriveSession.from_json(session.to_json())
         data = _line(session.to_json()).encode()
         with self._io:
-            files.atomic_write(self.session_dir(session.id) / "session.json", data)
+            files.atomic_write(_child(self.folder(session.id), "session.json"), data)
 
     def list(self) -> list[DriveSession]:
         sessions = self._sessions

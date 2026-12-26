@@ -305,7 +305,7 @@ class DriveRecorder:
             return cls._active.get((store, session_id))
 
     def __init__(self, store: SessionStore, session: DriveSession, position, prefs, health,
-                 *, damaged=0):
+                 *, damaged=0, held: bool = False):
         if session.origin == "import" or session.state == "discarded":
             raise ValueError("session cannot be recorded")
         self.store = store
@@ -373,11 +373,21 @@ class DriveRecorder:
             warnings = (*warnings, self._warnings[text].warning)
         self.session = replace(session, state="running", stopped_at=None, row_policy=policy,
                                warnings=warnings)
-        store.save(self.session)
-        self.evidence = drive_evidence(store, session.id)
+        self._held = held
+        if not held:
+            store.save(self.session)
+        self.evidence = EvidenceLog(store.folder(session.id) / "evidence.jsonl")
         with self._active_lock:
             self._active[store, session.id] = self
-        Thread(target=_upkeep, args=(weakref.ref(self), self._stop), daemon=True).start()
+        try:
+            Thread(target=_upkeep, args=(weakref.ref(self), self._stop), daemon=True).start()
+        except BaseException:
+            self._unregister()
+            raise
+
+    def _unregister(self):
+        with self._active_lock:
+            self._active.pop((self.store, self.session.id), None)
 
     def on_observation(self, obs: Observation):
         if self._stop.is_set() or obs.session_id not in (None, "", self.session.id):
@@ -698,8 +708,30 @@ class DriveRecorder:
             self._warnings.pop(_BATTERY_ERROR, None)
             self._warnings.pop(_WRITE_ERROR, None)
 
+    def _heard(self) -> bool:
+        # Position sampling can run before any input has agreed to start.
+        return (any(self._totals().values())
+                or any(rows for name, rows in self._pending.items() if name != "track")
+                or any(item.warning.lasting for item in self._warnings.values())
+                or any((self.evidence.saved, self.evidence.dropped, self.evidence.errors)))
+
+    def _publish(self):
+        if self._held:
+            self.store.publish(self.session)
+            self._held = False
+
+    def publish(self) -> None:
+        with self._writer:
+            if not self._stop.is_set():
+                self._publish()
+
     def _flush(self, state):
         try:
+            if self._held and state == "running":
+                with self._lock:
+                    if not self._heard():
+                        return
+            self._publish()
             if self._batch:
                 self._save(retry=True)
                 self._batch = None
@@ -723,12 +755,25 @@ class DriveRecorder:
                 self._check_health()
                 self._flush("running")
 
+    def refuse(self) -> DriveSession | None:
+        with self._writer:
+            with self._lock:
+                if self._stop.is_set():
+                    return None if self._held else self.session
+                empty = self._held and not self._heard()
+                if empty:
+                    self._stop.set()
+            if empty:
+                self._unregister()
+                self.store.release(self.session.id)
+                return None
+        return self.finish(True)
+
     def finish(self, keep: bool) -> DriveSession:
         with self._writer:
             if not self._stop.is_set():
                 self._stop.set()
-                with self._active_lock:
-                    self._active.pop((self.store, self.session.id), None)
+                self._unregister()
                 self._check_health()
                 self._flush("stopped" if keep else "discarded")
             return self.session
