@@ -1,0 +1,6660 @@
+{
+  "jobs": {
+    "cc2538-bsl": {
+      "another-board": {
+        "gave": {
+          "busy": false,
+          "message": "The board on PORT-OF-A-TEST changed or could not be confirmed. The next tool did not start. Refresh and choose the board again. The app compares USB vendor and product IDs and the serial number. Identical adapters or a missing serial number can hide a swap. It cannot detect a cable move while a tool holds the port.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "The board on PORT-OF-A-TEST changed or could not be confirmed. The next tool did not start. Refresh and choose the board again. The app compares USB vendor and product IDs and the serial number. Identical adapters or a missing serial number can hide a swap. It cannot detect a cable move while a tool holds the port."
+        ],
+        "run": {
+          "end": "another board",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.hex sha256 OK"
+          ],
+          [
+            0,
+            "The board on PORT-OF-A-TEST changed or could not be confirmed. The next tool did not start. Refresh and choose the board again. The app compares USB vendor and product IDs and the serial number. Identical adapters or a missing serial number can hide a swap. It cannot detect a cable move while a tool holds the port."
+          ]
+        ]
+      },
+      "cancelled": {
+        "gave": {
+          "busy": false,
+          "message": "Cancelled while cc2538-bsl was writing. What it had written to the board is not known.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "Cancelled while cc2538-bsl was writing. What it had written to the board is not known."
+        ],
+        "run": {
+          "end": "cancelled",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.hex sha256 OK"
+          ],
+          [
+            0,
+            "[ended] The work was cancelled, so the app ended cc2538-bsl."
+          ],
+          [
+            0,
+            "Cancelled while cc2538-bsl was writing. What it had written to the board is not known."
+          ]
+        ]
+      },
+      "cancelled-not-gone": {
+        "gave": {
+          "busy": false,
+          "message": "Cancelled while cc2538-bsl was writing. What it had written to the board is not known. The app could not see the tool end, and it may still hold the port.",
+          "ok": false,
+          "stopped": "not gone",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "Cancelled while cc2538-bsl was writing. What it had written to the board is not known. The app could not see the tool end, and it may still hold the port."
+        ],
+        "run": {
+          "end": "cancelled",
+          "gone": false,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.hex sha256 OK"
+          ],
+          [
+            0,
+            "[ended] The work was cancelled, so the app ended cc2538-bsl. The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "Cancelled while cc2538-bsl was writing. What it had written to the board is not known. The app could not see the tool end, and it may still hold the port."
+          ]
+        ]
+      },
+      "cancelled-writing": {
+        "gave": {
+          "busy": false,
+          "message": "Cancelled while cc2538-bsl was writing. What it had written to the board is not known.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "Cancelled while cc2538-bsl was writing. What it had written to the board is not known."
+        ],
+        "run": {
+          "end": "cancelled",
+          "gone": true,
+          "lines": [
+            "Writing firmware 25%"
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.hex sha256 OK"
+          ],
+          [
+            25,
+            "[ended] The work was cancelled, so the app ended cc2538-bsl."
+          ],
+          [
+            0,
+            "Cancelled while cc2538-bsl was writing. What it had written to the board is not known."
+          ]
+        ]
+      },
+      "download-refused": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. The download was refused.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. The download was refused."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "Nothing was written. The download was refused."
+          ]
+        ]
+      },
+      "empty-file": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. firmware.hex is empty or cannot be read, so there is nothing in it to write.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. firmware.hex is empty or cannot be read, so there is nothing in it to write."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[verify] firmware.hex sha256 OK"
+          ],
+          [
+            0,
+            "Nothing was written. firmware.hex is empty or cannot be read, so there is nothing in it to write."
+          ]
+        ]
+      },
+      "ended-0": {
+        "gave": {
+          "busy": false,
+          "message": "",
+          "ok": true,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          100,
+          "Flash complete"
+        ],
+        "run": {
+          "end": 0,
+          "gone": true,
+          "lines": [
+            "Write complete"
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.hex sha256 OK"
+          ],
+          [
+            0,
+            "[exit 0]"
+          ],
+          [
+            100,
+            "Flash complete"
+          ]
+        ]
+      },
+      "ended-0-not-gone": {
+        "gave": {
+          "busy": false,
+          "message": "The cc2538-bsl tool finished, but something it started may still hold the port. The app could not see the tool end, and it may still hold the port. What is on the board now is not known.",
+          "ok": false,
+          "stopped": "not gone",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The cc2538-bsl tool finished, but something it started may still hold the port. The app could not see the tool end, and it may still hold the port. What is on the board now is not known."
+        ],
+        "run": {
+          "end": 0,
+          "gone": false,
+          "lines": [
+            "Write complete"
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.hex sha256 OK"
+          ],
+          [
+            0,
+            "[note] The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "The cc2538-bsl tool finished, but something it started may still hold the port. The app could not see the tool end, and it may still hold the port. What is on the board now is not known."
+          ]
+        ]
+      },
+      "ended-2": {
+        "gave": {
+          "busy": false,
+          "message": "The cc2538-bsl tool ended with an error (exit 2). What is on the board now is not known.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The cc2538-bsl tool ended with an error (exit 2). What is on the board now is not known."
+        ],
+        "run": {
+          "end": 2,
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.hex sha256 OK"
+          ],
+          [
+            0,
+            "[exit 2]"
+          ],
+          [
+            0,
+            "The cc2538-bsl tool ended with an error (exit 2). What is on the board now is not known."
+          ]
+        ]
+      },
+      "ended-2-not-gone": {
+        "gave": {
+          "busy": false,
+          "message": "The cc2538-bsl tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port.",
+          "ok": false,
+          "stopped": "not gone",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The cc2538-bsl tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port."
+        ],
+        "run": {
+          "end": 2,
+          "gone": false,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.hex sha256 OK"
+          ],
+          [
+            0,
+            "[note] The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "The cc2538-bsl tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port."
+          ]
+        ]
+      },
+      "ended-2-writing": {
+        "gave": {
+          "busy": false,
+          "message": "The cc2538-bsl tool ended with an error (exit 2). What is on the board now is not known.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The cc2538-bsl tool ended with an error (exit 2). What is on the board now is not known."
+        ],
+        "run": {
+          "end": 2,
+          "gone": true,
+          "lines": [
+            "Writing firmware 25%"
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.hex sha256 OK"
+          ],
+          [
+            25,
+            "[exit 2]"
+          ],
+          [
+            0,
+            "The cc2538-bsl tool ended with an error (exit 2). What is on the board now is not known."
+          ]
+        ]
+      },
+      "file-changed": {
+        "gave": {
+          "busy": false,
+          "message": "",
+          "ok": true,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          100,
+          "Flash complete"
+        ],
+        "run": {
+          "end": 0,
+          "gone": true,
+          "lines": [
+            "Write complete"
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.hex sha256 OK"
+          ],
+          [
+            0,
+            "[exit 0]"
+          ],
+          [
+            100,
+            "Flash complete"
+          ]
+        ]
+      },
+      "named-bin": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. cc2538-bsl goes by a file's name, and \"firmware.bin\" does not end in .hex, .ihx or .ihex.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. cc2538-bsl goes by a file's name, and \"firmware.bin\" does not end in .hex, .ihx or .ihex."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[verify] firmware.bin sha256 OK"
+          ],
+          [
+            0,
+            "Nothing was written. cc2538-bsl goes by a file's name, and \"firmware.bin\" does not end in .hex, .ihx or .ihex."
+          ]
+        ]
+      },
+      "no-digest": {
+        "gave": {
+          "busy": false,
+          "message": "",
+          "ok": true,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          100,
+          "Flash complete"
+        ],
+        "run": {
+          "end": 0,
+          "gone": true,
+          "lines": [
+            "Write complete"
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[exit 0]"
+          ],
+          [
+            100,
+            "Flash complete"
+          ]
+        ]
+      },
+      "no-file-in-profile": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. The firmware is not published as a fixed version yet, so there is nothing to download.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. The firmware is not published as a fixed version yet, so there is nothing to download."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[cc2538_bsl] resolver_params.api_url: The firmware is not published as a fixed version yet, so there is nothing to download."
+          ],
+          [
+            0,
+            "Nothing was written. The firmware is not published as a fixed version yet, so there is nothing to download."
+          ]
+        ]
+      },
+      "no-folder": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. The app could not make a folder for this flash in the temp folder. The system said: No space left on device.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. The app could not make a folder for this flash in the temp folder. The system said: No space left on device."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "Nothing was written. The app could not make a folder for this flash in the temp folder. The system said: No space left on device."
+          ]
+        ]
+      },
+      "no-release": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. GitHub has no release of fw at its address. The repository may be private, or the release gone.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. GitHub has no release of fw at its address. The repository may be private, or the release gone."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "Nothing was written. GitHub has no release of fw at its address. The repository may be private, or the release gone."
+          ]
+        ]
+      },
+      "no-source": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. The app has no release to download this firmware from, and no file was given.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. The app has no release to download this firmware from, and no file was given."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "Nothing was written. The app has no release to download this firmware from, and no file was given."
+          ]
+        ]
+      },
+      "no-tool": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. This firmware is flashed with cc2538-bsl, which this computer does not have.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. This firmware is flashed with cc2538-bsl, which this computer does not have."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "Nothing was written. This firmware is flashed with cc2538-bsl, which this computer does not have."
+          ]
+        ]
+      },
+      "not-downloaded": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. firmware.hex could not be downloaded: Download failed",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. firmware.hex could not be downloaded: Download failed"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[cc2538_bsl] download failed: Download failed"
+          ],
+          [
+            0,
+            "Nothing was written. firmware.hex could not be downloaded: Download failed"
+          ]
+        ]
+      },
+      "not-started": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. The program cc2538-bsl could not be started.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. The program cc2538-bsl could not be started."
+        ],
+        "run": {
+          "end": "not started",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.hex sha256 OK"
+          ],
+          [
+            0,
+            "[error] Program not found"
+          ],
+          [
+            0,
+            "Nothing was written. The program cc2538-bsl could not be started."
+          ]
+        ]
+      },
+      "output-held": {
+        "gave": {
+          "busy": false,
+          "message": "The cc2538-bsl tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known.",
+          "ok": false,
+          "stopped": "output held",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The cc2538-bsl tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known."
+        ],
+        "run": {
+          "end": "output held",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.hex sha256 OK"
+          ],
+          [
+            0,
+            "[ended] cc2538-bsl finished, but something it started kept its output open, so the app ended it."
+          ],
+          [
+            0,
+            "The cc2538-bsl tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known."
+          ]
+        ]
+      },
+      "output-held-not-gone": {
+        "gave": {
+          "busy": false,
+          "message": "The cc2538-bsl tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known. The app could not see the tool end, and it may still hold the port.",
+          "ok": false,
+          "stopped": "not gone",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The cc2538-bsl tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known. The app could not see the tool end, and it may still hold the port."
+        ],
+        "run": {
+          "end": "output held",
+          "gone": false,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.hex sha256 OK"
+          ],
+          [
+            0,
+            "[ended] cc2538-bsl finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "The cc2538-bsl tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known. The app could not see the tool end, and it may still hold the port."
+          ]
+        ]
+      },
+      "port-busy": {
+        "gave": {
+          "busy": true,
+          "message": "",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Port PORT-OF-A-TEST is busy with another flash/backup/erase \u2014 aborted so a second esptool can't fight the first over the same port (a known way to brick it)."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "Port PORT-OF-A-TEST is busy with another flash/backup/erase \u2014 aborted so a second esptool can't fight the first over the same port (a known way to brick it)."
+          ]
+        ]
+      },
+      "pre-backup": {
+        "gave": {
+          "busy": false,
+          "message": "A pre-flash backup needs an esptool serial port. Nothing was written.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": null,
+        "run": null,
+        "said": []
+      },
+      "raises": {
+        "gave": {
+          "busy": false,
+          "message": "The cc2538-bsl tool ended with an error. What is on the board now is not known.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The cc2538-bsl tool ended with an error. What is on the board now is not known."
+        ],
+        "run": {
+          "end": "raises",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.hex sha256 OK"
+          ],
+          [
+            0,
+            "[error] Runner failure"
+          ],
+          [
+            0,
+            "The cc2538-bsl tool ended with an error. What is on the board now is not known."
+          ]
+        ]
+      },
+      "raises-outside": {
+        "gave": {
+          "busy": false,
+          "message": "",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "Error: Stream failure"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[verify] firmware.hex sha256 OK"
+          ],
+          [
+            0,
+            "Error: Stream failure"
+          ]
+        ]
+      },
+      "several-builds": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written yet. This firmware has 2 builds. Choose the one for your board and press Flash again.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written yet. This firmware has 2 builds. Choose the one for your board and press Flash again."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "Nothing was written yet. This firmware has 2 builds. Choose the one for your board and press Flash again."
+          ]
+        ]
+      },
+      "silent": {
+        "gave": {
+          "busy": false,
+          "message": "cc2538-bsl printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known.",
+          "ok": false,
+          "stopped": "silent",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "cc2538-bsl printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known."
+        ],
+        "run": {
+          "end": "silent",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.hex sha256 OK"
+          ],
+          [
+            0,
+            "[ended] cc2538-bsl printed nothing for 10 minutes, so the app ended it."
+          ],
+          [
+            0,
+            "cc2538-bsl printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known."
+          ]
+        ]
+      },
+      "silent-not-gone": {
+        "gave": {
+          "busy": false,
+          "message": "cc2538-bsl printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known. The app could not see the tool end, and it may still hold the port.",
+          "ok": false,
+          "stopped": "not gone",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "cc2538-bsl printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known. The app could not see the tool end, and it may still hold the port."
+        ],
+        "run": {
+          "end": "silent",
+          "gone": false,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.hex sha256 OK"
+          ],
+          [
+            0,
+            "[ended] cc2538-bsl printed nothing for 10 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "cc2538-bsl printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known. The app could not see the tool end, and it may still hold the port."
+          ]
+        ]
+      },
+      "stopped-before-mark": {
+        "gave": {
+          "busy": false,
+          "message": "Cancelled. Nothing was written.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Cancelled. Nothing was written."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[verify] firmware.hex sha256 OK"
+          ],
+          [
+            0,
+            "Cancelled. Nothing was written."
+          ]
+        ]
+      },
+      "stopped-before-release": {
+        "gave": {
+          "busy": false,
+          "message": "Cancelled. Nothing was written.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Cancelled. Nothing was written."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "Cancelled. Nothing was written."
+          ]
+        ]
+      },
+      "stopped-before-start": {
+        "gave": {
+          "busy": false,
+          "message": "Cancelled. Nothing was written.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Cancelled. Nothing was written."
+        ],
+        "run": {
+          "end": "stopped before the start",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.hex sha256 OK"
+          ],
+          [
+            0,
+            "[cancelled] The work was cancelled, so the app did not start cc2538-bsl."
+          ],
+          [
+            0,
+            "Cancelled. Nothing was written."
+          ]
+        ]
+      },
+      "stopped-in-download": {
+        "gave": {
+          "busy": false,
+          "message": "Cancelled. Nothing was written.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Cancelled. Nothing was written."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "Cancelled. Nothing was written."
+          ]
+        ]
+      },
+      "stopped-in-release": {
+        "gave": {
+          "busy": false,
+          "message": "Cancelled. Nothing was written.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Cancelled. Nothing was written."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "Cancelled. Nothing was written."
+          ]
+        ]
+      },
+      "wrong-digest": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. firmware.hex does not match the SHA-256 this firmware pins, so it is not the file that was meant.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. firmware.hex does not match the SHA-256 this firmware pins, so it is not the file that was meant."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[cc2538_bsl] SHA-256 mismatch for firmware.hex: expected 0000000000000000000000000000000000000000000000000000000000000000, got 6b60c246dcbeae6b9160809053b19b9c4b3b4ddfb93f19567973dc6afb387639 (pinned firmware integrity check failed \u2014 refusing to flash)"
+          ],
+          [
+            0,
+            "Nothing was written. firmware.hex does not match the SHA-256 this firmware pins, so it is not the file that was meant."
+          ]
+        ]
+      },
+      "wrong-kind": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. cc2538-bsl takes an Intel HEX file, and \"firmware.dfu\" is a DfuSe file.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. cc2538-bsl takes an Intel HEX file, and \"firmware.dfu\" is a DfuSe file."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[verify] firmware.dfu sha256 OK"
+          ],
+          [
+            0,
+            "[cc2538_bsl] firmware.dfu is dfuse: the start and the end of a DfuSe file"
+          ],
+          [
+            0,
+            "Nothing was written. cc2538-bsl takes an Intel HEX file, and \"firmware.dfu\" is a DfuSe file."
+          ]
+        ]
+      }
+    },
+    "dfu-util": {
+      "cancelled": {
+        "gave": {
+          "busy": false,
+          "message": "Cancelled while dfu-util was writing. What it had written to the board is not known.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "Cancelled while dfu-util was writing. What it had written to the board is not known."
+        ],
+        "run": {
+          "end": "cancelled",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.dfu sha256 OK"
+          ],
+          [
+            0,
+            "[ended] The work was cancelled, so the app ended dfu-util."
+          ],
+          [
+            0,
+            "Cancelled while dfu-util was writing. What it had written to the board is not known."
+          ]
+        ]
+      },
+      "cancelled-not-gone": {
+        "gave": {
+          "busy": false,
+          "message": "Cancelled while dfu-util was writing. What it had written to the board is not known. The app could not see the tool end.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "Cancelled while dfu-util was writing. What it had written to the board is not known. The app could not see the tool end."
+        ],
+        "run": {
+          "end": "cancelled",
+          "gone": false,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.dfu sha256 OK"
+          ],
+          [
+            0,
+            "[ended] The work was cancelled, so the app ended dfu-util. The app could not see the tool end."
+          ],
+          [
+            0,
+            "Cancelled while dfu-util was writing. What it had written to the board is not known. The app could not see the tool end."
+          ]
+        ]
+      },
+      "cancelled-writing": {
+        "gave": {
+          "busy": false,
+          "message": "Cancelled while dfu-util was writing. What it had written to the board is not known.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "Cancelled while dfu-util was writing. What it had written to the board is not known."
+        ],
+        "run": {
+          "end": "cancelled",
+          "gone": true,
+          "lines": [
+            "Writing firmware 25%"
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.dfu sha256 OK"
+          ],
+          [
+            25,
+            "[ended] The work was cancelled, so the app ended dfu-util."
+          ],
+          [
+            0,
+            "Cancelled while dfu-util was writing. What it had written to the board is not known."
+          ]
+        ]
+      },
+      "ended-0": {
+        "gave": {
+          "busy": false,
+          "message": "",
+          "ok": true,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          100,
+          "Flash complete"
+        ],
+        "run": {
+          "end": 0,
+          "gone": true,
+          "lines": [
+            "Download complete"
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.dfu sha256 OK"
+          ],
+          [
+            0,
+            "[exit 0]"
+          ],
+          [
+            100,
+            "Flash complete"
+          ]
+        ]
+      },
+      "ended-0-not-gone": {
+        "gave": {
+          "busy": false,
+          "message": "The dfu-util tool finished. The app could not see the tool end. What is on the board now is not known.",
+          "ok": false,
+          "stopped": "not gone",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The dfu-util tool finished. The app could not see the tool end. What is on the board now is not known."
+        ],
+        "run": {
+          "end": 0,
+          "gone": false,
+          "lines": [
+            "Download complete"
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.dfu sha256 OK"
+          ],
+          [
+            0,
+            "[note] The app could not see the tool end."
+          ],
+          [
+            0,
+            "The dfu-util tool finished. The app could not see the tool end. What is on the board now is not known."
+          ]
+        ]
+      },
+      "ended-2": {
+        "gave": {
+          "busy": false,
+          "message": "The dfu-util tool ended with an error (exit 2). What is on the board now is not known.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The dfu-util tool ended with an error (exit 2). What is on the board now is not known."
+        ],
+        "run": {
+          "end": 2,
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.dfu sha256 OK"
+          ],
+          [
+            0,
+            "[exit 2]"
+          ],
+          [
+            0,
+            "The dfu-util tool ended with an error (exit 2). What is on the board now is not known."
+          ]
+        ]
+      },
+      "ended-2-not-gone": {
+        "gave": {
+          "busy": false,
+          "message": "The dfu-util tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end.",
+          "ok": false,
+          "stopped": "not gone",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The dfu-util tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end."
+        ],
+        "run": {
+          "end": 2,
+          "gone": false,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.dfu sha256 OK"
+          ],
+          [
+            0,
+            "[note] The app could not see the tool end."
+          ],
+          [
+            0,
+            "The dfu-util tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end."
+          ]
+        ]
+      },
+      "ended-2-writing": {
+        "gave": {
+          "busy": false,
+          "message": "The dfu-util tool ended with an error (exit 2). What is on the board now is not known.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The dfu-util tool ended with an error (exit 2). What is on the board now is not known."
+        ],
+        "run": {
+          "end": 2,
+          "gone": true,
+          "lines": [
+            "Writing firmware 25%"
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.dfu sha256 OK"
+          ],
+          [
+            25,
+            "[exit 2]"
+          ],
+          [
+            0,
+            "The dfu-util tool ended with an error (exit 2). What is on the board now is not known."
+          ]
+        ]
+      },
+      "file-changed": {
+        "gave": {
+          "busy": false,
+          "message": "",
+          "ok": true,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          100,
+          "Flash complete"
+        ],
+        "run": {
+          "end": 0,
+          "gone": true,
+          "lines": [
+            "Download complete"
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.dfu sha256 OK"
+          ],
+          [
+            0,
+            "[exit 0]"
+          ],
+          [
+            100,
+            "Flash complete"
+          ]
+        ]
+      },
+      "no-digest": {
+        "gave": {
+          "busy": false,
+          "message": "",
+          "ok": true,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          100,
+          "Flash complete"
+        ],
+        "run": {
+          "end": 0,
+          "gone": true,
+          "lines": [
+            "Download complete"
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[exit 0]"
+          ],
+          [
+            100,
+            "Flash complete"
+          ]
+        ]
+      },
+      "no-tool": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. This firmware is flashed with dfu-util, which this computer does not have.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. This firmware is flashed with dfu-util, which this computer does not have."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "Nothing was written. This firmware is flashed with dfu-util, which this computer does not have."
+          ]
+        ]
+      },
+      "not-started": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. The program dfu-util could not be started.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. The program dfu-util could not be started."
+        ],
+        "run": {
+          "end": "not started",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.dfu sha256 OK"
+          ],
+          [
+            0,
+            "[error] Program not found"
+          ],
+          [
+            0,
+            "Nothing was written. The program dfu-util could not be started."
+          ]
+        ]
+      },
+      "output-held": {
+        "gave": {
+          "busy": false,
+          "message": "The dfu-util tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known.",
+          "ok": false,
+          "stopped": "output held",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The dfu-util tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known."
+        ],
+        "run": {
+          "end": "output held",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.dfu sha256 OK"
+          ],
+          [
+            0,
+            "[ended] dfu-util finished, but something it started kept its output open, so the app ended it."
+          ],
+          [
+            0,
+            "The dfu-util tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known."
+          ]
+        ]
+      },
+      "output-held-not-gone": {
+        "gave": {
+          "busy": false,
+          "message": "The dfu-util tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known. The app could not see the tool end.",
+          "ok": false,
+          "stopped": "output held",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The dfu-util tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known. The app could not see the tool end."
+        ],
+        "run": {
+          "end": "output held",
+          "gone": false,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.dfu sha256 OK"
+          ],
+          [
+            0,
+            "[ended] dfu-util finished, but something it started kept its output open, so the app ended it. The app could not see the tool end."
+          ],
+          [
+            0,
+            "The dfu-util tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known. The app could not see the tool end."
+          ]
+        ]
+      },
+      "raises": {
+        "gave": {
+          "busy": false,
+          "message": "The dfu-util tool ended with an error. What is on the board now is not known.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The dfu-util tool ended with an error. What is on the board now is not known."
+        ],
+        "run": {
+          "end": "raises",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.dfu sha256 OK"
+          ],
+          [
+            0,
+            "[error] Runner failure"
+          ],
+          [
+            0,
+            "The dfu-util tool ended with an error. What is on the board now is not known."
+          ]
+        ]
+      },
+      "raises-outside": {
+        "gave": {
+          "busy": false,
+          "message": "",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "Error: Stream failure"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[verify] firmware.dfu sha256 OK"
+          ],
+          [
+            0,
+            "Error: Stream failure"
+          ]
+        ]
+      },
+      "silent": {
+        "gave": {
+          "busy": false,
+          "message": "dfu-util printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known.",
+          "ok": false,
+          "stopped": "silent",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "dfu-util printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known."
+        ],
+        "run": {
+          "end": "silent",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.dfu sha256 OK"
+          ],
+          [
+            0,
+            "[ended] dfu-util printed nothing for 10 minutes, so the app ended it."
+          ],
+          [
+            0,
+            "dfu-util printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known."
+          ]
+        ]
+      },
+      "silent-not-gone": {
+        "gave": {
+          "busy": false,
+          "message": "dfu-util printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known. The app could not see the tool end.",
+          "ok": false,
+          "stopped": "silent",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "dfu-util printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known. The app could not see the tool end."
+        ],
+        "run": {
+          "end": "silent",
+          "gone": false,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.dfu sha256 OK"
+          ],
+          [
+            0,
+            "[ended] dfu-util printed nothing for 10 minutes, so the app ended it. The app could not see the tool end."
+          ],
+          [
+            0,
+            "dfu-util printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known. The app could not see the tool end."
+          ]
+        ]
+      },
+      "stopped-before-mark": {
+        "gave": {
+          "busy": false,
+          "message": "Cancelled. Nothing was written.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Cancelled. Nothing was written."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[verify] firmware.dfu sha256 OK"
+          ],
+          [
+            0,
+            "Cancelled. Nothing was written."
+          ]
+        ]
+      },
+      "stopped-before-start": {
+        "gave": {
+          "busy": false,
+          "message": "Cancelled. Nothing was written.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Cancelled. Nothing was written."
+        ],
+        "run": {
+          "end": "stopped before the start",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.dfu sha256 OK"
+          ],
+          [
+            0,
+            "[cancelled] The work was cancelled, so the app did not start dfu-util."
+          ],
+          [
+            0,
+            "Cancelled. Nothing was written."
+          ]
+        ]
+      },
+      "tool-busy": {
+        "gave": {
+          "busy": true,
+          "message": "Another flash with dfu-util is running. Wait for it to end and flash again.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Another flash with dfu-util is running. Wait for it to end and flash again."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "Another flash with dfu-util is running. Wait for it to end and flash again."
+          ]
+        ]
+      }
+    },
+    "hackrf-spiflash": {
+      "cancelled": {
+        "gave": {
+          "busy": false,
+          "message": "Cancelled while hackrf_spiflash was writing. What it had written to the board is not known.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "Cancelled while hackrf_spiflash was writing. What it had written to the board is not known."
+        ],
+        "run": {
+          "end": "cancelled",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.bin sha256 OK"
+          ],
+          [
+            0,
+            "[ended] The work was cancelled, so the app ended hackrf_spiflash."
+          ],
+          [
+            0,
+            "Cancelled while hackrf_spiflash was writing. What it had written to the board is not known."
+          ]
+        ]
+      },
+      "cancelled-not-gone": {
+        "gave": {
+          "busy": false,
+          "message": "Cancelled while hackrf_spiflash was writing. What it had written to the board is not known. The app could not see the tool end.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "Cancelled while hackrf_spiflash was writing. What it had written to the board is not known. The app could not see the tool end."
+        ],
+        "run": {
+          "end": "cancelled",
+          "gone": false,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.bin sha256 OK"
+          ],
+          [
+            0,
+            "[ended] The work was cancelled, so the app ended hackrf_spiflash. The app could not see the tool end."
+          ],
+          [
+            0,
+            "Cancelled while hackrf_spiflash was writing. What it had written to the board is not known. The app could not see the tool end."
+          ]
+        ]
+      },
+      "cancelled-writing": {
+        "gave": {
+          "busy": false,
+          "message": "Cancelled while hackrf_spiflash was writing. What it had written to the board is not known.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "Cancelled while hackrf_spiflash was writing. What it had written to the board is not known."
+        ],
+        "run": {
+          "end": "cancelled",
+          "gone": true,
+          "lines": [
+            "Writing firmware 25%"
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.bin sha256 OK"
+          ],
+          [
+            25,
+            "[ended] The work was cancelled, so the app ended hackrf_spiflash."
+          ],
+          [
+            0,
+            "Cancelled while hackrf_spiflash was writing. What it had written to the board is not known."
+          ]
+        ]
+      },
+      "ended-0": {
+        "gave": {
+          "busy": false,
+          "message": "",
+          "ok": true,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          100,
+          "Flash complete"
+        ],
+        "run": {
+          "end": 0,
+          "gone": true,
+          "lines": [
+            "Write complete"
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.bin sha256 OK"
+          ],
+          [
+            0,
+            "[exit 0]"
+          ],
+          [
+            100,
+            "Flash complete"
+          ]
+        ]
+      },
+      "ended-0-not-gone": {
+        "gave": {
+          "busy": false,
+          "message": "The hackrf_spiflash tool finished. The app could not see the tool end. What is on the board now is not known.",
+          "ok": false,
+          "stopped": "not gone",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The hackrf_spiflash tool finished. The app could not see the tool end. What is on the board now is not known."
+        ],
+        "run": {
+          "end": 0,
+          "gone": false,
+          "lines": [
+            "Write complete"
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.bin sha256 OK"
+          ],
+          [
+            0,
+            "[note] The app could not see the tool end."
+          ],
+          [
+            0,
+            "The hackrf_spiflash tool finished. The app could not see the tool end. What is on the board now is not known."
+          ]
+        ]
+      },
+      "ended-2": {
+        "gave": {
+          "busy": false,
+          "message": "The hackrf_spiflash tool ended with an error (exit 2). What is on the board now is not known.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The hackrf_spiflash tool ended with an error (exit 2). What is on the board now is not known."
+        ],
+        "run": {
+          "end": 2,
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.bin sha256 OK"
+          ],
+          [
+            0,
+            "[exit 2]"
+          ],
+          [
+            0,
+            "The hackrf_spiflash tool ended with an error (exit 2). What is on the board now is not known."
+          ]
+        ]
+      },
+      "ended-2-not-gone": {
+        "gave": {
+          "busy": false,
+          "message": "The hackrf_spiflash tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end.",
+          "ok": false,
+          "stopped": "not gone",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The hackrf_spiflash tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end."
+        ],
+        "run": {
+          "end": 2,
+          "gone": false,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.bin sha256 OK"
+          ],
+          [
+            0,
+            "[note] The app could not see the tool end."
+          ],
+          [
+            0,
+            "The hackrf_spiflash tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end."
+          ]
+        ]
+      },
+      "ended-2-writing": {
+        "gave": {
+          "busy": false,
+          "message": "The hackrf_spiflash tool ended with an error (exit 2). What is on the board now is not known.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The hackrf_spiflash tool ended with an error (exit 2). What is on the board now is not known."
+        ],
+        "run": {
+          "end": 2,
+          "gone": true,
+          "lines": [
+            "Writing firmware 25%"
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.bin sha256 OK"
+          ],
+          [
+            25,
+            "[exit 2]"
+          ],
+          [
+            0,
+            "The hackrf_spiflash tool ended with an error (exit 2). What is on the board now is not known."
+          ]
+        ]
+      },
+      "file-changed": {
+        "gave": {
+          "busy": false,
+          "message": "",
+          "ok": true,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          100,
+          "Flash complete"
+        ],
+        "run": {
+          "end": 0,
+          "gone": true,
+          "lines": [
+            "Write complete"
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.bin sha256 OK"
+          ],
+          [
+            0,
+            "[exit 0]"
+          ],
+          [
+            100,
+            "Flash complete"
+          ]
+        ]
+      },
+      "no-digest": {
+        "gave": {
+          "busy": false,
+          "message": "",
+          "ok": true,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          100,
+          "Flash complete"
+        ],
+        "run": {
+          "end": 0,
+          "gone": true,
+          "lines": [
+            "Write complete"
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[exit 0]"
+          ],
+          [
+            100,
+            "Flash complete"
+          ]
+        ]
+      },
+      "no-tool": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. This firmware is flashed with the hackrf tools, which this computer does not have.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. This firmware is flashed with the hackrf tools, which this computer does not have."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "Nothing was written. This firmware is flashed with the hackrf tools, which this computer does not have."
+          ]
+        ]
+      },
+      "not-started": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. The program hackrf_spiflash could not be started.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. The program hackrf_spiflash could not be started."
+        ],
+        "run": {
+          "end": "not started",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.bin sha256 OK"
+          ],
+          [
+            0,
+            "[error] Program not found"
+          ],
+          [
+            0,
+            "Nothing was written. The program hackrf_spiflash could not be started."
+          ]
+        ]
+      },
+      "output-held": {
+        "gave": {
+          "busy": false,
+          "message": "The hackrf_spiflash tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known.",
+          "ok": false,
+          "stopped": "output held",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The hackrf_spiflash tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known."
+        ],
+        "run": {
+          "end": "output held",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.bin sha256 OK"
+          ],
+          [
+            0,
+            "[ended] hackrf_spiflash finished, but something it started kept its output open, so the app ended it."
+          ],
+          [
+            0,
+            "The hackrf_spiflash tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known."
+          ]
+        ]
+      },
+      "output-held-not-gone": {
+        "gave": {
+          "busy": false,
+          "message": "The hackrf_spiflash tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known. The app could not see the tool end.",
+          "ok": false,
+          "stopped": "output held",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The hackrf_spiflash tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known. The app could not see the tool end."
+        ],
+        "run": {
+          "end": "output held",
+          "gone": false,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.bin sha256 OK"
+          ],
+          [
+            0,
+            "[ended] hackrf_spiflash finished, but something it started kept its output open, so the app ended it. The app could not see the tool end."
+          ],
+          [
+            0,
+            "The hackrf_spiflash tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known. The app could not see the tool end."
+          ]
+        ]
+      },
+      "raises": {
+        "gave": {
+          "busy": false,
+          "message": "The hackrf_spiflash tool ended with an error. What is on the board now is not known.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The hackrf_spiflash tool ended with an error. What is on the board now is not known."
+        ],
+        "run": {
+          "end": "raises",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.bin sha256 OK"
+          ],
+          [
+            0,
+            "[error] Runner failure"
+          ],
+          [
+            0,
+            "The hackrf_spiflash tool ended with an error. What is on the board now is not known."
+          ]
+        ]
+      },
+      "raises-outside": {
+        "gave": {
+          "busy": false,
+          "message": "",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "Error: Stream failure"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[verify] firmware.bin sha256 OK"
+          ],
+          [
+            0,
+            "Error: Stream failure"
+          ]
+        ]
+      },
+      "silent": {
+        "gave": {
+          "busy": false,
+          "message": "hackrf_spiflash printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known.",
+          "ok": false,
+          "stopped": "silent",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "hackrf_spiflash printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known."
+        ],
+        "run": {
+          "end": "silent",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.bin sha256 OK"
+          ],
+          [
+            0,
+            "[ended] hackrf_spiflash printed nothing for 10 minutes, so the app ended it."
+          ],
+          [
+            0,
+            "hackrf_spiflash printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known."
+          ]
+        ]
+      },
+      "silent-not-gone": {
+        "gave": {
+          "busy": false,
+          "message": "hackrf_spiflash printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known. The app could not see the tool end.",
+          "ok": false,
+          "stopped": "silent",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "hackrf_spiflash printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known. The app could not see the tool end."
+        ],
+        "run": {
+          "end": "silent",
+          "gone": false,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.bin sha256 OK"
+          ],
+          [
+            0,
+            "[ended] hackrf_spiflash printed nothing for 10 minutes, so the app ended it. The app could not see the tool end."
+          ],
+          [
+            0,
+            "hackrf_spiflash printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known. The app could not see the tool end."
+          ]
+        ]
+      },
+      "stopped-before-mark": {
+        "gave": {
+          "busy": false,
+          "message": "Cancelled. Nothing was written.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Cancelled. Nothing was written."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[verify] firmware.bin sha256 OK"
+          ],
+          [
+            0,
+            "Cancelled. Nothing was written."
+          ]
+        ]
+      },
+      "stopped-before-start": {
+        "gave": {
+          "busy": false,
+          "message": "Cancelled. Nothing was written.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Cancelled. Nothing was written."
+        ],
+        "run": {
+          "end": "stopped before the start",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.bin sha256 OK"
+          ],
+          [
+            0,
+            "[cancelled] The work was cancelled, so the app did not start hackrf_spiflash."
+          ],
+          [
+            0,
+            "Cancelled. Nothing was written."
+          ]
+        ]
+      },
+      "tool-busy": {
+        "gave": {
+          "busy": true,
+          "message": "Another flash with hackrf_spiflash is running. Wait for it to end and flash again.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Another flash with hackrf_spiflash is running. Wait for it to end and flash again."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "Another flash with hackrf_spiflash is running. Wait for it to end and flash again."
+          ]
+        ]
+      }
+    },
+    "no-handler": {
+      "unknown-backend": {
+        "gave": {
+          "busy": false,
+          "message": "",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Unknown backend: unknown"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "Unknown backend: unknown"
+          ]
+        ]
+      }
+    },
+    "nrfutil": {
+      "another-board": {
+        "gave": {
+          "busy": false,
+          "message": "The board on PORT-OF-A-TEST changed or could not be confirmed. The next tool did not start. Refresh and choose the board again. The app compares USB vendor and product IDs and the serial number. Identical adapters or a missing serial number can hide a swap. It cannot detect a cable move while a tool holds the port.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "The board on PORT-OF-A-TEST changed or could not be confirmed. The next tool did not start. Refresh and choose the board again. The app compares USB vendor and product IDs and the serial number. Identical adapters or a missing serial number can hide a swap. It cannot detect a cable move while a tool holds the port."
+        ],
+        "run": {
+          "end": "another board",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.zip sha256 OK"
+          ],
+          [
+            0,
+            "The board on PORT-OF-A-TEST changed or could not be confirmed. The next tool did not start. Refresh and choose the board again. The app compares USB vendor and product IDs and the serial number. Identical adapters or a missing serial number can hide a swap. It cannot detect a cable move while a tool holds the port."
+          ]
+        ]
+      },
+      "cancelled": {
+        "gave": {
+          "busy": false,
+          "message": "Cancelled while adafruit-nrfutil was writing. What it had written to the board is not known.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "Cancelled while adafruit-nrfutil was writing. What it had written to the board is not known."
+        ],
+        "run": {
+          "end": "cancelled",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.zip sha256 OK"
+          ],
+          [
+            0,
+            "[ended] The work was cancelled, so the app ended adafruit-nrfutil."
+          ],
+          [
+            0,
+            "Cancelled while adafruit-nrfutil was writing. What it had written to the board is not known."
+          ]
+        ]
+      },
+      "cancelled-not-gone": {
+        "gave": {
+          "busy": false,
+          "message": "Cancelled while adafruit-nrfutil was writing. What it had written to the board is not known. The app could not see the tool end, and it may still hold the port.",
+          "ok": false,
+          "stopped": "not gone",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "Cancelled while adafruit-nrfutil was writing. What it had written to the board is not known. The app could not see the tool end, and it may still hold the port."
+        ],
+        "run": {
+          "end": "cancelled",
+          "gone": false,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.zip sha256 OK"
+          ],
+          [
+            0,
+            "[ended] The work was cancelled, so the app ended adafruit-nrfutil. The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "Cancelled while adafruit-nrfutil was writing. What it had written to the board is not known. The app could not see the tool end, and it may still hold the port."
+          ]
+        ]
+      },
+      "cancelled-writing": {
+        "gave": {
+          "busy": false,
+          "message": "Cancelled while adafruit-nrfutil was writing. What it had written to the board is not known.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "Cancelled while adafruit-nrfutil was writing. What it had written to the board is not known."
+        ],
+        "run": {
+          "end": "cancelled",
+          "gone": true,
+          "lines": [
+            "Writing firmware 25%"
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.zip sha256 OK"
+          ],
+          [
+            25,
+            "[ended] The work was cancelled, so the app ended adafruit-nrfutil."
+          ],
+          [
+            0,
+            "Cancelled while adafruit-nrfutil was writing. What it had written to the board is not known."
+          ]
+        ]
+      },
+      "ended-0": {
+        "gave": {
+          "busy": false,
+          "message": "",
+          "ok": true,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          100,
+          "Flash complete"
+        ],
+        "run": {
+          "end": 0,
+          "gone": true,
+          "lines": [
+            "Upload complete"
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.zip sha256 OK"
+          ],
+          [
+            0,
+            "[exit 0]"
+          ],
+          [
+            100,
+            "Flash complete"
+          ]
+        ]
+      },
+      "ended-0-not-gone": {
+        "gave": {
+          "busy": false,
+          "message": "The adafruit-nrfutil tool finished, but something it started may still hold the port. The app could not see the tool end, and it may still hold the port. What is on the board now is not known.",
+          "ok": false,
+          "stopped": "not gone",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The adafruit-nrfutil tool finished, but something it started may still hold the port. The app could not see the tool end, and it may still hold the port. What is on the board now is not known."
+        ],
+        "run": {
+          "end": 0,
+          "gone": false,
+          "lines": [
+            "Upload complete"
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.zip sha256 OK"
+          ],
+          [
+            0,
+            "[note] The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "The adafruit-nrfutil tool finished, but something it started may still hold the port. The app could not see the tool end, and it may still hold the port. What is on the board now is not known."
+          ]
+        ]
+      },
+      "ended-2": {
+        "gave": {
+          "busy": false,
+          "message": "The adafruit-nrfutil tool ended with an error (exit 2). What is on the board now is not known.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The adafruit-nrfutil tool ended with an error (exit 2). What is on the board now is not known."
+        ],
+        "run": {
+          "end": 2,
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.zip sha256 OK"
+          ],
+          [
+            0,
+            "[exit 2]"
+          ],
+          [
+            0,
+            "The adafruit-nrfutil tool ended with an error (exit 2). What is on the board now is not known."
+          ]
+        ]
+      },
+      "ended-2-not-gone": {
+        "gave": {
+          "busy": false,
+          "message": "The adafruit-nrfutil tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port.",
+          "ok": false,
+          "stopped": "not gone",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The adafruit-nrfutil tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port."
+        ],
+        "run": {
+          "end": 2,
+          "gone": false,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.zip sha256 OK"
+          ],
+          [
+            0,
+            "[note] The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "The adafruit-nrfutil tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port."
+          ]
+        ]
+      },
+      "ended-2-writing": {
+        "gave": {
+          "busy": false,
+          "message": "The adafruit-nrfutil tool ended with an error (exit 2). What is on the board now is not known.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The adafruit-nrfutil tool ended with an error (exit 2). What is on the board now is not known."
+        ],
+        "run": {
+          "end": 2,
+          "gone": true,
+          "lines": [
+            "Writing firmware 25%"
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.zip sha256 OK"
+          ],
+          [
+            25,
+            "[exit 2]"
+          ],
+          [
+            0,
+            "The adafruit-nrfutil tool ended with an error (exit 2). What is on the board now is not known."
+          ]
+        ]
+      },
+      "file-changed": {
+        "gave": {
+          "busy": false,
+          "message": "",
+          "ok": true,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          100,
+          "Flash complete"
+        ],
+        "run": {
+          "end": 0,
+          "gone": true,
+          "lines": [
+            "Upload complete"
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.zip sha256 OK"
+          ],
+          [
+            0,
+            "[exit 0]"
+          ],
+          [
+            100,
+            "Flash complete"
+          ]
+        ]
+      },
+      "no-digest": {
+        "gave": {
+          "busy": false,
+          "message": "",
+          "ok": true,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          100,
+          "Flash complete"
+        ],
+        "run": {
+          "end": 0,
+          "gone": true,
+          "lines": [
+            "Upload complete"
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[exit 0]"
+          ],
+          [
+            100,
+            "Flash complete"
+          ]
+        ]
+      },
+      "no-tool": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. This firmware is flashed with adafruit-nrfutil, which this computer does not have.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. This firmware is flashed with adafruit-nrfutil, which this computer does not have."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "Nothing was written. This firmware is flashed with adafruit-nrfutil, which this computer does not have."
+          ]
+        ]
+      },
+      "not-started": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. The program adafruit-nrfutil could not be started.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. The program adafruit-nrfutil could not be started."
+        ],
+        "run": {
+          "end": "not started",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.zip sha256 OK"
+          ],
+          [
+            0,
+            "[error] Program not found"
+          ],
+          [
+            0,
+            "Nothing was written. The program adafruit-nrfutil could not be started."
+          ]
+        ]
+      },
+      "output-held": {
+        "gave": {
+          "busy": false,
+          "message": "The adafruit-nrfutil tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known.",
+          "ok": false,
+          "stopped": "output held",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The adafruit-nrfutil tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known."
+        ],
+        "run": {
+          "end": "output held",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.zip sha256 OK"
+          ],
+          [
+            0,
+            "[ended] adafruit-nrfutil finished, but something it started kept its output open, so the app ended it."
+          ],
+          [
+            0,
+            "The adafruit-nrfutil tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known."
+          ]
+        ]
+      },
+      "output-held-not-gone": {
+        "gave": {
+          "busy": false,
+          "message": "The adafruit-nrfutil tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known. The app could not see the tool end, and it may still hold the port.",
+          "ok": false,
+          "stopped": "not gone",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The adafruit-nrfutil tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known. The app could not see the tool end, and it may still hold the port."
+        ],
+        "run": {
+          "end": "output held",
+          "gone": false,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.zip sha256 OK"
+          ],
+          [
+            0,
+            "[ended] adafruit-nrfutil finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "The adafruit-nrfutil tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known. The app could not see the tool end, and it may still hold the port."
+          ]
+        ]
+      },
+      "port-busy": {
+        "gave": {
+          "busy": true,
+          "message": "",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Port PORT-OF-A-TEST is busy with another flash/backup/erase \u2014 aborted so a second esptool can't fight the first over the same port (a known way to brick it)."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "Port PORT-OF-A-TEST is busy with another flash/backup/erase \u2014 aborted so a second esptool can't fight the first over the same port (a known way to brick it)."
+          ]
+        ]
+      },
+      "raises": {
+        "gave": {
+          "busy": false,
+          "message": "The adafruit-nrfutil tool ended with an error. What is on the board now is not known.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The adafruit-nrfutil tool ended with an error. What is on the board now is not known."
+        ],
+        "run": {
+          "end": "raises",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.zip sha256 OK"
+          ],
+          [
+            0,
+            "[error] Runner failure"
+          ],
+          [
+            0,
+            "The adafruit-nrfutil tool ended with an error. What is on the board now is not known."
+          ]
+        ]
+      },
+      "raises-outside": {
+        "gave": {
+          "busy": false,
+          "message": "",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "Error: Stream failure"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[verify] firmware.zip sha256 OK"
+          ],
+          [
+            0,
+            "Error: Stream failure"
+          ]
+        ]
+      },
+      "silent": {
+        "gave": {
+          "busy": false,
+          "message": "adafruit-nrfutil printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known.",
+          "ok": false,
+          "stopped": "silent",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "adafruit-nrfutil printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known."
+        ],
+        "run": {
+          "end": "silent",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.zip sha256 OK"
+          ],
+          [
+            0,
+            "[ended] adafruit-nrfutil printed nothing for 10 minutes, so the app ended it."
+          ],
+          [
+            0,
+            "adafruit-nrfutil printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known."
+          ]
+        ]
+      },
+      "silent-not-gone": {
+        "gave": {
+          "busy": false,
+          "message": "adafruit-nrfutil printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known. The app could not see the tool end, and it may still hold the port.",
+          "ok": false,
+          "stopped": "not gone",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "adafruit-nrfutil printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known. The app could not see the tool end, and it may still hold the port."
+        ],
+        "run": {
+          "end": "silent",
+          "gone": false,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.zip sha256 OK"
+          ],
+          [
+            0,
+            "[ended] adafruit-nrfutil printed nothing for 10 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "adafruit-nrfutil printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known. The app could not see the tool end, and it may still hold the port."
+          ]
+        ]
+      },
+      "stopped-before-mark": {
+        "gave": {
+          "busy": false,
+          "message": "Cancelled. Nothing was written.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Cancelled. Nothing was written."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[verify] firmware.zip sha256 OK"
+          ],
+          [
+            0,
+            "Cancelled. Nothing was written."
+          ]
+        ]
+      },
+      "stopped-before-start": {
+        "gave": {
+          "busy": false,
+          "message": "Cancelled. Nothing was written.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Cancelled. Nothing was written."
+        ],
+        "run": {
+          "end": "stopped before the start",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.zip sha256 OK"
+          ],
+          [
+            0,
+            "[cancelled] The work was cancelled, so the app did not start adafruit-nrfutil."
+          ],
+          [
+            0,
+            "Cancelled. Nothing was written."
+          ]
+        ]
+      },
+      "transport": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. Only nrfutil's DFU over a serial port is wired, and this profile asks for ble.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. Only nrfutil's DFU over a serial port is wired, and this profile asks for ble."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "Nothing was written. Only nrfutil's DFU over a serial port is wired, and this profile asks for ble."
+          ]
+        ]
+      }
+    },
+    "nrfutil-package": {
+      "cancelled": {
+        "gave": {
+          "busy": false,
+          "message": "Cancelled. Nothing was written.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Cancelled. Nothing was written."
+        ],
+        "run": {
+          "end": "cancelled",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.hex sha256 OK"
+          ],
+          [
+            0,
+            "[nrf_dfu] building DFU package from raw hex firmware.hex"
+          ],
+          [
+            0,
+            "[ended] The work was cancelled, so the app ended adafruit-nrfutil."
+          ],
+          [
+            0,
+            "[nrf_dfu] pkg generate failed \u2014 cannot build the DFU package from the hex."
+          ],
+          [
+            0,
+            "Cancelled. Nothing was written."
+          ]
+        ]
+      },
+      "cancelled-not-gone": {
+        "gave": {
+          "busy": false,
+          "message": "Cancelled. Nothing was written.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Cancelled. Nothing was written."
+        ],
+        "run": {
+          "end": "cancelled",
+          "gone": false,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.hex sha256 OK"
+          ],
+          [
+            0,
+            "[nrf_dfu] building DFU package from raw hex firmware.hex"
+          ],
+          [
+            0,
+            "[ended] The work was cancelled, so the app ended adafruit-nrfutil. The app could not see the tool end."
+          ],
+          [
+            0,
+            "[nrf_dfu] pkg generate failed \u2014 cannot build the DFU package from the hex."
+          ],
+          [
+            0,
+            "Cancelled. Nothing was written."
+          ]
+        ]
+      },
+      "ended-0": {
+        "gave": {
+          "busy": false,
+          "message": "",
+          "ok": true,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          100,
+          "Flash complete"
+        ],
+        "run": {
+          "end": 0,
+          "gone": true,
+          "leaves": 64,
+          "lines": [
+            "Package created"
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.hex sha256 OK"
+          ],
+          [
+            0,
+            "[nrf_dfu] building DFU package from raw hex firmware.hex"
+          ],
+          [
+            0,
+            "[exit 0]"
+          ],
+          [
+            0,
+            "[exit 0]"
+          ],
+          [
+            100,
+            "Flash complete"
+          ]
+        ]
+      },
+      "ended-0-no-file": {
+        "gave": {
+          "busy": false,
+          "message": "",
+          "ok": true,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          100,
+          "Flash complete"
+        ],
+        "run": {
+          "end": 0,
+          "gone": true,
+          "lines": [
+            "Package created"
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.hex sha256 OK"
+          ],
+          [
+            0,
+            "[nrf_dfu] building DFU package from raw hex firmware.hex"
+          ],
+          [
+            0,
+            "[exit 0]"
+          ],
+          [
+            0,
+            "[exit 0]"
+          ],
+          [
+            100,
+            "Flash complete"
+          ]
+        ]
+      },
+      "ended-0-not-gone": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. nrfutil could not make a package of firmware.hex.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. nrfutil could not make a package of firmware.hex."
+        ],
+        "run": {
+          "end": 0,
+          "gone": false,
+          "leaves": 64,
+          "lines": [
+            "Package created"
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.hex sha256 OK"
+          ],
+          [
+            0,
+            "[nrf_dfu] building DFU package from raw hex firmware.hex"
+          ],
+          [
+            0,
+            "[note] The app could not see the tool end."
+          ],
+          [
+            0,
+            "[nrf_dfu] pkg generate failed \u2014 cannot build the DFU package from the hex."
+          ],
+          [
+            0,
+            "Nothing was written. nrfutil could not make a package of firmware.hex."
+          ]
+        ]
+      },
+      "ended-2": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. nrfutil could not make a package of firmware.hex.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. nrfutil could not make a package of firmware.hex."
+        ],
+        "run": {
+          "end": 2,
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.hex sha256 OK"
+          ],
+          [
+            0,
+            "[nrf_dfu] building DFU package from raw hex firmware.hex"
+          ],
+          [
+            0,
+            "[exit 2]"
+          ],
+          [
+            0,
+            "[nrf_dfu] pkg generate failed \u2014 cannot build the DFU package from the hex."
+          ],
+          [
+            0,
+            "Nothing was written. nrfutil could not make a package of firmware.hex."
+          ]
+        ]
+      },
+      "ended-2-not-gone": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. nrfutil could not make a package of firmware.hex.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. nrfutil could not make a package of firmware.hex."
+        ],
+        "run": {
+          "end": 2,
+          "gone": false,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.hex sha256 OK"
+          ],
+          [
+            0,
+            "[nrf_dfu] building DFU package from raw hex firmware.hex"
+          ],
+          [
+            0,
+            "[note] The app could not see the tool end."
+          ],
+          [
+            0,
+            "[nrf_dfu] pkg generate failed \u2014 cannot build the DFU package from the hex."
+          ],
+          [
+            0,
+            "Nothing was written. nrfutil could not make a package of firmware.hex."
+          ]
+        ]
+      },
+      "not-started": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. nrfutil could not make a package of firmware.hex.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. nrfutil could not make a package of firmware.hex."
+        ],
+        "run": {
+          "end": "not started",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.hex sha256 OK"
+          ],
+          [
+            0,
+            "[nrf_dfu] building DFU package from raw hex firmware.hex"
+          ],
+          [
+            0,
+            "[error] Program not found"
+          ],
+          [
+            0,
+            "[nrf_dfu] pkg generate failed \u2014 cannot build the DFU package from the hex."
+          ],
+          [
+            0,
+            "Nothing was written. nrfutil could not make a package of firmware.hex."
+          ]
+        ]
+      },
+      "output-held": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. nrfutil could not make a package of firmware.hex.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. nrfutil could not make a package of firmware.hex."
+        ],
+        "run": {
+          "end": "output held",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.hex sha256 OK"
+          ],
+          [
+            0,
+            "[nrf_dfu] building DFU package from raw hex firmware.hex"
+          ],
+          [
+            0,
+            "[ended] adafruit-nrfutil finished, but something it started kept its output open, so the app ended it."
+          ],
+          [
+            0,
+            "[nrf_dfu] pkg generate failed \u2014 cannot build the DFU package from the hex."
+          ],
+          [
+            0,
+            "Nothing was written. nrfutil could not make a package of firmware.hex."
+          ]
+        ]
+      },
+      "output-held-not-gone": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. nrfutil could not make a package of firmware.hex.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. nrfutil could not make a package of firmware.hex."
+        ],
+        "run": {
+          "end": "output held",
+          "gone": false,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.hex sha256 OK"
+          ],
+          [
+            0,
+            "[nrf_dfu] building DFU package from raw hex firmware.hex"
+          ],
+          [
+            0,
+            "[ended] adafruit-nrfutil finished, but something it started kept its output open, so the app ended it. The app could not see the tool end."
+          ],
+          [
+            0,
+            "[nrf_dfu] pkg generate failed \u2014 cannot build the DFU package from the hex."
+          ],
+          [
+            0,
+            "Nothing was written. nrfutil could not make a package of firmware.hex."
+          ]
+        ]
+      },
+      "raises": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. nrfutil could not make a package of firmware.hex.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. nrfutil could not make a package of firmware.hex."
+        ],
+        "run": {
+          "end": "raises",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.hex sha256 OK"
+          ],
+          [
+            0,
+            "[nrf_dfu] building DFU package from raw hex firmware.hex"
+          ],
+          [
+            0,
+            "[error] Runner failure"
+          ],
+          [
+            0,
+            "[nrf_dfu] pkg generate failed \u2014 cannot build the DFU package from the hex."
+          ],
+          [
+            0,
+            "Nothing was written. nrfutil could not make a package of firmware.hex."
+          ]
+        ]
+      },
+      "raises-outside": {
+        "gave": {
+          "busy": false,
+          "message": "",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "Error: Stream failure"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[verify] firmware.hex sha256 OK"
+          ],
+          [
+            0,
+            "[nrf_dfu] building DFU package from raw hex firmware.hex"
+          ],
+          [
+            0,
+            "Error: Stream failure"
+          ]
+        ]
+      },
+      "silent": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. nrfutil could not make a package of firmware.hex.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. nrfutil could not make a package of firmware.hex."
+        ],
+        "run": {
+          "end": "silent",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.hex sha256 OK"
+          ],
+          [
+            0,
+            "[nrf_dfu] building DFU package from raw hex firmware.hex"
+          ],
+          [
+            0,
+            "[ended] adafruit-nrfutil printed nothing for 10 minutes, so the app ended it."
+          ],
+          [
+            0,
+            "[nrf_dfu] pkg generate failed \u2014 cannot build the DFU package from the hex."
+          ],
+          [
+            0,
+            "Nothing was written. nrfutil could not make a package of firmware.hex."
+          ]
+        ]
+      },
+      "silent-not-gone": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. nrfutil could not make a package of firmware.hex.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. nrfutil could not make a package of firmware.hex."
+        ],
+        "run": {
+          "end": "silent",
+          "gone": false,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.hex sha256 OK"
+          ],
+          [
+            0,
+            "[nrf_dfu] building DFU package from raw hex firmware.hex"
+          ],
+          [
+            0,
+            "[ended] adafruit-nrfutil printed nothing for 10 minutes, so the app ended it. The app could not see the tool end."
+          ],
+          [
+            0,
+            "[nrf_dfu] pkg generate failed \u2014 cannot build the DFU package from the hex."
+          ],
+          [
+            0,
+            "Nothing was written. nrfutil could not make a package of firmware.hex."
+          ]
+        ]
+      },
+      "stopped-before-start": {
+        "gave": {
+          "busy": false,
+          "message": "Cancelled. Nothing was written.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Cancelled. Nothing was written."
+        ],
+        "run": {
+          "end": "stopped before the start",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] firmware.hex sha256 OK"
+          ],
+          [
+            0,
+            "[nrf_dfu] building DFU package from raw hex firmware.hex"
+          ],
+          [
+            0,
+            "[cancelled] The work was cancelled, so the app did not start adafruit-nrfutil."
+          ],
+          [
+            0,
+            "[nrf_dfu] pkg generate failed \u2014 cannot build the DFU package from the hex."
+          ],
+          [
+            0,
+            "Cancelled. Nothing was written."
+          ]
+        ]
+      }
+    },
+    "qflipper": {
+      "another-board": {
+        "gave": {
+          "busy": false,
+          "message": "The board on PORT-OF-A-TEST changed or could not be confirmed. The next tool did not start. Refresh and choose the board again. The app compares USB vendor and product IDs and the serial number. Identical adapters or a missing serial number can hide a swap. It cannot detect a cable move while a tool holds the port.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "The board on PORT-OF-A-TEST changed or could not be confirmed. The next tool did not start. Refresh and choose the board again. The app compares USB vendor and product IDs and the serial number. Identical adapters or a missing serial number can hide a swap. It cannot detect a cable move while a tool holds the port."
+        ],
+        "run": {
+          "end": "another board",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] update.tgz sha256 OK"
+          ],
+          [
+            0,
+            "[qflipper] using qFlipper-cli"
+          ],
+          [
+            0,
+            "The board on PORT-OF-A-TEST changed or could not be confirmed. The next tool did not start. Refresh and choose the board again. The app compares USB vendor and product IDs and the serial number. Identical adapters or a missing serial number can hide a swap. It cannot detect a cable move while a tool holds the port."
+          ]
+        ]
+      },
+      "cancelled": {
+        "gave": {
+          "busy": false,
+          "message": "Cancelled while qFlipper-cli was writing. What it had written to the board is not known.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "Cancelled while qFlipper-cli was writing. What it had written to the board is not known."
+        ],
+        "run": {
+          "end": "cancelled",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] update.tgz sha256 OK"
+          ],
+          [
+            0,
+            "[qflipper] using qFlipper-cli"
+          ],
+          [
+            0,
+            "[ended] The work was cancelled, so the app ended qFlipper-cli."
+          ],
+          [
+            0,
+            "Cancelled while qFlipper-cli was writing. What it had written to the board is not known."
+          ]
+        ]
+      },
+      "cancelled-not-gone": {
+        "gave": {
+          "busy": false,
+          "message": "Cancelled while qFlipper-cli was writing. What it had written to the board is not known. The app could not see the tool end, and it may still hold the port.",
+          "ok": false,
+          "stopped": "not gone",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "Cancelled while qFlipper-cli was writing. What it had written to the board is not known. The app could not see the tool end, and it may still hold the port."
+        ],
+        "run": {
+          "end": "cancelled",
+          "gone": false,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] update.tgz sha256 OK"
+          ],
+          [
+            0,
+            "[qflipper] using qFlipper-cli"
+          ],
+          [
+            0,
+            "[ended] The work was cancelled, so the app ended qFlipper-cli. The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "Cancelled while qFlipper-cli was writing. What it had written to the board is not known. The app could not see the tool end, and it may still hold the port."
+          ]
+        ]
+      },
+      "cancelled-writing": {
+        "gave": {
+          "busy": false,
+          "message": "Cancelled while qFlipper-cli was writing. What it had written to the board is not known.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "Cancelled while qFlipper-cli was writing. What it had written to the board is not known."
+        ],
+        "run": {
+          "end": "cancelled",
+          "gone": true,
+          "lines": [
+            "Writing firmware 25%"
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[verify] update.tgz sha256 OK"
+          ],
+          [
+            0,
+            "[qflipper] using qFlipper-cli"
+          ],
+          [
+            25,
+            "[ended] The work was cancelled, so the app ended qFlipper-cli."
+          ],
+          [
+            0,
+            "Cancelled while qFlipper-cli was writing. What it had written to the board is not known."
+          ]
+        ]
+      },
+      "empty-firmware": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. The firmware.dfu in update.tgz is empty or cannot be read, so there is nothing in it to write.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. The firmware.dfu in update.tgz is empty or cannot be read, so there is nothing in it to write."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[verify] update.tgz sha256 OK"
+          ],
+          [
+            0,
+            "Nothing was written. The firmware.dfu in update.tgz is empty or cannot be read, so there is nothing in it to write."
+          ]
+        ]
+      },
+      "ended-0": {
+        "gave": {
+          "busy": false,
+          "message": "",
+          "ok": true,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          100,
+          "Flash complete"
+        ],
+        "run": {
+          "end": 0,
+          "gone": true,
+          "lines": [
+            "Success: firmware written"
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[verify] update.tgz sha256 OK"
+          ],
+          [
+            0,
+            "[qflipper] using qFlipper-cli"
+          ],
+          [
+            0,
+            "[exit 0]"
+          ],
+          [
+            100,
+            "Flash complete"
+          ]
+        ]
+      },
+      "ended-0-not-gone": {
+        "gave": {
+          "busy": false,
+          "message": "The qFlipper-cli tool finished, but something it started may still hold the port. The app could not see the tool end, and it may still hold the port. What is on the board now is not known.",
+          "ok": false,
+          "stopped": "not gone",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The qFlipper-cli tool finished, but something it started may still hold the port. The app could not see the tool end, and it may still hold the port. What is on the board now is not known."
+        ],
+        "run": {
+          "end": 0,
+          "gone": false,
+          "lines": [
+            "Success: firmware written"
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[verify] update.tgz sha256 OK"
+          ],
+          [
+            0,
+            "[qflipper] using qFlipper-cli"
+          ],
+          [
+            0,
+            "[note] The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "The qFlipper-cli tool finished, but something it started may still hold the port. The app could not see the tool end, and it may still hold the port. What is on the board now is not known."
+          ]
+        ]
+      },
+      "ended-2": {
+        "gave": {
+          "busy": false,
+          "message": "The qFlipper-cli tool ended with an error (exit 2). What is on the board now is not known.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The qFlipper-cli tool ended with an error (exit 2). What is on the board now is not known."
+        ],
+        "run": {
+          "end": 2,
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] update.tgz sha256 OK"
+          ],
+          [
+            0,
+            "[qflipper] using qFlipper-cli"
+          ],
+          [
+            0,
+            "[exit 2]"
+          ],
+          [
+            0,
+            "The qFlipper-cli tool ended with an error (exit 2). What is on the board now is not known."
+          ]
+        ]
+      },
+      "ended-2-not-gone": {
+        "gave": {
+          "busy": false,
+          "message": "The qFlipper-cli tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port.",
+          "ok": false,
+          "stopped": "not gone",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The qFlipper-cli tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port."
+        ],
+        "run": {
+          "end": 2,
+          "gone": false,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] update.tgz sha256 OK"
+          ],
+          [
+            0,
+            "[qflipper] using qFlipper-cli"
+          ],
+          [
+            0,
+            "[note] The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "The qFlipper-cli tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port."
+          ]
+        ]
+      },
+      "ended-2-writing": {
+        "gave": {
+          "busy": false,
+          "message": "The qFlipper-cli tool ended with an error (exit 2). What is on the board now is not known.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The qFlipper-cli tool ended with an error (exit 2). What is on the board now is not known."
+        ],
+        "run": {
+          "end": 2,
+          "gone": true,
+          "lines": [
+            "Writing firmware 25%"
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[verify] update.tgz sha256 OK"
+          ],
+          [
+            0,
+            "[qflipper] using qFlipper-cli"
+          ],
+          [
+            25,
+            "[exit 2]"
+          ],
+          [
+            0,
+            "The qFlipper-cli tool ended with an error (exit 2). What is on the board now is not known."
+          ]
+        ]
+      },
+      "file-changed": {
+        "gave": {
+          "busy": false,
+          "message": "",
+          "ok": true,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          100,
+          "Flash complete"
+        ],
+        "run": {
+          "end": 0,
+          "gone": true,
+          "lines": [
+            "Success: firmware written"
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[verify] update.tgz sha256 OK"
+          ],
+          [
+            0,
+            "[qflipper] using qFlipper-cli"
+          ],
+          [
+            0,
+            "[exit 0]"
+          ],
+          [
+            100,
+            "Flash complete"
+          ]
+        ]
+      },
+      "flipper-busy": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. A firmware flash is running on the Flipper. Wait for it to end, then try again.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. A firmware flash is running on the Flipper. Wait for it to end, then try again."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[verify] update.tgz sha256 OK"
+          ],
+          [
+            0,
+            "[qflipper] using qFlipper-cli"
+          ],
+          [
+            0,
+            "Nothing was written. A firmware flash is running on the Flipper. Wait for it to end, then try again."
+          ]
+        ]
+      },
+      "no-digest": {
+        "gave": {
+          "busy": false,
+          "message": "",
+          "ok": true,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          100,
+          "Flash complete"
+        ],
+        "run": {
+          "end": 0,
+          "gone": true,
+          "lines": [
+            "Success: firmware written"
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[qflipper] using qFlipper-cli"
+          ],
+          [
+            0,
+            "[exit 0]"
+          ],
+          [
+            100,
+            "Flash complete"
+          ]
+        ]
+      },
+      "no-firmware-in-package": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. The firmware could not be taken out of update.tgz: no firmware.dfu in the update bundle (found: update.fuf). This is not a Flipper firmware-update package.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. The firmware could not be taken out of update.tgz: no firmware.dfu in the update bundle (found: update.fuf). This is not a Flipper firmware-update package."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[verify] update.tgz sha256 OK"
+          ],
+          [
+            0,
+            "Nothing was written. The firmware could not be taken out of update.tgz: no firmware.dfu in the update bundle (found: update.fuf). This is not a Flipper firmware-update package."
+          ]
+        ]
+      },
+      "no-tool": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. qFlipper-cli, which writes the firmware, was not found on this computer. Get qFlipper, on the Flipper Zero card of the Dashboard, fetches it.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. qFlipper-cli, which writes the firmware, was not found on this computer. Get qFlipper, on the Flipper Zero card of the Dashboard, fetches it."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "Nothing was written. qFlipper-cli, which writes the firmware, was not found on this computer. Get qFlipper, on the Flipper Zero card of the Dashboard, fetches it."
+          ]
+        ]
+      },
+      "not-fetched": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. qFlipper could not be fetched: Fetch failed",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. qFlipper could not be fetched: Fetch failed"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "Nothing was written. qFlipper could not be fetched: Fetch failed"
+          ]
+        ]
+      },
+      "not-started": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. The program qFlipper-cli could not be started.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. The program qFlipper-cli could not be started."
+        ],
+        "run": {
+          "end": "not started",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] update.tgz sha256 OK"
+          ],
+          [
+            0,
+            "[qflipper] using qFlipper-cli"
+          ],
+          [
+            0,
+            "[error] Program not found"
+          ],
+          [
+            0,
+            "Nothing was written. The program qFlipper-cli could not be started."
+          ]
+        ]
+      },
+      "output-held": {
+        "gave": {
+          "busy": false,
+          "message": "The qFlipper-cli tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known.",
+          "ok": false,
+          "stopped": "output held",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The qFlipper-cli tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known."
+        ],
+        "run": {
+          "end": "output held",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] update.tgz sha256 OK"
+          ],
+          [
+            0,
+            "[qflipper] using qFlipper-cli"
+          ],
+          [
+            0,
+            "[ended] qFlipper-cli finished, but something it started kept its output open, so the app ended it."
+          ],
+          [
+            0,
+            "The qFlipper-cli tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known."
+          ]
+        ]
+      },
+      "output-held-not-gone": {
+        "gave": {
+          "busy": false,
+          "message": "The qFlipper-cli tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known. The app could not see the tool end, and it may still hold the port.",
+          "ok": false,
+          "stopped": "not gone",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The qFlipper-cli tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known. The app could not see the tool end, and it may still hold the port."
+        ],
+        "run": {
+          "end": "output held",
+          "gone": false,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] update.tgz sha256 OK"
+          ],
+          [
+            0,
+            "[qflipper] using qFlipper-cli"
+          ],
+          [
+            0,
+            "[ended] qFlipper-cli finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "The qFlipper-cli tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known. The app could not see the tool end, and it may still hold the port."
+          ]
+        ]
+      },
+      "port-busy": {
+        "gave": {
+          "busy": true,
+          "message": "",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Port PORT-OF-A-TEST is busy with another flash/backup/erase \u2014 aborted so a second esptool can't fight the first over the same port (a known way to brick it)."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "Port PORT-OF-A-TEST is busy with another flash/backup/erase \u2014 aborted so a second esptool can't fight the first over the same port (a known way to brick it)."
+          ]
+        ]
+      },
+      "raises": {
+        "gave": {
+          "busy": false,
+          "message": "The qFlipper-cli tool ended with an error. What is on the board now is not known.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The qFlipper-cli tool ended with an error. What is on the board now is not known."
+        ],
+        "run": {
+          "end": "raises",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] update.tgz sha256 OK"
+          ],
+          [
+            0,
+            "[qflipper] using qFlipper-cli"
+          ],
+          [
+            0,
+            "[error] Runner failure"
+          ],
+          [
+            0,
+            "The qFlipper-cli tool ended with an error. What is on the board now is not known."
+          ]
+        ]
+      },
+      "raises-outside": {
+        "gave": {
+          "busy": false,
+          "message": "",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "Error: Stream failure"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[verify] update.tgz sha256 OK"
+          ],
+          [
+            0,
+            "[qflipper] using qFlipper-cli"
+          ],
+          [
+            0,
+            "Error: Stream failure"
+          ]
+        ]
+      },
+      "silent": {
+        "gave": {
+          "busy": false,
+          "message": "qFlipper-cli printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known.",
+          "ok": false,
+          "stopped": "silent",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "qFlipper-cli printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known."
+        ],
+        "run": {
+          "end": "silent",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] update.tgz sha256 OK"
+          ],
+          [
+            0,
+            "[qflipper] using qFlipper-cli"
+          ],
+          [
+            0,
+            "[ended] qFlipper-cli printed nothing for 10 minutes, so the app ended it."
+          ],
+          [
+            0,
+            "qFlipper-cli printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known."
+          ]
+        ]
+      },
+      "silent-not-gone": {
+        "gave": {
+          "busy": false,
+          "message": "qFlipper-cli printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known. The app could not see the tool end, and it may still hold the port.",
+          "ok": false,
+          "stopped": "not gone",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "qFlipper-cli printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known. The app could not see the tool end, and it may still hold the port."
+        ],
+        "run": {
+          "end": "silent",
+          "gone": false,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] update.tgz sha256 OK"
+          ],
+          [
+            0,
+            "[qflipper] using qFlipper-cli"
+          ],
+          [
+            0,
+            "[ended] qFlipper-cli printed nothing for 10 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "qFlipper-cli printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known. The app could not see the tool end, and it may still hold the port."
+          ]
+        ]
+      },
+      "silent-not-gone-no-port": {
+        "gave": {
+          "busy": false,
+          "message": "qFlipper-cli printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known. The app could not see the tool end, and it may still hold the port.",
+          "ok": false,
+          "stopped": "not gone",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "qFlipper-cli printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known. The app could not see the tool end, and it may still hold the port."
+        ],
+        "run": {
+          "end": "silent",
+          "gone": false,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] update.tgz sha256 OK"
+          ],
+          [
+            0,
+            "[qflipper] using qFlipper-cli"
+          ],
+          [
+            0,
+            "[ended] qFlipper-cli printed nothing for 10 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "qFlipper-cli printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known. The app could not see the tool end, and it may still hold the port."
+          ]
+        ]
+      },
+      "stopped-before-mark": {
+        "gave": {
+          "busy": false,
+          "message": "Cancelled. Nothing was written.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Cancelled. Nothing was written."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[verify] update.tgz sha256 OK"
+          ],
+          [
+            0,
+            "[qflipper] using qFlipper-cli"
+          ],
+          [
+            0,
+            "Cancelled. Nothing was written."
+          ]
+        ]
+      },
+      "stopped-before-start": {
+        "gave": {
+          "busy": false,
+          "message": "Cancelled. Nothing was written.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Cancelled. Nothing was written."
+        ],
+        "run": {
+          "end": "stopped before the start",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[verify] update.tgz sha256 OK"
+          ],
+          [
+            0,
+            "[qflipper] using qFlipper-cli"
+          ],
+          [
+            0,
+            "[cancelled] The work was cancelled, so the app did not start qFlipper-cli."
+          ],
+          [
+            0,
+            "Cancelled. Nothing was written."
+          ]
+        ]
+      },
+      "stopped-in-fetch": {
+        "gave": {
+          "busy": false,
+          "message": "Cancelled. Nothing was written.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "[qflipper] the fetch of qFlipper-cli ended: Fetch failed"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "Cancelled. Nothing was written."
+          ],
+          [
+            0,
+            "[qflipper] the fetch of qFlipper-cli ended: Fetch failed"
+          ]
+        ]
+      }
+    },
+    "qflipper-esptool-way": {
+      "ended-0": {
+        "gave": {
+          "busy": false,
+          "message": "Flashed the copy of update.tgz from release v1, kept on this computer on 2024-01-02 at 03:04. GitHub could not be reached. The system said: Offline.",
+          "ok": true,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          100,
+          "Flashed the copy of update.tgz from release v1, kept on this computer on 2024-01-02 at 03:04. GitHub could not be reached. The system said: Offline."
+        ],
+        "run": {
+          "end": 0,
+          "gone": true,
+          "lines": [
+            "Success: firmware written"
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[download] GitHub could not be reached. The system said: Offline. A copy kept on this computer is looked for."
+          ],
+          [
+            0,
+            "[verify] update.tgz sha256 OK"
+          ],
+          [
+            0,
+            "[qflipper] using qFlipper-cli"
+          ],
+          [
+            0,
+            "[exit 0]"
+          ],
+          [
+            100,
+            "Flash complete"
+          ],
+          [
+            100,
+            "Flashed the copy of update.tgz from release v1, kept on this computer on 2024-01-02 at 03:04. GitHub could not be reached. The system said: Offline."
+          ]
+        ]
+      },
+      "ended-2": {
+        "gave": {
+          "busy": false,
+          "message": "The qFlipper-cli tool ended with an error (exit 2). What is on the board now is not known.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The qFlipper-cli tool ended with an error (exit 2). What is on the board now is not known."
+        ],
+        "run": {
+          "end": 2,
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[download] GitHub could not be reached. The system said: Offline. A copy kept on this computer is looked for."
+          ],
+          [
+            0,
+            "[verify] update.tgz sha256 OK"
+          ],
+          [
+            0,
+            "[qflipper] using qFlipper-cli"
+          ],
+          [
+            0,
+            "[exit 2]"
+          ],
+          [
+            0,
+            "The qFlipper-cli tool ended with an error (exit 2). What is on the board now is not known."
+          ]
+        ]
+      }
+    },
+    "realtek": {
+      "another-board": {
+        "gave": {
+          "busy": false,
+          "message": "",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "Flash failed"
+        ],
+        "run": {
+          "end": "another board",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[rtl8720] resolving fw AmebaD bundle..."
+          ],
+          [
+            0,
+            "[verify] km0_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km4_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km0_km4_image2.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] imgtool_flashloader_amebad.bin sha256 OK"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] tool: ImageTool.exe"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] bundle: <folder>"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] auto-download via DTR/RTS \u2014 no button press needed on boards that wire it (the BW16 does). If it times out on sync, retry with auto=False and hold BOOT + tap RESET during the 5s countdown."
+          ],
+          [
+            0,
+            "[rtl8720] flash failed: "
+          ],
+          [
+            0,
+            "Flash failed"
+          ]
+        ]
+      },
+      "another-board-at-mark": {
+        "gave": {
+          "busy": false,
+          "message": "The board on PORT-OF-A-TEST changed or could not be confirmed. The next tool did not start. Refresh and choose the board again. The app compares USB vendor and product IDs and the serial number. Identical adapters or a missing serial number can hide a swap. It cannot detect a cable move while a tool holds the port.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "The board on PORT-OF-A-TEST changed or could not be confirmed. The next tool did not start. Refresh and choose the board again. The app compares USB vendor and product IDs and the serial number. Identical adapters or a missing serial number can hide a swap. It cannot detect a cable move while a tool holds the port."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[rtl8720] resolving fw AmebaD bundle..."
+          ],
+          [
+            0,
+            "[verify] km0_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km4_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km0_km4_image2.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] imgtool_flashloader_amebad.bin sha256 OK"
+          ],
+          [
+            0,
+            "The board on PORT-OF-A-TEST changed or could not be confirmed. The next tool did not start. Refresh and choose the board again. The app compares USB vendor and product IDs and the serial number. Identical adapters or a missing serial number can hide a swap. It cannot detect a cable move while a tool holds the port."
+          ]
+        ]
+      },
+      "bundle-not-whole": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. AmebaD firmware bundle incomplete in <folder>: missing ['km0_km4_image2.bin']",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. AmebaD firmware bundle incomplete in <folder>: missing ['km0_km4_image2.bin']"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[rtl8720] resolving fw AmebaD bundle..."
+          ],
+          [
+            0,
+            "[verify] km0_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km4_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] imgtool_flashloader_amebad.bin sha256 OK"
+          ],
+          [
+            0,
+            "Nothing was written. AmebaD firmware bundle incomplete in <folder>: missing ['km0_km4_image2.bin']"
+          ]
+        ]
+      },
+      "cannot-stop": {
+        "gave": {
+          "busy": false,
+          "message": "",
+          "ok": true,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          100,
+          "Flash complete"
+        ],
+        "run": {
+          "end": 0,
+          "gone": true,
+          "lines": [
+            "verifying km0 km4 and app blocks....ok.",
+            "done."
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[rtl8720] resolving fw AmebaD bundle..."
+          ],
+          [
+            0,
+            "[verify] km0_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km4_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km0_km4_image2.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] imgtool_flashloader_amebad.bin sha256 OK"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] tool: ImageTool.exe"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] bundle: <folder>"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] auto-download via DTR/RTS \u2014 no button press needed on boards that wire it (the BW16 does). If it times out on sync, retry with auto=False and hold BOOT + tap RESET during the 5s countdown."
+          ],
+          [
+            0,
+            "[exit 0]"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] flash complete (checksum verified)."
+          ],
+          [
+            100,
+            "Flash complete"
+          ]
+        ]
+      },
+      "configured-tool-gone": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. AmebaD ImageTool path does not exist: ImageTool.exe. Check the path passed as tool= (or set in CYBERC_AMEBAD_TOOL); unset it to auto-discover the tool instead.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. AmebaD ImageTool path does not exist: ImageTool.exe. Check the path passed as tool= (or set in CYBERC_AMEBAD_TOOL); unset it to auto-discover the tool instead."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[rtl8720] resolving fw AmebaD bundle..."
+          ],
+          [
+            0,
+            "[verify] km0_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km4_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km0_km4_image2.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] imgtool_flashloader_amebad.bin sha256 OK"
+          ],
+          [
+            0,
+            "Nothing was written. AmebaD ImageTool path does not exist: ImageTool.exe. Check the path passed as tool= (or set in CYBERC_AMEBAD_TOOL); unset it to auto-discover the tool instead."
+          ]
+        ]
+      },
+      "download-refused": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. The download was refused.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. The download was refused."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[rtl8720] resolving fw AmebaD bundle..."
+          ],
+          [
+            0,
+            "Nothing was written. The download was refused."
+          ]
+        ]
+      },
+      "empty-bundle-file": {
+        "gave": {
+          "busy": false,
+          "message": "",
+          "ok": true,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          100,
+          "Flash complete"
+        ],
+        "run": {
+          "end": 0,
+          "gone": true,
+          "lines": [
+            "verifying km0 km4 and app blocks....ok.",
+            "done."
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[rtl8720] resolving fw AmebaD bundle..."
+          ],
+          [
+            0,
+            "[verify] km0_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km4_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km0_km4_image2.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] imgtool_flashloader_amebad.bin sha256 OK"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] tool: ImageTool.exe"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] bundle: <folder>"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] auto-download via DTR/RTS \u2014 no button press needed on boards that wire it (the BW16 does). If it times out on sync, retry with auto=False and hold BOOT + tap RESET during the 5s countdown."
+          ],
+          [
+            0,
+            "[exit 0]"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] flash complete (checksum verified)."
+          ],
+          [
+            100,
+            "Flash complete"
+          ]
+        ]
+      },
+      "ended-0": {
+        "gave": {
+          "busy": false,
+          "message": "",
+          "ok": true,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          100,
+          "Flash complete"
+        ],
+        "run": {
+          "end": 0,
+          "gone": true,
+          "lines": [
+            "verifying km0 km4 and app blocks....ok.",
+            "done."
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[rtl8720] resolving fw AmebaD bundle..."
+          ],
+          [
+            0,
+            "[verify] km0_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km4_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km0_km4_image2.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] imgtool_flashloader_amebad.bin sha256 OK"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] tool: ImageTool.exe"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] bundle: <folder>"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] auto-download via DTR/RTS \u2014 no button press needed on boards that wire it (the BW16 does). If it times out on sync, retry with auto=False and hold BOOT + tap RESET during the 5s countdown."
+          ],
+          [
+            0,
+            "[exit 0]"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] flash complete (checksum verified)."
+          ],
+          [
+            100,
+            "Flash complete"
+          ]
+        ]
+      },
+      "ended-0-failed": {
+        "gave": {
+          "busy": false,
+          "message": "The ImageTool.exe tool ended with an error (exit 1). What is on the board now is not known.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The ImageTool.exe tool ended with an error (exit 1). What is on the board now is not known."
+        ],
+        "run": {
+          "end": 0,
+          "gone": true,
+          "lines": [
+            "verifying km0 km4 and app blocks....ok.",
+            "done.",
+            "failed."
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[rtl8720] resolving fw AmebaD bundle..."
+          ],
+          [
+            0,
+            "[verify] km0_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km4_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km0_km4_image2.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] imgtool_flashloader_amebad.bin sha256 OK"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] tool: ImageTool.exe"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] bundle: <folder>"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] auto-download via DTR/RTS \u2014 no button press needed on boards that wire it (the BW16 does). If it times out on sync, retry with auto=False and hold BOOT + tap RESET during the 5s countdown."
+          ],
+          [
+            0,
+            "[exit 0]"
+          ],
+          [
+            0,
+            "The ImageTool.exe tool ended with an error (exit 1). What is on the board now is not known."
+          ]
+        ]
+      },
+      "ended-0-no-sync": {
+        "gave": {
+          "busy": false,
+          "message": "The ImageTool.exe tool ended with an error (exit 1). What is on the board now is not known.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The ImageTool.exe tool ended with an error (exit 1). What is on the board now is not known."
+        ],
+        "run": {
+          "end": 0,
+          "gone": true,
+          "lines": [
+            "verifying km0 km4 and app blocks....ok.",
+            "done.",
+            "** sync timeout."
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[rtl8720] resolving fw AmebaD bundle..."
+          ],
+          [
+            0,
+            "[verify] km0_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km4_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km0_km4_image2.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] imgtool_flashloader_amebad.bin sha256 OK"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] tool: ImageTool.exe"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] bundle: <folder>"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] auto-download via DTR/RTS \u2014 no button press needed on boards that wire it (the BW16 does). If it times out on sync, retry with auto=False and hold BOOT + tap RESET during the 5s countdown."
+          ],
+          [
+            0,
+            "[exit 0]"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] no ROM-loader sync \u2014 the board did not enter download mode. Retry with auto=False + BOOT/RESET, or check the cable."
+          ],
+          [
+            0,
+            "The ImageTool.exe tool ended with an error (exit 1). What is on the board now is not known."
+          ]
+        ]
+      },
+      "ended-0-not-gone": {
+        "gave": {
+          "busy": false,
+          "message": "The ImageTool.exe tool finished, but something it started may still hold the port. The app could not see the tool end, and it may still hold the port. What is on the board now is not known.",
+          "ok": false,
+          "stopped": "not gone",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The ImageTool.exe tool finished, but something it started may still hold the port. The app could not see the tool end, and it may still hold the port. What is on the board now is not known."
+        ],
+        "run": {
+          "end": 0,
+          "gone": false,
+          "lines": [
+            "verifying km0 km4 and app blocks....ok.",
+            "done."
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[rtl8720] resolving fw AmebaD bundle..."
+          ],
+          [
+            0,
+            "[verify] km0_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km4_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km0_km4_image2.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] imgtool_flashloader_amebad.bin sha256 OK"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] tool: ImageTool.exe"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] bundle: <folder>"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] auto-download via DTR/RTS \u2014 no button press needed on boards that wire it (the BW16 does). If it times out on sync, retry with auto=False and hold BOOT + tap RESET during the 5s countdown."
+          ],
+          [
+            0,
+            "[note] The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "The ImageTool.exe tool finished, but something it started may still hold the port. The app could not see the tool end, and it may still hold the port. What is on the board now is not known."
+          ]
+        ]
+      },
+      "ended-0-unread": {
+        "gave": {
+          "busy": false,
+          "message": "The ImageTool.exe tool ended with an error (exit 1). What is on the board now is not known.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The ImageTool.exe tool ended with an error (exit 1). What is on the board now is not known."
+        ],
+        "run": {
+          "end": 0,
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[rtl8720] resolving fw AmebaD bundle..."
+          ],
+          [
+            0,
+            "[verify] km0_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km4_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km0_km4_image2.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] imgtool_flashloader_amebad.bin sha256 OK"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] tool: ImageTool.exe"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] bundle: <folder>"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] auto-download via DTR/RTS \u2014 no button press needed on boards that wire it (the BW16 does). If it times out on sync, retry with auto=False and hold BOOT + tap RESET during the 5s countdown."
+          ],
+          [
+            0,
+            "[exit 0]"
+          ],
+          [
+            0,
+            "The ImageTool.exe tool ended with an error (exit 1). What is on the board now is not known."
+          ]
+        ]
+      },
+      "ended-2": {
+        "gave": {
+          "busy": false,
+          "message": "The ImageTool.exe tool ended with an error (exit 2). What is on the board now is not known.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The ImageTool.exe tool ended with an error (exit 2). What is on the board now is not known."
+        ],
+        "run": {
+          "end": 2,
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[rtl8720] resolving fw AmebaD bundle..."
+          ],
+          [
+            0,
+            "[verify] km0_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km4_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km0_km4_image2.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] imgtool_flashloader_amebad.bin sha256 OK"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] tool: ImageTool.exe"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] bundle: <folder>"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] auto-download via DTR/RTS \u2014 no button press needed on boards that wire it (the BW16 does). If it times out on sync, retry with auto=False and hold BOOT + tap RESET during the 5s countdown."
+          ],
+          [
+            0,
+            "[exit 2]"
+          ],
+          [
+            0,
+            "The ImageTool.exe tool ended with an error (exit 2). What is on the board now is not known."
+          ]
+        ]
+      },
+      "ended-2-not-gone": {
+        "gave": {
+          "busy": false,
+          "message": "The ImageTool.exe tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port.",
+          "ok": false,
+          "stopped": "not gone",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The ImageTool.exe tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port."
+        ],
+        "run": {
+          "end": 2,
+          "gone": false,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[rtl8720] resolving fw AmebaD bundle..."
+          ],
+          [
+            0,
+            "[verify] km0_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km4_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km0_km4_image2.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] imgtool_flashloader_amebad.bin sha256 OK"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] tool: ImageTool.exe"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] bundle: <folder>"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] auto-download via DTR/RTS \u2014 no button press needed on boards that wire it (the BW16 does). If it times out on sync, retry with auto=False and hold BOOT + tap RESET during the 5s countdown."
+          ],
+          [
+            0,
+            "[note] The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "The ImageTool.exe tool ended with an error (exit 2). What is on the board now is not known. The app could not see the tool end, and it may still hold the port."
+          ]
+        ]
+      },
+      "ended-2-writing": {
+        "gave": {
+          "busy": false,
+          "message": "The ImageTool.exe tool ended with an error (exit 2). What is on the board now is not known.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The ImageTool.exe tool ended with an error (exit 2). What is on the board now is not known."
+        ],
+        "run": {
+          "end": 2,
+          "gone": true,
+          "lines": [
+            "Writing firmware 25%"
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[rtl8720] resolving fw AmebaD bundle..."
+          ],
+          [
+            0,
+            "[verify] km0_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km4_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km0_km4_image2.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] imgtool_flashloader_amebad.bin sha256 OK"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] tool: ImageTool.exe"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] bundle: <folder>"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] auto-download via DTR/RTS \u2014 no button press needed on boards that wire it (the BW16 does). If it times out on sync, retry with auto=False and hold BOOT + tap RESET during the 5s countdown."
+          ],
+          [
+            25,
+            "[exit 2]"
+          ],
+          [
+            0,
+            "The ImageTool.exe tool ended with an error (exit 2). What is on the board now is not known."
+          ]
+        ]
+      },
+      "file-changed": {
+        "gave": {
+          "busy": false,
+          "message": "",
+          "ok": true,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          100,
+          "Flash complete"
+        ],
+        "run": {
+          "end": 0,
+          "gone": true,
+          "lines": [
+            "verifying km0 km4 and app blocks....ok.",
+            "done."
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[rtl8720] resolving fw AmebaD bundle..."
+          ],
+          [
+            0,
+            "[verify] km0_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km4_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km0_km4_image2.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] imgtool_flashloader_amebad.bin sha256 OK"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] tool: ImageTool.exe"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] bundle: <folder>"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] auto-download via DTR/RTS \u2014 no button press needed on boards that wire it (the BW16 does). If it times out on sync, retry with auto=False and hold BOOT + tap RESET during the 5s countdown."
+          ],
+          [
+            0,
+            "[exit 0]"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] flash complete (checksum verified)."
+          ],
+          [
+            100,
+            "Flash complete"
+          ]
+        ]
+      },
+      "loader-missing": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. imgtool_flashloader_amebad.bin not found in <folder> or beside the tool",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. imgtool_flashloader_amebad.bin not found in <folder> or beside the tool"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[rtl8720] resolving fw AmebaD bundle..."
+          ],
+          [
+            0,
+            "[verify] km0_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km4_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km0_km4_image2.bin sha256 OK"
+          ],
+          [
+            0,
+            "Nothing was written. imgtool_flashloader_amebad.bin not found in <folder> or beside the tool"
+          ]
+        ]
+      },
+      "loader-not-copied": {
+        "gave": {
+          "busy": false,
+          "message": "",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "Flash failed"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[rtl8720] resolving fw AmebaD bundle..."
+          ],
+          [
+            0,
+            "[verify] km0_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km4_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km0_km4_image2.bin sha256 OK"
+          ],
+          [
+            0,
+            "[rtl8720] flash failed: Cannot copy loader"
+          ],
+          [
+            0,
+            "Flash failed"
+          ]
+        ]
+      },
+      "no-digest": {
+        "gave": {
+          "busy": false,
+          "message": "",
+          "ok": true,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          100,
+          "Flash complete"
+        ],
+        "run": {
+          "end": 0,
+          "gone": true,
+          "lines": [
+            "verifying km0 km4 and app blocks....ok.",
+            "done."
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[rtl8720] resolving fw AmebaD bundle..."
+          ],
+          [
+            0,
+            "[rtl8720/ambd] tool: ImageTool.exe"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] bundle: <folder>"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] auto-download via DTR/RTS \u2014 no button press needed on boards that wire it (the BW16 does). If it times out on sync, retry with auto=False and hold BOOT + tap RESET during the 5s countdown."
+          ],
+          [
+            0,
+            "[exit 0]"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] flash complete (checksum verified)."
+          ],
+          [
+            100,
+            "Flash complete"
+          ]
+        ]
+      },
+      "no-dll": {
+        "gave": {
+          "busy": false,
+          "message": "",
+          "ok": true,
+          "stopped": "",
+          "verified": false,
+          "wrote": true
+        },
+        "last_said": [
+          100,
+          "Flash complete"
+        ],
+        "run": {
+          "end": 0,
+          "gone": true,
+          "lines": [
+            "verifying km0 km4 and app blocks....ok.",
+            "done."
+          ]
+        },
+        "said": [
+          [
+            0,
+            "[rtl8720] resolving fw AmebaD bundle..."
+          ],
+          [
+            0,
+            "[verify] km0_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km4_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km0_km4_image2.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] imgtool_flashloader_amebad.bin sha256 OK"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] WARNING: cygwin1.dll not found next to the tool; the Cygwin ImageTool build will fail to start without it."
+          ],
+          [
+            0,
+            "[rtl8720/ambd] tool: ImageTool.exe"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] bundle: <folder>"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] auto-download via DTR/RTS \u2014 no button press needed on boards that wire it (the BW16 does). If it times out on sync, retry with auto=False and hold BOOT + tap RESET during the 5s countdown."
+          ],
+          [
+            0,
+            "[exit 0]"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] flash complete (checksum verified)."
+          ],
+          [
+            100,
+            "Flash complete"
+          ]
+        ]
+      },
+      "no-downloads-folder": {
+        "gave": {
+          "busy": false,
+          "message": "",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "Error: [Errno 28] No space left on device"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[rtl8720] resolving fw AmebaD bundle..."
+          ],
+          [
+            0,
+            "Error: [Errno 28] No space left on device"
+          ]
+        ]
+      },
+      "no-release": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. GitHub has no release of fw at its address. The repository may be private, or the release gone.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. GitHub has no release of fw at its address. The repository may be private, or the release gone."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[rtl8720] resolving fw AmebaD bundle..."
+          ],
+          [
+            0,
+            "Nothing was written. GitHub has no release of fw at its address. The repository may be private, or the release gone."
+          ]
+        ]
+      },
+      "no-tool": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. This firmware is flashed with the Realtek AmebaD ImageTool, which this computer does not have.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. This firmware is flashed with the Realtek AmebaD ImageTool, which this computer does not have."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[rtl8720] Realtek AmebaD ImageTool not found. The BW16 / RTL8720DN is flashed by Realtek's upload_image_tool (from the ambiot/ambd_arduino package, under Arduino_package/ameba_d_tools_<os>/). On Windows it is a Cygwin build and needs cygwin1.dll in the SAME directory. We do not bundle it (GPL). Obtain it, then set the CYBERC_AMEBAD_TOOL env var to its full path, or drop it (with cygwin1.dll) in this app's tools/realtek/ directory."
+          ],
+          [
+            0,
+            "Nothing was written. This firmware is flashed with the Realtek AmebaD ImageTool, which this computer does not have."
+          ]
+        ]
+      },
+      "not-downloaded": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. km0_boot_all.bin could not be downloaded: Download failed",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. km0_boot_all.bin could not be downloaded: Download failed"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[rtl8720] resolving fw AmebaD bundle..."
+          ],
+          [
+            0,
+            "[rtl8720] firmware download failed: Download failed"
+          ],
+          [
+            0,
+            "Nothing was written. km0_boot_all.bin could not be downloaded: Download failed"
+          ]
+        ]
+      },
+      "not-started": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. The program ImageTool.exe could not be started.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. The program ImageTool.exe could not be started."
+        ],
+        "run": {
+          "end": "not started",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[rtl8720] resolving fw AmebaD bundle..."
+          ],
+          [
+            0,
+            "[verify] km0_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km4_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km0_km4_image2.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] imgtool_flashloader_amebad.bin sha256 OK"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] tool: ImageTool.exe"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] bundle: <folder>"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] auto-download via DTR/RTS \u2014 no button press needed on boards that wire it (the BW16 does). If it times out on sync, retry with auto=False and hold BOOT + tap RESET during the 5s countdown."
+          ],
+          [
+            0,
+            "[error] Program not found"
+          ],
+          [
+            0,
+            "Nothing was written. The program ImageTool.exe could not be started."
+          ]
+        ]
+      },
+      "output-held": {
+        "gave": {
+          "busy": false,
+          "message": "The ImageTool.exe tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known.",
+          "ok": false,
+          "stopped": "output held",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The ImageTool.exe tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known."
+        ],
+        "run": {
+          "end": "output held",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[rtl8720] resolving fw AmebaD bundle..."
+          ],
+          [
+            0,
+            "[verify] km0_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km4_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km0_km4_image2.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] imgtool_flashloader_amebad.bin sha256 OK"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] tool: ImageTool.exe"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] bundle: <folder>"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] auto-download via DTR/RTS \u2014 no button press needed on boards that wire it (the BW16 does). If it times out on sync, retry with auto=False and hold BOOT + tap RESET during the 5s countdown."
+          ],
+          [
+            0,
+            "[ended] ImageTool.exe finished, but something it started kept its output open, so the app ended it."
+          ],
+          [
+            0,
+            "The ImageTool.exe tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known."
+          ]
+        ]
+      },
+      "output-held-not-gone": {
+        "gave": {
+          "busy": false,
+          "message": "The ImageTool.exe tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known. The app could not see the tool end, and it may still hold the port.",
+          "ok": false,
+          "stopped": "not gone",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The ImageTool.exe tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known. The app could not see the tool end, and it may still hold the port."
+        ],
+        "run": {
+          "end": "output held",
+          "gone": false,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[rtl8720] resolving fw AmebaD bundle..."
+          ],
+          [
+            0,
+            "[verify] km0_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km4_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km0_km4_image2.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] imgtool_flashloader_amebad.bin sha256 OK"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] tool: ImageTool.exe"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] bundle: <folder>"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] auto-download via DTR/RTS \u2014 no button press needed on boards that wire it (the BW16 does). If it times out on sync, retry with auto=False and hold BOOT + tap RESET during the 5s countdown."
+          ],
+          [
+            0,
+            "[ended] ImageTool.exe finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "The ImageTool.exe tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known. The app could not see the tool end, and it may still hold the port."
+          ]
+        ]
+      },
+      "port-busy": {
+        "gave": {
+          "busy": true,
+          "message": "",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Port PORT-OF-A-TEST is busy with another flash/backup/erase \u2014 aborted so a second esptool can't fight the first over the same port (a known way to brick it)."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "Port PORT-OF-A-TEST is busy with another flash/backup/erase \u2014 aborted so a second esptool can't fight the first over the same port (a known way to brick it)."
+          ]
+        ]
+      },
+      "raises": {
+        "gave": {
+          "busy": false,
+          "message": "",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "Flash failed"
+        ],
+        "run": {
+          "end": "raises",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[rtl8720] resolving fw AmebaD bundle..."
+          ],
+          [
+            0,
+            "[verify] km0_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km4_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km0_km4_image2.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] imgtool_flashloader_amebad.bin sha256 OK"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] tool: ImageTool.exe"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] bundle: <folder>"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] auto-download via DTR/RTS \u2014 no button press needed on boards that wire it (the BW16 does). If it times out on sync, retry with auto=False and hold BOOT + tap RESET during the 5s countdown."
+          ],
+          [
+            0,
+            "[rtl8720] flash failed: Runner failure"
+          ],
+          [
+            0,
+            "Flash failed"
+          ]
+        ]
+      },
+      "silent": {
+        "gave": {
+          "busy": false,
+          "message": "ImageTool.exe printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known.",
+          "ok": false,
+          "stopped": "silent",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "ImageTool.exe printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known."
+        ],
+        "run": {
+          "end": "silent",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[rtl8720] resolving fw AmebaD bundle..."
+          ],
+          [
+            0,
+            "[verify] km0_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km4_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km0_km4_image2.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] imgtool_flashloader_amebad.bin sha256 OK"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] tool: ImageTool.exe"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] bundle: <folder>"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] auto-download via DTR/RTS \u2014 no button press needed on boards that wire it (the BW16 does). If it times out on sync, retry with auto=False and hold BOOT + tap RESET during the 5s countdown."
+          ],
+          [
+            0,
+            "[ended] ImageTool.exe printed nothing for 10 minutes, so the app ended it."
+          ],
+          [
+            0,
+            "ImageTool.exe printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known."
+          ]
+        ]
+      },
+      "silent-not-gone": {
+        "gave": {
+          "busy": false,
+          "message": "ImageTool.exe printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known. The app could not see the tool end, and it may still hold the port.",
+          "ok": false,
+          "stopped": "not gone",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "ImageTool.exe printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known. The app could not see the tool end, and it may still hold the port."
+        ],
+        "run": {
+          "end": "silent",
+          "gone": false,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[rtl8720] resolving fw AmebaD bundle..."
+          ],
+          [
+            0,
+            "[verify] km0_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km4_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km0_km4_image2.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] imgtool_flashloader_amebad.bin sha256 OK"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] tool: ImageTool.exe"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] bundle: <folder>"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] auto-download via DTR/RTS \u2014 no button press needed on boards that wire it (the BW16 does). If it times out on sync, retry with auto=False and hold BOOT + tap RESET during the 5s countdown."
+          ],
+          [
+            0,
+            "[ended] ImageTool.exe printed nothing for 10 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "ImageTool.exe printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known. The app could not see the tool end, and it may still hold the port."
+          ]
+        ]
+      },
+      "stopped-before-mark": {
+        "gave": {
+          "busy": false,
+          "message": "Cancelled. Nothing was written.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Cancelled. Nothing was written."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[rtl8720] resolving fw AmebaD bundle..."
+          ],
+          [
+            0,
+            "[verify] km0_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km4_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km0_km4_image2.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] imgtool_flashloader_amebad.bin sha256 OK"
+          ],
+          [
+            0,
+            "Cancelled. Nothing was written."
+          ]
+        ]
+      },
+      "stopped-before-release": {
+        "gave": {
+          "busy": false,
+          "message": "Cancelled. Nothing was written.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Cancelled. Nothing was written."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "Cancelled. Nothing was written."
+          ]
+        ]
+      },
+      "stopped-in-download": {
+        "gave": {
+          "busy": false,
+          "message": "Cancelled. Nothing was written.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Cancelled. Nothing was written."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[rtl8720] resolving fw AmebaD bundle..."
+          ],
+          [
+            0,
+            "Cancelled. Nothing was written."
+          ]
+        ]
+      },
+      "stopped-in-release": {
+        "gave": {
+          "busy": false,
+          "message": "Cancelled. Nothing was written.",
+          "ok": false,
+          "stopped": "cancelled",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Cancelled. Nothing was written."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[rtl8720] resolving fw AmebaD bundle..."
+          ],
+          [
+            0,
+            "Cancelled. Nothing was written."
+          ]
+        ]
+      },
+      "timed-out": {
+        "gave": {
+          "busy": false,
+          "message": "The app ended the ImageTool.exe tool after 5 minutes because it timed out. What is on the board now is not known.",
+          "ok": false,
+          "stopped": "timed out",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The app ended the ImageTool.exe tool after 5 minutes because it timed out. What is on the board now is not known."
+        ],
+        "run": {
+          "end": "timed out",
+          "gone": true,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[rtl8720] resolving fw AmebaD bundle..."
+          ],
+          [
+            0,
+            "[verify] km0_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km4_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km0_km4_image2.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] imgtool_flashloader_amebad.bin sha256 OK"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] tool: ImageTool.exe"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] bundle: <folder>"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] auto-download via DTR/RTS \u2014 no button press needed on boards that wire it (the BW16 does). If it times out on sync, retry with auto=False and hold BOOT + tap RESET during the 5s countdown."
+          ],
+          [
+            0,
+            "[ended] ImageTool.exe ran for 5 minutes, so the app ended it."
+          ],
+          [
+            0,
+            "[error] ImageTool.exe timed out"
+          ],
+          [
+            0,
+            "The app ended the ImageTool.exe tool after 5 minutes because it timed out. What is on the board now is not known."
+          ]
+        ]
+      },
+      "timed-out-not-gone": {
+        "gave": {
+          "busy": false,
+          "message": "The app ended the ImageTool.exe tool after 5 minutes because it timed out. What is on the board now is not known. The app could not see the tool end, and it may still hold the port.",
+          "ok": false,
+          "stopped": "not gone",
+          "verified": false,
+          "wrote": null
+        },
+        "last_said": [
+          0,
+          "The app ended the ImageTool.exe tool after 5 minutes because it timed out. What is on the board now is not known. The app could not see the tool end, and it may still hold the port."
+        ],
+        "run": {
+          "end": "timed out",
+          "gone": false,
+          "lines": []
+        },
+        "said": [
+          [
+            0,
+            "[rtl8720] resolving fw AmebaD bundle..."
+          ],
+          [
+            0,
+            "[verify] km0_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km4_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km0_km4_image2.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] imgtool_flashloader_amebad.bin sha256 OK"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] tool: ImageTool.exe"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] bundle: <folder>"
+          ],
+          [
+            0,
+            "[rtl8720/ambd] auto-download via DTR/RTS \u2014 no button press needed on boards that wire it (the BW16 does). If it times out on sync, retry with auto=False and hold BOOT + tap RESET during the 5s countdown."
+          ],
+          [
+            0,
+            "[ended] ImageTool.exe ran for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port."
+          ],
+          [
+            0,
+            "[error] ImageTool.exe timed out"
+          ],
+          [
+            0,
+            "The app ended the ImageTool.exe tool after 5 minutes because it timed out. What is on the board now is not known. The app could not see the tool end, and it may still hold the port."
+          ]
+        ]
+      },
+      "tool-gone": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. Realtek AmebaD ImageTool not found. The BW16 / RTL8720DN is flashed by Realtek's upload_image_tool (from the ambiot/ambd_arduino package, under Arduino_package/ameba_d_tools_<os>/). On Windows it is a Cygwin build and needs cygwin1.dll in the SAME directory. We do not bundle it (GPL). Obtain it, then set the CYBERC_AMEBAD_TOOL env var to its full path, or drop it (with cygwin1.dll) in this app's tools/realtek/ directory.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. Realtek AmebaD ImageTool not found. The BW16 / RTL8720DN is flashed by Realtek's upload_image_tool (from the ambiot/ambd_arduino package, under Arduino_package/ameba_d_tools_<os>/). On Windows it is a Cygwin build and needs cygwin1.dll in the SAME directory. We do not bundle it (GPL). Obtain it, then set the CYBERC_AMEBAD_TOOL env var to its full path, or drop it (with cygwin1.dll) in this app's tools/realtek/ directory."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[rtl8720] resolving fw AmebaD bundle..."
+          ],
+          [
+            0,
+            "[verify] km0_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km4_boot_all.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] km0_km4_image2.bin sha256 OK"
+          ],
+          [
+            0,
+            "[verify] imgtool_flashloader_amebad.bin sha256 OK"
+          ],
+          [
+            0,
+            "Nothing was written. Realtek AmebaD ImageTool not found. The BW16 / RTL8720DN is flashed by Realtek's upload_image_tool (from the ambiot/ambd_arduino package, under Arduino_package/ameba_d_tools_<os>/). On Windows it is a Cygwin build and needs cygwin1.dll in the SAME directory. We do not bundle it (GPL). Obtain it, then set the CYBERC_AMEBAD_TOOL env var to its full path, or drop it (with cygwin1.dll) in this app's tools/realtek/ directory."
+          ]
+        ]
+      },
+      "wrong-digest": {
+        "gave": {
+          "busy": false,
+          "message": "Nothing was written. km0_boot_all.bin does not match the SHA-256 this firmware pins, so it is not the file that was meant.",
+          "ok": false,
+          "stopped": "",
+          "verified": false,
+          "wrote": false
+        },
+        "last_said": [
+          0,
+          "Nothing was written. km0_boot_all.bin does not match the SHA-256 this firmware pins, so it is not the file that was meant."
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[rtl8720] resolving fw AmebaD bundle..."
+          ],
+          [
+            0,
+            "[rtl8720] SHA-256 mismatch for km0_boot_all.bin: expected 0000000000000000000000000000000000000000000000000000000000000000, got cc7321cce5e4409bd8077d58422e1214969059bbd40b4eeb0de0a642f40f7282 (pinned firmware integrity check failed \u2014 refusing to flash)"
+          ],
+          [
+            0,
+            "Nothing was written. km0_boot_all.bin does not match the SHA-256 this firmware pins, so it is not the file that was meant."
+          ]
+        ]
+      }
+    }
+  },
+  "made_from": "fakes",
+  "shape": 1
+}
