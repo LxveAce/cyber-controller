@@ -57,13 +57,14 @@
           "pattern": "Connecting\\.{3,}",
           "example": "Connecting...",
           "on": [
+            "write-flash",
             "erase-flash"
           ],
           "source": {
             "excerpt": "sources/esptool/5.6.0/connecting.json",
             "fixed": "Connecting...",
             "reading": {
-              "write-flash": "Also reached on a reconnect at cmds.py:1869-1888 after a possible send. Excluded for writes.",
+              "write-flash": "Initial sync at cmds.py:325-336 prints the connection prompt before write dispatch. A retry after a send at cmds.py:1874-1883 first prints 'Lost connection, retrying...', which must remain unknown to the stop and setup patterns.",
               "erase-flash": "__init__.py:550, cmds.py:420-440,325-345 calls connect before the erase or write can start. This precedes the operation at __init__.py:1174-1180."
             }
           }
@@ -200,13 +201,14 @@
           "pattern": "Probably it is unsupported by this version of esptool\\.",
           "example": "Probably it is unsupported by this version of esptool.",
           "on": [
+            "write-flash",
             "erase-flash"
           ],
           "source": {
             "excerpt": "sources/esptool/5.6.0/unsupported.json",
             "fixed": "Probably it is unsupported",
             "reading": {
-              "write-flash": "Only the erase table uses this continuation. It cannot prove a stop by itself.",
+              "write-flash": "Auto selection at cmds.py:325-345 calls detect_chip before the operation. This is the second line of the fatal error for an unknown ID or magic value.",
               "erase-flash": "Auto selection at cmds.py:325-345 calls detect_chip before the operation. This is the second line of the fatal error for an unknown ID or magic value."
             }
           }
@@ -215,13 +217,14 @@
           "pattern": "Note: Please set a higher baud rate if ESP32-C2 doesn't connect \\(at least 115200 Bd is recommended\\)\\.",
           "example": "Note: Please set a higher baud rate if ESP32-C2 doesn't connect (at least 115200 Bd is recommended).",
           "on": [
+            "write-flash",
             "erase-flash"
           ],
           "source": {
             "excerpt": "sources/esptool/5.6.0/slow-c2.json",
             "fixed": "Please set a higher baud rate",
             "reading": {
-              "write-flash": "The write retry at cmds.py:1869-1888 can reconnect after sending data.",
+              "write-flash": "Initial sync at cmds.py:325-336 adds a baud note for a slow ESP32-C2 on failure before write dispatch. A retry after a send at cmds.py:1874-1883 first prints 'Lost connection, retrying...', which must remain unknown to the stop and setup patterns.",
               "erase-flash": "Initial sync at cmds.py:325-345 fails before the standalone erase. The failure includes this note only for ESP32-C2 below 115200 baud."
             }
           }
@@ -230,14 +233,79 @@
           "pattern": "For troubleshooting steps visit: https://docs\\.espressif\\.com/projects/esptool/en/latest/troubleshooting\\.html",
           "example": "For troubleshooting steps visit: https://docs.espressif.com/projects/esptool/en/latest/troubleshooting.html",
           "on": [
+            "write-flash",
             "erase-flash"
           ],
           "source": {
             "excerpt": "sources/esptool/5.6.0/guide.json",
             "fixed": "For troubleshooting steps visit: ",
             "reading": {
-              "write-flash": "The same guide can follow a serial exception during a write at __init__.py:1375-1383.",
+              "write-flash": "The guide follows a failed sync at cmds.py:325-336. A serial exception also prints it, but its exception and driver note prevent a clean stop. A retry after a send at cmds.py:1874-1883 first prints 'Lost connection, retrying...', which must remain unknown to the stop and setup patterns.",
               "erase-flash": "Initial sync at cmds.py:325-345 fails before the standalone erase. The exact guide also follows a serial exception at __init__.py:1375-1383. Its exception and driver note stay unknown, so that run cannot clear the erase. The URL is defined at loader.py:129-131."
+            }
+          }
+        },
+        {
+          "pattern": "\\(\\[Errno [0-9]+\\] Could not exclusively lock port /[^:\\r\\n]+: \\[Errno [0-9]+\\] [^\\r\\n]+\\)",
+          "example": "([Errno 11] Could not exclusively lock port /dev/ttyUSB0: [Errno 11] Resource temporarily unavailable)",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.6.0/port-error.json",
+            "fixed": "(",
+            "reading": {
+              "write-flash": "loader.py:455-466 requests exclusive access. pySerial 3.5 serial/serialposix.py:332,381-387 fails to lock during open. Only the initial loader wraps the exception in parentheses.",
+              "erase-flash": "loader.py:455-466 requests exclusive access. pySerial 3.5 serial/serialposix.py:332,381-387 fails to lock during open. Only the initial loader wraps the exception in parentheses."
+            }
+          }
+        },
+        {
+          "pattern": "\\(Cannot configure port, something went wrong\\. Original message: [A-Za-z]+Error\\([^\\r\\n]+\\)\\)",
+          "example": "(Cannot configure port, something went wrong. Original message: PermissionError(13, 'A device attached to the system is not functioning.', None, 31))",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.6.0/port-error.json",
+            "fixed": "(",
+            "reading": {
+              "write-flash": "pySerial 3.5 serial/serialwin32.py:80,221-224 reports a settings failure during open. Only the initial loader at loader.py:465-495 wraps the exception this way, before sync.",
+              "erase-flash": "pySerial 3.5 serial/serialwin32.py:80,221-224 reports a settings failure during open. Only the initial loader at loader.py:465-495 wraps the exception this way, before sync."
+            }
+          }
+        },
+        {
+          "pattern": "Connecting\\.\\.\\.NOTE: Failed to get VID/PID of a device on ((?:[Cc][Oo][Mm][0-9]+|/dev/[-A-Za-z0-9_./]+)): Cannot resolve VID/PID for '\\1': not listed by pyserial\\. The device may be unplugged or hidden from this process\\. Using standard reset sequence\\.",
+          "example": "Connecting...NOTE: Failed to get VID/PID of a device on COM7: Cannot resolve VID/PID for 'COM7': not listed by pyserial. The device may be unplugged or hidden from this process. Using standard reset sequence.",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.6.0/unlisted.json",
+            "fixed": "Failed to get VID/PID",
+            "reading": {
+              "write-flash": "Reset selection at loader.py:892-905,850-853 checks the port before sync. esp-pylib 1.2.1 esp_pylib/serial_ports.py:237-240 supplies the reason. The note at esp_pylib/logger.py:760-767 follows the open prompt on the same line. A retry after a send at cmds.py:1874-1883 first prints 'Lost connection, retrying...', which must remain unknown to the stop and setup patterns.",
+              "erase-flash": "Reset selection at loader.py:892-905,850-853 checks the port before sync. esp-pylib 1.2.1 esp_pylib/serial_ports.py:237-240 supplies the reason. The note at esp_pylib/logger.py:760-767 follows the open prompt on the same line."
+            }
+          }
+        },
+        {
+          "pattern": "\\.{35}",
+          "example": "...................................",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.6.0/sync-dots.json",
+            "fixed": ".",
+            "reading": {
+              "write-flash": "Reset selection at loader.py:892-905,850-853 checks the port before sync. The lookup message ends the prompt. Five dots per failed attempt give 35 on the default seven attempts. Dots alone prove no stop. A retry after a send at cmds.py:1874-1883 first prints 'Lost connection, retrying...', which must remain unknown to the stop and setup patterns.",
+              "erase-flash": "Reset selection at loader.py:892-905,850-853 checks the port before sync. The lookup message ends the prompt. Five dots per failed attempt give 35 on the default seven attempts. Dots alone prove no stop."
             }
           }
         }
@@ -352,8 +420,8 @@
       ],
       "stopped_before": [
         {
-          "pattern": "A fatal error occurred: Could not open [^\\r\\n]{1,400}, the port is busy or doesn't exist\\.",
-          "example": "A fatal error occurred: Could not open COM7, the port is busy or doesn't exist.",
+          "pattern": "ERROR: A fatal error occurred: Could not open [^\\r\\n]{1,400}, the port is busy or doesn't exist\\.",
+          "example": "ERROR: A fatal error occurred: Could not open COM7, the port is busy or doesn't exist.",
           "on": [
             "write-flash",
             "erase-flash"
@@ -362,29 +430,30 @@
             "excerpt": "sources/esptool/5.6.0/open.json",
             "fixed": "Could not open ",
             "reading": {
-              "write-flash": "__init__.py:550, cmds.py:420-440,325-345 fails in the initial port constructor (loader.py:465). __init__.py:1372-1374 reports the fatal error. The retry at cmds.py:1869-1888 uses the existing port directly. This precedes the operation at __init__.py:862-868.",
-              "erase-flash": "__init__.py:550, cmds.py:420-440,325-345 fails in the initial port constructor (loader.py:465). __init__.py:1372-1374 reports the fatal error. The retry at cmds.py:1869-1888 uses the existing port directly. This precedes the operation at __init__.py:1174-1180."
+              "write-flash": "__init__.py:550, cmds.py:420-440,325-345 fails in the initial port constructor (loader.py:465). __init__.py:1372-1374 reports the fatal error. The retry at cmds.py:1869-1888 uses the existing port directly. This precedes the operation at __init__.py:862-868. __init__.py:1372-1374 calls die. In esp-pylib 1.2.1, esp_pylib/logger.py:310-313 calls err at 797-803, which prints ERROR: before the message. Seen with esp-pylib 1.0.0, 1.1.0, 1.1.3, 1.1.5, 1.2.0 and 1.2.1.",
+              "erase-flash": "__init__.py:550, cmds.py:420-440,325-345 fails in the initial port constructor (loader.py:465). __init__.py:1372-1374 reports the fatal error. The retry at cmds.py:1869-1888 uses the existing port directly. This precedes the operation at __init__.py:1174-1180. __init__.py:1372-1374 calls die. In esp-pylib 1.2.1, esp_pylib/logger.py:310-313 calls err at 797-803, which prints ERROR: before the message. Seen with esp-pylib 1.0.0, 1.1.0, 1.1.3, 1.1.5, 1.2.0 and 1.2.1."
             }
           }
         },
         {
-          "pattern": "A fatal error occurred: Failed to connect to (?:Espressif device|ESP8266|ESP32(?:-[A-Z0-9]+)?): [^\\r\\n]+",
-          "example": "A fatal error occurred: Failed to connect to ESP32: No serial data received.",
+          "pattern": "ERROR: A fatal error occurred: Failed to connect to (?:Espressif device|ESP8266|ESP32(?:-[A-Z0-9]+)?): [^\\r\\n]+",
+          "example": "ERROR: A fatal error occurred: Failed to connect to ESP32: No serial data received.",
           "on": [
+            "write-flash",
             "erase-flash"
           ],
           "source": {
             "excerpt": "sources/esptool/5.6.0/connect.json",
             "fixed": "Failed to connect to ",
             "reading": {
-              "write-flash": "Also reached on a reconnect at cmds.py:1869-1888 after a possible send. Excluded for writes.",
-              "erase-flash": "__init__.py:550, cmds.py:420-440,325-345 cannot sync with the selected port. The exhausted connection attempts raise the fatal error printed at __init__.py:1372-1374. This precedes the operation at __init__.py:1174-1180."
+              "write-flash": "Initial sync at cmds.py:325-336 raises a fatal error if attempts run out before write dispatch. A retry after a send at cmds.py:1874-1883 first prints 'Lost connection, retrying...', which must remain unknown to the stop and setup patterns. __init__.py:1372-1374 calls die. In esp-pylib 1.2.1, esp_pylib/logger.py:310-313 calls err at 797-803, which prints ERROR: before the message. Seen with esp-pylib 1.0.0, 1.1.0, 1.1.3, 1.1.5, 1.2.0 and 1.2.1.",
+              "erase-flash": "__init__.py:550, cmds.py:420-440,325-345 cannot sync with the selected port. The exhausted connection attempts raise the fatal error printed at __init__.py:1372-1374. This precedes the operation at __init__.py:1174-1180. __init__.py:1372-1374 calls die. In esp-pylib 1.2.1, esp_pylib/logger.py:310-313 calls err at 797-803, which prints ERROR: before the message. Seen with esp-pylib 1.0.0, 1.1.0, 1.1.3, 1.1.5, 1.2.0 and 1.2.1."
             }
           }
         },
         {
-          "pattern": "A fatal error occurred: Unexpected chip (?:ID value [0-9]+|magic value 0x[0-9a-f]{8})\\. Failed to autodetect chip type\\.",
-          "example": "A fatal error occurred: Unexpected chip magic value 0x12345678. Failed to autodetect chip type.",
+          "pattern": "ERROR: A fatal error occurred: Unexpected chip (?:ID value [0-9]+|magic value 0x[0-9a-f]{8})\\. Failed to autodetect chip type\\.",
+          "example": "ERROR: A fatal error occurred: Unexpected chip magic value 0x12345678. Failed to autodetect chip type.",
           "on": [
             "write-flash",
             "erase-flash"
@@ -393,23 +462,24 @@
             "excerpt": "sources/esptool/5.6.0/autodetect.json",
             "fixed": "Failed to autodetect chip type.",
             "reading": {
-              "write-flash": "Only auto selection at __init__.py:550, cmds.py:420-440,325-345 calls detect_chip. An unknown ID or magic value ends detection via __init__.py:1372-1374. A named chip skips detection. This precedes the operation at __init__.py:862-868.",
-              "erase-flash": "Only auto selection at __init__.py:550, cmds.py:420-440,325-345 calls detect_chip. An unknown ID or magic value ends detection via __init__.py:1372-1374. A named chip skips detection. This precedes the operation at __init__.py:1174-1180."
+              "write-flash": "Only auto selection at __init__.py:550, cmds.py:420-440,325-345 calls detect_chip. An unknown ID or magic value ends detection via __init__.py:1372-1374. A named chip skips detection. This precedes the operation at __init__.py:862-868. __init__.py:1372-1374 calls die. In esp-pylib 1.2.1, esp_pylib/logger.py:310-313 calls err at 797-803, which prints ERROR: before the message. Seen with esp-pylib 1.0.0, 1.1.0, 1.1.3, 1.1.5, 1.2.0 and 1.2.1.",
+              "erase-flash": "Only auto selection at __init__.py:550, cmds.py:420-440,325-345 calls detect_chip. An unknown ID or magic value ends detection via __init__.py:1372-1374. A named chip skips detection. This precedes the operation at __init__.py:1174-1180. __init__.py:1372-1374 calls die. In esp-pylib 1.2.1, esp_pylib/logger.py:310-313 calls err at 797-803, which prints ERROR: before the message. Seen with esp-pylib 1.0.0, 1.1.0, 1.1.3, 1.1.5, 1.2.0 and 1.2.1."
             }
           }
         },
         {
-          "pattern": "A fatal error occurred: This chip is (?:ESP8266|ESP32(?:-[A-Z0-9]+)?), not (?:ESP8266|ESP32(?:-[A-Z0-9]+)?)\\. Wrong chip argument\\?",
-          "example": "A fatal error occurred: This chip is ESP32-S3, not ESP32. Wrong chip argument?",
+          "pattern": "ERROR: A fatal error occurred: This chip is (?:ESP8266|ESP32(?:-[A-Z0-9]+)?), not (?:ESP8266|ESP32(?:-[A-Z0-9]+)?)\\. Wrong chip argument\\?",
+          "example": "ERROR: A fatal error occurred: This chip is ESP32-S3, not ESP32. Wrong chip argument?",
           "on": [
+            "write-flash",
             "erase-flash"
           ],
           "source": {
             "excerpt": "sources/esptool/5.6.0/wrong-chip.json",
             "fixed": "This chip is ",
             "reading": {
-              "write-flash": "The write retry at cmds.py:1869-1888 can reconnect after sending data.",
-              "erase-flash": "A named chip at cmds.py:325-345 must pass the identity check in connect before dispatch. A known mismatch raises the fatal error printed at __init__.py:1372-1374."
+              "write-flash": "Initial sync at cmds.py:325-336 rejects a named chip mismatch before write dispatch. A retry after a send at cmds.py:1874-1883 first prints 'Lost connection, retrying...', which must remain unknown to the stop and setup patterns. __init__.py:1372-1374 calls die. In esp-pylib 1.2.1, esp_pylib/logger.py:310-313 calls err at 797-803, which prints ERROR: before the message. Seen with esp-pylib 1.0.0, 1.1.0, 1.1.3, 1.1.5, 1.2.0 and 1.2.1.",
+              "erase-flash": "A named chip at cmds.py:325-345 must pass the identity check in connect before dispatch. A known mismatch raises the fatal error printed at __init__.py:1372-1374. __init__.py:1372-1374 calls die. In esp-pylib 1.2.1, esp_pylib/logger.py:310-313 calls err at 797-803, which prints ERROR: before the message. Seen with esp-pylib 1.0.0, 1.1.0, 1.1.3, 1.1.5, 1.2.0 and 1.2.1."
             }
           }
         }
@@ -418,30 +488,30 @@
         "",
         "Enabling default SPI flash mode...",
         "XMC flash chip boot-up fix successful!",
-        "Warning: XMC flash chip boot-up failure detected! Running XMC25QHxxC startup flow.",
-        "Warning: Could not confirm XMC flash chip boot-up fix. The flash chip may not work.",
-        "Warning: ROM doesn't support changing baud rate. Keeping initial baud rate 115200.",
-        "Warning: Failed to communicate with the flash chip, read/write operations will fail. Try checking the chip connections or removing any other hardware connected to IOs.",
+        "WARNING: XMC flash chip boot-up failure detected! Running XMC25QHxxC startup flow.",
+        "WARNING: Could not confirm XMC flash chip boot-up fix. The flash chip may not work.",
+        "WARNING: ROM doesn't support changing baud rate. Keeping initial baud rate 115200.",
+        "WARNING: Failed to communicate with the flash chip, read/write operations will fail. Try checking the chip connections or removing any other hardware connected to IOs.",
         "Configuring SPI NOR flash mode (SPI)...",
         "Chip type:          ESP32 in Secure Download Mode",
         "MAC:                02:00:00:00:00:00:00:01",
         "BASE MAC:           02:00:00:00:00:01",
         "MAC_EXT:            00:00",
-        "Warning: Stub flasher is not supported in Secure Download Mode, it has been disabled. Set --no-stub to suppress this warning.",
-        "Warning: Stub flasher is not supported on ESP32-C3 with Secure Boot, it has been disabled. Set --no-stub to suppress this warning.",
-        "Warning: Stub flasher has been disabled for compatibility, set --no-stub to suppress this warning.",
-        "Warning: Stub flasher is not yet supported on ESP32-E22, it has been disabled. Set --no-stub to suppress this warning.",
-        "Warning: Could not auto-detect flash size, defaulting to 4MB.",
-        "Note: In case of failure, please set a specific flash size.",
-        "Note: Flash sizes larger than 16MB are not fully supported. Change the flash size argument in case of a failure.",
-        "Note: You can use the erase-region command in ROM bootloader mode to erase a specific region.",
-        "Warning: Image file at 0x1000 is not a valid ESP32 image, so not changing any flash settings.",
-        "Warning: Image file at 0x1000 doesn't look like an image file, so not changing any flash settings.",
-        "Warning: Input bytes are empty.",
+        "WARNING: Stub flasher is not supported in Secure Download Mode, it has been disabled. Set --no-stub to suppress this warning.",
+        "WARNING: Stub flasher is not supported on ESP32-C3 with Secure Boot, it has been disabled. Set --no-stub to suppress this warning.",
+        "WARNING: Stub flasher has been disabled for compatibility, set --no-stub to suppress this warning.",
+        "WARNING: Stub flasher is not yet supported on ESP32-E22, it has been disabled. Set --no-stub to suppress this warning.",
+        "WARNING: Could not auto-detect flash size, defaulting to 4MB.",
+        "NOTE: In case of failure, please set a specific flash size.",
+        "NOTE: Flash sizes larger than 16MB are not fully supported. Change the flash size argument in case of a failure.",
+        "NOTE: You can use the erase-region command in ROM bootloader mode to erase a specific region.",
+        "WARNING: Image file at 0x1000 is not a valid ESP32 image, so not changing any flash settings.",
+        "WARNING: Image file at 0x1000 doesn't look like an image file, so not changing any flash settings.",
+        "WARNING: Input bytes are empty.",
         "Changed data sectors found, fast reflashing...",
         "Reflashing 2 changed sectors at 0x00001000...",
         "No changed sectors found, verifying if data is in flash...",
-        "Note: Data not found in flash, flashing the whole image...",
+        "NOTE: Data not found in flash, flashing the whole image...",
         "'image.bin' at 0x00001000 verified.",
         "Erasing flash memory (this may take a while)...",
         "Erasing flash...",
@@ -474,10 +544,10 @@
         "'image.bin' at 0x00001000 already in flash, skipping write.",
         "Lost connection, retrying...",
         "Waiting for the chip to reconnect",
-        "Note: Flash address 0x00001004 is not aligned to a 0x1000 byte flash sector. 0x4 bytes before this address will be erased.",
-        "Note: Cannot compress file 'image.bin' more than the original size, will flash uncompressed. Compressed size 4107 bytes >= uncompressed 4096 bytes.",
-        "Warning: Security features enabled, so not changing any flash settings.",
-        "Warning: 'image.bin' is empty."
+        "NOTE: Flash address 0x00001004 is not aligned to a 0x1000 byte flash sector. 0x4 bytes before this address will be erased.",
+        "NOTE: Cannot compress file 'image.bin' more than the original size, will flash uncompressed. Compressed size 4107 bytes >= uncompressed 4096 bytes.",
+        "WARNING: Security features enabled, so not changing any flash settings.",
+        "WARNING: 'image.bin' is empty."
       ]
     },
     "5.3.0": {
@@ -535,13 +605,14 @@
           "pattern": "Connecting\\.{3,}",
           "example": "Connecting...",
           "on": [
+            "write-flash",
             "erase-flash"
           ],
           "source": {
             "excerpt": "sources/esptool/5.3.0/connecting.json",
             "fixed": "Connecting...",
             "reading": {
-              "write-flash": "Also reached on a reconnect at cmds.py:1483-1502 after a possible send. Excluded for writes.",
+              "write-flash": "Initial sync at __init__.py:1336-1347 prints the connection prompt before write dispatch. A retry after a send at cmds.py:1488-1497 first prints 'Lost connection, retrying...', which must remain unknown to the stop and setup patterns.",
               "erase-flash": "__init__.py:541,1336-1356 calls connect before the erase or write can start. This precedes the operation at __init__.py:1133-1139."
             }
           }
@@ -678,13 +749,14 @@
           "pattern": "Probably it is unsupported by this version of esptool\\.",
           "example": "Probably it is unsupported by this version of esptool.",
           "on": [
+            "write-flash",
             "erase-flash"
           ],
           "source": {
             "excerpt": "sources/esptool/5.3.0/unsupported.json",
             "fixed": "Probably it is unsupported",
             "reading": {
-              "write-flash": "Only the erase table uses this continuation. It cannot prove a stop by itself.",
+              "write-flash": "Auto selection at __init__.py:1336-1356 calls detect_chip before the operation. This is the second line of the fatal error for an unknown ID or magic value.",
               "erase-flash": "Auto selection at __init__.py:1336-1356 calls detect_chip before the operation. This is the second line of the fatal error for an unknown ID or magic value."
             }
           }
@@ -693,13 +765,14 @@
           "pattern": "Note: Please set a higher baud rate if ESP32-C2 doesn't connect \\(at least 115200 Bd is recommended\\)\\.",
           "example": "Note: Please set a higher baud rate if ESP32-C2 doesn't connect (at least 115200 Bd is recommended).",
           "on": [
+            "write-flash",
             "erase-flash"
           ],
           "source": {
             "excerpt": "sources/esptool/5.3.0/slow-c2.json",
             "fixed": "Please set a higher baud rate",
             "reading": {
-              "write-flash": "The write retry at cmds.py:1483-1502 can reconnect after sending data.",
+              "write-flash": "Initial sync at __init__.py:1336-1347 adds a baud note for a slow ESP32-C2 on failure before write dispatch. A retry after a send at cmds.py:1488-1497 first prints 'Lost connection, retrying...', which must remain unknown to the stop and setup patterns.",
               "erase-flash": "Initial sync at __init__.py:1336-1356 fails before the standalone erase. The failure includes this note only for ESP32-C2 below 115200 baud."
             }
           }
@@ -708,14 +781,79 @@
           "pattern": "For troubleshooting steps visit: https://docs\\.espressif\\.com/projects/esptool/en/latest/troubleshooting\\.html",
           "example": "For troubleshooting steps visit: https://docs.espressif.com/projects/esptool/en/latest/troubleshooting.html",
           "on": [
+            "write-flash",
             "erase-flash"
           ],
           "source": {
             "excerpt": "sources/esptool/5.3.0/guide.json",
             "fixed": "For troubleshooting steps visit: ",
             "reading": {
-              "write-flash": "The same guide can follow a serial exception during a write at __init__.py:1366-1377.",
+              "write-flash": "The guide follows a failed sync at __init__.py:1336-1347. A serial exception also prints it, but its exception and driver note prevent a clean stop. A retry after a send at cmds.py:1488-1497 first prints 'Lost connection, retrying...', which must remain unknown to the stop and setup patterns.",
               "erase-flash": "Initial sync at __init__.py:1336-1356 fails before the standalone erase. The exact guide also follows a serial exception at __init__.py:1366-1377. Its exception and driver note stay unknown, so that run cannot clear the erase."
+            }
+          }
+        },
+        {
+          "pattern": "\\(\\[Errno [0-9]+\\] Could not exclusively lock port /[^:\\r\\n]+: \\[Errno [0-9]+\\] [^\\r\\n]+\\)",
+          "example": "([Errno 11] Could not exclusively lock port /dev/ttyUSB0: [Errno 11] Resource temporarily unavailable)",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.3.0/port-error.json",
+            "fixed": "(",
+            "reading": {
+              "write-flash": "loader.py:425-436 requests exclusive access. pySerial 3.5 serial/serialposix.py:332,381-387 fails to lock during open. Only the initial loader wraps the exception in parentheses.",
+              "erase-flash": "loader.py:425-436 requests exclusive access. pySerial 3.5 serial/serialposix.py:332,381-387 fails to lock during open. Only the initial loader wraps the exception in parentheses."
+            }
+          }
+        },
+        {
+          "pattern": "\\(Cannot configure port, something went wrong\\. Original message: [A-Za-z]+Error\\([^\\r\\n]+\\)\\)",
+          "example": "(Cannot configure port, something went wrong. Original message: PermissionError(13, 'A device attached to the system is not functioning.', None, 31))",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.3.0/port-error.json",
+            "fixed": "(",
+            "reading": {
+              "write-flash": "pySerial 3.5 serial/serialwin32.py:80,221-224 reports a settings failure during open. Only the initial loader at loader.py:435-465 wraps the exception this way, before sync.",
+              "erase-flash": "pySerial 3.5 serial/serialwin32.py:80,221-224 reports a settings failure during open. Only the initial loader at loader.py:435-465 wraps the exception this way, before sync."
+            }
+          }
+        },
+        {
+          "pattern": "Failed to get VID/PID of a device on (?:[Cc][Oo][Mm][0-9]+|/dev/[-A-Za-z0-9_./]+), using standard reset sequence\\.",
+          "example": "Failed to get VID/PID of a device on COM7, using standard reset sequence.",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.3.0/unlisted.json",
+            "fixed": "Failed to get",
+            "reading": {
+              "write-flash": "Reset selection at loader.py:857-870,815-818 checks the port before sync. A failed lookup breaks the prompt onto a new line. A retry after a send at cmds.py:1488-1497 first prints 'Lost connection, retrying...', which must remain unknown to the stop and setup patterns.",
+              "erase-flash": "Reset selection at loader.py:857-870,815-818 checks the port before sync. A failed lookup breaks the prompt onto a new line."
+            }
+          }
+        },
+        {
+          "pattern": "\\.{35}",
+          "example": "...................................",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.3.0/sync-dots.json",
+            "fixed": ".",
+            "reading": {
+              "write-flash": "Reset selection at loader.py:857-870,815-818 checks the port before sync. The lookup message ends the prompt. Five dots per failed attempt give 35 on the default seven attempts. Dots alone prove no stop. A retry after a send at cmds.py:1488-1497 first prints 'Lost connection, retrying...', which must remain unknown to the stop and setup patterns.",
+              "erase-flash": "Reset selection at loader.py:857-870,815-818 checks the port before sync. The lookup message ends the prompt. Five dots per failed attempt give 35 on the default seven attempts. Dots alone prove no stop."
             }
           }
         }
@@ -849,13 +987,14 @@
           "pattern": "A fatal error occurred: Failed to connect to (?:Espressif device|ESP8266|ESP32(?:-[A-Z0-9]+)?): [^\\r\\n]+",
           "example": "A fatal error occurred: Failed to connect to ESP32: No serial data received.",
           "on": [
+            "write-flash",
             "erase-flash"
           ],
           "source": {
             "excerpt": "sources/esptool/5.3.0/connect.json",
             "fixed": "Failed to connect to ",
             "reading": {
-              "write-flash": "Also reached on a reconnect at cmds.py:1483-1502 after a possible send. Excluded for writes.",
+              "write-flash": "Initial sync at __init__.py:1336-1347 raises a fatal error if attempts run out before write dispatch. A retry after a send at cmds.py:1488-1497 first prints 'Lost connection, retrying...', which must remain unknown to the stop and setup patterns.",
               "erase-flash": "__init__.py:541,1336-1356 cannot sync with the selected port. The exhausted connection attempts raise the fatal error printed at __init__.py:1363-1365. This precedes the operation at __init__.py:1133-1139."
             }
           }
@@ -880,13 +1019,14 @@
           "pattern": "A fatal error occurred: This chip is (?:ESP8266|ESP32(?:-[A-Z0-9]+)?), not (?:ESP8266|ESP32(?:-[A-Z0-9]+)?)\\. Wrong chip argument\\?",
           "example": "A fatal error occurred: This chip is ESP32-S3, not ESP32. Wrong chip argument?",
           "on": [
+            "write-flash",
             "erase-flash"
           ],
           "source": {
             "excerpt": "sources/esptool/5.3.0/wrong-chip.json",
             "fixed": "This chip is ",
             "reading": {
-              "write-flash": "The write retry at cmds.py:1483-1502 can reconnect after sending data.",
+              "write-flash": "Initial sync at __init__.py:1336-1347 rejects a named chip mismatch before write dispatch. A retry after a send at cmds.py:1488-1497 first prints 'Lost connection, retrying...', which must remain unknown to the stop and setup patterns.",
               "erase-flash": "A named chip at __init__.py:1336-1356 must pass the identity check in connect before dispatch. A known mismatch raises the fatal error printed at __init__.py:1363-1365."
             }
           }
@@ -1127,13 +1267,14 @@
           "pattern": "Probably it is unsupported by this version of esptool\\.",
           "example": "Probably it is unsupported by this version of esptool.",
           "on": [
+            "write_flash",
             "erase_flash"
           ],
           "source": {
             "excerpt": "sources/esptool/4.7.0/unsupported.json",
             "fixed": "Probably it is unsupported",
             "reading": {
-              "write_flash": "Only the erase table uses this continuation. It cannot prove a stop by itself.",
+              "write_flash": "Auto selection at __init__.py:1013-1033 calls detect_chip before the operation. This is the second line of the fatal error for an unknown ID or magic value.",
               "erase_flash": "Auto selection at __init__.py:1013-1033 calls detect_chip before the operation. This is the second line of the fatal error for an unknown ID or magic value."
             }
           }
@@ -1142,13 +1283,14 @@
           "pattern": "Note: Please set a higher baud rate \\(--baud\\) if ESP32-C2 doesn't connect \\(at least 115200 Bd is recommended\\)\\.",
           "example": "Note: Please set a higher baud rate (--baud) if ESP32-C2 doesn't connect (at least 115200 Bd is recommended).",
           "on": [
+            "write_flash",
             "erase_flash"
           ],
           "source": {
             "excerpt": "sources/esptool/4.7.0/slow-c2.json",
             "fixed": "Please set a higher baud rate",
             "reading": {
-              "write_flash": "Only the erase table uses this optional note.",
+              "write_flash": "Initial sync at __init__.py:1013-1024 adds a baud note for a slow ESP32-C2 on failure before write dispatch.",
               "erase_flash": "Initial sync at __init__.py:1013-1033 fails before the standalone erase. The failure includes this note only for ESP32-C2 below 115200 baud."
             }
           }
@@ -1157,14 +1299,63 @@
           "pattern": "For troubleshooting steps visit: https://docs\\.espressif\\.com/projects/esptool/en/latest/troubleshooting\\.html",
           "example": "For troubleshooting steps visit: https://docs.espressif.com/projects/esptool/en/latest/troubleshooting.html",
           "on": [
+            "write_flash",
             "erase_flash"
           ],
           "source": {
             "excerpt": "sources/esptool/4.7.0/guide.json",
             "fixed": "For troubleshooting steps visit: ",
             "reading": {
-              "write_flash": "The same guide can follow a serial exception during a write at __init__.py:1143-1154.",
+              "write_flash": "The guide follows a failed sync at __init__.py:1013-1024. A serial exception also prints it, but its exception and driver note prevent a clean stop.",
               "erase_flash": "Initial sync at __init__.py:1013-1033 fails before the standalone erase. The exact guide also follows a serial exception at __init__.py:1143-1154. Its exception and driver note stay unknown, so that run cannot clear the erase."
+            }
+          }
+        },
+        {
+          "pattern": "\\(Cannot configure port, something went wrong\\. Original message: [A-Za-z]+Error\\([^\\r\\n]+\\)\\)",
+          "example": "(Cannot configure port, something went wrong. Original message: PermissionError(13, 'A device attached to the system is not functioning.', None, 31))",
+          "on": [
+            "write_flash",
+            "erase_flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/4.7.0/port-error.json",
+            "fixed": "(",
+            "reading": {
+              "write_flash": "pySerial 3.5 serial/serialwin32.py:80,221-224 reports a settings failure during open. Only the initial loader at loader.py:303-336 wraps the exception this way, before sync.",
+              "erase_flash": "pySerial 3.5 serial/serialwin32.py:80,221-224 reports a settings failure during open. Only the initial loader at loader.py:303-336 wraps the exception this way, before sync."
+            }
+          }
+        },
+        {
+          "pattern": "Failed to get PID of a device on (?:[Cc][Oo][Mm][0-9]+|/dev/[-A-Za-z0-9_./]+), using standard reset sequence\\.",
+          "example": "Failed to get PID of a device on COM7, using standard reset sequence.",
+          "on": [
+            "write_flash",
+            "erase_flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/4.7.0/unlisted.json",
+            "fixed": "Failed to get",
+            "reading": {
+              "write_flash": "Reset selection at loader.py:668-682,637 checks the port before sync. A failed lookup breaks the prompt onto a new line.",
+              "erase_flash": "Reset selection at loader.py:668-682,637 checks the port before sync. A failed lookup breaks the prompt onto a new line."
+            }
+          }
+        },
+        {
+          "pattern": "\\.{35}",
+          "example": "...................................",
+          "on": [
+            "write_flash",
+            "erase_flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/4.7.0/sync-dots.json",
+            "fixed": ".",
+            "reading": {
+              "write_flash": "Reset selection at loader.py:668-682,637 checks the port before sync. The lookup message ends the prompt. Five dots per failed attempt give 35 on the default seven attempts. Dots alone prove no stop.",
+              "erase_flash": "Reset selection at loader.py:668-682,637 checks the port before sync. The lookup message ends the prompt. Five dots per failed attempt give 35 on the default seven attempts. Dots alone prove no stop."
             }
           }
         }

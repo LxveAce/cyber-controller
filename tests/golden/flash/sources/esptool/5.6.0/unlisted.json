@@ -1,0 +1,13 @@
+{
+  "shape": 1,
+  "tool": "esptool",
+  "version": "5.6.0",
+  "repository": "espressif/esptool",
+  "tag": "v5.6.0",
+  "commit": "e970488de2c8f1906ca9b08de681b3f9dc58b2d5",
+  "path": "esptool/loader.py",
+  "first": 747,
+  "last": 756,
+  "sha256": "198a5e3088d6173e39a8ca7e2888de3e5bfa59ece3a80de420f8008360c06e23",
+  "prints": "Connecting...NOTE: Failed to get VID/PID of a device on {port}: Cannot resolve VID/PID for '{port}': not listed by pyserial. The device may be unplugged or hidden from this process. Using standard reset sequence."
+}

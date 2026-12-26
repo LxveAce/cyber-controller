@@ -1,0 +1,13 @@
+{
+  "shape": 1,
+  "tool": "esptool",
+  "version": "4.7.0",
+  "repository": "espressif/esptool",
+  "tag": "v4.7.0",
+  "commit": "bff93341542e19ac83d2693ccd08598828c44a21",
+  "path": "esptool/loader.py",
+  "first": 537,
+  "last": 545,
+  "sha256": "5e954eef94fe5c9a3968924f939cee79027c3fe0a8eaf7eafab2510cc7a88875",
+  "prints": "Failed to get PID of a device on {port}, using standard reset sequence."
+}

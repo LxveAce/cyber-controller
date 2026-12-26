@@ -1,0 +1,381 @@
+{
+  "tool": "esptool",
+  "version": "4.7.0",
+  "provenance": "the tool's own text, a made-up board",
+  "paths": "Absolute image paths shortened to file names.",
+  "runs": [
+    {
+      "case": "good write, one file",
+      "command": "write_flash",
+      "exit": 0,
+      "touched": true,
+      "answer": "begun",
+      "lines": [
+        ["before", "esptool.py v4.7.0"],
+        ["before", "Serial port COM7"],
+        ["before", "Connecting..."],
+        ["none", "Chip is ESP32-D0WDQ6 (revision v0.0)"],
+        ["none", "Features: WiFi, BT, Dual Core, Coding Scheme None"],
+        ["proves_nothing", "Crystal is 40MHz"],
+        ["none", "MAC: 00:00:00:00:00:00"],
+        ["proves_nothing", "Uploading stub..."],
+        ["proves_nothing", "Running stub..."],
+        ["proves_nothing", "Stub running..."],
+        ["proves_nothing", "Changing baud rate to 460800"],
+        ["proves_nothing", "Changed."],
+        ["proves_nothing", "Configuring flash size..."],
+        ["proves_nothing", "Auto-detected Flash size: 4MB"],
+        ["none", "Flash will be erased from 0x00010000 to 0x00059fff..."],
+        ["none", "Compressed 300000 bytes to 128878..."],
+        ["none", "Writing at 0x00010000... (12 %)"],
+        ["none", "Writing at 0x00018b0b... (25 %)"],
+        ["writing", "Writing at 0x000220a5... (37 %)"],
+        ["none", "Writing at 0x0002b751... (50 %)"],
+        ["writing", "Writing at 0x00034d94... (62 %)"],
+        ["writing", "Writing at 0x0003e450... (75 %)"],
+        ["writing", "Writing at 0x00047a7f... (87 %)"],
+        ["none", "Writing at 0x00051156... (100 %)"],
+        ["writing", "Wrote 300000 bytes (128878 compressed) at 0x00010000 in 0.0 seconds (effective 396577.6 kbit/s)..."],
+        ["writing", "Hash of data verified."],
+        ["proves_nothing", ""],
+        ["none", "Leaving..."],
+        ["none", "Hard resetting via RTS pin..."]
+      ]
+    },
+    {
+      "case": "port busy",
+      "command": "write_flash",
+      "exit": 2,
+      "touched": false,
+      "answer": "not begun",
+      "lines": [
+        ["before", "esptool.py v4.7.0"],
+        ["before", "Serial port COM7"],
+        ["proves_nothing", ""],
+        ["stopped_before", "A fatal error occurred: Could not open COM7, the port is busy or doesn't exist."],
+        ["before", "(could not open port 'COM7': PermissionError(13, 'Access is denied.', None, 5))"],
+        ["proves_nothing", ""],
+        ["before", "Hint: Check if the port is not used by another task"],
+        ["proves_nothing", ""]
+      ]
+    },
+    {
+      "case": "port busy",
+      "command": "erase_flash",
+      "exit": 2,
+      "touched": false,
+      "answer": "not begun",
+      "lines": [
+        ["before", "esptool.py v4.7.0"],
+        ["before", "Serial port COM7"],
+        ["proves_nothing", ""],
+        ["stopped_before", "A fatal error occurred: Could not open COM7, the port is busy or doesn't exist."],
+        ["before", "(could not open port 'COM7': PermissionError(13, 'Access is denied.', None, 5))"],
+        ["proves_nothing", ""],
+        ["before", "Hint: Check if the port is not used by another task"],
+        ["proves_nothing", ""]
+      ]
+    },
+    {
+      "case": "port not there",
+      "command": "write_flash",
+      "exit": 2,
+      "touched": false,
+      "answer": "not begun",
+      "lines": [
+        ["before", "esptool.py v4.7.0"],
+        ["before", "Serial port COM7"],
+        ["proves_nothing", ""],
+        ["stopped_before", "A fatal error occurred: Could not open COM7, the port is busy or doesn't exist."],
+        ["before", "(could not open port 'COM7': FileNotFoundError(2, 'The system cannot find the file specified.', None, 2))"],
+        ["proves_nothing", ""],
+        ["before", "Hint: Check if the port is correct and ESP connected"],
+        ["proves_nothing", ""]
+      ]
+    },
+    {
+      "case": "driver refuses the settings",
+      "command": "write_flash",
+      "exit": 2,
+      "touched": false,
+      "answer": "not begun",
+      "lines": [
+        ["before", "esptool.py v4.7.0"],
+        ["before", "Serial port COM7"],
+        ["proves_nothing", ""],
+        ["stopped_before", "A fatal error occurred: Could not open COM7, the port is busy or doesn't exist."],
+        ["before", "(Cannot configure port, something went wrong. Original message: PermissionError(13, 'A device attached to the system is not functioning.', None, 31))"],
+        ["proves_nothing", ""]
+      ]
+    },
+    {
+      "case": "no answer",
+      "command": "write_flash",
+      "exit": 2,
+      "touched": false,
+      "answer": "not begun",
+      "lines": [
+        ["before", "esptool.py v4.7.0"],
+        ["before", "Serial port COM7"],
+        ["before", "Connecting......................................"],
+        ["proves_nothing", ""],
+        ["stopped_before", "A fatal error occurred: Failed to connect to ESP32: No serial data received."],
+        ["before", "For troubleshooting steps visit: https://docs.espressif.com/projects/esptool/en/latest/troubleshooting.html"]
+      ]
+    },
+    {
+      "case": "no answer",
+      "command": "erase_flash",
+      "exit": 2,
+      "touched": false,
+      "answer": "not begun",
+      "lines": [
+        ["before", "esptool.py v4.7.0"],
+        ["before", "Serial port COM7"],
+        ["before", "Connecting......................................"],
+        ["proves_nothing", ""],
+        ["stopped_before", "A fatal error occurred: Failed to connect to ESP32: No serial data received."],
+        ["before", "For troubleshooting steps visit: https://docs.espressif.com/projects/esptool/en/latest/troubleshooting.html"]
+      ]
+    },
+    {
+      "case": "no answer, port without usb ids",
+      "command": "erase_flash",
+      "exit": 2,
+      "touched": false,
+      "answer": "not begun",
+      "lines": [
+        ["before", "esptool.py v4.7.0"],
+        ["before", "Serial port COM7"],
+        ["before", "Connecting..."],
+        ["before", "Failed to get PID of a device on COM7, using standard reset sequence."],
+        ["before", "..................................."],
+        ["proves_nothing", ""],
+        ["stopped_before", "A fatal error occurred: Failed to connect to ESP32: No serial data received."],
+        ["before", "For troubleshooting steps visit: https://docs.espressif.com/projects/esptool/en/latest/troubleshooting.html"]
+      ]
+    },
+    {
+      "case": "wrong chip",
+      "command": "write_flash",
+      "exit": 2,
+      "touched": false,
+      "answer": "not begun",
+      "lines": [
+        ["before", "esptool.py v4.7.0"],
+        ["before", "Serial port COM7"],
+        ["before", "Connecting..."],
+        ["proves_nothing", ""],
+        ["stopped_before", "A fatal error occurred: This chip is ESP32-S3 not ESP32. Wrong --chip argument?"]
+      ]
+    },
+    {
+      "case": "wrong chip",
+      "command": "erase_flash",
+      "exit": 2,
+      "touched": false,
+      "answer": "not begun",
+      "lines": [
+        ["before", "esptool.py v4.7.0"],
+        ["before", "Serial port COM7"],
+        ["before", "Connecting..."],
+        ["proves_nothing", ""],
+        ["stopped_before", "A fatal error occurred: This chip is ESP32-S3 not ESP32. Wrong --chip argument?"]
+      ]
+    },
+    {
+      "case": "unknown chip, auto",
+      "command": "write_flash",
+      "exit": 2,
+      "touched": false,
+      "answer": "not begun",
+      "lines": [
+        ["before", "esptool.py v4.7.0"],
+        ["before", "Serial port COM7"],
+        ["before", "Connecting..."],
+        ["before", "Detecting chip type... Unsupported detection protocol, switching and trying again..."],
+        ["before", "Connecting..."],
+        ["before", "Detecting chip type..."],
+        ["stopped_before", "A fatal error occurred: Unexpected chip magic value 0x12345678. Failed to autodetect chip type."],
+        ["before", "Probably it is unsupported by this version of esptool."]
+      ]
+    },
+    {
+      "case": "unknown chip, auto",
+      "command": "erase_flash",
+      "exit": 2,
+      "touched": false,
+      "answer": "not begun",
+      "lines": [
+        ["before", "esptool.py v4.7.0"],
+        ["before", "Serial port COM7"],
+        ["before", "Connecting..."],
+        ["before", "Detecting chip type... Unsupported detection protocol, switching and trying again..."],
+        ["before", "Connecting..."],
+        ["before", "Detecting chip type..."],
+        ["stopped_before", "A fatal error occurred: Unexpected chip magic value 0x12345678. Failed to autodetect chip type."],
+        ["before", "Probably it is unsupported by this version of esptool."]
+      ]
+    },
+    {
+      "case": "cable pulled at block 3, port gone",
+      "command": "write_flash",
+      "exit": 1,
+      "touched": true,
+      "answer": "begun",
+      "lines": [
+        ["before", "esptool.py v4.7.0"],
+        ["before", "Serial port COM7"],
+        ["before", "Connecting..."],
+        ["none", "Chip is ESP32-D0WDQ6 (revision v0.0)"],
+        ["none", "Features: WiFi, BT, Dual Core, Coding Scheme None"],
+        ["proves_nothing", "Crystal is 40MHz"],
+        ["none", "MAC: 00:00:00:00:00:00"],
+        ["proves_nothing", "Uploading stub..."],
+        ["proves_nothing", "Running stub..."],
+        ["proves_nothing", "Stub running..."],
+        ["proves_nothing", "Changing baud rate to 460800"],
+        ["proves_nothing", "Changed."],
+        ["proves_nothing", "Configuring flash size..."],
+        ["proves_nothing", "Auto-detected Flash size: 4MB"],
+        ["none", "Flash will be erased from 0x00001000 to 0x0000afff..."],
+        ["none", "Flash will be erased from 0x00010000 to 0x00059fff..."],
+        ["none", "Warning: Image file at 0x1000 doesn't look like an image file, so not changing any flash settings."],
+        ["none", "Compressed 40000 bytes to 40021..."],
+        ["none", "Writing at 0x00001000... (33 %)"],
+        ["writing", "Writing at 0x00004ff9... (66 %)"],
+        ["none", "Writing at 0x00008ff4... (100 %)"],
+        ["proves_nothing", ""],
+        ["none", "A serial exception error occurred: WriteFile failed (PermissionError(13, 'The device does not recognize the command.', None, 22))"],
+        ["none", "Note: This error originates from pySerial. It is likely not a problem with esptool, but with the hardware connection or drivers."],
+        ["before", "For troubleshooting steps visit: https://docs.espressif.com/projects/esptool/en/latest/troubleshooting.html"]
+      ]
+    },
+    {
+      "case": "erase ends well",
+      "command": "erase_flash",
+      "exit": 0,
+      "touched": true,
+      "answer": "begun",
+      "lines": [
+        ["before", "esptool.py v4.7.0"],
+        ["before", "Serial port COM7"],
+        ["before", "Connecting..."],
+        ["none", "Chip is ESP32-D0WDQ6 (revision v0.0)"],
+        ["none", "Features: WiFi, BT, Dual Core, Coding Scheme None"],
+        ["proves_nothing", "Crystal is 40MHz"],
+        ["none", "MAC: 00:00:00:00:00:00"],
+        ["proves_nothing", "Uploading stub..."],
+        ["proves_nothing", "Running stub..."],
+        ["proves_nothing", "Stub running..."],
+        ["proves_nothing", "Erasing flash (this may take a while)..."],
+        ["writing", "Chip erase completed successfully in 0.0s"],
+        ["none", "Hard resetting via RTS pin..."]
+      ]
+    },
+    {
+      "case": "cable pulled during the erase",
+      "command": "erase_flash",
+      "exit": 1,
+      "touched": true,
+      "answer": "not told",
+      "lines": [
+        ["before", "esptool.py v4.7.0"],
+        ["before", "Serial port COM7"],
+        ["before", "Connecting..."],
+        ["none", "Chip is ESP32-D0WDQ6 (revision v0.0)"],
+        ["none", "Features: WiFi, BT, Dual Core, Coding Scheme None"],
+        ["proves_nothing", "Crystal is 40MHz"],
+        ["none", "MAC: 00:00:00:00:00:00"],
+        ["proves_nothing", "Uploading stub..."],
+        ["proves_nothing", "Running stub..."],
+        ["proves_nothing", "Stub running..."],
+        ["proves_nothing", "Erasing flash (this may take a while)..."],
+        ["proves_nothing", ""],
+        ["none", "A serial exception error occurred: WriteFile failed (PermissionError(13, 'The device does not recognize the command.', None, 22))"],
+        ["none", "Note: This error originates from pySerial. It is likely not a problem with esptool, but with the hardware connection or drivers."],
+        ["before", "For troubleshooting steps visit: https://docs.espressif.com/projects/esptool/en/latest/troubleshooting.html"]
+      ]
+    },
+    {
+      "case": "chip reports the erase failed",
+      "command": "erase_flash",
+      "exit": 2,
+      "touched": true,
+      "answer": "not told",
+      "lines": [
+        ["before", "esptool.py v4.7.0"],
+        ["before", "Serial port COM7"],
+        ["before", "Connecting..."],
+        ["none", "Chip is ESP32-D0WDQ6 (revision v0.0)"],
+        ["none", "Features: WiFi, BT, Dual Core, Coding Scheme None"],
+        ["proves_nothing", "Crystal is 40MHz"],
+        ["none", "MAC: 00:00:00:00:00:00"],
+        ["proves_nothing", "Uploading stub..."],
+        ["proves_nothing", "Running stub..."],
+        ["proves_nothing", "Stub running..."],
+        ["proves_nothing", "Erasing flash (this may take a while)..."],
+        ["proves_nothing", ""],
+        ["none", "A fatal error occurred: Failed to erase flash (result was 0106: Operation or feature not supported)"]
+      ]
+    },
+    {
+      "case": "erased, then every block refused",
+      "command": "write_flash",
+      "exit": 2,
+      "touched": true,
+      "answer": "begun",
+      "lines": [
+        ["before", "esptool.py v4.7.0"],
+        ["before", "Serial port COM7"],
+        ["before", "Connecting..."],
+        ["none", "Chip is ESP32-D0WDQ6 (revision v0.0)"],
+        ["none", "Features: WiFi, BT, Dual Core, Coding Scheme None"],
+        ["proves_nothing", "Crystal is 40MHz"],
+        ["none", "MAC: 00:00:00:00:00:00"],
+        ["proves_nothing", "Uploading stub..."],
+        ["proves_nothing", "Running stub..."],
+        ["proves_nothing", "Stub running..."],
+        ["proves_nothing", "Changing baud rate to 460800"],
+        ["proves_nothing", "Changed."],
+        ["proves_nothing", "Configuring flash size..."],
+        ["proves_nothing", "Auto-detected Flash size: 4MB"],
+        ["proves_nothing", "Erasing flash (this may take a while)..."],
+        ["writing", "Chip erase completed successfully in 0.0s"],
+        ["none", "Warning: Image file at 0x1000 doesn't look like an image file, so not changing any flash settings."],
+        ["none", "Compressed 40000 bytes to 40021..."],
+        ["none", "Writing at 0x00001000... (33 %)"],
+        ["proves_nothing", ""],
+        ["none", "A fatal error occurred: Failed to write compressed data to flash after seq 0 (result was 0106: Operation or feature not supported)"]
+      ]
+    },
+    {
+      "case": "no stub, erased, first block refused",
+      "command": "write_flash",
+      "exit": 2,
+      "touched": true,
+      "answer": "begun",
+      "lines": [
+        ["before", "esptool.py v4.7.0"],
+        ["before", "Serial port COM7"],
+        ["before", "Connecting..."],
+        ["none", "Chip is ESP32-D0WDQ6 (revision v0.0)"],
+        ["none", "Features: WiFi, BT, Dual Core, Coding Scheme None"],
+        ["proves_nothing", "Crystal is 40MHz"],
+        ["none", "MAC: 00:00:00:00:00:00"],
+        ["proves_nothing", "Enabling default SPI flash mode..."],
+        ["proves_nothing", "Configuring flash size..."],
+        ["proves_nothing", "Auto-detected Flash size: 4MB"],
+        ["none", "Flash will be erased from 0x00001000 to 0x0000afff..."],
+        ["none", "Flash will be erased from 0x00010000 to 0x00059fff..."],
+        ["proves_nothing", "Erasing flash..."],
+        ["none", "Warning: Image file at 0x1000 doesn't look like an image file, so not changing any flash settings."],
+        ["none", "Compressed 40000 bytes to 40021..."],
+        ["writing", "Took 0.00s to erase flash block"],
+        ["none", "Writing at 0x00001000... (2 %)"],
+        ["proves_nothing", ""],
+        ["none", "A fatal error occurred: Failed to write compressed data to flash after seq 0 (result was 01060000: Operation or feature not supported)"]
+      ]
+    }
+  ]
+}
