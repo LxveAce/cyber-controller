@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Literal, NoReturn
 
 from src.core import tool_process
-from src.core.firmware.backend import Commit, Stages, Verdict, by_exit_code
+from src.core.firmware.backend import Commit, Stages, Verdict
 from src.core.firmware.outcome import (
     NOT_KNOWN,
     Failed,
@@ -27,6 +27,7 @@ from src.core.firmware.toolrun import (
     ToolEnd,
     commit_of,
     observed_in,
+    tells_of_writes,
 )
 
 if TYPE_CHECKING:
@@ -71,8 +72,19 @@ _RESULT_NOT_KNOWN: Mapping[JobKind, str] = {
     "erase": ("The tool had begun to erase. It ended, but something it started kept its output "
               "open, so its result is not known. Part of what was on the board may be gone."),
 }
+_MAY_STILL_WRITE = ("The tool had begun to write. The app could not see it end, and it may still "
+                    "be writing. Leave the board connected.")
+#: In place of ``_NOT_FINISHED`` where the tool, or something it started, was not seen gone.
+_MAY_GO_ON: Mapping[JobKind, str] = {
+    "flash": _MAY_STILL_WRITE,
+    "flash-file": _MAY_STILL_WRITE,
+    "restore": _MAY_STILL_WRITE,
+    "erase": ("The tool had begun to erase. The app could not see it end, and it may still be "
+              "erasing. Leave the board connected."),
+}
 _FILE_CHANGED = ("A file for this write changed while the tool ran. What is on the board may not "
                  "be what the app checked.")
+_FILES_NOT_CONFIRMED = "The app could not confirm that the files for this write stayed the same."
 
 _NOT_GONE = "not gone"
 _OUTPUT_HELD = "output held"
@@ -167,24 +179,33 @@ def _with(first: str, then: str) -> str:
     return f"{first} {then}" if then else first
 
 
+def _seen_gone(end: Ended | CutShort | NotSeenGone) -> bool:
+    return isinstance(end, Ended) or isinstance(end, CutShort) and end.gone
+
+
+def _stopped_by(end: Ended | CutShort | NotSeenGone) -> str:
+    # A page takes any word here for a stop somebody asked for or the app decided on.
+    if isinstance(end, CutShort):
+        return "" if end.by == "app error" else end.by
+    return _NOT_GONE if isinstance(end, NotSeenGone) else ""
+
+
 def _of_a_backup(end: Ended | CutShort | NotSeenGone | Performed,
-                 ended: Callable[[Ended], Verdict]) -> Written | Failed:
+                 ended: Callable[[Ended], Verdict] | None) -> Written | Failed:
     """It only reads the board, so there is no write to ask about, and it was made or it was
     not."""
     not_done = _NOT_DONE["backup"]
-    if isinstance(end, NotSeenGone):
-        return Failed(_with(not_done, tool_process.NOT_SEEN_GONE), _NOT_GONE)
-    if isinstance(end, CutShort):
-        if end.by == "cancelled":
-            message = f"Cancelled. {not_done}"
-        elif end.by == _OUTPUT_HELD:
-            # That the tool was not seen to end follows below, and stands alone.
-            message = (f"{not_done} The tool ended, but something it started kept its output "
-                       "open.") if end.gone else not_done
-        else:
-            message = f"{not_done} The app stopped the tool before it was done."
-        return Failed(_with(message, "" if end.gone else tool_process.NOT_SEEN_GONE),
-                      _stopped_by(end))
+    if isinstance(end, CutShort | NotSeenGone):
+        stopped = _stopped_by(end)
+        message = f"Cancelled. {not_done}" if stopped == "cancelled" else not_done
+        if not _seen_gone(end):
+            # That the app asked the tool to end, or that the tool ended, is not said beside it.
+            message = f"{message} {tool_process.NOT_SEEN_GONE}"
+        elif stopped == _OUTPUT_HELD:
+            message = f"{message} The tool ended, but something it started kept its output open."
+        elif stopped != "cancelled":
+            message = f"{message} The app stopped the tool before it was done."
+        return Failed(message, stopped)
     verdict = end if isinstance(end, Performed) else ended(end)
     if verdict.ok:
         return Written(verdict.verified, verdict.message)
@@ -199,67 +220,59 @@ def _of_a_door(job: JobKind, end: Performed) -> Outcome:
     return Failed(end.message or _FAILED[job])
 
 
-def _stopped_by(end: CutShort) -> str:
-    # A page takes any word here for a stop somebody asked for or the app decided on.
-    return "" if end.by == "app error" else end.by
-
-
-def _of_a_tool(job: JobKind, end: Ended | CutShort | NotSeenGone, say: Callable[[str], None],
-               ended: Callable[[Ended], Verdict], stages: Mapping[str, Stages] | None,
-               command: Sequence[str]) -> Outcome:
-    commit = commit_of(end, stages, command)
-    how, stopped, not_finished = "ended", "", _NOT_FINISHED
+def _of_a_tool(job: JobKind, end: Ended | CutShort | NotSeenGone,
+               ended: Callable[[Ended], Verdict] | None, stages: Mapping[str, Stages] | None,
+               command: Sequence[str]) -> tuple[Outcome, str]:
+    """The outcome, and what was said of the end that has no place in its words."""
+    commit, observed = commit_of(end, stages, command), observed_in(end, stages, command)
     if isinstance(end, Ended):
         verdict = ended(end)
-        if verdict.ok:
-            return Written(verdict.verified, verdict.message)
-        if commit is Commit.BEGUN or verdict.wrote:
-            return Failed(_with(_FAILED[job], verdict.message))
-        if commit is Commit.NOT_BEGUN:
-            return Refused(_with(_NOT_DONE[job], verdict.message), why="")
-        if verdict.message:
-            say(verdict.message)
-    elif isinstance(end, CutShort):
-        stopped = _stopped_by(end)
-        if end.by != _OUTPUT_HELD:
-            how = "stopped"
-        elif end.gone:
-            not_finished = _RESULT_NOT_KNOWN
-    else:
-        stopped = _NOT_GONE
+        begun = commit is Commit.BEGUN or verdict.wrote
+        if commit is Commit.NOT_BEGUN and not begun:
+            if verdict.ok:
+                return Refused(_NOT_DONE[job], why=""), verdict.message
+            return Refused(_with(_NOT_DONE[job], verdict.message), why=""), ""
+        # A good end with none of the lines the tool prints as it writes shows no write, unless
+        # the tool compared what is on the board itself.
+        if verdict.ok and (begun or verdict.verified or not tells_of_writes(stages, command)):
+            return Written(verdict.verified, verdict.message), ""
+        if begun:
+            return Failed(_with(_FAILED[job], verdict.message)), ""
+        return Unknown(NOT_KNOWN["ended", observed], "", observed), verdict.message
+    how, not_finished = "stopped", _NOT_FINISHED
+    if not _seen_gone(end):
+        how, not_finished = "not gone", _MAY_GO_ON
+    elif _stopped_by(end) == _OUTPUT_HELD:
+        how, not_finished = "ended", _RESULT_NOT_KNOWN
     if commit is Commit.BEGUN:
-        return Failed(not_finished[job], stopped)
-    observed = observed_in(end, stages, command)
-    return Unknown(NOT_KNOWN[how, observed], stopped, observed)
+        return Failed(not_finished[job], _stopped_by(end)), ""
+    return Unknown(NOT_KNOWN[how, observed], _stopped_by(end), observed), ""
 
 
-def _conclude(job: JobKind, end: ToolEnd | Performed, say: Callable[[str], None], *,
-              ended: Callable[[Ended], Verdict] = by_exit_code,
-              stages: Mapping[str, Stages] | None = None,
-              command: Sequence[str] = ()) -> Outcome:
+def _conclude(job: JobKind, end: ToolEnd | Performed, *,
+              ended: Callable[[Ended], Verdict] | None, stages: Mapping[str, Stages] | None,
+              command: Sequence[str]) -> tuple[Outcome, tuple[str, ...]]:
     """What *job* comes to by the *end* of its tool, or by what a door inside the app says of its
-    own write.
+    own write. With it come the lines for the output of the run that its words have no place for.
+    It shows nobody anything, so no page can keep the outcome from its caller.
 
     *ended* judges a tool that ended by itself and was seen gone. *stages* holds what the lines
-    of that version of the tool tell of the write that *command* starts. *say* takes a line for
-    the output of the run, where the words of the outcome have no place for it."""
+    of that version of the tool tell of the write that *command* starts, and None says that there
+    is no table for it. None of the three has a default: a caller that forgot one would have a run
+    that did nothing told as a write that was done."""
     if isinstance(end, NotStarted):
-        return Refused(f"{_NOT_DONE[job]} {end.why}", why="")
+        return Refused(f"{_NOT_DONE[job]} {end.why}", why=""), ()
     if isinstance(end, StoppedBeforeStart):
-        return Refused(f"Cancelled. {_NOT_DONE[job]}", why="cancelled")
+        return Refused(f"Cancelled. {_NOT_DONE[job]}", why="cancelled"), ()
     if job == "backup":
-        return _of_a_backup(end, ended)
+        return _of_a_backup(end, ended), ()
     if isinstance(end, Performed):
-        return _of_a_door(job, end)
-    outcome = _of_a_tool(job, end, say, ended, stages, command)
-    if not end.changed:
-        return outcome
-    if isinstance(outcome, Written):
-        if outcome.message:
-            say(outcome.message)
-        return Failed(_FILE_CHANGED)
-    if isinstance(outcome, Failed):
-        return replace(outcome, message=f"{outcome.message} {_FILE_CHANGED}")
-    # The sentence speaks of a write, which neither a refusal nor an unknown end claims.
-    say(_FILE_CHANGED)
-    return outcome
+        return _of_a_door(job, end), ()
+    outcome, told = _of_a_tool(job, end, ended, stages, command)
+    files = _FILE_CHANGED if end.changed else _FILES_NOT_CONFIRMED if end.unsure else ""
+    if files and isinstance(outcome, Written):
+        outcome, told, files = Failed(files), outcome.message, ""
+    elif files and isinstance(outcome, Failed):
+        outcome, files = replace(outcome, message=f"{outcome.message} {files}"), ""
+    # What is left of it speaks of a write, which neither a refusal nor an unknown end claims.
+    return outcome, tuple(line for line in (told, files) if line)

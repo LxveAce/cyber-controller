@@ -5,9 +5,10 @@ before the start and again after the end. On Windows it holds the files open fro
 digest until the tool was seen gone, and meanwhile no process can write, rename or delete them. On
 POSIX there is no hold: the files lie in a folder that only the app's user can enter, and a process
 of the same user is not kept out. The hold keeps the files and not each folder above them: a
-junction further up can be pointed elsewhere, and the tool then reads another file. The digests are
-looks before and after. A file or a junction that was changed and put back between them is not seen,
-and what the tool read is not proven.
+junction further up can be pointed elsewhere, and the tool then reads another file. A tool that is
+handed a folder reads whatever is there, so what lies in it is counted, last right before the start
+and again after the end. The digests and the counts are looks before and after. What was changed or
+added and put back between them is not seen, and what the tool read is not proven.
 """
 from __future__ import annotations
 
@@ -16,20 +17,32 @@ import logging
 import os
 import re
 import stat
-from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from functools import partial
 from io import FileIO
 from pathlib import Path
 from typing import Literal
 
 from src.core import admission, flash_core, tool_process
 from src.core.firmware.backend import Commit, Stages
+from src.core.tool_process import RawLine
 from src.security.win_acl import Protection
 
 log = logging.getLogger(__name__)
 
 Line = Callable[[str], object]
 CutBy = Literal["silent", "cancelled", "timed out", "output held", "app error"]
+
+#: Stands for what a tool may have printed and nobody read. No proof gets past it.
+_UNREAD = RawLine("", whole=False)
+
+
+def _printed() -> tuple[RawLine, ...]:
+    """The field of an end for the lines as the tool printed them. ``commit_of`` and
+    ``observed_in`` read these, and a check of the output does where a line proves something. They
+    can hold a whole path, so they are never shown, logged or kept. ``said`` is for that."""
+    return field(default=(_UNREAD,), repr=False, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,22 +63,29 @@ class Ended:
     """The tool ended by itself and was seen gone."""
 
     code: int
-    #: The lines the tool printed, without the codes for a terminal, and nothing the app said.
+    #: The lines the tool printed as a person gets them, with names in place of paths, without the
+    #: codes for a terminal, and nothing the app said.
     said: tuple[str, ...]
-    #: The roles of the files that had another digest after the end, could not be read then, or were
-    #: no longer what their path leads to. The tool may have ended with 0 all the same.
+    #: The roles of the files that had another digest after the end or were no longer what their
+    #: path leads to, and "folder" where their folder held a file the app had not checked. The tool
+    #: may have ended with 0 all the same.
     changed: tuple[str, ...] = ()
+    #: Whether a file or the folder could not be looked at after the end.
+    unsure: bool = False
+    printed: tuple[RawLine, ...] = _printed()
 
 
 @dataclass(frozen=True, slots=True)
 class CutShort:
-    """The app ended the tool."""
+    """The app asked the tool to end, or what the tool had started."""
 
     by: CutBy
     said: tuple[str, ...]
     #: Whether the tool and all it started were seen gone.
     gone: bool
     changed: tuple[str, ...] = ()
+    unsure: bool = False
+    printed: tuple[RawLine, ...] = _printed()
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,15 +95,19 @@ class NotSeenGone:
     code: int
     said: tuple[str, ...]
     changed: tuple[str, ...] = ()
+    unsure: bool = False
+    printed: tuple[RawLine, ...] = _printed()
 
 
 ToolEnd = NotStarted | StoppedBeforeStart | Ended | CutShort | NotSeenGone
 
-#: How the runner answers for a tool that the app ended. They are numbers that a tool can end with
-#: by itself, so an answer has to be one of these and not equal to one.
-_CUTS: tuple[tuple[tool_process.Cut, CutBy], ...] = (
+#: How the runner answers for a tool that the app asked to end, and None for no answer. They are
+#: numbers that a tool can end with by itself, so an answer has to be one of these and not equal to
+#: one.
+_CUTS: tuple[tuple[tool_process.Cut | None, CutBy], ...] = (
     (tool_process.SILENT, "silent"), (tool_process.CANCELLED, "cancelled"),
-    (tool_process.TIMED_OUT, "timed out"), (tool_process.OUTPUT_HELD, "output held"))
+    (tool_process.TIMED_OUT, "timed out"), (tool_process.OUTPUT_HELD, "output held"),
+    (None, "app error"))
 
 
 def run_tool(command: tool_process.Command, on_line: Line, *, name: str, silence: float,
@@ -101,7 +125,8 @@ def run_tool(command: tool_process.Command, on_line: Line, *, name: str, silence
     if not isinstance(command.touches, tool_process.Touch):
         raise TypeError("A command that writes a board needs a pass and is no command for "
                         "run_tool.")
-    end = _run(command, on_line, name=name, silence=silence, echo=echo, env=env, whole=whole)
+    end = _run(command, on_line, tool_process.Seen(), name=name, silence=silence, echo=echo,
+               env=env, whole=whole)
     _tell_exit(on_line, end)
     return end
 
@@ -120,36 +145,47 @@ def run_write(admitted: admission.Admitted, port: str, on_line: Line, *, name: s
     """
     entry = admission.enter(admitted, admission.Door.TOOL, port)
     held: dict[str, FileIO] = {}
-    may_run = False
-    try:
+    seen = tool_process.Seen()
+
+    def look() -> None:
         if entry.files:
             _look_at(entry.folder, entry.files)
-            _compare(entry.files, held)
-        may_run = True
-        end = _run(tool_process.Command(entry.argv, entry.mark), on_line, name=name,
-                   silence=silence, echo=echo, env=env, whole=whole)
-        may_run = isinstance(end, NotSeenGone) or isinstance(end, CutShort) and not end.gone
-        # Only now: where an interrupt comes with this line, the files are closed all the same.
+
+    try:
+        look()
+        _compare(entry.files, held)
+        end = _run(tool_process.Command(entry.argv, entry.mark), on_line, seen, name=name,
+                   silence=silence, echo=echo, env=env, whole=whole, at_the_start=look)
         _tell_exit(on_line, end)
         if isinstance(end, Ended | CutShort | NotSeenGone):
-            end = replace(end, changed=_changed(entry.files, held))
+            changed, unsure = _changed(entry.folder, entry.files, held)
+            end = replace(end, changed=changed, unsure=unsure)
         return end
     except _NotAsChecked as refused:
         return NotStarted(str(refused))
-    except (tool_process.TargetChanged, tool_process.StaleMark):
-        may_run = False
-        raise
     finally:
-        if may_run:
-            _still_held.extend(held.values())
-        else:
-            for file in held.values():
-                file.close()
+        _let_go(held.values(), seen)
 
 
 #: The files of the runs that were not seen gone. What is left of such a tool may still read them,
-#: so they stay open until the app ends.
+#: so they stay open until it is seen gone, or else until the app ends.
 _still_held: list[FileIO] = []
+
+
+def _let_go(files: Iterable[FileIO], seen: tool_process.Seen) -> None:
+    """Close *files* once nothing is left of the run that *seen* is of, which can be now."""
+    files = tuple(files)
+
+    def close() -> None:
+        for file in files:
+            file.close()
+        _still_held[:] = [file for file in _still_held if not file.closed]
+
+    _still_held.extend(files)
+    if seen.gone:
+        close()
+    elif seen.left is not None:
+        seen.left.once_gone(close)
 
 
 class _NotAsChecked(Exception):
@@ -182,15 +218,21 @@ def _look_at(folder: object, files: Mapping[str, admission.Staged]) -> None:
         if not closed:
             raise _NotAsChecked(_NOT_CLOSED)
         top = Path(os.path.abspath(folder.path))
-        checked = [Path(os.path.abspath(staged.path)) for staged in files.values()]
-        if not all(path.is_relative_to(top) for path in checked):
+        if not all(Path(os.path.abspath(staged.path)).is_relative_to(top)
+                   for staged in files.values()):
             raise _NotAsChecked(_NOT_SEEN)
-        for found in _files_under(top):
-            if not any(_is_the_file(found, path) for path in checked):
-                raise _NotAsChecked(_NOT_CHECKED)
+        if _holds_another(folder, files):
+            raise _NotAsChecked(_NOT_CHECKED)
     except OSError as error:
         log.warning("the folder of a write could not be looked at", exc_info=True)
         raise _NotAsChecked(_NOT_SEEN) from error
+
+
+def _holds_another(folder: Protection, files: Mapping[str, admission.Staged]) -> bool:
+    """Whether *folder* holds a file that is none of *files*."""
+    checked = [Path(os.path.abspath(staged.path)) for staged in files.values()]
+    return not all(any(_is_the_file(found, path) for path in checked)
+                   for found in _files_under(Path(os.path.abspath(folder.path))))
 
 
 def _is_the_file(found: Path, checked: Path) -> bool:
@@ -229,22 +271,29 @@ def _compare(files: Mapping[str, admission.Staged], held: dict[str, FileIO]) -> 
                             "changed.") from error
 
 
-def _changed(files: Mapping[str, admission.Staged], held: Mapping[str, FileIO]) -> tuple[str, ...]:
-    """The roles of *files* that have another digest now, or cannot be read, or whose path leads to
-    another file than the one that is held."""
-    changed = []
-    for role, staged in files.items():
+def _changed(folder: object, files: Mapping[str, admission.Staged],
+             held: Mapping[str, FileIO]) -> tuple[tuple[str, ...], bool]:
+    """The roles of *files* that have another digest now, or whose path leads to another file than
+    the one that is held, and "folder" where *folder* holds one more. And whether any of it could
+    not be looked at: what that was is not known, so it is not said to have changed."""
+    def same(role: str) -> bool:
         file = held.get(role)
+        return _digest(files[role].path, file) == files[role].sha256 and (
+            file is None
+            or os.path.samestat(os.fstat(file.fileno()), os.stat(files[role].path)))
+
+    looks = {role: partial(same, role) for role in files}
+    if files:
+        looks["folder"] = lambda: not _holds_another(folder, files)
+    changed, unsure = [], False
+    for what, unchanged in looks.items():
         try:
-            same = _digest(staged.path, file) == staged.sha256 and (
-                file is None
-                or os.path.samestat(os.fstat(file.fileno()), os.stat(staged.path)))
+            if not unchanged():
+                changed.append(what)
         except OSError:
-            log.warning("the %s file of a write could not be read after it", role, exc_info=True)
-            same = False
-        if not same:
-            changed.append(role)
-    return tuple(changed)
+            log.warning("the %s of a write could not be looked at after it", what, exc_info=True)
+            unsure = True
+    return tuple(changed), unsure
 
 
 def _digest(path: str, held: FileIO | None) -> str:
@@ -291,48 +340,48 @@ def _opened_on_windows(path: str, _flags: int) -> int:
         raise
 
 
-def _run(command: tool_process.Command, on_line: Line, *, name: str, silence: float, echo: str,
-         env: Mapping[str, str] | None, whole: float | None) -> ToolEnd:
-    noted: list[str] = []
-    handed_on = 0
+def _run(command: tool_process.Command, on_line: Line, seen: tool_process.Seen, *, name: str,
+         silence: float, echo: str, env: Mapping[str, str] | None, whole: float | None,
+         at_the_start: Callable[[], object] = lambda: None) -> ToolEnd:
+    """*seen* is filled as the run goes. *at_the_start* is called last before the tool is started,
+    and what it raises is raised on."""
+    said: list[str] = []
 
     def heard(line: str) -> None:
-        nonlocal handed_on
         of_the_app = isinstance(line, (tool_process.CommandEcho, tool_process.RunnerNotice))
-        kind = type(line) if of_the_app else str
-        noted.append(kind(flash_core._plain(line)))
-        on_line(noted[-1])
-        handed_on += 1
+        line = (type(line) if of_the_app else str)(flash_core._plain(line))
+        if not of_the_app:
+            said.append(line)
+        on_line(line)
+        if isinstance(line, tool_process.CommandEcho):
+            at_the_start()
 
-    code = None
     try:
         code = tool_process.run(command, heard, echo=echo or "$ " + " ".join(command), name=name,
-                                silence=silence, env=env, whole=whole)
+                                silence=silence, env=env, whole=whole, seen=seen)
     except Exception as error:
-        # The runner raises these two before it starts a tool, with no more said than the echo.
-        # Later on they can only come from on_line, and a tool was started.
-        if (isinstance(error, (tool_process.TargetChanged, tool_process.StaleMark))
-                and len(noted) < 2):
+        # Once a tool was started these can only come from on_line, and would say that none was.
+        if not seen.started and isinstance(error, (
+                tool_process.TargetChanged, tool_process.StaleMark, _NotAsChecked)):
             raise
-        log.exception("the run of %s ended in an error of the app", name)
-        _tell(on_line, tool_process.RunnerNotice(f"[error] {error}"))
+        code = seen.code
+        log.exception("the run of %s met an error of the app", name)
+        # Without the words of the error, which can name a file by its whole path.
+        _tell(on_line, tool_process.RunnerNotice(
+            f"[error] The app failed in the run of {name} ({type(error).__name__})."))
 
-    notice = noted[-1] if noted and isinstance(noted[-1], tool_process.RunnerNotice) else ""
-    if notice.startswith(tool_process.CANCELLED_MARK):
-        return StoppedBeforeStart()
-    if code is tool_process.NOT_STARTED or code is None and notice.startswith("[error] "):
+    if code is tool_process.NOT_STARTED:
         return NotStarted(f"The program {name} could not be started.")
-    if code is None and not handed_on:
+    if not seen.started and code is tool_process.CANCELLED:
+        return StoppedBeforeStart()
+    if not seen.started and code is None:
         return NotStarted(f"The app failed before it started {name}.")
-    said = tuple(line for line in noted if type(line) is str)
-    if code is None:
-        # The runner ends the tool when it raises, and does not say whether it saw it gone.
-        return CutShort("app error", said, gone=False)
-    gone = flash_core.stream_result(code, noted).seen_gone
+    printed = tuple(RawLine(flash_core._plain(line.text), line.whole) for line in seen.lines)
+    lines = {"said": tuple(said), "printed": printed if seen.all_read else (*printed, _UNREAD)}
     for cut, by in _CUTS:
         if code is cut:
-            return CutShort(by, said, gone)
-    return Ended(code, said) if gone else NotSeenGone(code, said)
+            return CutShort(by, gone=seen.gone, **lines)
+    return (Ended if seen.gone else NotSeenGone)(code, **lines)
 
 
 def _tell_exit(on_line: Line, end: ToolEnd) -> None:
@@ -363,16 +412,23 @@ def _table_of(stages: Mapping[str, Stages] | None, command: Sequence[str]) -> St
     return stages[longest[0]] if len(longest) == 1 else None
 
 
-def _lines(end: Ended | CutShort | NotSeenGone) -> list[str]:
-    return [line for line in end.said if line.strip()]
+def tells_of_writes(stages: Mapping[str, Stages] | None, command: Sequence[str]) -> bool:
+    """Whether *stages* names a line that *command* prints as it writes."""
+    table = _table_of(stages, command)
+    return table is not None and bool(table.writing)
 
 
-def _read_whole(line: str) -> bool:
-    return len(line) <= _READ_OF_A_LINE
+def _lines(end: Ended | CutShort | NotSeenGone) -> list[RawLine]:
+    """The lines that tell something, or may have."""
+    return [line for line in end.printed if line.text.strip() or not line.whole]
 
 
-def _fits(line: str, patterns: tuple[str, ...]) -> bool:
-    return any(re.fullmatch(pattern, line[:_READ_OF_A_LINE]) for pattern in patterns)
+def _read_whole(line: RawLine) -> bool:
+    return line.whole and len(line.text) <= _READ_OF_A_LINE
+
+
+def _fits(line: RawLine, patterns: tuple[str, ...]) -> bool:
+    return any(re.fullmatch(pattern, line.text[:_READ_OF_A_LINE]) for pattern in patterns)
 
 
 def commit_of(end: ToolEnd, stages: Mapping[str, Stages] | None,
@@ -380,7 +436,8 @@ def commit_of(end: ToolEnd, stages: Mapping[str, Stages] | None,
     """Whether the write of *command* had begun when its run ended so. *stages* are the tables of
     the version of the tool that ran, by command.
 
-    A line that tells of a write counts in every kind of end. That no such line came proves
+    A line that tells of a write counts in every kind of end, also one that was cut off or could not
+    be read to its last byte. Such a line shows nothing else. That no line of a write came proves
     nothing. Only a tool that ended by itself, was seen gone and said that it stopped before its
     write shows that none had begun, and only where the table knows every line it printed, those
     after the stop too: a line it does not know may tell of a write."""
@@ -402,11 +459,10 @@ def commit_of(end: ToolEnd, stages: Mapping[str, Stages] | None,
 def observed_in(end: ToolEnd, stages: Mapping[str, Stages] | None,
                 command: Sequence[str]) -> Literal["no_write_seen", "nothing_told"]:
     """What was seen of the write where ``commit_of`` cannot tell. "no_write_seen" needs a table
-    for *command* and the whole output of the tool, each line read to its end."""
+    for *command* and all that the tool printed up to its last look, each line read to its end. A
+    tool that was not seen gone may have printed more since."""
     table = _table_of(stages, command)
-    all_came = isinstance(end, Ended) or (
-        isinstance(end, CutShort) and end.gone and end.by != "app error")
-    if table is None or not all_came:
+    if table is None or isinstance(end, NotStarted | StoppedBeforeStart):
         return "nothing_told"
     if any(not _read_whole(line) or _fits(line, table.writing) for line in _lines(end)):
         return "nothing_told"

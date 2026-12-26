@@ -10,7 +10,8 @@ import os
 import stat
 import sys
 import threading
-from dataclasses import FrozenInstanceError
+import time
+from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
 
 import pytest
@@ -31,7 +32,15 @@ from src.core.firmware.toolrun import (
     run_write,
 )
 from src.core.flash_core import _plain
-from src.core.tool_process import Command, CommandEcho, PortChanged, RunnerNotice, StaleMark, Touch
+from src.core.tool_process import (
+    Command,
+    CommandEcho,
+    PortChanged,
+    RawLine,
+    RunnerNotice,
+    StaleMark,
+    Touch,
+)
 from src.security.win_acl import Protection, secure_dir
 from tests.golden.flash.proofs import table
 
@@ -43,18 +52,32 @@ WIPES = Stages(before=(r"Connecting\.+",), writing=("Wiping",), stopped_before=(
 STAGES = {"send": SENDS, "wipe": WIPES}
 SEND = ("demo", "--port", PORT, "send", "app.bin")
 
+#: What an end holds of a tool that nobody read to its end.
+UNREAD = RawLine("", False)
+
+
+def whole(said) -> dict:
+    """The lines of an end that were all read, and each to its line end."""
+    return {"said": tuple(said), "printed": tuple(RawLine(line, True) for line in said)}
+
+
+def ended(code: int, said) -> Ended:
+    return Ended(code, **whole(said))
+
+
 #: Each kind of end of a tool that was started.
 RAN = {
-    "ended": lambda said: Ended(1, said),
-    "ended with 0": lambda said: Ended(0, said),
-    "cancelled": lambda said: CutShort("cancelled", said, gone=True),
-    "output held": lambda said: CutShort("output held", said, gone=True),
-    "silent, not seen gone": lambda said: CutShort("silent", said, gone=False),
-    "app error": lambda said: CutShort("app error", said, gone=False),
-    "not seen gone": lambda said: NotSeenGone(1, said),
+    "ended": lambda said: ended(1, said),
+    "ended with 0": lambda said: ended(0, said),
+    "cancelled": lambda said: CutShort("cancelled", gone=True, **whole(said)),
+    "output held": lambda said: CutShort("output held", gone=True, **whole(said)),
+    "silent, not seen gone": lambda said: CutShort("silent", gone=False, **whole(said)),
+    "not seen gone": lambda said: NotSeenGone(1, **whole(said)),
+    "app error": lambda said: CutShort("app error", said, gone=True, printed=(
+        *(RawLine(line, True) for line in said), UNREAD)),
 }
 BY_ITSELF = ("ended", "ended with 0")
-ALL_READ = (*BY_ITSELF, "cancelled", "output held")
+ALL_READ = tuple(ran for ran in RAN if ran != "app error")
 
 
 @pytest.mark.parametrize("end", [NotStarted("The program demo could not be started."),
@@ -105,6 +128,8 @@ def test_only_a_tool_that_ended_by_itself_and_said_so_stopped_before_its_write(r
     ("Wrong chip", "Block 1 ", "sent"),
     ("A line with No port P1 in it",),
     ("Block 1 sent and more",),
+    ("Connecting...", " No port P1 "),
+    ("Connecting... ", "No port P1"),
 ])
 def test_what_the_table_does_not_show_is_not_told(ran, said):
     assert commit_of(RAN[ran](said), STAGES, SEND) is Commit.NOT_TOLD
@@ -115,6 +140,41 @@ def test_what_the_table_does_not_show_is_not_told(ran, said):
 def test_no_write_was_seen_only_where_all_the_output_was_read(ran, said):
     assert observed_in(RAN[ran](said), STAGES, SEND) == (
         "no_write_seen" if ran in ALL_READ else "nothing_told")
+
+
+@pytest.mark.parametrize("ran", RAN)
+@pytest.mark.parametrize("cut", ["No port P1", "Connecting...", "Chip is d", "", "  "])
+@pytest.mark.parametrize("place", [0, 1, 2])
+def test_a_line_that_did_not_come_whole_shows_nothing_but_a_write(ran, cut, place):
+    """The rest of it may have told of one."""
+    end = RAN[ran](("Connecting...", "No port P1"))
+    lines = [*end.printed]
+    lines.insert(place, RawLine(cut, False))
+
+    end = replace(end, printed=tuple(lines))
+    assert commit_of(end, STAGES, SEND) is Commit.NOT_TOLD
+    assert observed_in(end, STAGES, SEND) == "nothing_told"
+
+    end = replace(end, printed=(*lines, RawLine("Block 1 sent", False)))
+    assert commit_of(end, STAGES, SEND) is Commit.BEGUN
+
+
+def test_what_is_shown_proves_nothing():
+    """A path that was put in short can read like a line of the tool."""
+    shown = ("Connecting...", "No port P1")
+    printed = (RawLine("Connecting...", True), RawLine("C:/work/No port P1", True))
+
+    assert commit_of(Ended(1, shown, printed=printed), STAGES, SEND) is Commit.NOT_TOLD
+    assert commit_of(Ended(1, ("Block 1 sent",), printed=printed), STAGES, SEND) is Commit.NOT_TOLD
+    for end in (Ended(1, shown), CutShort("cancelled", shown, True), NotSeenGone(1, shown)):
+        assert commit_of(end, STAGES, SEND) is Commit.NOT_TOLD
+        assert observed_in(end, STAGES, SEND) == "nothing_told"
+
+
+def test_a_record_that_is_logged_shows_no_line_as_it_was_printed():
+    end = Ended(1, ("app.bin",), printed=(RawLine("C:/Users/Robin/app.bin", True),))
+
+    assert "Robin" not in f"{end!r} {end}"
 
 
 @pytest.mark.parametrize("ran", RAN)
@@ -137,7 +197,7 @@ def test_a_version_with_no_table_borrows_none(ran):
     (("demo", "sender", "--send", "C:/send"), "Block 1 sent", Commit.NOT_TOLD),
 ])
 def test_a_line_is_read_by_the_command_that_was_run(command, said, commit):
-    end = Ended(1, (said,))
+    end = ended(1, (said,))
 
     assert commit_of(end, STAGES, command) is commit
     assert observed_in(end, STAGES, ("demo", "read")) == "nothing_told"
@@ -155,11 +215,11 @@ def test_a_line_is_read_by_the_command_that_was_run(command, said, commit):
 def test_of_two_commands_the_one_with_more_words_holds(command, commit):
     stages = {"send": WIPES, "wipe": SENDS, "usb send": SENDS, "": SENDS}
 
-    assert commit_of(Ended(1, ("Block 1 sent",)), stages, command) is commit
+    assert commit_of(ended(1, ("Block 1 sent",)), stages, command) is commit
 
 
 def test_two_commands_with_as_many_words_hold_nothing_for_a_line_of_both():
-    end = Ended(1, ("No port P1",))
+    end = ended(1, ("No port P1",))
 
     assert commit_of(end, STAGES, ("demo", "send", "wipe")) is Commit.NOT_TOLD
     assert observed_in(end, STAGES, ("demo", "send", "wipe")) == "nothing_told"
@@ -168,8 +228,8 @@ def test_two_commands_with_as_many_words_hold_nothing_for_a_line_of_both():
 def test_a_line_is_read_in_its_first_512_signs():
     stages = {"send": Stages(writing=("a{512}",))}
 
-    assert commit_of(Ended(0, ("a" * 600,)), stages, SEND) is Commit.BEGUN
-    assert commit_of(Ended(0, ("a" * 511,)), stages, SEND) is Commit.NOT_TOLD
+    assert commit_of(ended(0, ("a" * 600,)), stages, SEND) is Commit.BEGUN
+    assert commit_of(ended(0, ("a" * 511,)), stages, SEND) is Commit.NOT_TOLD
 
 
 @pytest.mark.parametrize("said", [
@@ -179,14 +239,14 @@ def test_a_line_is_read_in_its_first_512_signs():
     ("No port P1", "Connecting" + "." * 600 + "Block 1 sent"),
 ], ids=["a line ahead of the stop", "the stop itself", "a stop of 513", "a line after the stop"])
 def test_a_line_too_long_to_be_read_whole_does_not_show_that_no_write_came(said):
-    end = Ended(1, said)
+    end = ended(1, said)
 
     assert commit_of(end, STAGES, SEND) is Commit.NOT_TOLD
     assert observed_in(end, STAGES, SEND) == "nothing_told"
 
 
 def test_a_line_of_512_signs_is_read_whole():
-    end = Ended(1, ("No port " + "P" * 504,))
+    end = ended(1, ("No port " + "P" * 504,))
 
     assert commit_of(end, STAGES, SEND) is Commit.NOT_BEGUN
     assert observed_in(end, STAGES, SEND) == "no_write_seen"
@@ -195,7 +255,7 @@ def test_a_line_of_512_signs_is_read_whole():
 def test_a_line_that_is_blank_only_as_far_as_it_is_read_is_not_skipped():
     said = (" " * 512 + "What is this?", "No port P1")
 
-    assert commit_of(Ended(1, said), STAGES, SEND) is Commit.NOT_TOLD
+    assert commit_of(ended(1, said), STAGES, SEND) is Commit.NOT_TOLD
 
 
 def test_a_record_of_an_end_cannot_be_changed():
@@ -225,9 +285,9 @@ def replayed(root: Path) -> list[tuple[str, Commit, str]]:
         lines = run.lines[1:] if run.lines and run.lines[0].startswith("$ ") else run.lines
         said = tuple(map(_plain, lines))
         if isinstance(run.end, str):
-            end = CutShort(run.end, said, run.gone)
+            end = CutShort(run.end, gone=run.gone, **whole(said))
         else:
-            end = (Ended if run.gone else NotSeenGone)(run.end, said)
+            end = (Ended if run.gone else NotSeenGone)(run.end, **whole(said))
         found.append((run.made_by, commit_of(end, versions[run.tool, run.version], run.argv),
                       run.shows))
     return found
@@ -460,8 +520,8 @@ class Page:
 
 
 def errors_told(page: Page) -> list[str]:
-    return [line for line in page.heard
-            if type(line) is RunnerNotice and line == "[error] The page is gone."]
+    return [line for line in page.heard if type(line) is RunnerNotice
+            and line == "[error] The app failed in the run of demo (RuntimeError)."]
 
 
 NOT_FOUND = NotStarted("The program demo could not be started.")
@@ -473,8 +533,8 @@ FAILED_FIRST = NotStarted("The app failed before it started demo.")
     ("$ ", FAILED_FIRST),
     ("[error] ", NOT_FOUND),
     ("[cancelled] ", StoppedBeforeStart()),
-    ("Connecting", CutShort("app error", ("Connecting...",), gone=False)),
-    ("[ended] ", CutShort("app error", (), gone=False)),
+    ("Connecting", CutShort("app error", ("Connecting...",), gone=True)),
+    ("[ended] ", CutShort("silent", (), gone=True)),
 ])
 def test_an_error_of_the_page_is_told_once_and_ends_the_tool(
         start, witness, tmp_path, caplog, at, expected, ever_after):
@@ -493,6 +553,38 @@ def test_an_error_of_the_page_is_told_once_and_ends_the_tool(
     assert any(record.exc_info[1] is page.error for record in caplog.records if record.exc_info)
 
 
+def test_an_error_of_the_page_at_the_last_line_leaves_the_tool_its_end(start):
+    page = Page("Done", RuntimeError("The page is gone."), ever_after=True)
+
+    end = start(child("print('Done', end=''); raise SystemExit(3)"), page)
+
+    assert end == Ended(3, ("Done",)) and len(errors_told(page)) == 1
+    assert end.printed == (RawLine("Done", False),)
+
+
+def test_what_was_read_before_the_page_failed_can_show_a_write_and_never_that_none_came(start):
+    script = "import os; os.write(1, b'Connecting...\\n{}'); " + WAITS
+    page = Page("Connecting", RuntimeError("The page is gone."))
+
+    wrote = start(child(script.format("Block 1 sent\\n")), page)
+    page.failed = False
+    not_told = start(child(script.format("No port P1\\n")), page)
+
+    assert wrote.gone and commit_of(wrote, STAGES, SEND) is Commit.BEGUN
+    assert not_told.gone and commit_of(not_told, STAGES, SEND) is Commit.NOT_TOLD
+    assert observed_in(not_told, STAGES, SEND) == "nothing_told"
+
+
+def test_an_error_of_the_page_shows_no_path(start, tmp_path):
+    path = str(tmp_path / "app.bin")
+    page = Page("app.bin", OSError(28, "No space left on device", path))
+
+    start(child("import sys; print(sys.argv[1])", path), page)
+
+    assert page.failed and not [line for line in page.heard if str(tmp_path) in line
+                                or repr(str(tmp_path))[1:-1] in line]
+
+
 def test_an_error_of_the_page_at_the_exit_line_changes_nothing(start, caplog):
     page = Page("[exit", RuntimeError("The page is gone."))
 
@@ -505,7 +597,7 @@ def test_an_error_of_the_page_at_the_exit_line_changes_nothing(start, caplog):
 def test_an_error_that_would_say_nothing_was_started_does_not_leave_a_run(start, error):
     end = start(child(SAYS + WAITS), Page("Connecting", error))
 
-    assert end == CutShort("app error", ("Connecting...",), gone=False)
+    assert end == CutShort("app error", ("Connecting...",), gone=True)
 
 
 def test_an_error_before_the_echo_starts_no_tool(start, witness):
@@ -918,8 +1010,9 @@ def test_no_other_program_can_change_a_file_while_the_tool_runs(work, tmp_path, 
 @pytest.mark.parametrize("how, held", [
     ("ended", False), ("cancelled", False), ("not started", False), ("stopped", False),
     ("another board", False), ("spent", False),
-    ("cancelled, not seen gone", True), ("app error", True), ("interrupt", True),
-    ("interrupt at the exit", False)])
+    ("app error", False), ("interrupt", False), ("interrupt at the exit", False),
+    ("cancelled, not seen gone", True), ("app error, not seen gone", True),
+    ("interrupt, not seen gone", True)])
 def test_the_files_are_let_go_only_when_nothing_can_still_read_them(
         work, tmp_path, monkeypatch, how, held):
     if how.endswith("not seen gone"):
@@ -936,8 +1029,9 @@ def test_the_files_are_let_go_only_when_nothing_can_still_read_them(
         "app error": ("Connecting", RuntimeError("The page is gone.")),
         "interrupt": ("Connecting", KeyboardInterrupt()),
         "interrupt at the exit": ("[exit ", KeyboardInterrupt()),
-    }.get(how, ("never", RuntimeError())))
+    }.get(how.removesuffix(", not seen gone"), ("never", RuntimeError())))
     raised = {"another board": PortChanged, "spent": StaleMark, "interrupt": KeyboardInterrupt,
+              "interrupt, not seen gone": KeyboardInterrupt,
               "interrupt at the exit": KeyboardInterrupt}
 
     def on_line(line):
@@ -953,6 +1047,21 @@ def test_the_files_are_let_go_only_when_nothing_can_still_read_them(
             work.write(argv, on_line)
 
     assert work.refuses() == (ALL if held else [])
+
+
+@on_windows
+def test_the_files_are_let_go_as_soon_as_the_tool_is_seen_gone_after_all(work, monkeypatch):
+    left = []
+    with monkeypatch.context() as patched, tool_process.for_work(threading.Event(), left):
+        not_seen_gone(patched)
+        assert work.write(child(SAYS)) == NotSeenGone(0, ("Connecting...",))
+        assert work.refuses() == ALL
+
+    (tree,) = left
+    while not tree.gone():
+        time.sleep(0.01)
+    assert work.refuses() == [] and toolrun._still_held == []
+    tree.close()
 
 
 REWRITES = "import sys; open(sys.argv[1], 'wb').write(b'other'); "
@@ -979,7 +1088,7 @@ def test_a_file_that_changed_during_the_run_is_named(work, monkeypatch, ended):
     assert end == {
         0: Ended(0, said, ("app",)), 1: Ended(1, said, ("app",)),
         "cancelled": CutShort("cancelled", said, True, ("app",)),
-        "app error": CutShort("app error", said, False, ("app",)),
+        "app error": CutShort("app error", said, True, ("app",)),
         "not seen gone": NotSeenGone(0, said, ("app",))}[ended]
 
 
@@ -1001,7 +1110,8 @@ def test_a_path_that_leads_to_another_file_after_the_run_is_named(tmp_path):
     assert end == Ended(0, ("Another image",), changed=("app", "boot"))
 
 
-def test_a_file_that_cannot_be_read_after_the_run_is_named(work, monkeypatch, caplog):
+def test_a_file_that_cannot_be_read_after_the_run_is_not_said_to_have_changed(
+        work, monkeypatch, caplog):
     digest, asked = hashlib.file_digest, []
 
     def fails_at_the_third(file, name):
@@ -1012,8 +1122,55 @@ def test_a_file_that_cannot_be_read_after_the_run_is_named(work, monkeypatch, ca
 
     monkeypatch.setattr(hashlib, "file_digest", fails_at_the_third)
 
-    assert work.write(child(SAYS)) == Ended(0, ("Connecting...",), changed=("app",))
+    assert work.write(child(SAYS)) == Ended(0, ("Connecting...",), unsure=True)
     assert len(asked) == 4 and isinstance(caplog.records[-1].exc_info[1], OSError)
+
+
+ADDS = [
+    lambda folder: (folder / "other.bin").write_bytes(b""),
+    lambda folder: link_to_a_folder(folder / "elsewhere", folder.parent / "behind"),
+]
+
+
+@pytest.mark.parametrize("add", ADDS, ids=["a file", "a link to a folder"])
+def test_a_file_added_while_the_page_shows_the_command_starts_no_tool(work, witness, add):
+    end = work.write(leaves(witness), lambda line: type(line) is CommandEcho and add(work.folder))
+
+    assert end == NOT_CHECKED and not witness.exists() and work.mark._why_not() == ""
+    assert toolrun._still_held == []
+
+
+@pytest.mark.parametrize("add", ADDS, ids=["a file", "a link to a folder"])
+@pytest.mark.parametrize("at", ["Connecting", "[exit "])
+def test_a_file_added_while_the_tool_runs_counts_as_a_change(work, add, at):
+    end = work.write(child(SAYS), lambda line: line.startswith(at) and add(work.folder))
+
+    assert end == Ended(0, ("Connecting...",), changed=("folder",))
+
+
+@pytest.mark.parametrize("fails_at, expected", [
+    (2, NOT_SEEN), (3, Ended(0, ("Connecting...",), unsure=True))], ids=["the start", "the end"])
+def test_a_folder_that_cannot_be_counted_again(work, monkeypatch, caplog, fails_at, expected):
+    scandir, asked = os.scandir, []
+
+    def refuses(path):
+        if Path(path) == work.folder:
+            asked.append(path)
+            if len(asked) == fails_at:
+                raise PermissionError(13, "Access is denied")
+        return scandir(path)
+
+    monkeypatch.setattr(os, "scandir", refuses)
+
+    assert work.write(child(SAYS)) == expected
+    assert isinstance(caplog.records[-1].exc_info[1], PermissionError)
+
+
+def test_a_write_with_no_files_counts_no_folder(tmp_path):
+    (tmp_path / "other.bin").write_bytes(b"")
+    given = a_pass(child(SAYS), folder=Protection(str(tmp_path), applied=True, failed=False))
+
+    assert run_write(given, PORT, print, name="demo", silence=60) == Ended(0, ("Connecting...",))
 
 
 def test_an_erase_needs_no_folder(tmp_path):

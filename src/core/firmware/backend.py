@@ -127,7 +127,8 @@ class Verdict:
 
 
 def by_exit_code(end: Ended) -> Verdict:
-    """Good on code 0. A code does not tell whether a write had begun, so neither does this."""
+    """Good on code 0, for a tool whose code is known to tell it. A code does not tell whether a
+    write had begun, so neither does this."""
     return Verdict(ok=end.code == 0)
 
 
@@ -191,9 +192,16 @@ class Backend:
     #: By the exact version of the tool, then by the command as its table names it. With no table
     #: for a version or a command, the lines tell nothing.
     stages: Mapping[str, Mapping[str, Stages]] = MappingProxyType({})
-    ended: Callable[[Ended], Verdict] = by_exit_code
+    #: How a tool that ended by itself did. There is no default: a good end is told to a person as
+    #: a write that was done, so a backend says itself what shows it, ``by_exit_code`` too.
+    ended: Callable[[Ended], Verdict] | None = None
     #: The write of a backend that starts no tool for it.
     perform: Callable[..., object] | None = None
+
+    def __post_init__(self) -> None:
+        plans = (self.plan_flash, self.plan_backup, self.plan_restore, self.plan_erase)
+        if any(plans) and self.ended is None and self.perform is None:
+            raise ValueError(f"{self.name} starts a tool and does not say how its end is judged")
 
 
 @cache

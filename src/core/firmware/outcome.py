@@ -28,6 +28,12 @@ NOT_KNOWN: Mapping[tuple[str, str], str] = MappingProxyType({
         "not known."),
     ("ended", "nothing_told"): (
         "The tool ended without a result. Whether the board changed is not known."),
+    ("not gone", "no_write_seen"): (
+        "The app could not see the tool end, and it may still hold the port. No write was observed "
+        "so far; whether the board changed is not known."),
+    ("not gone", "nothing_told"): (
+        "The app could not see the tool end, and it may still hold the port. Whether the board "
+        "changed is not known."),
 })
 
 

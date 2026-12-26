@@ -164,7 +164,19 @@ def test_nothing_that_a_later_step_fills_is_filled():
         assert {field: getattr(record, field) for field in later} == {
             field: getattr(fresh, field) for field in later}, name
     assert [getattr(fresh, field) for field in later] == [
-        frozenset(), None, None, None, None, {}, backend.by_exit_code, None]
+        frozenset(), None, None, None, None, {}, None, None]
+
+
+def test_a_backend_that_starts_a_tool_says_how_its_end_is_judged():
+    """A default would tell a person of a write that nothing shows."""
+    def plans(asked):
+        raise AssertionError("nothing is planned here")
+
+    for job in ("plan_flash", "plan_backup", "plan_restore", "plan_erase"):
+        with pytest.raises(ValueError, match="x starts a tool"):
+            Backend("x", "X", **{job: plans})
+        assert Backend("x", "X", ended=backend.by_exit_code, **{job: plans}).ended
+        assert Backend("x", "X", perform=plans, **{job: plans}).ended is None
 
 
 def test_a_commit_is_never_taken_for_true_or_false():

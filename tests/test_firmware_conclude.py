@@ -4,6 +4,7 @@ event say no more than was seen of the run.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 from collections import Counter
@@ -18,7 +19,7 @@ import pytest
 
 from src.core import flash_core, flash_engine, tool_process
 from src.core.firmware import pipeline
-from src.core.firmware.backend import Commit, Stages, Verdict
+from src.core.firmware.backend import Commit, Stages, Verdict, by_exit_code
 from src.core.firmware.outcome import Failed, Outcome, Performed, Refused, Unknown, Written
 from src.core.firmware.pipeline import JobKind, Result, _conclude
 from src.core.firmware.toolrun import (
@@ -31,6 +32,7 @@ from src.core.firmware.toolrun import (
     ToolEnd,
     commit_of,
 )
+from src.core.tool_process import RawLine
 
 ROOT = Path(__file__).resolve().parent.parent
 RECORD = json.loads((ROOT / "tests/golden/flash/endings/esptool.json").read_text(encoding="utf-8"))
@@ -69,8 +71,19 @@ OUTPUT_HELD = {
     "backup": ("No backup was made. The tool ended, but something it started kept its output "
                "open."),
 }
+MAY_WRITE = ("The tool had begun to write. The app could not see it end, and it may still be "
+             "writing. Leave the board connected.")
+#: The same where the tool, or something it started, was not seen gone.
+MAY_GO_ON = {
+    "flash": MAY_WRITE,
+    "flash-file": MAY_WRITE,
+    "restore": MAY_WRITE,
+    "erase": ("The tool had begun to erase. The app could not see it end, and it may still be "
+              "erasing. Leave the board connected."),
+}
 CHANGED = ("A file for this write changed while the tool ran. What is on the board may not be what "
            "the app checked.")
+NOT_CONFIRMED = "The app could not confirm that the files for this write stayed the same."
 SENTENCES = {
     ("stopped", "no_write_seen"): ("The tool was stopped. No write was observed; whether the board "
                                    "changed is not known."),
@@ -79,6 +92,11 @@ SENTENCES = {
                                  "the board changed is not known."),
     ("ended", "nothing_told"): ("The tool ended without a result. Whether the board changed is not "
                                 "known."),
+    ("not gone", "no_write_seen"): ("The app could not see the tool end, and it may still hold the "
+                                    "port. No write was observed so far; whether the board changed "
+                                    "is not known."),
+    ("not gone", "nothing_told"): ("The app could not see the tool end, and it may still hold the "
+                                   "port. Whether the board changed is not known."),
 }
 
 STAGES = {"send": Stages(before=("Connecting",), writing=(r"Block \d+ sent",),
@@ -93,27 +111,46 @@ SAID = {
 NOT_SEEN_TO_BEGIN = (SAID[Commit.NOT_BEGUN], SAID[Commit.NOT_TOLD])
 WORDS = "The tool said why."
 BAD = Verdict(False, message=WORDS)
+#: What an end holds of a tool that nobody read to its end.
+UNREAD = RawLine("", False)
+
+
+def lines(said, *, read: bool = True) -> dict:
+    """The lines of an end, each to its line end, and all of them where they were *read*."""
+    printed = tuple(RawLine(line, True) for line in said)
+    return {"said": tuple(said), "printed": printed if read else (*printed, UNREAD)}
+
+
+def ended(code: int, said, changed=(), unsure=False) -> Ended:
+    return Ended(code, changed=changed, unsure=unsure, **lines(said))
+
+
+def cut_short(by: CutBy, said, gone: bool, changed=(), unsure=False) -> CutShort:
+    return CutShort(by, gone=gone, changed=changed, unsure=unsure,
+                    **lines(said, read=by != "app error"))
+
+
+def not_seen_gone(code: int, said, changed=(), unsure=False) -> NotSeenGone:
+    return NotSeenGone(code, changed=changed, unsure=unsure, **lines(said))
 
 
 def concluded(job: JobKind, end: ToolEnd | Performed, verdict: Verdict | None = None,
-              stages: dict | None = STAGES) -> tuple[Outcome, list[str]]:
-    """The outcome of *end*, and what the lines of the run got. Only a tool that ended by itself
+              stages: dict | None = STAGES) -> tuple[Outcome, tuple[str, ...]]:
+    """The outcome of *end*, and what the lines of the run get. Only a tool that ended by itself
     and was seen gone is judged, so asking for a *verdict* on another end fails."""
-    said: list[str] = []
-
-    def ended(of: Ended) -> Verdict:
+    def judged(of: Ended) -> Verdict:
         assert of is end and verdict is not None, f"a verdict was asked for {of}"
         return verdict
 
-    return _conclude(job, end, said.append, ended=ended, stages=stages, command=SEND), said
+    return _conclude(job, end, ended=judged, stages=stages, command=SEND)
 
 
 @pytest.mark.parametrize("job", JOBS)
 def test_a_tool_that_never_started_did_nothing(job):
     assert concluded(job, NotStarted("The program demo could not be started.")) == (
-        Refused(f"{NOT_DONE[job]} The program demo could not be started.", why=""), [])
+        Refused(f"{NOT_DONE[job]} The program demo could not be started.", why=""), ())
     assert concluded(job, StoppedBeforeStart()) == (
-        Refused(f"Cancelled. {NOT_DONE[job]}", why="cancelled"), [])
+        Refused(f"Cancelled. {NOT_DONE[job]}", why="cancelled"), ())
 
 
 @pytest.mark.parametrize("verified", [True, False])
@@ -121,47 +158,85 @@ def test_a_tool_that_never_started_did_nothing(job):
 @pytest.mark.parametrize("commit", Commit)
 @pytest.mark.parametrize("code", [0, 1])
 @pytest.mark.parametrize("job", WRITES)
-def test_a_good_verdict_is_a_write_whatever_the_code(job, code, commit, message, verified):
-    end = Ended(code, SAID[commit])
+def test_a_good_verdict_is_a_write_where_nothing_speaks_against_it(
+        job, code, commit, message, verified):
+    """The lines that say that nothing began win. Without a line of the write a good end shows
+    none, unless the tool compared the board with its file."""
+    end, good = ended(code, SAID[commit]), Verdict(True, verified, message)
+    told = (message,) if message else ()
 
     assert commit_of(end, STAGES, SEND) is commit
-    assert concluded(job, end, Verdict(True, verified, message)) == (Written(verified, message), [])
+    assert concluded(job, end, good) == (
+        (Refused(NOT_DONE[job], why=""), told) if commit is Commit.NOT_BEGUN
+        else (Written(verified, message), ()) if commit is Commit.BEGUN or verified
+        else (Unknown(SENTENCES["ended", "no_write_seen"], observed="no_write_seen"), told))
+
+
+@pytest.mark.parametrize("stages", [
+    None, {}, {"read": STAGES["send"]}, {"send": Stages(before=("Connecting",))},
+], ids=["no table", "an empty one", "another command", "no line of a write"])
+@pytest.mark.parametrize("commit", Commit)
+@pytest.mark.parametrize("job", WRITES)
+def test_a_good_verdict_stands_where_no_table_names_a_line_of_the_write(job, commit, stages):
+    assert concluded(job, ended(0, SAID[commit]), Verdict(True, message=WORDS), stages) == (
+        Written(False, WORDS), ())
+
+
+@pytest.mark.parametrize("commit", Commit)
+@pytest.mark.parametrize("job", WRITES)
+def test_a_good_verdict_that_says_it_wrote_needs_no_line_of_the_write(job, commit):
+    assert concluded(job, ended(0, SAID[commit]), Verdict(True, wrote=True)) == (
+        Written(False), ())
+
+
+@pytest.mark.parametrize("said, expected", [
+    (("Connecting", "Block 1 sent"), Written(False)),
+    ((), Unknown(SENTENCES["ended", "nothing_told"])),
+])
+@pytest.mark.parametrize("job", WRITES)
+def test_a_last_line_that_was_cut_off_changes_no_good_end(job, said, expected):
+    end = ended(0, said)
+    cut = replace(end, printed=(*end.printed, RawLine("Do", False)))
+
+    assert concluded(job, cut, Verdict(True)) == (expected, ())
+    assert concluded(job, cut, Verdict(True, True)) == (Written(True), ())
+    assert concluded(job, cut, Verdict(True), stages=None) == (Written(False), ())
 
 
 @pytest.mark.parametrize("code", [0, 1])
 @pytest.mark.parametrize("job", WRITES)
 def test_a_bad_verdict_failed_only_where_the_lines_or_the_verdict_show_a_write(job, code):
-    begun, not_begun, not_told = (Ended(code, SAID[commit]) for commit in (
+    begun, not_begun, not_told = (ended(code, SAID[commit]) for commit in (
         Commit.BEGUN, Commit.NOT_BEGUN, Commit.NOT_TOLD))
 
-    assert concluded(job, begun, BAD) == (Failed(f"{FAILED[job]} {WORDS}"), [])
-    assert concluded(job, not_begun, BAD) == (Refused(f"{NOT_DONE[job]} {WORDS}", why=""), [])
+    assert concluded(job, begun, BAD) == (Failed(f"{FAILED[job]} {WORDS}"), ())
+    assert concluded(job, not_begun, BAD) == (Refused(f"{NOT_DONE[job]} {WORDS}", why=""), ())
     assert concluded(job, not_told, BAD) == (
-        Unknown(SENTENCES["ended", "no_write_seen"], observed="no_write_seen"), [WORDS])
+        Unknown(SENTENCES["ended", "no_write_seen"], observed="no_write_seen"), (WORDS,))
     for end in (begun, not_begun, not_told):
         assert concluded(job, end, BAD, stages=None) == (
-            Unknown(SENTENCES["ended", "nothing_told"]), [WORDS])
+            Unknown(SENTENCES["ended", "nothing_told"]), (WORDS,))
 
 
 @pytest.mark.parametrize("stages", [STAGES, None], ids=["a table", "no table"])
 @pytest.mark.parametrize("commit", Commit)
 @pytest.mark.parametrize("job", WRITES)
 def test_a_verdict_that_says_it_wrote_comes_before_the_lines(job, commit, stages):
-    end = Ended(0, SAID[commit])
+    end = ended(0, SAID[commit])
 
     assert concluded(job, end, replace(BAD, wrote=True), stages) == (
-        Failed(f"{FAILED[job]} {WORDS}"), [])
+        Failed(f"{FAILED[job]} {WORDS}"), ())
 
 
 @pytest.mark.parametrize("job", WRITES)
 def test_a_bad_verdict_with_no_words_adds_none(job):
     bad = Verdict(False)
 
-    assert concluded(job, Ended(1, SAID[Commit.BEGUN]), bad) == (Failed(FAILED[job]), [])
-    assert concluded(job, Ended(1, SAID[Commit.NOT_BEGUN]), bad) == (
-        Refused(NOT_DONE[job], why=""), [])
-    assert concluded(job, Ended(1, SAID[Commit.NOT_TOLD]), bad) == (
-        Unknown(SENTENCES["ended", "no_write_seen"], observed="no_write_seen"), [])
+    assert concluded(job, ended(1, SAID[Commit.BEGUN]), bad) == (Failed(FAILED[job]), ())
+    assert concluded(job, ended(1, SAID[Commit.NOT_BEGUN]), bad) == (
+        Refused(NOT_DONE[job], why=""), ())
+    assert concluded(job, ended(1, SAID[Commit.NOT_TOLD]), bad) == (
+        Unknown(SENTENCES["ended", "no_write_seen"], observed="no_write_seen"), ())
 
 
 @pytest.mark.parametrize("gone", [True, False])
@@ -169,72 +244,81 @@ def test_a_bad_verdict_with_no_words_adds_none(job):
 @pytest.mark.parametrize("job", WRITES)
 def test_a_run_cut_short_failed_only_where_it_had_begun(job, by, gone):
     stopped = "" if by == "app error" else by
-    how = "ended" if by == "output held" else "stopped"
-    begun = OUTPUT_HELD if by == "output held" and gone else NOT_FINISHED
-    observed = "no_write_seen" if gone and by != "app error" else "nothing_told"
+    how, begun = ("not gone", MAY_GO_ON) if not gone else (
+        ("ended", OUTPUT_HELD) if by == "output held" else ("stopped", NOT_FINISHED))
+    observed = "no_write_seen" if by != "app error" else "nothing_told"
 
-    assert concluded(job, CutShort(by, SAID[Commit.BEGUN], gone)) == (
-        Failed(begun[job], stopped), [])
+    assert concluded(job, cut_short(by, SAID[Commit.BEGUN], gone)) == (
+        Failed(begun[job], stopped), ())
     for said in NOT_SEEN_TO_BEGIN:
-        end = CutShort(by, said, gone)
+        end = cut_short(by, said, gone)
         assert commit_of(end, STAGES, SEND) is Commit.NOT_TOLD
         assert concluded(job, end) == (
-            Unknown(SENTENCES[how, observed], stopped, observed), [])
+            Unknown(SENTENCES[how, observed], stopped, observed), ())
         assert concluded(job, end, stages=None) == (
-            Unknown(SENTENCES[how, "nothing_told"], stopped), [])
+            Unknown(SENTENCES[how, "nothing_told"], stopped), ())
 
 
 @pytest.mark.parametrize("code", [0, 1])
 @pytest.mark.parametrize("job", WRITES)
 def test_a_tool_not_seen_gone_failed_only_where_it_had_begun(job, code):
-    assert concluded(job, NotSeenGone(code, SAID[Commit.BEGUN])) == (
-        Failed(NOT_FINISHED[job], "not gone"), [])
+    assert concluded(job, not_seen_gone(code, SAID[Commit.BEGUN])) == (
+        Failed(MAY_GO_ON[job], "not gone"), ())
     for said in NOT_SEEN_TO_BEGIN:
-        end = NotSeenGone(code, said)
+        end = not_seen_gone(code, said)
         assert commit_of(end, STAGES, SEND) is Commit.NOT_TOLD
         assert concluded(job, end) == (
-            Unknown(SENTENCES["ended", "nothing_told"], "not gone"), [])
+            Unknown(SENTENCES["not gone", "no_write_seen"], "not gone", "no_write_seen"), ())
+        assert concluded(job, end, stages=None) == (
+            Unknown(SENTENCES["not gone", "nothing_told"], "not gone"), ())
 
 
 @pytest.mark.parametrize("job", WRITES)
 def test_a_door_inside_the_app_says_itself_how_its_write_ended(job):
     assert concluded(job, Performed(True, Commit.BEGUN, verified=True, message=WORDS)) == (
-        Written(True, WORDS), [])
+        Written(True, WORDS), ())
     for opened in (True, False):
         assert concluded(job, Performed(False, Commit.NOT_BEGUN, opened, message=WORDS)) == (
-            Refused(WORDS, why="", opened=opened), [])
+            Refused(WORDS, why="", opened=opened), ())
     assert concluded(job, Performed(False, Commit.BEGUN, opened=True, message=WORDS)) == (
-        Failed(WORDS), [])
+        Failed(WORDS), ())
 
 
 @pytest.mark.parametrize("job", WRITES)
 def test_a_door_with_no_words_for_a_bad_end_still_says_what_it_was(job):
-    assert concluded(job, Performed(False, Commit.NOT_BEGUN)) == (
-        Refused(NOT_DONE[job], why=""), [])
-    assert concluded(job, Performed(False, Commit.BEGUN)) == (Failed(FAILED[job]), [])
+    for opened in (True, False):
+        assert concluded(job, Performed(False, Commit.NOT_BEGUN, opened)) == (
+            Refused(NOT_DONE[job], why="", opened=opened), ())
+    assert concluded(job, Performed(False, Commit.BEGUN)) == (Failed(FAILED[job]), ())
 
 
 @pytest.mark.parametrize("job", WRITES)
-def test_a_file_that_changed_is_told_of_in_the_outcome_only_where_something_was_written(job):
-    begun, not_begun, not_told = (Ended(0, SAID[commit], changed=("app",)) for commit in (
+@pytest.mark.parametrize("found, words", [
+    ({"changed": ("app",)}, CHANGED), ({"changed": ("folder",)}, CHANGED),
+    ({"unsure": True}, NOT_CONFIRMED), ({"changed": ("app",), "unsure": True}, CHANGED),
+], ids=["changed", "a file more", "not looked at", "both"])
+def test_what_became_of_the_files_is_in_the_outcome_only_where_something_was_written(
+        job, found, words):
+    begun, not_begun, not_told = (ended(0, SAID[commit], **found) for commit in (
         Commit.BEGUN, Commit.NOT_BEGUN, Commit.NOT_TOLD))
-    cut = CutShort("silent", SAID[Commit.BEGUN], gone=True, changed=("app", "table"))
 
-    for end in (begun, not_begun, not_told):
-        assert concluded(job, end, Verdict(True, True, WORDS)) == (Failed(CHANGED), [WORDS])
-        assert concluded(job, end, Verdict(True)) == (Failed(CHANGED), [])
-    assert concluded(job, begun, BAD) == (Failed(f"{FAILED[job]} {WORDS} {CHANGED}"), [])
-    assert concluded(job, cut) == (Failed(f"{NOT_FINISHED[job]} {CHANGED}", "silent"), [])
-    assert concluded(job, NotSeenGone(0, SAID[Commit.BEGUN], changed=("app",))) == (
-        Failed(f"{NOT_FINISHED[job]} {CHANGED}", "not gone"), [])
+    assert concluded(job, begun, Verdict(True, message=WORDS)) == (Failed(words), (WORDS,))
+    assert concluded(job, not_told, Verdict(True, True, WORDS)) == (Failed(words), (WORDS,))
+    assert concluded(job, begun, Verdict(True)) == (Failed(words), ())
+    assert concluded(job, begun, BAD) == (Failed(f"{FAILED[job]} {WORDS} {words}"), ())
+    assert concluded(job, cut_short("silent", SAID[Commit.BEGUN], True, **found)) == (
+        Failed(f"{NOT_FINISHED[job]} {words}", "silent"), ())
+    assert concluded(job, not_seen_gone(0, SAID[Commit.BEGUN], **found)) == (
+        Failed(f"{MAY_GO_ON[job]} {words}", "not gone"), ())
     assert concluded(job, not_begun, BAD) == (
-        Refused(f"{NOT_DONE[job]} {WORDS}", why=""), [CHANGED])
+        Refused(f"{NOT_DONE[job]} {WORDS}", why=""), (words,))
+    assert concluded(job, not_begun, Verdict(True)) == (Refused(NOT_DONE[job], why=""), (words,))
     assert concluded(job, not_told, BAD) == (
-        Unknown(SENTENCES["ended", "no_write_seen"], observed="no_write_seen"), [WORDS, CHANGED])
-    assert concluded(job, replace(cut, said=())) == (
-        Unknown(SENTENCES["stopped", "no_write_seen"], "silent", "no_write_seen"), [CHANGED])
-    assert concluded(job, NotSeenGone(0, (), changed=("app",))) == (
-        Unknown(SENTENCES["ended", "nothing_told"], "not gone"), [CHANGED])
+        Unknown(SENTENCES["ended", "no_write_seen"], observed="no_write_seen"), (WORDS, words))
+    assert concluded(job, cut_short("silent", (), True, **found)) == (
+        Unknown(SENTENCES["stopped", "no_write_seen"], "silent", "no_write_seen"), (words,))
+    assert concluded(job, not_seen_gone(0, (), **found)) == (
+        Unknown(SENTENCES["not gone", "no_write_seen"], "not gone", "no_write_seen"), (words,))
 
 
 @pytest.mark.parametrize("commit", Commit)
@@ -246,31 +330,31 @@ def test_a_backup_is_made_or_not_whatever_the_lines_tell_of_a_write(commit, monk
 
     for changed in ((), ("app",)):
         for verified in (True, False):
-            assert concluded("backup", Ended(1, said, changed),
-                             Verdict(True, verified, WORDS)) == (Written(verified, WORDS), [])
-        assert concluded("backup", Ended(0, said, changed), BAD) == (
-            Failed(f"Backup failed. {WORDS}"), [])
-        assert concluded("backup", NotSeenGone(0, said, changed)) == (
-            Failed(f"No backup was made. {not_gone}", "not gone"), [])
+            assert concluded("backup", ended(1, said, changed),
+                             Verdict(True, verified, WORDS)) == (Written(verified, WORDS), ())
+        assert concluded("backup", ended(0, said, changed), BAD) == (
+            Failed(f"Backup failed. {WORDS}"), ())
+        assert concluded("backup", not_seen_gone(0, said, changed)) == (
+            Failed(f"No backup was made. {not_gone}", "not gone"), ())
         for by in CUTS:
             words = {"cancelled": "Cancelled. No backup was made.",
                      "output held": OUTPUT_HELD["backup"]}.get(
                 by, "No backup was made. The app stopped the tool before it was done.")
             stopped = "" if by == "app error" else by
-            assert concluded("backup", CutShort(by, said, True, changed)) == (
-                Failed(words, stopped), [])
-            if by == "output held":
+            assert concluded("backup", cut_short(by, said, True, changed)) == (
+                Failed(words, stopped), ())
+            if by != "cancelled":
                 words = "No backup was made."
-            assert concluded("backup", CutShort(by, said, False, changed)) == (
-                Failed(f"{words} {not_gone}", stopped), [])
+            assert concluded("backup", cut_short(by, said, False, changed)) == (
+                Failed(f"{words} {not_gone}", stopped), ())
 
 
 def test_a_door_that_made_no_backup_failed_whether_or_not_it_began():
     assert concluded("backup", Performed(True, Commit.BEGUN, verified=True, message=WORDS)) == (
-        Written(True, WORDS), [])
+        Written(True, WORDS), ())
     for began, opened in product((Commit.BEGUN, Commit.NOT_BEGUN), (True, False)):
         assert concluded("backup", Performed(False, began, opened, message=WORDS)) == (
-            Failed(f"Backup failed. {WORDS}"), [])
+            Failed(f"Backup failed. {WORDS}"), ())
 
 
 def every_end() -> Iterator[tuple[ToolEnd | Performed, Verdict | None]]:
@@ -279,13 +363,13 @@ def every_end() -> Iterator[tuple[ToolEnd | Performed, Verdict | None]]:
     yield StoppedBeforeStart(), None
     for ok, verified, wrote, message in product((True, False), (True, False), (True, False),
                                                 ("", WORDS)):
-        for code, said, changed in product((0, 1), SAID.values(), ((), ("app",))):
-            yield Ended(code, said, changed), Verdict(ok, verified, message, wrote)
+        for code, said, changed in product((0, 1), (*SAID.values(), ()), ((), ("app",))):
+            yield ended(code, said, changed), Verdict(ok, verified, message, wrote)
     for said, changed in product(SAID.values(), ((), ("app",))):
         for by, gone in product(CUTS, (True, False)):
-            yield CutShort(by, said, gone, changed), None
+            yield cut_short(by, said, gone, changed), None
         for code in (0, 1):
-            yield NotSeenGone(code, said, changed), None
+            yield not_seen_gone(code, said, changed), None
     for opened, message in product((True, False), ("", WORDS)):
         yield Performed(True, Commit.BEGUN, opened, True, message), None
         yield Performed(False, Commit.BEGUN, opened, False, message), None
@@ -311,7 +395,11 @@ def test_what_holds_for_every_end(job, stages):
         # "could not see" and "not seen to finish"
         assert not ("ended" in event["message"] and "not see" in event["message"]), end
         if isinstance(end, NotSeenGone) or isinstance(end, CutShort) and not end.gone:
-            assert "ended" not in event["message"] or isinstance(outcome, Unknown), end
+            assert "could not see" in event["message"], end
+            assert not re.search(r"\b(ended|stopped|finished)\b", event["message"]), end
+        if isinstance(outcome, Written) and job != "backup" and stages and not (
+                isinstance(end, Performed) or verdict.verified or verdict.wrote):
+            assert commit_of(end, stages, SEND) is Commit.BEGUN, end
         if job == "backup":
             assert not isinstance(outcome, Unknown), end
             assert wrote == "no word on a write"
@@ -535,21 +623,21 @@ def recorded() -> list[Row]:
 
 
 def end_of(row: Row) -> ToolEnd:
-    said, gone, end = tuple(row.run["lines"]), row.run["gone"], row.run["end"]
+    said, gone, end = row.run["lines"], row.run["gone"], row.run["end"]
     if row.place == "not started":
         return NotStarted("The program esptool could not be started.")
     if row.place == "stopped before the start":
         return StoppedBeforeStart()
     if row.place == "app error":
-        return CutShort("app error", said, gone)
+        return cut_short("app error", said, gone)
     if row.place == "cut short":
-        return CutShort(end, said, gone)
-    return Ended(end, said) if gone else NotSeenGone(end, said)
+        return cut_short(end, said, gone)
+    return ended(end, said) if gone else not_seen_gone(end, said)
 
 
 def event_of(row: Row) -> dict:
-    outcome = _conclude(row.job, end_of(row), lambda line: None, stages=MADE_UP,
-                        ended=VERDICTS.get(row.ending, pytest.fail), command=("esptool", "write"))
+    outcome, _ = _conclude(row.job, end_of(row), stages=MADE_UP, command=("esptool", "write"),
+                           ended=VERDICTS.get(row.ending, pytest.fail))
     return Result(row.job, outcome).as_event()
 
 
@@ -625,9 +713,9 @@ def test_a_recorded_run_with_its_output_held_open_says_what_was_seen_of_its_tool
         words = (OUTPUT_HELD["backup"] if gone else
                  f"No backup was made. {tool_process.NOT_SEEN_GONE}")
     elif "-writing" in row.ending:
-        words = (OUTPUT_HELD if gone else NOT_FINISHED)[row.job]
+        words = (OUTPUT_HELD if gone else MAY_GO_ON)[row.job]
     else:
-        words = SENTENCES["ended", "no_write_seen" if gone else "nothing_told"]
+        words = SENTENCES["ended" if gone else "not gone", "no_write_seen"]
 
     assert event_of(row)["message"] == words
 
@@ -669,7 +757,11 @@ def test_the_pipeline_does_not_need_the_engine_that_will_import_it():
     assert "src.core.flash_engine" not in loaded_by("src.core.firmware.pipeline")
 
 
-def test_a_tool_nothing_is_known_of_is_judged_by_its_code():
-    assert _conclude("flash", Ended(0, ()), pytest.fail) == Written(False)
-    assert _conclude("flash", Ended(1, ()), pytest.fail) == Unknown(
-        SENTENCES["ended", "nothing_told"])
+def test_a_run_is_not_judged_by_a_default():
+    """What a caller forgot to say would have a run that did nothing told as a write."""
+    given = {"ended": by_exit_code, "stages": None, "command": ()}
+
+    assert _conclude("flash", Ended(0, ()), **given) == (Written(False), ())
+    for name in given:
+        with pytest.raises(TypeError, match=name):
+            _conclude("flash", Ended(0, ()), **{k: v for k, v in given.items() if k != name})
