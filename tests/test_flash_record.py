@@ -25,7 +25,7 @@ from pathlib import Path
 
 import pytest
 
-from src.core import backup, flash_core, flash_engine, tool_process
+from src.core import backup, flash_backends, flash_core, flash_engine, tool_process
 from src.core.backends import sd_backend
 from tests.golden.flash import cases as rules
 from tests.golden.flash import record
@@ -518,18 +518,90 @@ def test_a_local_image_reaches_the_chosen_drive(job: str, name: str) -> None:
 NOT_THE_FILE = "firmware.uf2 was handed over with bytes of no file of the case"
 
 
+def test_a_stop_at_the_volume_copies_nothing(monkeypatch) -> None:
+    look = record._Bench._volumes
+    asked = []
+
+    def stop(bench, engine):
+        asked.append(engine.cancel(flash_backends.held_as("uf2")))
+        return look(bench, engine)
+
+    monkeypatch.setattr(record._Bench, "_volumes", stop)
+    case = rules.case_of(UF2[0], "", Board("", None), UF2[1])
+    handed = record.run(case, rules.STORED, rules.Listing("", ()))
+    assert asked == [flash_engine.ASKED]
+    assert not handed.files and handed.refused["message"] == flash_engine._cancelled("flash")
+
+
+def test_the_app_can_write_the_file_itself(monkeypatch) -> None:
+    def copy(source, target):
+        with open(target, "wb") as out:
+            out.write(Path(source).read_bytes())
+        return target
+
+    monkeypatch.setattr(flash_engine, "shutil", types.SimpleNamespace(
+        **{**vars(shutil), "copyfile": copy}))
+    test_each_input_reaches_the_old_path(*INPUTS["Windows"])
+
+
+@pytest.mark.parametrize("road", ["copy2", "information", "removed", "move", "replace",
+                                  "FileIO", "truncate"])
+def test_a_change_outside_the_usual_copy_is_seen(monkeypatch, road: str) -> None:
+    def copy(source, target):
+        shutil.copyfile(source, target)
+        path = Path(target)
+        info = path.with_name("INFO_UF2.TXT")
+        piece = Path(source).with_suffix(".piece")
+        piece.write_bytes(record._altered(path.read_bytes()))
+        if road == "copy2":
+            shutil.copy2(piece, target)
+            shutil.copy2(source, target)
+        if road == "information":
+            shutil.copy2(piece, info)
+        if road == "removed":
+            info.unlink()
+        if road == "move":
+            other = path.parents[1] / "0" / "other.uf2"
+            shutil.move(piece, other)
+            other.unlink()
+        if road == "replace":
+            os.replace(piece, target)
+            os.replace(source, target)
+        if road == "FileIO":
+            with io.FileIO(path, "r+") as stream:
+                stream.write(piece.read_bytes())
+                stream.seek(0)
+                stream.write(Path(source).read_bytes())
+        if road == "truncate":
+            os.truncate(path, path.stat().st_size)
+        return target
+
+    monkeypatch.setattr(flash_engine, "shutil", types.SimpleNamespace(
+        **{**vars(shutil), "copyfile": copy}))
+    _fails_for(r"INFO_UF2\.TXT|firmware\.uf2|other\.uf2", *_uf2("the second of two"))
+
+
+def test_a_copy_fault_before_open_is_the_apps_to_answer(monkeypatch) -> None:
+    def missing(source, target):
+        raise FileNotFoundError("missing source")
+
+    monkeypatch.setattr(flash_engine, "shutil", types.SimpleNamespace(
+        **{**vars(shutil), "copyfile": missing}))
+    case = rules.case_of(UF2[0], "", Board("", None), UF2[1])
+    handed = record.run(case, rules.STORED, rules.Listing("", ()))
+    assert not handed.files and handed.refused["message"] == flash_engine._uf2_copy_stopped(
+        "E:\\", "missing source")
+
+
 @pytest.mark.parametrize("copies, words", [
     (lambda *both: shutil.copyfile(*both) and shutil.copyfile(*both),
-     "drive opens[1] nothing is now"),
-    (lambda *both: _put_altered(*both) and shutil.copyfile(*both), "drive opens"),
-    (lambda *both: shutil.copyfile(*both) and _put_altered(*both), "drive opens"),
+     "done to the drives[1] nothing is now ('copy'"),
+    (lambda *both: _put_altered(*both) and shutil.copyfile(*both), NOT_THE_FILE),
+    (lambda *both: shutil.copyfile(*both) and _put_altered(*both), NOT_THE_FILE),
     (lambda source, target: shutil.copyfile(_put_altered(source, f"{source}.other"), target),
      NOT_THE_FILE),
-    (shutil.move, "the files on the drives[0] nothing is now ('E:"),
-    (lambda source, target: shutil.copyfile(f"{source}.other", target),
-     "The stand-in for copyfile failed: FileNotFoundError"),
-], ids=["twice", "other bytes before", "other bytes after", "other bytes", "another way",
-        "a fault"])
+    (shutil.move, "shutil.move"),
+], ids=["twice", "other bytes before", "other bytes after", "other bytes", "another way"])
 def test_a_file_is_copied_to_a_drive_once(monkeypatch, copies, words: str) -> None:
     monkeypatch.setattr(flash_engine, "shutil", types.SimpleNamespace(
         **{**vars(shutil), "copyfile": copies}))
@@ -564,7 +636,10 @@ def test_each_open_on_either_volume_counts(monkeypatch, extra: str) -> None:
 
     monkeypatch.setattr(flash_engine, "shutil", types.SimpleNamespace(
         **{**vars(shutil), "copyfile": copy}))
-    _fails_for("drive opens", *_uf2("the second of two"))
+    words = {"repair": NOT_THE_FILE, "information": "INFO_UF2.TXT was handed over",
+             "temporary": "os.remove", "other": "done to the drives[1]",
+             "repeat": "done to the drives[1]"}
+    _fails_for(re.escape(words[extra]), *_uf2("the second of two"))
 
 
 def test_a_repair_in_one_open_cannot_undo_a_write(monkeypatch) -> None:
@@ -577,7 +652,24 @@ def test_a_repair_in_one_open_cannot_undo_a_write(monkeypatch) -> None:
         return target
 
     monkeypatch.setattr(shutil, "copyfile", copy)
-    _fails_for("drive opens", *UF2)
+    _fails_for(re.escape(NOT_THE_FILE), *UF2)
+
+
+def test_the_audit_listens_only_inside_a_bench(tmp_path: Path) -> None:
+    board = Board("", None)
+    release = record._release_of(UF2[0], rules.Listing("", ()))
+    bench = record._Bench(board, UF2[1], Computer(), rules.STORED, release)
+    assert record._AUDIT.watch is None
+    with pytest.raises(RuntimeError, match="leave the bench"), bench:
+        path = Path(next(iter(bench.drives.values()))) / "extra.uf2"
+        with io.FileIO(path, "w"):
+            pass
+        assert bench.writes.unreported == [("open", "E:\\", "extra.uf2")]
+        raise RuntimeError("leave the bench")
+    assert record._AUDIT.watch is None
+    sys.audit("os.remove", str(path), -1)
+    (tmp_path / "outside").write_bytes(b"outside")
+    assert bench.writes.unreported == [("open", "E:\\", "extra.uf2")]
 
 
 def test_a_copy_never_flushes_the_host(monkeypatch) -> None:
@@ -604,6 +696,24 @@ def test_a_case_that_would_show_nothing_is_not_run(profile: str, asked: dict, wo
     """Each of these would hand over what another case does."""
     case = rules.case_of(profile, "", Board("", None), **asked)
     with pytest.raises(ValueError, match=words):
+        record.run(case, rules.STORED, rules.Listing("", ()))
+
+
+@pytest.mark.parametrize("profile, request_of_case", [
+    ("custom", Request(job="erase")),
+    ("meshtastic", Request(build="nrf52840", file="firmware.uf2")),
+    ("rnode_nrf", Request(file="dfu-package.zip")),
+])
+def test_a_package_answer_needs_a_package_step(profile: str, request_of_case: Request) -> None:
+    case = rules.case_of(profile, "", Board("", None), request_of_case,
+                         Computer(programs=("nrfutil",), package="failed"))
+    with pytest.raises(ValueError, match="no package step"):
+        record.run(case, rules.STORED, rules.Listing("", ()))
+
+
+def test_only_the_list_answers_needs_a_list_address() -> None:
+    case = rules.case_of("hydra32", "", Board("", None), computer=Computer(network=rules.LIST_ONLY))
+    with pytest.raises(ValueError, match="no list address"):
         record.run(case, rules.STORED, rules.Listing("", ()))
 
 

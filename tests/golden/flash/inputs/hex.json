@@ -1,5 +1,5 @@
 {
   "id": "package_test",
   "backend": "nrf_dfu",
-  "nrf_dfu_pkg_generate": {"hw_version": 52}
+  "nrf_dfu_pkg_generate": {"hw_version": 37, "sd_req": "0x81"}
 }

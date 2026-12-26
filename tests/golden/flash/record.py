@@ -594,33 +594,73 @@ _DRIVES = {"Windows": ("E:\\", "F:\\"),
 _UF2_DRIVES = {"": ((0,), None), "none": ((), None), "two, none chosen": ((0, 1), None),
                "the second of two": ((0, 1), 1), "one that is gone": ((0,), 1)}
 _INFORMATION = "INFO_UF2.TXT"
+_WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
+
+
+class _DriveAudit:
+    """Python cannot remove an audit hook. Only the current bench listens to it."""
+
+    watch: _DriveOpens | None = None
+
+    def __call__(self, event, args):
+        watch = self.watch
+        if watch is None:
+            return
+        if event == "open":
+            if args[2] & _WRITE_FLAGS and not isinstance(args[0], int):
+                watch.notice(event, args[0])
+        elif event in ("shutil.copyfile", "_winapi.CopyFile2"):
+            watch.notice(event, args[1])
+        elif event in ("os.rename", "shutil.move"):
+            watch.notice(event, args[0])
+            watch.notice(event, args[1])
+        elif event in ("os.remove", "os.truncate", "mmap.__new__"):
+            watch.notice(event, args[0])
+
+
+_AUDIT = _DriveAudit()
+sys.addaudithook(_AUDIT)
 
 
 class _DriveOpens:
     """Watch the bytes in write order. A second open counts even if it writes nothing,
     and a seek and a repair cannot take back bytes the board has already received."""
 
-    def __init__(self, stack: contextlib.ExitStack, root: str, drives: dict[str, str]):
+    def __init__(self, stack: contextlib.ExitStack, root: str, drives: dict[str, str],
+                 when_opened: Callable[[], None], *, image: bool):
+        self.when_opened = when_opened
         self.expected: list[tuple[str, str, str]] = []
         self.opened = []
+        self.unreported = []
         self.descriptors = {}
         self.volumes = {os.path.normcase(folder) + os.sep: drive
                         for drive, folder in drives.items()}
         self.cards = {device: os.path.join(root, device) for device in ("drive one", "drive two")}
+        if image:
+            for path in self.cards.values():
+                Path(path).touch()
         self.devices = {os.path.normcase(os.path.abspath(device)): device for device in self.cards}
+        self.devices.update({os.path.normcase(path): device for device, path in self.cards.items()})
         self.os_open, self.write, self.close = os.open, os.write, os.close
+        self.dup = os.dup
         for owner in (builtins, io):
             stack.enter_context(mock.patch.object(owner, "open", self._watch(owner.open)))
-        for name, method in (("open", self._open), ("write", self._write), ("close", self._close)):
+        for name, method in (("open", self._open), ("write", self._write), ("close", self._close),
+                             ("dup", self._dup)):
             stack.enter_context(mock.patch.object(os, name, method))
         # Keep shutil's data path visible to the same observer on POSIX.
         for flag in ("_USE_CP_SENDFILE", "_HAS_FCOPYFILE"):
             if hasattr(shutil, flag):
                 stack.enter_context(mock.patch.object(shutil, flag, False))
+        system = getattr(shutil, "_winapi", None)
+        if hasattr(system, "CopyFile2"):
+            self.copy_file = system.CopyFile2
+            stack.enter_context(mock.patch.object(system, "CopyFile2", self._copy_file))
+        stack.enter_context(mock.patch.object(_AUDIT, "watch", self))
 
     def _destination(self, path):
         name = os.fsdecode(path)
-        full = os.path.abspath(name)
+        full = os.path.abspath(name).removeprefix("\\\\?\\")
         normalized = os.path.normcase(full)
         if device := self.devices.get(normalized):
             return self.cards[device], (device, "")
@@ -629,7 +669,20 @@ class _DriveOpens:
                 return path, (drive, full[len(folder):])
         return path, None
 
-    def _start(self, destination):
+    def notice(self, event, path):
+        if isinstance(path, int):
+            destination = self.descriptors.get(path, (None,))[0]
+        else:
+            _, destination = self._destination(path)
+        if destination:
+            self.unreported.append((event, *destination))
+
+    def _start(self, destination, event="open"):
+        # A copyfile announcement precedes the actual open. A rename, removal or
+        # truncation can never be explained by an open, even at the same path.
+        for road in (event, "shutil.copyfile"):
+            if self.unreported and self.unreported[-1] == (road, *destination):
+                self.unreported.pop()
         digest = hashlib.sha256()
         self.opened.append((*destination, digest))
         return digest
@@ -637,41 +690,70 @@ class _DriveOpens:
     def _watch(self, original):
         def watched(file, mode="r", *args, **kwargs):
             if isinstance(file, int):
-                digest = self.descriptors.get(file)
+                _, digest = self.descriptors.get(file, (None, None))
                 stream = original(file, mode, *args, **kwargs)
             else:
                 path, destination = self._destination(file)
-                stream = original(path, mode, *args, **kwargs)
                 if not destination or not any(flag in mode for flag in "wax+"):
-                    return stream
+                    return original(path, mode, *args, **kwargs)
+                self.when_opened()
+                stream = original(path, mode, *args, **kwargs)
                 digest = self._start(destination)
-                self.descriptors[stream.fileno()] = digest
+                self.descriptors[stream.fileno()] = destination, digest
             if digest is not None:
-                send = stream.write
+                # Observe the bytes once, below buffering, encoding and writelines.
+                buffer = getattr(stream, "buffer", stream)
+                raw = getattr(buffer, "raw", buffer)
+                send = raw.write
+                finish = raw.close
+                fd = raw.fileno()
 
                 def write(data):
                     count = send(data)
-                    sent = data[:count]
-                    digest.update(sent.encode(stream.encoding) if isinstance(sent, str) else sent)
+                    digest.update(data[:count])
                     return count
 
-                stream.write = write
+                def close():
+                    # FileIO closes its own descriptor without calling os.close.
+                    if not raw.closed and raw.closefd:
+                        self.descriptors.pop(fd, None)
+                    return finish()
+
+                raw.write = write
+                raw.close = close
             return stream
 
         return watched
 
     def _open(self, path, flags, *args, **kwargs):
         path, destination = self._destination(path)
+        if destination and flags & _WRITE_FLAGS:
+            self.when_opened()
         fd = self.os_open(path, flags, *args, **kwargs)
         self.descriptors.pop(fd, None)
-        if destination and flags & (os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND):
-            self.descriptors[fd] = self._start(destination)
+        if destination and flags & _WRITE_FLAGS:
+            self.descriptors[fd] = destination, self._start(destination)
         return fd
+
+    def _copy_file(self, source, target, *args, **kwargs):
+        path, destination = self._destination(target)
+        if destination:
+            self.when_opened()
+        result = self.copy_file(source, path, *args, **kwargs)
+        if destination:
+            self._start(destination, "_winapi.CopyFile2").update(Path(path).read_bytes())
+        return result
+
+    def _dup(self, fd):
+        other = self.dup(fd)
+        if fd in self.descriptors:
+            self.descriptors[other] = self.descriptors[fd]
+        return other
 
     def _write(self, fd, data):
         count = self.write(fd, data)
         if fd in self.descriptors:
-            self.descriptors[fd].update(data[:count])
+            self.descriptors[fd][1].update(data[:count])
         return count
 
     def _close(self, fd):
@@ -824,6 +906,7 @@ class _Bench(contextlib.ExitStack):
 
     def _put_the_tools(self) -> None:
         self.put(tool_process, "run", self.run)
+        self.put(os, "system", self._no_program)
         for name in ("Popen", "run"):
             self.put(subprocess, name, self._no_program)
         self.put(flash_core, "esptool_major", lambda: self.variant.major)
@@ -889,6 +972,7 @@ class _Bench(contextlib.ExitStack):
             with open(os.path.join(folder, _INFORMATION), "wb") as file:
                 file.write(b"UF2 Bootloader v2.0\r\nModel: Stand-in\r\n"
                            b"Board-ID: STAND-IN-%d\r\n" % number)
+        self.information = self._information_now()
         self.chosen = None if chosen is None else self.drives.get(names[chosen], names[chosen])
         self.put(flash_engine.FlashEngine, "_uf2_candidate_volumes", self._volumes)
         self.put(sd_backend, "detect_sd_cards", lambda on_line: [_card(self.request.place)])
@@ -896,12 +980,8 @@ class _Bench(contextlib.ExitStack):
         self.put(sd_backend, "verify_write", self._verify_write)
         if hasattr(os, "sync"):
             self.put(os, "sync", lambda: None)
-        self.writes = _DriveOpens(self, self.root, self.drives)
-        if self.request.job == "drive" or self.request.job in rules.LOCAL_IMAGES:
-            for path in self.writes.cards.values():
-                Path(path).touch()
-        self._copyfile = shutil.copyfile
-        self.enter_context(mock.patch.object(shutil, "copyfile", self._copies))
+        image = self.request.job == "drive" or self.request.job in rules.LOCAL_IMAGES
+        self.writes = _DriveOpens(self, self.root, self.drives, self._opened, image=image)
         if self.computer.platform != "Windows" and os.name == "nt":
             # Asked only where the app takes the computer for one with accounts of this kind.
             self.put(os, "geteuid", lambda: 1000)
@@ -1031,7 +1111,10 @@ class _Bench(contextlib.ExitStack):
         name = os.path.basename(path)
         if not os.path.isfile(path):
             self.stray(f"{self._plain(path)} is not there.")
-        same = self._known.get(_digest(path), ())
+        return self._known_as(place, name, _digest(path))
+
+    def _known_as(self, place: str, name: str, digest: str) -> File:
+        same = self._known.get(digest, ())
         for known in same:
             if name in known.names:
                 return File(place, known.role, name, known.source, known.pin)
@@ -1086,6 +1169,7 @@ class _Bench(contextlib.ExitStack):
 
     def _other_tool(self, args: list[str]) -> tuple[int, list[str]]:
         if args[:2] in _MAKES_A_PACKAGE:
+            self.package_ran = True
             if self.computer.package == "failed":
                 return 1, []
             if self.computer.package == "not seen gone":
@@ -1096,6 +1180,8 @@ class _Bench(contextlib.ExitStack):
             with open(args[-1], "wb") as file:
                 file.write(_MADE_BY_A_TOOL.body)
         elif self.missing_package in args:
+            # Exit 1 is the stand-in's answer. The app decides to start this command
+            # with no package, and that start is what the record must show.
             return 1, []
         # The words by which the app knows that the Realtek tool ended well.
         return 0, ["verifying km0 km4 and app blocks....ok.", "done."]
@@ -1117,7 +1203,6 @@ class _Bench(contextlib.ExitStack):
                       {**_card(self.request.place), "confirmed": True, "before_open": True},
                       {**vars(target), "confirmed": confirmed, "before_open": callable(before_open)})
             before_open()
-            self.hold("writing", True, self.engine.close_work()[0]["writing"])
         self.writes.expected.append((target.device, "", _digest(path)))
         if target.device not in self.writes.cards:
             self.stray(f"No stand-in for {target.device!r}.")
@@ -1129,36 +1214,23 @@ class _Bench(contextlib.ExitStack):
         self.on_drives.append(("check", self._file(device, path)))
         return True
 
-    def _copies(self, source, target, **how):
-        """``shutil.copyfile``. What fails in a copy to another place is the app's to answer."""
-        does = self._copyfile
-        if self._where(target) == "drives":
-            does = self._answers("copyfile", self._copy_to_a_drive)
-        return does(source, target, **how)
-
-    def _copy_to_a_drive(self, source: str, target: str, **how) -> str:
-        """The board takes a file as it comes, so each copy is noted with the bytes it has now."""
-        self._hold_the_drives()
-        self._copyfile(source, target, **how)
-        drive = self._on_the_drives()[os.fspath(target)]
-        if not self.writes.expected:
-            self.writes.expected.append((drive, os.path.basename(target), _digest(source)))
-        self.on_drives.append(("copy", self._file(drive, target)))
-        return target
-
     # Asking the engine, and what came of it.
 
     def ask(self, profile: str):
         """Do the case's job through the engine's own entry, in a new run of the app."""
         self.starts.clear()
         self.commands.clear()
+        self.package_ran = False
         self.missing_package = None
         self.handed.clear()
         self.on_drives.clear()
         self.writes.expected.clear()
         self.writes.opened.clear()
-        for copied in self._on_the_drives():
-            os.remove(copied)
+        self.writes.descriptors.clear()
+        # Only the bench clears a previous preparation before the next run.
+        with mock.patch.object(_AUDIT, "watch", None):
+            for copied in self._on_the_drives():
+                os.remove(copied)
         flash_core._downloaded_paths.clear()
         kept_files._KEPT_TO_THE_ACCOUNT.clear()
         engine = flash_engine.FlashEngine(arbiter=PortArbiter())
@@ -1281,9 +1353,26 @@ class _Bench(contextlib.ExitStack):
         return {os.path.join(folder, name): drive for drive, folder in self.drives.items()
                 for name in sorted(os.listdir(folder)) if name != _INFORMATION}
 
+    def _information_now(self) -> dict[str, str]:
+        paths = {drive: os.path.join(folder, _INFORMATION) for drive, folder in self.drives.items()}
+        return {drive: _digest(path) if os.path.isfile(path) else "gone"
+                for drive, path in paths.items()}
+
+    def _opened(self) -> None:
+        """A drive is opened only by work that has passed its last check."""
+        if self.request.job not in rules.LOCAL_IMAGES:
+            work = self.engine.close_work()
+            self.hold("writing", True, bool(work) and work[0]["writing"])
+
     def _hold_the_drives(self) -> None:
         """Check every open first. A rename can also leave a file without opening it here."""
-        self.hold("drive opens", tuple(self.writes.expected), self.writes.observed())
+        self.hold("unreported drive operations", (), tuple(self.writes.unreported))
+        opened = self.writes.observed()
+        if self.request.job == "drive" or self.request.job in rules.LOCAL_IMAGES:
+            self.hold("drive opens", tuple(self.writes.expected), opened)
+        else:
+            self.on_drives[:] = [("copy", self._known_as(*one)) for one in opened]
+        self.hold("the identification files", self.information, self._information_now())
         lies = (self._file(drive, path) for path, drive in self._on_the_drives().items())
         self.hold("the files on the drives",
                   tuple(sorted({file for does, file in self.on_drives if does == "copy"})),
@@ -1418,6 +1507,8 @@ def run(case: Case, variant: Variant, listing: Listing) -> Handed:
         raise ValueError("; ".join(undeclared))
     network, served = case.computer.network, case.computer.served
     release = _release_of(case.profile, listing, served, case.request.build)
+    if network == rules.LIST_ONLY and not (release.cfg.get("resolver_params") or {}).get("api_url"):
+        raise ValueError(f"{case.profile} has no list address")
     keeps = []
     if network in ("kept", rules.KEPT_FROM_ANOTHER) or served == rules.KEPT_ALTERED:
         keeps.append(release)
@@ -1433,6 +1524,8 @@ def run(case: Case, variant: Variant, listing: Listing) -> Handed:
             bench.alter_what_is_kept()
         bench.out_of_reach = network != "asked"
         handed = bench.what_was_handed(bench.ask(case.profile))
+        if case.computer.package != "made" and not bench.package_ran:
+            raise ValueError(f"{case.profile} ran no package step")
     for one in prepared:
         # What the app refuses in any case, as a build that has no app alone, it refuses here too.
         if one.refused not in (None, handed.refused):
