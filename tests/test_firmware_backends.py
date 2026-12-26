@@ -181,6 +181,16 @@ def test_a_code_is_all_that_an_ending_is_judged_by(code, good):
     assert backend.by_exit_code(SimpleNamespace(code=code, said=("done",))) == Verdict(ok=good)
 
 
+def test_a_frequency_by_chip_is_one_that_esptool_takes():
+    options = read_record(esptool.Options, {"freq_by_chip": {"esp32": "40m"}},
+                          file=Path("x.json"), key="flash")
+    assert options.freq_by_chip == {"esp32": "40m"}
+    with pytest.raises(NotAProfile) as caught:
+        read_record(esptool.Options, {"freq_by_chip": {"esp32": "fast"}},
+                    file=Path("x.json"), key="flash")
+    assert caught.value.key == "flash.freq_by_chip.esp32"
+
+
 def test_what_a_backend_answers_with_cannot_be_changed():
     for made in (Stages(), NoOptions(), Program(), FromPackage("x"), FromTool((), "x"),
                  Planned((), None), Verdict(True), Backend("x", "X"),

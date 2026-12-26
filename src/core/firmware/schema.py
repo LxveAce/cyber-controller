@@ -35,6 +35,9 @@ Sha256 = NewType("Sha256", str)
 Pattern = NewType("Pattern", str)
 #: A label for people. Nothing is refused for it.
 Danger = Literal["", "lab-only", "illegal-tx"]
+#: What esptool takes for the flash chip.
+FlashMode = Literal["qio", "qout", "dio", "dout"]
+FlashFreq = Literal["80m", "60m", "48m", "40m", "30m", "26m", "24m", "20m", "16m", "15m", "12m"]
 Origin = Literal["bundled", "yours"]
 
 _NOTHING: Mapping[str, Any] = MappingProxyType({})
@@ -52,9 +55,8 @@ class FlashChip:
     """What a board declares of its flash chip."""
 
     size_mb: int | None = None
-    mode: Literal["qio", "qout", "dio", "dout"] | None = None
-    freq: Literal["80m", "60m", "48m", "40m", "30m", "26m", "24m", "20m", "16m", "15m",
-                  "12m"] | None = None
+    mode: FlashMode | None = None
+    freq: FlashFreq | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,7 +109,8 @@ class Board:
 class AssetMatch:
     include_regex: Pattern = Pattern("")
     regex_flags: tuple[Literal["IGNORECASE"], ...] = ()
-    include_suffixes: tuple[str, ...] = ()
+    #: The endings of a file to flash. Asked only where there is no regex. Empty: no file.
+    include_suffixes: tuple[str, ...] = (".bin",)
     exclude_substrings: tuple[str, ...] = ()
     expand: Literal["", "dated_boards", "chip_zip_boards", "per_board_zip"] = ""
 
@@ -263,12 +266,21 @@ class BootFile:
 
 
 @dataclass(frozen=True, slots=True)
+class BuiltForFlash:
+    """The flash that boot files were built for. All three go into their write."""
+
+    size_mb: int
+    mode: FlashMode
+    freq: FlashFreq
+
+
+@dataclass(frozen=True, slots=True)
 class BootSet:
     """The files that some boards of one chip start from."""
 
     boards: tuple[str, ...]
     chip: str
-    flash_chip: FlashChip
+    flash_chip: BuiltForFlash
     files: tuple[BootFile, ...]
 
 

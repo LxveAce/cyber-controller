@@ -78,7 +78,8 @@ FROM_A_RELEASE = {
     "source": {
         "kind": "github_release", "api_url": "https://example.invalid/releases/latest",
         "asset_match": {"include_regex": r"^made-(.+)\.bin$", "regex_flags": ["IGNORECASE"],
-                        "include_suffixes": [".bin"], "exclude_substrings": ["-debug"],
+                        "include_suffixes": [".bin", ".img"],
+                        "exclude_substrings": ["-debug"],
                         "expand": "dated_boards"},
         "chip_map": {"strategy": "fragments", "chip": "esp32", "source": "regex_group:1",
                      "rules": [["s3", "esp32s3"], ["c5", "esp32c5"]], "default": "esp32"},
@@ -121,7 +122,8 @@ FROM_A_RELEASE = {
                 "release": "v1.0", "member": "{board}.{part}.bin",
                 "archive": {"name": "boots.zip", "url": "https://example.invalid/boots.zip",
                             "size": 4096, "digest": f"sha256:{DIGEST}"},
-                "sets": [{"boards": ["alpha"], "chip": "esp32c5", "flash_chip": {"size_mb": 8},
+                "sets": [{"boards": ["alpha"], "chip": "esp32c5",
+                          "flash_chip": {"size_mb": 8, "mode": "dio", "freq": "80m"},
                           "files": [{"part": "bootloader", "offset": "0x2000", "size": 20784,
                                      "sha256": DIGEST}]}]}}},
     "default_variant": {"strategy": "prefer_fragment", "prefer": ["alpha"],
@@ -278,6 +280,7 @@ def test_a_key_that_is_left_out_reads_as_what_the_app_takes_without_it_today():
                 if (default := default_of(field)) is not MISSING}
 
     assert {place: default for place, (_, default) in defaults.items() if default} == {
+        ("AssetMatch", "include_suffixes"): (".bin",),
         ("ChipMap", "strategy"): "fixed", ("ChipMap", "source"): "name",
         ("ChipArchives", "chip_group"): 1, ("ChipArchives", "version_group"): 2,
         ("PinnedRelease", "tag"): "pinned", ("TreeBoot", "branches"): ("main", "master"),
@@ -288,6 +291,21 @@ def test_a_key_that_is_left_out_reads_as_what_the_app_takes_without_it_today():
     for (_, name), (hint, default) in defaults.items():
         if isinstance(default, (str, int)):
             assert read_record(hint, default, file=FILE, key=name) == default
+
+
+def test_a_release_that_names_no_ending_is_not_one_that_names_none_on_purpose():
+    assert read_record(AssetMatch, {}, file=FILE, key="").include_suffixes == (".bin",)
+    none = read_record(AssetMatch, {"include_suffixes": []}, file=FILE, key="")
+    assert none.include_suffixes == ()
+
+
+@pytest.mark.parametrize("name", ["mode", "freq", "size_mb"])
+def test_a_boot_set_says_the_flash_its_files_were_built_for(name):
+    place = f"images.support_files.by_board.sets[0].flash_chip.{name}"
+    exc = refusal(changed(FROM_A_RELEASE, steps_to(place), without=True))
+
+    assert (exc.key, exc.problem) == (place, "is missing")
+    assert refusal(changed(FROM_A_RELEASE, steps_to(place), None)).key == place
 
 
 def test_every_record_is_frozen_and_takes_no_other_field():
@@ -303,7 +321,7 @@ def test_a_file_becomes_typed_records():
     assert profile.aliases == ("made-up", "older")
     assert profile.flash == How("wire", WireOptions("bridge", 0, {"esp32c5": "80m"}, Package(7)))
     assert profile.source.asset_match == AssetMatch(
-        r"^made-(.+)\.bin$", ("IGNORECASE",), (".bin",), ("-debug",), "dated_boards")
+        r"^made-(.+)\.bin$", ("IGNORECASE",), (".bin", ".img"), ("-debug",), "dated_boards")
     assert profile.source.chip_map == ChipMap(
         "fragments", "esp32", "regex_group:1", (("s3", "esp32s3"), ("c5", "esp32c5")), "esp32")
     assert profile.source.chip_zip_boards.boards_by_chip == {
