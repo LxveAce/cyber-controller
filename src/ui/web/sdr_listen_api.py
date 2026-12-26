@@ -168,14 +168,22 @@ def register(app, ctx):
         if "squelch" in data:
             codec.integer(data["squelch"], 0, 9)
         service = listener()
+        file = None
         if "freq_hz" in data:
             hz = codec.integer(data["freq_hz"], _LOW, _HIGH)
             if data.get("acknowledged") is not True:
                 return {"message": unacknowledged(hz, service.status(id)["mode"])}, 403
-            service.tune(id, hz)
+            try:
+                result = service.tune(id, hz)
+            except ValueError as error:
+                return dict(message=str(error), freq_hz=service.status(id)["freq_hz"]), 409
+            if result.file:
+                file = result.file.says()
+            if result.state not in ("same", "tuned"):
+                return dict(message=result.reason, freq_hz=result.freq_hz, file=file), 409
         if "squelch" in data:
             service.set_squelch(id, data["squelch"])
-        return {"ok": True}
+        return {"ok": True, "file": file} if "freq_hz" in data else {"ok": True}
 
     @app.route("/api/sdr/listen/<id>/record", methods=["POST"])
     @ctx.requires_auth

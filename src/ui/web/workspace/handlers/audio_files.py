@@ -13,8 +13,16 @@ from flask import abort
 from src.core.field import files
 from src.core.sdr import recordings
 
-from .parity_audio_recording import KEY, SessionWriter, _folders, _stat
-from .wire_listen_live import _service, require_acknowledged
+from .parity_audio_recording import (
+    KEY,
+    SessionWriter,
+    _folders,
+    _stat,
+    finish_writer,
+    ready,
+    recording_index,
+)
+from .wire_listen_live import _service
 
 LOG_NAME = re.compile(r"([a-f0-9]{32})-([a-f0-9]{32})\.gaps")
 MAX_SPANS = 32
@@ -75,101 +83,92 @@ class Timeline:
 
 
 class LoggedWriter(SessionWriter):
+    kind = "logged"
+
     def __init__(self, session, history, finished):
-        self.timeline = Timeline(session.stream.frequency, session.mode)
-        self.origin = session.stream.end
-        self.muted_at = None
-        self.accepted = 0
+        super().__init__(session)
         self.history = history
         self.finished = finished
-        self.lock = Lock()
-        super().__init__(session)
+        self.muted_at = None
+        self.log_saved = False
+
+    def start(self):
+        self.timeline = Timeline(self.hz, self.mode)
+        self.origin = self.stream.end
+        super().start()
 
     def snapshot(self):
         with self.lock:
             log = replace(self.timeline, spans=self.timeline.spans.copy())
-            if log.state == "Recording" and (self.closing or self.done.is_set()):
+            if self.closing and not self.done.is_set():
                 log.state = "Finishing"
             offset = (self.stream.end - self.origin) // 2
             if self.muted_at is not None and offset > self.muted_at:
                 log.gap("Squelch", self.muted_at, offset)
             return dict(runId=self.run, record=self.record, **asdict(log))
 
-    def close(self, timeout=None):
+    def request_close(self):
         with self.lock:
-            self._end_mute((self.stream.end - self.origin) // 2)
-        super().close(timeout)
+            if not self.closing:
+                self._end_mute((self.stream.end - self.origin) // 2)
+                self._closing.set()
 
     def _end_mute(self, offset):
         if self.muted_at is not None and offset > self.muted_at:
             self.timeline.gap("Squelch", self.muted_at, offset)
             self.muted_at = None
 
-    def offer(self, pcm, gate):
+    def _offer(self, pcm, gate):
         # The stream advances its byte cursor after offering even a short, muted block.
-        with self.lock:
-            if self.closing or self.done.is_set():
-                return
-            offset = (self.stream.end - self.origin) // 2
-            if not gate:
-                if self.muted_at is None:
-                    self.muted_at = offset
-                return
-            self._end_mute(offset)
-            before = self.dropped
-            super().offer(pcm, True)
-            if self.dropped != before:
-                self.timeline.gap("Queue", offset, offset + len(pcm) // 2)
-            else:
-                self.accepted += len(pcm) // 2
+        offset = (self.stream.end - self.origin) // 2
+        if not gate:
+            if self.muted_at is None:
+                self.muted_at = offset
+            return
+        self._end_mute(offset)
+        super()._offer(pcm, True)
+        if self.dropped != self.timeline.dropped:
+            self.timeline.gap("Queue", offset, offset + len(pcm) // 2)
 
     def _run(self):
         super()._run()
         log = self.timeline
-        saved = 0
-        name = ""
-        try:
-            if self.part:
-                path = self.part.with_suffix(".wav")
-                if _stat(path).st_ino == self.inode and recordings.validate(path)["valid"]:
-                    saved = (_stat(path).st_size - 44) // 2
-                    name = path.name
-        except (OSError, ValueError):
-            self.error = "Could not verify the finished WAV."
         with self.lock:
-            self._end_mute((self.stream.end - self.origin) // 2)
-            log.name = name
-            log.saved = saved
-            log.storageLoss = self.accepted - saved
-            if self.error or log.storageLoss or not self.closing:
+            log.name = self.name or ""
+            log.saved = self.frames or 0
+            log.storageLoss = self.storage_loss
+            if self.error or log.storageLoss:
                 log.state = "Storage stopped"
             elif self.stream.failure:
                 log.state = "Interrupted"
             elif log.dropped:
                 log.state = "Queue overflow"
             else:
-                log.state = "Closed" if saved else "No audible audio"
+                log.state = "Closed" if log.saved else "No audible audio"
         try:
             if self.history != _folders()[1]:
                 raise ValueError
             path = self.history / f"{self.run}-{self.record}.gaps"
             files.atomic_write_private(path, json.dumps(asdict(log)).encode())
         except (OSError, ValueError):
-            self.error = "Gap log unavailable on disk."
-            self.finished(self, False)
+            self.error = ((self.error or "") + " Gap log unavailable on disk.").strip()
         else:
-            self.finished(self, True)
+            self.log_saved = True
+
+    def _result(self):
+        return replace(super()._result(), omitted=self.timeline.omitted, log_saved=self.log_saved)
 
 
 def bind(services):
+    index = recording_index(services)
     active = {}
     unsaved = files.LiveRing(16)
     lock = Lock()
 
-    def finished(writer, persisted):
+    def finished(writer, result):
         with lock:
-            if not persisted:
-                unsaved.add(dict(writer.snapshot(), logUnsaved=True))
+            if not result.log_saved:
+                unsaved.add(dict(writer.snapshot(), state=writer.timeline.state, logUnsaved=True))
             del active[writer.record]
 
     def session_for(run):
@@ -209,59 +208,47 @@ def bind(services):
                     withheld=max(0, len(rows) - MAX_ROWS), unavailable=unavailable,
                     lostLogs=unsaved.dropped)
 
-    def ready(call, session):
-        stream = session.stream
-        # The receiver's own pair, not the request's: another document may have retuned it.
-        require_acknowledged(call.request, freq_hz=stream.frequency, mode=session.mode)
-        if (session.writer or session.claim.cancel.is_set() or stream.failure
-                or stream.frequency != call.request["freq_hz"]
-                or stream.last_audio is None or time.monotonic() - stream.last_audio >= 3):
-            abort(409, description="Check the frequency, audio input and active recording.")
+    def selection(call, session):
+        stream = ready(call, session)
         try:
             library, history = _folders()
         except (OSError, ValueError):
             abort(409, description="Choose a local recording folder without links.")
-        identity = sha256(f"{library}:{history}:{id(stream)}".encode()).hexdigest()
-        return session.claim.job_id, str(stream.frequency), session.mode, str(session.squelch), identity
+        identity = sha256(f"{library}:{history}:{stream.id}".encode()).hexdigest()
+        return stream, history, (session.claim.job_id, str(stream.frequency), session.mode,
+                                 str(session.squelch), identity)
 
     def subjects(call):
-        session = session_for(call.request["runId"])
-        with session.lock:
-            return ready(call, session)
+        return selection(call, session_for(call.request["runId"]))[2]
 
     def begin(call):
         run = call.request["runId"]
         session = session_for(run)
+        stream, history, selected = selection(call, session)
+        if selected != call.subjects:
+            abort(409, description="Listening changed. Review the recording again.")
+        try:
+            folder = next(p for p in (history, *history.parents) if p.exists())
+            if shutil.disk_usage(folder).free < 32 * 1024 * 1024:
+                abort(409, description="Recording requires 32 MiB of free space.")
+            writer = LoggedWriter(session, history, finished)
+        except (OSError, ValueError):
+            abort(409, description="Cannot start recording. Check local storage.")
         with services.field.starting() as admitted:
             if not admitted:
                 abort(503, description="The app is closing.")
-            with session.lock:
-                if ready(call, session) != call.subjects:
-                    abort(409, description="Listening changed. Review the recording again.")
+            with lock:
                 try:
-                    library, history = _folders()
-                    folder = next(p for p in (library, *library.parents) if p.exists())
-                    if shutil.disk_usage(folder).free < 32 * 1024 * 1024:
-                        abort(409, description="Recording requires 32 MiB of free space.")
-                    with lock:
-                        writer = LoggedWriter(session, history, finished)
-                        active[writer.record] = writer
-                except (OSError, ValueError):
-                    abort(409, description="Cannot start recording. Check local storage.")
-                session.writer = writer
-                session.recording_warning = ""
-                session.dropped = 0
+                    index.attach(session, writer, stream)
+                except ValueError as error:
+                    abort(409, description=str(error))
+                active[writer.record] = writer
         return report(run)
 
     def finish(call):
         run = call.request["runId"]
-        session = session_for(run)
-        with session.lock:
-            if (not isinstance(session.writer, LoggedWriter)
-                    or session.writer.record != call.request["record"]):
-                abort(409, description="This logged recording is no longer active.")
-            session.finish_recording(timeout=0.3)
-        return report(run)
+        file = finish_writer(session_for(run), call.request["record"], "logged")
+        return dict(report(run), file=file)
 
     def listing(call):
         return report(call.request["runId"])

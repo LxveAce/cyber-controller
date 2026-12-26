@@ -17,7 +17,7 @@ from src.core import install, tool_process
 from src.core.field.codec import Page
 from src.core.field.sdr import DecoderJob, Receiver
 from src.core.sdr import calibration, discovery, programs, runner
-from src.core.sdr.audio import ListenService
+from src.core.sdr.audio import ListenService, TuneResult, TuneTarget
 from src.core.sdr.owner import ReceiverOwner
 from src.core.sdr.service import SdrService
 from src.ui.web.workspace.handlers.wire_listen_live import NOTICE
@@ -62,7 +62,17 @@ def desktop():
             status.update(progress="Stopped.")
 
         audio.start.side_effect = open_audio
-        audio.tune.side_effect = lambda job, hz: status.update(freq_hz=hz)
+        def target(run):
+            return TuneTarget(run, RTL.id, "stream", status["freq_hz"], status["mode"],
+                              None, None, "idle", 0, None)
+
+        def tune(job, hz, *, expected):
+            assert target(job) == expected
+            status.update(freq_hz=hz)
+            return TuneResult("tuned", hz, None, f"Retuning to {hz} Hz.")
+
+        audio.target.side_effect = target
+        audio.tune.side_effect = tune
         audio.stop.side_effect = stop_audio
         job = DecoderJob(id="decoding", receiver_id=RTL.id, decoder="rtl_433", options={
             "frequency_hz": 433920000}, state="running", started_at=100, ended_at=None,

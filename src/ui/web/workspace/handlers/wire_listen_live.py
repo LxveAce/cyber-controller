@@ -2,7 +2,6 @@
 
 import hashlib
 import re
-from threading import Lock
 
 from flask import abort, current_app
 
@@ -152,8 +151,6 @@ def receiver_start(services):
 
 
 def bind(services):
-    tuning_lock = Lock()
-
     def active(receiver):
         owner = services.field.service("receiver_owner")
         run = owner.owner_of(receiver) if owner else None
@@ -183,24 +180,47 @@ def bind(services):
         hz = _frequency(call)
         run = call.request["runId"]
         try:
-            state = _service(services, False).status(run)
-        except ValueError:
-            abort(404, description="Unknown listening session.")
-        require_acknowledged(call.request, freq_hz=hz, mode=state["mode"])
-        if state["recording"] or state.get("finishing"):
-            abort(409, description="Stop recording before tuning.")
-        return (f'listen:{run}:{state["freq_hz"]}:{state["mode"]}',)
+            target = _service(services, False).target(run)
+        except ValueError as error:
+            abort(404 if str(error) == "Unknown listening session." else 409, description=str(error))
+        require_acknowledged(call.request, freq_hz=hz, mode=target.mode)
+        if target.phase == "finishing":
+            abort(409, description="Still finishing. Review Tune again when the file is ready.")
+        subjects = (f"listen:{run}:{target.old_hz}:{target.mode}", _key(target.receiver_id),
+                    target.stream, str(target.revision), target.phase, target.record or "none",
+                    target.kind or "none")
+        if target.prior:
+            subjects += (target.prior.record, target.prior.state)
+        return target, subjects
+
+    def review(call):
+        session, key, _, _, phase, *tail = call.subjects
+        _, run, old, mode = session.split(":")
+        hz = call.request["freq_hz"]
+        words = f"{key}. Run {run} at {old} Hz in {mode}. Requested {hz} Hz."
+        if phase == "recording":
+            record, kind, *prior = tail
+            words += f" {kind} recording {record}."
+            words += (" Already tuned. Recording continues." if int(old) == hz else
+                      " Finish this file first. Recording will stay off at the new frequency.")
+        else:
+            prior = tail[1:]
+        if prior:
+            words += f" Previous recording {prior[0]} was {prior[1]}."
+        return words
 
     def retune(call):
         run = call.request["runId"]
-        with tuning_lock:
-            if call.subjects != tuning(call):
-                abort(409, description="The listening session changed.")
-            try:
-                _service(services, False).tune(run, _frequency(call))
-            except ValueError as error:
-                abort(409, description=str(error))
-        return dict(runId=run, tuned=True, freq_hz=call.request["freq_hz"])
+        target, subjects = tuning(call)
+        # The dispatcher keeps only the first occurrence of the idle placeholders.
+        if call.subjects != tuple(dict.fromkeys(subjects)):
+            abort(409, description="The listening session changed.")
+        try:
+            result = _service(services, False).tune(run, _frequency(call), expected=target)
+        except ValueError as error:
+            abort(409, description=str(error))
+        return dict(runId=run, tuned=result.state == "tuned", freq_hz=result.freq_hz,
+                    state=result.state, file=result.file and result.file.wire(), reason=result.reason)
 
     def follow(call):
         run, decoder = call.request["runId"], call.request["decoder"]
@@ -238,7 +258,8 @@ def bind(services):
             abort(409, description=redact(str(error), Known()).text)
         return dict(runId=run, halted=True, progress=result.state if decoder else "Stopped.")
 
-    retune.subjects = tuning
+    retune.subjects = lambda call: tuning(call)[1]
+    retune.review = review
     retune.classify = lambda call: ({"WRITES"}, set())
     follow.classify = lambda call: ({"READ"}, set())
     halt.classify = lambda call: ({"STOP"}, set())

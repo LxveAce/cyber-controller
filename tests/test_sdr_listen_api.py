@@ -6,6 +6,7 @@ from unittest.mock import Mock
 import pytest
 from flask import Flask, request
 
+from src.core.sdr.audio import TuneResult
 from src.ui.web import sdr_listen_api as api
 
 LISTEN = "/api/sdr/listen"
@@ -59,6 +60,7 @@ def test_listen_tune_read_and_record(panel):
     assert client.post(LISTEN, json=START).json["id"] == "job"
     service.start.assert_called_once_with("rtlsdr:index0", 118000000, "am", 0, "auto")
     url = LISTEN + "/job"
+    service.tune.return_value = TuneResult("tuned", 118025000, None, "")
     tune = {"freq_hz": 118025000, "squelch": 3, "acknowledged": True}
     assert client.post(url + "/tune", json=tune).status_code == 200
     service.tune.assert_called_once_with("job", 118025000)

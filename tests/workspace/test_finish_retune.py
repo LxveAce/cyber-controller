@@ -1,5 +1,6 @@
 """Force the disk and receiver to finish in both orders."""
 
+import time
 import wave
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import contextmanager
@@ -352,7 +353,7 @@ def test_disk_failures_block_combined_tune(tmp_path, kind, fault):
 
         run = start(desk)
         clock = [0]
-        with (patch.object(recordings, "time", monotonic=lambda: clock[0]),
+        with (patch.object(recordings, "time", time=time.time, monotonic=lambda: clock[0]),
               patch.object(desk.stream, "feed")):
             approved(desk, takes.BEGIN if kind == "session" else gaps.BEGIN, tuning(run, HZ))
         session = desk.stream.session
@@ -361,7 +362,7 @@ def test_disk_failures_block_combined_tune(tmp_path, kind, fault):
               patch.object(files, "promote", bad_promote),
               patch.object(files, "atomic_write_private", bad_save),
               patch.object(files, "write_at", bad_header),
-              patch.object(recordings, "time", monotonic=lambda: clock[0]),
+              patch.object(recordings, "time", time=time.time, monotonic=lambda: clock[0]),
               patch.object(recordings.shutil, "disk_usage", return_value=SimpleNamespace(free=0))):
             desk.stream.feed(PCM * 2)
             result = desk.audio.tune(run, NEW)
@@ -511,3 +512,51 @@ def test_reservation_rechecks_claim_and_exact_record(tmp_path):
             result = desk.audio.tune(run, NEW, expected=target)
         assert result.state == "stopped" and result.freq_hz == HZ
         assert result.file == writer.result
+
+
+def test_writer_callback_has_final_counts_and_cannot_suppress_done(tmp_path):
+    with desktop(tmp_path) as desk:
+        run, writer = record(desk, "session")
+        seen = []
+
+        def fail(current, file):
+            assert not current.done.is_set()
+            seen.append(file)
+            raise RuntimeError("evidence callback")
+
+        writer.finished = fail
+        result = desk.audio.tune(run, NEW)
+        assert result.state == "unchanged"
+        file, = seen
+        assert file.frames == 960 and file.receipt
+        assert writer.done.is_set() and result.file == writer.result
+        assert result.file.state == "partial" and "evidence" in result.file.says()
+
+
+def test_review_invalidated_by_completed_take(tmp_path):
+    with desktop(tmp_path) as desk:
+        run = start(desk)
+        data = tuning(run)
+        first = desk.audio.target(run)
+        before = desk.send(TUNE, data).json["decision"]
+        desk.audio.record(run, True)
+        writer = desk.stream.session.writer
+        desk.stream.feed(PCM)
+        desk.audio.record(run, False)
+        wait_for_writer(writer)
+        last = desk.audio.target(run)
+        assert last.revision == first.revision + 3 and last.prior == writer.result
+        assert desk.send(TUNE, data, before).status_code == 403
+        assert desk.audio.status(run)["freq_hz"] == HZ
+
+
+def test_unexpected_writer_exit_is_not_an_empty_take(tmp_path):
+    with desktop(tmp_path) as desk, patch.object(recordings.Writer, "_run", side_effect=KeyError):
+        run = start(desk)
+        session = desk.stream.session
+        writer = recordings.Writer(HZ, "wfm")
+        session.attach(writer, session.stream)
+        wait_for_writer(writer)
+        assert writer.result.state == "failed" and writer.result.frames is None
+        assert "Could not verify" in writer.result.says()
+        assert "Check the log" in desk.audio.status(run)["warning"]

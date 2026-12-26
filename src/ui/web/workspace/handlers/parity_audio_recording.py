@@ -2,12 +2,10 @@
 
 import json
 import re
-import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field, replace
 from hashlib import file_digest, sha256
 from stat import S_ISREG
 from threading import Lock
-from uuid import uuid4
 
 from flask import abort
 
@@ -88,61 +86,102 @@ class Take:
 class SessionWriter(recordings.Writer):
     """Only the writer knows which same-second name it reserved."""
 
+    kind = "session"
+
     def __init__(self, session):
         self.run = session.claim.job_id
-        self.record = uuid4().hex
-        self.stream = session.stream
-        self.part = None
         self.saved = False
-        super().__init__(self.stream.frequency, session.mode)
-
-    def _reserve(self):
-        path = super()._reserve()
-        self.inode = _stat(path).st_ino
-        self.part = path
-        return path
+        super().__init__(session.stream.frequency, session.mode)
+        self.stream = session.stream
 
     def _run(self):
         super()._run()
-        if not self.part:
+        if not self.name:
             return
         try:
             library, history = _folders()
             path = self.part.with_suffix(".wav")
-            if (path.parent != library or _stat(path).st_ino != self.inode
-                    or not recordings.validate(path)["valid"]):
-                return
-            partial = self.stream.failure or self.error or self.dropped or not self.closing
+            if path.parent != library or _stat(path).st_ino != self.inode:
+                raise ValueError("Recording replaced")
             item = Take(path.name, self.inode, _digest(path),
-                        "partial" if partial else "closed", self.dropped)
+                        "partial" if self._reason() else "closed", self.dropped)
             receipt = history / f"{self.run}-{self.record}.json"
             files.atomic_write_private(receipt, json.dumps(asdict(item)).encode())
             self.saved = True
         except (OSError, ValueError):
-            self.error = "Recording evidence unavailable. Check the local recording folder."
+            self.error = ((self.error or "") + " Recording evidence unavailable. "
+                          "Check the local recording folder.").strip()
+
+    def _result(self):
+        result = super()._result()
+        return replace(result, receipt=None if result.state == "silent" else self.saved)
 
     def row(self):
-        state = "recording"
+        result = self.result if self.done.is_set() else None
         path = self.part
-        if self.done.is_set() and not self._thread.is_alive():
-            state = "partial"
-            if path and not path.exists():
-                path = path.with_suffix(".wav")
-        elif self.closing or self.done.is_set():
-            state = "finishing"
         size = None
-        if path:
+        if result:
+            state = result.state
+            name = result.name or ""
+            if name:
+                size = 44 + 2 * result.frames
+        else:
+            state = "finishing" if self.closing else "recording"
+            name = path.name if path else ""
+            if path:
+                try:
+                    size = _stat(path).st_size
+                except (OSError, ValueError):
+                    size = None
+        return dict(runId=self.run, record=self.record, name=name, state=state,
+                    bytes=size, dropped=self.dropped, file=result and result.wire())
+
+
+@dataclass
+class RecordingIndex:
+    lock: Lock = field(default_factory=Lock)
+    writers: dict[str, SessionWriter] = field(default_factory=dict)
+
+    def attach(self, session, writer, stream):
+        with self.lock:
+            self.writers[writer.record] = writer
             try:
-                size = _stat(path).st_size
-            except (OSError, ValueError):
-                pass
-        return dict(runId=self.run, record=self.record, name=path.name if path else "",
-                    state=state, bytes=size, dropped=self.dropped)
+                session.attach(writer, stream)
+            except BaseException:
+                del self.writers[writer.record]
+                raise
+
+
+def recording_index(services):
+    if services is None:
+        return RecordingIndex()
+    return vars(services.field).setdefault("_recording_index", RecordingIndex())
+
+
+def ready(call, session):
+    with session.lock:
+        stream = session.stream
+        require_acknowledged(call.request, freq_hz=stream.frequency, mode=session.mode)
+        try:
+            session.ready()
+        except ValueError as error:
+            abort(409, description=str(error))
+        if stream.frequency != call.request["freq_hz"]:
+            abort(409, description="Session changed or already recording. Refresh audio files.")
+        return stream
+
+
+def finish_writer(session, record, kind=None):
+    try:
+        writer = session.finish_recording(timeout=0.3, record=record, kind=kind)
+    except ValueError as error:
+        abort(409, description=str(error))
+    return writer.result.wire() if writer.done.is_set() else None
 
 
 def bind(services):
-    writers = {}
-    changes = Lock()
+    index = recording_index(services)
+    writers = index.writers
 
     def session_for(run):
         service = services.field.service("listen")
@@ -156,13 +195,14 @@ def bind(services):
     def report(run, selected="", message=""):
         try:
             library, history = _folders()
+            unfinished = recordings.unfinished()
         except (OSError, ValueError):
             abort(409, description="Check the local recording folders for links.")
         rows = []
         unavailable = 0
-        with changes:
+        with index.lock:
             for key, writer in tuple(writers.items()):
-                if writer.saved and not writer._thread.is_alive():
+                if writer.saved and writer.done.is_set():
                     del writers[key]
                 elif not run or run == writer.run:
                     rows.append(writer.row())
@@ -183,68 +223,54 @@ def bind(services):
         if run and not rows and not unavailable:
             session_for(run)
         return dict(kind="sessionAudio", session=run, rows=rows, selected=selected,
-                    unavailable=unavailable, message=message)
+                    unavailable=unavailable, message=message, unfinished=unfinished)
 
     def listing(call):
         return report(call.request["runId"])
 
-    def ready(call, session):
-        stream = session.stream
-        # The receiver's own pair, not the request's: another document may have retuned it.
-        require_acknowledged(call.request, freq_hz=stream.frequency, mode=session.mode)
-        if (session.claim.cancel.is_set() or stream.failure or session.writer
-                or stream.frequency != call.request["freq_hz"]):
-            abort(409, description="Session changed or already recording. Refresh audio files.")
-        if stream.last_audio is None or time.monotonic() - stream.last_audio >= 3:
-            abort(409, description="Wait for receiver audio before recording.")
+    def selection(call, session):
+        stream = ready(call, session)
         try:
             library, _ = _folders()
         except (OSError, ValueError):
             abort(409, description="Choose a local recording folder without links.")
-        revision = sha256(f"{library}:{id(stream)}".encode()).hexdigest()
-        return session.claim.job_id, str(stream.frequency), session.mode, revision
+        revision = sha256(f"{library}:{stream.id}".encode()).hexdigest()
+        return stream, (session.claim.job_id, str(stream.frequency), session.mode, revision)
 
     def start_subjects(call):
-        session = session_for(call.request["runId"])
-        with session.lock:
-            return ready(call, session)
+        return selection(call, session_for(call.request["runId"]))[1]
 
     def begin(call):
         run = call.request["runId"]
         session = session_for(run)
+        stream, subjects = selection(call, session)
+        if subjects != call.subjects:
+            abort(409, description="The audio session changed. Review again.")
+        try:
+            writer = SessionWriter(session)
+        except (OSError, ValueError):
+            abort(409, description="Cannot record. Check local storage and free space.")
         with services.field.starting() as admitted:
             if not admitted:
                 abort(503, description="The app is closing.")
-            with session.lock:
-                if ready(call, session) != call.subjects:
-                    abort(409, description="The audio session changed. Review again.")
-                try:
-                    writer = SessionWriter(session)
-                except (OSError, ValueError):
-                    abort(409, description="Cannot record. Check local storage and free space.")
-                session.writer = writer
-                session.recording_warning = ""
-                session.dropped = 0
-                with changes:
-                    writers[writer.record] = writer
+            try:
+                index.attach(session, writer, stream)
+            except ValueError as error:
+                abort(409, description=str(error))
         return report(run, writer.record, "Recording started.")
 
     def finish(call):
         run, record = call.request["runId"], call.request["record"]
-        session = session_for(run)
-        with session.lock:
-            if not isinstance(session.writer, SessionWriter) or session.writer.record != record:
-                abort(409, description="This recording is no longer active. Refresh audio files.")
-            session.finish_recording(timeout=0.3)
-        return report(run, record, "Finish requested.")
+        file = finish_writer(session_for(run), record)
+        return dict(report(run, record, "Finish requested."), file=file)
 
     def change(call, apply=False):
         run, record = call.request["runId"], call.request["record"]
         undo = call.command["id"] == UNDO
         if not KEY.fullmatch(run) or not KEY.fullmatch(record):
             abort(409, description="Choose a session recording.")
-        with changes:
-            if record in writers:
+        with index.lock:
+            if record in writers and not writers[record].done.is_set():
                 abort(409, description="Only closed files can move. Refresh audio files.")
             try:
                 library, history = _folders()

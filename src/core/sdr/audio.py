@@ -1,16 +1,21 @@
 """Receive mono PCM from rtl_fm and serve independent playback cursors."""
 
+import logging
 import math
 import re
 import struct
 import time
 import uuid
+from dataclasses import dataclass
 from threading import Lock, Thread
+from typing import Literal
 
 from src.core.field import codec, files
 
 from . import calibration, discovery, programs, recordings, runner
-from .recordings import RATE
+from .recordings import RATE, FileResult
+
+logger = logging.getLogger(__name__)
 
 _FRAME = RATE // 50 * 2
 _CAPACITY = 30 * RATE * 2
@@ -51,8 +56,31 @@ def _goertzel_hiss(samples):
     return math.sqrt(2 * max(0, power)) / n
 
 
+@dataclass(frozen=True)
+class TuneTarget:
+    run: str
+    receiver_id: str
+    stream: str
+    old_hz: int
+    mode: str
+    record: str | None
+    kind: str | None
+    phase: Literal["idle", "recording", "finishing"]
+    revision: int
+    prior: FileResult | None
+
+
+@dataclass(frozen=True)
+class TuneResult:
+    state: Literal["same", "tuned", "finishing", "unchanged", "stopped"]
+    freq_hz: int
+    file: FileResult | None
+    reason: str
+
+
 class _Stream:
     def __init__(self, frequency, base=0):
+        self.id = uuid.uuid4().hex
         self.frequency = frequency
         self.base = self.end = base
         self.frames = files.LiveRing(_CAPACITY // _FRAME)
@@ -142,25 +170,87 @@ class _Session:
         self.stream = _Stream(frequency)
         self.lock = Lock()
         self.writer = None
-        self.recording_warning = ""
-        self.dropped = 0
+        self.last_file: FileResult | None = None
+        self._revision = 0
+        self.reserved = None
         self.stuck = False
 
     def active(self):
-        if self.claim.cancel.is_set():
+        if self.claim.cancel.is_set() or self.stream.failure:
             raise ValueError(self.stream.failure or "Listening has ended.")
 
-    def finish_recording(self, timeout=None):
-        if self.writer:
-            self.writer.close(timeout)
-            if not self.writer.done.is_set():
-                return
-            self.dropped = self.writer.dropped
-            if self.writer.error:
-                self.recording_warning = self.writer.error
-            elif self.dropped:
-                self.recording_warning = "Some audio could not be recorded."
+    def audio_ready(self):
+        last = self.stream.last_audio
+        return (not self.claim.cancel.is_set() and not self.stream.failure
+                and last is not None and time.monotonic() - last < 3)
+
+    @property
+    def revision(self):
+        # A writer can seal itself at the size or free space limit.
+        return self._revision + int(bool(self.writer and self.writer.closing))
+
+    @property
+    def phase(self):
+        if not self.writer:
+            return "idle"
+        return "finishing" if self.writer.closing else "recording"
+
+    def collect(self):
+        if self.writer and self.writer.done.is_set():
+            self.last_file = self.writer.result
+            self._revision = self.revision + 1
             self.writer = None
+
+    def ready(self):
+        self.active()
+        self.collect()
+        if self.writer or self.reserved:
+            raise ValueError("Session changed or already recording. Refresh audio files.")
+        if not self.audio_ready():
+            raise ValueError("Wait for receiver audio before recording.")
+        return self.stream
+
+    def attach(self, writer, stream) -> None:
+        with self.lock:
+            if self.ready() is not stream:
+                raise ValueError("The listening session changed.")
+            self.writer = writer
+            writer.stream = stream
+            try:
+                writer.start()
+            except BaseException:
+                self.writer = None
+                raise
+            self._revision += 1
+
+    def seal(self):
+        writer = self.writer
+        if writer and not writer.closing:
+            writer.request_close()
+        return writer
+
+    def finish_recording(self, timeout=None, *, record=None, kind=None):
+        with self.lock:
+            self.collect()
+            if record is not None and (not self.writer or self.writer.record != record
+                                       or kind and self.writer.kind != kind):
+                raise ValueError("This recording is no longer active. Refresh audio files.")
+            writer = self.seal()
+        if writer:
+            writer.done.wait(timeout)
+            with self.lock:
+                self.collect()
+            return writer
+
+    def target(self):
+        self.active()
+        self.collect()
+        if self.reserved:
+            raise ValueError("A frequency change is already in progress.")
+        writer = self.writer
+        return TuneTarget(self.claim.job_id, self.claim.receiver_id, self.stream.id,
+                          self.stream.frequency, self.mode, writer and writer.record,
+                          writer and writer.kind, self.phase, self.revision, self.last_file)
 
     def receive(self, stream, chunk):
         data = stream.odd + chunk
@@ -170,8 +260,7 @@ class _Session:
             with self.lock:
                 if self.stream is not stream or self.claim.cancel.is_set() or stream.failure:
                     return
-                if self.writer and self.writer.done.is_set():
-                    self.finish_recording()
+                self.collect()
                 stream.process(data[pos:min(size, pos + _FRAME)], self.mode, self.squelch, self.writer)
 
     def listen(self, stream, device, path):
@@ -277,17 +366,19 @@ class ListenService:
     def _run(self, session, device, path):
         try:
             session.run(device, path)
-        except (ValueError, OSError, RuntimeError):
-            session.stream.failure = "Could not open or read the receiver."
+        except Exception:
+            logger.exception("Listening failed")
+            with session.lock:
+                session.stream.failure = "Listening failed. Check the log."
         finally:
             session.claim.cancel.set()
-            with session.lock:
-                session.finish_recording()
-            with self._lock:
-                if not session.stuck:
-                    self._owner.release(session.claim)
-                self._sessions.pop(session.claim.job_id)
-                self._ended.add(session)
+            if not session.stuck:
+                self._owner.release(session.claim)
+            session.finish_recording()
+            if not session.stuck:
+                with self._lock:
+                    self._sessions.pop(session.claim.job_id)
+                    self._ended.add(session)
 
     def _get(self, job):
         with self._lock:
@@ -298,15 +389,53 @@ class ListenService:
                     return session
         raise ValueError("Unknown listening session.")
 
-    def tune(self, id, freq_hz):
+    def target(self, id) -> TuneTarget:
+        session = self._get(id)
+        with session.lock:
+            return session.target()
+
+    def tune(self, id, freq_hz, *, expected: TuneTarget | None = None) -> TuneResult:
         codec.integer(freq_hz, 1, 2_000_000_000)
         session = self._get(id)
         with session.lock:
-            session.active()
-            if session.stream.frequency != freq_hz:
-                session.finish_recording(timeout=0.3)
-                session.stream = _Stream(freq_hz, session.stream.end)
+            target = session.target()
+            if expected is not None and expected != target:
+                raise ValueError("The listening session changed. Review again.")
+            if target.phase == "finishing":
+                raise ValueError("Still finishing. Review Tune again when the file is ready.")
+            if target.old_hz == freq_hz:
+                reason = "Already tuned." + (" Recording continues." if target.record else "")
+                return TuneResult("same", freq_hz, None, reason)
+            writer = session.seal()
+            session.reserved = target
+        try:
+            completed = not writer or writer.done.wait(0.3)
+            with session.lock:
+                session.collect()
+                stream = session.stream
+                file = writer.result if writer and writer.done.is_set() else None
+                if (session.claim.cancel.is_set() or stream.failure
+                        or self._owner.owner_of(target.receiver_id) != id):
+                    return TuneResult("stopped", stream.frequency, file,
+                                      stream.failure or "The receiver stopped. Frequency unchanged.")
+                off = f"Recording is off. Still receiving {target.old_hz} Hz."
+                if not completed:
+                    return TuneResult("finishing", stream.frequency, file,
+                                      "Still finishing. Review Tune again when the file is ready. " + off)
+                if (session.reserved is not target or stream.id != target.stream
+                        or session.revision != target.revision + (2 if writer else 0)
+                        or writer and (not file or session.last_file is not file)):
+                    return TuneResult("unchanged", stream.frequency, file,
+                                      "The listening session changed. Review again.")
+                if file and file.state not in ("closed", "silent"):
+                    return TuneResult("unchanged", stream.frequency, file, file.reason + " " + off)
+                session.stream = _Stream(freq_hz, stream.end)
                 session.stream.settle = time.monotonic() + 0.4
+                session._revision += 1
+                return TuneResult("tuned", freq_hz, file, f"Retuning to {freq_hz} Hz.")
+        finally:
+            with session.lock:
+                session.reserved = None
 
     def set_squelch(self, id, squelch):
         session = self._get(id)
@@ -330,37 +459,34 @@ class ListenService:
     def record(self, id, on):
         codec.boolean(on)
         session = self._get(id)
+        if not on:
+            session.finish_recording(timeout=0.3)
+            return
         with session.lock:
-            if not on or (session.writer and session.writer.done.is_set()):
-                session.finish_recording(timeout=0.3)
-            if not on:
+            session.collect()
+            if session.writer and not session.writer.closing:
+                session.active()
                 return
-            session.active()
-            stream = session.stream
-            if stream.last_audio is None or time.monotonic() - stream.last_audio >= 3:
-                raise ValueError("Wait for audio before recording.")
-            if session.writer and session.writer.closing:
-                raise ValueError("The previous recording is still finishing.")
-            if not session.writer:
-                session.writer = recordings.Writer(stream.frequency, session.mode)
-                session.recording_warning = ""
-                session.dropped = 0
+            stream = session.ready()
+        session.attach(recordings.Writer(stream.frequency, session.mode), stream)
 
     def status(self, id) -> dict:
         session = self._get(id)
         with session.lock:
             stream = session.stream
-            if session.writer and session.writer.done.is_set():
-                session.finish_recording()
+            session.collect()
             writer = session.writer
+            file = session.last_file
             ended = session.claim.cancel.is_set()
             waiting = "Retuning." if stream.settle else "Opening receiver."
+            phase = session.phase
             return dict(freq_hz=stream.frequency, mode=session.mode, gain=stream.gain,
                         progress=stream.failure or ("Stopped." if ended else stream.progress or waiting),
-                        warning=session.recording_warning or stream.warning,
-                        recording=bool(writer and not writer.closing),
-                        finishing=bool(writer and writer.closing),
-                        dropped=writer.dropped if writer else session.dropped)
+                        warning=(file.reason if file and not writer else "") or stream.warning,
+                        recording=phase == "recording", finishing=phase == "finishing",
+                        phase=phase, record=writer and writer.record, file=file and file.wire(),
+                        audioReady=session.audio_ready(),
+                        dropped=writer.dropped if writer else file.dropped if file else 0)
 
     def stop(self, id):
         session = self._get(id)
@@ -375,9 +501,10 @@ class ListenService:
         active = []
         for key, session in sessions:
             with session.lock:
+                session.collect()
                 writer = session.writer
-                if writer and not writer.done.is_set():
-                    record = None if writer.closing else getattr(writer, "record", None)
+                if writer:
+                    record = None if writer.closing else writer.record
                     active.append((key, record))
         return tuple(active)
 
