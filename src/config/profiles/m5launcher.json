@@ -16,14 +16,18 @@
     {"name": "ESP32-S3 CYD (8048S043)", "chip": "esp32s3", "flash_size": "16MB", "flash_mode": "dio", "flash_freq": "80m", "has_display": true},
     {"name": "LilyGo T-Embed CC1101", "chip": "esp32s3", "flash_size": "16MB", "flash_mode": "qio", "flash_freq": "80m", "external_modules": ["CC1101"]},
     {"name": "LilyGo T-Dongle-C5", "chip": "esp32c5", "flash_size": "4MB", "flash_mode": "dio", "flash_freq": "80m", "dual_band": true},
-    {"name": "ESP32-C5 Generic (NM-CYD-C5)", "chip": "esp32c5", "flash_size": "4MB", "flash_mode": "dio", "flash_freq": "80m", "dual_band": true}
+    {"name": "ESP32-C5 Generic (NM-CYD-C5)", "chip": "esp32c5", "flash_size": "4MB", "flash_mode": "dio", "flash_freq": "80m", "dual_band": true},
+    {"name": "Waveshare ESP32-C3-LCD-1.47", "chip": "esp32c3", "flash_size": "4MB", "flash_mode": "qio", "flash_freq": "80m"},
+    {"name": "Arduino Nesso N1", "chip": "esp32c6", "flash_size": "16MB", "flash_mode": "qio", "flash_freq": "80m"},
+    {"name": "M5Stack Tab5", "chip": "esp32p4", "flash_size": "16MB", "flash_mode": "qio", "flash_freq": "40m"},
+    {"name": "Espressif ESP32-S31 Korvo", "chip": "esp32s31", "flash_size": "16MB", "flash_mode": "qio", "flash_freq": "80m"}
   ],
   "default_baud": 115200,
   "firmware_urls": {
     "repo": "https://github.com/bmorcelli/Launcher",
     "latest": "https://github.com/bmorcelli/Launcher/releases/latest"
   },
-  "note": "bmorcelli/Launcher (aka M5Launcher; the repo was renamed from M5Stick-Launcher). Live-verified via gh: latest tag v2.8.0 ships 70 per-board Launcher-<board>.bin assets. Each is a MERGED single image flashed at 0x0 — confirmed by inspecting Launcher-m5stack-cardputer.bin (0xE9 image magic at 0x0, partition-table magic 0xAA50 at 0x8000). github_release resolver tracks the latest release and emits every matched asset as a board variant; chip family is derived from the filename fragments (default esp32, with s3/c5/c6 rules), and esptool auto-detects the real chip at flash time, so the merged-at-0x0 write is offset-correct on every board. No per-asset SHA pin (rolling latest, same model as bruce.json). danger=\"\": Launcher is a boot menu / app loader that authors no TX; the offensive capability lives in whatever firmware you load onto it, which brings its own profile + danger label. protocol=null (a boot menu has no persistent serial control grammar). Chip labels for a handful of newer boards (e.g. m5stack-tab5 = ESP32-P4, some large CYDs) fall back to the esp32 default and are cosmetic under merged-at-0x0 auto-detect; real-hardware flash owner-gated.",
+  "note": "bmorcelli/Launcher (aka M5Launcher; the repo was renamed from M5Stick-Launcher). Live-verified via gh: latest tag v2.8.0 ships 70 per-board Launcher-<board>.bin assets. Each is a MERGED single image flashed at 0x0 — confirmed by inspecting Launcher-m5stack-cardputer.bin (0xE9 image magic at 0x0, partition-table magic 0xAA50 at 0x8000). github_release resolver tracks the latest release and emits every matched asset as a board variant; chip family is derived from the filename fragments (default esp32, with s3/c5/c6 rules), and esptool auto-detects the real chip at flash time, so the merged-at-0x0 write is offset-correct on every board. No per-asset SHA pin (rolling latest, same model as bruce.json). danger=\"\": Launcher is a boot menu / app loader that authors no TX; the offensive capability lives in whatever firmware you load onto it, which brings its own profile + danger label. protocol=null (a boot menu has no persistent serial control grammar). A board name that no chip_map rule knows is listed as esp32 and refused on any other chip, so a new board of another chip needs a rule. Real-hardware flash owner-gated.",
   "repo": "bmorcelli/Launcher",
   "supports_suicide": false,
   "image_model": "merged-single-bin",
@@ -40,9 +44,14 @@
       "rules": [
         ["esp32-s3", "esp32s3"], ["esp32s3", "esp32s3"], ["-s3", "esp32s3"], ["cardputer", "esp32s3"],
         ["sticks3", "esp32s3"], ["cores3", "esp32s3"], ["dinmeter", "esp32s3"], ["smoochiee", "esp32s3"],
-        ["reaper", "esp32s3"], ["pancake", "esp32s3"], ["wavesentry", "esp32s3"], ["t-embed", "esp32s3"],
+        ["reaper", "esp32s3"], ["pancake", "esp32c5"], ["t-embed", "esp32s3"],
         ["t-deck", "esp32s3"], ["t-watch", "esp32s3"], ["t-hmi", "esp32s3"], ["t-lora-pager", "esp32s3"],
         ["t-display-s3", "esp32s3"], ["t5-epaper", "esp32s3"], ["8048", "esp32s3"], ["4827s043", "esp32s3"],
+        ["3248w535", "esp32s3"], ["es3c", "esp32s3"], ["atoms3", "esp32s3"], ["m5stack-paper-", "esp32s3"],
+        ["reterminal-d1001", "esp32p4"], ["reterminal", "esp32s3"], ["sensecap", "esp32s3"],
+        ["wio-tracker-l2", "esp32s3"], ["thinknode-m9", "esp32s3"], ["lora32-expansion", "esp32s3"],
+        ["renphone", "esp32s3"], ["x4pro", "esp32s3"], ["x3-x4", "esp32c3"], ["esp32-c3", "esp32c3"],
+        ["p4", "esp32p4"], ["tab5", "esp32p4"], ["espressif-korvo", "esp32s31"], ["marauder-v8", "esp32c5"],
         ["esp32-c5", "esp32c5"], ["esp32c5", "esp32c5"], ["nm-cyd-c5", "esp32c5"], ["dongle-c5", "esp32c5"],
         ["-c5", "esp32c5"], ["esp32-c6", "esp32c6"], ["esp32c6", "esp32c6"], ["nesso-n1", "esp32c6"], ["-c6", "esp32c6"]
       ]

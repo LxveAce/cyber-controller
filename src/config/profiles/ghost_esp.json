@@ -61,6 +61,20 @@
       "flash_freq": "80m",
       "has_display": true,
       "display_type": "ili9341"
+    },
+    {
+      "name": "ESP32-S2 Generic",
+      "chip": "esp32s2",
+      "flash_size": "4MB",
+      "flash_mode": "dio",
+      "flash_freq": "80m"
+    },
+    {
+      "name": "ESP32-C3 Generic",
+      "chip": "esp32c3",
+      "flash_size": "4MB",
+      "flash_mode": "dio",
+      "flash_freq": "80m"
     }
   ],
   "default_baud": 115200,
@@ -114,6 +128,10 @@
         ["xiao_esp32_s3", "esp32s3"],
         ["lilygo-t-display-s3", "esp32s3"],
         ["waveshare-esp32-s3-touch-lcd-1.28", "esp32s3"],
+        ["p4", "esp32p4"],
+        ["crowpanel", "esp32s3"],
+        ["ghostlink_p1_core", "esp32s3"],
+        ["ghostlink_p1_peer", "esp32c3"],
         ["s3", "esp32s3"],
         ["c5", "esp32c5"],
         ["c6", "esp32c6"]

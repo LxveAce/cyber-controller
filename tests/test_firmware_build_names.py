@@ -51,8 +51,9 @@ def test_sky_spy_c5(monkeypatch):
     assert _builds(monkeypatch, "sky-spy", ["Sky-Spy_XIAO_C5.bin"]) == {"Sky-Spy_XIAO_C5.bin": "esp32c5"}
 
 
-def test_ghostesp_partitions_are_not_a_build(monkeypatch):
-    assert _builds(monkeypatch, "ghostesp", ["partitions.bin"]) == {}
+def test_ghostesp_boot_files_are_not_a_build(monkeypatch):
+    names = ["boot_app0.bin", "bootloader.bin", "partitions.bin"]
+    assert _builds(monkeypatch, "ghostesp", names) == {}
 
 
 @pytest.mark.parametrize("profile_id", ["momentum", "unleashed"])

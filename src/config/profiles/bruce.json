@@ -72,6 +72,13 @@
       "flash_size": "4MB",
       "flash_mode": "dio",
       "flash_freq": "80m"
+    },
+    {
+      "name": "M5Stack Tab5",
+      "chip": "esp32p4",
+      "flash_size": "16MB",
+      "flash_mode": "qio",
+      "flash_freq": "40m"
     }
   ],
   "default_baud": 115200,
@@ -97,7 +104,9 @@
         ["esp32-s3", "esp32s3"], ["esp32s3", "esp32s3"], ["-s3", "esp32s3"], ["cardputer", "esp32s3"],
         ["sticks3", "esp32s3"], ["cores3", "esp32s3"], ["dinmeter", "esp32s3"], ["smoochiee", "esp32s3"],
         ["reaper", "esp32s3"], ["xk404", "esp32s3"], ["es3c28p", "esp32s3"], ["t-embed", "esp32s3"],
-        ["t-deck", "esp32s3"], ["t-watch-s3", "esp32s3"], ["t-hmi", "esp32s3"], ["t-lora-pager", "esp32s3"],
+        ["t-deck", "esp32s3"], ["t-watch-ultra", "esp32s3"], ["t-hmi", "esp32s3"], ["t-lora-pager", "esp32s3"],
+        ["atoms3", "esp32s3"], ["stackchan", "esp32s3"], ["fnk0104", "esp32s3"], ["lilka", "esp32s3"],
+        ["s3_supermini", "esp32s3"], ["tab5", "esp32p4"],
         ["t-display-s3", "esp32s3"], ["esp32-c5", "esp32c5"], ["esp32c5", "esp32c5"], ["nm-cyd-c5", "esp32c5"],
         ["-c5", "esp32c5"], ["esp32-c6", "esp32c6"], ["esp32c6", "esp32c6"], ["nesso-n1", "esp32c6"], ["-c6", "esp32c6"]
       ]
