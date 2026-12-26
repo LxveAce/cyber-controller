@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 
 import pytest
 
@@ -133,6 +134,43 @@ def change(path, /, **values):
     save(path, {**json.loads(path.read_text(encoding="utf-8")), **values})
 
 
+@pytest.fixture
+def stripped(monkeypatch, version):
+    plain = "src/core/flash_core.py:_plain"
+    for registry in (WRAPPERS, table.WRAPPERS):
+        monkeypatch.setitem(registry, "demo", (RUN, plain))
+    version["wrappers"][plain] = "removes cursor and colour codes"
+
+
+def test_recording_keeps_codes_but_the_pattern_hears_plain_text(tmp_path, proof, version, stripped):
+    raw = "\x1b[32mBlock 1 sent\x1b[0m"
+    version["writing"][0]["said"] = [SAID]
+    version["stopped_before"] = []
+    change(tmp_path / SAID, lines=[raw], shows="begun")
+    read(tmp_path, proof)
+    assert table.recordings(tmp_path)[0].lines == (raw,)
+    change(tmp_path / SAID, lines=[raw, "\x1b[KNo port P1"])
+    version["stopped_before"] = [{
+        "pattern": "No port .+", "example": "No port P1", "on": ["write"], "said": [SAID],
+    }]
+    refused(tmp_path, proof, 13, "stopped_before")
+
+
+def test_only_a_tool_with_plain_rejects_a_coloured_example(tmp_path, proof, version, stripped):
+    raw = "\x1b[32mNo port P1"
+    version["stopped_before"][0].update(example=raw, pattern=re.escape(raw))
+    change(tmp_path / SAID, lines=[raw])
+    refused(tmp_path, proof, 4, "example", "_plain")
+    assert table.load(tmp_path / "proofs/demo.json", root=tmp_path, wrappers={"demo": (RUN,)})
+
+
+def test_neutral_lines_are_compared_after_stripping(tmp_path, proof, version, stripped):
+    version["proves_nothing"] = ["\x1b[32mBlock 2 sent"]
+    refused(tmp_path, proof, 9, "proves_nothing[0]")
+    version["proves_nothing"] = ["\x1b[KPreparing"]
+    assert read(tmp_path, proof).versions["1.2.0"].proves_nothing == ("Preparing",)
+
+
 @pytest.mark.parametrize("values", [
     {"lines": ["No port P2"]}, {"tool": "other"}, {"version": "1.2"},
 ])
@@ -190,13 +228,15 @@ def test_each_command_needs_its_own_recording(tmp_path, proof, version):
     change(other, command="erase", argv=["demo", "erase", "P1"])
     line["said"].append(other.relative_to(tmp_path).as_posix())
     assert read(tmp_path, proof).versions["1.2.0"].stopped_before[0].on == ("write", "erase")
+    change(other, lines=["No port P2"])
+    refused(tmp_path, proof, 4, "erase.json", "one example per command")
 
 
 @pytest.mark.parametrize("reason", ["not reached", "Not reached by this command."])
 def test_unreached_reading_needs_a_recording(tmp_path, proof, version, reason):
     line = version["writing"][0]
     line["source"]["reading"]["write"] = reason
-    refused(tmp_path, proof, 4, "write", "writing[0]")
+    refused(tmp_path, proof, 4, "write", "writing[0]", "not reached", "no recording")
     line["said"] = [SAID]
     change(tmp_path / SAID, shows="not told", lines=["No port P1", line["example"]])
     assert read(tmp_path, proof).versions["1.2.0"].writing[0].said == (SAID,)
@@ -281,10 +321,13 @@ def test_wrapper_must_be_in_the_source_tree(tmp_path, monkeypatch):
     assert not table._function_exists("src/link/wrapper.py:run")
 
 
-@pytest.mark.parametrize("pattern", ["Block", "(Block 1 sent)?", "Block 1 sent|No port .+", "["])
-def test_whole_unambiguous_pattern(tmp_path, proof, version, pattern):
+@pytest.mark.parametrize("pattern, detail", [
+    ("Block", "own example"), ("(Block 1 sent)?", "empty line"),
+    ("Block 1 sent|No port .+", "stopped_before[0]"), ("[", "invalid pattern"),
+])
+def test_whole_unambiguous_pattern(tmp_path, proof, version, pattern, detail):
     version["writing"][0]["pattern"] = pattern
-    refused(tmp_path, proof, 9, "writing[0]")
+    refused(tmp_path, proof, 9, "writing[0]", detail)
 
 
 @pytest.mark.parametrize("group", ["before", "writing", "stopped_before"])
@@ -467,6 +510,23 @@ def test_discover_tables_and_recordings(tmp_path, proof):
         table.tables(tmp_path)
 
 
+def test_uncited_linked_source_folder(tmp_path):
+    folder = tmp_path / "sources/esptool/5.3.0"
+    folder.parent.mkdir(parents=True)
+    target = tmp_path / "elsewhere"
+    target.mkdir()
+    link_directory(folder, target)
+    with pytest.raises(table.BadTable, match="rule 3"):
+        table.tables(tmp_path)
+
+
+def test_uncited_source_needs_an_exact_version(tmp_path, proof):
+    data = json.loads((tmp_path / SOURCE).read_text())
+    save(tmp_path / "sources/demo/latest/send.json", dict(data, version="latest"))
+    with pytest.raises(table.BadTable, match=r"rule 1\b"):
+        table.tables(tmp_path)
+
+
 @pytest.mark.parametrize("discover", [table.tables, table.recordings])
 @pytest.mark.parametrize("relative", [
     "proofs/typo.js", "proofs/TABLE.PY", "proofs/nested/demo.json", "sources/demo/wrong.json",
@@ -499,6 +559,7 @@ def test_recording_needs_a_version_to_check_its_command(tmp_path, proof, discove
     with pytest.raises(table.BadTable, match="rule 4") as caught:
         discover(tmp_path)
     assert str(tmp_path / SAID) in str(caught.value)
+    assert "no table for demo has version 1.2.0" in str(caught.value)
 
 
 def test_discovery_skips_the_loader_and_bytecode(tmp_path):
