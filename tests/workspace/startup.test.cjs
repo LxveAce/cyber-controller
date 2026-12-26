@@ -32,7 +32,7 @@ test("the chooser, unlock, recovery and startup diagnostics stay with their loca
     assert.match(picker, /"Launch"/);
     assert.match(picker, /"quit"/);
   }
-  for (const file of ["native/gate_dialog.py", "qt/access_gate_dialog.py"]) {
+  for (const file of ["native/gate_dialog.py", "qtshell/access_gate_dialog.py"]) {
     const prompt = read(file);
     for (const label of ["This Cyber Controller is locked.", "asks.policy", "Admin password:",
       "Recheck key", "Password forgotten or key lost? Recovery code:", "answer.message",
@@ -40,10 +40,10 @@ test("the chooser, unlock, recovery and startup diagnostics stay with their loca
       assert.ok(prompt.includes(label), file + " " + label);
     }
   }
-  const qt = read("qt/access_gate_dialog.py");
+  const qt = read("qtshell/access_gate_dialog.py");
   assert.equal(qt.match(/returnPressed\.connect\(self\._attempt\)/g).length, 2);
   assert.match(dialogs, /recovery_input_native\(words\)/);
-  assert.match(dialogs, /from src\.ui\.qt\.access_gate_dialog import recovery_input as recovery_input_qt\s+return recovery_input_qt\(words\)/);
+  assert.match(dialogs, /from src\.ui\.qtshell\.access_gate_dialog import recovery_input as recovery_input_qt\s+return recovery_input_qt\(words\)/);
   const recovery = qt.split("def recovery_input(words: str)")[1].split("\ndef ")[0];
   assert.match(recovery, /answer, ok = QInputDialog\.getText\(/);
   assert.match(recovery, /words, QLineEdit\.Password\)\s+return answer if ok else None/);
