@@ -4,9 +4,11 @@ import hashlib
 import importlib.util
 import json
 import os
+import sys
 from contextlib import contextmanager, nullcontext
 from functools import partial
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 import pytest
@@ -31,6 +33,24 @@ UF2 = (
     "chosen-drive-gone", "no-drive", "two-drives", "stopped-before-mark", "stopped-in-download",
     "tool-busy", "wrong-digest", "empty-file", "wrong-kind",
 )
+
+
+def _in_folder(job, ending, monkeypatch, tmp_path):
+    def check_exception(*args, **kwargs):
+        error = sys.exception()
+        if (ending == "raises-outside" and type(error) is RuntimeError
+                and str(error) == "Copy interrupted"):
+            return
+        if job.startswith("pi-image") and isinstance(error, (OSError, ValueError)):
+            return
+        pytest.fail(f"{job}/{ending}: unexpected {error!r}")
+
+    monkeypatch.setattr(flash_engine.log, "exception", check_exception)
+    # A run otherwise leaves a copy of every image and medium in pytest's retained folders.
+    with TemporaryDirectory(dir=tmp_path) as folder:
+        if job == "uf2":
+            return _uf2(ending, monkeypatch, Path(folder))
+        return _drive_image(job, ending, monkeypatch, Path(folder))
 
 
 def _stop(engine, port, expected):
@@ -79,9 +99,10 @@ def _uf2(ending: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Ended:
     drives = [] if ending == "no-drive" else [first]
     if ending in ("two-drives", "chosen-drive"):
         drives.append(second)
+    info = {"INFO_UF2.TXT": b"Model: Pico\n"}
     for drive in drives:
         drive.mkdir()
-        (drive / "INFO_UF2.TXT").write_bytes(b"Model: Pico\n")
+        (drive / "INFO_UF2.TXT").write_bytes(info["INFO_UF2.TXT"])
     monkeypatch.setattr(engine, "_uf2_candidate_volumes", lambda: [str(d) for d in drives])
     if ending == "two-info-files":
         monkeypatch.setattr(flash_engine, "_uf2_information_files",
@@ -90,7 +111,10 @@ def _uf2(ending: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Ended:
     if ending in ("chosen-drive", "chosen-drive-gone"):
         profile.raw["uf2_selected_drive"] = str(second)
 
+    events = []
+
     def copy(source, dest):
+        events.append("copy")
         if source != str(image) or dest not in [str(d / image.name) for d in drives]:
             pytest.fail(f"Unexpected copy: {source} -> {dest}")
         if ending == "cannot-stop":
@@ -108,6 +132,7 @@ def _uf2(ending: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Ended:
         return dest
 
     def sync():
+        events.append("flush")
         if ending == "flush-fails":
             raise OSError(5, "Flush failed")
 
@@ -128,6 +153,22 @@ def _uf2(ending: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Ended:
 
     with engine._port_guard(port) if ending == "tool-busy" else nullcontext():
         outcome = engine.flash_outcome("", profile, progress)
+    copied = ending in ("copied", "chosen-drive", "flush-fails", "short-copy", "cannot-stop",
+                        "no-digest", "file-changed")
+    interrupted = ending in ("not-opened", "failed-after-open", "raises-outside")
+    expected = ["copy", "flush"] if copied else ["copy"] if interrupted else []
+    assert events == expected, f"uf2/{ending}: expected {expected}, got {events}"
+    chosen = second if ending == "chosen-drive" else first
+    for drive in (first, second):
+        files = dict(info) if drive in drives else {}
+        if drive == chosen and (copied or ending == "failed-after-open"):
+            content = b"changed" if ending == "file-changed" else data
+            if ending in ("short-copy", "failed-after-open"):
+                content = data[:len(data) // 2]
+            files[image.name] = content
+        actual = {p.name: p.read_bytes() for p in drive.iterdir()} if drive.exists() else {}
+        assert actual == files, f"uf2/{ending}: unexpected contents of {drive.name}"
+
     fields = ("ok", "stopped", "busy", "wrote", "verified")
     gave = {field: getattr(outcome, field) for field in fields}
     gave["message"] = short(outcome.message)
@@ -489,7 +530,6 @@ def _drive_image(job: str, ending: str, monkeypatch: pytest.MonkeyPatch, tmp_pat
 
 
 CASES: dict[str, dict[str, Case]] = {
-    "uf2": {ending: Case(None, partial(_uf2, ending)) for ending in UF2},
-    **{job: {ending: Case(None, partial(_drive_image, job, ending)) for ending in endings}
-       for job, endings in HOLDS.items()},
+    job: {ending: Case(None, partial(_in_folder, job, ending)) for ending in endings}
+    for job, endings in {"uf2": UF2, **HOLDS}.items()
 }
