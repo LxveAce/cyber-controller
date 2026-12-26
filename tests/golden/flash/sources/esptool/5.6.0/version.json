@@ -1,0 +1,13 @@
+{
+  "shape": 1,
+  "tool": "esptool",
+  "version": "5.6.0",
+  "repository": "espressif/esptool",
+  "tag": "v5.6.0",
+  "commit": "e970488de2c8f1906ca9b08de681b3f9dc58b2d5",
+  "path": "esptool/__init__.py",
+  "first": 501,
+  "last": 501,
+  "sha256": "37412438c46059f20b186f950b03d7a3c4a2006dbc0bdded1928511d91861699",
+  "prints": "esptool v{__version__}"
+}

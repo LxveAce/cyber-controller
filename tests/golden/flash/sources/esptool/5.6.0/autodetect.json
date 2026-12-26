@@ -1,0 +1,13 @@
+{
+  "shape": 1,
+  "tool": "esptool",
+  "version": "5.6.0",
+  "repository": "espressif/esptool",
+  "tag": "v5.6.0",
+  "commit": "e970488de2c8f1906ca9b08de681b3f9dc58b2d5",
+  "path": "esptool/cmds.py",
+  "first": 216,
+  "last": 224,
+  "sha256": "70db88441cea77b1788b1322f4fbd6c6d07a1605bfc32a8bc73f4dd85803e94e",
+  "prints": "{err_msg} Failed to autodetect chip type."
+}

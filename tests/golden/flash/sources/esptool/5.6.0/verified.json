@@ -1,0 +1,13 @@
+{
+  "shape": 1,
+  "tool": "esptool",
+  "version": "5.6.0",
+  "repository": "espressif/esptool",
+  "tag": "v5.6.0",
+  "commit": "e970488de2c8f1906ca9b08de681b3f9dc58b2d5",
+  "path": "esptool/cmds.py",
+  "first": 1958,
+  "last": 1958,
+  "sha256": "21bb5f94b9c4d684e356619fb2ded4bd59a5a0cd3df4f01713e44c13ebacd392",
+  "prints": "Hash of data verified."
+}

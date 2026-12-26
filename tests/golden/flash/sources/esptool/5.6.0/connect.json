@@ -1,0 +1,13 @@
+{
+  "shape": 1,
+  "tool": "esptool",
+  "version": "5.6.0",
+  "repository": "espressif/esptool",
+  "tag": "v5.6.0",
+  "commit": "e970488de2c8f1906ca9b08de681b3f9dc58b2d5",
+  "path": "esptool/loader.py",
+  "first": 915,
+  "last": 920,
+  "sha256": "a2ad2c474688b11532368ec6797af0c1638daf64bf03a096098a287ea31ca154",
+  "prints": "Failed to connect to {self.CHIP_NAME}: {last_error}"
+}

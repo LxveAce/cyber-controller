@@ -1,0 +1,13 @@
+{
+  "shape": 1,
+  "tool": "esptool",
+  "version": "5.6.0",
+  "repository": "espressif/esptool",
+  "tag": "v5.6.0",
+  "commit": "e970488de2c8f1906ca9b08de681b3f9dc58b2d5",
+  "path": "esptool/loader.py",
+  "first": 1571,
+  "last": 1579,
+  "sha256": "1aee73bd3c34aacdb601e157e8641448656dfd88c0329fc863bef60773f0bf4f",
+  "prints": "Took {time.time() - t:.2f}s to erase flash block."
+}

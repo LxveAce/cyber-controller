@@ -1,0 +1,13 @@
+{
+  "shape": 1,
+  "tool": "esptool",
+  "version": "5.6.0",
+  "repository": "espressif/esptool",
+  "tag": "v5.6.0",
+  "commit": "e970488de2c8f1906ca9b08de681b3f9dc58b2d5",
+  "path": "esptool/cmds.py",
+  "first": 327,
+  "last": 327,
+  "sha256": "d2625a9aff6cb0efe5a1bd325f65b7a2be9787b515c88b27f6b9cd55a64511a2",
+  "prints": "Serial port {escape(str(each_port))}:"
+}
