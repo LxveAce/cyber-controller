@@ -48,6 +48,7 @@ NAMES_OF = dict(RUNNERS.values())
 STATED = frozenset({
     "src/core/backends/rtl8720_backend.py",
     "src/core/cyd_detect.py",
+    "src/core/firmware/toolrun.py",
     "src/core/flash_core.py",
     "src/core/flash_engine.py",
     "src/core/tool_process.py",

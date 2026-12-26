@@ -1,14 +1,19 @@
 """How the run of a tool ended is one of five records. Whether its write had begun is read from
-the lines it printed, by what is known of that version and command.
+the lines it printed, by what is known of that version and command. Each tool here is this Python
+with a short script, and the port is a made-up word.
 """
 from __future__ import annotations
 
 import json
+import os
+import sys
+import threading
 from dataclasses import FrozenInstanceError
 from pathlib import Path
 
 import pytest
 
+from src.core import tool_process
 from src.core.firmware.backend import Backend, Commit, Stages, Verdict, by_exit_code
 from src.core.firmware.toolrun import (
     CutShort,
@@ -18,8 +23,10 @@ from src.core.firmware.toolrun import (
     StoppedBeforeStart,
     commit_of,
     observed_in,
+    run_tool,
 )
 from src.core.flash_core import _plain
+from src.core.tool_process import Command, CommandEcho, PortChanged, RunnerNotice, Touch
 from tests.golden.flash.proofs import table
 
 PORT = "PORT-OF-A-TEST"
@@ -239,3 +246,260 @@ def test_the_recordings_of_a_made_up_tool_read_as_they_show(tmp_path, monkeypatc
 
     assert {name for name, _, _ in found} == set(recordings)
     assert [row for row in found if row[1] is not Commit(row[2])] == []
+
+
+def child(script: str, *args) -> list[str]:
+    return [sys.executable, "-c", script, *map(str, args)]
+
+
+def by_tool(argv, on_line, *, name="demo", silence=60, **given):
+    return run_tool(Command(argv, Touch.COMPUTER), on_line, name=name, silence=silence, **given)
+
+
+@pytest.fixture(params=[by_tool], ids=["run_tool"])
+def start(request):
+    """Each way to start a tool. They share one reading of how it ended."""
+    return request.param
+
+
+@pytest.fixture
+def witness(tmp_path):
+    """A file that a child made by ``leaves`` writes, and the script that writes it."""
+    return tmp_path / "a tool was started"
+
+
+def leaves(witness: Path) -> list[str]:
+    return child("import sys; open(sys.argv[1], 'w').close(); print('Connecting...')", witness)
+
+
+def not_seen_gone(monkeypatch):
+    monkeypatch.setattr(tool_process._Tree, "gone", lambda self: False)
+    monkeypatch.setattr(tool_process, "GONE_WAIT", 0.1)
+
+
+WAITS = "import time; time.sleep(60)"
+SAYS = "print('Connecting...', flush=True); "
+
+
+@pytest.mark.parametrize("gone", [True, False], ids=["gone", "not seen gone"])
+@pytest.mark.parametrize("ended, whole", [
+    *((ended, whole) for ended in (0, 3, "silent", "cancelled", "output held")
+      for whole in (None, 60)),
+    ("timed out", 0.3)])
+def test_each_run_has_one_record_of_how_it_ended(start, monkeypatch, ended, whole, gone):
+    if not gone:
+        not_seen_gone(monkeypatch)
+    monkeypatch.setattr(tool_process, "LEFT_OPEN", 0.2)
+    script = {
+        "silent": WAITS, "timed out": WAITS, "cancelled": SAYS + WAITS,
+        "output held": SAYS + "import subprocess, sys; "
+                       f"subprocess.Popen([sys.executable, '-c', {WAITS!r}], stdout=sys.stdout)",
+    }.get(ended, SAYS + f"raise SystemExit({ended})")
+    stop, heard = threading.Event(), []
+
+    def on_line(line):
+        heard.append(line)
+        if ended == "cancelled" and type(line) is str:
+            stop.set()
+
+    with tool_process.for_work(stop):
+        end = start(child(script), on_line, silence=0.3 if ended == "silent" else 60, whole=whole)
+
+    said = () if script == WAITS else ("Connecting...",)
+    if isinstance(ended, str):
+        assert end == CutShort(ended, said, gone)
+    else:
+        assert end == (Ended if gone else NotSeenGone)(ended, said)
+    assert [line for line in heard if line.startswith("[exit")] == (
+        [f"[exit {ended}]"] if gone and isinstance(ended, int) else [])
+
+
+def test_a_tool_can_end_by_itself_with_the_number_of_a_program_not_found(start):
+    assert start(child("raise SystemExit(127)"), print) == Ended(127, ())
+
+
+@pytest.mark.parametrize("code", [127, -1, -2, -3, -4])
+def test_a_number_that_only_equals_an_answer_of_the_runner_is_the_tools(start, monkeypatch, code):
+    monkeypatch.setattr(tool_process, "run", lambda command, on_line, **given: code)
+
+    assert start(child("pass"), print) == Ended(code, ())
+
+
+def test_a_program_that_is_not_there_was_not_started(start, tmp_path):
+    heard = []
+
+    end = start([str(tmp_path / "missing.exe")], heard.append)
+
+    assert end == NotStarted("The program demo could not be started.")
+    assert type(heard[-1]) is RunnerNotice and heard[-1].startswith("[error] ")
+
+
+def test_each_line_is_handed_on_without_terminal_codes_and_as_what_it_is(start, tmp_path):
+    script = ("import sys; print('\\x1b[32mBlock 1 sent\\x1b[0m'); print('Read', sys.argv[1]); "
+              "print('[cancelled] by the chip')")
+    heard = []
+
+    end = start(child(script, tmp_path / "app.bin"), heard.append,
+                echo=f"$ \x1b[1mdemo\x1b[0m {tmp_path / 'app.bin'}")
+
+    said = ("Block 1 sent", "Read app.bin", "[cancelled] by the chip")
+    assert end == Ended(0, said)
+    assert [(type(line), line) for line in heard] == [
+        (CommandEcho, "$ demo app.bin"), *((str, line) for line in said), (str, "[exit 0]")]
+
+
+def test_with_no_echo_given_the_arguments_are_shown(start):
+    heard = []
+
+    start(child("pass"), heard.append)
+
+    assert heard[0] == f"$ {os.path.basename(sys.executable)} -c pass"
+
+
+def test_the_tool_gets_the_environment_it_is_given(start):
+    script = "import os; print(os.environ['OF_THIS_TEST'])"
+
+    end = start(child(script), print, env={**os.environ, "OF_THIS_TEST": "given"})
+
+    assert end == Ended(0, ("given",))
+
+
+def test_what_the_app_says_shows_no_write(start):
+    end = start(child("pass"), print, echo="Block 1 sent")
+
+    assert end == Ended(0, ())
+    assert commit_of(end, STAGES, SEND) is Commit.NOT_TOLD
+
+
+@pytest.mark.parametrize("at_the_echo", [False, True])
+def test_work_asked_to_stop_first_starts_no_tool(start, witness, at_the_echo):
+    stop = threading.Event()
+    if not at_the_echo:
+        stop.set()
+
+    with tool_process.for_work(stop):
+        end = start(leaves(witness), lambda line: stop.set())
+
+    assert end == StoppedBeforeStart() and not witness.exists()
+
+
+@pytest.mark.parametrize("at_the_echo", [False, True])
+def test_a_board_that_changed_is_told_by_the_error_itself(start, witness, at_the_echo):
+    heard = []
+
+    with tool_process.for_work(None, check=lambda: at_the_echo and not heard):
+        with pytest.raises(PortChanged):
+            start(leaves(witness), heard.append)
+
+    assert len(heard) == at_the_echo and not witness.exists()
+
+
+class Page:
+    """Keeps each line, and fails at the first that starts with *at*, or at that and all after."""
+
+    def __init__(self, at: str, error: BaseException, *, ever_after: bool = False) -> None:
+        self.at, self.error, self.ever_after = at, error, ever_after
+        self.heard: list[str] = []
+        self.failed = False
+
+    def __call__(self, line: str) -> None:
+        self.heard.append(line)
+        if self.failed and self.ever_after or not self.failed and line.startswith(self.at):
+            self.failed = True
+            raise self.error
+
+
+def errors_told(page: Page) -> list[str]:
+    return [line for line in page.heard
+            if type(line) is RunnerNotice and line == "[error] The page is gone."]
+
+
+NOT_FOUND = NotStarted("The program demo could not be started.")
+FAILED_FIRST = NotStarted("The app failed before it started demo.")
+
+
+@pytest.mark.parametrize("ever_after", [False, True])
+@pytest.mark.parametrize("at, expected", [
+    ("$ ", FAILED_FIRST),
+    ("[error] ", NOT_FOUND),
+    ("[cancelled] ", StoppedBeforeStart()),
+    ("Connecting", CutShort("app error", ("Connecting...",), gone=False)),
+    ("[ended] ", CutShort("app error", (), gone=False)),
+])
+def test_an_error_of_the_page_is_told_once_and_ends_the_tool(
+        start, witness, tmp_path, caplog, at, expected, ever_after):
+    page = Page(at, RuntimeError("The page is gone."), ever_after=ever_after)
+    argv = {"[error] ": [str(tmp_path / "missing.exe")], "[ended] ": child(WAITS),
+            "Connecting": child(SAYS + WAITS)}.get(at, leaves(witness))
+    stop = threading.Event()
+    if at == "[cancelled] ":
+        stop.set()
+
+    with tool_process.for_work(stop):
+        end = start(argv, page, silence=0.3 if at == "[ended] " else 60)
+
+    assert end == expected and not witness.exists()
+    assert len(errors_told(page)) == 1
+    assert any(record.exc_info[1] is page.error for record in caplog.records if record.exc_info)
+
+
+def test_an_error_of_the_page_at_the_exit_line_changes_nothing(start, caplog):
+    page = Page("[exit", RuntimeError("The page is gone."))
+
+    assert start(child(SAYS), page) == Ended(0, ("Connecting...",))
+    assert page.failed and errors_told(page) == []
+    assert caplog.records[-1].exc_info[1] is page.error
+
+
+@pytest.mark.parametrize("error", [PortChanged(), tool_process.StaleMark("spent")])
+def test_an_error_that_would_say_nothing_was_started_does_not_leave_a_run(start, error):
+    end = start(child(SAYS + WAITS), Page("Connecting", error))
+
+    assert end == CutShort("app error", ("Connecting...",), gone=False)
+
+
+def test_an_error_before_the_echo_starts_no_tool(start, witness):
+    def check():
+        raise RuntimeError("The page is gone.")
+
+    page = Page("never", RuntimeError())
+    with tool_process.for_work(None, check=check):
+        assert start(leaves(witness), page) == FAILED_FIRST
+
+    assert len(errors_told(page)) == 1 and not witness.exists()
+
+
+def test_a_command_the_system_cannot_take_is_an_error_of_the_app(start):
+    page = Page("never", RuntimeError())
+
+    end = start(child("pass", "a\0b"), page)
+
+    assert end == CutShort("app error", (), gone=False)
+    assert page.heard[-1].startswith("[error] ") and type(page.heard[-1]) is RunnerNotice
+
+
+def test_an_interrupt_is_raised_on(start):
+    with pytest.raises(KeyboardInterrupt):
+        start(child(SAYS + WAITS), Page("Connecting", KeyboardInterrupt()))
+
+
+@pytest.mark.parametrize("make", [
+    lambda argv, mark: Command(argv, mark),
+    lambda argv, mark: argv,
+    lambda argv, mark: tuple(argv),
+    lambda argv, mark: Command(argv, Touch.COMPUTER)[:],
+    lambda argv, mark: None,
+], ids=["a marked command", "a list", "a tuple", "a slice of a command", "None"])
+def test_run_tool_takes_only_a_command_that_writes_no_board(witness, make):
+    mark = tool_process._write_mark("a write of this test", lambda: True)
+
+    with pytest.raises(TypeError):
+        run_tool(make(leaves(witness), mark), print, name="demo", silence=60)
+
+    assert not witness.exists() and mark._why_not() == ""
+
+
+def test_run_tool_starts_one_that_reads_a_board():
+    end = run_tool(Command(child(SAYS), Touch.READS_BOARD), print, name="demo", silence=60)
+
+    assert end == Ended(0, ("Connecting...",))
