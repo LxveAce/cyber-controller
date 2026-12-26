@@ -82,7 +82,11 @@ def test_retune_seals_old_frequency_and_interruption_keeps_both_files(tmp_path):
         old_input = desk.stream.feed
         old_input(PCM * 2)
         retune = dict(runId=run, freq_hz=HZ + 1) | acknowledged(HZ + 1, "wfm")
-        assert desk.send("listen.retune", retune).status_code == 409
+        review = desk.send("listen.retune", retune)
+        assert review.status_code == 428
+        assert first["record"] in review.json["consequences"]
+        assert desk.audio.status(run)["freq_hz"] == HZ
+        assert desk.audio.status(run)["recording"]
         tune = f"/api/sdr/listen/{run}/tune"
         same = {"freq_hz": HZ, "acknowledged": True}
         assert desk.client.post(tune, json=same, headers=desk.headers).status_code == 200

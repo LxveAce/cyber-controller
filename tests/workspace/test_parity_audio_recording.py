@@ -15,6 +15,7 @@ from unittest.mock import patch
 import pytest
 
 from src.core import install
+from src.core.field import files
 from src.core.sdr import calibration, discovery, programs, recordings, runner
 from src.core.sdr.audio import ListenService
 from src.core.sdr.owner import ReceiverOwner
@@ -213,30 +214,55 @@ def browser():
         assets = {path: desk.client.get(path).get_data(as_text=True)
                   for path in re.findall(r'"(/work/assets/[^"]+)"', desk.html)}
         print(json.dumps(dict(html=desk.html, assets=assets)), flush=True)
-        for line in sys.stdin:
-            message = json.loads(line)
-            if "input" in message:
-                if message["input"] == "eof":
-                    desk.stream.end()
-                elif message["input"] == "retune":
-                    desk.audio.tune(desk.stream.session.claim.job_id, message["hz"])
-                else:
-                    assert message["input"] == "samples"
-                    desk.stream.feed(PCM * 2)
-                result = {}
-            elif message["path"] == INVOKE:
-                assert message["json"]["id"].startswith("listen.")
-                reply = desk.dispatch(**message)
-                result = dict(status=reply.status_code, json=reply.json)
-            elif message["path"] == COMMANDS:
-                result = dict(json=desk.client.get(COMMANDS).json)
+        release = Event()
+        release.set()
+        promote = files.promote
+
+        def delayed(part, final):
+            assert release.wait(30)
+            promote(part, final)
+
+        with patch.object(files, "promote", delayed):
+            try:
+                serve(desk, release)
+            finally:
+                release.set()
+
+
+def serve(desk, release):
+    for line in sys.stdin:
+        message = json.loads(line)
+        if "input" in message:
+            if message["input"] == "eof":
+                desk.stream.end()
+            elif message["input"] == "hold":
+                writer = desk.stream.session.writer
+                release.clear()
+            elif message["input"] == "release":
+                release.set()
+                wait_for_writer(writer)
+            elif message["input"] == "fresh":
+                session = desk.stream.session
+                session.receive(session.stream, PCM)
+            elif message["input"] == "retune":
+                desk.audio.tune(desk.stream.session.claim.job_id, message["hz"])
             else:
-                assert re.fullmatch(r"/api/sdr/listen/[a-f0-9]{32}/pcm\?cursor=\d+",
-                                    message["path"])
-                reply = desk.client.get(message["path"])
-                result = dict(status=reply.status_code, pcm=base64.b64encode(reply.data).decode(),
-                              headers={"X-Next-Cursor": reply.headers.get("X-Next-Cursor", "0")})
-            print(json.dumps(result), flush=True)
+                assert message["input"] == "samples"
+                desk.stream.feed(PCM * 2)
+            result = {}
+        elif message["path"] == INVOKE:
+            assert message["json"]["id"].startswith("listen.")
+            reply = desk.dispatch(**message)
+            result = dict(status=reply.status_code, json=reply.json)
+        elif message["path"] == COMMANDS:
+            result = dict(json=desk.client.get(COMMANDS, headers=message.get("headers", {})).json)
+        else:
+            assert re.fullmatch(r"/api/sdr/listen/[a-f0-9]{32}/pcm\?cursor=\d+",
+                                message["path"])
+            reply = desk.client.get(message["path"])
+            result = dict(status=reply.status_code, pcm=base64.b64encode(reply.data).decode(),
+                          headers={"X-Next-Cursor": reply.headers.get("X-Next-Cursor", "0")})
+        print(json.dumps(result), flush=True)
 
 
 if __name__ == "__main__":
