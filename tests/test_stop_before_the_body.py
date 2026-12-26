@@ -17,7 +17,7 @@ import pytest
 
 pytest.importorskip("flask")
 
-from flask import current_app, session
+from flask import current_app, request, session
 
 from src.core.macro_recorder import STOPPED_BEFORE_START, Macro, MacroRecorder, MacroStep
 from src.core.recon.scan_store import ScanStore
@@ -284,6 +284,38 @@ def test_the_count_is_the_one_of_the_scan_service_in_place_on_arrival(desk, tmp_
 
     assert answer.status_code == 200, answer.json
     assert [found.id for found in later.list()] == [answer.json["result"]["runId"]]
+
+
+# A hook that reads the body ahead of every other.
+
+@pytest.fixture(params=["scan", "macro", "reviewed scan"])
+def start(request):
+    """A request for each kind of work, and a look at what was started."""
+    if request.param == "scan":
+        page = request.getfixturevalue("rig")
+        return SimpleNamespace(app=page.app, send=Sender(page.app, page.client),
+                               asks=(SCANS, BUILTIN), headers={}, started=page.service.list)
+    if request.param == "macro":
+        page = request.getfixturevalue("macro")
+        return SimpleNamespace(
+            app=page.send.client.application, send=page.send, asks=(MACROS, page.run), headers={},
+            started=lambda: [line for line in page.board.wire if line != "stopscan\n"])
+    page = request.getfixturevalue("desk")
+    event, confirmed = reviewed_scan(page)
+    return SimpleNamespace(app=page.app, send=Sender(page.app, page.client),
+                           asks=(INVOKE, event), headers=confirmed, started=page.service.list)
+
+
+def test_a_hook_that_reads_the_body_first_does_not_let_the_work_start_after_a_stop_all(start):
+    def read_body():
+        request.get_data()
+    start.app.before_request_funcs.setdefault(None, []).insert(0, read_body)
+
+    answer = start.send(*start.asks, stopped=True, headers=start.headers)
+
+    assert "read_body" in start.send.body.readers
+    assert answer.status_code == 409, answer.json
+    assert start.started() == []
 
 
 # A request that is refused before its view.
