@@ -8,11 +8,9 @@ from pathlib import Path
 
 import pytest
 
-from src.core import flash_core
-from src.core import profile_loader
+from src.core import flash_core, profile_loader
 from src.core.flash_core import IMAGE_MULTI
 from src.protocols import get_protocol, list_protocols
-
 
 _PROFILES_DIR = Path(flash_core.__file__).resolve().parents[1] / "config" / "profiles"
 
@@ -78,7 +76,8 @@ def test_bw16_bundle_reuses_rtl8720_boot_and_loader():
     }
     assert all(a.get("bundle") and a.get("sha256") and a["chip"] == "rtl8720" for a in assets)
     # km0/km4 boot images are byte-identical to the Vampire bundle (standard AmebaD boot)
-    rtl = flash_core._RTL8720_BUNDLE_SHA256
+    _, rtl_assets = flash_core.get_profile("rtl8720").latest_release()
+    rtl = {asset["name"]: asset["sha256"] for asset in rtl_assets}
     assert by_name["km0_boot_all.bin"]["sha256"] == rtl["km0_boot_all.bin"]
     assert by_name["km4_boot_all.bin"]["sha256"] == rtl["km4_boot_all.bin"]
     # The application image differs between bundles.

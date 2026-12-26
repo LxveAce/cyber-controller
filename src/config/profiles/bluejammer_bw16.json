@@ -20,7 +20,7 @@
   "firmware_urls": {
     "repo": "https://github.com/EmenstaNougat/BlueJammer-V2",
     "latest": "https://github.com/EmenstaNougat/BlueJammer-V2/releases/latest",
-    "note": "km0_boot_all / km4_boot_all / km0_km4_image2 from the v0.2 Release (pinned) + the SRAM loader reused from the rtl8720 bundle. Fetched + SHA-256-verified by flash_core.BlueJammerBw16Profile via the rtl8720 backend."
+    "note": "km0_boot_all / km4_boot_all / km0_km4_image2 from the v0.2 Release (pinned) + the SRAM loader reused from the rtl8720 bundle. The release is unsigned. The rtl8720 backend checks SHA-256 and rejects changed files."
   },
   "note": "Needs Realtek's upload_image_tool on the host (set CYBERC_AMEBAD_TOOL or drop it in tools/realtek/ with cygwin1.dll on Windows) — same as the rtl8720 profile. Closed-source firmware; bins pinned, never vendored.",
 

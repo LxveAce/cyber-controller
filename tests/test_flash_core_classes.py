@@ -4,10 +4,6 @@ MAY_STAND: frozenset[str] = frozenset({
     "GenericProfile",
     "MarauderProfile",
     "CustomLocalProfile",
-    "RtlAmeba8720Profile",
-    "BlueJammerBw16Profile",
-    "MomentumProfile",
-    "UnleashedProfile",
 })
 
 
