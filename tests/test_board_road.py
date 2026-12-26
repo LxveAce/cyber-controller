@@ -469,6 +469,28 @@ def test_a_call_dispatched_before_the_deadline_can_begin_after_it(road, monkeypa
     assert road.feed.idle(2) and not road.rows
 
 
+def test_a_call_that_has_not_reached_the_road_when_the_wait_ends_counts_as_lost(road, monkeypatch):
+    entered, release = Event(), Event()
+    observe = board_feed._Run.observe
+
+    def held(run, event, heard):
+        entered.set()
+        assert release.wait(5)
+        observe(run, event, heard)
+
+    monkeypatch.setattr(board_feed._Run, "observe", held)
+    monkeypatch.setattr(board_feed, "DRAIN_SECONDS", 0)
+    road.source.start("drive", {})
+    try:
+        send(road)
+        assert entered.wait(2)
+        assert road.source.stop() == stopped(1)
+    finally:
+        release.set()
+    assert road.feed.idle(2) and not road.rows
+    assert road.source.status() == stopped(1)
+
+
 def test_a_draining_passive_capture_refuses_start_but_answers_status(road, monkeypatch):
     entered = Event()
     close = Listening.close

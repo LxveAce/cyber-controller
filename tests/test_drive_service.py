@@ -1,4 +1,6 @@
 from dataclasses import replace
+from threading import Event, Thread
+from time import sleep
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -11,9 +13,10 @@ from src.core.field.geo import Fix
 from src.core.field.hub import FieldHub
 from src.core.field.mesh import MeshPeer
 from src.core.field.source import SourceRef
+from src.core.observe.bridge import typed
 from src.core.uploads.ledger import Ledger
 from src.core.uploads.queue import UploadQueue
-from tests.test_board_road import BoardInput
+from tests.test_board_road import HEARD, BoardInput
 
 
 @pytest.fixture
@@ -37,6 +40,35 @@ def field(tmp_path):
     ctx.drive = service.build(ctx)
     yield ctx
     ctx.drive.close()
+
+
+def test_a_start_while_the_boards_are_stopping_leaves_no_empty_drive(field):
+    boards, saving, free = field.services["boards"], Event(), Event()
+
+    def slow(row):
+        saving.set()
+        assert free.wait(10)
+
+    release = field.hub.subscribe("observation", slow)
+    boards.start(None, {})
+    field.ingestor.feed.publish(
+        typed("ap_found", dict(bssid="02:00:00:00:00:AB", ssid="test", rssi=-40)), HEARD, "")
+    assert saving.wait(2)
+    stopping = Thread(target=boards.stop)
+    stopping.start()
+    try:
+        while boards.running():
+            sleep(0.001)
+        request = {"sources": ["boards"], "name": "mine"}
+        assert field.drive.preflight(request)["reason"] == "boards: Board input is still stopping."
+        with pytest.raises(ValueError, match="boards: Board input is still stopping."):
+            field.drive.start(request)
+        assert not list(field.services["drive_store"].list())
+    finally:
+        free.set()
+        stopping.join(10)
+        release()
+    assert field.drive.preflight(request)["ok"]
 
 
 def test_preflight_refuses_before_creating_a_session(field):

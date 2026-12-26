@@ -12,6 +12,7 @@ from src.protocols.quartermaster_node import NAME as QUARTERMASTER
 
 MAILBOX_SIZE = 2048
 DRAIN_SECONDS = 5.0
+STILL_STOPPING = "Board input is still stopping."
 
 
 class BoardsUnavailable(ValueError):
@@ -115,7 +116,7 @@ class _Run:
                     self.gate.release()
                 # The feed can dispatch a call just before observe increments begun.
                 closing.wait(0.1)
-                self.lost = lost + (self.begun - self.done)
+                self.lost = lost + max(self.begun - self.done, closing.in_flight)
             else:
                 # Only the recorder knows whether it accepted the row inside publish.
                 self.stopped = True
@@ -163,7 +164,11 @@ class BoardSource:
         with self._lock:
             run = self._run
             if run is not None:
-                return run.status(run.stop_requests == 0)
+                said = run.status(run.stop_requests == 0)
+                if run.stop_requests and run.lost is None:
+                    # A drive asks this before it makes its session.
+                    said.update(busy=True, reason=STILL_STOPPING)
+                return said
             available = self._ingestor is not None
             return dict(ok=available, reason="" if available else "Board input unavailable.",
                         running=False, session_id=None, dropped=0, ports=None,
@@ -175,7 +180,7 @@ class BoardSource:
             run = self._run
             if run is not None and run.lost is None:
                 if run.stop_requests:
-                    return dict(ok=False, reason="Board input is still stopping.")
+                    return dict(ok=False, reason=STILL_STOPPING)
                 return run.status(True)
             if self._ingestor is not None:
                 started = None
