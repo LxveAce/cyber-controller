@@ -1,0 +1,13 @@
+{
+  "shape": 1,
+  "tool": "esptool",
+  "version": "5.3.0",
+  "repository": "espressif/esptool",
+  "tag": "v5.3.0",
+  "commit": "c94e362317498f52bc1b477851a896213341ee92",
+  "path": "esptool/loader.py",
+  "first": 880,
+  "last": 888,
+  "sha256": "5e42c2aac778d33e3892567a1687820f473439014b163b395d001e7c0fdfacf0",
+  "prints": "Failed to connect to {}: {}"
+}

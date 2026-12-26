@@ -1,0 +1,13 @@
+{
+  "shape": 1,
+  "tool": "esptool",
+  "version": "5.3.0",
+  "repository": "espressif/esptool",
+  "tag": "v5.3.0",
+  "commit": "c94e362317498f52bc1b477851a896213341ee92",
+  "path": "esptool/cmds.py",
+  "first": 1918,
+  "last": 1927,
+  "sha256": "359f67ff830c47df6344fa865f062b14816fcf5c634c17294574fe04294aec7e",
+  "prints": "Flash memory erased successfully in {time.time() - t:.1f} seconds."
+}
