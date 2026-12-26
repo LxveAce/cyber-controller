@@ -238,6 +238,12 @@
     // read() is the edit, or undefined while the field has none. `blocked` says why nothing a
     // person does here can fill the field.
     function input(field, path, family) {
+      const made = makeInput(field, path, family);
+      if (field.unit) add(made.node, "span", field.unit);
+      return made;
+    }
+
+    function makeInput(field, path, family) {
       const changed = () => edit(family);
       const label = field.label || words(field.name);
       const wrap = add(null, "label", null, "ws-field");
@@ -392,13 +398,13 @@
           set.dataset.field = path;
           add(set, "legend", label);
           const inner = (Array.isArray(of) ? of : []).map(sub => [sub, input(sub, path + "." + sub.name, family)]);
-          for (const [, part] of inner) set.append(part.node);
+          for (const [sub, part] of inner) if (!sub.hidden) set.append(part.node);
           return {node: set, inner,
             blocked: inner.find(([sub, part]) => part.blocked && !sub.nullable)?.[1].blocked,
             read() {
               const value = {};
               for (const [sub, part] of inner) {
-                const got = part.read();
+                const got = sub.hidden ? undefined : part.read();
                 if (got === undefined) {
                   if (!sub.nullable) return undefined;
                   value[sub.name] = null;
@@ -430,6 +436,7 @@
         family.controls.dataset.family = command.family;
         family.outcome.dataset.family = command.family;
         for (const field of command.request) {
+          if (field.hidden) continue;
           const made = input(field, field.name, family);
           family.inputs.set(field.name, made);
           family.fields.append(made.node);
@@ -1142,7 +1149,8 @@
               if ("press" in entry) row.append(commands.get(entry.press).button);
               else if ("field" in entry) {
                 const found = split(entry.field, desc.commands);
-                row.append(familyOf(found.command).inputs.get(found.names[0]).node);
+                const field = familyOf(found.command).inputs.get(found.names[0]);
+                if (field) row.append(field.node);
               } else {
                 place({node: add(row, "span"), part: entry}, entry.offer || entry.choose);
               }

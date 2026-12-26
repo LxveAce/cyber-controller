@@ -104,15 +104,15 @@ def part(call, request: From) -> Paged[Part]:
 
 @dataclass(frozen=True)
 class Loose:
+    id: str
     name: str
     open: Offer
 
 
 @second.query("second.loose", label="Loose", menu=MENU)
 def loose(call, request: From) -> Paged[Loose]:
-    """The rows of `part` with no id of their own."""
     numbers = range(request.start + 1, request.start + 61)
-    return Paged([Loose(f"Row {number}", open_track.offer(track_id=f"t-{number:03}"))
+    return Paged([Loose(f"t-{number:03}", f"Row {number}", open_track.offer(track_id=f"t-{number:03}"))
                   for number in numbers], 230, loose.offer(start=request.start + 60, label="More"))
 
 

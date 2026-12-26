@@ -41,7 +41,7 @@ from typing import (
 
 from werkzeug.exceptions import HTTPException
 
-from . import envelope, failure_text
+from . import envelope, failure_text, registry
 from .registry import CLASSES, MAX_INTEGER, MENUS, SHORTCUTS
 
 R = TypeVar("R")
@@ -360,13 +360,15 @@ class Panel:
     With *drawn* "page" the page's own script draws it, and the kit leaves that page alone."""
 
     def __init__(self, page: str, name: str, title: str, *, note: str = "",
-                 dock: Literal["main", "side"] = "main", drawn: Literal["kit", "page"] = "kit"):
+                 dock: Literal["main", "side"] = "main", drawn: Literal["kit", "page"] = "kit",
+                 above: str | None = None):
         self.page = page
         self.name = name
         self.title = title
         self.note = note
         self.dock = dock
         self.drawn = drawn
+        self.above = above
         self.commands: list[Declared] = []
 
     def query(self, id: str, *, label: str, menu: tuple[str, ...] = (),
@@ -427,8 +429,10 @@ class Panel:
             confirmation = "required" if REVIEWED & set(classes) else "none"
         if confirmation not in ("none", "required"):
             refuse("confirmation", "must be none or required")
-        if confirmation == "none" and {TX, ERASES} & set(classes):
-            refuse("confirmation", "TX and ERASES are always reviewed")
+        reviewed = bool(REVIEWED.intersection(classes))
+        if reviewed != (confirmation == "required"):
+            when = "always" if reviewed else "never"
+            refuse("confirmation", f"{classes[0]} is {when} reviewed. Leave confirmation out.")
         if output is None:
             output = _kebab((_paged_row(result) or result).__name__)
         if kind == "query" and output == "serial-line":
@@ -442,7 +446,7 @@ class Panel:
             if not need.reason:
                 refuse("needs", f"{need.capability} needs the reason shown while it is unmet")
         _check_request(request, refuse, classify, top=True)
-        wires = _check_result(result, refuse)
+        wires = _check_result(result, refuse, self.drawn == "kit")
         for name in withheld:
             if name not in wires:
                 refuse("withheld", f"{name} is not a wire name in the result")
@@ -461,6 +465,11 @@ class Panel:
             classify=classify, subjects=subjects, review=review, module=module,
             derived_path=menu_path is None,
         )
+        for key in ids:
+            try:
+                registry.validate_command(item_of(declared, key), registry.KINDS)
+            except ValueError as error:
+                raise ValueError(f"{module}: {key}: {error}: invalid registry field") from error
         self.commands.append(declared)
         return declared
 
@@ -833,6 +842,9 @@ def _check_request(cls, refuse, classify, *, top, where=""):
             base, metas, nullable = _unwrap(hint)
         except ValueError as error:
             refuse(field, str(error))
+        shown = _meta(metas, Shown)
+        if shown and shown.hidden and not nullable and base is not Key:
+            refuse(field, "Only a Key or a nullable field can be hidden.")
         # The core scrubs a failure's trace of the request's top-level strings only.
         if base not in (Line, Secret) and _holds(hint, (Line, Secret)):
             refuse(field, "a Line or Secret is only a direct field of the request")
@@ -858,7 +870,25 @@ def _check_request(cls, refuse, classify, *, top, where=""):
             _check_request(element, refuse, classify, top=False, where=field + ".")
 
 
-def _check_result(result, refuse) -> set[str]:
+def _check_row(row, where, refuse):
+    fields = _fields_of(row)
+    keyed = any(wire == "id" and _unwrap(hint)[::2] == (str, False)
+                for _, wire, hint in fields)
+    for _, wire, hint in fields:
+        base, metas, _ = _unwrap(hint)
+        path = f"{where}.{wire}" if where else wire
+        if base in (Offer, Run):
+            if not keyed:
+                refuse(path, "A row with a press needs id: str.")
+            continue
+        shown = _meta(metas, Shown)
+        if get_origin(base) in (list, Paged):
+            base = _unwrap(get_args(base)[0])[0]
+        if dataclasses.is_dataclass(base) and not (shown and shown.view):
+            refuse(path, "Give its facts as columns, or a view.")
+
+
+def _check_result(result, refuse, kit) -> set[str]:
     """Every wire name in the result, at any depth."""
     wires: set[str] = set()
     seen: set = set()
@@ -866,6 +896,9 @@ def _check_result(result, refuse) -> set[str]:
     def walk(tp, where):
         base, _, _ = _unwrap(tp)
         if get_origin(base) in (list, Paged):
+            row = _unwrap(get_args(base)[0])[0]
+            if kit and _frozen(row) and row not in (Offer, Run):
+                _check_row(row, where, refuse)
             walk(get_args(base)[0], where)
             return
         if base in (Line, Secret):
@@ -1061,6 +1094,10 @@ def _field_desc(name: str, wire: str, hint: Any) -> dict:
     shown = _meta(metas, Shown)
     label = shown.label if shown and shown.label else _words(name)
     desc: dict[str, Any] = {"name": wire, "label": label}
+    if shown and shown.hidden:
+        desc["hidden"] = True
+    if shown and shown.unit:
+        desc["unit"] = shown.unit
     if get_origin(base) is Literal or _enum(base):
         desc["type"] = "choice"
         desc["choices"] = _choices(base)

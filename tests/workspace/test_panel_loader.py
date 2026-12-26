@@ -1,5 +1,7 @@
 """What the loader is told about declared panels, and what stops the start."""
 
+from dataclasses import replace
+
 import pytest
 
 from src.ui.web.workspace.handlers import specimen
@@ -98,3 +100,20 @@ def test_no_command_has_a_described_panel_and_a_form_in_its_page_s_own_script():
             text = (routes.ROOT / path).read_text(encoding="utf-8")
             twice += [(path, id) for id in sorted(ids) if f'"{id}"' in text or f"'{id}'" in text]
     assert twice == []
+
+
+def test_place_before_existing_or_declared_panel(tmp_path):
+    root = tree(tmp_path)
+
+    def order(**anchors):
+        found = [replace(served()["specimen"][0],
+                 panel=commands.Panel("broadcast", name, name, above=anchor))
+                 for name, anchor in anchors.items()]
+        (module,) = routes.described(root, [page()], {"example": found})
+        return [panel["name"] for panel in module["panels"]]
+
+    assert order(a="b", b="wire-receipts", c="b", d=None) == ["a", "c", "b", "wire-receipts", "d"]
+    with pytest.raises(ValueError, match="broadcast.*first.*missing"):
+        order(first="missing")
+    with pytest.raises(ValueError, match="broadcast.*(first.*last|last.*first)"):
+        order(first="last", last="first")

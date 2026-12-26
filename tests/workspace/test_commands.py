@@ -757,3 +757,63 @@ def test_where_ignores_a_plain_string_where_the_carrier_goes():
     plain._workspace_failure_where = "  planted request text:1\n"
     text = failure_text.where(plain)
     assert "planted" not in text and re.fullmatch(r"ValueError\n  [\w.]+:\d+\n", text), text
+
+
+@pytest.mark.parametrize(("risk", "review", "words"), [
+    ("WRITES", "none", "always"), ("ADMIN", "none", "always"), ("SHARES", "none", "always"),
+    ("STOP", "required", "never"), ("READ", "required", "never"),
+])
+def test_review_follows_class(declare, risk, review, words):
+    with pytest.raises(ValueError, match=f"broken_specimen: sample.act: confirmation: {risk} is {words}"):
+        declare(f"""
+            @panel.action("sample.act", "{risk}", label="Act", menu=("Tools",),
+                          confirmation="{review}")
+            def act(call, request: Empty) -> Done: ...
+        """)
+
+
+@pytest.mark.parametrize(("field", "spec"), [
+    ("hosts", 'hosts=("unknown",)'), ("roles", 'roles=("",)'),
+    ("menuPath", 'menu_path=("Tools", "")'), ("context", 'context=("?",)'),
+    ("prerequisites", 'needs=(Need("sample", "Needed", 1),)'),
+])
+def test_registry_refusal_at_import(declare, field, spec):
+    with pytest.raises(ValueError, match=f"broken_specimen: sample.read: {field}:"):
+        declare(f"""
+            @panel.query("sample.read", label="Read", menu=("Tools",), {spec})
+            def read(call, request: Empty) -> Done: ...
+        """)
+
+
+@pytest.mark.parametrize(("fields", "words"), [
+    ("open: Offer", "id: str"), ("job: Run | None", "id: str"),
+    ("id: int; open: Offer", "id: str"), ("id: str | None; open: Offer", "id: str"),
+    ("facts: Done", "Give its facts"), ("facts: list[Done]", "Give its facts"),
+])
+def test_no_undrawable_row(declare, fields, words):
+    source = f"""
+        @dataclass(frozen=True)
+        class Row:
+            {fields}
+        @panel.query("sample.rows", label="Rows", menu=("Tools",))
+        def rows(call, request: Empty) -> Paged[Row]: ...
+    """
+    with pytest.raises(ValueError, match=f"broken_specimen: sample.rows: .*{words}"):
+        declare(source)
+    declare("panel.drawn = 'page'\n" + textwrap.dedent(source))
+
+
+def test_hidden_request_fields(declare):
+    source = """
+        @dataclass(frozen=True)
+        class Ask:
+            size: Annotated[int | None, Shown(hidden=True)]
+            age: Annotated[int, Shown(unit="s")]
+        @panel.query("sample.read", label="Read", menu=("Tools",))
+        def read(call, request: Ask) -> Done: ...
+    """
+    with pytest.raises(ValueError, match="sample.read: size:"):
+        declare(source.replace("int | None", "int"))
+    (read,) = declare(source)
+    size, age = commands.describe(read, read.id)["request"]
+    assert size["hidden"] and age["unit"] == "s"

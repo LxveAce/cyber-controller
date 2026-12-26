@@ -239,6 +239,31 @@ def module_bundles(root, approved=None, *, replacements=None):
         yield module, {"version": 1, "commands": declared}
 
 
+def _placed(page, existing, added, anchors):
+    names = {panel["name"] for panel in [*existing, *added]}
+    before = {}
+    for panel in added:
+        name = panel["name"]
+        anchor = anchors[name]
+        if anchor is not None and anchor not in names:
+            raise ValueError(f"{page}: {name}: unknown panel {anchor}")
+        before.setdefault(anchor, []).append(panel)
+
+    ordered = []
+
+    def place(panel):
+        for child in before.pop(panel["name"], []):
+            place(child)
+        ordered.append(panel)
+
+    for panel in [*existing, *before.pop(None, [])]:
+        place(panel)
+    if before:
+        anchor, remaining = next(iter(before.items()))
+        raise ValueError(f"{page}: {remaining[0]['name']}: cycle above {anchor}")
+    return ordered
+
+
 def described(root, modules, declared):
     """The loader's list once the declared panels are known. A page lists each declared panel
     that has a command the app serves and that the page does not draw itself, as {"name",
@@ -293,8 +318,9 @@ def described(root, modules, declared):
                     if path not in extensions:
                         extensions.append(path)
         if added:
+            anchors = {entry["panel"].name: entry["panel"].above for entry in own}
             module = {**module, "extensions": extensions,
-                      "panels": [*module.get("panels", []), *added]}
+                      "panels": _placed(page, module.get("panels", []), added, anchors)}
         changed.append(module)
     return changed
 
