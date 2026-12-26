@@ -281,6 +281,7 @@
         add(set, "legend", label);
         const boxes = [];
         const fill = list => {
+          if (list.length === boxes.length && list.every((choice, i) => choice === boxes[i].value)) return;
           const before = new Set(boxes.filter(box => box.checked).map(box => box.value));
           for (const box of boxes) box.parentElement.remove();
           boxes.length = 0;
@@ -605,6 +606,7 @@
         if (now) mark(familyOf(now));
       }
       took(command.id, outcome, sent);
+      return outcome;
     }
 
     // What a reply is judged by when it lands: when it was asked for, the result the command
@@ -623,12 +625,12 @@
     }
 
     function took(id, outcome, sent) {
+      if (!outcome || outcome.state === "lost") return;
       if (pressing) { waiting.set(id, [id, outcome, sent]); return; }
       const command = declaredNow(id);
-      if (!command || !outcome) return;
+      if (!command) return;
       const family = familyOf(command);
       const place = family.outcome;
-      if (outcome.state === "lost") return;
       place.className = "";
       if (outcome.state === "refused") {
         stopPoll(family);
@@ -738,10 +740,16 @@
       return found ? familyOf(found.command) : null;
     }
 
+    function offerText(offer) {
+      const label = offer.label || item(offer.$offer)?.label || words(offer.$offer);
+      return label + " · " + (GRADES[offer.grade] ?? offer.grade);
+    }
+
+    const runText = (title, run) => title + ": " + run.state;
+
     function updateOffer(button, offer, path) {
       const target = commands.get(offer.$offer)?.command;
-      const label = offer.label || item(offer.$offer)?.label || words(offer.$offer);
-      const caption = label + " · " + (GRADES[offer.grade] ?? offer.grade);
+      const caption = offerText(offer);
       if (button.textContent !== caption) button.textContent = caption;
       button.type = "button";
       button.dataset.command = offer.$offer;
@@ -750,7 +758,7 @@
       const blocked = offer.blocked || (target ? "" : "This press belongs to another panel.");
       if (blocked) button.dataset.blocked = blocked;
       else delete button.dataset.blocked;
-      button.title = blocked;
+      button.title = blocked || caption;
       button.disabled = !!blocked || !!familyOfPath(path)?.region.dataset.stale;
       if (offer.select && offer.current) button.setAttribute("aria-pressed", "true");
       else button.removeAttribute("aria-pressed");
@@ -818,17 +826,19 @@
         const status = add(node, "span");
         const stop = add(node, "span");
         return {node, update(value) {
-          status.textContent = title + ": " + value.state;
+          status.textContent = status.title = runText(title, value);
           reconcile(stop, put => put(value.stop, offerType, path + ".stop"));
         }, destroy: () => reconcile(stop, () => {})};
       }
       if (kind === "list") {
+        const heading = title && add(node, "span", title);
         const none = add(node, "p", shown.empty || "None.", "ws-empty");
         const list = add(node, type.of.type === "string" ? "ul" : "div", null, shown.tone && "ws-" + shown.tone);
         list.dataset.path = path;
         list.setAttribute("aria-label", title);
         delete node.dataset.path;
         return {node, update(value) {
+          if (heading) heading.hidden = type.of.type === "string" && !!value.length;
           none.hidden = !!value.length;
           list.hidden = !value.length;
           if (!value.length) { node.dataset.path = path; delete list.dataset.path; }
@@ -869,6 +879,11 @@
       const next = add(node, "div");
       delete node.dataset.path;
       const table = root.CCTable.mount(node, {path, title, columns: type.of.fields,
+        caption(value, field) {
+          if (!value) return "";
+          if (field.of.type === "offer") return offerText(value);
+          return runText(field.of.shown?.label || "", value) + (value.stop ? " " + offerText(value.stop) : "");
+        },
         cell(row, field, before) {
           const value = row[field.name];
           if (value == null && !field.of.shown?.view) return null;
@@ -885,7 +900,7 @@
         ask: sift ? value => {
           const sent = family.result.sent;
           const request = {...sent.values, [sift.name]: value};
-          send(command, request, resolved(command).sources, path, sent.at);
+          return send(command, request, resolved(command).sources, path, sent.at);
         } : null});
       node.append(next);
       return {node, update(value) {
@@ -893,7 +908,11 @@
         table.update({rows: list, found: value.total ?? list.length, all: value.all,
           part: family.result.sent.request, empty: type.shown?.empty});
         reconcile(next, put => put(value.next, offerType, path + ".next"));
-      }, destroy() { table.destroy(); reconcile(next, () => {}); }};
+      }, destroy() {
+        if (sift) { family.sift = null; mark(family); }
+        table.destroy();
+        reconcile(next, () => {});
+      }};
     }
 
     function customView(node, name, title) {
@@ -903,7 +922,6 @@
         node.textContent = "No view named " + name + " is loaded. " + title + " is shown in Raw.";
         return {node, update() {}};
       }
-      node.className = "ws-view";
       const released = [], children = new Map();
       function child(value, type, key) {
         const part = render(children.get(key), value, type, node.dataset.path + "." + key);
@@ -925,22 +943,31 @@
         release(fn) { if (typeof fn === "function") released.push(fn); }
       });
       let view;
-      return {node, update(value) {
-        try {
-          if (!view) view = mount(node, api);
-          view.update(value, {live: true, displayRevision: revision});
-        } catch (error) {
-          win.console.error("View failed.", name, error);
-          node.className = "ws-warning";
-          node.textContent = "The view " + name + " failed. " + title + " is shown in Raw.";
-        }
-      }, destroy() {
+      function clean() {
         for (const part of children.values()) dispose(part);
+        children.clear();
         for (const fn of [() => view?.destroy(), ...released]) {
           try { fn(); }
           catch (error) { win.console.error("View cleanup failed.", error); }
         }
-      }};
+        released.length = 0;
+        view = null;
+      }
+      return {node, update(value) {
+        try {
+          if (!view) {
+            node.className = "ws-view";
+            node.replaceChildren();
+            view = mount(node, api);
+          }
+          view.update(value, {live: true, displayRevision: revision});
+        } catch (error) {
+          win.console.error("View failed.", name, error);
+          clean();
+          node.className = "ws-warning";
+          node.textContent = "The view " + name + " failed. " + title + " is shown in Raw.";
+        }
+      }, destroy: clean};
     }
 
     let placements = [], placedPaths = new Set();

@@ -47,7 +47,13 @@
   line-height: calc(var(--ws-row-height) - 3px);
   padding: 0;
 }
-#workspace .cc-table .ws-run button { display: inline-block; vertical-align: top; }
+#workspace .cc-table .ws-run { display: flex; gap: 6px; }
+#workspace .cc-table .ws-run > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#workspace .cc-table .ws-run > span:last-child { flex: none; }
 #workspace .cc-table th button { width: 100%; text-align: inherit; border: 0; }
 #workspace .cc-table .ct-number { text-align: right; }
 #workspace .cc-table [aria-selected=true] { background: var(--selection); }

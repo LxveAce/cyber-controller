@@ -56,7 +56,7 @@
     return result;
   }
 
-  function mount(host, {path, title, columns, cell, ask, change, release}) {
+  function mount(host, {path, title, columns, cell, ask, change, release, caption}) {
     const doc = host.ownerDocument, win = doc.defaultView;
     function add(parent, tag, value, cls) {
       const node = doc.createElement(tag);
@@ -82,7 +82,7 @@
     const group = add(grid, "colgroup"), head = grid.createTHead().insertRow(), body = grid.createTBody();
     const fields = columns.filter(visible), heads = [], drawn = new Map();
     let data, sort = null, ordered = [], displayed = [], widths = [], current, active;
-    let hover = false, touch = false, delay, pending, frame, height, held = false;
+    let hover, touch = false, delay, idle, pending, frame, height, held = false, request = 0;
     const state = () => !sort && !filter.value.trim() ? null :
       {sort: sort?.name ?? null, down: !!sort?.down, find: filter.value};
     const tell = (words, tone) => {
@@ -123,7 +123,7 @@
           if (width >= 48) break;
           const value = row[field.name];
           width = Math.max(width, sortable(field) ? shown(value, field.of).length
-            : (value?.label || value?.state || label(field)).length + 14);
+            : (caption?.(value, field) || "").length + 2);
         }
         width = meta?.width || Math.min(48, width);
         if (width !== widths[i]) group.children[i].style.width = "calc(" + width + "ch + 16px)";
@@ -132,20 +132,26 @@
       grid.style.width = "calc(" + widths.reduce((a, b) => a + b, 0) + "ch + " + fields.length * 16 + "px)";
     }
 
-    function focusRow() { return body.contains(doc.activeElement) && doc.activeElement.closest("tr"); }
-    function holding() { return hover || touch || !!body.querySelector(":focus-visible"); }
+    const focusRow = () => body.contains(doc.activeElement) && doc.activeElement.closest("tr");
+    const holding = () => idle && (hover?.isConnected || touch || body.querySelector(":focus-visible"));
+    function activity() {
+      win.clearTimeout(idle);
+      idle = win.setTimeout(() => { idle = null; if (held) display(false); }, 10000);
+    }
+    box.onpointermove = box.onwheel = activity;
     function settle() {
       win.clearTimeout(delay);
-      if (!holding()) delay = win.setTimeout(() => {
-        if (!holding() && held) display(false);
+      if (data && !holding()) delay = win.setTimeout(() => {
+        if (held && !holding()) display(false);
       }, 300);
     }
     body.onpointerover = e => {
-      if (e.pointerType !== "touch") hover = !!e.target.closest("tr[data-path]");
+      if (e.pointerType !== "touch") hover = e.target.closest("tr[data-path]");
       if (!hover) settle();
     };
-    body.onpointerleave = () => { hover = false; settle(); };
+    body.onpointerleave = () => { hover = null; settle(); };
     body.onpointerdown = e => {
+      activity();
       if (e.pointerType === "touch") { touch = true; e.target.setPointerCapture(e.pointerId); }
     };
     body.onlostpointercapture = () => { touch = false; settle(); };
@@ -163,6 +169,8 @@
       tr.tabIndex = active === id && (tr === doc.activeElement || !tr.contains(doc.activeElement)) ? 0 : -1;
       tr.setAttribute("aria-rowindex", index + 2);
       if (tr.entry === entry) return tr;
+      if (tr.saved) for (const [button, original] of tr.saved) Object.assign(button, original);
+      tr.saved = gone ? new Map() : null;
       tr.entry = entry;
       tr.classList.toggle("ct-gone", !!gone);
       if (entry.choice) tr.setAttribute("aria-selected", String(!!entry.choice.current));
@@ -181,8 +189,10 @@
             button.tabIndex = button === doc.activeElement ? 0 : -1;
             if (gone) {
               if (button === doc.activeElement) tr.focus({preventScroll: true});
+              if (button.dataset.offer) button.dataset.blocked = "This row is gone.";
+              else tr.saved.set(button, {disabled: button.disabled, title: button.title});
               button.disabled = true;
-              button.title = button.dataset.blocked = "This row is gone.";
+              button.title = "This row is gone.";
             }
           }
         } else {
@@ -196,7 +206,7 @@
     function paint(top = port.scrollTop) {
       if (!data) return;
       const focus = focusRow(), start = Math.max(0, Math.floor(top / height) - 8);
-      const end = Math.min(displayed.length, Math.ceil((top + Math.min(port.clientHeight || height * 25, height * 25)) / height) + 8);
+      const end = Math.min(displayed.length, Math.ceil((top + Math.min(room(), height * 25)) / height) + 8);
       const indices = new Set();
       for (let i = start; i < end; i++) indices.add(i);
       const at = focus ? displayed.findIndex(entry => entry.id === focus.key) : -1;
@@ -235,6 +245,8 @@
       port.scrollTop = top;
     }
 
+    const room = () => port.clientHeight || 25 * height;
+    const into = (index, top) => Math.max((index + 2) * height - room(), Math.min(top, index * height));
     function display(hold, reset = false) {
       const focus = focusRow(), old = displayed;
       const first = Math.floor(port.scrollTop / height);
@@ -249,8 +261,9 @@
       const changed = displayed.some((entry, i) => entry.id !== ordered[i]?.id);
       const selected = ordered.find(entry => entry.choice?.current)?.id;
       held = changed || (hold && selected !== current);
-      const reach = !ask && state() && data.rows.length < data.found ? data.rows.length : null;
-      total.textContent = count({...data, shown: ordered.length, reach}) + (changed ? " · order held" : "");
+      const found = data.failed ? data.all ?? data.found : data.found;
+      const reach = (data.failed || (!ask && state())) && data.rows.length < found ? data.rows.length : null;
+      total.textContent = count({...data, found, shown: ordered.length, reach}) + (changed ? " · order held" : "");
       grid.setAttribute("aria-rowcount", displayed.length + 1);
       port.hidden = !displayed.length;
       empty.hidden = !!displayed.length;
@@ -263,19 +276,19 @@
       }
       if (!hold) {
         if (selected != null && selected !== current)
-          top = displayed.findIndex(entry => entry.id === selected) * height;
+          top = into(displayed.findIndex(entry => entry.id === selected), top);
         current = selected;
       }
       const lost = focus && !displayed.some(entry => entry.id === focus.key);
       const next = lost && Math.min(displayed.length - 1, old.indexOf(focus.entry));
-      if (lost && next >= 0) { active = displayed[next].id; top = next * height; }
-      paint(Math.min(top, Math.max(0, displayed.length - 24) * height));
+      if (lost && next >= 0) { active = displayed[next].id; top = into(next, top); }
+      paint(Math.min(top, Math.max(0, (displayed.length + 1) * height - room())));
       if (lost) {
         filter.hidden = false;
         (drawn.get(active) || filter).focus();
       }
     }
-    function arrange(reset, hold) {
+    function arrange({changed, reset = false}) {
       const ids = new Set(), byRow = new Map();
       const offers = fields.filter(field => field.of.type === "offer");
       data.rows.forEach((row, i) => {
@@ -289,24 +302,39 @@
           choice: offers.map(field => row[field.name]).find(value => value?.select)});
       });
       ordered = order(data.rows, fields, {sort, find: filter.value}).map(row => byRow.get(row));
-      display(hold, reset);
+      if (changed) {
+        const first = Math.floor(port.scrollTop / height);
+        const end = Math.ceil((port.scrollTop + room()) / height) - 1;
+        reset = !displayed.slice(first, end).some(entry => entry.row.id != null && ids.has(entry.id));
+      }
+      display(!reset && (holding() || held), reset);
     }
     function apply(typing) {
       win.clearTimeout(pending);
+      const mine = ++request;
       const length = [...filter.value].length;
       const problem = length > 200 ? "Use at most 200 characters. This has " + length + "." : "";
       filter.setAttribute("aria-invalid", String(!!problem));
       tell(problem, problem && "warning");
-      if (problem) return;
+      if (problem) { grid.removeAttribute("aria-busy"); return; }
       change?.(state());
       widths = [];
       measure();
       port.scrollTop = 0;
       if (ask && data.rows.length !== (data.all ?? data.found)) {
         grid.setAttribute("aria-busy", "true");
-        if (typing) pending = win.setTimeout(() => ask(state()), 300);
-        else ask(state());
-      } else arrange(true, false);
+        const read = async () => {
+          const outcome = await ask(state());
+          if (!data || mine !== request || outcome?.state === "done" || !grid.hasAttribute("aria-busy")) return;
+          grid.removeAttribute("aria-busy");
+          data.failed = true;
+          tell(outcome?.state === "refused" ? "Refused. " + outcome.reason : outcome?.state === "unknown"
+            ? "Read outcome unknown. Try again." : "Read interrupted. Try again.", "warning");
+          arrange({reset: true});
+        };
+        if (typing) pending = win.setTimeout(read, 300);
+        else read();
+      } else arrange({reset: true});
     }
     filter.oninput = () => apply(true);
     filter.onfocus = () => total.setAttribute("aria-live", "polite");
@@ -317,8 +345,7 @@
     function move(index) {
       const column = doc.activeElement.closest("td")?.cellIndex;
       active = displayed[index].id;
-      const top = Math.max((index + 2) * height - port.clientHeight, Math.min(port.scrollTop, index * height));
-      paint(top);
+      paint(into(index, port.scrollTop));
       const target = drawn.get(active);
       (target.cells[column]?.querySelector("button:enabled") || target).focus({preventScroll: true});
     }
@@ -346,7 +373,9 @@
       win.setTimeout(settle, 0);
     });
     box.onkeydown = e => {
+      activity();
       const tr = focusRow(), h = heads.indexOf(e.target), key = e.key;
+      if (tr && e.target.matches("input, select, textarea")) return;
       const step = key === "ArrowLeft" ? -1 : key === "ArrowRight" ? 1 : 0;
       if (e.ctrlKey && key.toLowerCase() === "f") { filter.hidden = false; filter.focus(); }
       else if (key === "Escape" && filter.value) { filter.value = ""; apply(false); }
@@ -386,13 +415,16 @@
     observer.observe(port);
     observer.observe(head);
     return {state, tell, update(next) {
-      const reset = data && data.part !== next.part;
+      const changed = data && data.part !== next.part;
+      if (data?.failed) tell("");
       data = {...next, found: next.found ?? next.rows.length};
       height = density();
       grid.removeAttribute("aria-busy");
       measure();
-      arrange(reset, !reset && (holding() || held));
+      arrange({changed});
     }, destroy() {
+      data = null;
+      win.clearTimeout(idle);
       observer.disconnect();
       win.cancelAnimationFrame(frame);
       win.clearTimeout(delay);

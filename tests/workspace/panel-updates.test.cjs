@@ -101,6 +101,39 @@ test("replies to a described panel", async t => {
     assert.deepEqual(result, [660, 660]);
   });
 
+  await check("opening a row twice at one spot sends the same id", async page => {
+    await page.evaluate(() => {
+      const list = rows.map(row => ({...row, open: {
+        $offer: "read", grade: "", fixed: {detail: row.id}, label: "Open", select: true
+      }}));
+      show(list);
+      port().scrollTop = 660;
+      port().dispatchEvent(new Event("scroll"));
+      window.next = answer(list.map(row => row.id === "r40"
+        ? {...row, open: {...row.open, current: true}} : row));
+    });
+    const button = page.locator("tr[data-path='read.items.r40'] button[data-offer]");
+    const {x, y, width, height} = await button.boundingBox();
+    for (let i = 0; i < 2; i++) {
+      await page.mouse.click(x + width / 2, y + height / 2);
+      await page.clock.runFor(20);
+      assert.equal(await page.evaluate(() => port().scrollTop), 660);
+    }
+    assert.deepEqual(await page.evaluate(() => sent.map(event => event.request.detail)), ["r40", "r40"]);
+  });
+
+  await check("a refused filter reports how many rows it could search", async page => {
+    await page.evaluate(() => {
+      reply(answer(rows.slice(0, 5), 100));
+      window.next = {state: "refused", reason: "Try later."};
+    });
+    await page.locator("input[type=search]").fill("Row 3");
+    await page.clock.runFor(301);
+    assert.equal(await page.locator("table").getAttribute("aria-busy"), null);
+    assert.match(await page.locator(".ct-line").innerText(), /Showing 1 of 100.*reach the 5 rows held/);
+    assert.equal(await page.evaluate(() => first()), "Row 3");
+  });
+
   for (const state of ["refused", "lost", "unknown"]) {
     await check(state + " reads order only the rows held", async page => {
       await page.evaluate(() => { reply(answer(rows.slice(0, 5).reverse(), 100)); });

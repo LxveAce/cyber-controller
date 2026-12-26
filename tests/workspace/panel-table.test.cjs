@@ -112,6 +112,8 @@ test("desktop table", async t => {
   };
   const top = () => port.evaluate(node => node.scrollTop);
   const outside = () => page.mouse.move(1, 1);
+  assert.ok(await top() > 0, "the current row cleared but the same tracks are still in view");
+  await scroll(0);
   const choose = panel.locator("select[data-offer='second.tracks.rows.choose']");
   assert.equal(await choose.locator("option").count(), 121);
   assert.deepEqual(await rows.locator("th").allTextContents(), ["Name", "Size", "Open", "Choose"]);
