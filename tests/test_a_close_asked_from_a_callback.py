@@ -449,6 +449,41 @@ def test_a_close_asked_for_from_a_service_that_still_subscribes_changes_nothing(
     assert runtime.closed and board.lines == []
 
 
+def test_a_call_inside_another_call_of_its_scope_is_refused_too():
+    """A scope is entered again by a line that is read while a line is handled, or by a rule
+    that fires another. The inner call is as much inside it as the outer one."""
+    scope = CallbackScope()
+    refused = []
+
+    def asks():
+        try:
+            scope.close(timeout=0)
+        except (RuntimeError, TimeoutError) as error:
+            refused.append(str(error))
+
+    def calls_again():
+        scope.guard(asks)()
+        asks()
+
+    scope.guard(calls_again)()
+
+    assert refused == ["cannot close a scope from its own active callback"] * 2
+    assert not scope.closed and not scope.in_callback()
+
+
+def test_a_refused_close_is_not_kept_as_a_failure_of_the_server(rig):
+    """What the server keeps there is the error that stopped it, and it has not stopped."""
+    ask = Ask(rig.server)
+
+    a_request(rig, ask)
+
+    assert ask.done.wait(PATIENCE), "nothing asked"
+    assert str(ask.answer) == REFUSAL["server"]
+    assert rig.server.failure is None
+    Elsewhere(rig.server.close).finish()
+    assert rig.server.failure is None
+
+
 class CountedLease:
     """A lease of the app's scope that counts how often it is given back."""
 
