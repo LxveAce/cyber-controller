@@ -12,6 +12,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - The dock's Tasks, Log and Alerts panes show running tasks, recent log headings (time, level and source) with launcher faults, and current alerts. A task that can be stopped has a Stop button. They used to say they were unavailable.
 - A command still in flight when you leave its page is noted on the next page: its result was not seen, and you are asked to check before repeating it.
 - Set `CC_DATA_DIR` to the full path of a new or empty folder before you start the app, and it keeps its data there, on another drive for example. Nothing already kept is moved, and a folder with a variable of its own, such as `CC_TOOLS_DIR`, still lies where that one says. The app marks the folder as its own with the file `cyber-controller-data.txt`. It refuses a folder with files in it that does not hold this mark. If such a folder does hold the app's data, put an empty file of that name in it. With the variable set, an account without a home folder can start the app too. On Linux and macOS, images for SD cards and USB drives are not kept in the folder when another account can write in it or replace a folder above it, as is usual on a stick every account can write on.
+- In Operate > Broadcast, Stop checked devices sends a stop to the checked boards and shows a receipt for each one. It leaves other boards and the app's own work alone.
 
 
 ### Changed

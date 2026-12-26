@@ -141,13 +141,152 @@ def test_a_changed_reading_refuses_before_broadcast(ws):
     assert (line.status_code, line.json["error"]) == (403, UNCLASSIFIED)
 
 
-def test_production_binds_the_two_sends_with_their_labels_and_leaves_the_rest():
+def test_checked_stop_writes_only_to_the_boards_named(ws):
+    a, b, c = ws.board("COM7"), ws.board("COM8"), ws.board("COM9")
+    ws.start()
+    line = ["stopscan\n"]
+    with (patch.object(ws.app.extensions["cc_recon"], "cancel_network", return_value=[]) as scans,
+          patch.object(ws.field, "ask_to_stop", return_value=[]) as work,
+          patch("src.core.macro_recorder.MacroRecorder.stop_playback") as macro,
+          patch.object(send, "fixed_view", wraps=send.fixed_view) as route):
+        reply = ws.ask("broadcast.stop", ports='["COM9","COM7","COM9"]')()
+        assert reply.status_code == 200, reply.json
+        assert (a.wire, b.wire, c.wire) == (line, [], line)
+        result = reply.json["result"]
+        assert result["checkedStop"] is True and result["ports"] == ["COM9", "COM7"]
+        assert ws.ask("broadcast.stop", ports='["COM7","COM8","COM9"]')().status_code == 200
+        assert (a.wire, b.wire, c.wire) == (line * 2, line, line * 2)
+        assert [json.loads(post.kwargs["body"]) for post in route.call_args_list] == [
+            {"verb": "stop_all", "ports": ["COM9", "COM7"]},
+            {"verb": "stop_all", "ports": ["COM7", "COM8", "COM9"]}]
+        for service in (scans, work, macro):
+            service.assert_not_called()
+        assert ws.ask("stop-all")().status_code == 200
+        for service in (scans, work, macro):
+            service.assert_called_once()
+
+
+@pytest.mark.parametrize("during_post", [False, True])
+def test_a_forgotten_board_never_holds_up_a_checked_stop(ws, during_post):
+    a, c = ws.board("COM7"), ws.board("COM9")
+    ws.start()
+    ports = ["COM9", "COM7"]
+    ws.plan(ports)
+    real, posted = send.fixed_view, []
+
+    def route(app, endpoint, path, body):
+        if during_post and not posted:
+            ws.dm.remove_device("COM9", gone=True)
+        posted.append(json.loads(body)["ports"])
+        return real(app, endpoint, path, body=body)
+
+    if not during_post:
+        ws.dm.remove_device("COM9", gone=True)
+    with (patch.object(ws.dm, "scan_ports", return_value=[]),
+          patch.object(send, "fixed_view", route)):
+        reply = ws.ask("broadcast.stop", ports=json.dumps(ports))()
+        assert reply.status_code == 200, reply.json
+        assert posted == ([ports] if during_post else []) + [["COM7"]]
+        assert (a.wire, c.wire) == (["stopscan\n"], [])
+        result = reply.json["result"]
+        assert result["ports"] == ports and result["sent"] == result["skipped"] == 1
+        gone, = result["skipped_boards"]
+        assert (gone["port"], gone["reason"]) == (
+            "COM9", "No longer in the list. Nothing was sent.")
+        ws.dm.remove_device("COM7", gone=True)
+        all_gone = ws.ask("broadcast.stop", ports=json.dumps(ports))().json["result"]
+        assert all_gone["sent"] == 0 and all_gone["results"] == []
+        assert [row["port"] for row in all_gone["skipped_boards"]] == ports
+        assert len(posted) == 1 + during_post
+
+
+def test_checked_stop_keeps_the_route_skips_and_only_selected_owed_stops(ws):
+    a, b = ws.board("COM7"), ws.board("COM8")
+    ws.start()
+    ws.dm.close_connection("COM8")
+    owed = [{"port": port, "owed_id": n, "state": "owed"}
+            for n, port in enumerate(["COM7", "COM8"], 1)]
+    with patch.object(ws.dm, "owed_stops", return_value=owed):
+        mixed = ws.ask("broadcast.stop", ports='["COM8","COM7"]')().json["result"]
+        assert mixed["sent"] == mixed["skipped"] == 1
+        assert mixed["results"][0]["port"] == "COM7"
+        reply = ws.ask("broadcast.stop", ports='["COM8"]')()
+    assert reply.status_code == 200, reply.json
+    result = reply.json["result"]
+    assert result["checkedStop"] is True and result["verb"] == "stop_all"
+    assert result["sent"] == 0 and result["results"] == [] and result["skipped"] == 1
+    assert result["error"] == send.broadcast_api.NONE_READY
+    assert result["skipped_boards"] == mixed["skipped_boards"]
+    assert result["skipped_boards"][0]["reason"] == "not connected"
+    assert result["owed_stops"] == owed[1:]
+    assert (a.wire, b.wire) == (["stopscan\n"], [])
+
+
+def test_checked_stop_uses_live_boards_despite_an_old_plan_revision_and_limit(ws):
+    old = ws.board("COM7")
+    ws.start()
+    ws.plan(["COM7"])
+    stop = ws.ask("broadcast.stop", ports='["COM7","COM9"]')
+    new = ws.relink("COM7")
+    added = ws.board("COM9")
+    with patch.object(webapp.RateLimiter, "allow", return_value=False):
+        assert ws.ask("broadcast.sendPlan", ports="", command="")().status_code == 429
+        reply = stop()
+    assert reply.status_code == 200, reply.json
+    assert reply.json["revision"] != ws.boot["revision"]
+    assert old.wire == [] and new.wire == added.wire == ["stopscan\n"]
+
+
+def test_checked_stop_requires_an_operator_and_csrf(ws):
+    a = ws.board("COM7")
+    ws.start()
+    stop = ws.ask("broadcast.stop", ports='["COM7"]')
+    with patch.dict(ws.headers, clear=True):
+        assert stop().status_code == 403
+    with patch("src.ui.web.gate_api.state", return_value={"locked": True}):
+        assert stop().status_code == 403
+    assert a.wire == []
+
+
+def test_checked_stop_rejects_empty_malformed_and_oversized_lists(ws):
+    a = ws.board("COM7")
+    ws.start()
+    for text in ("", "COM7", '"COM7"', "null", "[]", '[""]', '["COM7",7]'):
+        reply = ws.ask("broadcast.stop", ports=text)()
+        assert reply.status_code == 400, reply.json
+        assert reply.json["error"] == "ports must be a list of port names"
+    limit = send.broadcast_api.MAX_PORTS
+    reply = ws.ask("broadcast.stop", ports=json.dumps(["COM7"] * (limit + 1)))()
+    assert reply.status_code == 400
+    assert reply.json["error"] == f"ports names more than {limit} boards"
+    assert a.wire == []
+
+
+@pytest.mark.parametrize("status", [400, 403, 409, 500, 200])
+def test_checked_stop_never_repeats_a_refusal_or_an_unreadable_reply(ws, status):
+    ws.board("COM7")
+    ws.start()
+    response = ws.app.response_class(
+        '{"error":"Unavailable."}', status, mimetype="application/json")
+    if status == 200:
+        response = ws.app.response_class("not json")
+    with patch.object(send, "fixed_view", return_value=response) as route:
+        reply = ws.ask("broadcast.stop", ports='["COM7"]')()
+    route.assert_called_once()
+    if 400 <= status < 500:
+        assert (reply.status_code, reply.json["error"]) == (status, "Unavailable.")
+    else:
+        assert reply.status_code == 503
+        assert reply.json == {"error": "Interrupted. State unknown.", "interrupted": True,
+                              "requestId": ANY}
+
+
+def test_production_binds_the_sends_and_checked_stop_with_their_labels():
     access = Access("operator", "browser", {})
     book = bindings.catalogue(routes.ROOT, required={"context.filter"})
     live = {c["id"]: c for c in book.registry.snapshot(access)["commands"]
             if c["page"] == "broadcast"}
-    mine = {"broadcast.sendPlan", *send.INTENT.values(), *send.LINE.values()}
-    # This module binds its sends only; the look, the stops and STOP ALL stay with their owners.
+    mine = {"broadcast.sendPlan", "broadcast.stop", *send.INTENT.values(), *send.LINE.values()}
     assert set(send.bind(None)) == mine and mine <= set(book.bind(None))
     for table in (send.INTENT, send.LINE):
         for level, command_id in table.items():
@@ -155,6 +294,8 @@ def test_production_binds_the_two_sends_with_their_labels_and_leaves_the_rest():
             assert (item["dangerClass"], item["qualifiers"], item["confirmation"]) == (
                 ["TX"], list(level), "required")
     assert live["broadcast.sendPlan"]["dangerClass"] == ["READ"]
+    assert live["broadcast.stop"]["dangerClass"] == ["STOP"]
+    assert live["broadcast.stop"]["confirmation"] == "none"
 
 
 def test_the_plan_names_each_checked_board_and_the_label_of_each_send(ws):

@@ -127,6 +127,111 @@ async function planned(root, ...ports) {
   await button(root, "Plan for checked boards").fire("click");
 }
 
+test("the checked stop and the menu take the same boxes without a new plan", async () => {
+  const { root, context, calls, view } = rig();
+  const stop = button(root, "Stop checked devices · STOP");
+  assert.ok(stop);
+  assert.equal(stop.disabled, true);
+  assert.equal(stop.title, "Check at least one board.");
+  assert.equal("broadcast.stop" in context.requests, false);
+  await button(root, "Plan for checked boards").fire("click");
+  const box = byLabel(root, "COM8");
+  box.checked = true;
+  await box.fire("change");
+  assert.equal(stop.disabled, false);
+  const request = { ports: '["COM8"]' };
+  assert.deepEqual(context.requests["broadcast.stop"], request);
+  await stop.fire("click");
+  assert.deepEqual(calls.slice(1), [["broadcast.stop", request]]);
+  box.checked = false;
+  await box.fire("change");
+  assert.equal(stop.disabled, true);
+  assert.equal("broadcast.stop" in context.requests, false);
+  box.checked = true;
+  await box.fire("change");
+  view.unmount();
+  assert.equal("broadcast.stop" in context.requests, false);
+});
+
+const STOP = "broadcast.stop";
+const STOPPED = {
+  checkedStop: true, verb: "stop_all", ports: ["COM8", "COM7"],
+  results: [{ port: "COM7", status: "owed", written: 0, of: 1, detail: "Busy", owed_id: 42 }],
+  skipped_boards: [{ port: "COM8", reason: "No longer in the list. Nothing was sent." }],
+  owed_stops: [{ port: "COM7", state: "owed", owed_id: 42 }]
+};
+
+test("a stop takes the current boxes during a pending send and stays free", async () => {
+  const { root, calls, context } = rig();
+  await planned(root, "COM8");
+  let finish;
+  context.attempt = (id, data) => {
+    calls.push([id, data]);
+    if (id === STOP) return Promise.resolve({ state: "done", result: STOPPED });
+    return new Promise(resolve => { finish = resolve; });
+  };
+  const pending = button(root, "Send intent").fire("click");
+  const box = byLabel(root, "COM7");
+  box.checked = true;
+  await box.fire("change");
+  const stop = button(root, "Stop checked devices");
+  assert.equal(stop.disabled, false);
+  const request = { ports: '["COM8","COM7"]' };
+  assert.deepEqual(context.requests[STOP], request);
+  const stopping = stop.fire("click");
+  assert.deepEqual(calls.at(-1), [STOP, request]);
+  assert.equal(stop.disabled, false);
+  await stopping;
+  assert.equal(button(root, "Plan for checked boards").disabled, true);
+  const [, receiptTable] = all(root, node => node.tag === "table");
+  assert.deepEqual(rows(receiptTable), [
+    ["COM8", "skipped", "", "No longer in the list. Nothing was sent.", ""],
+    ["COM7", "owed", "0 of 1", "Busy", "42"]]);
+  assert.match(root.textContent, /A write does not confirm a stop\./);
+  finish({ state: "done", result: SENT });
+  await pending;
+  assert.doesNotMatch(root.textContent, /A write does not confirm a stop\./);
+});
+
+test("menu stops keep their own order, skipped reason and outstanding stop IDs", async () => {
+  const { root, page, calls } = rig();
+  const [, receiptTable] = all(root, node => node.tag === "table");
+  const error = "No connected board can do this. Nothing was sent.";
+  await page.fire("result", { detail: { ...STOPPED, error, results: [], ports: ["COM8"],
+    skipped_boards: [{ port: "COM8", reason: "not connected" }],
+    owed_stops: [{ port: "COM8", state: "owed", owed_id: 17 }] } });
+  assert.deepEqual(rows(receiptTable), [["COM8", "skipped", "", "not connected", "17"]]);
+  assert.ok(root.textContent.includes(error));
+  await page.fire("result", { detail: { ...SENT, verb: "stop_all" } });
+  assert.deepEqual(rows(receiptTable), [["COM8", "skipped", "", "not connected", "17"]]);
+  assert.deepEqual(calls, []);
+});
+
+test("the latest stop record decides which ID is still owed", () => {
+  const receipt = state => send.receipts({ ...STOPPED,
+    owed_stops: [{ port: "COM7", state, owed_id: state === "owed" ? 43 : 42 }] })[1];
+  assert.equal(receipt("sent").owed, undefined);
+  assert.equal(receipt("owed").owed, 43);
+});
+
+test("a refused or unanswered stop never repeats itself or borrows another reason", async () => {
+  const { root, context, said } = rig();
+  await planned(root, "COM7");
+  const status = find(root, node => node.attributes.role === "status");
+  const stop = button(root, "Stop checked devices");
+  said.textContent = "Another command.";
+  let attempts = 0;
+  for (const [outcome, words] of [
+    [{ state: "refused", reason: "Unavailable." }, "Not stopped. Unavailable."],
+    [{ state: "unknown" }, "Stop unconfirmed. Check each board."]]) {
+    context.attempt = async () => { attempts++; return outcome; };
+    await stop.fire("click");
+    assert.equal(status.textContent, words);
+    assert.equal(stop.disabled, false);
+  }
+  assert.equal(attempts, 2);
+});
+
 test("a checked board's row says what it would be sent or why not", () => {
   const item = intent("find_aps", "broadcast.transmit", [], ["COM7"], {
     skipped_boards: [{ port: "COM8", firmware: "flipper", reason: "unsupported by this firmware",

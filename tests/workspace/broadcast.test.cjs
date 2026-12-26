@@ -10,7 +10,7 @@ const manifest = require("../../src/ui/web/workspace/pages/operate/broadcast.jso
 
 const catalog = {
   pages: ["broadcast"], roles: ["operator", "viewer"], contexts: ["broadcast"],
-  handlers: ["broadcast.look", "broadcast.intent", "broadcast.line"], capabilities: [],
+  handlers: ["broadcast.look", "broadcast.intent", "broadcast.stop", "broadcast.line"], capabilities: [],
 };
 const snapshot = {
   version: manifest.version, commands: manifest.commands, revision: "local", disabled: {},

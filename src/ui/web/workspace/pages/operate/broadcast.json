@@ -37,7 +37,7 @@
       "menuPath": ["Run", "Stop checked devices"], "shortcut": null,
       "dangerClass": ["STOP"], "qualifiers": [], "prerequisites": [],
       "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["broadcast"], "handler": "broadcast.intent",
+      "context": ["broadcast"], "handler": "broadcast.stop",
       "requestSchema": {"ports": "string"},
       "confirmation": "none",
       "outputs": [{"type": "board-receipts", "redact": ["command"]}]

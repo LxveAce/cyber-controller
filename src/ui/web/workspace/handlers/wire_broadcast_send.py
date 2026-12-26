@@ -70,6 +70,18 @@ def _post(endpoint, path, body):
     return data
 
 
+def _stop_ports(call):
+    try:
+        ports = json.loads(call.request["ports"])
+    except (ValueError, RecursionError):
+        ports = None
+    # Validate the names here. A missing board gets a receipt instead of vetoing the stop.
+    wrong = broadcast_api.ports_wrong(ports, set, once=False)
+    if wrong:
+        _refuse(wrong)
+    return list(dict.fromkeys(ports))
+
+
 def bind(services):
     def devices():
         return services.field.device_manager
@@ -92,6 +104,52 @@ def bind(services):
         if wrong:
             _refuse(wrong)
         return ports
+
+    def stop_class(call):
+        _stop_ports(call)
+        return {"STOP"}, set()
+
+    def stop(call):
+        ports = _stop_ports(call)
+        known = {device.port for device in devices().list_devices()}
+        result = {"verb": "stop_all", "sent": 0, "results": [], "skipped_boards": []}
+        for attempt in range(2):
+            targets = [port for port in ports if port in known]
+            if not targets:
+                break
+            body = {"verb": "stop_all", "ports": targets}
+            response = fixed_view(current_app, "api_broadcast_intent", "/api/broadcast/intent",
+                                  body=json.dumps(body).encode())
+            data = response.get_json(silent=True)
+            status = response.status_code
+            if status == 200 and isinstance(data, dict) and isinstance(data.get("results"), list):
+                result = data
+                break
+            if not 400 <= status < 500:
+                abort(make_response({"error": "Interrupted. State unknown.",
+                                     "interrupted": True}, 503))
+            reason = data.get("error") if isinstance(data, dict) else None
+            if (status == 409 and isinstance(data, dict)
+                    and isinstance(data.get("skipped"), list)):
+                result.update(data)
+                result["skipped_boards"] = data["skipped"]
+                result["skipped"] = len(data["skipped"])
+                break
+            if status == 400 and not attempt:
+                # The route rejects unknown names before writing a single line.
+                known = {device.port for device in devices().list_devices()}
+                missing = broadcast_api.ports_wrong(targets, known.intersection)
+                if missing and reason == missing:
+                    continue
+            _refuse(reason if isinstance(reason, str) else "Refused.", status)
+
+        gone = [{"port": port, "reason": "No longer in the list. Nothing was sent."}
+                for port in ports if port not in known]
+        result["skipped_boards"].extend(gone)
+        result["skipped"] = result.get("skipped", 0) + len(gone)
+        if "owed_stops" in result:
+            result["owed_stops"] = [row for row in result["owed_stops"] if row["port"] in ports]
+        return {**result, "checkedStop": True, "ports": ports}
 
     def verb_of(name):
         verb = broadcast_api.INTENTS.get(name) if isinstance(name, str) else None
@@ -251,10 +309,11 @@ def bind(services):
         return ("line", *(boards[port] for port in ports))
 
     look.classify = lambda call: ({"READ"}, set())
+    stop.classify = stop_class
     transmit.classify, transmit.subjects = transmit_class, transmit_subjects
     line.classify, line.subjects = line_class, line_subjects
     line.classification_error = CHANGED_READING
     transmit.classification_error = ("The app now classifies this action differently. Nothing was "
                                      "sent. Check the plan again.")
-    return {"broadcast.sendPlan": look, **dict.fromkeys(INTENT.values(), transmit),
-            **dict.fromkeys(LINE.values(), line)}
+    return {"broadcast.sendPlan": look, "broadcast.stop": stop,
+            **dict.fromkeys(INTENT.values(), transmit), **dict.fromkeys(LINE.values(), line)}

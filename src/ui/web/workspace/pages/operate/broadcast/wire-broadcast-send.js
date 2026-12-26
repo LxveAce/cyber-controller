@@ -7,6 +7,7 @@
   "use strict";
 
   const PLAN = "broadcast.sendPlan";
+  const STOP = "broadcast.stop";
   const INTENTS = ["broadcast.transmit", "broadcast.transmitLab", "broadcast.transmitIllegal"];
   const LINES = ["broadcast.line", "broadcast.lineLab", "broadcast.lineIllegal"];
 
@@ -47,7 +48,15 @@
     for (const board of Array.isArray(result?.skipped_boards) ? result.skipped_boards : []) {
       rows.push({ port: board.port, status: "skipped", count: "", detail: board.reason || "" });
     }
-    return rows;
+    if (!result?.checkedStop) return rows;
+    const byPort = new Map(rows.map(row => [row.port, row]));
+    const owed = new Map(result.results.filter(row => row.status === "owed")
+      .map(row => [row.port, row.owed_id]));
+    for (const stop of result.owed_stops || []) {
+      if (stop.state === "owed") owed.set(stop.port, stop.owed_id);
+      else owed.delete(stop.port);
+    }
+    return result.ports.map(port => ({ ...byPort.get(port), owed: owed.get(port) }));
   }
 
   function mount(root, context) {
@@ -58,6 +67,7 @@
     let asking = false;
     let closed = false;
     const boxes = new Map();
+    const checkOrder = new Set();
 
     function add(parent, tag, text, name) {
       const node = doc.createElement(tag);
@@ -79,6 +89,7 @@
     const boardList = add(panel, "fieldset");
     add(boardList, "legend", "Boards");
     const look = add(panel, "button", "Plan for checked boards");
+    const stop = add(panel, "button", "Stop checked devices · STOP");
     const choice = control(panel, "Intent", "select");
     const words = add(panel, "pre", "", "ws-warning");
     const planTable = add(panel, "table");
@@ -88,12 +99,13 @@
     const line = control(panel, "Typed line");
     line.setAttribute("spellcheck", "false");
     const broadcast = add(panel, "button", "Broadcast");
-    for (const button of [look, send, broadcast]) button.type = "button";
+    for (const button of [look, stop, send, broadcast]) button.type = "button";
     send.className = broadcast.className = "ws-danger";
     const status = add(panel, "p", "");
     status.setAttribute("role", "status");
     add(panel, "h3", "Receipts");
     const receiptTable = add(panel, "table");
+    const caution = add(panel, "p", "", "ws-warning");
 
     const checked = () => [...boxes].filter(([, box]) => box.checked).map(([port]) => port);
     const key = ports => JSON.stringify(ports);
@@ -133,9 +145,18 @@
       }
     }
 
+    function stopPorts() {
+      for (const port of checkOrder) if (!boxes.get(port)?.checked) checkOrder.delete(port);
+      for (const port of checked()) checkOrder.add(port);
+      return [...checkOrder];
+    }
+
     function publish() {
+      const targets = stopPorts();
       const requests = snapshot.requests;
       if (!requests) return;
+      if (targets.length) requests[STOP] = { ports: key(targets) };
+      else delete requests[STOP];
       const ports = checked();
       requests[PLAN] = { ports: ports.length ? key(ports) : "", command: line.value };
       const item = intent();
@@ -166,6 +187,8 @@
       broadcast.disabled = Boolean(lineWhy);
       broadcast.title = lineWhy;
       look.disabled = asking || Boolean(unavailable(PLAN));
+      stop.title = ports.length ? unavailable(STOP) : "Check at least one board.";
+      stop.disabled = Boolean(stop.title);
       publish();
     }
 
@@ -205,8 +228,15 @@
 
     function show(result, what) {
       const rows = receipts(result);
-      table(receiptTable, [["port", "Board"], ["status", "Receipt"], ["count", "Lines written"],
-        ["detail", "Detail"]], rows);
+      const columns = [["port", "Board"], ["status", "Receipt"], ["count", "Lines written"],
+        ["detail", "Detail"]];
+      if (result.checkedStop) columns.push(["owed", "Owed stop ID"]);
+      table(receiptTable, columns, rows);
+      caution.textContent = result.checkedStop ? "A write does not confirm a stop." : "";
+      if (result.checkedStop) {
+        status.textContent = result.error || "Stop checked devices · " + rows.length + " board receipts.";
+        return;
+      }
       status.textContent = what + " · " + rows.length + " board receipts." +
         (rows.length ? " Check each board in Receipts before sending again." : " Check the log before sending again.");
     }
@@ -240,6 +270,21 @@
       return result;
     }
 
+    async function stopChecked() {
+      const ports = stopPorts();
+      if (!ports.length || unavailable(STOP)) return;
+      const outcome = await snapshot.attempt(STOP, { ports: key(ports) });
+      if (closed) return;
+      if (outcome.state === "done") show(outcome.result);
+      else {
+        receiptTable.replaceChildren();
+        caution.textContent = "";
+        status.textContent = outcome.state === "refused"
+          ? ("Not stopped. " + (outcome.reason || "")).trim()
+          : "Stop unconfirmed. Check each board.";
+      }
+    }
+
     async function sendIntent() {
       if (sendReason()) return;
       const item = intent();
@@ -269,12 +314,13 @@
     function heard(event) {
       const result = event.detail;
       if (Array.isArray(result?.intents)) adopt(result);
-      else if (Array.isArray(result?.results) && result.verb !== "stop_all") {
+      else if (Array.isArray(result?.results) && (result.verb !== "stop_all" || result.checkedStop)) {
         show(result, "Last send");
       }
     }
 
     look.addEventListener("click", lookAgain);
+    stop.addEventListener("click", stopChecked);
     send.addEventListener("click", sendIntent);
     broadcast.addEventListener("click", sendLine);
     choice.addEventListener("change", render);
@@ -294,6 +340,7 @@
       },
       unmount() {
         closed = true;
+        if (snapshot.requests) delete snapshot.requests[STOP];
         page?.removeEventListener("result", heard);
         root.replaceChildren();
       }
