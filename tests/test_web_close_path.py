@@ -1015,3 +1015,124 @@ def test_close_cancels_a_running_scan(desktop, monkeypatch, tmp_path):
     kept = tmp_path / "scans" / scan_id
     assert json.loads((kept / "scan.json").read_text("utf-8"))["state"] == "cancelled"
     assert len(json.loads((kept / "hosts.json").read_text("utf-8"))) == 1
+
+
+_CLOSE_STEPS = (
+    "os", "callbacks", "client", "other client", "clear", "shutdown", "stop", "work",
+    "field", "scans", "shell", "other shell", "serial", "other serial", "gps", "other gps",
+)
+
+
+def record_close(app, socketio, monkeypatch, failures):
+    calls = []
+
+    def step(name):
+        def call(*args, **kwargs):
+            calls.append(name)
+            if name in failures:
+                raise failures.pop(name)
+        return call
+
+    finish = app.extensions["cc_finish_close"]
+    owned = inspect.getclosurevars(finish).nonlocals
+    monkeypatch.setattr(owned["os_work"], "wait_for_close", step("os"))
+    monkeypatch.setattr(owned["callbacks"], "close", step("callbacks"))
+    engine = socketio.server.eio
+
+    class Clients(dict):
+        def clear(self):
+            step("clear")()
+            super().clear()
+
+    clients = Clients({key: types.SimpleNamespace(close=step(key))
+                       for key in ("client", "other client")})
+    monkeypatch.setattr(engine, "sockets", clients)
+    monkeypatch.setattr(engine, "service_task_handle", object())
+    monkeypatch.setattr(socketio.server, "shutdown", step("shutdown"))
+    monkeypatch.setattr(owned["field_ctx"], "stop_all", step("stop"))
+    monkeypatch.setattr(owned["work"], "close", step("work"))
+    monkeypatch.setattr(owned["field_ctx"], "close_all", step("field"))
+    monkeypatch.setattr(owned["recon_service"], "close", step("scans"))
+    for prefix in ("", "other "):
+        owned["_host_shells"][prefix] = types.SimpleNamespace(kill=step(prefix + "shell"))
+        serial = types.SimpleNamespace(remove_line_callback=step(prefix + "serial"))
+        gps = types.SimpleNamespace(remove_line_callback=step(prefix + "gps"))
+        owned["_serial_subs"][prefix] = (None, serial)
+        owned["_gps_connections"][prefix] = (gps, None)
+    return calls
+
+
+@pytest.fixture
+def close_app(monkeypatch):
+    monkeypatch.setenv("CC_WEB_HOST_SHELL", "1")
+    return webapp.create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool(),
+                             host_shell_loopback=True)
+
+
+@pytest.mark.parametrize("name", _CLOSE_STEPS)
+@pytest.mark.parametrize("kind", [OSError, RuntimeError])
+def test_every_close_step_runs_after_an_error(close_app, monkeypatch, caplog, name, kind):
+    app, socketio = close_app
+    error = kind("could not finish " + name)
+    calls = record_close(app, socketio, monkeypatch, {name: error})
+    finish = app.extensions["cc_finish_close"]
+    if name in {"os", "field", "scans"}:
+        finish()
+        assert any(row.exc_info and row.exc_info[1] is error for row in caplog.records)
+    else:
+        with pytest.raises(Exception) as caught:
+            finish()
+        assert error in causes(caught.value)
+    assert calls == list(_CLOSE_STEPS)
+    if name in {"serial", "other serial", "gps", "other gps", "shell", "other shell"}:
+        calls.clear()
+        finish()
+        assert calls == ["os", "callbacks", "clear", "shutdown", "stop", "work", "field",
+                         "scans", name]
+
+
+def test_the_close_message_names_each_problem(close_app, monkeypatch):
+    app, socketio = close_app
+    record_close(app, socketio, monkeypatch, {"stop": OSError("stop failed"),
+                                              "serial": RuntimeError("still subscribed")})
+    with pytest.raises(ExceptionGroup) as caught:
+        app.extensions["cc_finish_close"]()
+    assert "stop failed" in str(caught.value)
+    assert "still subscribed" in str(caught.value)
+
+
+def test_close_after_a_request_timeout_drains_polling_and_can_be_retried(desktop, monkeypatch):
+    monkeypatch.setenv("CC_WEB_HOST_SHELL", "1")
+    live = desktop()
+    app = live.app
+    runtime = app.config["cc_runtime_cleanup"]
+    assert app.test_client().get("/socket.io/?EIO=4&transport=polling").status_code == 200
+    owned = inspect.getclosurevars(runtime.app_finish).nonlocals
+    engine = owned["socketio"].server.eio
+    assert engine.sockets and engine.service_task_handle is not None
+    calls = []
+    owned["_host_shells"]["page"] = types.SimpleNamespace(kill=lambda: calls.append("shell"))
+    conn = types.SimpleNamespace(remove_line_callback=calls.append)
+    owned["_serial_subs"]["port"] = ("serial", conn)
+    owned["_gps_connections"][0] = (conn, "gps")
+    for owner, method in ((owned["field_ctx"], "stop_all"), (owned["work"], "close"),
+                          (owned["field_ctx"], "close_all"), (owned["recon_service"], "close")):
+        original = getattr(owner, method)
+
+        def watched(*args, run=original, **kwargs):
+            calls.append(run.__name__)
+            return run(*args, **kwargs)
+
+        monkeypatch.setattr(owner, method, watched)
+
+    monkeypatch.setattr(server_lifecycle, "FLASH_WAIT_SECONDS", 0.1)
+    with runtime.callbacks.activity():
+        closing = Closing(live.server)
+        assert closing.finished_within(5)
+        assert any(isinstance(e, TimeoutError) for e in causes(closing.error))
+        assert not runtime.closed and live.conn.is_connected
+        assert not engine.sockets and engine.service_task_handle is None
+        assert calls == ["stop_all", "stop_all", "close", "close_all", "close",
+                         "shell", "serial", "gps"]
+    live.server.close()
+    assert runtime.closed

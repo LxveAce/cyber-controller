@@ -30,7 +30,7 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -5178,19 +5178,21 @@ def create_app(
     if engine_connect is not None:
         socketio.server.eio.handlers["connect"] = callbacks.guard(engine_connect, closed_result=False)
 
-    def _stop_cancellable_work() -> None:
-        """Tell the crack, the macro, the tool installs, the scans and the work on the boards
-        that does not write to stop. Each is told whatever happened to the others, and what
-        failed is raised together afterwards."""
+    def _each(steps: Iterable[Callable[[], object]]) -> list[Exception]:
         failed = []
-        for stop in (_stop_crack, macro_recorder.stop_playback, _tool_job_registry.cancel_all,
-                     recon_service.cancel_all, field_ctx.stop_all, flash_engine.cancel_all):
+        for step in steps:
             try:
-                stop()
-            except Exception as error:  # noqa: BLE001 -- the other stops still have to be sent
+                step()
+            except Exception as error:  # noqa: BLE001 -- later steps still own resources
                 failed.append(error)
+        return failed
+
+    def _stop_cancellable_work() -> None:
+        failed = _each((_stop_crack, macro_recorder.stop_playback, _tool_job_registry.cancel_all,
+                        recon_service.cancel_all, field_ctx.stop_all, flash_engine.cancel_all))
         if failed:
-            raise ExceptionGroup("not all running work could be told to stop", failed)
+            raise ExceptionGroup("not all running work could be told to stop: "
+                                 + ", ".join(map(str, failed)), failed)
 
     def _begin_close() -> None:
         callbacks.fence()
@@ -5202,52 +5204,54 @@ def create_app(
         _stop_cancellable_work()
 
     def _finish_close() -> None:
-        # The listener is closed, but an active request can still be writing firmware.
-        # Give those requests the full flash timeout before disconnecting their clients
-        # or removing observers.
-        try:
-            os_work.wait_for_close(server_lifecycle.FLASH_WAIT_SECONDS)
-        except TimeoutError as exc:
-            log.error("OS write close wait ended: %s", exc)
-        callbacks.close(timeout=server_lifecycle.FLASH_WAIT_SECONDS)
-        # Engine.IO disconnect() waits for queue.join(). A polling client may leave a close
-        # sentinel queued, so desktop teardown must not depend on another client request.
-        engine = socketio.server.eio
-        for client in tuple(engine.sockets.values()):
-            client.close(wait=False, reason=engine.reason.SERVER_DISCONNECT)
-        engine.sockets.clear()
-        socketio.server.shutdown()
+        def logged(step, message):
+            for error in _each((step,)):
+                log.error(message, exc_info=error)
 
-        # Handlers may have started jobs after the first stop request. Check again after they exit.
-        try:
-            _stop_cancellable_work()
-        finally:
-            # Even if a stop failed, wait for active writes before closing connections.
-            # The bounded wait reports any work still running.
-            try:
-                work.close(server_lifecycle.STOP_WAIT_SECONDS, server_lifecycle.FLASH_WAIT_SECONDS)
-            finally:
-                try:
-                    field_ctx.close_all()
-                except Exception:
-                    log.error("Some field services could not close")
-                try:
-                    recon_service.close()
-                except Exception:  # noqa: BLE001 -- the rest of the close still has to run
-                    log.exception("the scans that could not be saved were not tried at close")
+        def remove_serial(port):
+            callback, conn = _serial_subs[port]
+            conn.remove_line_callback(callback)
+            del _serial_subs[port]
+
+        def remove_gps(ident):
+            conn, feed = _gps_connections[ident]
+            conn.remove_line_callback(feed)
+            del _gps_connections[ident]
+
+        # An active request can still be writing firmware after the listener closes.
+        wait = server_lifecycle.FLASH_WAIT_SECONDS
+        logged(lambda: os_work.wait_for_close(wait), "OS write close wait ended")
+        failed = _each((lambda: callbacks.close(timeout=wait),))
+
+        # A polling client may never return for the close sentinel.
+        engine = socketio.server.eio
+        failed.extend(_each(functools.partial(client.close, wait=False,
+                                               reason=engine.reason.SERVER_DISCONNECT)
+                            for client in tuple(engine.sockets.values())))
+        failed.extend(_each((engine.sockets.clear,)))
+        # Engine.IO leaves its stop event set but drops the handle after joining.
+        if engine.service_task_handle is not None:
+            failed.extend(_each((socketio.server.shutdown,)))
+
+        # A handler may have started work after the first stop.
+        failed.extend(_each((_stop_cancellable_work,
+                             lambda: work.close(server_lifecycle.STOP_WAIT_SECONDS, wait))))
+        logged(field_ctx.close_all, "Some field services could not close")
+        logged(recon_service.close, "the scans that could not be saved were not tried at close")
+
         if host_shell_enabled:
             with _host_shells_lock:
                 sessions = tuple(_host_shells)
-            for sid in sessions:
-                _close_host_shell(sid)
+            failed.extend(_each(functools.partial(_close_host_shell, sid) for sid in sessions))
         with _serial_subs_lock:
-            for port, (callback, conn) in tuple(_serial_subs.items()):
-                conn.remove_line_callback(callback)
-                del _serial_subs[port]
+            failed.extend(_each(functools.partial(remove_serial, port) for port in tuple(_serial_subs)))
         with _gps_connections_lock:
-            for ident, (conn, feed) in tuple(_gps_connections.items()):
-                conn.remove_line_callback(feed)
-                del _gps_connections[ident]
+            failed.extend(_each(functools.partial(remove_gps, key) for key in tuple(_gps_connections)))
+
+        if len(failed) == 1:
+            raise failed[0]
+        if failed:
+            raise ExceptionGroup("web cleanup failed: " + ", ".join(map(str, failed)), failed)
 
     def _close_work():
         return (server_lifecycle.tracked_board_work(work, flash_engine)
