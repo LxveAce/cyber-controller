@@ -1,0 +1,121 @@
+{
+  "listings": {
+    "airtag-scanner": {
+      "tag": "v1.2.0",
+      "repo": "MatthewKuKanich/ESP32-AirTag-Scanner",
+      "files": [
+        {"name": "ESP32-AirTag-Scanner.bin"},
+        {"name": "ESP32-S3-AirTag-Scanner.bin"},
+        {"name": "CYD-AirTag-Scanner.bin"},
+        {"name": "Source-code.zip", "browser_download_url": "https://github.com/MatthewKuKanich/ESP32-AirTag-Scanner/archive/refs/tags/v1.2.0.zip"},
+        {"name": "README.txt"}
+      ]
+    },
+    "cyt-ng": {
+      "tag": "v2.0",
+      "repo": "ArgeliusLabs/Chasing-Your-Tail-NG",
+      "files": [
+        {"name": "ChasingYourTailNG.bin"},
+        {"name": "CYT-NG-firmware-v1.2.0.bin"},
+        {"name": "Chasing-Your-Tail-NG-source.zip", "browser_download_url": "https://example/Chasing-Your-Tail-NG-source.zip"},
+        {"name": "README.md", "browser_download_url": "https://example/README.md"}
+      ]
+    },
+    "cyt-ng-example": {
+      "tag": "v2.0",
+      "files": [
+        {"name": "ChasingYourTailNG.bin", "browser_download_url": "https://example/ChasingYourTailNG.bin"},
+        {"name": "CYT-NG-firmware-v1.2.0.bin", "browser_download_url": "https://example/CYT-NG-firmware-v1.2.0.bin"},
+        {"name": "Chasing-Your-Tail-NG-source.zip", "browser_download_url": "https://example/Chasing-Your-Tail-NG-source.zip"},
+        {"name": "README.md", "browser_download_url": "https://example/README.md"}
+      ]
+    },
+    "flock-you": {
+      "tag": "v1.4",
+      "repo": "colonelpanichacks/flock-you",
+      "files": [
+        {"name": "flock-you-esp32.bin"},
+        {"name": "flock-you-esp32-s3.bin"},
+        {"name": "flock-you-source.zip"},
+        {"name": "README.md"}
+      ]
+    },
+    "oui-spy": {
+      "tag": "v1.4.0",
+      "repo": "colonelpanichacks/oui-spy-unified-blue",
+      "files": [
+        {"name": "oui-spy-unified-blue.bin"},
+        {"name": "oui-spy-tdisplay-s3.bin"},
+        {"name": "oui-spy-xiao-s3.bin"},
+        {"name": "source-code.zip", "browser_download_url": "https://github.com/x/source-code.zip"},
+        {"name": "README.md", "browser_download_url": "https://github.com/x/README.md"}
+      ]
+    },
+    "source-only": {
+      "tag": "v1.4",
+      "repo": "colonelpanichacks/flock-you",
+      "files": [
+        {"name": "flock-you-source.zip"},
+        {"name": "README.md"}
+      ]
+    },
+    "sky-spy-example": {
+      "tag": "v1.4",
+      "files": [
+        {"name": "Sky-Spy_esp32s3.bin", "browser_download_url": "https://example.com/Sky-Spy_esp32s3.bin"},
+        {"name": "Sky-Spy_wroom32.bin", "browser_download_url": "https://example.com/Sky-Spy_wroom32.bin"},
+        {"name": "README.md", "browser_download_url": "https://example.com/README.md"},
+        {"name": "source.tar.gz", "browser_download_url": "https://example.com/source.tar.gz"}
+      ]
+    },
+    "sky-spy": {
+      "tag": "v1.4",
+      "repo": "colonelpanichacks/Sky-Spy",
+      "files": [
+        {"name": "Sky-Spy_esp32s3.bin"},
+        {"name": "Sky-Spy_wroom32.bin"},
+        {"name": "Sky-Spy_esp32c5.bin"},
+        {"name": "README.md", "browser_download_url": "https://example.com/README.md"},
+        {"name": "source.tar.gz", "browser_download_url": "https://example.com/source.tar.gz"}
+      ]
+    }
+  },
+  "profiles": {
+    "airtag_scanner": "airtag-scanner",
+    "cyt_ng": "cyt-ng",
+    "flock_you": "flock-you",
+    "oui_spy": "oui-spy",
+    "sky_spy": "sky-spy"
+  },
+  "cases": [
+    {"profile": "airtag_scanner", "listing": "airtag-scanner", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"build": "CYD"}},
+    {"profile": "airtag_scanner", "listing": "airtag-scanner", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"build": "AirTag"}},
+    {"profile": "airtag_scanner", "listing": "airtag-scanner", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"build": "esp32"}},
+    {"profile": "airtag_scanner", "listing": "airtag-scanner", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"build": "S3"}},
+    {"profile": "airtag_scanner", "listing": "airtag-scanner", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"build": "Tag"}},
+    {"profile": "airtag_scanner", "listing": "airtag-scanner", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"build": " cyd-airtag-scanner.BIN "}},
+    {"profile": "flock_you", "listing": "flock-you", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "esp32s3"}},
+    {"profile": "flock_you", "listing": "flock-you", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "esp32"}},
+    {"profile": "oui_spy", "listing": "oui-spy", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "s3"}},
+    {"profile": "oui_spy", "listing": "oui-spy", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "XIAO"}},
+    {"profile": "cyt_ng", "listing": "cyt-ng", "request": {"backup_first": true}},
+    {"profile": "cyt_ng", "listing": "cyt-ng-example", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"build": "ChasingYourTailNG.bin"}, "key": "cyt_ng/esp32/4MB/full/ChasingYourTailNG.bin/example host"},
+    {"profile": "sky_spy", "listing": "sky-spy-example", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "Sky-Spy_esp32s3.bin"}, "key": "sky_spy/esp32s3/8MB/full/Sky-Spy_esp32s3.bin/example host"},
+    {"profile": "sky_spy", "listing": "sky-spy-example", "board": {"chip": "esp32c5", "flash_mb": 4}, "key": "sky_spy/esp32c5/4MB/full/no build named/no C5 in release"},
+    {"profile": "flock_you", "listing": "source-only", "board": {"chip": "esp32s3", "flash_mb": 8}, "key": "flock_you/esp32s3/8MB/full/no build named/source only"},
+    {"profile": "airtag_scanner", "listing": "airtag-scanner", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"build": "CYD-AirTag-Scanner.bin"}, "computer": {"served": "the app altered"}},
+    {"profile": "airtag_scanner", "listing": "airtag-scanner", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"build": "CYD-AirTag-Scanner.bin"}, "computer": {"served": "an app for another chip"}},
+    {"profile": "airtag_scanner", "listing": "airtag-scanner", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"build": "CYD-AirTag-Scanner.bin"}, "computer": {"served": "an empty file"}},
+    {"profile": "airtag_scanner", "listing": "airtag-scanner", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"build": "CYD-AirTag-Scanner.bin"}, "computer": {"served": "the kept copies altered"}},
+    {"profile": "airtag_scanner", "listing": "airtag-scanner", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"build": "CYD-AirTag-Scanner.bin"}, "computer": {"network": "kept", "served": "the kept copies altered"}},
+    {"profile": "airtag_scanner", "listing": "airtag-scanner", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"build": "CYD-AirTag-Scanner.bin"}, "computer": {"network": "kept from another release"}},
+    {"profile": "cyt_ng", "listing": "cyt-ng", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"build": "ChasingYourTailNG.bin"}, "computer": {"served": "an app for another chip"}},
+    {"profile": "cyt_ng", "listing": "cyt-ng", "board": {"chip": "esp32", "flash_mb": 4}, "request": {"build": "ChasingYourTailNG.bin"}, "computer": {"served": "an empty file"}},
+    {"profile": "flock_you", "listing": "flock-you", "board": {"chip": "esp32s3", "flash_mb": 8}, "computer": {"served": "an app for another chip"}},
+    {"profile": "flock_you", "listing": "flock-you", "board": {"chip": "esp32s3", "flash_mb": 8}, "computer": {"served": "an empty file"}},
+    {"profile": "oui_spy", "listing": "oui-spy", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "oui-spy-xiao-s3.bin"}, "computer": {"served": "an app for another chip"}},
+    {"profile": "oui_spy", "listing": "oui-spy", "board": {"chip": "esp32s3", "flash_mb": 8}, "request": {"build": "oui-spy-xiao-s3.bin"}, "computer": {"served": "an empty file"}},
+    {"profile": "sky_spy", "listing": "sky-spy", "board": {"chip": "esp32c5", "flash_mb": 4}, "computer": {"served": "an app for another chip"}},
+    {"profile": "sky_spy", "listing": "sky-spy", "board": {"chip": "esp32c5", "flash_mb": 4}, "computer": {"served": "an empty file"}}
+  ]
+}
