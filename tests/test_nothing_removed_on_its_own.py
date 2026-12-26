@@ -299,6 +299,9 @@ REMOVALS = {
                                     "report says it was cut, and the file is not touched."),
     },
     "src/core/install.py": {
+        "_make_mark": Removal(NEVER_FINISHED, {"unlink": 1},
+                              "The app's mark in a folder chosen for its data, made a moment "
+                              "before and not written to its end."),
         "backup_config_dir": Removal(WRITES_ITS_NEW_COPY, {"move": 1},
                                      "The app's folder, moved to a name no folder has and kept, "
                                      "when a person starts afresh in the Qt window."),

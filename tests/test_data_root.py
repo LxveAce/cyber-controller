@@ -8,6 +8,7 @@ follow it only when it is set before the app starts.
 from __future__ import annotations
 
 import errno
+import io
 import json
 import logging
 import os
@@ -322,15 +323,19 @@ def contents(folder: Path) -> dict[str, bytes | None]:
             for path in folder.rglob("*")}
 
 
-#: The files only the app makes in its folder. Any other name of its own can be another program's.
-SURE = [".installed_version", "logs/cyber-controller.log"]
+#: The file the app leaves in a folder it was given. It lies in folders in use: the name stays.
+MARK = "cyber-controller-data.txt"
+LOG = "logs/cyber-controller.log"
+#: What makes a folder the app's. Any other name in it can be another program's.
+SURE = [MARK, LOG]
 
 
 @pytest.mark.parametrize("words", [[], ["--log-file", "own.log"]],
                          ids=["the usual log file", "a log file of its own"])
 @pytest.mark.parametrize("held", ["letter.txt", "Documents/letter.txt", "Downloads/a.bin",
                                   "logs/another-program.log", "firmware_vault/mine.bin",
-                                  "captures/a.pcap", *install._STATE_MARKERS])
+                                  "captures/a.pcap", ".installed_version",
+                                  *install._STATE_MARKERS])
 def test_a_folder_that_holds_other_files_is_refused_and_left_as_it_is(
         tmp_path, monkeypatch, data_root, start, held, words):
     (data_root / held).parent.mkdir(parents=True, exist_ok=True)
@@ -344,6 +349,26 @@ def test_a_folder_that_holds_other_files_is_refused_and_left_as_it_is(
     sentence, = said
     assert sentence.startswith(f'CC_DATA_DIR is set to "{data_root}"')
     assert held.split("/")[0] in sentence and "a new or empty folder" in sentence
+    assert contents(tmp_path) == before
+
+
+@pytest.mark.parametrize("words", [[], ["--log-file", "own.log"]],
+                         ids=["the usual log file", "a log file of its own"])
+@pytest.mark.parametrize("version", [None, "1.0.0", "Other editor 4.1"])
+def test_another_programs_folder_keeps_every_byte(
+        tmp_path, monkeypatch, data_root, start, version, words):
+    data_root.mkdir()
+    (data_root / "project.txt").write_text("another program's", encoding="utf-8")
+    (data_root / "settings.json").write_text('{"theme": "light"}', encoding="utf-8")
+    if version:
+        (data_root / ".installed_version").write_text(version, encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    before = contents(tmp_path)
+
+    code, said = start(*words)
+
+    assert code == 2
+    assert f'put an empty file named "{MARK}" in it' in said[0]
     assert contents(tmp_path) == before
 
 
@@ -393,7 +418,7 @@ def test_a_folder_on_a_drive_that_is_not_there_is_refused():
     top = next(f"{letter}:\\" for letter in "ZYXWVUTSRQPONMLKJIHGFED" if not os.path.lexists(
         f"{letter}:\\"))
     with pytest.raises(paths.RootRefused) as refused:
-        install.refuse_other_files(Path(top, "cc"))
+        install.take_folder(Path(top, "cc"))
     assert f'there is no "{top}"' in str(refused.value)
 
 
@@ -425,26 +450,140 @@ def test_a_new_or_empty_folder_becomes_the_apps_and_is_taken_again(
     if made:
         data_root.mkdir()
     assert start(*words) == (0, [])
-    assert contents(data_root), "the first start leaves something of its own"
+    mark = (data_root / MARK).read_text(encoding="utf-8")
+    assert "Cyber Controller" in mark and mark.count("\n") == 1 and mark.endswith("\n")
+    assert (data_root / LOG).exists() is not bool(words)
     (data_root / "letter.txt").write_text("put here later", encoding="utf-8")
     assert start(*words) == (0, [])
+    assert (data_root / MARK).read_text(encoding="utf-8") == mark
+
+
+@pytest.mark.parametrize("words", [[], ["--log-file", "own.log"]],
+                         ids=["the usual log file", "a log file of its own"])
+def test_the_mark_is_made_before_the_app_writes_anything_else(
+        tmp_path, monkeypatch, data_root, start, words):
+    monkeypatch.chdir(tmp_path)
+    found, set_up = [], app._setup_logging
+    monkeypatch.setattr(app, "_setup_logging",
+                        lambda *how: found.append(contents(tmp_path)) or set_up(*how))
+    assert start(*words) == (0, [])
+    assert found == [{"data": None, f"data/{MARK}": (data_root / MARK).read_bytes()}]
 
 
 @pytest.mark.parametrize("own", SURE)
-def test_a_folder_with_one_file_only_the_app_makes_is_taken(data_root, start, own):
+def test_a_folder_with_the_mark_or_the_apps_log_is_taken(data_root, start, own):
     (data_root / own).parent.mkdir(parents=True, exist_ok=True)
     (data_root / own).write_bytes(b"")
     (data_root / "letter.txt").write_bytes(b"")
     assert start()[0] == 0
+    assert (data_root / MARK).read_bytes() == b"" if own == MARK else (data_root / MARK).is_file()
+
+
+def test_a_folder_known_by_its_log_stays_the_apps_when_the_log_is_cleared(
+        tmp_path, monkeypatch, data_root, start):
+    monkeypatch.chdir(tmp_path)
+    (data_root / LOG).parent.mkdir(parents=True)
+    (data_root / LOG).write_bytes(b"a line\n")
+    (data_root / "settings.json").write_text("{}", encoding="utf-8")
+    assert start("--log-file", "own.log") == (0, [])
+    (data_root / LOG).unlink()
+    assert start("--log-file", "own.log") == (0, [])
+
+
+@pytest.mark.parametrize("made", [False, True], ids=["a new folder", "an empty folder"])
+def test_a_start_that_is_overtaken_by_another_takes_the_folder_too(
+        monkeypatch, data_root, start, made):
+    if made:
+        data_root.mkdir()
+    listdir, first = os.listdir, []
+
+    def overtaken(path):
+        try:
+            return listdir(path)
+        finally:
+            if not first:
+                first.append(path)
+                install.take_folder(data_root)
+
+    monkeypatch.setattr(install, "os", SimpleNamespace(**{**vars(os), "listdir": overtaken}))
+    assert start() == (0, [])
+    assert first and "Cyber Controller" in (data_root / MARK).read_text(encoding="utf-8")
+
+
+def test_two_starts_at_the_same_moment_both_take_a_new_folder(data_root):
+    code = ("import sys\nfrom src import app\n"
+            "app._message_box = lambda text: None\napp.can_show_windows = lambda: False\n"
+            "print('ready', flush=True)\nsys.stdin.readline()\n"
+            "sys.exit(app.main(['--gate-status']))")
+    starts = [subprocess.Popen([sys.executable, "-c", code], cwd=ROOT, stdin=subprocess.PIPE,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                               encoding="utf-8") for _ in range(2)]
+    try:
+        assert [one.stdout.readline() for one in starts] == ["ready\n"] * 2
+        for one in starts:
+            one.stdin.write("\n")
+            one.stdin.flush()
+        said = [one.communicate(timeout=120) for one in starts]
+    finally:
+        for one in starts:
+            one.kill()
+            one.wait()
+    assert [one.returncode for one in starts] == [0, 0], said
+    assert "Cyber Controller" in (data_root / MARK).read_text(encoding="utf-8")
+
+
+class FullDrive(io.FileIO):
+    def write(self, _data):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+
+def may_not_write(path, *_how, **_more):
+    raise PermissionError(errno.EACCES, "Permission denied", str(path))
+
+
+@pytest.mark.parametrize("held", [None, "", LOG], ids=["a new folder", "an empty folder", "a log"])
+@pytest.mark.parametrize("opened, why", [
+    (may_not_write, "Permission denied"),
+    (lambda path, mode, **how: io.TextIOWrapper(io.BufferedWriter(FullDrive(path, mode)), **how),
+     "No space left on device")], ids=["read-only", "full"])
+def test_a_folder_the_app_cannot_mark_is_refused_with_the_reason(
+        tmp_path, monkeypatch, data_root, start, held, opened, why):
+    if held is not None:
+        data_root.mkdir()
+    if held:
+        (data_root / held).parent.mkdir()
+        (data_root / held).write_bytes(b"a line\n")
+    monkeypatch.chdir(tmp_path)
+    before = {"data": None, **contents(tmp_path)}
+
+    with monkeypatch.context() as patched:
+        patched.setattr(install, "open", opened, raising=False)
+        for words in ([], ["--log-file", "own.log"]):
+            code, said = start(*words)
+            assert code == 2
+            assert said[0].startswith(f'CC_DATA_DIR is set to "{data_root}", ')
+            assert f'cannot make its file "{MARK}": {why}' in said[0]
+            assert contents(tmp_path) == before
+
+    assert start() == (0, [])
+
+
+def tell_of_a_link(monkeypatch, link: Path) -> None:
+    """The file *link* is a link to who asks. Many accounts of Windows may not make a real one."""
+    islink = os.path.islink
+    monkeypatch.setattr(os.path, "islink", lambda path: Path(path) == link or islink(path))
 
 
 @pytest.mark.parametrize("own", SURE)
-@pytest.mark.parametrize("kind", ["folder", "link"])
+@pytest.mark.parametrize("kind", ["folder", "link", "what is told to be a link"])
 def test_the_name_of_such_a_file_on_something_else_proves_nothing(
-        tmp_path, data_root, start, own, kind):
+        tmp_path, monkeypatch, data_root, start, own, kind):
     (data_root / own).parent.mkdir(parents=True, exist_ok=True)
     if kind == "folder":
         (data_root / own).mkdir()
+    elif kind != "link":
+        (data_root / own).write_bytes(b"")
+        tell_of_a_link(monkeypatch, data_root / own)
     else:
         (tmp_path / "elsewhere").write_bytes(b"")
         try:
@@ -459,15 +598,32 @@ def test_the_name_of_such_a_file_on_something_else_proves_nothing(
     assert contents(tmp_path) == before
 
 
-def test_a_folder_an_old_version_filled_is_taken_once_it_is_marked(data_root, start):
-    # The app has noted its version since 1.4.0, and a copy made without hidden files has no note.
+@pytest.mark.parametrize("kind", ["folder", "what is told to be a link"])
+def test_what_lies_under_the_name_of_the_mark_is_never_replaced(
+        tmp_path, monkeypatch, data_root, start, kind):
+    (data_root / LOG).parent.mkdir(parents=True)
+    (data_root / LOG).write_bytes(b"a line\n")
+    if kind == "folder":
+        (data_root / MARK).mkdir()
+    else:
+        (data_root / MARK).write_bytes(b"a person's own")
+        tell_of_a_link(monkeypatch, data_root / MARK)
+    before = contents(tmp_path)
+
+    code, said = start()
+
+    assert code == 2 and f'cannot make its file "{MARK}"' in said[0]
+    assert contents(tmp_path) == before
+
+
+def test_a_folder_of_the_apps_with_no_log_is_taken_once_it_is_marked(data_root, start):
     data_root.mkdir()
     (data_root / "settings.json").write_text('{"ui": {"theme": "dark"}}', encoding="utf-8")
     code, said = start()
     assert code == 2
-    assert 'put an empty file named ".installed_version" in it' in said[0]
+    assert f'put an empty file named "{MARK}" in it' in said[0]
 
-    (data_root / ".installed_version").touch()
+    (data_root / MARK).touch()
 
     assert start() == (0, [])
     assert install.snapshot().outcome == "legacy", "what an old folder needs is still done"
@@ -482,6 +638,25 @@ def test_the_usual_folder_is_not_asked_what_it_holds(tmp_path, monkeypatch, star
     for name in ("HOME", "USERPROFILE"):
         monkeypatch.setenv(name, str(home))
     assert start() == (0, [])
+    assert set(contents(home / ROOT_NAME)) == {"letter.txt", ".installed_version", "logs", LOG}
+
+
+def test_a_chosen_folder_that_was_set_aside_is_begun_again_as_the_apps(
+        tmp_path, monkeypatch, data_root, start):
+    monkeypatch.chdir(tmp_path)
+    assert start("--log-file", "own.log") == (0, [])
+    aside = install.backup_config_dir()
+    install.record_version()
+    assert (aside / MARK).is_file() and (data_root / MARK).is_file()
+    assert start("--log-file", "own.log") == (0, [])
+
+
+def test_the_usual_folder_gets_no_mark_when_it_is_set_aside(tmp_path, monkeypatch):
+    usual = tmp_path / ROOT_NAME
+    usual.mkdir()
+    monkeypatch.setattr(install, "_CONFIG_DIR", usual)
+    assert install.backup_config_dir().is_dir()
+    assert not usual.exists()
 
 
 def test_settings_put_back_to_their_defaults_stay_in_a_folder_that_was_moved(tmp_path, data_root):

@@ -856,7 +856,7 @@ def main(argv: list[str] | None = None) -> int:
         chosen = paths.chosen_root()
         if chosen is not None:
             from src.core import install
-            install.refuse_other_files(chosen)
+            install.take_folder(chosen)
     except (paths.RootRefused, paths.HomeUnknown) as error:
         _tell_user(str(error))
         return 2

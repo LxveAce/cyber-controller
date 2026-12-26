@@ -67,7 +67,7 @@ def _is_of(name: str, base: str) -> bool:
             or re.fullmatch(re.escape(base) + r"\.[0-9]+", name) is not None)
 
 
-def _plain_file(path: str) -> bool:
+def plain_file(path: str) -> bool:
     """True for a file that is no folder and no link."""
     return os.path.isfile(path) and not os.path.islink(path)
 
@@ -156,7 +156,7 @@ class KeptLogHandler(logging.FileHandler):
         """Whether as many of *names* as are kept are files: the ones a person sees in the list
         and can delete."""
         folder = os.path.dirname(self.baseFilename)
-        return sum(_plain_file(os.path.join(folder, name)) for name in names) >= self.files
+        return sum(plain_file(os.path.join(folder, name)) for name in names) >= self.files
 
     def _set_aside(self, names: List[str]) -> None:
         folder, base = os.path.split(self.baseFilename)
@@ -319,7 +319,7 @@ def delete(name: str) -> bool:
     if not _is_of(name, NAME):
         return False
     path = os.path.join(folder(), name)
-    if not _plain_file(path):
+    if not plain_file(path):
         return False
     if _writes_to(writing(), path):
         raise kept_files.NotDeleted(

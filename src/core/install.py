@@ -36,7 +36,10 @@ _STATE_MARKERS = (
     "audit-trail.jsonl", "web_secret.key",
 )
 
-_VERSION_NAME = ".installed_version"
+#: The file that marks a folder chosen with ``CC_DATA_DIR`` as the app's own. Folders in use hold
+#: it, so the name stays. It is no hidden name: a copy made without hidden files keeps the mark.
+_MARK_NAME = "cyber-controller-data.txt"
+_MARK_TEXT = "Cyber Controller keeps its data in this folder, and knows the folder by this file.\n"
 
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 
@@ -125,7 +128,7 @@ def qm_import_dir() -> Path:
 
 
 def _version_file() -> Path:
-    return _CONFIG_DIR / _VERSION_NAME
+    return _CONFIG_DIR / ".installed_version"
 
 
 def has_existing_state() -> bool:
@@ -133,17 +136,6 @@ def has_existing_state() -> bool:
     if not d.is_dir():
         return False
     return any((d / m).exists() for m in _STATE_MARKERS)
-
-
-def _is_the_apps(folder: Path) -> bool:
-    """Whether *folder* holds a file that only this app makes.
-
-    The version is noted at every start. The log is there before it, and in a copy that was made
-    without hidden files. No other name of the app's is proof: ``settings.json`` or ``captures``
-    can be another program's, and the app would read and write over them.
-    """
-    marks = (folder / _VERSION_NAME, paths.dir("logs", root=folder) / log_files.NAME)
-    return any(mark.is_file() and not mark.is_symlink() for mark in marks)
 
 
 def _why_not_new(folder: Path) -> str:
@@ -157,31 +149,59 @@ def _why_not_new(folder: Path) -> str:
     return f"there is no \"{folder.anchor}\""
 
 
-def refuse_other_files(folder: Path) -> None:
-    """Refuse the *folder* a person chose for the app's data when it is in use for something else.
-    A new or empty one is taken, and one with a file in it that only the app makes.
+def _make_mark(mark: Path) -> None:
+    """Make the file *mark*, never over anything that lies there."""
+    try:
+        file = open(mark, "x", encoding="utf-8")
+    except FileExistsError:
+        # Another start on the same folder may have been first.
+        if log_files.plain_file(str(mark)):
+            return
+        raise
+    try:
+        with file:
+            file.write(_MARK_TEXT)
+    except OSError:
+        # Left there it would let the next start into a folder nothing can be kept in.
+        mark.unlink()
+        raise
 
-    A start closes the folder and all that lies in it to every other account.
+
+def take_folder(folder: Path) -> None:
+    """Take the *folder* a person chose for the app's data, and leave the app's mark in it.
+
+    A new or empty folder is taken, and one that holds the mark or the app's own log. No other
+    name is proof: ``settings.json`` or ``.installed_version`` can be another program's, and the
+    app would write over it. A start also closes the folder, with all that lies in it, to every
+    other account.
 
     Raises:
-        paths.RootRefused: the folder holds other files, or can be neither read nor made.
+        paths.RootRefused: the folder holds other files, or it cannot be read, made or marked.
     """
-    way_on = ""
+    mark = folder / _MARK_NAME
+    why = way_on = ""
     try:
         names = sorted(os.listdir(folder))
-        if not names or _is_the_apps(folder):
+        if log_files.plain_file(str(mark)):
             return
-        why = (f"where other files already lie, \"{names[0]}\" among them. The app would close them "
-               "to every other account")
-        way_on = (" If the folder is the app's own, from before version 1.4.0 or copied without its "
-                  f"hidden files, put an empty file named \"{_VERSION_NAME}\" in it and start again.")
+        if names and not log_files.plain_file(
+                str(paths.dir("logs", root=folder) / log_files.NAME)):
+            why = (f"where other files already lie, \"{names[0]}\" among them. The app would close "
+                   "them to every other account")
+            way_on = (" If the folder holds the app's own data, put an empty file named "
+                      f"\"{_MARK_NAME}\" in it and start again.")
     except (FileNotFoundError, NotADirectoryError):
-        reason = _why_not_new(folder)
-        if not reason:
-            return
-        why = f"where no folder can be made: {reason}"
+        if reason := _why_not_new(folder):
+            why = f"where no folder can be made: {reason}"
     except OSError as error:
         why = f"which cannot be read as a folder: {error.strerror or error}"
+    if not why:
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            _make_mark(mark)
+            return
+        except OSError as error:
+            why = f"where the app cannot make its file \"{_MARK_NAME}\": {error.strerror or error}"
     raise paths.RootRefused(
         f"{paths.ROOT_VARIABLE} is set to \"{folder}\", {why}. Set it to the full path of a new or "
         f"empty folder, or clear it to use the folder in your home folder.{way_on}")
@@ -286,10 +306,16 @@ def backup_config_dir() -> Path | None:
     try:
         shutil.move(str(d), str(bk))
         log.info("backed up existing config to %s", bk)
-        return bk
     except Exception:
         log.exception("config backup failed")
         return None
+    if d == paths.chosen_root():
+        # The mark went with the old folder, and the next start would refuse the one begun here.
+        try:
+            take_folder(d)
+        except paths.RootRefused:
+            log.exception("the data folder begun in place of the old one has no mark")
+    return bk
 
 
 def run_migrations(from_v: str | None, to_v: str = __version__, *,
