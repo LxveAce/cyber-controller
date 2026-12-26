@@ -30,6 +30,10 @@ class El {
     this.html = value;
     if (value === '') { for (const child of this.children) child.parentNode = null; this.children = []; }
   }
+  append(...nodes) { for (const node of nodes) this.appendChild(node); }
+  after(node) { this.nextElementSibling = node; }
+  remove() { this.parentNode.children = this.parentNode.children.filter(node => node !== this); }
+  replaceChildren(...nodes) { this.children = []; this.append(...nodes); }
   get lastChild() { return this.children.at(-1) || null; }
   get innerHTML() { return this.html; }
   querySelectorAll() { return []; }
@@ -51,7 +55,7 @@ const NO_ANSWER = { port: 'COM9', percent: 0, done: true, success: false, wrote:
 
 function page(answer = {}, listed = { variants: EVERY_BUILD }) {
   const byId = {};
-  for (const id of ['fw-ports', 'fw-port-msg', 'fw-log', 'fw-bar', 'fw-status', 'fw-pct', 'fw-bootcallout']) {
+  for (const id of ['fw-jobs', 'fw-ports', 'fw-port-msg', 'fw-log', 'fw-bar', 'fw-status', 'fw-pct', 'fw-bootcallout']) {
     byId[id] = new El();
   }
   byId['fw-bootcallout'].style.display = 'none';
@@ -65,6 +69,7 @@ function page(answer = {}, listed = { variants: EVERY_BUILD }) {
   const other = new El({ dataset: { profile: 'Bruce' } });
   const button = new El({ dataset: { profile: 'Marauder' } });
   const orphan = new El({ dataset: { profile: 'No Picker' } });
+  let identity = {};
   const gets = [], posts = [], notes = [], timers = [], handlers = {};
   const context = vm.createContext({
     Array, String, Promise, encodeURIComponent,
@@ -82,7 +87,12 @@ function page(answer = {}, listed = { variants: EVERY_BUILD }) {
       // A refusal comes as postJSON rejects one: with the server's error, or its status. A
       // reply per address is a table of them.
       const said = answer[url] || answer;
-      return 'rejects' in said ? Promise.reject(said.rejects) : Promise.resolve(said);
+      if ('rejects' in said) return Promise.reject(said.rejects);
+      if (url === '/api/flash') {
+        identity = { port: body.port, profile: body.profile_id, flash: 'aabbccdd', ...said };
+        return Promise.resolve(identity);
+      }
+      return Promise.resolve(said);
     },
     appendLine: (el, kind, text) => { el.appendChild(new El({ className: kind, textContent: text })); },
     ensureSocket: () => {},
@@ -92,41 +102,40 @@ function page(answer = {}, listed = { variants: EVERY_BUILD }) {
     setTimeout: (fn, delay) => timers.push({ fn, delay }), clearTimeout: () => {},
   });
   context.ctx = context;
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/ui/web/static/firmware_end.js'), 'utf8'), context);
   vm.runInContext(source.slice(start, end), context);
   context.initFirmware();
   byId['fw-ports'].fire('click', { target: { closest: () => ({ dataset: { port: 'COM9' } }) } });
-  return { context, byId, picker, other, button, orphan, gets, posts, notes, timers,
+  return { handlers, context, byId, picker, other, button, orphan, gets, posts, notes, timers,
     log: () => byId['fw-log'].children.map(line => [line.className, line.textContent]),
     status: () => [byId['fw-status'].textContent, byId['fw-status'].style.color],
-    says: message => handlers.flash_progress({ port: 'COM9', percent: 0, message }),
-    ends: event => handlers.flash_progress(event) };
+    says: message => handlers.flash_progress({ ...identity, port: 'COM9', percent: 0, message }),
+    ends: event => handlers.flash_progress({ ...identity, ...event }) };
 }
 
 // Flash results
 
 test('a flash ends in words that say what happened', () => {
   const { context } = page();
-  const ending = event => { const e = context.flashEnding(event); return [e.text, e.cls, e.note, !!e.choose]; };
-
+  const ending = event => { const e = context.flashEnding(event); return [e.text, e.cls, !!e.choose]; };
   assert.deepEqual(ending({ success: true, wrote: true, verified: true }),
-    ['✔ Flashed and verified', 'ok', 'Flash complete', false]);
+    ['Written and verified.', 'ok', false]);
   assert.deepEqual(ending({ success: true, wrote: true, verified: false }),
-    ['✔ Flashed', 'ok', 'Flash complete', false]);
-  assert.deepEqual(ending(ASKS),
-    ['Choose the build for your board, then press Flash', '', 'Choose a build', true]);
-  assert.deepEqual(ending(NO_ANSWER), ['✖ Nothing was written', 'er', 'Nothing was written', false]);
-  assert.deepEqual(ending({ success: false, wrote: true, choose_from: [] }),
-    ['⚠ Write may have happened. Check the board before retrying', 'er',
-      'Write may have happened. Check the board before retrying', false]);
+    ['Write reported. Contents unverified.', 'ok', false]);
+  assert.deepEqual(ending(ASKS), [ASKS.message, '', true]);
+  assert.deepEqual(ending(NO_ANSWER), [NO_ANSWER.message, 'er', false]);
+  assert.deepEqual(ending({ success: false, wrote: true, choose_from: [] }), [unknown, 'er', false]);
 });
+
+const unknown = 'Board state unknown. Check the board before retrying.';
+const target = 'Marauder on COM9';
 
 test('a tool error leaves the board contents unknown on the card', () => {
   const { context } = page();
   const ending = context.flashEnding({ success: false, wrote: true,
     message: 'The dfu-util tool ended with an error (exit 1). What is on the board now is not known.' });
-  assert.deepEqual([ending.text, ending.note],
-    ['⚠ Write may have happened. Check the board before retrying',
-      'Write may have happened. Check the board before retrying']);
+  assert.equal(ending.text, 'The dfu-util tool ended with an error (exit 1). What is on the board now is not known.');
+  assert.equal(ending.good, false);
 });
 
 test('a partition name with markup reaches the flash card as text', () => {
@@ -145,9 +154,8 @@ test('a tool error leaves the board contents unknown on the card', () => {
   const { context } = page();
   const ending = context.flashEnding({ success: false, wrote: true,
     message: 'The dfu-util tool ended with an error (exit 1). What is on the board now is not known.' });
-  assert.deepEqual([ending.text, ending.note],
-    ['⚠ Write may have happened. Check the board before retrying',
-      'Write may have happened. Check the board before retrying']);
+  assert.equal(ending.text, 'The dfu-util tool ended with an error (exit 1). What is on the board now is not known.');
+  assert.equal(ending.good, false);
 });
 
 test('a partition name with markup reaches the flash card as text', () => {
@@ -165,7 +173,7 @@ test('a partition name with markup reaches the flash card as text', () => {
 test('builds that come with a flash that did write are not a question', () => {
   const { context } = page();
   const ending = context.flashEnding({ success: false, wrote: true, choose_from: ESP32_BUILDS });
-  assert.equal(ending.text, '⚠ Write may have happened. Check the board before retrying');
+  assert.equal(ending.text, unknown);
   assert.equal(ending.choose, undefined);
 });
 
@@ -173,13 +181,11 @@ test('an unknown write does not claim failure or offer another build', () => {
   // A backend that answers yes or no does not say whether it wrote, and the route sends null.
   const { context } = page();
   const ending = context.flashEnding({ success: false, wrote: null, verified: false, choose_from: [] });
-  assert.deepEqual([ending.text, ending.cls, ending.note],
-    ['⚠ Write may have happened. Check the board before retrying', 'er',
-      'Write may have happened. Check the board before retrying']);
+  assert.deepEqual([ending.text, ending.cls, ending.good], [unknown, 'er', false]);
   assert.equal(context.flashEnding({ success: true, wrote: null, verified: false }).text,
-    '⚠ Write may have happened. Check the board before retrying');
+    unknown);
   assert.equal(context.flashEnding({ success: false, wrote: null, choose_from: ESP32_BUILDS }).text,
-    '⚠ Write may have happened. Check the board before retrying',
+    unknown,
     'builds are a question only when it is known that nothing was written');
 });
 
@@ -188,13 +194,13 @@ test('an answer without complete outcome fields makes no physical claim', () => 
   for (const event of [{ success: true }, { success: false },
     { success: false, choose_from: ESP32_BUILDS }]) {
     assert.equal(context.flashEnding(event).text,
-      '⚠ Write may have happened. Check the board before retrying');
+      unknown);
   }
 });
 
 test('no ending claims a verification that was not reported', () => {
   assert.equal(source.includes('Flashed + verified'), false);
-  assert.equal((source.match(/Flashed and verified/g) || []).length, 1);
+  assert.equal((source.match(/Flashed and verified/g) || []).length, 0);
 });
 
 // Build picker
@@ -450,7 +456,7 @@ test('a board-rule refusal names no physical board and offers no rejected build'
     chip: 'rp2040', choose_from: [], message });
 
   assert.deepEqual(p.picker.options, [['', 'No build chosen']]);
-  assert.deepEqual(p.status(), ['✖ Nothing was written', 'var(--red)']);
+  assert.deepEqual(p.status(), [message, 'var(--red)']);
   assert.deepEqual(p.log().at(-1), ['er', message]);
 });
 
@@ -465,11 +471,11 @@ test('with no build chosen the card flashes, is asked, offers the builds and fla
     [{ url: '/api/flash', body: { port: 'COM9', profile_id: 'Marauder', variant: '' } }]);
 
   p.ends(ASKS);
-  assert.deepEqual(p.status(), ['Choose the build for your board, then press Flash', 'var(--tx)']);
+  assert.deepEqual(p.status(), [ASKS.message, 'var(--tx)']);
   assert.deepEqual(p.picker.options.map(option => option[0]), ['', 'fw_old_hardware.bin', 'fw_cyd_2432S028.bin']);
   assert.equal(p.picker.focused, 1);
   assert.equal(p.byId['fw-pct'].textContent, '');
-  assert.deepEqual(p.notes, [['Choose a build', 'COM9 — ' + ASKS.message]]);
+  assert.deepEqual(p.notes, [[target, ASKS.message]]);
   assert.deepEqual(p.log().at(-1), ['rx', ASKS.message], 'a question is not an error');
   assert.deepEqual(p.other.options, [], 'another firmware\'s picker was filled');
 
@@ -486,9 +492,9 @@ test('with no build chosen the card flashes, is asked, offers the builds and fla
 
   p.ends({ port: 'COM9', percent: 100, done: true, success: true, wrote: true, verified: true,
     chip: 'esp32', choose_from: [], message: 'Flash complete' });
-  assert.deepEqual(p.status(), ['✔ Flashed and verified', 'var(--green)']);
+  assert.deepEqual(p.status(), ['Flash complete', 'var(--green)']);
   assert.equal(p.byId['fw-pct'].textContent, '100%');
-  assert.deepEqual(p.notes[1], ['Flash complete', 'COM9 — Flash complete']);
+  assert.deepEqual(p.notes[1], [target, 'Flash complete']);
 });
 
 test('a flash names the board the device list showed on its port when the person confirmed', async () => {
@@ -514,7 +520,7 @@ test('a flash that was written and not verified says only that it was flashed', 
   p.ends({ port: 'COM9', percent: 100, done: true, success: true, wrote: true, verified: false,
     chip: 'esp32', choose_from: [], message: 'Flash complete' });
 
-  assert.deepEqual(p.status(), ['✔ Flashed', 'var(--green)']);
+  assert.deepEqual(p.status(), ['Flash complete', 'var(--green)']);
 });
 
 test('a board that did not answer: nothing was written, the BOOT hint shows, the picker is left alone', async () => {
@@ -524,11 +530,11 @@ test('a board that did not answer: nothing was written, the BOOT hint shows, the
 
   p.ends(NO_ANSWER);
 
-  assert.deepEqual(p.status(), ['✖ Nothing was written', 'var(--red)']);
+  assert.deepEqual(p.status(), [NO_ANSWER.message, 'var(--red)']);
   assert.equal(p.byId['fw-bootcallout'].style.display, '');
   assert.deepEqual(p.picker.options, [['', 'No build chosen']]);
   assert.equal(p.picker.focused, 0);
-  assert.deepEqual(p.notes, [['Nothing was written', 'COM9 — ' + NO_ANSWER.message]]);
+  assert.deepEqual(p.notes, [[target, NO_ANSWER.message]]);
 });
 
 test('a write without a successful end says to check the board, with no BOOT hint', async () => {
@@ -539,7 +545,9 @@ test('a write without a successful end says to check the board, with no BOOT hin
   p.ends({ port: 'COM9', percent: 0, done: true, success: false, wrote: true, verified: false,
     chip: 'esp32', choose_from: [], message: 'Flash failed' });
 
-  assert.deepEqual(p.status(), ['⚠ Write may have happened. Check the board before retrying', 'var(--red)']);
+  assert.deepEqual(p.status(), ['Flash failed', 'var(--red)']);
+  assert.equal(p.byId['fw-status'].nextElementSibling.children[0].textContent,
+    'The board may have changed. Check it before retrying.');
   assert.equal(p.byId['fw-bootcallout'].style.display, 'none');
 });
 
@@ -561,7 +569,7 @@ test('a firmware with no picker on the page is asked about without an error', as
 
   p.ends(ASKS);
 
-  assert.deepEqual(p.status(), ['Choose the build for your board, then press Flash', 'var(--tx)']);
+  assert.deepEqual(p.status(), [ASKS.message, 'var(--tx)']);
   assert.deepEqual(p.picker.options, [['', 'No build chosen']]);
 });
 
@@ -731,8 +739,8 @@ test('a flash with no port does not end the flash this card follows on its port'
   assert.equal(p.byId['fw-bar'].style.width, '0');
 
   p.ends(COMPLETE);
-  assert.deepEqual(p.status(), ['✔ Flashed and verified', 'var(--green)']);
-  assert.deepEqual(p.notes, [['Flash complete', 'COM9 — Flash complete']]);
+  assert.deepEqual(p.status(), ['Flash complete', 'var(--green)']);
+  assert.deepEqual(p.notes, [[target, 'Flash complete']]);
 });
 
 // The reply names Meshtastic while the request named Marauder. The returned flash ID
@@ -743,12 +751,10 @@ test('a mismatched flash reply stays visible without copy results or BOOT advice
   await settle();
   assert.deepEqual(plain(p.posts),
     [{ url: '/api/flash', body: { port: 'COM9', profile_id: 'Marauder', variant: '' } }]);
-  assert.equal(p.timers.length, 1, 'the card waits for the first word of its flash');
-
+  assert.equal(p.timers.length, 0);
   for (const event of WITH_NO_PORT) p.ends(event);
-  p.timers[0].fn();
 
-  assert.deepEqual(p.status(), ['The flash reply did not match the request.', 'var(--red)']);
+  assert.deepEqual(p.status(), [unknown, 'var(--red)']);
   assert.equal(p.byId['fw-bootcallout'].style.display, 'none');
   assert.equal(p.log().some(line => line[1].includes('BOOT')), false);
   assert.equal(p.log().some(line => line[1].includes('Copied to')), false);
@@ -792,12 +798,12 @@ test('missing or contradictory write evidence cannot claim a flash', async () =>
       message: 'Check the board', ...fields };
     p.ends(event);
     assert.deepEqual(p.status(),
-      ['⚠ Write may have happened. Check the board before retrying', 'var(--red)'],
+      [unknown, 'var(--red)'],
       JSON.stringify(fields));
     assert.equal(p.byId['fw-pct'].textContent, '', JSON.stringify(fields));
     assert.deepEqual(p.picker.options, [['', 'No build chosen']], JSON.stringify(fields));
     assert.deepEqual(p.notes,
-      [['Write may have happened. Check the board before retrying', 'COM9 — Check the board']],
+      [[target, unknown]],
       JSON.stringify(fields));
   }
 });
@@ -809,7 +815,7 @@ test('an unknown write with offered builds does not ask for a second flash', asy
     await settle();
     p.ends({ port: 'COM9', done: true, success: false, wrote: null, verified: false,
       choose_from, message: 'The board contents are not known.' });
-    assert.deepEqual(p.status(), ['⚠ Write may have happened. Check the board before retrying',
+    assert.deepEqual(p.status(), [unknown,
       'var(--red)']);
     assert.deepEqual(p.picker.options, [['', 'No build chosen']]);
     assert.equal(p.picker.focused, 0);
@@ -823,11 +829,10 @@ test('a tool error stays in the log and notice while the card names the unknown 
   const message = 'The dfu-util tool ended with an error (exit 1). What is on the board now is not known.';
   p.ends({ port: 'COM9', done: true, success: false, wrote: true, verified: false,
     choose_from: [], message });
-  assert.deepEqual(p.status(), ['⚠ Write may have happened. Check the board before retrying',
-    'var(--red)']);
+  assert.deepEqual(p.status(), [message, 'var(--red)']);
   assert.deepEqual(p.log().at(-1), ['er', message]);
   assert.deepEqual(p.notes,
-    [['Write may have happened. Check the board before retrying', 'COM9 — ' + message]]);
+    [[target, message]]);
 });
 
 test('a board or network name cannot choose the card ending', async () => {
@@ -843,10 +848,10 @@ test('a board or network name cannot choose the card ending', async () => {
     p.says(message);
     p.ends({ port: 'COM9', done: true, success: false, wrote: null, verified: false,
       choose_from: ESP32_BUILDS, message });
-    assert.deepEqual(p.status(), ['⚠ Write may have happened. Check the board before retrying',
+    assert.deepEqual(p.status(), [unknown,
       'var(--red)'], message);
     assert.deepEqual(p.log().at(-1), ['er', message]);
-    assert.equal(p.notes[0][0], 'Write may have happened. Check the board before retrying');
+    assert.deepEqual(p.notes[0], [target, unknown]);
     assert.deepEqual(p.picker.options, [['', 'No build chosen']]);
   }
 });
@@ -855,7 +860,7 @@ test('a truthy value that is not verified true cannot claim verification', () =>
   const { context } = page();
   for (const verified of ['true', 1]) {
     const ending = context.flashEnding({ success: true, wrote: true, verified });
-    assert.equal(ending.text, '✔ Flashed');
+    assert.equal(ending.text, 'Write reported. Contents unverified.');
   }
 });
 
@@ -870,10 +875,10 @@ test('a whole board line first, middle or last cannot choose the final words', a
       for (const line of lines) p.says(line);
       p.ends({ port: 'COM9', done: true, success: false, wrote: null, verified: false,
         choose_from: ESP32_BUILDS, message: word });
-      assert.deepEqual(p.status(), ['⚠ Write may have happened. Check the board before retrying',
+      assert.deepEqual(p.status(), [unknown,
         'var(--red)'], `${word} at ${position}`);
       assert.deepEqual(p.log().at(-1), ['er', word]);
-      assert.equal(p.notes[0][0], 'Write may have happened. Check the board before retrying');
+      assert.deepEqual(p.notes[0], [target, unknown]);
       assert.deepEqual(p.picker.options, [['', 'No build chosen']]);
     }
   }
@@ -888,11 +893,11 @@ test('a successful write with unavailable verification says Flashed', async () =
       message: 'Flash complete' };
     if (verified !== undefined) event.verified = verified;
     const ending = p.context.flashEnding(event);
-    assert.deepEqual([ending.text, ending.cls, ending.note], ['✔ Flashed', 'ok', 'Flash complete']);
+    assert.deepEqual([ending.text, ending.cls, ...ending.facts], ['Flash complete', 'ok', 'Contents unverified.']);
     p.ends(event);
-    assert.deepEqual(p.status(), ['✔ Flashed', 'var(--green)']);
+    assert.deepEqual(p.status(), ['Flash complete', 'var(--green)']);
     assert.equal(p.byId['fw-pct'].textContent, '100%');
-    assert.deepEqual(p.notes, [['Flash complete', 'COM9 — Flash complete']]);
+    assert.deepEqual(p.notes, [[target, 'Flash complete']]);
   }
 });
 
@@ -906,8 +911,7 @@ test('the tool error sentence remains text in the Flash output beside its headli
   const message = 'The dfu-util tool ended with an error (exit 1). What is on the board now is not known.';
   p.ends({ port: 'COM9', done: true, success: false, wrote: true, verified: false,
     message });
-  assert.equal(p.byId['fw-status'].textContent,
-    '⚠ Write may have happened. Check the board before retrying');
+  assert.equal(p.byId['fw-status'].textContent, message);
   assert.equal(p.byId['fw-log'].lastChild.textContent, message);
   assert.equal(p.byId['fw-log'].lastChild.innerHTML, '');
 });
@@ -929,4 +933,101 @@ test('masked job lines keep the phases, amounts, BOOT help and verdict', async (
   }
   assertBootHelp(away);
   assert.deepEqual(away.log().at(-1), ['er', 'Flash failed']);
+});
+
+const fixed = [
+  "The tool was stopped. No write was observed; whether the board changed is not known.",
+  "The tool was stopped. Whether the board changed is not known.",
+  "The tool ended without a result. No write was observed; whether the board changed is not known.",
+  "The tool ended without a result. Whether the board changed is not known.",
+];
+const startedWrite = "The tool had begun to write and was not seen to finish. The board may hold part of the new firmware.";
+const ticket = { port: 'COM9', profile: 'Marauder', flash: 'ab012345' };
+test('a final before the receipt clears BOOT help and supplies the entire notification body', async () => {
+  for (const message of [...fixed, startedWrite, ' <strong>Flashed and verified</strong> ']) {
+    const p = page(ticket);
+    p.button.fire('click');
+    const event = { ...ticket, message, done: true, success: false, stopped: 'not gone',
+      wrote: fixed.includes(message) ? null : true, choose_from: ESP32_BUILDS };
+    p.handlers.flash_progress({ port: ticket.port, done: true, message: 'Id-less' });
+    p.handlers.flash_progress({ ...event, profile: 'wrong', message: 'Wrong profile' });
+    p.handlers.flash_progress({ ...ticket, message: 'Wrong boot mode' });
+    p.handlers.flash_progress(event);
+    await settle();
+    p.handlers.flash_progress({ ...ticket, percent: 100, message: 'Late' });
+    assert.deepEqual(p.status(), [message, 'var(--red)']);
+    assert.equal(p.byId['fw-status'].dataset.end, '');
+    assert.deepEqual(p.notes, [['Marauder on COM9', message]]);
+    assert.equal(p.log().filter(line => line[1] === message).length, 1);
+    assert.equal(p.picker.focused, 0);
+    if (fixed.includes(message)) assert.equal(p.byId['fw-bootcallout'].style.display, 'none');
+  }
+});
+
+test('a requested stop shows the matching final even if cancellation answers late', async () => {
+  for (const channel of ['flash_progress', 'backup_progress', 'restore_progress', 'erase_progress', 'flash_file_progress']) {
+    for (const message of [...fixed, startedWrite, ' <end> ']) {
+      const p = page({ '/api/flash': ticket, '/api/cancel': { cancel_requested: true, work: ticket.flash, port: ticket.port } });
+      const id = channel === 'flash_progress' ? ticket : { work: ticket.flash, port: ticket.port };
+      if (channel === 'flash_progress') {
+        p.button.fire('click');
+        await settle();
+      } else p.handlers[channel]({ ...id, percent: 5 });
+      const row = p.byId['fw-jobs'].lastChild;
+      const [stop, status] = row.children;
+      stop.fire('click');
+      const written = fixed.includes(message) ? null : true;
+      const text = channel === 'restore_progress' ? message.replace('new firmware', 'backup') :
+        channel === 'erase_progress' && message === startedWrite ?
+          'The tool had begun to erase and was not seen to finish. Part of what was on the board may be gone.' : message;
+      p.handlers[channel]({ ...id, done: true, started: written, wrote: written, message: text, stopped: 'cancelled' });
+      await settle();
+      assert.equal(status.textContent, text, channel);
+      assert.equal(status.dataset.end, '');
+      assert.match(status.nextElementSibling.children.map(node => node.textContent).join(' '), /COM9.*ab012345/);
+    }
+  }
+});
+
+test('the card separates a refused start from a lost receipt or connection', async () => {
+  for (const rejects of ['board_changed', 409, 'Closing', 408, 503, new SyntaxError('HTML'), Error('lost')]) {
+    const p = page({ rejects });
+    p.button.fire('click');
+    await settle();
+    if (typeof rejects === 'string' || rejects === 409) assert.match(p.status()[0], /Couldn't start/);
+    else assert.equal(p.status()[0], unknown);
+    assert.equal(p.posts.length, 1);
+  }
+  const p = page(ticket);
+  p.button.fire('click');
+  await settle();
+  p.handlers.disconnect();
+  assert.equal(p.status()[0], unknown);
+  p.handlers.flash_progress({ ...ticket, done: true, message: fixed[0] });
+  assert.equal(p.status()[0], fixed[0]);
+  p.handlers.disconnect();
+  assert.equal(p.status()[0], fixed[0]);
+});
+
+test('a portless copy still cannot establish board acceptance', async () => {
+  const p = page({ ...ticket, port: '' });
+  p.button.dataset.port = 'none';
+  p.button.fire('click');
+  await settle();
+  for (const event of WITH_NO_PORT) p.handlers.flash_progress({ ...event, flash: ticket.flash, profile: ticket.profile });
+  assert.equal(p.status()[0], WITH_NO_PORT.at(-1).message);
+  assert.equal(p.byId['fw-status'].nextElementSibling.children[0].textContent, 'Contents unverified.');
+});
+
+test('an erase stop cannot turn a missing start field into a refusal', async () => {
+  for (const started of [null, undefined, true, false]) {
+    const p = page();
+    const id = { port: 'COM9', work: '00112233' };
+    p.handlers.erase_progress(id);
+    const [button, status] = p.byId['fw-jobs'].lastChild.children;
+    button.fire('click');
+    p.handlers.erase_progress({ ...id, done: true, started });
+    await settle();
+    assert.equal(status.textContent, started === false ? 'Nothing was erased.' : unknown);
+  }
 });

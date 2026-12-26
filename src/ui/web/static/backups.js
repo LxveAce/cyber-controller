@@ -1,5 +1,6 @@
 (function () {
   "use strict";
+  const { display } = CCFirmwareDisplay;
 
   const root = document.getElementById("fw-backups");
   const ports = document.getElementById("fw-ports");
@@ -186,13 +187,15 @@
 
     setBusy(true);
     const job = { work: null, early: [], sent: false };
+    display(progressNote);
     let finished = false;
     const socket = window.io({ auth: { csrf: window.CSRF_TOKEN || "" }, transports: ["polling"], upgrade: false });
 
-    function finish(words) {
+    function finish(words, details) {
       if (finished) return;
       finished = true;
-      progressNote.textContent = words;
+      if (details) display(progressNote, words, details);
+      else progressNote.textContent = words;
       socket.disconnect();
       setBusy(false);
     }
@@ -204,15 +207,12 @@
         return;
       }
       if (event.work !== job.work) return;
-      if (!event.done) {
+      if (event.done !== true) {
         const percent = Number.isFinite(event.percent) && event.percent >= 0 && event.percent <= 100 ? event.percent + "%" : "in progress";
         progressNote.textContent = "Restore " + job.work + " on " + port + ": " + percent + ". " + (event.message || "");
         return;
       }
-      const write = event.wrote === true ? "Write: the board was written." : event.wrote === false ? "Write: nothing written." : "Write: outcome unknown.";
-      const verification = event.verified === true ? "Verification: passed." : "Verification: not confirmed.";
-      finish("Restore " + job.work + (event.success === true ? " finished. " : " failed. ") +
-        write + " " + verification + (event.message ? " " + event.message : ""));
+      finish(CCFirmwareEnd("restore", event), [row.name, port, job.work]);
     }
 
     socket.on("restore_progress", update);
@@ -231,7 +231,8 @@
           body: JSON.stringify({ port, ...shown, name: row.name, confirm: true,
             ...(/^[0-9a-f]{64}$/.test(row.sha256 || "") ? { sha256: row.sha256 } : {}) })
         }).then(json);
-        if (!answer || answer.port !== port || !answer.work) {
+        if (finished) return;
+        if (!answer || answer.port !== port || typeof answer.work !== "string" || !answer.work.trim()) {
           finish("Restore response had no matching work ID. The write and verification outcomes are unknown.");
           return;
         }
@@ -260,16 +261,18 @@
     const shown = selectedBoard();
     setBusy(true);
     const job = { port, work: null, early: [], sent: false };
+    display(progressNote);
     let finished = false;
     const socket = window.io({ auth: { csrf: window.CSRF_TOKEN || "" }, transports: ["polling"], upgrade: false });
 
-    function finish(words, completed) {
+    function finish(words, details) {
       if (finished) return;
       finished = true;
-      progressNote.textContent = words;
+      if (details) display(progressNote, words, details);
+      else progressNote.textContent = words;
       socket.disconnect();
       setBusy(false);
-      if (completed) load();
+      if (details) load();
     }
 
     function update(event) {
@@ -279,16 +282,19 @@
         return;
       }
       if (event.work !== job.work) return;
-      if (!event.done) {
+      if (event.done !== true) {
         const percent = Number.isFinite(event.percent) && event.percent >= 0 && event.percent <= 100 ? event.percent + "%" : "in progress";
         progressNote.textContent = "Backup " + job.work + " on " + port + ": " + percent;
-      } else if (event.success === true) {
+        return;
+      }
+      const ending = CCFirmwareEnd("backup", event);
+      const details = [port, job.work];
+      if (ending.good) {
         const capacity = event.size_detected === false ? "Flash capacity was estimated; this copy may be incomplete." :
           event.size_detected === true ? "Flash capacity was detected." : "Flash capacity detection is unknown.";
-        finish("Backup " + job.work + " completed: " + (event.name || "unnamed") + ", " + size(event.size) + ", SHA-256 " + (event.sha256 || "unavailable") + ". " + capacity, true);
-      } else {
-        finish("Backup " + job.work + " failed. " + (event.busy ? "The port is busy. " : "") + (event.message || "Check the board and available storage."), true);
+        details.push(event.name || "unnamed", size(event.size), "SHA-256 " + (event.sha256 || "unavailable"), capacity);
       }
+      finish(ending, details);
     }
 
     socket.on("backup_progress", update);
@@ -304,7 +310,8 @@
           headers: { "Content-Type": "application/json", "X-CSRF-Token": window.CSRF_TOKEN || "" },
           body: JSON.stringify({ port, ...shown, label: label.value.trim() })
         }).then(json);
-        if (!answer || answer.port !== port || !answer.work) {
+        if (finished) return;
+        if (!answer || answer.port !== port || typeof answer.work !== "string" || !answer.work.trim()) {
           finish("Backup response had no work ID. Refresh the list before retrying.");
           return;
         }

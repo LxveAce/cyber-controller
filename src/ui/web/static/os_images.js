@@ -8,6 +8,8 @@ window.CCViews["device-sw"] = function (ctx) {
   const write = el("os-write"), acknowledge = el("os-ack-target");
   const acknowledgeUnverified = el("os-ack-unverified");
   const status = el("os-status");
+  const { display, driveUnknown } = CCFirmwareDisplay;
+  let submitted = false;
   let images = [], details = [], drives = [];
   let phase = "idle", workId = "", timer;
   let confirmation = "", eraseQuestion = "", verification = "";
@@ -107,6 +109,7 @@ window.CCViews["device-sw"] = function (ctx) {
     details = [];
     target.textContent = "";
     option(target, "", "Choose a drive");
+    display(status);
     show("scanning", "Scanning drives…");
     try {
       const choices = await getJSON("/api/os/choices?details=1");
@@ -150,6 +153,7 @@ window.CCViews["device-sw"] = function (ctx) {
   function finish(message) {
     clearTimeout(timer);
     workId = "";
+    submitted = false;
     confirmation = eraseQuestion = "";
     verification = "";
     acknowledge.checked = false;
@@ -163,18 +167,27 @@ window.CCViews["device-sw"] = function (ctx) {
   async function checkStatus() {
     clearTimeout(timer);
     if (phase !== "checking") show("checking", "Checking preparation status…");
+    const requested = workId;
     let job;
     try {
       job = await getJSON("/api/os/work/status?work_id=" + encodeURIComponent(workId));
     } catch (code) {
-      if (code === 404) finish("Preparation no longer available. Rescan to start again.");
+      if (requested !== workId) return;
+      if (submitted) show("paused", driveUnknown);
+      else if (code === 404) finish("Preparation no longer available. Rescan to start again.");
       else show("paused", "Status unavailable. Check again before starting another preparation.");
       return;
     }
-    if (job.terminal) {
-      finish((job.message || job.reason || "OS image work ended.") +
-        (job.may_be_incomplete ? " The drive may be incomplete and must be written again." : "") +
-        " Rescan before another write.");
+    if (requested !== workId) return;
+    if (job?.work_id !== requested) {
+      show("paused", submitted ? driveUnknown : "Status unavailable. Check again before starting another preparation.");
+      return;
+    }
+    if (job.terminal === true) {
+      const ending = CCFirmwareEnd("os-image", job);
+      finish(ending.text);
+      display(status, ending, [job.may_be_incomplete && "The drive may be incomplete and must be written again.",
+        "Rescan before another write."]);
     } else if (job.phase === "ready") {
       preview(job.preview);
       timer = setTimeout(checkStatus, 15 * 60 * 1000);
@@ -198,9 +211,14 @@ window.CCViews["device-sw"] = function (ctx) {
     const body = { image_id: images[catalog.value].id, source: source.value,
       selection: drives[target.value].selection };
     if (source.value === "local") body.local_image = path.value;
+    display(status);
     show("starting", "Preparing image…");
     try {
       const job = await postJSON("/api/os/work", body);
+      if (typeof job?.work_id !== "string" || !job.work_id.trim()) {
+        finish("Preparation did not return a work ID. Rescan the drive.");
+        return;
+      }
       workId = job.work_id;
     } catch {
       finish("Could not start preparation. Check the image and rescan the drive.");
@@ -225,6 +243,7 @@ window.CCViews["device-sw"] = function (ctx) {
   write.addEventListener("click", async () => {
     if (write.disabled) return;
     clearTimeout(timer);
+    submitted = true;
     show("confirming", "Checking image and target again before writing…");
     try {
       const body = {

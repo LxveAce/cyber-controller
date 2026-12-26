@@ -53,6 +53,7 @@
 {% endblock %}
 
 {% block scripts %}
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='firmware_end.js') }}"></script>
 <script nonce="{{ csp_nonce }}">
     const portSelect = document.getElementById('port-select');
     const profileSelect = document.getElementById('profile-select');
@@ -63,7 +64,7 @@
     const logEl = document.getElementById('flash-log');
     const statusEl = document.getElementById('flash-status');
     const progressBar = document.getElementById('flash-progress');
-    const unknown = 'Flash result unknown. A write may have started. Check the board before retrying.';
+    const { display, flashOptions, refused, boardUnknown: unknown } = CCFirmwareDisplay;
     let variantReqSeq = 0;
     let job = null;
 
@@ -114,11 +115,11 @@
         }
     }
 
-    function finishFlash(text, success = false) {
+    function finishFlash(text, success = false, details = [], facts = []) {
         job = null;
         btn.disabled = portSelect.disabled = profileSelect.disabled = variantSelect.disabled = false;
         btn.textContent = 'Flash';
-        statusEl.textContent = text;
+        display(statusEl, { text, facts }, details);
         statusEl.className = success ? 'flash-status success' : 'flash-status error';
         progressBar.style.width = success ? '100%' : '0%';
     }
@@ -138,6 +139,7 @@
         btn.disabled = portSelect.disabled = profileSelect.disabled = variantSelect.disabled = true;
         btn.textContent = 'Flashing…';
         logEl.textContent = '';
+        display(statusEl);
         statusEl.textContent = 'Starting flash…';
         statusEl.className = 'flash-status';
         progressBar.style.width = '0%';
@@ -150,13 +152,18 @@
             });
             const data = await response.json();
             if (job !== request) return;
-            if (data.error) return finishFlash(data.error === 'board_changed' ? data.message : data.error);
+            if (typeof data?.error === 'string') {
+                return finishFlash(data.error === 'board_changed' ? data.message || data.error : data.error);
+            }
+            if (!response.ok && refused(response.status)) {
+                return finishFlash('The flash request was refused. Check the selected port and build.');
+            }
             if (!response.ok || !hasFlashId(data) || data.profile !== profile ||
                 (data.port !== port && data.port !== '')) return finishFlash(unknown);
 
             job = {flash: data.flash, profile, port: data.port};
             statusEl.textContent = 'Waiting for flash progress…';
-            for (const event of request.early) onFlashProgress(event);
+            for (const event of request.early) onFlashProgress(event.data, event.busy);
             if (job && request.missedEnd) finishFlash(unknown);
         } catch {
             if (job === request) finishFlash(unknown);
@@ -167,18 +174,20 @@
         return data && typeof data.flash === 'string' && data.flash.trim() !== '';
     }
 
-    function onFlashProgress(data) {
+    function onFlashProgress(data, busy = false) {
         if (!job || !hasFlashId(data) || data.profile !== job.profile) return;
         if (job.early) {
             // The POST can return after the last event. Reserve room for endings on a noisy socket.
-            if (job.early.length < 128) job.early.push(data);
-            else if (data.done === true) {
-                if (job.early.length < 256) job.early.push(data);
+            const event = { data, busy };
+            if (job.early.length < 128) job.early.push(event);
+            else if (data.done === true || busy) {
+                if (job.early.length < 256) job.early.push(event);
                 else job.missedEnd = true;
             }
             return;
         }
-        if (data.flash !== job.flash || (job.port && data.port !== job.port)) return;
+        if (data.flash !== job.flash) return;
+        if (job.port ? data.port !== job.port : data.port && !String(data.port).endsWith(' (no port)')) return;
         if (data.message) {
             const line = document.createElement('div');
             line.className = 'log-line';
@@ -186,25 +195,24 @@
             logEl.appendChild(line);
             logEl.scrollTop = logEl.scrollHeight;
         }
-        if (data.done !== true) {
+        if (!busy && data.done !== true) {
             const percent = Number.isFinite(data.percent) ? Math.max(0, Math.min(100, data.percent)) : 0;
             progressBar.style.width = percent + '%';
             statusEl.textContent = data.message || ('Flashing… ' + percent + '%');
             return;
         }
 
-        const written = data.success === true && data.wrote === true && !data.stopped;
-        const refused = data.success === false && data.wrote === false && data.verified === false;
-        let verdict = unknown;
-        if (written) verdict = data.verified === true ? 'Flashed and verified.' : 'Flashed. The write was not verified.';
-        if (refused) verdict = 'Nothing was written.';
-        finishFlash([verdict, (written || refused) && data.message, data.stopped && 'Stopped (' + data.stopped + ').',
+        const ending = CCFirmwareEnd("flash", data);
+        const { canChoose, uncertain } = flashOptions(data);
+        finishFlash(ending.text, ending.good, [data.profile, data.port, data.flash,
             data.chip && 'Chip ' + data.chip + '.',
             data.not_read && 'Board read failed (' + data.not_read + ').',
-            data.mode && 'Mode ' + data.mode + '.', data.try_mode && 'Alternative mode ' + data.try_mode + '.',
+            data.mode && 'Mode ' + data.mode + '.',
+            canChoose && data.try_mode && 'Alternative mode ' + data.try_mode + '.',
             data.release && 'Release ' + data.release + '.', data.kept_copy && 'Copy saved ' + data.kept_copy + '.',
-            releaseDetails(data)].filter(Boolean).join(' '), written);
-        if (refused && Array.isArray(data.choose_from) && data.choose_from.length) {
+            data.backend === 'uf2' && ending.good && 'Board acceptance unknown.',
+            !uncertain && releaseDetails(data)], ending.facts);
+        if (canChoose && Array.isArray(data.choose_from) && data.choose_from.length) {
             ++variantReqSeq;
             showBuilds(data.choose_from);
             hint.textContent = 'Choose the build for your board, then press Flash.';
@@ -212,10 +220,9 @@
         }
     }
 
-    socket.on('flash_busy', data => onFlashProgress({...data, done: true, success: false,
-        wrote: false, verified: false}));
+    socket.on('flash_busy', data => onFlashProgress({...data, busy: true}, true));
     socket.on('disconnect', () => {
-        if (job) finishFlash('Progress connection lost. ' + unknown);
+        if (job) finishFlash(unknown);
     });
     btn.addEventListener('click', startFlash);
     profileSelect.addEventListener('change', loadVariants);

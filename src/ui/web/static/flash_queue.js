@@ -14,6 +14,7 @@
     const stopButton = root.querySelector("#fw-queue-stop");
     const message = root.querySelector("#fw-queue-message");
     const list = root.querySelector("#fw-queue-jobs");
+    const { display, refused, boardUnknown } = CCFirmwareDisplay;
     const jobs = [];
     let running = false;
     let active = null;
@@ -33,9 +34,10 @@
         const item = document.createElement("li");
         item.className = "field-row";
         const label = document.createElement("span");
-        label.textContent = job.port + " · " + job.profile + (job.variant ? " · " + job.variant : "") +
-          (job.mode ? " · " + job.mode : " · profile mode") + " · " + job.status;
+        const details = [job.port, job.profile, job.variant, job.mode || "profile mode", job.status === "Ended" && job.id].filter(Boolean);
         item.appendChild(label);
+        if (job.status === "Ended") display(label, { text: job.result, facts: job.facts }, details);
+        else label.textContent = [...details, job.status].join(" · ");
         [["Up", -1], ["Down", 1]].forEach(function ([word, step]) {
           const button = document.createElement("button");
           button.type = "button";
@@ -86,6 +88,21 @@
       render();
     });
 
+    function end(ending) {
+      active.status = "Ended";
+      active.result = ending.text;
+      active.facts = ending.facts;
+      active = null;
+      early = [];
+    }
+
+    function lost() {
+      end({ text: boardUnknown });
+      running = false;
+      message.textContent = "Queue paused. Check this board before retrying.";
+      render();
+    }
+
     function next() {
       if (stopAfter) {
         running = false;
@@ -107,12 +124,12 @@
       const request = { port: active.port, profile_id: active.profile, variant: active.variant };
       if (active.mode) request.mode = active.mode;
       if (active.board) request.board = active.board;
+      const job = active;
       ctx.postJSON("/api/flash", request).then(function (reply) {
-        if (!active || reply.profile !== active.profile || reply.port !== active.port || !reply.flash) {
-          if (active) active.status = "Reply did not match; outcome unknown";
-          running = false;
-          message.textContent = "Queue paused. Check the board before retrying.";
-          render();
+        if (active !== job) return;
+        if (reply?.profile !== job.profile || reply.port !== job.port ||
+            typeof reply.flash !== "string" || !reply.flash.trim()) {
+          lost();
           return;
         }
         active.id = reply.flash;
@@ -120,9 +137,11 @@
         render();
         const buffered = early;
         early = [];
-        buffered.forEach(receive);
+        for (const event of buffered) if (active === job) receive(event);
       }, function (error) {
-        active.status = "Did not start";
+        if (active !== job) return;
+        if (!refused(error)) return lost();
+        end({ text: "Did not start" });
         message.textContent = "The flash request was refused. Check the selected port and build.";
         render();
         next();
@@ -136,14 +155,8 @@
         return;
       }
       if (event.flash !== active.id) return;
-      if (event.busy) {
-        active.status = "Busy; nothing started";
-      } else if (event.done) {
-        active.status = event.stopped === "cancelled" ? "Stopped" :
-          event.success === true && event.verified === true ? "Flashed and verified" :
-          event.success === true && event.wrote === true ? "Write finished; board unverified" :
-          event.wrote === false ? "Nothing was written" :
-          "Write may have happened; check the board";
+      if (event.done === true || event.busy === true) {
+        end(CCFirmwareEnd("flash", event));
       } else {
         active.status = "Running · " + active.id + (typeof event.percent === "number" ?
           " · " + event.percent + "%" : "");
@@ -194,14 +207,11 @@
     ctx.ensureSocket();
     if (ctx.socket) {
       ctx.socket.on("connect", render);
-      ctx.socket.on("flash_progress", receive);
+      ctx.socket.on("flash_progress", event => { if (event?.done === true || !event?.busy) receive(event); });
       ctx.socket.on("flash_busy", event => receive({ ...event, busy: true }));
       ctx.socket.on("disconnect", function () {
         if (!running || !active) return;
-        active.status = "Progress lost; outcome unknown";
-        running = false;
-        message.textContent = "Queue paused. Check this board before retrying.";
-        render();
+        lost();
       });
     }
     render();

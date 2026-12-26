@@ -7,33 +7,14 @@ window.CCViews["device-fw"] = function (ctx) {
   } = ctx;
 
   // Firmware card: how a flash ended.
-  // The final event decides the card's words. `note` is the desktop notification title.
+  const { display, flashOptions, refused, boardUnknown } = CCFirmwareDisplay;
+
   function flashEnding(d) {
-    if (d.success === true && d.wrote === true) {
-      if (d.verified === true) {
-        return { text: "✔ Flashed and verified", cls: "ok", note: "Flash complete" };
-      }
-      if (/^Copied to .+\. The app cannot see whether the board took the file\.$/.test(d.message)) {
-        return { text: "File copied. Board acceptance unknown", cls: "ok", note: "File copied" };
-      }
-      // Only esptool names a chip on success. A tool's exit code confirms no board contents.
-      if (d.chip === "") {
-        return { text: "Tool finished. Board contents unverified", cls: "ok", note: "Tool finished",
-                 detail: "The tool finished without reporting an error. The app did not verify the board." };
-      }
-      return { text: "✔ Flashed", cls: "ok", note: "Flash complete",
-               hint: "The write finished. The app did not verify the board contents." };
-    }
-    if (d.success === false && d.wrote === false && d.verified === false &&
-        d.choose_from && d.choose_from.length) {
-      return { text: "Choose the build for your board, then press Flash", cls: "", note: "Choose a build",
-               choose: true };
-    }
-    if (d.success === false && d.wrote === false && d.verified === false) {
-      return { text: "✖ Nothing was written", cls: "er", note: "Nothing was written" };
-    }
-    return { text: "⚠ Write may have happened. Check the board before retrying", cls: "er",
-             note: "Write may have happened. Check the board before retrying" };
+    const ending = CCFirmwareEnd("flash", d);
+    const { uncertain, canChoose } = flashOptions(d);
+    const choose = canChoose && d.choose_from?.length ? true : undefined;
+    return { ...ending, choose, canChoose, uncertain,
+      cls: ending.good ? "ok" : choose ? "" : "er" };
   }
 
   const buildPickers = new WeakMap();
@@ -522,7 +503,7 @@ window.CCViews["device-fw"] = function (ctx) {
       control.dismiss.hidden = false;
     }
 
-    function finishWork(key, d) {
+    function finishWork(key, kind, d) {
       const control = controls.get(key);
       if (!control) return;
       controls.delete(key);
@@ -531,10 +512,7 @@ window.CCViews["device-fw"] = function (ctx) {
         row.remove();
         return;
       }
-      const result = d.busy ? "Busy. Did not start." :
-        d.stopped === "cancelled" ? "Cancelled." :
-        d.success === true ? "Finished." : "Failed. Check the board before retrying.";
-      status.textContent = name + " · " + result;
+      display(status, CCFirmwareEnd(kind, d), [name]);
       button.remove();
       control.warning?.remove();
       dismiss.hidden = false;
@@ -619,6 +597,7 @@ window.CCViews["device-fw"] = function (ctx) {
 
     function showJob(job) {
       current = job;
+      if (statusEl) display(statusEl);
       renderProgress(job);
       if (logEl) {
         logEl.innerHTML = "";
@@ -639,7 +618,7 @@ window.CCViews["device-fw"] = function (ctx) {
       stopWatching(job);
       jobs.delete(job);
       if (job === latest) latest = Array.from(jobs).pop();
-      if (portMsg && (job.port === "" || fwPort === job.port)) {
+      if (current !== job && portMsg && (job.port === "" || fwPort === job.port)) {
         portMsg.textContent = job.profile + " on " + (job.port || "device-finding tool") + ": " + reason;
       }
       if (current !== job && jobs.has(current)) return;
@@ -648,7 +627,12 @@ window.CCViews["device-fw"] = function (ctx) {
         return;
       }
       if (current !== job) return;
+      if (reason === boardUnknown && reading?.port === job.port) {
+        forgetReading("Connect and read the running version again.");
+      }
+      showHelp("");
       setStatusLine(reason, "er");
+      if (statusEl) display(statusEl, { text: reason }, [job.profile, job.port, job.id]);
       if (job.last !== reason) appendLine(logEl, "er", reason);
     }
 
@@ -704,6 +688,11 @@ window.CCViews["device-fw"] = function (ctx) {
           .then(function (answer) {
             var early = job.early;
             job.early = null;
+            if (typeof answer?.flash !== "string" || !answer.flash.trim() ||
+                answer.profile !== profile || (answer.port !== job.port && answer.port !== "")) {
+              flashRefused(job, boardUnknown);
+              return;
+            }
             job.id = answer.flash;
             job.portless = answer.port === "";
             job.timer = setTimeout(function () {
@@ -714,12 +703,6 @@ window.CCViews["device-fw"] = function (ctx) {
               appendLine(logEl, "er", job.portless ? "No progress yet. Check the tool and device connection." :
                          "No progress yet. If the flash fails to connect, hold BOOT and try again, or reconnect the cable.");
             }, 12000);
-            if ((answer.profile && answer.profile !== profile) || (answer.port && answer.port !== job.port)) {
-              stopWatching(job);
-              jobs.delete(job);
-              if (current === job) setStatusLine("The flash reply did not match the request.", "er");
-              return;
-            }
             if (job === latest && current !== job) showJob(job);
             trackWork(job, "flash " + profile, answer.port, job.id);
             early.forEach(function (event) { receiveFlash(job, event); });
@@ -732,7 +715,7 @@ window.CCViews["device-fw"] = function (ctx) {
               flashRefused(job, changed);
               return;
             }
-            flashRefused(job, "Couldn't start the flash: " + err);
+            flashRefused(job, refused(err) ? "Couldn't start the flash: " + err : boardUnknown);
           });
     }
     document.querySelectorAll(".fw-flash").forEach(function (btn) {
@@ -757,13 +740,15 @@ window.CCViews["device-fw"] = function (ctx) {
       }
       if (d.flash !== job.id) return;
       if (job.portless ? d.port && !String(d.port).endsWith(" (no port)") : d.port !== job.port) return;
-      if (d.done || d.busy) finishWork(job, d);
-      if (d.busy) {
-        flashRefused(job, d.message || "Board busy");
+      if (d.done === true || d.busy === true) finishWork(job, "flash", d);
+      if (d.busy === true && d.done !== true) {
+        const result = CCFirmwareEnd("flash", d);
+        flashRefused(job, result.text);
+        notifyDesktop(job.profile + " on " + (d.port || "device"), result.text);
         return;
       }
       stopWatching(job);
-      if (d.done) {
+      if (d.done === true) {
         jobs.delete(job);
         finishFlash(job, d);
         return;
@@ -783,11 +768,6 @@ window.CCViews["device-fw"] = function (ctx) {
           job.transfer = "";
         }
         if (msg === resetNote) job.reset = true;
-        if (msg.startsWith("[error] could not extract the boot chain from the board zip")) {
-          job.refusal = "The boot files could not be extracted. Check the board archive and available disk space.";
-        } else if (msg.startsWith("[error] support files unavailable")) {
-          job.refusal = "The boot files were unavailable. Check the download connection and available disk space.";
-        }
         if (typeof d.percent === "number" && d.percent > 0 && d.percent <= 100) {
           if (job.transfer) job.status = "Writing firmware…";
           job.transfer = "";
@@ -804,37 +784,31 @@ window.CCViews["device-fw"] = function (ctx) {
     }
 
     function finishFlash(job, d) {
-      // Any flash that may have written leaves the version read before it stale. Only one
-      // that ended well and wrote says that the board was written.
+      const ending = flashEnding(d);
       if (reading && reading.port === job.port && job.profile === readVersion?.dataset.profile &&
-          d.wrote !== false) {
-        forgetReading((d.success === true && d.wrote === true ? "The board was written." :
+          (d.wrote !== false || ending.uncertain)) {
+        forgetReading((ending.good ? "The board was written." :
           "The board may have been written.") + " Connect and read the running version again.");
       }
-      var ending = flashEnding(d);
-      var message = d.message;
-      if (d.success === false && d.wrote === false && job.refusal && (!message || message === "Flash failed")) {
-        message = job.refusal;
-      }
-      if (ending.detail && (!message || message === "Flash complete")) message = ending.detail;
-      var help = recovery(job, d);
+      const message = typeof d.message === "string" && d.message.trim() ? d.message : "";
+      const help = ending.uncertain ? "" : recovery(job, { ...d, message });
       if (job === current) {
         if (modeResult) {
-          var actual = d.mode || job.mode;
+          var actual = ending.uncertain ? "" : d.mode || job.mode;
           modeResult.textContent = (actual && modeReview[actual] ? modeReview[actual] : "") +
-            (d.try_mode === "app" || d.try_mode === "full" ?
+            (ending.canChoose && (d.try_mode === "app" || d.try_mode === "full") ?
               " The app offers " + (d.try_mode === "app" ? "app only" : "full boot chain") + " as another mode." : "");
         }
         retryJob = null;
         if (modeRetry) {
           modeRetry.hidden = true;
-          if (d.success === false && d.wrote === false && job.variant &&
+          if (ending.canChoose && job.variant &&
               (d.try_mode === "app" || d.try_mode === "full") && d.try_mode !== job.mode) {
             retryJob = { button: job.button, port: job.port, variant: job.variant, mode: d.try_mode };
             modeRetry.textContent = "Retry " + job.variant + " in " +
               (d.try_mode === "app" ? "app only" : "full boot chain") + " mode";
             modeRetry.hidden = false;
-          } else if (d.try_mode && !job.variant && modeResult) {
+          } else if (ending.canChoose && d.try_mode && !job.variant && modeResult) {
             modeResult.textContent += " Choose an exact build before retrying in that mode.";
           }
         }
@@ -850,18 +824,20 @@ window.CCViews["device-fw"] = function (ctx) {
         if (bar) bar.style.width = ending.cls === "ok" ? "100%" : "0";
         if (pctEl) pctEl.textContent = ending.cls === "ok" ? "100%" : "";
         setStatusLine(ending.text, ending.cls);
+        if (statusEl) display(statusEl, ending, [job.profile, d.port, job.id,
+          d.backup_name && "Backup saved: " + d.backup_name,
+          d.backend === "uf2" && ending.good && "Board acceptance unknown."]);
         if (ending.choose && job.picker) offerBuilds(job.picker, d.choose_from, d.chip);
-        showHelp(help || ending.hint);
+        showHelp(help);
       }
       var target = d.port || "device";
       if (job.id) target = job.profile + " on " + target;
-      if (d.success === true && d.chip && (help || ending.hint)) message = help || ending.hint;
-      notifyDesktop(ending.note, target + (message ? " — " + message : ""));
+      notifyDesktop(target, ending.text);
     }
 
     function flashProgress(d) {
       if (!d) return;
-      if (!current.profile && !d.flash && !d.profile && d.port === fwPort && d.done) {
+      if (!current.profile && !d.flash && !d.profile && d.port === fwPort && d.done === true) {
         finishFlash(current, d);
         return;
       }
@@ -870,22 +846,27 @@ window.CCViews["device-fw"] = function (ctx) {
 
     ensureSocket();
     if (ctx.socket) {
-      ctx.socket.on("flash_progress", flashProgress);
+      ctx.socket.on("flash_progress", d => { if (!d?.busy || d.done === true) flashProgress(d); });
       ctx.socket.on("flash_busy", function (d) { flashProgress({ ...d, busy: true }); });
       const operations = {
         backup_progress: "backup", restore_progress: "restore",
-        erase_progress: "erase", flash_file_progress: "file flash"
+        erase_progress: "erase", flash_file_progress: "flash-file"
       };
       Object.entries(operations).forEach(function ([event, label]) {
         ctx.socket.on(event, function (d) {
           if (!d?.work || !d.port) return;
           const key = JSON.stringify([event, d.port, d.work]);
-          if (d.done) finishWork(key, d);
-          else trackWork(key, label, d.port, d.work);
+          if (d.done === true) finishWork(key, label, d);
+          else trackWork(key, label === "flash-file" ? "file flash" : label, d.port, d.work);
         });
       });
       ctx.socket.on("disconnect", function () {
         controls.forEach(lostProgress);
+        if (jobs.has(current)) {
+          stopWatching(current);
+          showHelp("");
+          setStatusLine(boardUnknown, "er");
+        }
       });
     }
   }

@@ -19,7 +19,7 @@ function el(fields = {}) {
     hidden: false, disabled: false,
     appendChild(child) { this.children.push(child); child.parentNode = this; return child; },
     addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
-    setAttribute() {}, focus() {}, contains: () => true,
+    after(next) { this.nextElementSibling = next; }, setAttribute() {}, focus() {}, contains: () => true,
     querySelector: () => null, querySelectorAll: () => [],
     replaceChildren() { this.children = []; },
     fire(type, event = {}) { return Promise.all((this.listeners[type] || []).map(fn => fn(event))); },
@@ -53,6 +53,8 @@ function world(byId, answers) {
   };
   const context = vm.createContext({ window, document, fetch, location: { username: "", password: "" },
     MutationObserver: class { observe() {} }, Promise, JSON, Number, Array, Error, Map });
+  const reader = path.join(STATIC, "firmware_end.js");
+  vm.runInContext(fs.readFileSync(reader, "utf8"), context);
   return { context, window, document, created, sent, sockets,
     connect: () => sockets.at(-1).handlers.connect() };
 }
@@ -102,6 +104,24 @@ for (const [words, url] of [["Erase board", "/api/erase"], ["Detect CYD panel", 
     assert.equal(page.sent[0].body.confirm, true);
   });
 }
+
+test("only an explicit false can rule out an erase", async () => {
+  for (const started of [null, undefined, "false", true, false]) {
+    for (const busy of [false, true]) for (const success of [false, true]) {
+      const { page, button } = boardPanel();
+      await button("Erase board").fire("click");
+      await page.connect();
+      const result = page.created.find(node => node.textContent.includes("Waiting for progress"));
+      const end = { port: "COM7", work: "w1", done: true, busy, success };
+      if (started !== undefined) end.started = started;
+      page.sockets.at(-1).handlers.erase_progress(end);
+      if (started !== false || success) {
+        assert.doesNotMatch(result.textContent, /did not start|nothing was written|nothing was erased/i,
+          JSON.stringify(end) + " gave " + result.textContent);
+      }
+    }
+  }
+});
 
 test("a kept file is flashed on the board the Firmware port list showed when it was confirmed", async () => {
   const { page, byId, flash } = boardPanel();
@@ -161,7 +181,7 @@ test("a restore names the board it was confirmed for, and a change during the qu
   assert.match(again.byId["fw-backup-progress"].textContent, /selected board changed/);
 });
 
-test("each queued flash names the board the port list showed when it was added", async () => {
+function queuePage(respond) {
   const chosen = el({ dataset: { port: "COM7", board: SHOWN } });
   const fwRow = el({ querySelector: () => ({ value: "" }) });
   const flashButton = el({ dataset: { profile: "Marauder" }, closest: () => fwRow });
@@ -175,10 +195,16 @@ test("each queued flash names the board the port list showed when it was added",
   page.document.querySelectorAll = selector => selector === ".fw-flash[data-profile]" ? [flashButton] : [];
   page.window.CCViews = { "device-fw": () => {} };
   const posts = [];
-  const ctx = { ensureSocket() {}, socket: { connected: true, on() {} },
-    postJSON: (url, body) => { posts.push({ url, body }); return new Promise(() => {}); } };
+  const handlers = {};
+  const ctx = { ensureSocket() {}, socket: { connected: true, on(name, fn) { handlers[name] = fn; } },
+    postJSON: (url, body) => { posts.push({ url, body }); return respond(posts.length); } };
   run("flash_queue.js", page);
   page.window.CCViews["device-fw"](ctx);
+  return { parts, handlers, chosen, posts };
+}
+
+test("each queued flash names the board the port list showed when it was added", async () => {
+  const { parts, chosen, posts } = queuePage(() => new Promise(() => {}));
   await parts["#fw-queue-add"].fire("click");
   chosen.dataset.board = ANOTHER;
   await parts["#fw-queue-run"].fire("click");
@@ -197,3 +223,114 @@ for (const [before, after] of [[undefined, SHOWN], [SHOWN, ANOTHER], [ANOTHER, u
     assert.equal(dash.button(row.port).dataset.board, after);
   });
 }
+
+const unknownEnds = [
+  "The tool was stopped. No write was observed; whether the board changed is not known.",
+  "The tool was stopped. Whether the board changed is not known.",
+  "The tool ended without a result. No write was observed; whether the board changed is not known.",
+  "The tool ended without a result. Whether the board changed is not known.",
+];
+const begun = "The tool had begun to write and was not seen to finish. The board may hold part of the new firmware.";
+const messages = [...unknownEnds, begun, "  <Board> finished.  "];
+
+for (const kind of ["restore", "backup", "erase", "flash_file", "cyd"]) {
+  test(kind + " keeps the whole matching result apart from context", async () => {
+    for (const original of messages) {
+      const backup = kind === "backup" || kind === "restore";
+      const { page, byId, button, flash } = backup ? backupsPage() : boardPanel();
+      if (kind === "restore") {
+        await byId["fw-backups-refresh"].fire("click");
+        await page.created.find(node => node.textContent === "Restore to selected board").fire("click");
+      } else if (kind === "backup") await byId["fw-backup-start"].fire("click");
+      else if (kind === "flash_file") await byId["fw-files"].fire("click", { target: { closest: () => flash } });
+      else await button(kind === "erase" ? "Erase board" : "Detect CYD panel").fire("click");
+      const send = page.sockets.at(-1).handlers[kind + "_progress"];
+      const message = kind === "restore" ? original.replace("new firmware", "backup") :
+        kind === "erase" && original === begun ?
+          "The tool had begun to erase and was not seen to finish. Part of what was on the board may be gone." : original;
+      const value = unknownEnds.includes(message) ? null : true;
+      const end = { port: "COM7", work: "w1", done: true, message, started: value, wrote: value,
+        success: kind === "backup", size_detected: false, name: "test.bin", size: 64, sha256: "abc" };
+      send({ ...end, work: "wrong", message: "Wrong job" });
+      send({ ...end, port: "other", message: "Wrong port" });
+      send({ ...end, done: false, percent: 100, message: "Waiting" });
+      send(end);
+      await page.connect();
+      send({ ...end, message: "Late" });
+      const result = backup ? byId["fw-backup-progress"] : kind === "flash_file" ? byId["fw-file-message"] :
+        page.created.find(node => node.dataset.end !== undefined && node.textContent);
+      assert.equal(result?.textContent, message);
+      assert.equal(result.dataset.end, "");
+      const facts = result.nextElementSibling.children.map(node => node.textContent).join(" ");
+      assert.match(facts, /COM7/);
+      if (kind === "backup") assert.match(facts, /test.bin.*64.*abc.*may be incomplete/);
+      if (kind === "cyd") assert.match(facts, /firmware may have changed/i);
+    }
+  });
+}
+
+const ticket = { port: "COM7", profile: "Marauder", flash: "aaaabbbb" };
+const tick = () => new Promise(resolve => setImmediate(resolve));
+test("the queue cannot mistake a final for a command", async () => {
+  for (const message of [...messages, "Ready", "Flashed and verified"]) {
+    const { parts, handlers, posts } = queuePage(() => Promise.resolve(ticket));
+    await parts["#fw-queue-add"].fire("click");
+    const run = parts["#fw-queue-run"].fire("click");
+    const event = { ...ticket, wrote: unknownEnds.includes(message) ? null : true, done: true, message };
+    handlers.flash_progress({ ...event, flash: "other", message: "other" });
+    handlers.flash_progress(event);
+    await run;
+    await tick();
+    handlers.flash_progress({ ...ticket, percent: 100 });
+    const label = parts["#fw-queue-jobs"].children.at(-1).children[0];
+    assert.equal(label.textContent, message);
+    assert.equal(label.dataset.end, "");
+    assert.match(label.nextElementSibling.children.map(node => node.textContent).join(" "), /COM7/);
+    assert.equal(posts.length, 1);
+    assert.equal(parts["#fw-queue-run"].disabled, true);
+  }
+});
+
+test("the queue continues only after a proven refusal", async () => {
+  for (const error of ["board_changed", 409, "Closing", 408, 503, new SyntaxError("HTML"), Error("lost"), null]) {
+    const refusal = typeof error === "string" || error === 409;
+    const { parts, posts } = queuePage(n => n > 1 ? new Promise(() => {}) :
+      error === null ? Promise.resolve({ ...ticket, flash: "" }) : Promise.reject(error));
+    for (let i = 0; i < 2; i++) await parts["#fw-queue-add"].fire("click");
+    await parts["#fw-queue-run"].fire("click");
+    await tick();
+    assert.equal(posts.length, refusal ? 2 : 1, String(error));
+    const result = parts["#fw-queue-jobs"].children.at(-2).children[0].textContent;
+    if (refusal) assert.match(result, /did not start/i);
+    else {
+      assert.equal(result, "Board state unknown. Check the board before retrying.");
+      assert.match(parts["#fw-queue-message"].textContent, /paused/);
+    }
+  }
+});
+
+test("a lost board request never promises the operation did not start", async () => {
+  for (const kind of ["erase", "detect", "file"]) {
+    for (const [status, data, refusal] of [[409, {}, true], [503, { error: "closed" }, true],
+      [408, {}, false], [503, {}, false], [400, null, false], [200, {}, false], [0, {}, false]]) {
+      const { page, button, byId, flash } = boardPanel();
+      page.context.fetch = async () => {
+        if (!status) throw Error("offline");
+        return { status, ok: status === 200, json: async () => {
+          if (data === null) throw SyntaxError("HTML");
+          return data;
+        } };
+      };
+      if (kind === "file") await byId["fw-files"].fire("click", { target: { closest: () => flash } });
+      else await button(kind === "erase" ? "Erase board" : "Detect CYD panel").fire("click");
+      const result = kind === "file" ? byId["fw-file-message"] :
+        page.created.find(node => /Connecting to (progress|detection)/.test(node.textContent));
+      await page.connect();
+      if (refusal) assert.match(result.textContent, /did not start|request failed/i);
+      else {
+        assert.doesNotMatch(result.textContent, /did not start|nothing was/i);
+        assert.match(result.textContent, /unknown|identify the work/i);
+      }
+    }
+  }
+});

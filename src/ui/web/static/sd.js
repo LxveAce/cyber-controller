@@ -14,7 +14,8 @@ function initSDImages() {
   let drives = [];
   let work = "";
   let socket;
-  let early = [];
+  const { display, driveUnknown, refused } = CCFirmwareDisplay;
+  let early = null;
   let permission = "";
   let activeDevice = "";
 
@@ -28,7 +29,7 @@ function initSDImages() {
   function refreshReview() {
     const pickedImage = selectedImage();
     const pickedDrive = selectedDrive();
-    write.disabled = !pickedImage || !pickedDrive || !!work || !!permission;
+    write.disabled = !pickedImage || !pickedDrive || !!work || !!early || !!permission;
     review.textContent = pickedImage && pickedDrive ?
       "Image: " + pickedImage.name + ". Drive: " + pickedDrive.device + " (" + pickedDrive.name +
       ", " + pickedDrive.bus + ", " + Math.round(pickedDrive.size / 1000000000) +
@@ -84,15 +85,21 @@ function initSDImages() {
   write.addEventListener("click", async function () {
     const pickedImage = selectedImage();
     const pickedDrive = selectedDrive();
-    if (!pickedImage || !pickedDrive || work) return;
+    if (!pickedImage || !pickedDrive || work || early) return;
     if (!window.confirm("Write " + pickedImage.name + " to " + pickedDrive.device + " (" +
       pickedDrive.name + ")?\n\nAll data on this drive will be overwritten. Cancellation waits for a safe stop.")) return;
     write.disabled = true;
+    display(status);
+    let sent = false;
+    early = [];
     status.textContent = "Starting image job…";
     if (!socket && window.io) {
       socket = window.io({ auth: { csrf: window.CSRF_TOKEN || "" },
         transports: ["polling"], upgrade: false });
       socket.on("sd_progress", receive);
+      socket.on("disconnect", () => {
+        if (work || activeDevice) status.textContent = driveUnknown;
+      });
     }
     try {
       if (!socket) throw new Error("Live job status is unavailable.");
@@ -101,6 +108,8 @@ function initSDImages() {
         socket.once("connect", function () { clearTimeout(timeout); resolve(); });
         socket.once("connect_error", function () { clearTimeout(timeout); reject(new Error("Could not connect to job status.")); });
       });
+      sent = true;
+      activeDevice = pickedDrive.device;
       const response = await fetch("/api/sd/write", {
         method: "POST", credentials: "same-origin",
         headers: { "Content-Type": "application/json", "X-CSRF-Token": window.CSRF_TOKEN || "" },
@@ -108,21 +117,30 @@ function initSDImages() {
           device: pickedDrive.device, confirm: true })
       });
       const result = await response.json();
-      if (!response.ok) throw new Error(result.message || result.error);
+      if (typeof result?.error === "string" || !response.ok) {
+        sent = !refused(result?.error, response.status);
+        throw new Error(result?.message || result?.error || "Image request refused.");
+      }
+      if (result?.device !== activeDevice || typeof result.work !== "string" || !result.work.trim()) {
+        throw new Error(driveUnknown);
+      }
       work = result.work;
-      activeDevice = result.device;
       profile.disabled = image.disabled = drive.disabled = findImages.disabled = findDrives.disabled = true;
       cancel.hidden = false;
-      status.textContent = "Image job started. Waiting for progress…";
-      early.forEach(receive);
-      early = [];
+      status.textContent = socket.connected ? "Image job started. Waiting for progress…" : driveUnknown;
+      const buffered = early;
+      early = null;
+      buffered.forEach(receive);
     } catch (error) {
-      status.textContent = String(error.message || error);
+      early = null;
+      activeDevice = "";
+      status.textContent = sent ? driveUnknown : String(error.message || error);
       refreshReview();
     }
   });
   cancel.addEventListener("click", async function () {
     if (!work) return;
+    const requested = work;
     cancel.disabled = true;
     try {
       const response = await fetch("/api/cancel", {
@@ -131,24 +149,31 @@ function initSDImages() {
         body: JSON.stringify({ port: activeDevice, work: work })
       });
       const result = await response.json();
+      if (work !== requested) return;
       status.textContent = result.message || (response.ok ? "Safe stop requested. Wait for the result." : result.error);
-    } catch (error) { status.textContent = String(error.message || error); }
-    finally { cancel.disabled = false; }
+    } catch (error) {
+      if (work === requested) status.textContent = String(error.message || error);
+    } finally {
+      if (work === requested) cancel.disabled = false;
+    }
   });
   function receive(event) {
-    if (!work) { early.push(event); return; }
-    if (event.work !== work || event.device !== activeDevice) return;
-    status.textContent = event.message || event.phase || "Working…";
-    if (event.done) {
-      status.textContent = event.verified ? "Readback verified. The card image matches." : event.message;
-      work = "";
-      activeDevice = "";
-      cancel.hidden = true;
-      profile.disabled = findImages.disabled = findDrives.disabled = false;
-      image.disabled = !images.length;
-      drive.disabled = !drives.length;
-      refreshReview();
+    if (!activeDevice || event.device !== activeDevice) return;
+    if (early) { early.push(event); return; }
+    if (!work || event.work !== work) return;
+    if (event.done !== true) {
+      status.textContent = event.message || event.phase || "Working…";
+      return;
     }
+    display(status, CCFirmwareEnd("sd-image", event));
+    cancel.disabled = false;
+    work = "";
+    activeDevice = "";
+    cancel.hidden = true;
+    profile.disabled = findImages.disabled = findDrives.disabled = false;
+    image.disabled = !images.length;
+    drive.disabled = !drives.length;
+    refreshReview();
   }
 }
 

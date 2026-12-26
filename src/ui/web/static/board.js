@@ -1,5 +1,7 @@
 (function () {
   "use strict";
+  const { display, refused } = CCFirmwareDisplay;
+  const lostReply = "The request did not return a result. The outcome is unknown. Check the board before trying again.";
   if (location.username || location.password) return;
 
   const picker = document.getElementById("dash-devices");
@@ -133,12 +135,16 @@
     const job = { port, work: null, early: [], sent: false };
     detection = job;
     syncSelection();
+    display(detectResult);
     detectResult.textContent = "Connecting to detection progress…";
     const socket = window.io({ auth: { csrf: window.CSRF_TOKEN || "" }, transports: ["polling"], upgrade: false });
 
-    function finish(words) {
+    function finish(words, details) {
       if (detection !== job) return;
-      if (syncSelection() === port) detectResult.textContent = words;
+      if (syncSelection() === port) {
+        if (details) display(detectResult, words, details);
+        else detectResult.textContent = words;
+      }
       detection = null;
       socket.disconnect();
       syncSelection();
@@ -151,22 +157,16 @@
         return;
       }
       if (update.work !== job.work) return;
-      if (!update.done) {
+      if (update.done !== true) {
         if (syncSelection() === port) detectResult.textContent = "Detecting panel on " + port + "…";
         return;
       }
-      if (update.firmware_changed === false) {
-        finish(typeof update.message === "string" && update.message ? update.message :
-          "Detection did not start. The firmware was not changed.");
-      } else if (update.status === "cyd" && typeof update.variant === "string" &&
-          typeof update.label === "string") {
-        finish("Detected " + update.label + ". For Marauder, choose the build matching " +
-          update.variant + " under Firmware. Confirm the board and build before flashing working firmware.");
-      } else if (update.status === "not_cyd") {
-        finish("Probe found no CYD display. Current firmware was replaced; flash working firmware again.");
-      } else {
-        finish("Panel unknown. Detection was inconclusive and firmware may have changed. Confirm the panel manually before choosing a build.");
-      }
+      const warning = update.firmware_changed === true ?
+        "Current firmware was replaced. Flash working firmware again." :
+        update.firmware_changed === false ? "Firmware unchanged." : "Firmware may have changed. Check the board.";
+      const guidance = update.variant ?
+        "For Marauder, choose the build matching " + update.variant + " under Firmware. Confirm the board and build before flashing." : "";
+      finish(CCFirmwareEnd("cyd-detect", update), [port, job.work, update.label, guidance, warning]);
     }
 
     socket.on("cyd_progress", progress);
@@ -187,10 +187,12 @@
           headers: { "Content-Type": "application/json", "X-CSRF-Token": window.CSRF_TOKEN || "" },
           body: JSON.stringify({ port, ...shown, confirm: true }),
         });
+        const answer = await response.json();
         if (detection !== job) return;
-        if (!response.ok) {
-          const error = await response.json().catch(() => null);
-          if (error && error.error === "board_changed") {
+        if (!response.ok || typeof answer?.error === "string") {
+          const error = answer?.error;
+          if (!refused(error, response.status)) return finish(lostReply);
+          if (error === "board_changed") {
             finish("Detection did not start. The board on " + port + " changed. Select it again.");
             return;
           }
@@ -198,8 +200,7 @@
             "Detection request failed. Check the selected port and try again.");
           return;
         }
-        const answer = await response.json();
-        if (!answer || answer.port !== port || !answer.work) {
+        if (!answer || answer.port !== port || typeof answer.work !== "string" || !answer.work.trim()) {
           finish("Detection response did not identify the work. Check the board before retrying.");
           return;
         }
@@ -224,12 +225,14 @@
     const job = { port, work: null, events: [], requestSent: false };
     erasure = job;
     syncSelection();
+    display(eraseResult);
     eraseResult.textContent = "Connecting to progress for " + port + "…";
     const socket = window.io({ auth: { csrf: window.CSRF_TOKEN || "" }, transports: ["polling"], upgrade: false });
 
     function finish(message) {
       if (erasure !== job) return;
-      eraseResult.textContent = message;
+      if (typeof message === "string") eraseResult.textContent = message;
+      else display(eraseResult, message, [port, job.work]);
       erasure = null;
       socket.disconnect();
       syncSelection();
@@ -242,10 +245,8 @@
         return;
       }
       if (event.work !== job.work) return;
-      if (event.done) {
-        if (event.success && event.started) finish("Erased the board on " + port + ".");
-        else if (event.started) finish("Erase started on " + port + " but did not finish. Check the board before using it again.");
-        else finish("Erase did not start on " + port + ". " + (event.busy ? "The port is busy." : "Check the board and try again."));
+      if (event.done === true) {
+        finish(CCFirmwareEnd("erase", event));
       } else {
         const percent = Number.isFinite(event.percent) ? Math.max(0, Math.min(100, event.percent)) + "%" : "in progress";
         eraseResult.textContent = "Erasing " + port + ": " + percent;
@@ -274,12 +275,14 @@
           headers: { "Content-Type": "application/json", "X-CSRF-Token": window.CSRF_TOKEN || "" },
           body: JSON.stringify({ port, ...shown, confirm: true }),
         });
+        const accepted = await response.json();
         if (erasure !== job) return;
-        if (!response.ok) {
-          const error = await response.json().catch(() => null);
-          if (error && error.error === "board_changed") {
+        if (!response.ok || typeof accepted?.error === "string") {
+          const error = accepted?.error;
+          if (!refused(error, response.status)) return finish(lostReply);
+          if (error === "board_changed") {
             finish("Erase did not start. The board on " + port + " changed. Select it again.");
-          } else if (response.status === 409 && error && error.error === "confirm_required") {
+          } else if (response.status === 409 && error === "confirm_required") {
             finish("Erase did not start on " + port + ". Confirmation was rejected.");
           } else if (response.status === 409) finish("Erase did not start on " + port + ". The port is busy.");
           else if (response.status === 401 || response.status === 403) finish("Erase did not start. Sign in again.");
@@ -287,9 +290,7 @@
           else finish("Erase did not start on " + port + ". Check the board and try again.");
           return;
         }
-        const accepted = await response.json();
-        if (erasure !== job) return;
-        if (!accepted || accepted.port !== port || typeof accepted.work !== "string" || !accepted.work) {
+        if (!accepted || accepted.port !== port || typeof accepted.work !== "string" || !accepted.work.trim()) {
           finish("The erase request returned no matching work ID. The outcome is unknown. Check the board before trying again.");
           return;
         }
@@ -342,12 +343,14 @@
     const job = { port, name, place, work: null, early: [], sent: false };
     fileJob = job;
     flash.disabled = true;
+    display(fileMessage);
     fileMessage.textContent = "Connecting to flash progress…";
     const socket = window.io({ auth: { csrf: window.CSRF_TOKEN || "" }, transports: ["polling"], upgrade: false });
 
-    function finish(words) {
+    function finish(words, details) {
       if (fileJob !== job) return;
-      fileMessage.textContent = words;
+      if (details) display(fileMessage, words, details);
+      else fileMessage.textContent = words;
       fileJob = null;
       flash.disabled = false;
       socket.disconnect();
@@ -360,16 +363,8 @@
         return;
       }
       if (update.work !== job.work) return;
-      if (update.done) {
-        if (update.success === true && update.wrote === true && update.verified === true) {
-          finish("Flashed and verified " + name + " on " + port + ".");
-        } else if (update.wrote === true && update.verified === false) {
-          finish("Wrote " + name + " on " + port + ", but verification was not confirmed. Check the board before using it.");
-        } else if (update.wrote === false) {
-          finish("Nothing was written to " + port + ". Check the file and board before trying again.");
-        } else {
-          finish("The result of writing to " + port + " is unknown. Check the board before trying again.");
-        }
+      if (update.done === true) {
+        finish(CCFirmwareEnd("flash-file", update), [name, port, job.work]);
       } else {
         const percent = Number.isFinite(update.percent) && update.percent >= 0 && update.percent <= 100 ?
           update.percent + "%" : "in progress";
@@ -395,10 +390,12 @@
           headers: { "Content-Type": "application/json", "X-CSRF-Token": window.CSRF_TOKEN || "" },
           body: JSON.stringify({ port, ...shown, name, place, confirm: true }),
         });
+        const accepted = await response.json();
         if (fileJob !== job) return;
-        if (!response.ok) {
-          const error = await response.json().catch(() => null);
-          if (error && error.error === "board_changed") {
+        if (!response.ok || typeof accepted?.error === "string") {
+          const error = accepted?.error;
+          if (!refused(error, response.status)) return finish(lostReply);
+          if (error === "board_changed") {
             finish("Flash did not start. The board on " + port + " changed. Select it again.");
           } else if (response.status === 401 || response.status === 403) {
             finish("Flash did not start. Sign in again or use this computer for a named address.");
@@ -408,9 +405,8 @@
           else finish("Flash did not start. Check the file, address and selected port.");
           return;
         }
-        const accepted = await response.json();
         if (!accepted || accepted.port !== port || accepted.status !== "flash-file" ||
-            typeof accepted.work !== "string" || !accepted.work) {
+            typeof accepted.work !== "string" || !accepted.work.trim()) {
           finish("The flash request returned no matching work ID. The outcome is unknown. Check the board.");
           return;
         }
