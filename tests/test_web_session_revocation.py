@@ -376,3 +376,22 @@ def test_connect_with_cookie_rotated_away_is_refused(monkeypatch):
     app.extensions["cc_web_credentials"].rotate_generation()
     stale = sio.test_client(app, flask_test_client=victim, auth={"csrf": victim_csrf})
     assert not stale.is_connected(), "a connect carrying a rotated-away generation must be refused"
+
+
+def test_only_a_real_disconnect_releases_the_shell_and_ends_revocation_tracking(monkeypatch):
+    monkeypatch.setenv("CC_WEB_HOST_SHELL", "1")
+    monkeypatch.setattr(webapp.host_shell, "HostShellSession", _FakeShell)
+    monkeypatch.setattr(_FakeShell, "instances", [])
+    app, sio = _make(host_shell=True)
+    owner, token, _ = _login(app)
+    page, csrf, _ = _login(app)
+    sock = sio.test_client(app, flask_test_client=page, auth={"csrf": csrf})
+    sock.emit("host_shell_open", {})
+    shell, = _FakeShell.instances
+
+    sock.emit("disconnect")
+    assert sock.is_connected()
+    assert not shell.killed
+    assert _change(owner, token).status_code == 200
+    assert not sock.is_connected()
+    assert shell.killed

@@ -5155,6 +5155,9 @@ def create_app(
     @socketio.on("disconnect")
     def on_ws_disconnect() -> None:
         sid = request.sid
+        # Socket.IO marks a real disconnect pending before calling this handler.
+        if socketio.server.manager.is_connected(sid, "/"):
+            return
         with _sids_lock:
             _connected_sids.pop(sid, None)
         # Socket.IO takes the socket out of every port's room as it goes.
