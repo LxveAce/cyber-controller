@@ -88,7 +88,7 @@
           ],
           [
             0,
-            "[ended] The work was cancelled, so the app ended cc2538-bsl. The app could not see the tool end, and it may still hold the port."
+            "[ended] The work was cancelled, so the app asked cc2538-bsl to end. The app could not see the tool end, and it may still hold the port."
           ],
           [
             0,
@@ -699,7 +699,7 @@
           ],
           [
             0,
-            "[ended] cc2538-bsl finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port."
+            "[ended] cc2538-bsl finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end, and it may still hold the port."
           ],
           [
             0,
@@ -878,7 +878,7 @@
           ],
           [
             0,
-            "[ended] cc2538-bsl printed nothing for 10 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port."
+            "[ended] cc2538-bsl printed nothing for 10 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port."
           ],
           [
             0,
@@ -1157,7 +1157,7 @@
           ],
           [
             0,
-            "[ended] The work was cancelled, so the app ended dfu-util. The app could not see the tool end."
+            "[ended] The work was cancelled, so the app asked dfu-util to end. The app could not see the tool end."
           ],
           [
             0,
@@ -1584,7 +1584,7 @@
           ],
           [
             0,
-            "[ended] dfu-util finished, but something it started kept its output open, so the app ended it. The app could not see the tool end."
+            "[ended] dfu-util finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end."
           ],
           [
             0,
@@ -1708,7 +1708,7 @@
           ],
           [
             0,
-            "[ended] dfu-util printed nothing for 10 minutes, so the app ended it. The app could not see the tool end."
+            "[ended] dfu-util printed nothing for 10 minutes, so the app asked it to end. The app could not see the tool end."
           ],
           [
             0,
@@ -1937,7 +1937,7 @@
           ],
           [
             0,
-            "[ended] The work was cancelled, so the app ended hackrf_spiflash. The app could not see the tool end."
+            "[ended] The work was cancelled, so the app asked hackrf_spiflash to end. The app could not see the tool end."
           ],
           [
             0,
@@ -2364,7 +2364,7 @@
           ],
           [
             0,
-            "[ended] hackrf_spiflash finished, but something it started kept its output open, so the app ended it. The app could not see the tool end."
+            "[ended] hackrf_spiflash finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end."
           ],
           [
             0,
@@ -2488,7 +2488,7 @@
           ],
           [
             0,
-            "[ended] hackrf_spiflash printed nothing for 10 minutes, so the app ended it. The app could not see the tool end."
+            "[ended] hackrf_spiflash printed nothing for 10 minutes, so the app asked it to end. The app could not see the tool end."
           ],
           [
             0,
@@ -2769,7 +2769,7 @@
           ],
           [
             0,
-            "[ended] The work was cancelled, so the app ended adafruit-nrfutil. The app could not see the tool end, and it may still hold the port."
+            "[ended] The work was cancelled, so the app asked adafruit-nrfutil to end. The app could not see the tool end, and it may still hold the port."
           ],
           [
             0,
@@ -3252,7 +3252,7 @@
           ],
           [
             0,
-            "[ended] adafruit-nrfutil finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port."
+            "[ended] adafruit-nrfutil finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end, and it may still hold the port."
           ],
           [
             0,
@@ -3397,7 +3397,7 @@
           ],
           [
             0,
-            "[ended] adafruit-nrfutil printed nothing for 10 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port."
+            "[ended] adafruit-nrfutil printed nothing for 10 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port."
           ],
           [
             0,
@@ -3638,7 +3638,7 @@
           ],
           [
             0,
-            "[ended] The work was cancelled, so the app ended adafruit-nrfutil. The app could not see the tool end."
+            "[ended] The work was cancelled, so the app asked adafruit-nrfutil to end. The app could not see the tool end."
           ],
           [
             0,
@@ -3974,7 +3974,7 @@
           ],
           [
             0,
-            "[ended] adafruit-nrfutil finished, but something it started kept its output open, so the app ended it. The app could not see the tool end."
+            "[ended] adafruit-nrfutil finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end."
           ],
           [
             0,
@@ -4126,7 +4126,7 @@
           ],
           [
             0,
-            "[ended] adafruit-nrfutil printed nothing for 10 minutes, so the app ended it. The app could not see the tool end."
+            "[ended] adafruit-nrfutil printed nothing for 10 minutes, so the app asked it to end. The app could not see the tool end."
           ],
           [
             0,
@@ -4487,7 +4487,7 @@
           ],
           [
             0,
-            "[ended] The work was cancelled, so the app ended qFlipper-cli. The app could not see the tool end, and it may still hold the port."
+            "[ended] The work was cancelled, so the app asked qFlipper-cli to end. The app could not see the tool end, and it may still hold the port."
           ],
           [
             0,
@@ -5083,7 +5083,7 @@
           ],
           [
             0,
-            "[ended] qFlipper-cli finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port."
+            "[ended] qFlipper-cli finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end, and it may still hold the port."
           ],
           [
             0,
@@ -5244,7 +5244,7 @@
           ],
           [
             0,
-            "[ended] qFlipper-cli printed nothing for 10 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port."
+            "[ended] qFlipper-cli printed nothing for 10 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port."
           ],
           [
             0,
@@ -5281,7 +5281,7 @@
           ],
           [
             0,
-            "[ended] qFlipper-cli printed nothing for 10 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port."
+            "[ended] qFlipper-cli printed nothing for 10 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port."
           ],
           [
             0,
@@ -7296,7 +7296,7 @@
           ],
           [
             0,
-            "[ended] ImageTool.exe finished, but something it started kept its output open, so the app ended it. The app could not see the tool end, and it may still hold the port."
+            "[ended] ImageTool.exe finished, but something it started kept its output open, so the app asked it to end. The app could not see the tool end, and it may still hold the port."
           ],
           [
             0,
@@ -7500,7 +7500,7 @@
           ],
           [
             0,
-            "[ended] ImageTool.exe printed nothing for 10 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port."
+            "[ended] ImageTool.exe printed nothing for 10 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port."
           ],
           [
             0,
@@ -7802,7 +7802,7 @@
           ],
           [
             0,
-            "[ended] ImageTool.exe ran for 5 minutes, so the app ended it. The app could not see the tool end, and it may still hold the port."
+            "[ended] ImageTool.exe ran for 5 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port."
           ],
           [
             0,
