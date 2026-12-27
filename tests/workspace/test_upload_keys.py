@@ -1,0 +1,302 @@
+"""The upload key editor through the signed-in workspace and Share routes."""
+
+import json
+import logging
+import sys
+from contextlib import contextmanager
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+import pytest
+
+from src.config import settings
+from src.core import diagnostics, redaction
+from src.core.storage import paths
+from src.core.uploads import queue
+from src.core.uploads.ledger import Ledger
+from src.core.uploads.wardrift import WardriftProvider
+from src.security.audit_trail import AuditTrail
+from src.ui.web import gate_api
+from src.ui.web.uploads_api import KEY_FIELDS, SERVICES
+from tests.test_uploads_core import Service, queue_for, survey
+from tests.workspace.bench import INVOKE, Bench
+from tests.workspace.test_wire_appearance import workspace
+
+READ = "uploadKeys.read"
+SAVE = "uploadKeys.save"
+LABELS = ("WiGLE", "WDG Wars", "Wardrift")
+
+
+def offline(*args, **kwargs):
+    pytest.fail("Unexpected network contact")
+
+
+@contextmanager
+def editor(root):
+    file = paths.file
+    with (patch.object(paths, "file", lambda name: root / "settings.json"
+                       if name == "settings" else file(name)),
+          workspace(root) as (app, client, headers),
+          patch("socket.socket.connect", offline),
+          patch("socket.getaddrinfo", offline)):
+        settings.patch_settings({"uploads": {"wardrift_sequence": 42,
+                                             "wardrift_reporter": "reporter"}})
+        field = app.extensions["cc_field"]
+        providers = {name: queue.ServiceProvider(name, settings.load_settings, transport=offline)
+                     for name in ("wigle", "wdgwars")}
+        providers["wardrift"] = WardriftProvider(settings.load_settings, transport=offline)
+        field._services["uploads"] = queue.UploadQueue(
+            Ledger(root / "ledger.json"), settings.load_settings, field.audit, providers)
+        yield Bench(client, "preferences"), field, headers
+
+
+@pytest.fixture
+def keys(tmp_path):
+    with editor(tmp_path) as opened:
+        yield opened
+
+
+def rows(bench):
+    reply = bench.send(READ)
+    assert reply.state == "done"
+    return reply.result["services"]
+
+
+@pytest.mark.parametrize("service,label", zip(SERVICES, LABELS))
+def test_save_and_replace_one_key(keys, service, label):
+    bench, _, _ = keys
+    listed = rows(bench)
+    assert [row["id"] for row in listed] == list(SERVICES)
+    row = listed[SERVICES.index(service)]
+    assert row["now"] == "No key."
+    assert row["save"]["label"] == f"Save a {label} key"
+    path = paths.file("settings")
+    expected = json.loads(path.read_text())
+    for value, act in [("a" * 4, "Save this"), ("b" * 200, "Replace the saved")]:
+        before = path.read_bytes()
+        pending = bench.send(row["save"], key="  " + value + " ", confirm=False)
+        assert pending.status == 428 and f"{act} {label} key" in pending.review
+        assert "at once if one is running" in pending.review
+        assert path.read_bytes() == before
+        saved = bench.send(row["save"], key="  " + value + " ")
+        assert saved.state == "done" and saved.result == "Saved."
+        expected["uploads"][KEY_FIELDS[service]] = value
+        assert json.loads(path.read_text()) == expected
+        row = rows(Bench(bench.client, "preferences"))[SERVICES.index(service)]
+        state = bench.client.get("/api/uploads/state").json
+        assert state["services"][service]["configured"]
+        assert row["now"] == "Key saved."
+        assert row["save"]["label"] == f"Replace the {label} key"
+
+
+def event(bench, command, **fields):
+    return dict(id=command, request=fields, documentId=bench.document,
+                revision=bench.boot["revision"], registryRevision=bench.snapshot()["revision"])
+
+
+def review(bench, headers, data):
+    reply = bench.client.post(INVOKE, json=data, headers=headers)
+    assert reply.status_code == 428
+    return headers | {"X-Workspace-Decision": reply.json["decision"],
+                      "X-Workspace-Confirm": "true"}
+
+
+@pytest.mark.parametrize("value", ["", "   ", "abc", " a ", "x" * 201, "ab cd", "••••", "ab\ncd"])
+def test_reject_invalid_keys(keys, value):
+    bench, _, _ = keys
+    path = paths.file("settings")
+    before = path.read_bytes()
+    answer = bench.send(SAVE, service="wigle", key=value)
+    assert (answer.code, answer.field) == ("invalid", "key")
+    if value:
+        assert "4 to 200 characters" in answer.reason
+    assert path.read_bytes() == before
+
+
+def test_missing_key_and_unknown_service(keys):
+    bench, _, headers = keys
+    with patch.object(settings, "patch_settings", side_effect=offline):
+        for fields in [dict(service="wigle"), dict(service="elsewhere", key="abcd")]:
+            result = bench.client.post(INVOKE, json=event(bench, SAVE, **fields), headers=headers)
+            assert result.status_code == (400 if "key" in fields else 409)
+            assert result.json["refused"]
+
+
+def test_unreadable_blank_and_refused(keys):
+    bench, _, _ = keys
+    settings.patch_settings({"uploads": {"wigle_token": 9, "wdgwars_token": "   "}})
+    broken, blank, _ = rows(bench)
+    assert broken["now"] == "The saved key could not be read."
+    assert broken["save"]["label"] == "Replace the WiGLE key"
+    assert blank["now"] == "No key."
+    with patch("builtins.open", side_effect=PermissionError):
+        for row in rows(bench):
+            assert row["now"] == "Unknown. The settings file cannot be opened."
+            assert row["save"] is None
+        assert bench.send(broken["save"], key="newkey").code == "unavailable"
+
+
+@pytest.mark.parametrize("case", ["save", "replace", "clear", "other", "input", "role"])
+def test_confirmation_binds_one_service_and_this_request(keys, case, monkeypatch):
+    bench, field, headers = keys
+    if case != "save":
+        settings.patch_settings({"uploads": {"wigle_token": "earlier"}})
+    data = event(bench, SAVE, service="wigle", key="proposed")
+    confirm = review(bench, headers, data)
+    if case == "role":
+        monkeypatch.setattr(field, "local_only", False)
+    elif case == "input":
+        data["request"]["key"] = "different"
+    elif case == "clear":
+        assert bench.client.delete("/api/uploads/keys/wigle", headers=headers).status_code == 200
+    else:
+        name = "wardrift" if case == "other" else "wigle"
+        reply = bench.client.post("/api/uploads/keys", headers=headers,
+                                  json=dict(service=name, key="elsewhere"))
+        assert reply.status_code == 200
+    path = paths.file("settings")
+    before = path.read_bytes()
+    reply = bench.client.post(INVOKE, json=data, headers=confirm)
+    if case == "other":
+        assert reply.status_code == 200
+        assert settings.load_settings()["uploads"]["wardrift_key"] == "elsewhere"
+    else:
+        assert reply.json["refused"] and path.read_bytes() == before
+
+
+@pytest.mark.parametrize("case", ["viewer", "forwarded", "network", "csrf"])
+def test_access(keys, case, monkeypatch):
+    bench, field, headers = keys
+    events = [event(bench, READ), event(bench, SAVE, service="wigle", key="newkey")]
+    if case == "viewer":
+        monkeypatch.setattr(gate_api, "state", lambda: {"locked": True})
+    elif case == "forwarded":
+        headers = headers | {"X-Forwarded-For": "192.0.2.1"}
+    elif case == "network":
+        monkeypatch.setattr(field, "local_only", False)
+    else:
+        headers = {}
+    for data in events:
+        assert bench.client.post(INVOKE, json=data, headers=headers).status_code == 403
+
+
+def test_newer_key_at_the_last_check_wins(keys, monkeypatch):
+    bench, field, headers = keys
+    data = event(bench, SAVE, service="wigle", key="newkey")
+    confirm = review(bench, headers, data)
+
+    def change_at_start(action, **details):
+        if action == "workspace_started":
+            settings.patch_settings({"uploads": {"wigle_token": "later"}})
+
+    monkeypatch.setattr(field, "audit", change_at_start)
+    result = bench.client.post(INVOKE, json=data, headers=confirm)
+    assert result.json["code"] == "stale"
+    assert settings.load_settings()["uploads"]["wigle_token"] == "later"
+
+
+def test_write_held_in_memory(keys):
+    bench, _, _ = keys
+    write = settings.patch_settings
+
+    def held(changes):
+        with patch("builtins.open", side_effect=PermissionError):
+            return write(changes)
+
+    with patch.object(settings, "patch_settings", held):
+        answer = bench.send(SAVE, service="wigle", key="proposed")
+    assert answer.result == "Only until the app closes. The settings file cannot be written."
+    assert rows(bench)[0]["save"] is None
+
+
+OLD, NEW, OTHER, FAULT = "old-J7zP", "new-T9xW", "other-G4qN", "error-F2uR"
+
+
+def clean(surface, control):
+    assert control in surface
+    for marker in (OLD, NEW, OTHER, FAULT):
+        assert marker not in surface and marker[-4:] not in surface
+
+
+@pytest.mark.parametrize("ending", ["before", "after", "success"])
+def test_private_surfaces(keys, ending, monkeypatch, caplog):
+    bench, field, _ = keys
+    settings.patch_settings({"uploads": {"wigle_token": OLD, "wardrift_key": OTHER}})
+    write = settings.patch_settings
+    trail = AuditTrail()
+    monkeypatch.setattr(field, "audit", lambda action, **info: trail.record(action, info))
+    handler = diagnostics.RingLogHandler()
+    monkeypatch.setattr(diagnostics, "_RING", handler)
+    replies = []
+    open_request = bench.client.open
+
+    def tracked(*args, **kwargs):
+        reply = open_request(*args, **kwargs)
+        replies.append(reply)
+        return reply
+
+    def fail(changes):
+        if ending == "after":
+            write(changes)
+        raise OSError(FAULT + NEW)
+
+    monkeypatch.setattr(bench.client, "open", tracked)
+    if ending != "success":
+        monkeypatch.setattr(settings, "patch_settings", fail)
+    root = logging.getLogger()
+    root.addHandler(handler)
+    try:
+        root.warning("editor checkpoint")
+        offer = rows(bench)[0]["save"]
+        answer = bench.send(offer, key="  " + NEW + "  ")
+        assert answer.state == {"before": "refused", "after": "unknown", "success": "done"}[ending]
+        expected = OLD if ending == "before" else NEW
+        assert settings.load_settings()["uploads"]["wigle_token"] == expected
+        if ending == "before":
+            assert answer.code == "unavailable" and "earlier choice holds" in answer.reason
+        clean(str(bench.unseen()), SAVE)
+    finally:
+        root.removeHandler(handler)
+    report = diagnostics.build_report("", facts={}, logs="this_run", known=redaction.Known())
+    clean(report.text, "editor checkpoint")
+    clean(caplog.text, "editor checkpoint")
+    clean(str(trail.entries), "workspace_started")
+    assert any(r.status_code == 428 for r in replies)
+    for reply in replies:
+        clean(str(reply.headers), "Content-Type")
+        clean(reply.get_data(as_text=True), "{")
+    with pytest.raises(AssertionError):
+        clean("control " + NEW[-4:], "control")
+
+
+def test_save_does_not_start_a_pass_but_a_running_pass_sees_the_key(keys, tmp_path):
+    bench, field, _ = keys
+    settings.patch_settings({"uploads": {"wdgwars_token": "oldkey", "wigle_token": "testkey"}})
+    transport = Service((401, {}), (200, {"success": True}), (200, {"ok": True}))
+
+    def sending(*args):
+        if len(transport.asked) == 1:
+            assert bench.send(SAVE, service="wdgwars", key="during").state == "done"
+        return transport(*args)
+
+    work = queue_for(tmp_path, sending, load=settings.load_settings)
+    field._services["uploads"] = work
+    path = survey(tmp_path)
+    work.enqueue([path], ["wdgwars"], user="operator", confirmed=True)
+    assert work.wait_idle(10) and work.state()["services"]["wdgwars"]["blocked"]
+    with patch.object(work, "_wake", side_effect=offline):
+        assert bench.send(SAVE, service="wdgwars", key="first").state == "done"
+        assert len(transport.asked) == 1
+        assert bench.send(SAVE, service="wdgwars", key="oldkey").state == "done"
+    work.enqueue([path], ["wigle"], user="operator", confirmed=True)
+    assert work.wait_idle(10) and len(transport.asked) == 3
+    assert "during" in transport.asked[-1][2].values()
+
+
+if __name__ == "__main__":
+    from tests.workspace.panel_shell import respond
+
+    with TemporaryDirectory() as folder, editor(Path(folder)) as (bench, _, _):
+        for line in sys.stdin:
+            print(json.dumps(respond(bench.client, json.loads(line))), flush=True)

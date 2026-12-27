@@ -1,0 +1,134 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const {open} = require("./panel-page.cjs");
+
+const path = "/work/settings/preferences";
+const server = "tests.workspace.test_upload_keys";
+const labels = ["WiGLE", "WDG Wars", "Wardrift"];
+const old = "old-J7zP", fresh = "new-T9xW", other = "other-G4qN", fault = "error-F2uR";
+
+function clean(value, control) {
+  const text = JSON.stringify(value);
+  assert.ok(text.includes(control), "missing control " + control);
+  for (const marker of [old, fresh, other, fault]) {
+    assert.ok(!text.includes(marker) && !text.includes(marker.slice(-4)), "private text escaped");
+  }
+}
+
+function inspectPanel() {
+  let kit;
+  Object.defineProperty(window, "CCPanel", {configurable: true, get: () => kit, set(value) {
+    kit = {...value, mounter(description, slug, name) {
+      const mount = value.mounter(description, slug, name);
+      return (host, context) => {
+        if (name === "upload-keys") window.keyContext = context;
+        return mount(host, context);
+      };
+    }};
+  }});
+}
+
+const section = page => page.locator("section:has(> h2:text-is('Upload keys'))");
+const button = (page, name) => section(page).getByRole("button", {name: new RegExp("^" + name)});
+const box = page => section(page).getByLabel("New key", {exact: true});
+const dialog = page => page.locator("dialog[open]");
+const choose = (page, name) => dialog(page).getByRole("button", {name, exact: true}).click();
+
+test("save and replace one upload key at a time", {timeout: 120000}, async t => {
+  const {page, errors, invokes} = await open(t, {path, server, hasTouch: true, init: inspectPanel});
+  const panel = section(page), key = box(page);
+  const logs = [];
+  page.on("console", entry => logs.push(entry.text()));
+  await page.evaluate(() => {
+    console.info("checkpoint");
+    localStorage.setItem("check", "localCheckpoint");
+    sessionStorage.setItem("check", "sessionCheckpoint");
+  });
+  await panel.waitFor();
+  assert.equal(await key.getAttribute("type"), "password");
+  assert.equal(await panel.locator("input[type=password]").count(), 1);
+  assert.match(await panel.innerText(), /not encrypted/);
+  await button(page, "Save a WiGLE key").tap();
+  assert.ok(await key.evaluate(node => document.activeElement === node));
+  assert.ok(!invokes.some(entry => entry.id === "uploadKeys.save"));
+  for (const label of labels) {
+    const save = button(page, "Save a " + label + " key");
+    const replace = button(page, "Replace the " + label + " key");
+    await key.fill(label === "WiGLE" ? old : other);
+    await save.tap();
+    await dialog(page).waitFor();
+    clean(await dialog(page).innerText(), "[withheld]");
+    assert.equal(await key.inputValue(), "");
+    await choose(page, "Confirm");
+    await replace.waitFor();
+    await page.reload();
+    await replace.waitFor();
+    for (const action of ["Cancel", "Confirm"]) {
+      await key.fill("  " + fresh + "  ");
+      const requests = await page.evaluate(() => window.keyContext.requests);
+      clean(requests, "uploadKeys.read");
+      assert.ok(!("uploadKeys.save" in requests));
+      await replace.click();
+      await dialog(page).waitFor();
+      clean(await dialog(page).innerText(), "Replace the saved " + label);
+      assert.equal(await key.inputValue(), "");
+      await choose(page, action);
+      await dialog(page).waitFor({state: "hidden"});
+      if (action === "Confirm") await panel.getByText("Saved.", {exact: true}).waitFor();
+      assert.equal(await key.inputValue(), "");
+    }
+    await panel.locator(".ws-raw summary").click();
+    const raw = panel.locator(".ws-raw pre");
+    await raw.getByText(/uploadKeys/).waitFor();
+    clean(await raw.innerText(), "results");
+    clean(await panel.innerHTML(), "Upload keys");
+    await panel.locator(".ws-raw summary").click();
+  }
+  await key.fill("  " + fresh + "  ");
+  await page.locator("#menus").getByRole("menuitem", {name: "Tools", exact: true}).click();
+  for (const label of ["Settings", "Upload keys"]) {
+    await page.getByRole("menu").getByText(label, {exact: true}).click();
+  }
+  clean(await page.getByRole("menu").allTextContents(), "Save key");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Control+k");
+  const search = page.getByRole("combobox", {name: "Find a page or command"});
+  await search.fill("Save key");
+  await page.getByRole("option", {name: /^Save key/}).first().waitFor();
+  clean(await page.getByRole("option").allTextContents(), "Save key");
+  await page.keyboard.press("Escape");
+  clean(await page.evaluate(() => ({...sessionStorage})), "sessionCheckpoint");
+  clean(await page.evaluate(() => ({...localStorage})), "localCheckpoint");
+  clean(logs, "checkpoint");
+  clean(invokes.map(entry => entry.reply), "withheld");
+  assert.throws(() => clean([fresh.slice(-4)], "["), /private text escaped/);
+  assert.deepEqual(errors, []);
+});
+
+test("a lost reply leaves the key saved and no private text in the pending record", async t => {
+  const {page, errors} = await open(t, {path, server});
+  await box(page).fill("  " + fresh + "  ");
+  await button(page, "Save a WiGLE key").click();
+  await dialog(page).waitFor();
+  await page.evaluate(() => {
+    const fetch = window.fetch;
+    window.fetch = async (...args) => {
+      const reply = await fetch(...args);
+      if (reply.url.endsWith("/api/work/invoke")) {
+        window.fetch = fetch;
+        window.pending = {...sessionStorage};
+        throw new TypeError("Lost reply");
+      }
+      return reply;
+    };
+  });
+  await choose(page, "Confirm");
+  await section(page).locator("p[data-family='uploadKeys.save']").getByText(/State unknown/).waitFor();
+  clean(await page.evaluate(() => window.pending), "Save key");
+  await page.reload();
+  await button(page, "Replace the WiGLE key").waitFor();
+  clean(await page.locator("body").innerText(), "Key saved.");
+  assert.deepEqual(errors, []);
+});
