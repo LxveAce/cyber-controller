@@ -16,7 +16,6 @@ from __future__ import annotations
 import contextlib
 import functools
 import gc
-import importlib
 import importlib.util
 import logging
 import os
@@ -98,12 +97,12 @@ def writable_and_again(function, path, _error) -> None:
 def _isolate_home() -> Path:
     """Give the whole session a throwaway home directory, before any ``src`` module is imported.
 
-    Many modules compute their data paths from ``Path.home()`` at import time
+    The default data folder is under ``Path.home()``
     (``~/.cyber-controller`` for the access gate, vault, secure container, web credentials,
     settings and macros). Run against the real home, the suite writes failed-login counters into
     the developer's own access gate, creates vault files there, and the duress-wipe tests delete
     the real ``~/.cyber-controller/secure``. Redirecting the home here, at conftest import, is the
-    one place early enough to cover every one of those module constants.
+    one place early enough to cover imports as well as test bodies.
 
     Several data folders can also be moved with a ``CC_`` environment variable (the vault, the
     gate configuration, tools, wordlists, map tiles). One left set in the shell that started the
@@ -185,19 +184,6 @@ def _isolate_captures_dir(tmp_path, monkeypatch):
     monkeypatch.setenv("CC_CAPTURES_DIR", str(tmp_path / "captures"))
 
 
-@pytest.fixture(scope="session", autouse=True)
-def _load_the_modules_that_fix_a_path():
-    """Load the modules that work a path out when they are loaded, before any test runs.
-
-    A test can move the data folder with ``CC_DATA_DIR``. A module that is loaded for the first
-    time in such a test would keep that test's folder for the rest of the run.
-    """
-    for name in ("src.config.settings", "src.core.firmware_vault", "src.core.install",
-                 "src.core.macro_recorder", "src.security.physical_key",
-                 "src.security.secure_store", "src.security.vault", "src.security.web_auth"):
-        importlib.import_module(name)
-
-
 @pytest.fixture(autouse=True)
 def _root_has_the_throwaway_home(monkeypatch):
     """Give root the throwaway home too.
@@ -213,17 +199,7 @@ def _root_has_the_throwaway_home(monkeypatch):
 
 @pytest.fixture()
 def data_root(tmp_path, monkeypatch):
-    """Move the app's data folder to an empty one for this test, and give its path.
-
-    What still answers under the throwaway home: the names that are filled when their module is
-    loaded (``settings.SETTINGS_DIR`` and ``SETTINGS_PATH``, ``_CONFIG_DIR`` of ``install``,
-    ``web_auth`` and ``physical_key``, ``web_auth._SECRET_KEY_FILE`` and ``_WEB_AUTH_FILE``,
-    ``vault._DEFAULT_DIR``, ``secure_store._DIR`` and ``_MACRO_DIR``,
-    ``firmware_vault._DEFAULT_VAULT_DIR``, ``macro_recorder._DEFAULT_MACROS_DIR``) and the getters
-    built on them: ``install.config_dir`` and the eight folders of ``install``, ``vault._dir``,
-    ``physical_key._config_path`` and ``secure_store.container_dir``. A test of one of those
-    replaces the name.
-    """
+    """Move the app's data folder to an empty one for this test, and give its path."""
     root = tmp_path / "data"
     monkeypatch.setenv("CC_DATA_DIR", str(root))
     return root
