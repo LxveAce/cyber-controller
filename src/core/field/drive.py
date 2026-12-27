@@ -4,16 +4,24 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from .codec import (
-    Record, boolean, checked, choice, epoch, filename, integer, note, optional,
-    pattern, sequence, text,
+    Record,
+    boolean,
+    checked,
+    choice,
+    epoch,
+    filename,
+    integer,
+    note,
+    optional,
+    pattern,
+    sequence,
+    text,
 )
 from .source import FileKind, SourceFile, SourceRef, sha256_digest
 
-
 _STEM = pattern(r"[0-9]{8}-[0-9]{6}(?:-[0-9]+)?")
-_COUNTS = frozenset((
-    "wifi", "ble", "bt", "aircraft", "mesh", "alerts", "rows", "placed",
-    "unplaced", "ignored", "dropped",
+_OTHER_COUNTS = frozenset((
+    "rows", "placed", "unplaced", "ignored", "dropped",
     "alert_delayed", "alert_dropped", "alert_suppressed",
 ))
 
@@ -24,9 +32,12 @@ def _session_id(value):
 
 
 def _counts(value):
+    from .drive_sources import count_keys
+
     if not isinstance(value, dict):
         raise ValueError("expected counts")
-    return {k: integer(v) for k, v in value.items() if k in _COUNTS}
+    allowed = count_keys() | _OTHER_COUNTS
+    return {k: integer(v) for k, v in value.items() if k in allowed}
 
 
 @dataclass(frozen=True)

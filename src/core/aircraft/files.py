@@ -243,7 +243,7 @@ class Recovery:
             note = f"Recovered from aircraft journal with SHA-256 {item.journal_digest}."
             originals.append(replace(saved, kind=kind, schema=kind.value, rows_ok=item.rows,
                                      notes=(note,)))
-            sources.append(SourceRef("qm_file", saved.sha256[:16], "recovery", None, False))
+            sources.append(SourceRef("qm_file", saved.sha256[:16], via="recovery"))
         snapshot = [plane.to_json() for plane in self.planes.values()]
         store.write_snapshot(session.id, "aircraft", snapshot)
         saved = replace(session, files=tuple(originals), sources=tuple(sources), state="stopped",

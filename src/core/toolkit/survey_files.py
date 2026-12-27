@@ -108,7 +108,7 @@ def _observation(values: dict, source: SourceRef) -> tuple[Observation, str]:
 def _collect(format_name: str, version: str, source: str, records) -> SurveyFile:
     accepted = []
     rejected = []
-    ref = SourceRef("import", source, "", None, False)
+    ref = SourceRef("import", source)
     for number, values in records:
         if len(accepted) + len(rejected) >= MAX_ROWS:
             raise ValueError("survey row limit exceeded")

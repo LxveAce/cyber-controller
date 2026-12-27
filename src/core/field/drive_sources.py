@@ -8,6 +8,7 @@ from . import streams
 from .aircraft import Aircraft
 from .alert import Alert
 from .codec import boolean
+from .hub import OTHER_CHANNELS
 from .mesh import MeshPacket, MeshPeer
 from .observation import FrameEvent, Observation
 from .source import SourceRef
@@ -189,7 +190,7 @@ def check() -> None:
         if owned.intersection(spec.families):
             raise ValueError(f"duplicate source family for {spec.name}")
         owned.update(spec.families)
-    records = {}
+    records = dict(OTHER_CHANNELS)
     counts = {}
     for feed in (*_feeds(), ALERT):
         if records.setdefault(feed.channel, feed.record) is not feed.record:

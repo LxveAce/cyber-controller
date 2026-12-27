@@ -160,7 +160,7 @@ class Pair:
                                      notes=("Radio preview SHA-256 " + self.review["proof"] + ".",)))
         stream = "aircraft" if self.family == "aircraft" else "mesh_nodes"
         store.write_snapshot(session.id, stream, [row.to_json() for row in self.rows])
-        source = SourceRef("import", self.review["proof"][:16], "radio", None, False)
+        source = SourceRef("import", self.review["proof"][:16], via="radio")
         store.save(replace(session, files=tuple(originals), sources=(source,), state="stopped",
                            stopped_at=time.time(), counts={"rows": 0, self.family: len(self.rows)},
                            row_policy="full"))

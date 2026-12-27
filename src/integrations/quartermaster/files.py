@@ -54,7 +54,7 @@ def filename_kind(name: str) -> FileKind:
 
 
 def source_ref(file: SourceFile) -> SourceRef:
-    return SourceRef("qm_file", file.sha256[:16], "", None, False)
+    return SourceRef("qm_file", file.sha256[:16])
 
 
 def _observation(row, source):

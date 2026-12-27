@@ -1,12 +1,24 @@
 """Origins of field data and the lifecycle shared by drive sources."""
 
-from dataclasses import dataclass
+from dataclasses import KW_ONLY, dataclass
 from enum import StrEnum
 from typing import Protocol, runtime_checkable
 
 from .codec import (
-    Record, boolean, checked, choice, epoch, filename, identifier, integer,
-    mapping, note, optional, pattern, sequence, text,
+    Record,
+    boolean,
+    checked,
+    choice,
+    epoch,
+    filename,
+    identifier,
+    integer,
+    mapping,
+    note,
+    optional,
+    pattern,
+    sequence,
+    text,
 )
 
 
@@ -34,16 +46,35 @@ def _host_label(value):
     return value
 
 
+def _family(value):
+    from .drive_sources import families
+
+    if not isinstance(value, str) or value not in families():
+        raise ValueError("invalid choice")
+    return value
+
+
 @dataclass(frozen=True)
 class SourceRef(Record):
-    family: str = checked(choice(
-        "host_wifi", "host_ble", "deepscan", "board", "qm_node", "qm_file",
-        "import", "sdr", "aircraft", "lora", "dragon",
-    ))
+    family: str = checked(_family)
     id: str = checked(identifier)
+    _: KW_ONLY
     via: str = checked(text, default="")
     hops: int | None = checked(optional(integer), default=None)
     air: bool = checked(boolean, default=False)
+
+    def __init__(self, family: str, id: str, *legacy, via: str = "",
+                 hops: int | None = None, air: bool = False):
+        # Only the complete original signature predates the optional details.
+        if legacy:
+            if len(legacy) != 3 or via != "" or hops is not None or air is not False:
+                raise TypeError("Pass via, hops and air by keyword.")
+            via, hops, air = legacy
+        object.__setattr__(self, "family", family)
+        object.__setattr__(self, "id", id)
+        object.__setattr__(self, "via", via)
+        object.__setattr__(self, "hops", hops)
+        object.__setattr__(self, "air", air)
 
 
 @dataclass(frozen=True)

@@ -1,4 +1,6 @@
 import ast
+import subprocess
+import sys
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,6 +13,7 @@ from src.core.drive.store import SessionStore
 from src.core.field import drive_sources as ds
 from src.core.field import streams
 from src.core.field.aircraft import Aircraft
+from src.core.field.drive import DriveSession
 from src.core.field.hub import FieldHub
 from src.core.field.mesh import MeshPacket, MeshPeer
 from src.core.field.observation import FrameEvent, Observation
@@ -49,13 +52,14 @@ def declare(monkeypatch, spec):
     monkeypatch.setattr(ds, "DRIVE_SOURCES", (*ds.DRIVE_SOURCES, spec))
 
 
-@pytest.mark.parametrize("case", ["name", "family", "other", "channel", "keeps", "count"])
+@pytest.mark.parametrize("case", ["name", "family", "other", "channel", "reserved", "keeps", "count"])
 def test_invalid_source(monkeypatch, case):
     bad = {
         "name": replace(extra(), name="boards"),
         "family": replace(extra(), families=("host_wifi",)),
         "other": replace(extra(), families=("import",)),
         "channel": extra(ds.Feed("frame", dict)),
+        "reserved": extra(ds.Feed("status", Observation)),
         "keeps": extra(ds.Feed("other", Aircraft, replace(streams.AIRCRAFT))),
         "count": extra(ds.Feed("other", MeshPacket, streams.MESH_PACKETS, "aircraft")),
     }[case]
@@ -190,3 +194,64 @@ def test_review_validation(drive, name, key, valid, invalid):
     assert response.json["requested"][name][key] == valid
     data[name][key] = invalid
     assert client.post(url, json=data).status_code == 400
+
+
+@pytest.mark.parametrize("module", ["source", "drive", "alert", "hub", "drive_sources"])
+def test_import_first(module):
+    subprocess.run([sys.executable, "-c", f"import src.core.field.{module}"], check=True)
+
+
+@pytest.mark.parametrize("tail", [(True,), ("via",), ("via", 2)])
+def test_source_details_need_keywords(tail):
+    with pytest.raises(TypeError):
+        SourceRef("host_wifi", "wifi0", *tail)
+    assert SourceRef("host_wifi", "wifi0", air=True).air
+
+
+_EXTRA = extra(ds.Feed("sample", dict, counts="samples"))
+
+
+def test_hub_uses_current_channels(context, monkeypatch):
+    hub = context.hub
+    rows = []
+    with pytest.raises(ValueError):
+        hub.subscribe("sample", rows.append)
+    with pytest.raises(ValueError):
+        hub.publish("sample", {})
+    declare(monkeypatch, _EXTRA)
+    remove = hub.subscribe("sample", rows.append)
+    hub.publish("sample", {"n": 1})
+    with pytest.raises(ValueError):
+        hub.publish("sample", 1)
+    remove()
+    assert rows == [{"n": 1}]
+
+
+def test_source_family_follows_declarations(monkeypatch):
+    ref = SourceRef("new_family", "extra")
+    with pytest.raises(ValueError):
+        SourceRef.from_json(ref.to_json())
+    declare(monkeypatch, _EXTRA)
+    assert SourceRef.from_json(ref.to_json()) == ref
+
+
+def test_session_counts_follow_declarations(context, monkeypatch):
+    session = context.service("drive_store").create("live", "Example")
+    row = replace(session, counts={"dropped": 2, "samples": 3}).to_json()
+    assert DriveSession.from_json(row).counts == {"dropped": 2}
+    declare(monkeypatch, _EXTRA)
+    assert DriveSession.from_json(row).counts == row["counts"]
+
+
+def test_sixth_source_starts_and_resumes_with_its_service(context, monkeypatch):
+    declare(monkeypatch, _EXTRA)
+    drive = service.build(context)
+    source = context.service("other_service")
+    try:
+        session = drive.start({"extra": {"option": True}})
+        source.start.assert_called_once_with(session.id, {"option": True})
+        drive.cancel_all()
+        assert drive.resume(session.id).sources == (SourceRef("new_family", "extra"),)
+        source.start.assert_called_with(session.id, {})
+    finally:
+        drive.close()

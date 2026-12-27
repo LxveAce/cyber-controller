@@ -117,7 +117,7 @@ class SurveyLog:
             "rssi_estimated": False, "flags": None, "mfgr_id": None,
             "rcois": "", "heard_at": heard_at, "received_at": heard_at,
             "lat": None, "lon": None, "alt_m": None, "accuracy_m": None,
-            "source": (source or SourceRef("import", "unknown", "", None, False)).to_json(),
+            "source": (source or SourceRef("import", "unknown")).to_json(),
             "session_id": None, "seq": None, "advertisement_hex": None,
             "label": None,
         })

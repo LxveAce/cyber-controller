@@ -443,7 +443,7 @@ class NodeRegistry:
                 if not child.report(record.record, received_at, parent_state=link.state):
                     return None
                 link.activity = time.monotonic()
-                return SourceRef("qm_node", record.origin, child.via, child.hops, True)
+                return SourceRef("qm_node", record.origin, via=child.via, hops=child.hops, air=True)
             if not link.report(record, received_at):
                 return None
             if isinstance(record, wire.Member):
@@ -467,7 +467,7 @@ class NodeRegistry:
                     child.hops = record.hops
                     child.rssi = record.rssi if record.rssi is not None and -127 <= record.rssi <= 0 else None
             if link.hello:
-                return SourceRef("qm_node", link.hello.node_id, "", None, False)
+                return SourceRef("qm_node", link.hello.node_id)
             return None
 
     def _child(self, port, parent, key, *, lost=False):

@@ -219,7 +219,7 @@ class FrameRules:
         channel = frame.get("channel")
         frequency = frame.get("freq_mhz")
         rssi = frame.get("rssi")
-        source = frame.get("source") or SourceRef("deepscan", "monitor", "", None, False)
+        source = frame.get("source") or SourceRef("deepscan", "monitor")
         if isinstance(source, dict):
             source = SourceRef.from_json(source)
         raw = frame.get("raw_hex", "")

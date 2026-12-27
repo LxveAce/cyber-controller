@@ -5,21 +5,15 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from threading import Lock
 
-from .aircraft import Aircraft
 from .alert import Alert
-from .mesh import MeshPacket, MeshPeer
-from .observation import FrameEvent, Observation
 
-_CHANNELS = {
-    "observation": Observation,
-    "frame": FrameEvent,
-    "aircraft": Aircraft,
-    "mesh_node": MeshPeer,
-    "mesh_packet": MeshPacket,
-    "detector": Alert,
-    "alert": Alert,
-    "status": dict,
-}
+OTHER_CHANNELS = {"detector": Alert, "alert": Alert, "status": dict}
+
+
+def _channels():
+    from .drive_sources import channels
+
+    return {**channels(), **OTHER_CHANNELS}
 
 
 _log = logging.getLogger(__name__)
@@ -36,7 +30,7 @@ class SubscriberError:
 class FieldHub:
     def __init__(self):
         self._lock = Lock()
-        self._listeners = {name: {} for name in _CHANNELS}
+        self._listeners: dict[str, dict[object, Callable]] = {}
         self._errors: dict[object, SubscriberError] = {}
 
     @property
@@ -54,11 +48,11 @@ class FieldHub:
 
     def subscribe(self, channel: str, callback: Callable) -> Callable[[], None]:
         """Callbacks must not block. Unsubscribing affects the next publication."""
-        if channel not in _CHANNELS or not callable(callback):
+        if channel not in _channels() or not callable(callback):
             raise ValueError("invalid subscription")
         token = object()
         with self._lock:
-            self._listeners[channel][token] = callback
+            self._listeners.setdefault(channel, {})[token] = callback
 
         def unsubscribe():
             with self._lock:
@@ -68,10 +62,11 @@ class FieldHub:
         return unsubscribe
 
     def publish(self, channel: str, item) -> None:
-        if channel not in _CHANNELS or not isinstance(item, _CHANNELS[channel]):
+        record = _channels().get(channel)
+        if record is None or not isinstance(item, record):
             raise ValueError("invalid field event")
         with self._lock:
-            callbacks = tuple(self._listeners[channel].items())
+            callbacks = tuple(self._listeners.get(channel, {}).items())
         for token, callback in callbacks:
             try:
                 callback(item)
