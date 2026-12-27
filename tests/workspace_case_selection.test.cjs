@@ -8,7 +8,7 @@ const path = require("node:path");
 const test = require("node:test");
 
 const red = [
-  ["broadcast.test.cjs", "One Tab from the menu reaches Existing pages before STOP ALL."],
+  ["broadcast.test.cjs", "At 512 by 384 the open stop receipt and footer block the Broadcast consent checkbox."],
   ["missions.test.cjs", "Tab from Reconnect reaches Existing pages before STOP ALL."],
   ["packets.test.cjs", "At 1440 by 900 the Packets pane leaves space unused and shows only six rows, hiding frame 12."],
   ["remote.test.cjs", "The stop receipt and footer block Range test at 512 by 384."],
