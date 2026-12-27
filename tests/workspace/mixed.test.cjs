@@ -25,6 +25,87 @@ async function until(check, what) {
   }
 }
 
+for (const scope of ["all", "checked"]) {
+  test("Stop " + scope + " cancels a typed line during planning and keeps the plan", {timeout: 60000}, async t => {
+    const {page, invokes, hold} = await open(t);
+    const send = page.locator(".broadcast-send");
+    const plan = send.getByRole("button", {name: "Plan for checked boards"});
+    const line = send.getByLabel("Typed line");
+    const broadcast = send.getByRole("button", {name: "Broadcast", exact: true});
+    const stop = send.getByRole("button", {name: /Stop checked devices/});
+    const dialog = page.locator("dialog[open]");
+    await plan.click();
+    await send.getByLabel(/^COM7/).check();
+    await line.fill("help");
+    await send.getByLabel(/Authorized use/).check();
+    const waiting = hold(entry => entry.id === "broadcast.sendPlan");
+    await broadcast.click();
+    await waiting.arrived;
+    if (scope === "checked") {
+      assert.ok(await stop.isEnabled());
+      await stop.click();
+      await send.getByText(/Stop checked devices · 1 board receipts/).waitFor();
+    } else await page.keyboard.press("Control+Shift+F12");
+    waiting.release();
+    await page.waitForFunction(() => !!document.querySelector("dialog[open]") ||
+      document.querySelector(".broadcast-send").innerText.includes("Not sent. Cancelled."));
+    assert.equal(invokes.some(entry => entry.id.startsWith("broadcast.line")), false);
+    assert.equal(await dialog.count(), 0);
+    assert.equal(await line.inputValue(), "help");
+    assert.ok(await send.getByRole("button", {name: /Send intent/}).isEnabled());
+    if (scope === "checked") assert.ok(await send.getByText(/Stop checked devices · 1 board receipts/).isVisible());
+    await broadcast.press("Enter");
+    await dialog.waitFor();
+    const submitted = hold(entry => entry.id === "broadcast.line" && entry.decision);
+    await dialog.getByRole("button", {name: "Confirm", exact: true}).click();
+    await submitted.arrived;
+    await page.keyboard.press("Control+Shift+F12");
+    submitted.release();
+    await send.getByText(/Typed line .*1 board receipts/).waitFor();
+    assert.equal(invokes.filter(entry => entry.id === "broadcast.line" && entry.decision).length, 1);
+  });
+}
+
+test("a checked stop needs no consent and survives a pending intent question", {timeout: 60000}, async t => {
+  const {page, invokes, hold} = await open(t);
+  const send = page.locator(".broadcast-send");
+  const plan = send.getByRole("button", {name: "Plan for checked boards"});
+  await plan.click();
+  await send.getByLabel(/^COM7/).check();
+  await plan.click();
+  await plan.and(page.locator(":enabled")).waitFor();
+  await send.getByRole("combobox").selectOption("find_aps");
+  assert.equal(await send.getByLabel(/Authorized use/).isChecked(), false);
+  const question = hold(entry => entry.id === "broadcast.transmit");
+  await send.getByRole("button", {name: /Send intent/}).click();
+  assert.equal((await question.arrived).status, 428);
+  const stopping = hold(entry => entry.id === "broadcast.stop");
+  await send.getByRole("button", {name: /Stop checked devices/}).click();
+  const stop = await stopping.arrived;
+  assert.equal(stop.decision, null);
+  question.release();
+  await plan.and(page.locator(":enabled")).waitFor();
+  assert.equal(await page.locator("dialog[open]").count(), 0);
+  stopping.release();
+  await send.getByText(/Stop checked devices · 1 board receipts/).waitFor();
+  assert.equal(invokes.filter(entry => entry.id === "broadcast.transmit").length, 1);
+});
+
+test("a panel press held across STOP ALL cannot start a new question", {timeout: 60000}, async t => {
+  const {page, invokes} = await open(t);
+  const note = page.locator('button[data-command="specimen.note"]:not([data-offer])');
+  await page.locator('[data-family="specimen.note"] [data-field="note"]').fill("Example");
+  await note.focus();
+  await page.keyboard.down("Space");
+  await page.keyboard.press("Control+Shift+F12");
+  await page.keyboard.up("Space");
+  await page.waitForFunction(() => document.querySelector("dialog[open]") ||
+    document.body.innerText.includes("Not sent. Cancelled."));
+  assert.equal(invokes.some(entry => entry.id === "specimen.note"), false);
+  await note.press("Enter");
+  await page.locator("dialog[open]").waitFor();
+});
+
 test("hand-written and described panels share one page and one gate", {timeout: 90000}, async t => {
   const view = await open(t, {init: keepSlots});
   const {page, invokes} = view;

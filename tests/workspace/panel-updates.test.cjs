@@ -20,6 +20,8 @@ function fixture() {
       {name: "sift", type: "sift"}, {name: "detail", type: "key", nullable: true, hidden: true},
       {name: "boards", type: "list", of: {type: "board"}}
     ]},
+    {id: "edit", family: "edit", load: "press",
+      request: [{name: "detail", type: "key", hidden: true, missing: "Choose a row."}], result: {type: "string"}},
     {id: "stop", family: "stop", load: "press",
       request: [{name: "detail", type: "key", hidden: true, missing: "Choose a job."}], result: {type: "string"}}
   ];
@@ -49,7 +51,7 @@ function fixture() {
   const context = {
     requests: {}, revision: 1, live: {state: () => ({boards: [{port: "Sample"}]})},
     registry: {commands: commands.map(({id}) => ({id, confirmation: "none",
-      dangerClass: [id === "read" ? "READ" : "STOP"]}))},
+      dangerClass: [id === "read" ? "READ" : id === "edit" ? "WRITES" : "STOP"]}))},
     send(id, request) {
       sent.push({id, request});
       return id === "stop" ? {state: "done", result: "Stopped"} : window.next;
@@ -83,7 +85,7 @@ test("replies to a described panel", async t => {
     page.setDefaultTimeout(5000);
     await page.setContent('<main id="workspace" data-workspace style="display:block;--ws-row-height:22px;--ws-font-data:monospace"></main>');
     for (const file of ["table.css", "frame.css"]) await page.addStyleTag({path: kit(file)});
-    for (const file of ["tickets.js", "panel.js", "table.js"]) await page.addScriptTag({path: kit(file)});
+    for (const file of ["tickets.js", "panel.js", "table.js", "routes.js"]) await page.addScriptTag({path: kit(file)});
     await page.clock.install({time: 100000});
     await page.clock.pauseAt(101000);
     await page.evaluate(fixture);
@@ -93,6 +95,25 @@ test("replies to a described panel", async t => {
 
   const warning = "This row changed while you pressed. Nothing was sent. Press again.";
   const stop = ".ws-run button", details = "td > button[data-offer]";
+  await check("a held row action expires on stop, and a held stop still goes", async page => {
+    await page.evaluate(() => {
+      show([{...running(), open: {$offer: "edit", label: "Edit", fixed: {detail: "Alpha"}}}]);
+    });
+    const edit = page.locator(details);
+    await edit.focus();
+    await page.keyboard.down("Space");
+    await page.evaluate(() => document.dispatchEvent(new CustomEvent("cancelConfirmation")));
+    await page.keyboard.up("Space");
+    assert.deepEqual(await page.evaluate(() => sent), []);
+    assert.ok(await page.getByText("Not sent. Cancelled.", {exact: true}).isVisible());
+    await page.locator(stop).focus();
+    await page.keyboard.down("Space");
+    await page.evaluate(() => document.dispatchEvent(new CustomEvent("cancelConfirmation")));
+    await page.keyboard.up("Space");
+    assert.deepEqual(await page.evaluate(() => sent), [{id: "stop", request: {detail: "Alpha/job1"}}]);
+    await edit.press("Enter");
+    assert.equal(await page.evaluate(() => sent.at(-1).id), "edit");
+  });
   for (const mode of ["sideways scroll", "320 pixels", "filter", "sort past viewport", "edit",
                       "failed read", "held order"]) {
     await check("STOP keeps its board and job after " + mode, async page => {

@@ -40,10 +40,10 @@
   const confirmations = new WeakMap();
   function confirmationSignal(doc) {
     const current = confirmations.get(doc);
-    if (current && !current.aborted) return current;
+    if (current && !current.signal.aborted) return current.signal;
     const controller = new AbortController();
-    doc.addEventListener("cancelConfirmation", () => controller.abort(), {once: true});
-    confirmations.set(doc, controller.signal);
+    doc.addEventListener("cancelConfirmation", () => controller.abort(), {signal: controller.signal});
+    confirmations.set(doc, controller);
     return controller.signal;
   }
 
@@ -1497,7 +1497,10 @@
       }
       const panel = askedBy.get(event) || "shell";
       const lane = CCTickets.laneOf(command);
-      if (lane === "stop") gate.advance("stop");
+      if (lane === "stop") {
+        gate.advance("stop");
+        confirmations.get(doc)?.abort();
+      }
       const ticket = lane === "read" ? reads.take(panel, command.id) : null;
       const act = lane === "act" ? gate.begin(command, panel) : null;
       if (act?.refused) {

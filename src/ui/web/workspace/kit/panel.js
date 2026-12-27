@@ -199,13 +199,33 @@
         timeout = win.setTimeout(flush, 0);
       }
     }
-    function press() {
+    // A Space key or a pointer can stay down across STOP ALL, before the click reaches the gate.
+    const presses = new WeakMap();
+    function remember(event) {
+      if (event.type === "keydown" && (event.repeat || ![" ", "Enter"].includes(event.key))) return;
+      const button = event.target.closest?.("button[data-command]");
+      if (button && lane(button.dataset.command) === "act") {
+        presses.set(button, root.WorkspaceRoutes.confirmationSignal(doc));
+      }
+    }
+    function cancelled(button, command) {
+      const confirmation = presses.get(button);
+      presses.delete(button);
+      if (!confirmation?.aborted || lane(command.id) !== "act") return false;
+      const place = familyOf(command).outcome;
+      place.className = "ws-warning";
+      place.textContent = "Not sent. Cancelled.";
+      return true;
+    }
+    function press(event) {
+      remember(event);
       win.clearTimeout(timeout);
       pressing = true;
       timeout = win.setTimeout(flush, 2000);
     }
     const ends = ["pointerup", "pointercancel"];
     host.addEventListener("pointerdown", press, {capture: true});
+    host.addEventListener("keydown", remember, {capture: true});
     for (const event of ends) win.addEventListener(event, release, {capture: true});
     // Orders edits and sends. Two of them can share a millisecond, so no clock is read.
     let ticks = 0;
@@ -782,7 +802,7 @@
       if (offer.select && target && lane(target.id) === "read") button.dataset.openRow = "true";
       else delete button.dataset.openRow;
       button.onclick = event => {
-        if (guards.get(event)?.() !== false) takeOffer(offer, path);
+        if (guards.get(event)?.() !== false && target && !cancelled(button, target)) takeOffer(offer, path);
       };
     }
 
@@ -1112,6 +1132,7 @@
         button.type = "button";
         button.dataset.command = command.id;
         button.addEventListener("click", () => {
+          if (cancelled(button, command)) return;
           const {request, sources, open} = resolved(command);
           if (open.length) {
             family.inputs.get(open[0])?.focus();
@@ -1293,6 +1314,7 @@
         closed = true;
         listeners.abort();
         host.removeEventListener("pointerdown", press, {capture: true});
+        host.removeEventListener("keydown", remember, {capture: true});
         for (const event of ends) win.removeEventListener(event, release, {capture: true});
         unmountTimers();
         win.clearTimeout(timeout);

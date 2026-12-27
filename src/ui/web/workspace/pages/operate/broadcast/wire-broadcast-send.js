@@ -238,10 +238,9 @@
 
     function show(result, what, separate) {
       if (!result.checkedStop) {
-        if (keepStop) {
-          otherSend.replaceChildren();
-          separate = otherSend;
-        } else heading.textContent = "Receipts";
+        otherSend.replaceChildren();
+        if (keepStop) separate = otherSend;
+        else heading.textContent = "Receipts";
       }
       const rows = receipts(result);
       const columns = [["port", "Board"], ["status", "Receipt"], ["count", "Lines written"],
@@ -330,8 +329,14 @@
       if (lineReason()) return;
       const ports = checked();
       const command = line.value;
+      const confirmation = WorkspaceRoutes.confirmationSignal(doc);
       const result = await lookAgain();
-      if (closed || !result?.line) return;
+      if (closed) return;
+      if (confirmation.aborted) {
+        (keepStop || caution.textContent ? otherSend : status).textContent = "Not sent. Cancelled.";
+        return;
+      }
+      if (!result?.line) return;
       const target = result.line.send;
       if (target.qualifiers.length && !consent.checked) {
         sendMessage("This line is " + label(target) + " on a checked board. " +

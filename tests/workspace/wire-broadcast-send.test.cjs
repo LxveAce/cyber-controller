@@ -2,15 +2,16 @@
 
 const assert = require("node:assert/strict");
 const test = require("node:test");
+global.WorkspaceRoutes = require("../../src/ui/web/workspace/kit/routes.js");
 const send = require("../../src/ui/web/workspace/pages/operate/broadcast/wire-broadcast-send.js");
 const manifest = require("../../src/ui/web/workspace/pages/operate/broadcast/wire-broadcast-send.json");
 
 // Just enough of a document for the panel: elements, text, values, events and lookups.
 function fakeDocument() {
-  const doc = {
+  const doc = Object.assign(new EventTarget(), {
     createElement: tag => element(doc, tag),
     getElementById: id => find(doc.body, node => node.id === id),
-  };
+  });
   doc.body = element(doc, "body");
   return doc;
 }
