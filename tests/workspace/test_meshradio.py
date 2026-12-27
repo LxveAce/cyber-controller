@@ -11,7 +11,9 @@ import pytest
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.device_manager import DeviceManager, Origin, SendRefused
 from src.models.device import Device
+from src.security.audit_trail import AuditTrail
 from src.ui.web import mesh_api
+from src.ui.web.app import create_app
 from tests.test_mesh_messages_api import PEER, Writes, went_out
 from tests.test_mesh_messages_api import PORT as WIRE_PORT
 from tests.test_mesh_status_api import _burst, _channel_frame, _node_frame
@@ -39,12 +41,14 @@ def attach(app):
 
 
 @contextmanager
-def opened():
+def opened(audit=None):
     with (
         patch("serial.Serial.open", side_effect=AssertionError),
         patch("socket.socket.connect", side_effect=AssertionError),
         patch("subprocess.Popen", side_effect=AssertionError),
         patch.dict("os.environ", CC_WEB_USER="admin", CC_WEB_PASS="offline-test-only"),
+        patch("tests.workspace.test_dispatch.create_app",
+              lambda *args, **kwargs: create_app(*args, audit=audit, **kwargs)),
         workspace_app(specimen=False) as app,
     ):
         yield app
@@ -103,6 +107,23 @@ def test_review_and_write(rig):
     assert inbox(desk)["rows"][0]["text"] == body
     assert desk.send(broadcast["pick"], channel=0, text="x").state == "done"
     assert dm.send_bytes.call_count == 2
+
+
+def test_draft_stays_out_of_audit_activity_and_unseen_outcomes():
+    audit = AuditTrail()
+    with opened(audit) as app:
+        attach(app)
+        desk = signed_in(app, "messages")
+        body = "Private words\nCafé at noon"
+        sent = desk.send(inbox(desk)["targets"][0]["pick"], channel=0, text=body)
+        assert sent.state == "done"
+        assert "workspace_review" in str(audit.entries) and "mesh_message_sent" in str(audit.entries)
+        assert "Private words" not in str(audit.entries)
+        activity = desk.client.get("/api/activity-log")
+        assert activity.status_code == 200 and "mesh_message_sent" in str(activity.json)
+        assert "Private words" not in str(activity.json)
+        assert "mesh.send" in str(desk.unseen())
+        assert "Private words" not in str(desk.unseen())
 
 
 def test_bad_text_or_channel_and_cancel_never_write(rig):
@@ -223,6 +244,8 @@ def test_erase_only_reviewed_rows_even_if_count_stays_the_same(rig):
 
 
 if __name__ == "__main__":
+    sys.stdin.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8")
     with opened() as app, closing(CrossCommHub(DeviceManager())) as hub:
         dm, _, _ = attach(app)
         hub.mesh_backend = app.config["cc_hub"].mesh_backend

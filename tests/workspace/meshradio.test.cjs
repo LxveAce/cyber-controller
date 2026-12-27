@@ -43,10 +43,15 @@ test("a typed board message stays local until confirmed and survives an uncertai
     await command("send").tap();
     await dialog.waitFor();
     assert.match(await dialog.innerText(), /USB-Mesh.*Hill.*!00000009/s);
-    assert.ok(!(await dialog.innerText()).includes(body));
+    assert.equal(await dialog.locator("pre").nth(1).textContent(), body);
+    assert.doesNotMatch(await dialog.innerText(), /\[withheld\]/);
     assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
     await shot("review-" + width);
     await answer("Cancel");
+    await page.locator("dialog:has(pre)").waitFor({state: "detached"});
+    assert.deepEqual(await page.evaluate(text => [...document.querySelectorAll("body *")]
+      .filter(node => !node.children.length && node.textContent.includes(text))
+      .map(node => [node.tagName, node.className]), body), []);
     assert.equal(await draft.inputValue(), body);
     const before = (await tell("loss")).writes;
     await command("send").press("Enter");

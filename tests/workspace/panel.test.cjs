@@ -53,6 +53,26 @@ test("dependent panel reads", async t => {
   }, {realClock: true});
 });
 
+test("a refreshed list keeps a valid choice and skips the empty prompt", async t => {
+  const check = await fixture(t, () => {
+    mount([command("read", [], {type: "list", of: record(field("id", "string"), field("pick", "offer"))}),
+      command("act")], [{row: [{choose: "read", by: "pick"}]}]);
+    window.fill = (...ids) => show(ids.map(id => ({id, pick: {...offer("act", {}, id), select: true}})));
+    fill("one", "two");
+  });
+  await check("a removed choice returns to the prompt", async page => {
+    const list = page.locator("select[data-offer]");
+    assert.equal(await list.inputValue(), "");
+    assert.ok(await list.evaluate(node => node.options[0].disabled));
+    await list.selectOption("two");
+    await list.blur();
+    await page.evaluate(() => fill("three", "two"));
+    assert.equal(await list.inputValue(), "two");
+    await page.evaluate(() => fill("three"));
+    assert.equal(await list.inputValue(), "");
+  }, {realClock: true});
+});
+
 async function confirm(page) {
   const dialog = page.locator("dialog[open]");
   await dialog.waitFor();

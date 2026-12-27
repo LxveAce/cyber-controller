@@ -1071,7 +1071,14 @@
       add(dialog, "pre", consequences);
       const withheld = new Set(command.outputs.flatMap(output => output.redact));
       for (const name of Array.isArray(secrets) ? secrets : []) withheld.add(name);
-      add(dialog, "pre", JSON.stringify(data, (key, value) =>
+      const draft = drafts.get(command.id);
+      let details = data;
+      if (draft && withheld.has(draft) && typeof data[draft] === "string") {
+        add(dialog, "pre", data[draft]);
+        details = {...data};
+        delete details[draft];
+      }
+      add(dialog, "pre", JSON.stringify(details, (key, value) =>
         withheld.has(key) || stagedKeys.has(value) ? "[withheld]" : value, 2));
       const cancel = add(dialog, "button", "Cancel");
       const accept = add(dialog, "button", "Confirm");
@@ -1159,6 +1166,7 @@
 
     const stagedKeys = new Set();
     const pickers = new Set();
+    const drafts = new Map();
 
     function transfer(command, field, file, progress, done) {
       const xhr = new win.XMLHttpRequest();
@@ -1200,6 +1208,7 @@
         return event;
       };
       return {
+        showDraft: (id, field) => drafts.set(id, field),
         transfer, staged: value => stagedKeys.has(value),
         async send(id, request, op) {
           try {
@@ -1232,6 +1241,7 @@
       for (const [id, owner] of owned) if (owner === panel) {
         owned.delete(id);
         pickers.delete(id);
+        drafts.delete(id);
       }
     }
 

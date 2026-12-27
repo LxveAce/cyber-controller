@@ -2,7 +2,7 @@
 
 CCPanel.arrange("messages", "meshradio", {
   steps: ["mesh.boards", "mesh.read"],
-  draft: "mesh.send.text",
+  draft: {field: "mesh.send.text", spent: result => result.state === "sent"},
   privateResults: true,
   unknown: {"mesh.send": "Write uncertain. Check the board before deciding whether to send again."},
   parts: [
