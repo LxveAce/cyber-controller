@@ -4,13 +4,15 @@ import os
 import re
 import secrets
 import stat
-from dataclasses import dataclass
+from collections import deque
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from hashlib import file_digest, sha256
 from pathlib import Path
 from typing import Annotated
 
 from src.core import qflipper_tool, tool_process
+from src.core.redaction import Known, redact
 from src.core.storage import paths
 from src.security import win_acl
 
@@ -41,8 +43,7 @@ CHANGED = "The tool, device list or backup changed. Refresh and review again."
 DATE = "%Y%m%dT%H%M%S%fZ"
 ATTEMPT = re.compile(r"[0-9]{8}T[0-9]{12}Z-[a-f0-9]{16}")
 USB = "Disconnect other Flippers. Check the one attached before confirming."
-panel = Panel("accessories", "flippercare", "Flipper Zero", above="wire-accessories",
-              note="qFlipper finds the device over USB. " + USB + " Watch its screen for prompts.")
+panel = Panel("accessories", "flippercare", "Flipper Zero", above="wire-accessories")
 
 
 @dataclass(frozen=True)
@@ -82,6 +83,7 @@ class Operation:
     exit: int | None
     wrote: Annotated[bool | None, Shown(hidden=True)]
     next_check: Annotated[str, Shown(label="")]
+    log: Annotated[list[str], Shown(label="Recent qFlipper output", empty="")]
 
 
 def _digest(value):
@@ -289,31 +291,55 @@ def _finish(folder):
     return "Check the saved size in the backup list."
 
 
+def _message(text, known, cli=None):
+    # Mask whole paths before a user name or home abbreviation can split them.
+    clean = redact(" ".join(text.split()), Known()).text
+    clean = redact(clean, known).text
+    if cli:
+        clean = clean.replace(Path(cli).name, "qFlipper-cli")
+    return clean if len(clean) <= 240 else clean[:239] + "…"
+
+
+def _recent(lines, known, cli):
+    # The runner echoes its command separately from the device's messages.
+    tail = deque((line for item in lines if not isinstance(item, tool_process.CommandEcho)
+                  for line in item.splitlines() if line.strip()), maxlen=8)
+    return [_message(line, known, cli) for line in tail]
+
+
 def _perform(call, request):
     op = _op(call)
     folder = None
+    cli = None
     check = "Check the device before continuing."
 
+    def check_stop():
+        if call.stopped():
+            raise Refused("conflict", "STOP ALL was pressed. qFlipper did not start.")
+
     def prepare():
-        nonlocal folder
+        nonlocal folder, cli
         target = _checked(call, request)
-        if op not in ("backup", "restore"):
-            return target.cli, ""
-        root = paths.kept("flipper-backups")
-        try:
-            _private(root)
-            if target.copy:
-                return target.cli, str(target.copy.folder / "data")
-            folder = root / (datetime.now(UTC).strftime(DATE) + "-" + secrets.token_hex(8))
-            folder.mkdir(mode=0o700)
-            (folder / "data").mkdir(mode=0o700)
-            return target.cli, str(folder / "data")
-        except OSError as error:
-            raise Refused("missing", STORAGE) from error
+        cli = target.cli
+        if op in ("backup", "restore"):
+            check_stop()
+            root = paths.kept("flipper-backups")
+            try:
+                _private(root)
+                if target.copy:
+                    folder = target.copy.folder
+                else:
+                    folder = root / (datetime.now(UTC).strftime(DATE) + "-" + secrets.token_hex(8))
+                    folder.mkdir(mode=0o700)
+                    (folder / "data").mkdir(mode=0o700)
+            except OSError as error:
+                raise Refused("missing", STORAGE) from error
+        check_stop()
+        return cli, str(folder / "data") if folder else ""
 
     def completed():
         nonlocal check
-        if folder:
+        if op == "backup":
             check = _finish(folder)
 
     try:
@@ -322,16 +348,27 @@ def _perform(call, request):
         raise Refused("conflict", "Flipper busy. Wait for the current operation.") from error
     if answer is None:
         raise Refused("conflict", "The app is closing.")
+    private = (str(folder),) if folder else ()
+    if cli:
+        private += (cli,)
+    known = replace(Known.here(), secrets=private)
+    log = _recent(answer["log"], known, cli)
     if op == "install":
-        return Operation(op, "Tool finished." if answer["ok"] else "Installation failed. " + UNKNOWN, None, None,
-                         "Check qFlipper for CLI availability. USB connection is separate.")
+        outcome = "Tool finished."
+        if not answer["ok"]:
+            outcome = "Nothing was installed. " + _message(answer["error"], known)
+        return Operation(op, outcome, None, None, "Check qFlipper for CLI availability.", log)
     code = answer["rc"]
     exit_code = None if isinstance(code, tool_process.Cut) else code
+    if op == "backup" and not answer["ok"]:
+        reason = "Tool did not start. " if code is tool_process.NOT_STARTED else ""
+        return Operation(op, reason + "The backup stays in the list as Not finished.", exit_code, False,
+                         "Check the USB connection and free space on this computer before retrying.", log)
     if code is tool_process.NOT_STARTED:
-        return Operation(op, "Tool did not start.", None, False, "Check qFlipper-cli.")
+        return Operation(op, "Tool did not start.", None, False, "Check qFlipper-cli.", log)
     if not answer["ok"]:
-        return Operation(op, UNKNOWN, exit_code, answer["wrote"], "Check the USB connection.")
-    return Operation(op, "Tool finished.", exit_code, answer["wrote"], check)
+        return Operation(op, UNKNOWN, exit_code, answer["wrote"], "Check the USB connection.", log)
+    return Operation(op, "Tool finished.", exit_code, answer["wrote"], check, log)
 
 
 def _action(op, label, danger=WRITES):

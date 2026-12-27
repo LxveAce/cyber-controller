@@ -25,14 +25,16 @@ def opened(root):
     cli = root / "private-cli"
     cli.write_bytes(b"fake")
     state = SimpleNamespace(root=root / "flipper-backups", cli=cli, starts=[], holds=[],
-                            code=0, gone=True, save=True)
+                            code=0, gone=True, save=True, lines=[])
     kept = paths.kept
 
     def run(command, capture, *, result):
         assert result
         state.starts.append(list(command))
         state.holds.append(app.extensions["cc_runtime_work"].snapshot())
-        capture("private log")
+        capture(tool_process.CommandEcho("private command"))
+        for line in state.lines:
+            capture(line)
         if "backup" in list(command) and state.save:
             (Path(list(command)[-1]) / "private-data").write_bytes(b"saved")
         return flash_core.StreamResult(state.code, state.gone)
@@ -119,16 +121,19 @@ def test_catalogue_and_local_access(desk):
     assert not desk.starts and not desk.install.called
 
 
-def test_check_install_and_retry_are_separate(desk):
+@pytest.mark.parametrize("reason", ["No network", "SHA-256 mismatch", "CLI did not start"])
+def test_check_install_and_retry_are_separate(desk, reason):
     assert desk.bench.send(PREFIX + "install").state == "refused"
     desk.find.return_value = qflipper_tool.QFlipperTools(None, "private-gui", "PATH")
     desk.can.return_value = False
     assert "manually" in desk.bench.send(PREFIX + "install").reason
     assert "unavailable" in desk.bench.send(PREFIX + "update").reason
     desk.can.return_value = True
-    desk.install.side_effect = OSError("private directory")
+    desk.install.side_effect = OSError(rf"{reason} in C:\private-folder\test.zip")
     failed = desk.bench.send(PREFIX + "install")
-    assert "Installation failed" in failed.result["outcome"]
+    assert "Nothing was installed." in failed.result["outcome"]
+    assert reason in failed.result["outcome"]
+    assert UNKNOWN not in str(failed.result)
     assert "private" not in str(failed.result)
     desk.install.assert_called_once()
     assert desk.bench.send(PREFIX + "status").result["cli"] is False
@@ -162,7 +167,8 @@ def test_not_started_and_busy(desk):
 def test_interrupted_and_empty_copies_are_distinct_and_not_restorable(desk):
     desk.code = tool_process.TIMED_OUT
     failed = desk.bench.send(PREFIX + "backup")
-    assert failed.result["outcome"] == UNKNOWN and failed.result["wrote"] is False
+    assert "Not finished" in failed.result["outcome"] and failed.result["wrote"] is False
+    assert "USB" in failed.result["nextCheck"] and UNKNOWN not in str(failed.result)
     desk.code, desk.save = 0, False
     assert "No data" in str(desk.bench.send(PREFIX + "backup").result)
     empty, partial = rows(desk)
@@ -271,6 +277,71 @@ def test_mismatched_completion_record_and_linked_data_are_not_offered(desk):
     assert rows(desk)[0]["restore"] is None
 
 
+def test_restore_returns_only_recent_bounded_messages_without_paths(desk):
+    desk.bench.send(PREFIX + "backup")
+    desk.code = 2
+    desk.lines = ["first", *["progress"] * 16, "long " + "x" * 1000, "USB disconnected",
+                  f'Failed to start "{desk.cli}"',
+                  r'Cannot read "C:\private-folder\file.bin"', "See /mnt/private-volume/data"]
+    result = desk.bench.send(rows(desk)[0]["restore"]).result
+    assert result["outcome"] == UNKNOWN
+    assert 1 <= len(result["log"]) <= 8
+    assert all(len(line) <= 240 for line in result["log"])
+    assert "first" not in result["log"] and "USB disconnected" in result["log"]
+    assert any(line.startswith("long ") for line in result["log"])
+    assert "private" not in str(result)
+
+
+@pytest.mark.parametrize("op", ["install", "backup", "update", "erase"])
+def test_stop_all_during_final_check_prevents_start(desk, op):
+    from src.ui.web.workspace.handlers import flippercare
+
+    if op == "install":
+        desk.find.return_value = qflipper_tool.QFlipperTools(None, None, "")
+    checked = flippercare._checked
+    app = desk.client.application
+
+    def stop_after_hashing(call, request):
+        target = checked(call, request)
+        if app.extensions["cc_runtime_work"].snapshot():
+            app.extensions["cc_field"].ask_to_stop()
+        return target
+
+    with patch.object(flippercare, "_checked", stop_after_hashing):
+        reply = desk.bench.send(PREFIX + op)
+    assert reply.review and reply.state == "refused" and "STOP ALL" in reply.reason
+    assert not desk.starts and not desk.install.called
+    assert not desk.root.exists()
+    assert not app.extensions["cc_runtime_work"].snapshot()
+
+
+def test_stop_during_folder_preparation_is_checked_before_start(desk):
+    from src.ui.web.workspace.handlers import flippercare
+
+    protect = flippercare._private
+
+    def stop_after_protection(root):
+        protect(root)
+        desk.client.application.extensions["cc_field"].ask_to_stop()
+
+    with patch.object(flippercare, "_private", stop_after_protection):
+        reply = desk.bench.send(PREFIX + "backup")
+    assert reply.state == "refused" and "STOP ALL" in reply.reason
+    assert not desk.starts
+
+
+def test_older_install_respects_busy_and_closing(desk):
+    def post():
+        return desk.client.post("/api/qflipper/install", json={}, headers=desk.headers)
+
+    with qflipper_tool.the_flipper("qFlipper install"):
+        busy = post()
+    assert busy.status_code == 409 and "qFlipper install" in busy.json["error"]
+    desk.client.application.extensions["cc_begin_close"]()
+    assert post().status_code == 503
+    desk.install.assert_not_called()
+
+
 def test_older_install_route_preserves_its_answers(desk):
     def post():
         return desk.client.post("/api/qflipper/install", json={}, headers=desk.headers)
@@ -286,6 +357,15 @@ if __name__ == "__main__":
     with TemporaryDirectory() as folder, opened(Path(folder)) as state:
         for line in sys.stdin:
             message = json.loads(line)
+            if "tell" in message:
+                if message["tell"] == "missing":
+                    state.find.return_value = qflipper_tool.QFlipperTools(None, None, "")
+                else:
+                    assert message["tell"] == "disconnect"
+                    state.code = 2
+                    state.lines = ["USB disconnected", r"Cannot read C:\private-folder\data"]
+                print("{}", flush=True)
+                continue
             message["data"] = message.pop("body")
             response = state.client.open(**message)
             print(json.dumps(dict(status=response.status_code, contentType=response.content_type,

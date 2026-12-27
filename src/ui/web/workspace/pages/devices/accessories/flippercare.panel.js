@@ -1,9 +1,15 @@
 "use strict";
 
 CCPanel.arrange("accessories", "flippercare", {
-  unknown: Object.fromEntries(["install", "update", "backup", "restore", "erase", "wipe"]
-    .map(op => ["accessories.flipper." + op, "Device state unknown. Reconnect and check before retrying."])),
+  unknown: {
+    "accessories.flipper.install": "Installation unconfirmed. Check qFlipper before retrying.",
+    "accessories.flipper.backup": "Backup unconfirmed. Refresh backups and check the list before retrying.",
+    ...Object.fromEntries(["update", "restore", "erase", "wipe"]
+      .map(op => ["accessories.flipper." + op, "Device state unknown. Reconnect and check before retrying."]))
+  },
   parts: [
+    {text: () => "qFlipper finds the device over USB. Disconnect other Flippers. " +
+      "Check the one attached before confirming. Watch its screen for prompts."},
     {row: [{press: "accessories.flipper.install"}, {press: "accessories.flipper.update"}]},
     {result: "accessories.flipper.install"},
     {result: "accessories.flipper.update"},

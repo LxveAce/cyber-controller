@@ -1619,8 +1619,7 @@ def create_app(
         the roughly 65 MB download. Fetch nothing before it.
         """
         _audit("qflipper_install", user=session.get("user"))
-        answer = _install_qflipper()
-        return jsonify(answer), 200 if answer["ok"] else 502
+        return _qflipper_reply("install")
 
     def _install_qflipper():
         from src.core import qflipper_tool
@@ -1674,20 +1673,22 @@ def create_app(
             if refused:
                 return jsonify({"error": refused}), 400
         _audit("qflipper_control", user=session.get("user"), op=op)
+        return _qflipper_reply(op, str(data.get("channel") or "release"), tools.cli, path)
+
+    def _qflipper_reply(op, channel="", cli=None, path=""):
+        from src.core import qflipper_tool
         try:
-            answer = _run_qflipper(op, str(data.get("channel") or "release"), lambda: (tools.cli, path))
+            answer = _run_qflipper(op, channel, lambda: (cli, path))
         except qflipper_tool.FlipperBusy as busy:
             return jsonify({"error": str(busy)}), 409
-        return _closing_answer() if answer is None else jsonify(answer)
+        if answer is None:
+            return _closing_answer()
+        return jsonify(answer), 502 if op == "install" and not answer["ok"] else 200
 
     def _run_qflipper(op, channel, prepare, completed=None):
         from src.core import flash_core, qflipper_tool
-        log_lines: list[str] = []
         said: list[str] = []
-
-        def capture(line: str) -> None:
-            said.append(line)
-            log_lines.append(str(line))
+        capture = said.append
 
         # Wait for both reads and writes on close. Interrupting a write can leave the
         # Flipper unbootable, and a partial backup can look complete. Serialize both
@@ -1733,9 +1734,9 @@ def create_app(
             if outcome.ok and completed:
                 completed()
         if not outcome.ok:
-            log_lines.append(f"[error] {outcome.message}")
+            said.append(f"[error] {outcome.message}")
         return {"ok": outcome.ok, "op": op, "rc": run.code, "wrote": outcome.wrote,
-                "log": log_lines}
+                "log": said}
 
     app.extensions["cc_flipper_run"] = _run_qflipper
 

@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 const {open} = require("./panel-page.cjs");
 
 test("Flipper care on USB, with touch and keyboard", async t => {
-  const {page, errors, invokes, hold} = await open(t, {path: "/work/devices/accessories",
+  const {page, errors, invokes, hold, tell} = await open(t, {path: "/work/devices/accessories",
     server: "tests.workspace.test_flippercare", hasTouch: true});
   const panel = page.locator("section:has(> h2:text-is('Flipper Zero'))");
   const action = key => panel.locator('[data-command="accessories.flipper.' + key + '"]:visible').first();
@@ -13,6 +13,8 @@ test("Flipper care on USB, with touch and keyboard", async t => {
   const decide = name => dialog.getByRole("button", {name, exact: true}).tap();
   try {
     await action("backup").waitFor();
+    const warning = panel.getByText(/Disconnect other Flippers/);
+    assert.ok((await warning.boundingBox()).y < (await action("update").boundingBox()).y);
     assert.equal(await action("restore").count(), 0);
     await action("wipe").press("Enter");
     assert.match(await dialog.innerText(), /All MCU flash.*microSD card stays.*No finished backup/s);
@@ -77,6 +79,33 @@ test("Flipper care on USB, with touch and keyboard", async t => {
     assert.match(await dialog.innerText(), /Last finished backup/);
     await decide("Cancel");
     assert.ok(!invokes.some(e => e.id === "accessories.flipper.wipe" && e.decision));
+    await page.locator("#hide-results").click();
+    await tell("disconnect");
+    await action("restore").tap();
+    await decide("Confirm");
+    const result = panel.locator('[data-result="accessories.flipper.restore"]');
+    await result.getByText(/USB disconnected/).waitFor();
+    assert.match(await result.innerText(), /Device state unknown/);
+    assert.doesNotMatch(await result.innerText(), /private/);
+    if (process.env.FLIPPER_PROOF) {
+      await result.evaluate(node => node.scrollIntoView({block: "center"}));
+      await page.screenshot({path: process.env.FLIPPER_PROOF + "/1280-restore.png"});
+    }
+    const lost = [];
+    await page.route("**/api/work/invoke", route => {
+      const request = route.request();
+      if (!request.headers()["x-workspace-decision"]) return route.fallback();
+      lost.push(request.postDataJSON().id);
+      return route.fulfill({status: 503, json: {}});
+    });
+    await action("backup").tap();
+    await decide("Confirm");
+    await panel.getByText(/Backup unconfirmed.*Refresh backups/).waitFor();
+    await tell("missing");
+    await action("install").tap();
+    await decide("Confirm");
+    await panel.getByText(/Installation unconfirmed.*Check qFlipper/).waitFor();
+    assert.deepEqual(lost, ["accessories.flipper.backup", "accessories.flipper.install"]);
     assert.deepEqual(errors, []);
   } catch (error) {
     console.log(errors, invokes.map(e => [e.id, e.status, e.reply.error]),
