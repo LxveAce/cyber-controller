@@ -16,7 +16,7 @@ const catalog = {
   capabilities: ['madeHere', 'localOnly'],
   handlers: [
     'browse',
-    'choose', 'folder', 'import', 'clear', 'connect',
+    'connect',
     'unlock', 'preview', 'refresh', 'disconnect'].map(key => 'library.' + key)
 };
 const snapshot = { version, revision: 'sample', commands, disabled: {} };
@@ -42,9 +42,7 @@ const staged = { name: 'ridge.csv', kind: 'wigle', id: 'file1', rows_ok: 90, row
 const fixtures = {
   sessions: { rows: [track, interrupted, imported] },
   logs: { files: [{ name: 'sample.log', size: 0, current: true, written: 1735689600 }] },
-  folder: { id: 'sample', path: 'sample:/survey', files: [staged, { ...staged, id: 'file2' },
-    { id: 'file3', name: 'other.txt', kind: 'unknown' }], skipped: 1 },
-  imports: [staged], peer: { address: '192.0.2.1', port: 8642, logs: [staged] }
+  peer: { address: '192.0.2.1', port: 8642, logs: [staged] }
 };
 
 test('the workspace routes both Files and the canonical address to Library', () => {
@@ -66,7 +64,7 @@ test('registry enforces local, desktop, role, classification and revision constr
   }
   assert.ok(registry.reason('library.browse', current));
   assert.equal(registry.reason('library.browse', { ...current, host: 'webview' }), null);
-  for (const key of ['connect', 'unlock', 'folder']) {
+  for (const key of ['connect', 'unlock']) {
     assert.ok(registry.reason('library.' + key, { ...current, capabilities: { madeHere: true } }));
   }
   const event = { id: 'library.preview', documentId: 'sample', revision: 1,
@@ -87,13 +85,6 @@ test('closed and interrupted drives keep their distinct state and imported files
   for (const state of ['running', 'discarded', 'unrecognized']) {
     assert.equal(sessionInfo({ ...track, state }).closed, false);
   }
-});
-
-test('import conflicts and changed files require separate decisions', () => {
-  assert.match(library.selectionReason([]), /Choose/);
-  assert.match(library.selectionReason([staged, { name: 'RIDGE.csv' }], true), /separate/);
-  assert.match(library.selectionReason([{ ...staged, changed: true }], false), /confirm/);
-  assert.equal(library.selectionReason([{ ...staged, changed: true }], true), '');
 });
 
 test('offline shell, keyboard, reviews, artifacts and responsive layout', async t => {
@@ -168,15 +159,7 @@ test('offline shell, keyboard, reviews, artifacts and responsive layout', async 
       assert.equal(await summary.count(), 3);
       await host.getByRole('tab', { name: 'Files' }).focus();
       await key('ArrowRight');
-      assert.equal(await active(), 'Import');
-      await click('folder');
-      assert.match(await text(), /Duplicate. Skipped/);
-      assert.match(await text(), /Unsupported. Skipped/);
-      assert.equal(await command('import').isDisabled(), true);
-      await host.getByLabel('Save changed files in this new session').check();
-      await click('import');
-      await dialog.getByRole('button', { name: 'Save selected as one session', exact: true }).click();
-      assert.match(await text(), /Saved in preview/);
+      assert.equal(await active(), 'Link');
       await click('connect');
       await dialog.getByRole('button', { name: 'Connect', exact: true }).click();
       await click('unlock');
@@ -185,7 +168,7 @@ test('offline shell, keyboard, reviews, artifacts and responsive layout', async 
       assert.match(await text(), /Preview ready/);
       await click('disconnect');
       await host.getByRole('tab', { name: 'Files' }).click();
-      assert.equal(await summary.count(), 4);
+      assert.equal(await summary.count(), 3);
       await page.evaluate(() => {
         document.body.dataset.density = 'touch';
         document.body.dataset.theme = 'light';
@@ -194,7 +177,7 @@ test('offline shell, keyboard, reviews, artifacts and responsive layout', async 
       await summary.first().click();
       for (const width of [980, 640, 360]) {
         await page.setViewportSize({ width, height: 800 });
-        for (const name of ['Files', 'Import']) {
+        for (const name of ['Files', 'Link']) {
           await host.getByRole('tab', { name, exact: true }).click();
           await layout();
         }
@@ -204,7 +187,7 @@ test('offline shell, keyboard, reviews, artifacts and responsive layout', async 
       assert.equal(await dialog.count(), 0);
       assert.equal(await host.locator('[data-command="library.resume"]').count(), 0);
       await page.evaluate(() => view.update(sample));
-      assert.equal(await host.getByRole('tab', { name: 'Import' }).count(), 0);
+      assert.equal(await host.getByRole('tab', { name: 'Link' }).count(), 0);
       await page.evaluate(() => view.update({ ...sample, revision: 4, synthetic: false }));
       assert.doesNotMatch(await text(), /North loop/);
       await page.evaluate(() => {

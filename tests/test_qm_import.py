@@ -17,7 +17,6 @@ from src.core.wardrive_import import read_wigle_file
 from src.integrations.quartermaster.importer import Importer, ReviewRequired
 from src.ui.web import qm_import_api
 
-
 WHEN = datetime.fromtimestamp(1800000000, UTC)
 STAMP = WHEN.strftime("%Y%m%d-%H%M%S")
 TIME = WHEN.strftime("%Y-%m-%d %H:%M:%S")
@@ -31,6 +30,19 @@ LOG = (HEADER + WIFI).encode()
 @pytest.fixture
 def importer(tmp_path):
     return Importer(SessionStore(tmp_path / "drive"), tmp_path / "imports")
+
+
+def test_failed_import_never_appears_in_library(importer, monkeypatch):
+    item = importer.stage(NAME, LOG)
+
+    def fail(*args):
+        raise OSError("no space")
+
+    monkeypatch.setattr(importer.store, "write_snapshot", fail)
+    with pytest.raises(OSError):
+        importer.commit([item["id"]], {})
+    assert importer.store.catalogue() == ([], {})
+    assert importer.history() == []
 
 
 def test_group_preserves_parts_types_bands_and_originals(importer):

@@ -23,7 +23,6 @@ from src.core.field.source import FileKind, SourceFile
 
 from . import files as qm
 
-
 MAX_BYTES = 64 * 1024 * 1024
 _MAX_FILES = 500
 _commit_lock = Lock()
@@ -50,6 +49,26 @@ def _read(path: Path) -> bytes:
         return data
 
 
+def inspect_file(name, data, origin, host_label="", *, strict=False):
+    codec.filename(name)
+    if not isinstance(data, bytes) or not 0 < len(data) <= MAX_BYTES:
+        raise ValueError("invalid file size")
+    html = data[:256].removeprefix(b"\xef\xbb\xbf").lstrip().startswith(b"<")
+    if strict and html:
+        raise ValueError("expected a completed log")
+    file = SourceFile(name, FileKind.UNKNOWN, sha256(data).hexdigest(), len(data), "", {},
+                      time.time(), origin, host_label, 0, 0, ())
+    if html:
+        return file
+    try:
+        file = qm.read(file, data)
+        if file.rows_bad and not file.rows_ok:
+            file = replace(file, kind=FileKind.UNKNOWN, notes=("No complete rows. Retry the transfer.",))
+    except (ValueError, OverflowError, csv.Error, RecursionError):
+        file = replace(file, notes=("Check the file header and retry with a finished file.",))
+    return SourceFile.from_json(file.to_json())
+
+
 class Importer:
     def __init__(self, store: SessionStore, root: Path | None = None):
         self.store = store
@@ -65,20 +84,7 @@ class Importer:
         return folder
 
     def _stage(self, name, data, origin, host_label, known):
-        codec.filename(name)
-        if not isinstance(data, bytes) or not 0 < len(data) <= MAX_BYTES:
-            raise ValueError("invalid file size")
-        if data[:256].removeprefix(b"\xef\xbb\xbf").lstrip().startswith(b"<"):
-            raise ValueError("expected a completed log")
-        file = SourceFile(name, FileKind.UNKNOWN, sha256(data).hexdigest(), len(data), "", {},
-                          time.time(), origin, host_label, 0, 0, ())
-        try:
-            file = qm.read(file, data)
-            if file.rows_bad and not file.rows_ok:
-                file = replace(file, kind=FileKind.UNKNOWN, notes=("No complete rows. Retry the transfer.",))
-        except (ValueError, OverflowError, csv.Error, RecursionError):
-            file = replace(file, notes=("Check the file header and retry with a finished file.",))
-        file = SourceFile.from_json(file.to_json())
+        file = inspect_file(name, data, origin, host_label, strict=True)
         id = uuid4().hex
         folder = self._folder(id)
         folder.mkdir(parents=True)
@@ -105,13 +111,17 @@ class Importer:
     def preview(self, staged_ids) -> dict:
         if not isinstance(staged_ids, (list, tuple)) or len(staged_ids) > _MAX_FILES:
             raise ValueError("invalid selection")
-        saved = [file for session in self.history() for file in session.files]
-        known = {file.sha256 for file in saved}
-        names = {file.name.casefold() for file in saved}
         staged = []
         for id in staged_ids:
             meta = _read(self._folder(id) / "preview.json")
             staged.append((id, SourceFile.from_json(json.loads(meta))))
+        return self.compare(staged, self.history())
+
+    @staticmethod
+    def compare(staged, history):
+        saved = [file for session in history for file in session.files]
+        known = {file.sha256 for file in saved}
+        names = {file.name.casefold() for file in saved}
         recognized = {f.sha256 for _, f in staged if f.kind != FileKind.UNKNOWN}
         rows = []
         for id, file in staged:
@@ -147,12 +157,17 @@ class Importer:
                 skipped += 1
         return dict(self.preview(staged), skipped=skipped)
 
-    def commit(self, staged_ids, grouping) -> DriveSession:
+    def commit(self, staged_ids, grouping, *, reviewed=None) -> DriveSession:
         if not isinstance(grouping, dict):
             raise ValueError("select one group")
         name = codec.identifier(grouping.get("name", "Quartermaster import"))
         with _commit_lock:
-            rows = self.preview(staged_ids)["files"]
+            if reviewed is None:
+                rows = self.preview(staged_ids)["files"]
+            else:
+                rows, read = reviewed()
+                if not rows or any(row["duplicate"] for row in rows):
+                    raise ReviewRequired("The selection changed. Preview it again.")
             selected = [row for row in rows if not row["duplicate"]]
             if not selected or any(row["kind"] == FileKind.UNKNOWN for row in selected):
                 raise ReviewRequired("Choose at least one new, recognized file and exclude damaged files.")
@@ -163,11 +178,14 @@ class Importer:
             session = self.store.create("import", name)
             writer = _SessionWriter(self.store, session)
             for row in selected:
-                data = _read(self._folder(row["id"]) / "original")
+                data = (read(row["id"]) if reviewed is not None
+                        else _read(self._folder(row["id"]) / "original"))
                 if sha256(data).hexdigest() != row["sha256"]:
                     raise ReviewRequired("A staged file changed. Preview it again.")
                 writer.add(SourceFile.from_json(row), data)
             saved = writer.finish()
+            if reviewed is not None:
+                return saved
             for row in selected:
                 with suppress(OSError):
                     files.remove_file(self._folder(row["id"]) / "original",

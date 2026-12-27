@@ -37,6 +37,7 @@
     specs.set(key, Object.freeze({
       parts: Object.freeze([...spec.parts]),
       folders: Object.freeze([...(spec.folders || [])]),
+      checks: Object.freeze({...spec.checks}),
       steps: Object.freeze((spec.steps || []).map(step =>
         Object.freeze(Array.isArray(step) ? [...step] : [step]))),
       draft: spec.draft,
@@ -489,7 +490,7 @@
       const good = () => files.filter(item => item.key);
       function show(message) {
         choose.disabled = denied() || !!abort;
-        choose.textContent = files.length ? "Replace " + field.label.toLowerCase() : field.label;
+        choose.textContent = files.length ? (folder ? "Replace folder" : "Replace files") : field.label;
         cancel.hidden = progress.hidden = !abort;
         retry.hidden = ready || !!abort || !files.some(item => item.error);
         proceed.hidden = retry.hidden || !leader;
@@ -585,7 +586,7 @@
       return {node, clear() {}, discard, retire: discard, focus: () => choose.focus(),
         read: () => ready ? good().map(item => item.key) : undefined,
         consumed(values) {
-          if (leader && Object.values(values).includes(leader.key)) reset("");
+          if (good().some(item => Object.values(values).includes(item.key))) reset("");
         },
         fill() {
           if (denied() && files.length) reset("");
@@ -852,6 +853,42 @@
         }
         case "list": {
           if (of?.type === "file") return of.high && context.transfer ? fileList(field, path, family) : unavailable(NO_FILE);
+          const source = specs.get(key)?.checks[family.id + "." + path];
+          if (source) {
+            const set = add(null, "fieldset", null, "ws-checks");
+            set.dataset.field = path;
+            const legend = add(set, "legend", label);
+            let rows;
+            const selected = () => Array.from(set.querySelectorAll("input:checked"), box => Number(box.value));
+            function count() {
+              const n = selected().length;
+              legend.textContent = label + " · " + n + " selected, " + (rows.length - n) + " excluded";
+            }
+            set.onchange = () => {
+              const reset = family.inputs.get(source.reset);
+              if (reset) reset.node.querySelector("input").checked = false;
+              count();
+              changed();
+            };
+            return {node: set, clear() {}, read: selected, focus: () => set.querySelector("input:enabled")?.focus(),
+              populate(results) {
+                const next = source.rows(results);
+                if (next === rows) return;
+                rows = next;
+                set.replaceChildren(legend);
+                if (!rows) return;
+                for (const row of rows) {
+                  const option = add(set, "label");
+                  const box = add(option, "input");
+                  box.type = "checkbox";
+                  box.value = row.index;
+                  box.disabled = !row.eligible;
+                  box.checked = row.eligible;
+                  add(option, "span", row.index + ". " + row.name + (row.reason ? " — " + row.reason : ""));
+                }
+                count();
+              }};
+          }
           if (of?.type === "choice") return checklist(of.choices || [], choice => choiceText(of, choice));
           if (of?.type === "board") {
             const list = checklist(boards().map(board => board.port), port => port);
@@ -1847,6 +1884,7 @@
       for (const [id, names] of needed) {
         const family = families.get(id);
         for (const [name, made] of family.inputs) {
+          if (made.populate) made.populate(lastResults());
           if (names.has(name)) {
             made.anchor?.replaceWith(made.node);
             made.anchor = null;

@@ -58,6 +58,8 @@ declared panel with the name of an extension.
 
 Use `list[Annotated[FileRef, Limit(high=bytes)]]` for one selection of up to 100 files. Each transfer has its own key. Subsequent transfers name the first key in X-Stage-First. A new selection replaces the whole list. Set `folders` in the arrangement to the command IDs that choose a directory.
 
+For a list of integer indices, `checks` maps a field path to `{rows: results => results[id]?.files, reset: "confirmationField"}`. Rows have index, name, reason and eligible. Editing the selection clears the named checkbox.
+
 Alongside `parts`, optional `steps` lists read families in order. Editing or sending an earlier step clears later results and offers and discards their pending replies.
 An entry may list alternatives, as in `["pick", ["map", "table"], "detail"]`. Choosing one also clears its peers and discards their pending replies.
 Optional `draft: {field, spent}` displays one Secret as multiline text with a byte count and in the local confirmation dialog. A true `spent(result)` clears the unchanged draft.

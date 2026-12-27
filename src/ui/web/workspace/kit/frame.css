@@ -389,6 +389,15 @@ dialog .caption { position: sticky; top: 0; padding: 0 0 8px; }
   border: 1px dashed var(--divider);
   overflow-wrap: anywhere;
 }
+#workspace .ws-checks {
+  min-width: 0;
+  width: 100%;
+  max-height: 16rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+#workspace .ws-checks label { display: flex; align-items: baseline; gap: 6px; }
+#workspace .ws-checks input { flex: none; }
 #workspace .ws-file progress { max-width: 100%; }
 #workspace .ws-file [hidden] { display: none; }
 #workspace .ws-controls, #workspace .ws-run:not(.cc-table *) {

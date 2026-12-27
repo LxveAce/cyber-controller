@@ -28,15 +28,6 @@
     };
   }
 
-  function selectionReason(files, confirmed) {
-    if (!files.length) return 'Choose at least one supported file.';
-    if (new Set(files.map(f => f.name.toLowerCase())).size !== files.length) {
-      return 'Save files with the same name in separate sessions.';
-    }
-    if (files.some(f => f.changed) && !confirmed) return 'Review and confirm the changed files.';
-    return '';
-  }
-
   function mount(host, context) {
     const doc = host.ownerDocument;
     const { documentId } = context;
@@ -69,18 +60,6 @@
       field.value = value;
       return field;
     }
-    function choices(select, options, empty) {
-      select.replaceChildren();
-      for (const [value, text] of Object.entries(options)) add(select, 'option', text).value = value;
-      select.disabled = !select.options.length;
-      if (select.disabled) add(select, 'option', empty).value = '';
-    }
-    function select(parent, title, options, empty) {
-      const control = add(add(parent, 'label', title), 'select');
-      choices(control, options, empty);
-      return control;
-    }
-
     function cancelConfirmation() {
       if (!pending) return;
       const { dialog, opener } = pending;
@@ -191,7 +170,7 @@
         disable(prev, !offset && 'First page.');
         disable(next, (!rows || offset + pageSize >= sessions.length) && 'No more sessions.');
         range.textContent = !rows ? 'Sessions unavailable. Refresh the snapshot.' :
-          !rows.length ? 'No sessions saved. Preview an import.' :
+          !rows.length ? 'No sessions saved.' :
           (offset + 1) + '–' + (offset + rows.length) + ' of ' + sessions.length;
         for (const session of rows || []) showSession(list, session);
       }
@@ -264,102 +243,7 @@
       }
     }
 
-    function importsPanel(panel, refreshFiles) {
-      add(panel, 'h2', 'Import files');
-      note(panel, 'Select sample files to preview. Saving groups them in one local session. No data is shared.');
-      const samples = data.imports || [];
-      const picker = line(panel);
-      const chosen = select(picker, 'Choose files', Object.fromEntries(samples.map(f => [f.id, f.name])), 'No samples');
-      chosen.multiple = true;
-      command(picker, 'choose', ({ selection }) => {
-        const ids = new Set(JSON.parse(selection));
-        stage(samples.filter(f => ids.has(f.id)));
-      }, () => ({ selection: JSON.stringify(Array.from(chosen.selectedOptions, o => o.value)) }));
-      const paths = line(panel);
-      const folder = input(paths, 'Local folder path', 'text',
-        registry.reason('library.folder', current) ? '' : data.folder?.path || '');
-      command(paths, 'folder', () => {
-        stage(data.folder.files);
-        result.textContent = count(data.folder.files.length) + ' files found · ' + count(data.folder.skipped) + ' skipped.';
-      }, () => {
-        if (folder.value && folder.value === data.folder?.path) return { folder: data.folder.id };
-        result.textContent = 'Unknown folder. Use the sample folder.';
-      });
-      const result = status(panel, 'Import status');
-      const preview = add(panel, 'div', '', 'lib-body');
-      const items = add(preview, 'div');
-      const name = input(preview, 'Session name');
-      name.maxLength = 64;
-      name.placeholder = 'Local import';
-      const changed = input(preview, 'Save changed files in this new session', 'checkbox');
-      const warning = add(preview, 'p', '', 'ws-warning');
-      const actions = line(preview);
-      let staged = [], serial = 0;
-      const selected = () => staged.filter(f => f.selected);
-      const save = command(actions, 'import', request => {
-        const files = selected();
-        const id = 'sample-import-' + ++serial;
-        data.sessions.rows.unshift({ id, name: request.name, state: 'stopped', origin: 'import', files,
-          counts: { rows: files.reduce((sum, file) => sum + file.rows_ok, 0) } });
-        refreshFiles();
-        staged = staged.filter(f => !files.some(saved => saved.sha256 === f.sha256));
-        name.value = '';
-        stage([]);
-        result.textContent = 'Saved in preview · ' + id + '. Open Files to review.';
-      }, () => ({ name: name.value.trim() || name.placeholder, changed: changed.checked,
-        selection: JSON.stringify(selected().map(f => f.id)) }), request => ({
-          detail: 'Create ' + request.name + ' from ' + selected().map(f => f.name).join(', ') +
-            (request.changed ? ' including changed files?' : '?')
-        }));
-      command(actions, 'clear', () => {
-        staged = [];
-        name.value = '';
-        stage([]);
-        result.textContent = 'Preview cleared.';
-        chosen.focus();
-      });
-      function updateSelection() {
-        const files = selected();
-        changed.parentElement.hidden = !files.some(f => f.changed);
-        const reason = selectionReason(files, changed.checked);
-        warning.textContent = !data.sessions?.rows ? 'Session library unavailable.' : reason;
-        disable(save, warning.textContent);
-      }
-      changed.onchange = updateSelection;
-      function stage(files) {
-        staged.push(...files.map(f => ({ ...f, selected: true })));
-        preview.hidden = !staged.length;
-        items.replaceChildren();
-        changed.checked = false;
-        const saved = (data.sessions?.rows || []).flatMap(s => s.files || []);
-        const seen = new Set(saved.map(f => f.sha256));
-        for (const file of staged) {
-          const unsupported = file.kind === 'unknown' || !file.sha256;
-          const duplicate = file.duplicate || seen.has(file.sha256);
-          if (!unsupported) seen.add(file.sha256);
-          if (saved.some(f => f.name.toLowerCase() === file.name.toLowerCase())) file.changed = true;
-          const row = line(items);
-          const check = input(row, 'Include ' + file.name, 'checkbox');
-          check.disabled = duplicate || unsupported;
-          check.checked = file.selected = file.selected && !check.disabled;
-          check.onchange = () => {
-            file.selected = check.checked;
-            changed.checked = false;
-            updateSelection();
-          };
-          add(row, 'span', [file.kind, count(file.rows_ok) + ' valid rows', count(file.rows_bad) + ' damaged rows',
-            ...(file.notes || [])].join(' · '));
-          add(row, 'span', duplicate ? 'Duplicate. Skipped.' : unsupported ? 'Unsupported. Skipped.' :
-            file.changed ? 'Changed since last import.' : '', 'ws-warning');
-        }
-        updateSelection();
-        result.textContent = files.length ? 'Review the selected files before saving.' : 'Choose files to preview.';
-      }
-      preview.hidden = true;
-      linkPanel(panel, stage);
-    }
-
-    function linkPanel(panel, stage) {
+    function linkPanel(panel) {
       add(panel, 'h3', 'Handheld setup link');
       note(panel, 'Setup uses plain HTTP. Use only a trusted local network. This preview uses a simulated peer and no credentials.');
       const peer = registry.reason('library.connect', current) ? null : data.peer;
@@ -400,8 +284,8 @@
           const row = line(logs);
           add(row, 'span', file.name);
           command(row, 'preview', () => {
-            stage([file]);
-            message.textContent = 'Preview ready. Review the selection above.';
+            message.textContent = 'Preview ready. ' + file.name + ' · ' + count(file.rows_ok) + ' valid rows · ' +
+              count(file.rows_bad) + ' damaged rows. Sample only.';
           }, () => ({ log: file.id }));
         }
       }
@@ -446,8 +330,8 @@
         }
       }
       for (const [key, label] of Object.entries({ files: 'Files',
-        imports: 'Import' })) {
-        if (current.role !== 'operator' && key === 'imports') continue;
+        link: 'Link' })) {
+        if (current.role !== 'operator' && key === 'link') continue;
         const tab = add(tabs, 'button', label);
         tab.onclick = () => activate(key);
         tab.setAttribute('role', 'tab');
@@ -469,8 +353,8 @@
         tab.focus();
         tab.click();
       };
-      const refresh = filesPanel(panels.get('files'));
-      if (panels.has('imports')) importsPanel(panels.get('imports'), refresh);
+      filesPanel(panels.get('files'));
+      if (panels.has('link')) linkPanel(panels.get('link'));
       activate('files');
     }
 
@@ -485,7 +369,7 @@
     } };
   }
 
-  const api = Object.freeze({ version: 1, mount, sessionInfo, selectionReason });
+  const api = Object.freeze({ version: 1, mount, sessionInfo });
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.CCLibrary = api;
 })(globalThis);
