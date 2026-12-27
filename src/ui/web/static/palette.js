@@ -21,6 +21,11 @@ window.CCPalette = (function () {
 
   function selectTab(name, sub) {
     if (!layout) return;
+    const status = document.getElementById("subtab-status");
+    if (!status.hidden && layout.tabs[name] !== sub) {
+      status.hidden = true;
+      history.replaceState(history.state, "", "#" + layout.view);
+    }
     layout.tabs[name] = sub;
     saveLayout();
   }
@@ -37,7 +42,7 @@ window.CCPalette = (function () {
 
   function selectView(view) {
     if (!layout) return;
-    if (layout.view !== view) document.getElementById("subtab-status").hidden = true;
+    document.getElementById("subtab-status").hidden = true;
     layout.view = view;
     // Activate only the page being shown. Some tabs load their content on click.
     for (const group of groups) {

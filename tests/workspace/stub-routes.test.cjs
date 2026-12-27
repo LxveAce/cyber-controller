@@ -153,6 +153,17 @@ test("the older view opens the requested tab or explains what is missing", async
       assert.ok(await page.locator("#subtab-status").isVisible());
     });
 
+    await t.test("choosing a different tab cancels the request before switching to Pro", async () => {
+      await page.goto("/#subtab-xcomm-rules");
+      await page.locator("#subtab-status").waitFor();
+      await page.locator("#subtab-device-fw").click();
+      assert.equal(new URL(page.url()).hash, "#device");
+      assert.equal(await page.locator("#subtab-status").isVisible(), false);
+      await setMode("pro");
+      assert.ok(await page.locator("#subpanel-device-fw").isVisible());
+      await setMode("simple");
+    });
+
     await t.test("choosing Pro opens the addressed tab and clears its hint", async () => {
       await page.goto("/#subtab-xcomm-rules");
       await page.locator("#subtab-status").waitFor();
