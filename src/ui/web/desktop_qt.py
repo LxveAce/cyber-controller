@@ -202,13 +202,13 @@ def launch_desktop_qt(
         )
         return 1
 
-    app = desktop_engine.application(QApplication)
-    reason = desktop_engine.probe_qt(app).reason
+    reason = desktop_engine.probe_qt("pyqt5").reason
     if reason:
         if on_decline:
             on_decline(reason)
         return desktop_engine.UNSUPPORTED_QT
 
+    app = desktop_engine.application(QApplication)
     # Other local users can reach the loopback port, so it still needs authentication.
     # Chromium rejects relative fetches from URLs containing a username and password.
     bootstrap = DesktopBootstrap.for_shell()

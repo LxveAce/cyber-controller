@@ -113,7 +113,7 @@ def _with_backend(webview, run, on_decline=None):
             if gui.renderer == "qtwebkit":
                 reason = "Qt WebKit cannot display the workspace."
             else:
-                reason = desktop_engine.probe_qt(getattr(gui, "_app", None)).reason
+                reason = desktop_engine.probe_qt("qtpy").reason
             if reason:
                 if on_decline:
                     on_decline(reason)

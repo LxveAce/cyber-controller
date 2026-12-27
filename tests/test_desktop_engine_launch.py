@@ -14,6 +14,7 @@ ARGS = (None,) * 4
 
 
 def test_qt_override_missing_features_cannot_bind(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
     view = fake_webview(renderer="qtwebengine")
     monkeypatch.setitem(sys.modules, "webview", view)
     monkeypatch.setenv(FLAGS, "")
@@ -117,6 +118,7 @@ def renderer(monkeypatch):
     core = SimpleNamespace(QEventLoop=Loop, QTimer=Timer, QEvent=SimpleNamespace(DeferredDelete=52))
     widgets = SimpleNamespace(QWebEngineProfile=Profile, QWebEnginePage=Page)
     monkeypatch.setattr(engine, "_qt_types", lambda app: (core, widgets))
+    monkeypatch.setattr(engine, "probe_qt", lambda api: engine._probe_page(state.app))
     return state
 
 
@@ -126,7 +128,7 @@ def test_version_before_features(renderer, version, reason):
     from src.ui.web import desktop_engine as engine
 
     renderer.answer = answer(version, own=not reason)
-    result = engine.probe_qt(renderer.app)
+    result = engine._probe_page(renderer.app)
     if reason:
         assert reason in result.reason
     else:
@@ -151,7 +153,7 @@ def test_each_capability_is_required(renderer, key, expected):
     from src.ui.web import desktop_engine as engine
 
     renderer.answer[key] = False
-    assert expected in engine.probe_qt(renderer.app).reason
+    assert expected in engine._probe_page(renderer.app).reason
 
 
 @pytest.mark.parametrize("mode, reason", [
@@ -163,7 +165,7 @@ def test_unreliable_renderer_declines(renderer, mode, reason):
 
     renderer.mode = mode
     renderer.answer["focus"] = 1
-    assert reason in engine.probe_qt(renderer.app).reason
+    assert reason in engine._probe_page(renderer.app).reason
     assert renderer.events[-2:] == ["page", "profile"]
 
 
@@ -174,7 +176,7 @@ def test_failed_cleanup_is_terminal(renderer, mode):
 
     renderer.mode = mode
     with pytest.raises(DesktopCleanupError) as caught:
-        engine.probe_qt(renderer.app)
+        engine._probe_page(renderer.app)
     assert "sentinel" not in str(caught.value)
     assert renderer.events[-2:] == ["page", "profile"]
 
@@ -188,7 +190,8 @@ def test_missing_or_disabled_switch_names_feature(monkeypatch, disabled):
     if disabled:
         value += ",ForcedColors --disable-blink-features=ForcedColors"
     monkeypatch.setenv(FLAGS, value)
-    reason = engine.probe_qt(None).reason
+    monkeypatch.setattr(sys, "platform", "linux")
+    reason = engine.probe_qt("pyqt5").reason
     assert FLAGS in reason and "ForcedColors" in reason and "--ui web" in reason
 
 
@@ -213,13 +216,15 @@ def test_direct_qt_precedes_bootstrap(renderer, monkeypatch):
     pytest.importorskip("PyQt5.QtWebEngineWidgets")
     from src.ui.web import desktop_engine, desktop_qt
 
-    def create(qapp):
+    def probe(binding):
+        assert binding == "pyqt5"
         flags = os.environ[FLAGS].split()
         assert flags[0].startswith("--disable-features=")
         assert len([word for word in flags if word.startswith("--enable-blink-features=")]) == 1
-        return renderer.app
+        return desktop_engine._probe_page(renderer.app)
 
-    monkeypatch.setattr(desktop_engine, "application", create)
+    monkeypatch.setattr(desktop_engine, "probe_qt", probe)
+    monkeypatch.setattr(desktop_engine, "application", lambda cls: pytest.fail("premature Qt app"))
     monkeypatch.setattr(desktop.DesktopBootstrap, "for_shell",
                         lambda: pytest.fail("bootstrap before qualification"))
     renderer.answer = answer(83)

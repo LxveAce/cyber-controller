@@ -3,9 +3,12 @@ from __future__ import annotations
 
 import os
 import re
+import signal
+import subprocess
 import sys
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from time import monotonic
 
 MIN_CHROMIUM = 88
@@ -142,7 +145,95 @@ def _qt_types(app):
 _TIMEOUT = ProbeResult(None, "The Qt renderer check timed out after four seconds.")
 
 
-def probe_qt(app, *, minimum=MIN_CHROMIUM) -> ProbeResult:
+_CHECK_FAILED = ProbeResult(None, "The Qt renderer check did not finish correctly.")
+_CHILD_TIMEOUT = ProbeResult(None, "The Qt renderer check timed out. The limit is ten seconds.")
+
+
+def run_probe(binding: str) -> int:
+    """Run only in the disposable copy of the app. Never start a server or show a window."""
+    try:
+        # WebEngine must be imported before a new application is constructed.
+        if binding == "pyqt5":
+            from PyQt5 import QtWebEngineWidgets, QtWidgets
+        else:
+            from qtpy import QtWebEngineWidgets, QtWidgets
+        if not hasattr(QtWebEngineWidgets, "QWebEnginePage"):
+            return 1
+        result = _probe_page(application(QtWidgets.QApplication))
+        reply = result.reason or f"qt:{result.facts.major}"
+        os.write(1, reply.encode("ascii"))
+        return 0
+    except Exception:
+        return 1
+
+
+def _answer(data: bytes) -> ProbeResult:
+    # Only the measured version and fixed diagnostics may cross into launcher notices.
+    match = re.fullmatch(rb"qt:([0-9]{1,4})", data)
+    if match and int(match[1]) >= MIN_CHROMIUM:
+        return ProbeResult(EngineFacts(int(match[1]), True, True, True, True), None)
+    old = re.fullmatch(rb"Qt uses Chromium ([0-9]{1,4})\. The workspace needs Chromium "
+                       + str(MIN_CHROMIUM).encode() + rb" or later\.", data)
+    if old and int(old[1]) < MIN_CHROMIUM:
+        return _evaluate({"ua": f"Chrome/{int(old[1])}.0"}, MIN_CHROMIUM)
+    reasons = (
+        _TIMEOUT.reason, "Qt did not report a known Chromium version.",
+        "The Qt renderer returned an invalid answer.", "Qt could not load its local test page.",
+        "Qt could not run its renderer check.", "Qt could not start its renderer check.",
+        "The Qt renderer stopped during startup.",
+        *(f"Qt lacks support for {label}." for label in _CHECKS.values()),
+    )
+    for reason in reasons:
+        if data == reason.encode("ascii"):
+            return ProbeResult(None, reason)
+    return _CHECK_FAILED
+
+
+def probe_qt(binding: str) -> ProbeResult:
+    """Bound native construction, rendering and teardown together, even if Qt stops pumping events."""
+    if not sys.platform.startswith("linux"):
+        return ProbeResult(None, None)
+    reason = _switch_error()
+    if reason:
+        return ProbeResult(None, reason)
+    deadline = monotonic() + 10
+    command = [sys.executable]
+    cwd = None
+    if not getattr(sys, "frozen", False):
+        command.extend(["-m", "src.app"])
+        cwd = Path(__file__).resolve().parents[3]
+    command.extend(["--_probe-qt", binding])
+    # A second copy of the packaged app must not display its own splash.
+    env = dict(os.environ, PYINSTALLER_SUPPRESS_SPLASH_SCREEN="1")
+    try:
+        child = subprocess.Popen(command, cwd=cwd, env=env, start_new_session=True,
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL)
+        with child.stdout:
+            try:
+                # Leave time to reap the process without extending the deadline.
+                code = child.wait(timeout=max(0, deadline - monotonic() - 0.25))
+            finally:
+                # A crashed parent can leave Chromium helpers holding the pipe open.
+                try:
+                    os.killpg(child.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                if child.returncode is None:
+                    child.wait(timeout=max(0, deadline - monotonic()))
+            if monotonic() >= deadline:
+                return _CHILD_TIMEOUT
+            if code:
+                return _CHECK_FAILED
+            os.set_blocking(child.stdout.fileno(), False)
+            return _answer(child.stdout.read(256) or b"")
+    except subprocess.TimeoutExpired:
+        return _CHILD_TIMEOUT
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return _CHECK_FAILED
+
+
+def _probe_page(app, *, minimum=MIN_CHROMIUM) -> ProbeResult:
     deadline = monotonic() + 4
     reason = _switch_error()
     if reason:

@@ -1044,6 +1044,9 @@ def main(argv: list[str] | None = None) -> int:
     _argv = sys.argv[1:] if argv is None else argv
     # This packaging check uses an inert fixture. Keep it ahead of install reconciliation and
     # the access gate so it never touches operator settings or starts devices or servers.
+    if len(_argv) == 2 and _argv[0] == "--_probe-qt" and _argv[1] in ("pyqt5", "qtpy"):
+        from src.ui.web.desktop_engine import run_probe
+        return run_probe(_argv[1])
     if _argv == ["--_smoke-startup"]:
         from src.ui.packaged_smoke import run
         return run()
