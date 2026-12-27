@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from flask import Flask, abort, request
 
-from src.ui.web.workspace.kit import registry, routes
+from src.ui.web.workspace.kit import bindings, registry, routes
 from tests.workspace.test_registry import ACCESS, command
 
 HOME = "/work/devices/inventory"
@@ -330,7 +330,10 @@ def test_refuse_linked_extension_assets(tmp_path, monkeypatch, link):
 
 
 def test_every_page_script_has_a_declaration():
-    declared = {path for module in routes.discover() for path in module["extensions"]}
+    # A declared panel names its own scripts, so they have no JSON file beside them.
+    panels = bindings.catalogue(routes.ROOT).declared
+    declared = {path for module in routes.described(routes.ROOT, routes.discover(), panels)
+                for path in module["extensions"]}
     pages = routes.ROOT / "pages"
     for stage in pages.iterdir():
         assert not stage.is_symlink() and not stage.is_junction()
