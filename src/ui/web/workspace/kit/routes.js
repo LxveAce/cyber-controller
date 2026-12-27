@@ -2028,10 +2028,9 @@
         if (!win[name]) throw new Error("Page script missing.");
         const view = mountComponent(win[name], pageHost, context);
         doc.body.dataset.component = "mounted";
-        // Panels wired to the app carry a page that has them unless its own view draws a
-        // table. Both would otherwise offer the same controls twice.
+        // Keep a page with distinct controls beside its panels only when it opts in.
         const protocols = initial.scope === "protocols" && initial.hasTable;
-        if (panelled && !protocols && !pageHost.querySelector(".cc-grid")) {
+        if (panelled && view.beside !== true && !protocols && !pageHost.querySelector(".cc-grid")) {
           view.destroy();
           reads.retire(ownPanel);
           pageHost.replaceChildren();

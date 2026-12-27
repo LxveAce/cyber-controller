@@ -556,6 +556,7 @@
   function mount(host, context) {
     let destroy = render(host, context);
     return {
+      beside: true,
       update(next) {
         if (!destroy || next.documentId !== context.documentId ||
             !Number.isSafeInteger(next.revision) || next.revision <= context.revision) return false;
