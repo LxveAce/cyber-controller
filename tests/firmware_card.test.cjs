@@ -911,3 +911,22 @@ test('the tool error sentence remains text in the Flash output beside its headli
   assert.equal(p.byId['fw-log'].lastChild.textContent, message);
   assert.equal(p.byId['fw-log'].lastChild.innerHTML, '');
 });
+
+test('masked job lines keep the phases, amounts, BOOT help and verdict', async () => {
+  const lines = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/flash_tool_lines.json'), 'utf8'));
+  const here = page(), away = page();
+  for (const p of [here, away]) p.button.fire('click');
+  await settle();
+  const shown = p => [p.status(), p.byId['fw-pct'].textContent, p.byId['fw-bar'].style.width,
+    p.byId['fw-bootcallout'].textContent, p.byId['fw-bootcallout'].style.display, p.notes];
+  for (const line of lines) {
+    const event = { ...(line.done ? FAILED : { port: 'COM9', percent: 0 }), ...line };
+    here.ends(event);
+    away.ends({ ...event, message: line.masked });
+    assert.deepEqual(plain(shown(away)), plain(shown(here)));
+    if (line.message.startsWith('[arriving]')) assert.equal(away.byId['fw-pct'].textContent, '2 MB of 8 MB');
+    if (line.percent) assert.equal(away.byId['fw-pct'].textContent, '37%');
+  }
+  assertBootHelp(away);
+  assert.deepEqual(away.log().at(-1), ['er', 'Flash failed']);
+});

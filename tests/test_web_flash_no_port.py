@@ -270,7 +270,7 @@ def test_a_port_named_for_a_tool_that_takes_none_is_left_alone_and_said_so(rig, 
     events = _progress(rig)
     assert events[0] == {"port": HACKRF_HELD, "profile": PORTAPACK,
                          "flash": answer.get_json()["flash"], "percent": 0,
-                         "message": LEFT_ALONE.format(named)}
+                         "message": LEFT_ALONE.format(named), "masked": LEFT_ALONE.format(named)}
     assert all(event["port"] == HACKRF_HELD for event in events) and events[-1]["done"] is True
     assert rig.records.made == [("flash", {"user": "admin", "port": "", "profile": PORTAPACK})]
     assert named not in rig.engine.asked and named not in rig.devices.closed

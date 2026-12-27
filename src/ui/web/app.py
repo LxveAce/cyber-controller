@@ -71,6 +71,7 @@ from src.core.health_monitor import AccessoryHealth
 from src.core.lifecycle import CallbackScope, ScopeClosedError, dispatch_owned
 from src.core.macro_catalog import MacroCatalog, MacroInvalid, MacroLocked, MacroNotFound
 from src.core.nodes_controller import AlreadyAttachedError, NodesController
+from src.core.redaction import Known
 from src.core.resources import resource_path
 from src.core.serial_handler import WithheldLine, WriteDisposition
 from src.core.target_freshness import summarize_freshness
@@ -109,6 +110,7 @@ from src.ui.web import (
     recon_boards,
     request_log,
     ruview_api,
+    tool_lines,
     update_install_api,
 )
 
@@ -628,8 +630,9 @@ def create_app(
                 lambda go: threading.Thread(target=go, daemon=True).start(), run, label,
                 must_finish=True, kind=kind, target=target, relation=relation)
 
+    tell = functools.partial(tool_lines.ToolLines(Known.here()).tell, socketio)
     board_api.register(
-        app, engine=flash_engine, emit=lambda event, payload: socketio.emit(event, payload),
+        app, engine=flash_engine, emit=tell,
         requires_auth=requires_auth, requires_csrf=requires_csrf, body=lambda: _json_body(),
         audit=_audit, load_settings=lambda: app_settings.load_settings(),
         limited=lambda: not cmd_limiter.allow(_client_ip()),
@@ -3091,7 +3094,7 @@ def create_app(
         def progress_cb(pct: int, msg: str) -> None:
             nonlocal last_message
             last_message = msg
-            socketio.emit("flash_progress", {**heard, "percent": pct, "message": msg})
+            tell("flash_progress", {**heard, "percent": pct, "message": msg})
 
         def flash_thread() -> None:
             if left_alone:
@@ -3104,11 +3107,12 @@ def create_app(
             if outcome.busy:
                 # A final flash_progress event would also end the running flash for
                 # listeners that follow only the port.
-                socketio.emit("flash_busy", {**heard, "message": last_message or "Another operation is running."})
+                tell("flash_busy", {**heard, "message": last_message
+                                    or "Another operation is running."})
                 return
             failure = outcome.message or (
                 last_message if last_message.startswith("Flash failed") else "Flash failed")
-            socketio.emit(
+            tell(
                 "flash_progress",
                 {
                     **heard,
@@ -4849,6 +4853,8 @@ def create_app(
             _connected_sids[request.sid] = sess_gen
         if gate_api.made_here(bool(trusted_proxy_ips)):
             join_room(crack_file_api.HERE)
+        else:
+            join_room(tool_lines.ELSEWHERE)
         log.info("WebSocket client authenticated %s", request_log.where(bool(trusted_proxy_ips)))
         log.debug("WebSocket client authenticated as %s", session.get("user"))
         return True

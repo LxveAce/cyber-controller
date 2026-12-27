@@ -38,6 +38,7 @@ from src.ui.web.app import create_app
 from src.ui.web.workspace.handlers import wire_firmware_run as run
 from src.ui.web.workspace.kit import bindings, routes
 from src.ui.web.workspace.kit.registry import Access
+from tests.job_events import local_events
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, OfflineField, bootstrap, sign_in
 
 PAGE = "/work/devices/firmware?pane=jobs"
@@ -212,7 +213,7 @@ def desktop(capture=True):
                                   field=OfflineField)
         events = []
         if capture:
-            io_.emit = lambda name, payload=None, **_how: events.append((name, payload))
+            io_.emit = local_events(events)
         app.config.update(WORKSPACE_ENABLED=True, cc_hub=hub)
         stack.callback(app.extensions["cc_finish_close"])
         stack.callback(app.extensions["cc_begin_close"])

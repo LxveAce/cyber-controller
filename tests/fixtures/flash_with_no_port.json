@@ -1,9 +1,12 @@
 [
   {"port": "uf2 (no port)", "profile": "Meshtastic", "flash": "5ca1ab1e", "percent": 0,
+   "masked": "The app looks for the board's UF2 drive itself, so <port-1> is left alone.",
    "message": "The app looks for the board's UF2 drive itself, so COM9 is left alone."},
   {"port": "uf2 (no port)", "profile": "Meshtastic", "flash": "5ca1ab1e", "percent": 100,
+   "masked": "Copied to <path> The app cannot see whether the board took the file.",
    "message": "Copied to E:\\. The app cannot see whether the board took the file."},
   {"port": "uf2 (no port)", "profile": "Meshtastic", "flash": "5ca1ab1e", "percent": 100,
+   "masked": "Copied to <path> The app cannot see whether the board took the file.",
    "message": "Copied to E:\\. The app cannot see whether the board took the file.",
    "done": true, "success": true, "wrote": true, "verified": false, "chip": "",
    "choose_from": [], "not_read": "", "mode": "", "try_mode": "", "release": "",

@@ -1,0 +1,14 @@
+[
+  {"message": "$ uploader --file build.bin", "masked": "$ [withheld]"},
+  {"message": "[arriving] fw.bin: 2 MB of 8 MB", "masked": "[arriving] fw.bin: 2 MB of 8 MB"},
+  {"message": "Connecting...", "masked": "Connecting..."},
+  {"message": "Chip is ESP32-S3", "masked": "Chip is ESP32-S3"},
+  {"message": "MAC: 02:13:24:35:46:57", "masked": "MAC: <mac>"},
+  {"message": "Erasing flash...", "masked": "Erasing flash..."},
+  {"message": "Writing at 0x00000000... (37 %)", "masked": "Writing at 0x00000000... (37 %)", "percent": 37},
+  {"message": "Hash of data verified.", "masked": "Hash of data verified."},
+  {"message": "Hard resetting...", "masked": "Hard resetting..."},
+  {"message": "Failed to connect to ESP32: Wrong boot mode detected (0x13)!",
+   "masked": "Failed to connect to ESP32: Wrong boot mode detected (0x13)!"},
+  {"message": "Flash failed", "masked": "Flash failed", "done": true}
+]

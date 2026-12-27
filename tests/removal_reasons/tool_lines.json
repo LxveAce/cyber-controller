@@ -1,0 +1,9 @@
+{
+  "src/ui/web/tool_lines.py": {
+    "ToolLines.masked": {
+      "reason": "WORKING_STATE",
+      "counts": {"a slice kept": 1},
+      "why": "The masker advances past a phrase it has already copied and leaves the original job message unchanged."
+    }
+  }
+}

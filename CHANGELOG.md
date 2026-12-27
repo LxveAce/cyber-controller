@@ -88,6 +88,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - A cancel while qFlipper-cli is being fetched for a Flipper flash is heard within a quarter of a second once the server has begun to answer, even from one that keeps sending a little, and the flash ends cancelled with nothing written, on the qFlipper backend and on a custom profile's esptool backend alike. The log says every few seconds how much of qFlipper has come. A cancel used to wait for the whole download, and a fetch that then failed was reported as a failure. A Flipper package whose firmware is empty is refused before anything is written. A custom profile that writes a Flipper on the esptool backend is refused with nothing written while another qFlipper run has the Flipper, and its errors name qFlipper-cli.
 - A STOP ALL receipt and the activity log name a partner session and a live capture that were asked to stop. They used to be listed as other work in the app.
 - Resuming a board drive no longer fails on a saved sighting the app cannot read, and the drive shows a count of the unreadable rows it found. Whole-drive survey exports keep the readable rows and report the skipped count in the `X-Drive-Damaged-Rows` response header.
+- Firmware and board job messages now hide commands, local paths, MAC addresses and labelled passwords from pages on other devices. Pages on this computer still receive the original output.
 
 ## [2.1.0-beta.3] (2026-12-16)
 

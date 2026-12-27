@@ -27,6 +27,7 @@ from src.core.flash_engine import FlashEngine, FlashOutcome
 from src.models.device import Device
 from src.ui.web import server_lifecycle
 from src.ui.web.app import create_app
+from tests.job_events import local_events
 
 PORT = "COM-FAKE-LIST"
 
@@ -118,7 +119,7 @@ class _Rig:
         self.app, sio = create_app(self.devices, self.engine, EventBus(), TargetPool(),
                                    audit=self.records)
         self.events = []
-        sio.emit = lambda name, payload=None, **_kw: self.events.append((name, payload))
+        sio.emit = local_events(self.events)
         self.client = self.app.test_client()
         with self.client.session_transaction() as sess:
             sess["authenticated"] = True

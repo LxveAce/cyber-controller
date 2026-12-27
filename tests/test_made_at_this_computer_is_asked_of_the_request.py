@@ -584,17 +584,18 @@ def recovered_key(asked):
 
 @sweeps("connect")
 def socket_room(asked):
-    from src.ui.web import crack_file_api
+    from src.ui.web import crack_file_api, tool_lines
 
-    def join(room):
-        assert room == crack_file_api.HERE
-        asked.reached.append(room)
-
-    asked.monkeypatch.setattr(webapp, "join_room", join)
+    rooms = []
+    asked.monkeypatch.setattr(webapp, "join_room", rooms.append)
     made = asked.make()
     socket = made.socket()
     made.asked.append("connect")
     socket.disconnect()
+    expected = crack_file_api.HERE if asked.form in AT_THIS_COMPUTER else tool_lines.ELSEWHERE
+    assert rooms == [expected]
+    if crack_file_api.HERE in rooms:
+        asked.reached.append(crack_file_api.HERE)
     return not asked.reached
 
 

@@ -14,6 +14,7 @@ from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine, FlashOutcome
 from src.models.device import Device
 from src.ui.web.app import create_app
+from tests.job_events import local_events
 
 PORT = "COM-FAKE-RESULT"
 #: What the last event of a flash that names no release says of one.
@@ -67,7 +68,7 @@ def _flash_events(engine, variant=None):
     dm.scan_ports = dm.list_devices
     app, sio = create_app(dm, engine, EventBus(), TargetPool())
     events = []
-    sio.emit = lambda name, payload=None, **_kw: events.append((name, payload))
+    sio.emit = local_events(events)
     answered, flash_outcome = threading.Event(), engine.flash_outcome
 
     def outcome(*args, **kwargs):
@@ -122,6 +123,7 @@ def test_a_flash_predicted_not_to_boot_is_reported_as_failed_with_the_reason():
 def test_a_matching_image_is_still_reported_as_complete():
     done = _final_flash_event(_SizeCheckOnlyEngine(4, "Detected flash size: 4MB"))
     assert done == {"port": PORT, "percent": 100, "message": "Flash complete",
+                    "masked": "Flash complete",
                     "done": True, "success": True, "wrote": True, "verified": False,
                     "chip": "", "choose_from": [], "not_read": "", "mode": "", "try_mode": "",
                     **NO_RELEASE, "stopped": ""}
@@ -142,6 +144,7 @@ def test_a_flash_that_has_to_ask_sends_back_the_builds_for_the_chip():
     done = _final_flash_event(_EndsWith(asks))
 
     assert done == {"port": PORT, "percent": 0, "message": "Nothing was written yet. Choose.",
+                    "masked": "Nothing was written yet. Choose.",
                     "done": True, "success": False, "wrote": False, "verified": False,
                     "chip": "esp32", "choose_from": [{"name": "fw_a.bin", "label": "Board A"},
                                                      {"name": "fw_b.bin", "label": ""}],
@@ -165,8 +168,8 @@ def test_a_board_that_could_not_be_read_sends_back_the_reason():
     done = _final_flash_event(_EndsWith(
         FlashOutcome(False, message=words, wrote=False, not_read="no port")))
 
-    assert done == {"port": PORT, "percent": 0, "message": words, "done": True,
-                    "success": False, "wrote": False, "verified": False, "chip": "",
+    assert done == {"port": PORT, "percent": 0, "message": words, "masked": words,
+                    "done": True, "success": False, "wrote": False, "verified": False, "chip": "",
                     "choose_from": [], "not_read": "no port", "mode": "", "try_mode": "",
                     **NO_RELEASE, "stopped": ""}
 
@@ -176,7 +179,8 @@ def test_a_flash_that_esptool_verified_says_so():
 
     done = _final_flash_event(_EndsWith(verified))
 
-    assert done == {"port": PORT, "percent": 100, "message": "Flash complete", "done": True,
+    assert done == {"port": PORT, "percent": 100, "message": "Flash complete",
+                    "masked": "Flash complete", "done": True,
                     "success": True, "wrote": True, "verified": True, "chip": "esp32s3",
                     "choose_from": [], "not_read": "", "mode": "", "try_mode": "", **NO_RELEASE,
                     "stopped": ""}
@@ -312,6 +316,7 @@ def test_a_flash_that_ended_well_gives_the_engines_last_word_where_it_has_one():
     done = _final_flash_event(_EndsWith(FlashOutcome(True, message=words, wrote=True)))
 
     assert done == {"port": PORT, "percent": 100, "message": words, "done": True,
+                    "masked": words.replace("E:\\.", "<path>"),
                     "success": True, "wrote": True, "verified": False, "chip": "",
                     "choose_from": [], "not_read": "", "mode": "", "try_mode": "", **NO_RELEASE,
                     "stopped": ""}
@@ -349,7 +354,7 @@ def _post_a_flash(engine, **asked):
     records = _Records()
     app, sio = create_app(dm, engine, EventBus(), TargetPool(), audit=records)
     events = []
-    sio.emit = lambda name, payload=None, **_kw: events.append((name, payload))
+    sio.emit = local_events(events)
     client = app.test_client()
     with client.session_transaction() as sess:
         sess["authenticated"] = True

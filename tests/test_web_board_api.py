@@ -29,6 +29,7 @@ from src.ui.web import server_lifecycle
 from src.ui.web.app import create_app
 from tests.esp_image_vectors import MIB, arduino_esp8266_bytes, merged_image_bytes
 from tests.held_clock import HeldClock
+from tests.job_events import local_events
 
 PORT = "PORT-OF-A-TEST"
 TOKEN = {"X-CSRF-Token": "tok"}
@@ -115,7 +116,7 @@ class Rig:
         devices.close_connection = lambda port, *a, **k: self.released.append(port)
         self.app, sio = create_app(devices, engine, EventBus(), TargetPool(), audit=self.records,
                                    **{"host_shell_loopback": True, **how})
-        sio.emit = lambda name, payload=None, **_how: self.events.append((name, payload))
+        sio.emit = local_events(self.events)
         self.client = self.app.test_client()
         if signed_in:
             with self.client.session_transaction() as sess:
@@ -331,8 +332,8 @@ def test_a_backup_is_started_and_its_events_say_whose_they_are(rig):
     assert all((event["port"], event["work"]) == (PORT, which["work"]) for event in events)
     assert events[0]["percent"] == 37 and "Reading from" in events[0]["message"]
     assert events[-1] == {"port": PORT, "work": which["work"], "percent": 100, "message": "",
-                          "done": True, "success": True, "busy": False, "not_read": "",
-                          "chip": "esp32", "stopped": "",
+                          "masked": "", "done": True, "success": True, "busy": False,
+                          "not_read": "", "chip": "esp32", "stopped": "",
                           "name": "esp32_20261113_102030.bin", "size": 1048576,
                           "sha256": "ab" * 32, "size_detected": True}
     assert r.engine.asked == [("backup", PORT, "desk " + "x" * 75, 921600)], (
@@ -606,8 +607,9 @@ def test_a_restore_that_is_meant_goes_through(rig):
     which = answer.get_json()
     assert answer.status_code == 200 and which["status"] == "restore"
     assert events_of(r, "restore_progress")[-1] == {
-        "port": PORT, "work": which["work"], "percent": 100, "message": "", "done": True,
-        "success": True, "busy": False, "not_read": "", "chip": "esp32", "stopped": "",
+        "port": PORT, "work": which["work"], "percent": 100, "message": "", "masked": "",
+        "done": True, "success": True, "busy": False, "not_read": "",
+        "chip": "esp32", "stopped": "",
         "wrote": True, "verified": True}
     assert r.engine.asked == [("restore", PORT, "kept.bin", 921600)]
     assert r.records.made == [("restore", {"user": "admin", "port": PORT, "name": "kept.bin"})]
@@ -672,8 +674,9 @@ def test_an_erase_that_is_meant_goes_through(rig):
     which = answer.get_json()
     assert answer.status_code == 200 and which["status"] == "erase"
     assert events_of(r, "erase_progress")[-1] == {
-        "port": PORT, "work": which["work"], "percent": 100, "message": "", "done": True,
-        "success": True, "busy": False, "not_read": "", "chip": "esp32c3", "stopped": "",
+        "port": PORT, "work": which["work"], "percent": 100, "message": "", "masked": "",
+        "done": True, "success": True, "busy": False, "not_read": "",
+        "chip": "esp32c3", "stopped": "",
         "started": True}
     assert r.engine.asked == [("erase", PORT, "auto")]
     assert r.records.made == [("erase", {"user": "admin", "port": PORT})]
@@ -712,8 +715,9 @@ def test_a_flash_of_a_file_is_started_and_ends_with_the_engines_record(rig):
     assert answer.status_code == 200 and which == {"status": "flash-file", "port": PORT,
                                                    "work": which["work"]}
     assert events_of(r, "flash_file_progress")[-1] == {
-        "port": PORT, "work": which["work"], "percent": 100, "message": "", "done": True,
-        "success": True, "busy": False, "not_read": "", "chip": "esp32s3", "stopped": "",
+        "port": PORT, "work": which["work"], "percent": 100, "message": "", "masked": "",
+        "done": True, "success": True, "busy": False, "not_read": "",
+        "chip": "esp32s3", "stopped": "",
         "wrote": True, "verified": True}
     assert r.engine.asked == [("flash-file", PORT, "mine.bin", 921600, None)]
     assert r.records.made == [("flash_file", {"user": "admin", "port": PORT, "name": "mine.bin",
