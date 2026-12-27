@@ -75,7 +75,7 @@ full = ["flask>=3.0", "flask-socketio>=5.3", "pywebview>=5.0", "PyQtWebEngine>=5
 # owned CArchive fixtures via PyInstaller.archive.writers.CArchiveWriter. Without it, `pip install
 # .[full,dev]` in tests.yml collected those tests and they errored on the missing import. Floor >=6
 # matches that writers API (verified against 6.21.0) and the build workflows' own pyinstaller install.
-dev = ["pytest>=8.0", "ruff>=0.4", "pyinstaller>=6"]
+dev = ["pytest>=8.0", "ruff>=0.4", "pyinstaller>=6", "PyYAML>=6"]
 
 [project.scripts]
 cyber-controller = "src.app:main"

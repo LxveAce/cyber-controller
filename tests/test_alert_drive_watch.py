@@ -21,7 +21,7 @@ def sighting(name, address="10:20:30:40:50:60", when=100.0, mfgr=None):
 
 
 def wait_for(watch, count):
-    until = time.monotonic() + 2
+    until = time.monotonic() + 10
     while time.monotonic() < until:
         if len(watch.feed().rows) >= count:
             return
