@@ -68,6 +68,10 @@
     let closed = false;
     const boxes = new Map();
     const checkOrder = new Set();
+    let press = 0;
+    let pendingStops = 0;
+    let keepStop = false;
+    const stopEvents = new WeakMap();
 
     function add(parent, tag, text, name) {
       const node = doc.createElement(tag);
@@ -103,9 +107,11 @@
     send.className = broadcast.className = "ws-danger";
     const status = add(panel, "p", "");
     status.setAttribute("role", "status");
-    add(panel, "h3", "Receipts");
+    const heading = add(panel, "h3", "Receipts");
     const receiptTable = add(panel, "table");
     const caution = add(panel, "p", "", "ws-warning");
+    const earlier = add(panel, "div");
+    const otherSend = add(panel, "div");
 
     const checked = () => [...boxes].filter(([, box]) => box.checked).map(([port]) => port);
     const key = ports => JSON.stringify(ports);
@@ -221,23 +227,35 @@
       render();
     }
 
-    function said(prefix) {
-      const text = doc.getElementById("command-announcement")?.textContent || "";
-      status.textContent = prefix + (text ? " " + text : "");
+    function sendMessage(text) {
+      (keepStop ? otherSend : status).textContent = text;
     }
 
-    function show(result, what) {
+    function said(prefix) {
+      const text = doc.getElementById("command-announcement")?.textContent || "";
+      sendMessage(prefix + (text ? " " + text : ""));
+    }
+
+    function show(result, what, separate) {
+      if (!result.checkedStop) {
+        if (keepStop) {
+          otherSend.replaceChildren();
+          separate = otherSend;
+        } else heading.textContent = "Receipts";
+      }
       const rows = receipts(result);
       const columns = [["port", "Board"], ["status", "Receipt"], ["count", "Lines written"],
         ["detail", "Detail"]];
       if (result.checkedStop) columns.push(["owed", "Owed stop ID"]);
-      table(receiptTable, columns, rows);
-      caution.textContent = result.checkedStop ? "A write does not confirm a stop." : "";
+      const message = separate ? add(separate, "p") : status;
+      table(separate ? add(separate, "table") : receiptTable, columns, rows);
+      const note = separate ? add(separate, "p", "", "ws-warning") : caution;
+      note.textContent = result.checkedStop ? "A write does not confirm a stop." : "";
       if (result.checkedStop) {
-        status.textContent = result.error || "Stop checked devices · " + rows.length + " board receipts.";
+        message.textContent = result.error || "Stop checked devices · " + rows.length + " board receipts.";
         return;
       }
-      status.textContent = what + " · " + rows.length + " board receipts." +
+      message.textContent = what + " · " + rows.length + " board receipts." +
         (rows.length ? " Check each board in Receipts before sending again." : " Check the log before sending again.");
     }
 
@@ -256,8 +274,7 @@
     function sent(outcome, what) {
       if (outcome.state === "done") show(outcome.result, what);
       else if (outcome.state === "refused") said("Not sent.");
-      else status.textContent = "Outcome unknown. It may have transmitted. " +
-        "Check the log before sending again.";
+      else sendMessage("Outcome unknown. It may have transmitted. Check the log before sending again.");
     }
 
     async function lookAgain() {
@@ -273,13 +290,29 @@
     async function stopChecked() {
       const ports = stopPorts();
       if (!ports.length || unavailable(STOP)) return;
+      const number = ++press;
+      pendingStops++;
+      keepStop = true;
+      heading.textContent = "Stop " + number + " · " + ports.join(", ");
+      receiptTable.replaceChildren();
+      caution.textContent = "";
+      earlier.replaceChildren();
+      otherSend.replaceChildren();
+      status.textContent = "Stop requested. Waiting for receipts.";
       const outcome = await snapshot.attempt(STOP, { ports: key(ports) });
+      pendingStops--;
       if (closed) return;
-      if (outcome.state === "done") show(outcome.result);
-      else {
-        receiptTable.replaceChildren();
-        caution.textContent = "";
-        status.textContent = outcome.state === "refused"
+      const separate = number !== press ? add(earlier, "section") : null;
+      if (separate) add(separate, "h4", "Earlier stop " + number + " · " + ports.join(", "));
+      if (outcome.state === "done") {
+        // The shell announces the same result object before resolving the button's attempt.
+        stopEvents.get(outcome.result)?.replaceChildren();
+        stopEvents.set(outcome.result, null);
+        if (!separate) keepStop = false;
+        show(outcome.result, "", separate);
+      } else {
+        const message = separate ? add(separate, "p") : status;
+        message.textContent = outcome.state === "refused"
           ? ("Not stopped. " + (outcome.reason || "")).trim()
           : "Stop unconfirmed. Check each board.";
       }
@@ -301,8 +334,8 @@
       if (closed || !result?.line) return;
       const target = result.line.send;
       if (target.qualifiers.length && !consent.checked) {
-        status.textContent = "This line is " + label(target) + " on a checked board. " +
-          "Check authorized use to review it.";
+        sendMessage("This line is " + label(target) + " on a checked board. " +
+          "Check authorized use to review it.");
         return;
       }
       const outcome = await ask(target.id, { command, ports: key(ports), consent: consent.checked });
@@ -314,7 +347,18 @@
     function heard(event) {
       const result = event.detail;
       if (Array.isArray(result?.intents)) adopt(result);
-      else if (Array.isArray(result?.results) && (result.verb !== "stop_all" || result.checkedStop)) {
+      else if (result?.checkedStop) {
+        if (stopEvents.has(result)) return;
+        if (pendingStops || keepStop) {
+          const section = add(earlier, "div");
+          add(section, "h4", "Other checked stop");
+          show(result, "", section);
+          if (pendingStops) stopEvents.set(result, section);
+        } else {
+          heading.textContent = "Checked stop receipts";
+          show(result);
+        }
+      } else if (Array.isArray(result?.results) && result.verb !== "stop_all") {
         show(result, "Last send");
       }
     }

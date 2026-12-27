@@ -14,6 +14,7 @@ review saw.
 
 import hashlib
 import json
+import logging
 
 from flask import abort, current_app, make_response
 
@@ -23,6 +24,7 @@ from src.core.device_manager import gate_is_sure, gates_refusal
 from src.ui.web import broadcast_api
 
 from ..kit.dispatch import fixed_view
+from ..kit.failure_text import where
 
 INTENT = {(): "broadcast.transmit", ("lab-only",): "broadcast.transmitLab",
           ("illegal-tx",): "broadcast.transmitIllegal"}
@@ -58,6 +60,10 @@ def _reviewed(subjects):
     return {json.loads(item[6:])["port"]: item for item in subjects if item.startswith("board:")}
 
 
+def _interrupted():
+    abort(make_response({"error": "Interrupted. State unknown.", "interrupted": True}, 503))
+
+
 def _post(endpoint, path, body):
     response = fixed_view(current_app, endpoint, path, body=json.dumps(body).encode())
     data = response.get_json(silent=True)
@@ -66,7 +72,7 @@ def _post(endpoint, path, body):
         _refuse(reason if isinstance(reason, str) else "Refused.", response.status_code)
     if response.status_code != 200 or not isinstance(data, dict):
         # Not a refusal: the boards may have been written. The page says the outcome is unknown.
-        abort(make_response({"error": "Interrupted. State unknown.", "interrupted": True}, 503))
+        _interrupted()
     return data
 
 
@@ -113,21 +119,24 @@ def bind(services):
         ports = _stop_ports(call)
         known = {device.port for device in devices().list_devices()}
         result = {"verb": "stop_all", "sent": 0, "results": [], "skipped_boards": []}
-        for attempt in range(2):
+        for _ in range(5):
             targets = [port for port in ports if port in known]
             if not targets:
                 break
             body = {"verb": "stop_all", "ports": targets}
-            response = fixed_view(current_app, "api_broadcast_intent", "/api/broadcast/intent",
-                                  body=json.dumps(body).encode())
-            data = response.get_json(silent=True)
+            try:
+                response = fixed_view(current_app, "api_broadcast_intent", "/api/broadcast/intent",
+                                      body=json.dumps(body).encode())
+                data = response.get_json(silent=True)
+            except Exception as error:
+                logging.getLogger(__name__).error("Checked stop interrupted\n%s", where(error))
+                _interrupted()
             status = response.status_code
             if status == 200 and isinstance(data, dict) and isinstance(data.get("results"), list):
-                result = data
+                result.update(data)
                 break
             if not 400 <= status < 500:
-                abort(make_response({"error": "Interrupted. State unknown.",
-                                     "interrupted": True}, 503))
+                _interrupted()
             reason = data.get("error") if isinstance(data, dict) else None
             if (status == 409 and isinstance(data, dict)
                     and isinstance(data.get("skipped"), list)):
@@ -135,13 +144,18 @@ def bind(services):
                 result["skipped_boards"] = data["skipped"]
                 result["skipped"] = len(data["skipped"])
                 break
-            if status == 400 and not attempt:
+            if status == 400:
                 # The route rejects unknown names before writing a single line.
-                known = {device.port for device in devices().list_devices()}
-                missing = broadcast_api.ports_wrong(targets, known.intersection)
-                if missing and reason == missing:
+                if any(reason == broadcast_api.ports_wrong([port], lambda _: set())
+                       for port in targets):
+                    known = {device.port for device in devices().list_devices()}
                     continue
             _refuse(reason if isinstance(reason, str) else "Refused.", status)
+        else:
+            result["skipped_boards"] = [
+                {"port": port, "reason": "The board list kept changing. Nothing was sent."}
+                for port in ports if port in known]
+            result["skipped"] = len(result["skipped_boards"])
 
         gone = [{"port": port, "reason": "No longer in the list. Nothing was sent."}
                 for port in ports if port not in known]

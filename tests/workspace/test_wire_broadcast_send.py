@@ -200,6 +200,86 @@ def test_a_forgotten_board_never_holds_up_a_checked_stop(ws, during_post):
         assert len(posted) == 1 + during_post
 
 
+@pytest.mark.parametrize("departures", [2, 4, 5])
+def test_checked_stop_rechecks_departures_and_accounts_for_every_unwritten_board(ws, departures):
+    ports = [f"COM{n}" for n in range(7, 7 + departures + 1)]
+    boards = [ws.board(port) for port in ports]
+    ws.start()
+    posted = []
+    real = send.fixed_view
+
+    def route(app, endpoint, path, body):
+        targets = json.loads(body)["ports"]
+        if len(posted) < departures:
+            ws.dm.remove_device(targets[0], gone=True)
+        posted.append(targets)
+        return real(app, endpoint, path, body=body)
+
+    with (patch.object(ws.dm, "scan_ports", return_value=[]),
+          patch.object(send, "fixed_view", route)):
+        reply = ws.ask("broadcast.stop", ports=json.dumps(ports))()
+    assert reply.status_code == 200, reply.json
+    result = reply.json["result"]
+    assert posted == [ports[i:] for i in range(min(5, len(ports)))]
+    assert result["checkedStop"] and result["ports"] == ports
+    assert all(not board.wire for board in boards[:-1])
+    skipped = {row["port"]: row["reason"] for row in result["skipped_boards"]}
+    assert result["skipped"] == len(skipped)
+    for port in ports[:-1]:
+        assert skipped[port] == "No longer in the list. Nothing was sent."
+    if departures == 5:
+        assert skipped[ports[-1]] == "The board list kept changing. Nothing was sent."
+        assert boards[-1].wire == [] and result["sent"] == 0
+    else:
+        assert boards[-1].wire == ["stopscan\n"] and result["sent"] == 1
+
+
+def test_checked_stop_never_retries_an_unrelated_400_when_a_board_leaves(ws):
+    a, b = ws.board("COM7"), ws.board("COM8")
+    ws.start()
+
+    def refuse(app, endpoint, path, body):
+        ws.dm.remove_device("COM8", gone=True)
+        return app.response_class('{"error":"Bad input."}', 400, mimetype="application/json")
+
+    with patch.object(send, "fixed_view", side_effect=refuse) as route:
+        reply = ws.ask("broadcast.stop", ports='["COM7","COM8"]')()
+    route.assert_called_once()
+    assert reply.status_code == 400 and reply.json["error"] == "Bad input."
+    assert a.wire == b.wire == []
+
+
+@pytest.mark.parametrize("failure", ["no skips", "exception", "503"])
+def test_checked_stop_after_a_write_keeps_receipts_or_reports_interruption(ws, failure):
+    a = ws.board("COM7")
+    ws.start()
+    real = send.fixed_view
+
+    def route(app, endpoint, path, body):
+        response = real(app, endpoint, path, body=body)
+        if failure == "exception":
+            raise RuntimeError("reading the receipt")
+        if failure == "503":
+            return app.response_class('{"error":"Unavailable."}', 503, mimetype="application/json")
+        data = response.get_json()
+        del data["skipped_boards"]
+        return app.response_class(json.dumps(data), 200, mimetype="application/json")
+
+    with patch.object(send, "fixed_view", side_effect=route) as post:
+        reply = ws.ask("broadcast.stop", ports='["COM7"]')()
+    post.assert_called_once()
+    assert a.wire == ["stopscan\n"]
+    if failure == "no skips":
+        assert reply.status_code == 200, reply.json
+        result = reply.json["result"]
+        assert result["skipped_boards"] == []
+        assert result["results"][0]["written"] == 1
+    else:
+        assert reply.status_code == 503
+        assert reply.json == {"error": "Interrupted. State unknown.", "interrupted": True,
+                              "requestId": ANY}
+
+
 def test_checked_stop_keeps_the_route_skips_and_only_selected_owed_stops(ws):
     a, b = ws.board("COM7"), ws.board("COM8")
     ws.start()

@@ -214,8 +214,80 @@ test("the latest stop record decides which ID is still owed", () => {
   assert.equal(receipt("owed").owed, 43);
 });
 
+const STOP_A = { ...SENT, verb: "stop_all", checkedStop: true, ports: ["COM7"] };
+
+test("a press clears the previous receipt before the new stop returns", async () => {
+  const { root, context, page } = rig();
+  await planned(root, "COM7");
+  const stop = button(root, "Stop checked devices");
+  const status = find(root, node => node.attributes.role === "status");
+  const [, current] = all(root, node => node.tag === "table");
+  await page.fire("result", { detail: STOP_A });
+  assert.equal(rows(current).length, 1);
+  let finish;
+  context.attempt = () => new Promise(resolve => { finish = resolve; });
+  const pending = stop.fire("click");
+  assert.deepEqual(rows(current), []);
+  assert.match(status.textContent, /Stop requested/);
+  assert.doesNotMatch(root.textContent, /A write does not confirm a stop/);
+  assert.equal(stop.disabled, false);
+  finish({ state: "done", result: STOP_A });
+  await pending;
+  assert.equal(rows(current).length, 1);
+});
+
+for (const [state, message] of [
+  ["refused", "Not stopped. Board unavailable."],
+  ["unknown", "Stop unconfirmed. Check each board."]
+]) {
+  test("a late receipt stays separate from a newer " + state + " stop", async () => {
+    const { root, context, page } = rig();
+    await planned(root, "COM7");
+    const stop = button(root, "Stop checked devices");
+    const status = find(root, node => node.attributes.role === "status");
+    const [, current] = all(root, node => node.tag === "table");
+    const replies = [];
+    context.attempt = () => new Promise(resolve => replies.push(resolve));
+    const first = stop.fire("click");
+    const second = stop.fire("click");
+    replies[1]({ state, reason: "Board unavailable." });
+    await second;
+    assert.equal(status.textContent, message);
+    await page.fire("result", { detail: STOP_A });
+    assert.equal(status.textContent, message);
+    replies[0]({ state: "done", result: STOP_A });
+    await first;
+    assert.equal(status.textContent, message);
+    assert.deepEqual(rows(current), []);
+    assert.match(root.textContent, /Earlier stop 1/);
+    assert.equal(root.textContent.match(/1 of 1/g)?.length, 1);
+    await page.fire("result", { detail: SENT });
+    assert.equal(status.textContent, message);
+    assert.equal(replies.length, 2);
+  });
+}
+
+test("a late refusal cannot replace a newer success", async () => {
+  const { root, context, page } = rig();
+  await planned(root, "COM7");
+  const stop = button(root, "Stop checked devices");
+  const status = find(root, node => node.attributes.role === "status");
+  const replies = [];
+  context.attempt = () => new Promise(resolve => replies.push(resolve));
+  const first = stop.fire("click");
+  const second = stop.fire("click");
+  await page.fire("result", { detail: STOP_A });
+  replies[1]({ state: "done", result: STOP_A });
+  await second;
+  replies[0]({ state: "refused", reason: "Busy." });
+  await first;
+  assert.match(status.textContent, /1 board receipts/);
+  assert.equal(root.textContent.match(/1 of 1/g)?.length, 1);
+  assert.match(root.textContent, /Earlier stop 1.*Not stopped. Busy\./);
+});
+
 test("a refused or unanswered stop never repeats itself or borrows another reason", async () => {
-  const { root, context, said } = rig();
+  const { root, context, said, page } = rig();
   await planned(root, "COM7");
   const status = find(root, node => node.attributes.role === "status");
   const stop = button(root, "Stop checked devices");
@@ -224,9 +296,12 @@ test("a refused or unanswered stop never repeats itself or borrows another reaso
   for (const [outcome, words] of [
     [{ state: "refused", reason: "Unavailable." }, "Not stopped. Unavailable."],
     [{ state: "unknown" }, "Stop unconfirmed. Check each board."]]) {
+    await page.fire("result", { detail: STOP_A });
+    assert.match(root.textContent, /1 of 1/);
     context.attempt = async () => { attempts++; return outcome; };
     await stop.fire("click");
     assert.equal(status.textContent, words);
+    assert.doesNotMatch(root.textContent, /1 of 1|A write does not confirm a stop/);
     assert.equal(stop.disabled, false);
   }
   assert.equal(attempts, 2);
