@@ -285,7 +285,7 @@ def _restore_parts(store, session):
                 _append_missing(store, session.id, "observations", cursor, rows)
             except ValueError:
                 logging.getLogger(__name__).warning(
-                    "Drive %s has conflicting rows. Kept %s separately.", session.id, path.name, exc_info=True)
+                    "Drive %s has conflicting rows. Kept the original file separately.", session.id, exc_info=True)
         if not part or part.sha256 != digest:
             changed = True
             parts[path.name] = DrivePart(
