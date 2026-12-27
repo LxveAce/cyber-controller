@@ -269,7 +269,8 @@ def test_stop_counts_and_fences_a_conversion_at_the_deadline(road, monkeypatch):
 def test_handoff_at_the_deadline_is_uncertain_and_status_stays_available(road, monkeypatch):
     monkeypatch.setattr(board_feed, "DRAIN_SECONDS", 0.1)
     with ThreadPoolExecutor(1) as pool, held_reader(road):
-        assert pool.submit(road.source.status).result(1)["running"]
+        said = pool.submit(road.source.status).result(1)
+        assert said["running"] and said["ok"] and not said["settling"]
         assert pool.submit(road.source.stop).result(1) == stopped(settling=True)
         assert pool.submit(road.source.status).result(1) == stopped(settling=True)
     assert road.source.status() == stopped()

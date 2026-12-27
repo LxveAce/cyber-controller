@@ -176,7 +176,7 @@ test("Reopening a busy Drive shows live eviction and refuses a stale selection",
   await panel.getByText(/Waiting for a receiver/).waitFor();
   await step("overflow", /3 evicted from live history/);
   assert.match(await panel.innerText(), /24 shown.*2003 total/);
-  assert.match(await panel.innerText(), /2003 unplaced.*0 recorder drops/);
+  assert.match(await panel.innerText(), /2003 unplaced.*0 dropped/);
   assert.equal(await panel.getByRole("listitem").count(), 24);
   assert.equal(commands.filter(c => c.id === "drive.begin" && c.status === 200).length, 1);
   await send({step: "end"});

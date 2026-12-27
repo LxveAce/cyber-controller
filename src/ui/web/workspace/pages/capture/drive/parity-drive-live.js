@@ -228,7 +228,7 @@ WorkspaceRoutes.registerExtension("drive", "parity-drive-live", (root, context) 
       data.window + " recent", data.total + " total"].join(" · ");
     const c = data.counts;
     counts.textContent = [c.placed + " placed", c.unplaced + " unplaced", c.stored + " stored",
-      c.pending + " pending", c.ignored + " ignored", c.dropped + " recorder drops",
+      c.pending + " pending", c.ignored + " ignored", c.dropped + " dropped",
       data.evicted + " evicted from live history"].join(" · ");
     sources.replaceChildren();
     for (const source of data.sources) {
