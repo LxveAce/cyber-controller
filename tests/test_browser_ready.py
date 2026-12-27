@@ -168,7 +168,7 @@ def test_opener_failure_is_logged_with_the_reported_url(helpers, caplog):
     with caplog.at_level(logging.WARNING, logger=LOGGER):
         wait_helper(app._open_browser_when_ready(ready, "::", 5443, opener=broken, wait=1.0))
     assert messages(caplog, "Browser did not open") == [
-        "Browser did not open. The browser opener failed. Open https://[::1]:5443 manually."
+        "Browser did not open (The browser opener failed). Open https://[::1]:5443 manually."
     ]
 
 

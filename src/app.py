@@ -436,7 +436,7 @@ def _launch_desktop(dm, fe, bus, pool, health=None, macro=None, audit=None) -> i
             raise
         except Exception:
             # A backend can put the complete sign-in address in its exception.
-            log.warning("The system-webview shell could not start.")
+            log.warning("The system-webview shell failed (window startup).")
 
     if shell != "pywebview" and rc != UNSUPPORTED_QT and not declines:
         if shell != "qtweb" and importlib.util.find_spec("PyQt5") is None:
@@ -451,7 +451,7 @@ def _launch_desktop(dm, fe, bus, pool, health=None, macro=None, audit=None) -> i
             except DesktopCleanupError:
                 raise
             except Exception:
-                log.warning("The Qt desktop window could not start.")
+                log.warning("The Qt desktop window failed (window startup).")
                 rc = 1
 
     if shell in ("qtweb", "pywebview"):
@@ -462,7 +462,10 @@ def _launch_desktop(dm, fe, bus, pool, health=None, macro=None, audit=None) -> i
                        else "Install Microsoft's WebView2 runtime to use the desktop window.")
         if "--ui web" not in message:
             message += " Run Cyber Controller with --ui web to open the workspace in your browser."
-        log.error("%s", message)
+        if shell == "pywebview":
+            log.error("The selected pywebview shell could not start; run --ui web.")
+        else:
+            log.error("%s", message)
         _tell_user(message)
         return rc if shell == "qtweb" else 1
 
@@ -527,11 +530,13 @@ class LaunchReady:
     def failed(self, reason):
         if self.bootstrap:
             self.bootstrap.invalidate()
+        # Home status recognizes the log prefix and withholds the detail in parentheses.
+        detail = reason.removesuffix(".")
         if self.url:
-            log.warning("Browser did not open. %s Open %s manually.", reason, self.url)
+            log.warning("Browser did not open (%s). Open %s manually.", detail, self.url)
         else:
-            text = (f"Browser did not open. {reason} Look for the 'Web remote serving at' "
-                    f"line in the log. {self.advice}")
+            text = (f"Browser did not open ({detail}). Look for the 'Web remote serving at' "
+                    f"line in the log.{self.advice}")
             log.warning("%s", text)
             if sys.stderr is not None:
                 print(text, file=sys.stderr)

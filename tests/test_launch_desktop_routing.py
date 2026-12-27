@@ -10,6 +10,8 @@ import types
 import pytest
 
 from src import app
+from src.core import log_files
+from src.core.diagnostics import LogLineFormatter
 
 ARGS = tuple(object() for _ in range(4))
 HEALTH, MACRO, AUDIT = object(), object(), object()
@@ -262,3 +264,22 @@ def test_native_failure_hides_the_window_url(routing, caplog, capsys):
     routing.run()
     assert "private-url-sentinel" not in caplog.text + str(capsys.readouterr()) + str(
         routing.captured["notices"])
+
+
+def test_home_status_recognizes_safe_launch_failures(routing, monkeypatch, caplog, tmp_path):
+    monkeypatch.setattr(log_files, "folder", lambda: str(tmp_path))
+    routing.script["pywebview_raises"] = RuntimeError("private-url-sentinel")
+    routing.run()
+    routing.setenv("pywebview")
+    routing.script["pywebview_installed"] = False
+    routing.run()
+    ready = app.LaunchReady()
+    ready.failed(app._HELPER_FAILED)
+    ready.serving("http://127.0.0.1:5000")
+    ready.failed(app._OPEN_TIMEOUT)
+    formatter = LogLineFormatter(app._LOG_FORMAT)
+    lines = "".join(formatter.format(r) + "\n" for r in caplog.records if r.name == app.log.name)
+    assert "private-url-sentinel" not in lines
+    (tmp_path / log_files.NAME).write_text(lines, encoding="utf-8")
+    assert sorted(row["stage"] for row in log_files.launcher_events()) == [
+        "browser", "browser", "desktop", "desktop"]
