@@ -49,6 +49,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - A tool that has finished is no longer reported as stopped, timed out, silent or holding its output open because the page was slow to show its last lines.
 - When the app cannot see a tool end, it says that it asked the tool to end. It used to say that it had ended it.
 - A program that exits during a final check keeps its exit result. If the app has to stop a program left behind, it records that separately. Error logs shorten file paths in chained exceptions.
+- After a program exits and closes its output, the app allows up to 1.6 seconds for its console helper to finish before reporting a stop. Error logs keep fractions, URLs and words like read/write intact.
 - A tool that cannot be started because of a character no program can be given is reported as not started. It used to end the job with an error.
 - On Linux and macOS, where a program that a tool left running still holds the tool's output, the port stays busy until the app is closed. It used to be free at once, though that program could still be using it.
 - The map shows each Drive alert once, at its latest recorded position.

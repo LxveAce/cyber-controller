@@ -175,6 +175,37 @@ def test_the_log_keeps_places_and_kinds_of_errors_without_their_paths(tmp_path, 
     assert str(tmp_path) not in text and repr(str(tmp_path))[1:-1] not in text
 
 
+@pytest.mark.parametrize("message", [
+    "read/write failed",
+    "https://example.invalid/file/name",
+    "https://example.invalid/file?next=/board/new",
+    "1/2",
+    "read/write failed at https://example.invalid/a/b on try 1/2",
+])
+def test_slashes_in_error_messages_are_not_paths(message, caplog):
+    try:
+        try:
+            raise OSError(28, message, r"C:\private folder\app.bin", None, "/private folder/new.bin")
+        except OSError as cause:
+            raise RuntimeError(message) from cause
+    except RuntimeError:
+        toolrun.log.exception("could not finish")
+    text = LogLineFormatter("%(message)s").format(caplog.records[-1])
+    assert text.count(message) == 2
+    assert "private folder" not in text
+    assert "app.bin" in text and "new.bin" in text
+
+
+@pytest.mark.parametrize("path", ["/private folder/board/app.bin", r"C:\private folder\board\app.bin"])
+def test_a_path_with_spaces_in_an_unquoted_exception_is_shortened(path, caplog):
+    try:
+        raise RuntimeError(path)
+    except RuntimeError:
+        toolrun.log.exception("could not finish")
+    text = LogLineFormatter("%(message)s").format(caplog.records[-1])
+    assert "RuntimeError: app.bin" in text and "private folder" not in text
+
+
 def test_a_stop_must_match_the_case_of_its_pattern():
     assert toolrun.commit_of(ended(2, ("wrong chip",)), STAGES, SEND) is Commit.NOT_TOLD
 

@@ -31,12 +31,20 @@ from src.security.win_acl import Protection
 
 log = logging.getLogger(__name__)
 
+# Keep a URL together, including a path in its query. A directory starts at a
+# filesystem root, never at the slash inside a word or fraction.
+_DIRECTORY = re.compile(
+    r"""(?P<url>\b[A-Za-z][\w+.-]*://[^\s'"]+)"""
+    r"""|(?<![\w:/\\])(?:[A-Za-z]:)?\\[^'"\r\n:/]*\\"""
+    r"""|(?<![\w:/\\])(?:[A-Za-z]:)?/[^'"\r\n:]*/"""
+)
+
 
 def _short_paths(record: logging.LogRecord) -> bool:
     """Shorten the rendered traceback, including filenames quoted by OSError and its causes."""
     if record.exc_info:
         text = logging.Formatter().formatException(record.exc_info)
-        record.exc_text = re.sub(r"(?:[A-Za-z]:)?[\\/][^\r\n]*[\\/]", "", text)
+        record.exc_text = _DIRECTORY.sub(r"\g<url>", text)
     return True
 
 
