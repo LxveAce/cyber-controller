@@ -52,8 +52,8 @@ test("installed build and cached checks from the signed-in Updates page", async 
     if (event && stale) event.revision++;
     const response = await send({path: url.pathname + url.search, method: request.method(),
       headers: request.headers(), body: event ? JSON.stringify(event) : null});
-    if (event?.id === "upkeep.read") {
-      assert.deepEqual(event.request, {operation: null});
+    if (event?.id === "upkeep.read" || event?.id === "updates.installState") {
+      assert.deepEqual(event.request, event.id === "upkeep.read" ? {operation: null} : {});
       assert.equal(response.status, 200);
     } else if (event) posts.push({event, status: response.status, reply: JSON.parse(response.body)});
     await route.fulfill(response);
@@ -62,9 +62,11 @@ test("installed build and cached checks from the signed-in Updates page", async 
   const report = page.getByRole("region", {name: "Local version evidence"});
   const button = page.getByRole("button", {name: label, exact: true});
   const raw = page.locator("#work-raw");
+  // The install panel also reads the running version once on open.
+  const openingRead = 1;
   async function compare(count) {
     assert.equal(posts.length, count);
-    assert.equal(await send({reads: true}), count);
+    assert.equal(await send({reads: true}), count + openingRead);
     const {event, reply, status} = posts.at(-1);
     assert.equal(status, 200);
     assert.equal(event.id, "updates.status");
@@ -103,7 +105,7 @@ test("installed build and cached checks from the signed-in Updates page", async 
     document.querySelector('[aria-label="Local version evidence"]')) &
     Node.DOCUMENT_POSITION_FOLLOWING)), true);
 
-  assert.equal(await send({change: true, reads: true}), 1);
+  assert.equal(await send({change: true, reads: true}), 1 + openingRead);
   await page.keyboard.press("F10");
   for (const name of ["Tools", "Settings", "Updates", label]) {
     await page.getByRole("menuitem", {name, exact: true}).focus();
@@ -122,7 +124,7 @@ test("installed build and cached checks from the signed-in Updates page", async 
     await page.screenshot({path: process.env.WIRE_VERSIONS_PROOF});
   }
 
-  assert.equal(await send({staged: true, reads: true}), 2);
+  assert.equal(await send({staged: true, reads: true}), 2 + openingRead);
   await button.press("Enter");
   await report.filter({hasText: /downloaded and checked/}).waitFor();
   const staged = await compare(3);
@@ -135,7 +137,7 @@ test("installed build and cached checks from the signed-in Updates page", async 
   await button.press("Enter");
   await report.filter({hasText: /unavailable/i}).waitFor();
   assert.deepEqual(posts.map(item => item.status), [200, 200, 200, 409]);
-  assert.equal(await send({reads: true}), 3);
+  assert.equal(await send({reads: true}), 3 + openingRead);
   assert.doesNotMatch(await report.innerText(), /v4\.2\.0/);
   assert.equal(await raw.textContent(), "");
   await button.evaluate(control => {

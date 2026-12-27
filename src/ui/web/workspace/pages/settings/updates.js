@@ -35,7 +35,7 @@
     return commands.createRegistry({ version, commands: items, revision: "updates-v1", disabled: {} }, {
       pages: [slug], contexts: ["document", slug], roles: ["operator", "viewer"],
       capabilities: ["localOnly", "madeHere"],
-      handlers: ["check", "auto", "release", "download", "restart", "rollback"]
+      handlers: ["check", "auto", "download", "restart", "rollback"]
         .map(key => "updates." + key)
     });
   }
@@ -215,7 +215,6 @@
       const messages = {
         auto: (enabled ? "Enable" : "Disable") + " automatic GitHub release checks at launch.",
         download: "Download " + tag + " from GitHub and verify it. Restart requires a separate decision.",
-        release: "Open the GitHub release page for " + tag + " in your browser.",
         restart: "Replace " + state.current + " with " + tag + " when work can safely stop. " +
           "The app will restart and keep the current version instead of the previous recovery copy.",
         rollback: "Go back from " + from + " to " + to + "? The app will restart when work can safely stop. " +
@@ -252,8 +251,6 @@
         }
         if (key === "check") {
           snapshot = { ...snapshot, update: reply || {} };
-        } else if (key === "release") {
-          feedback = reply?.ok === true ? "Release page requested." : "Release page unavailable.";
         } else if (key === "auto") {
           const saved = reply?.updates;
           const matches = Object.entries(request).every(([name, value]) => saved?.[name] === value);
@@ -272,7 +269,6 @@
         if (pending !== event) return;
         if (error?.status === 401 || error?.status === 403) return deny();
         if (key === "check") snapshot = { ...snapshot, update: {} };
-        else if (key === "release") feedback = "Release page unavailable.";
         else if (key === "auto") {
           feedback = "Preference change unconfirmed. Reopen Updates to check the setting.";
         } else {
@@ -312,7 +308,6 @@
         action(row, "download", { tag: check.tag }, download ? "" : "Download already staged or in progress.",
           prompt ? "Download & install" : null);
       }
-      action(row, "release", { tag: check.tag }, "", install.in_place === true ? null : "Update");
     }
 
     function notice() {

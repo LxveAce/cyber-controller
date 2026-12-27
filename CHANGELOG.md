@@ -7,7 +7,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 ### Added
 
 - In Settings > Updates, check GitHub for releases, retry a failed check and see the last successful answer. The local build notice reports changes to the program file or, for source copies, the version file.
-
+- In Settings > Updates, view release notes on GitHub and dismiss a failed update notice without removing the kept program.
 - In Settings > Preferences, choose Refresh ports under This computer to list serial ports and their descriptions without opening a connection.
 - Set local quiet hours for Drive alerts. Held alerts stay in the feed, and Drive announces each device the next time it is heard after quiet hours end.
 - Evidence, under Analyze, reviews the latest or another saved Drive recording, recent Drive notices, or recent survey notices. It shows how many alert candidates were queued over a second or dropped, how many notices were suppressed and what a recording lost, and lists a saved recording's references. A redacted export saves a fixed set of fields from each row shown as a private JSON file. Names, addresses, locations, source IDs and report text are left out.
