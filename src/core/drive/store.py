@@ -170,6 +170,15 @@ class SessionStore:
             self.publish(session)
             return session
 
+    def recover_interrupted(self, recover):
+        def restore(id):
+            session = self._load_for_recovery(id)
+            if session.origin != "import" and session.state in ("waiting", "running", "stopping"):
+                return recover(self, id)
+            return session
+
+        self._list(restore)
+
     def list(self) -> list[DriveSession]:
         return self._list(self.load)
 
@@ -182,6 +191,11 @@ class SessionStore:
             try:
                 session = load(folder.name)
             except (FileNotFoundError, ValueError, RecursionError):
+                continue
+            except OSError:
+                logging.getLogger(__name__).warning(
+                    "Could not open or save drive %s. Will try again at the next start.",
+                    folder.name, exc_info=True)
                 continue
             if session.origin != "import" or session.state == "stopped":
                 result.append(session)

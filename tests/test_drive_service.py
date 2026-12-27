@@ -483,6 +483,38 @@ def test_a_start_after_the_app_died(field, monkeypatch):
         assert recovered.state == "incomplete" and len(recovered.warnings) == 1
 
 
+@pytest.mark.parametrize("method", ["publish", "save", "append"])
+def test_an_unwritable_old_drive_is_skipped_and_retried(field, monkeypatch, caplog, method):
+    store = field.service("drive_store")
+    old = store.hold("live", "") if method == "publish" else store.create("live", "")
+    folder = store.folder(old.id)
+    row = replace(BASE, session_id=old.id).to_json()
+    if method == "append":
+        data = dict(session=replace(old, state="running", counts={"rows": 1}).to_json(),
+                    observations=[row], alerts=[], mesh_packets=[], track=[],
+                    cursors=dict(observations=0, alerts=0, mesh_packets=0, track=0))
+        (folder / "journal.json").write_text(json.dumps(data))
+    else:
+        (folder / "observations.jsonl").write_text(json.dumps(row) + "\n")
+    before = {p.name: p.read_bytes() for p in folder.iterdir() if p.is_file()}
+    write = getattr(store, method)
+
+    def deny(session, *args):
+        if (session if method == "append" else session.id) == old.id:
+            raise PermissionError("in use")
+        return write(session, *args)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(store, method, deny)
+        new = field.drive.start({"sources": ["aircraft"]})
+        field.drive.stop(new.id, keep=True)
+    assert {p.name: p.read_bytes() for p in folder.iterdir() if p.is_file()} == before
+    assert len([m for m in caplog.messages if old.id in m]) == 1
+    field.drive.start({"sources": ["aircraft"]})
+    assert store.load(old.id).state == "incomplete"
+    assert store.read(old.id, "observations", 0, 2).rows == [row]
+
+
 def test_row_arriving_during_input_close_is_kept(field):
     store = field.service("drive_store")
 

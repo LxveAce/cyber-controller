@@ -540,8 +540,7 @@ class DriveService:
             raise BoardsUnavailable("Start failed. None of the selected boards is available.")
         fresh = session is None
         if fresh:
-            for unfinished in store.open_incomplete(restore_held=True):
-                recover(store, unfinished)
+            store.recover_interrupted(recover)
             refs = tuple(self._sources(names, check["preferences"]))
             session = replace(store.hold("live", request.get("name", "")), sources=refs)
         else:
