@@ -97,13 +97,17 @@
     const jobs = fields.filter(field => field.of.type === "run");
     const actions = fields.filter(field => field.of.type === "offer");
     const controls = new Map(), presses = new Map();
-    let latest = [], activating, doublePress;
+    let latest = [], activating, lastPointer, doublePress;
     const changed = "This row changed while you pressed. Nothing was sent. Press again.";
     const offerKey = offer => offer && [offer.$offer, offer.fixed, offer.select];
     const identity = row => row && JSON.stringify([row.id, row.board, row.port, jobs.length && row.name,
       ...jobs.map(({name}) => [row[name]?.$run, offerKey(row[name]?.stop)]),
       ...actions.map(({name}) => offerKey(row[name]))]);
     function check(press) {
+      if (!press) {
+        tell(changed, "warning");
+        return false;
+      }
       const row = press.run ? controls.get(press.run)?.row : latest.find(row => row.id === press.id);
       if (press.cancelled || identity(row) !== press.identity) {
         press.cancelled = true;
@@ -115,6 +119,7 @@
     }
     function remember(event) {
       const key = event.key;
+      if (!key) lastPointer = event.pointerId;
       if (key && key !== "Enter" && key !== " ") return;
       const owner = event.target.closest("tr[data-path], .ct-runs .ws-run");
       if (!owner) return;
@@ -161,9 +166,10 @@
       presses.delete(event.key);
     }, true);
     box.addEventListener("click", event => {
-      const press = activating || presses.get(event.pointerId);
+      if (!activating && event.detail <= 0) return;
+      const press = activating || presses.get(event.pointerId) || presses.get(lastPointer);
       if (event.detail === 2) doublePress = press;
-      if (!press) return;
+      if (!press && !event.target.closest("[data-offer]")) return;
       if (!check(press) || (event.target.closest("button") && !press.button.contains(event.target))) {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -483,7 +489,8 @@
       const row = e.target.closest("tr");
       const press = doublePress;
       doublePress = null;
-      if (!row?.entry || e.target.closest("button") || (press && !check(press))) return;
+      if (!row?.entry || e.target.closest("button") || !row.querySelector("[data-open-row]")) return;
+      if ((press || e.detail > 0) && !check(press)) return;
       activating = press;
       open(row);
       activating = null;

@@ -173,6 +173,75 @@ test("replies to a described panel", async t => {
     });
   }
 
+  for (const [name, selector] of [["STOP", stop], ["Details", details]]) {
+    for (const replaced of [true, false]) {
+      await check(name + " without a pointer ID " + (replaced ? "refuses a new job" : "still works"), async page => {
+        await page.evaluate(() => {
+          show([running()]);
+          window.next = answer(rows);
+          window.addEventListener("click", event => {
+            event.stopImmediatePropagation();
+            window.clicked = event.target.dataset.offer;
+            event.target.dispatchEvent(new MouseEvent("click", {
+              bubbles: true, cancelable: true, detail: event.detail
+            }));
+          }, {capture: true, once: true});
+        });
+        await page.locator(selector).hover();
+        await page.mouse.down();
+        if (replaced) {
+          await page.evaluate(() => show([running("Alpha", "job2")]));
+          await page.clock.runFor(2010);
+          await page.locator(selector).hover();
+        }
+        await page.mouse.up();
+        assert.ok(await page.evaluate(() => window.clicked));
+        const requests = await page.evaluate(() => sent.map(({id, request}) => [id, request.detail]));
+        if (replaced) {
+          assert.deepEqual(requests, []);
+          assert.equal(await page.locator(".cc-table .ws-warning").innerText(), warning);
+        } else assert.deepEqual(requests, [selector === stop ? ["stop", "Alpha/job1"] : ["read", "Alpha"]]);
+      });
+    }
+  }
+
+  await check("a plain click needs a press but programmatic activation does not", async page => {
+    await page.evaluate(() => show([running()]));
+    const button = page.locator(stop);
+    await button.evaluate(node => node.dispatchEvent(new MouseEvent("click", {bubbles: true, detail: 1})));
+    assert.deepEqual(await page.evaluate(() => sent), []);
+    assert.equal(await page.locator(".cc-table .ws-warning").innerText(), warning);
+    await button.evaluate(node => node.click());
+    assert.deepEqual(await page.evaluate(() => sent), [{id: "stop", request: {detail: "Alpha/job1"}}]);
+  });
+
+  await check("only the latest pointer press can supply a missing ID, once", async page => {
+    await page.evaluate(() => {
+      show([running()]);
+      const button = document.querySelector(".ws-run button");
+      button.dispatchEvent(new PointerEvent("pointerdown", {bubbles: true, pointerId: 7}));
+      show([running("Alpha", "job2")]);
+      button.dispatchEvent(new PointerEvent("pointerdown", {bubbles: true, pointerId: 8}));
+      button.dispatchEvent(new MouseEvent("click", {bubbles: true, detail: 1}));
+      button.dispatchEvent(new MouseEvent("click", {bubbles: true, detail: 1}));
+    });
+    assert.deepEqual(await page.evaluate(() => sent), [{id: "stop", request: {detail: "Alpha/job2"}}]);
+    assert.equal(await page.locator(".cc-table .ws-warning").innerText(), warning);
+  });
+
+  await check("a double click with no press cannot open a row", async page => {
+    await page.evaluate(() => {
+      show([running()]);
+      window.next = answer(rows);
+      const cell = document.querySelector("tbody td");
+      for (const type of ["click", "dblclick"]) {
+        cell.dispatchEvent(new MouseEvent(type, {bubbles: true, detail: 2}));
+      }
+    });
+    assert.deepEqual(await page.evaluate(() => sent), []);
+    assert.equal(await page.locator(".cc-table .ws-warning").innerText(), warning);
+  });
+
   await check("a press holds the table for exactly two seconds while STOP stays current", async page => {
     await page.evaluate(() => show([running()]));
     await page.locator(details).hover();
