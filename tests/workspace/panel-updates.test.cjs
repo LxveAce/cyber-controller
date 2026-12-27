@@ -240,6 +240,67 @@ test("replies to a described panel", async t => {
     assert.equal(await page.locator(stop).count(), 0);
   });
 
+  for (const key of ["Enter", "Space"]) {
+    await check(key + " sends once on release for the same job", async page => {
+      await page.evaluate(() => show([running()]));
+      await page.locator(stop).focus();
+      await page.keyboard.down(key);
+      await page.keyboard.down(key);
+      await page.evaluate(() => show([{...running(), level: 20}]));
+      assert.deepEqual(await page.evaluate(() => sent), []);
+      await page.keyboard.up(key);
+      assert.deepEqual(await page.evaluate(() => sent), [{id: "stop", request: {detail: "Alpha/job1"}}]);
+    });
+  }
+
+  await check("a new run ID alone cancels Details", async page => {
+    await page.evaluate(() => show([running()]));
+    await page.locator(details).hover();
+    await page.mouse.down();
+    await page.evaluate(() => {
+      const next = running();
+      next.run.$run = "job2";
+      show([next]);
+    });
+    await page.mouse.up();
+    assert.deepEqual(await page.evaluate(() => sent), []);
+    assert.equal(await page.locator(".cc-table .ws-warning").innerText(), warning);
+  });
+
+  await check("a completed click cannot be cancelled by a later reply", async page => {
+    await page.evaluate(() => show([running()]));
+    await page.locator(stop).click();
+    await page.evaluate(() => show([running("Charlie", "job2")]));
+    await page.clock.runFor(1);
+    assert.deepEqual(await page.evaluate(() => sent), [{id: "stop", request: {detail: "Alpha/job1"}}]);
+    assert.equal(await page.locator(".cc-table .ws-warning").count(), 0);
+  });
+
+  await check("a double press on a row cannot open a changed job", async page => {
+    await page.evaluate(() => { show([running()]); window.next = answer(rows); });
+    await page.locator("tbody td").first().click();
+    await page.mouse.down({clickCount: 2});
+    await page.evaluate(() => show([running("Charlie", "job2")]));
+    await page.clock.runFor(2010);
+    await page.mouse.up({clickCount: 2});
+    assert.deepEqual(await page.evaluate(() => sent), []);
+    assert.equal(await page.locator(".cc-table .ws-warning").innerText(), warning);
+    await page.locator("tbody td").first().dblclick();
+    assert.deepEqual(await page.evaluate(() => sent.map(event => event.request.detail)), ["Charlie"]);
+  });
+
+  await check("a release outside the table ends the press without a click", async page => {
+    await page.evaluate(() => show([running()]));
+    await page.locator(stop).hover();
+    await page.mouse.down();
+    await page.mouse.move(1, 1);
+    await page.mouse.up();
+    await page.clock.runFor(1);
+    await page.evaluate(() => show([running("Charlie", "job2")]));
+    assert.deepEqual(await page.evaluate(() => sent), []);
+    assert.equal(await page.locator(".cc-table .ws-warning").count(), 0);
+  });
+
   await check("a lost poll retries the original read after an edit and caps its delay", async page => {
     await page.evaluate(() => {
       reply({...answer([rows[0]]), again: 1});
