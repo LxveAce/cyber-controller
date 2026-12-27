@@ -463,6 +463,7 @@
           if (!s.received) status.textContent = data.progress;
           if (s.since === before && (s.since || s.finishing) && !data.recording && !data.finishing) {
             s.since = null;
+            s.record = null;
             s.finishing = false;
             active.textContent = "";
             render();
@@ -477,8 +478,11 @@
       async function toggleRecord() {
         const s = stream;
         const on = !s.since;
-        await request(s.path + "/record", on ? { on, acknowledged: true } : { on });
+        const reply = await request(s.path + "/record", on ? { on, acknowledged: true } :
+          { on, record: s.record ?? null });
+        const result = await reply.json();
         if (s !== stream) return;
+        s.record = on ? result.record : null;
         s.since = on ? Date.now() : null;
         s.finishing = !on;
         active.textContent = on ? "● Recording 0:00" : "Finishing recording…";
@@ -492,7 +496,8 @@
         else if (s?.id && (next.freq_hz !== prefs.freq_hz || next.squelch !== prefs.squelch)) {
           const retune = next.freq_hz !== prefs.freq_hz;
           if (retune) status.textContent = "Tuning…";
-          await request(s.path + "/tune", retune ? { freq_hz: next.freq_hz, acknowledged: true } :
+          await request(s.path + "/tune", retune ?
+            { freq_hz: next.freq_hz, acknowledged: true, record: s.record ?? null } :
             { squelch: next.squelch });
           if (s !== stream) return;
           if (retune) {

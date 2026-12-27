@@ -72,7 +72,9 @@ def test_listen_tune_read_and_record(panel):
     assert pcm.data == b"\xff\x00"
     assert [pcm.headers["X-" + key] for key in ("Next-Cursor", "Level", "Gate")] == ["6", "0.5", "1"]
     assert client.post(url + "/record", json={"on": "false"}).status_code == 400
-    assert client.post(url + "/record", json={"on": True, "acknowledged": True}).status_code == 200
+    service.record.return_value = "a" * 32
+    started = client.post(url + "/record", json={"on": True, "acknowledged": True})
+    assert started.status_code == 200 and started.json["record"] == service.record.return_value
     service.record.assert_called_once_with("job", True)
     assert client.post(url + "/stop").status_code == 200
     service.stop.assert_called_once_with("job")

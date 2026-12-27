@@ -43,6 +43,7 @@ function panel(start = () => ({ id: "job" })) {
         rows: [{ name: "<em>audio</em>.wav", seconds: 65, bytes: 2048 }],
       });
       if (url.endsWith("/listen")) return Response.json(await start());
+      if (url.endsWith("/record")) return Response.json({ ok: true, record: "take" });
       if (url.includes("direction=")) return Response.json({ freq_hz: 98300000 });
       return Response.json({ ok: true });
     },
@@ -91,6 +92,25 @@ test("notice, meter, PCM cursor, recording controls and local files", async () =
   button(root, "+ Step").click();
   await settle();
   assert.match(root.textContent, /98\.300 MHz/);
+  ui.close();
+});
+
+test("Record off names the take and Tune names the idle state", async () => {
+  const { ui, root, calls, timers } = panel();
+  await settle();
+  button(root, "I understand · Listen").click();
+  await settle();
+  button(root, "+ Step").click();
+  await settle();
+  const body = path => JSON.parse(calls.findLast(([url]) => url.endsWith(path))[1].body);
+  assert.equal(body("/tune").record, null);
+  const next = [...timers].find(([, delay]) => delay <= 250)[0];
+  await next();
+  button(root, "Record").click();
+  await settle();
+  button(root, "Stop recording").click();
+  await settle();
+  assert.deepEqual(body("/record"), { on: false, record: "take" });
   ui.close();
 });
 

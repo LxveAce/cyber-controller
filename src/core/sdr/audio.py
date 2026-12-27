@@ -456,19 +456,22 @@ class ListenService:
                 raise ValueError(session.stream.failure or "Listening has ended.")
             return data
 
-    def record(self, id, on):
+    def record(self, id, on, *, record=None):
+        """Return the started take's ID. Omitting the ID on Stop targets the current take."""
         codec.boolean(on)
         session = self._get(id)
         if not on:
-            session.finish_recording(timeout=0.3)
+            session.finish_recording(timeout=0.3, record=record)
             return
         with session.lock:
             session.collect()
             if session.writer and not session.writer.closing:
                 session.active()
-                return
+                return session.writer.record
             stream = session.ready()
-        session.attach(recordings.Writer(stream.frequency, session.mode), stream)
+        writer = recordings.Writer(stream.frequency, session.mode)
+        session.attach(writer, stream)
+        return writer.record
 
     def status(self, id) -> dict:
         session = self._get(id)

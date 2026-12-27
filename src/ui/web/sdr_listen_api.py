@@ -162,7 +162,8 @@ def register(app, ctx):
     @ctx.requires_csrf
     @_errors
     def sdr_listen_tune(id):
-        data = _body("freq_hz", "squelch", "acknowledged")
+        """Without record, tune the current take. Explicit null requires an idle receiver."""
+        data = _body("freq_hz", "squelch", "acknowledged", "record")
         if "freq_hz" not in data and "squelch" not in data:
             raise ValueError("Supply a frequency or squelch level.")
         if "squelch" in data:
@@ -174,7 +175,13 @@ def register(app, ctx):
             if data.get("acknowledged") is not True:
                 return {"message": unacknowledged(hz, service.status(id)["mode"])}, 403
             try:
-                result = service.tune(id, hz)
+                if "record" in data:
+                    target = service.target(id)
+                    if data["record"] != target.record:
+                        raise ValueError("The recording changed. Check the current take before tuning.")
+                    result = service.tune(id, hz, expected=target)
+                else:
+                    result = service.tune(id, hz)
             except ValueError as error:
                 return dict(message=str(error), freq_hz=service.status(id)["freq_hz"]), 409
             if result.file:
@@ -190,14 +197,25 @@ def register(app, ctx):
     @ctx.requires_csrf
     @_errors
     def sdr_listen_record(id):
-        data = _body("on", "acknowledged")
+        """Omitting record preserves the older command to finish whichever take is current."""
+        data = _body("on", "acknowledged", "record")
         on = codec.boolean(data.get("on"))
         service = listener()
         # Finishing a recording is a stop and never waits on the notice.
         if on and data.get("acknowledged") is not True:
             state = service.status(id)
             return {"message": unacknowledged(state["freq_hz"], state["mode"])}, 403
-        service.record(id, on)
+        if on:
+            return {"ok": True, "record": service.record(id, True)}
+        if "record" in data:
+            if not data["record"]:
+                return {"message": "Choose the current recording before stopping it."}, 409
+            try:
+                service.record(id, False, record=data["record"])
+            except ValueError as error:
+                return {"message": str(error)}, 409
+        else:
+            service.record(id, False)
         return {"ok": True}
 
     @app.route("/api/sdr/listen/<id>/stop", methods=["POST"])
