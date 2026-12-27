@@ -104,6 +104,20 @@ def test_a_second_use_of_the_token_is_refused(launch):
     assert second.get("/api/targets").status_code == 401
 
 
+@pytest.mark.parametrize("age, expected", [(59, 302), (60, 404)])
+def test_browser_link_is_short_lived_and_single_use(launch, monkeypatch, caplog, age, expected):
+    from src.security import desktop_bootstrap
+
+    now = 100
+    monkeypatch.setattr(desktop_bootstrap, "monotonic", lambda: now, raising=False)
+    given, opened = launch("127.0.0.1", "http://127.0.0.1:5000")
+    served = _client(given["desktop_token"])
+    now += age
+    assert served.test_client().get(_path(opened)).status_code == expected
+    assert served.test_client().get(_path(opened)).status_code == 404
+    assert opened.rsplit("=", 1)[1] not in caplog.text
+
+
 def test_a_peer_on_the_network_gets_404_and_does_not_spend_the_token(launch):
     given, opened = launch("127.0.0.1", "http://127.0.0.1:5000")
     served = _client(given["desktop_token"])

@@ -378,7 +378,7 @@ def _launch_web(dm, fe, bus, pool, health=None, macro=None,
             if host in LOOPBACK_HOSTS:
                 # Use the same one-time sign-in as the desktop window. On a fresh install the
                 # password goes to a console the packaged app lacks.
-                bootstrap = DesktopBootstrap()
+                bootstrap = DesktopBootstrap(lifetime=60)
                 ready.bootstrap = bootstrap
                 sign_in = ready.sign_in_path()
             _open_browser_when_ready(ready, host, port, sign_in)
