@@ -12,6 +12,7 @@ import weakref
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from hashlib import sha256
+from itertools import islice
 from threading import Event, Lock, Thread
 from uuid import uuid4
 
@@ -193,6 +194,9 @@ class _Part:
 _STREAMS = {"observations": Observation, "alerts": Alert, "mesh_packets": MeshPacket, "track": TrackPoint}
 _WRITE_ERROR = "Cannot save the recording."
 _UNREAD_SUFFIX = " could not be read. The rest are in use."
+_EXTRA_SUFFIX = " only in the local backup."
+_BACKUP = "Original snapshots are saved as .bak files in this drive folder."
+_SNAPSHOT_LIMIT = 20_000
 _BATTERY = "Low battery. Recording saved."
 _BATTERY_ERROR = "Low battery. Save failed."
 
@@ -349,8 +353,12 @@ def recover(store: SessionStore, id: str, *, restore_parts=False) -> DriveSessio
     stopped = max(session.started_at, time.time())
     warning = DriveWarning("storage", "Recording interrupted. Some rows may be missing.",
                            stopped, False, True)
+    warnings = (*session.warnings, warning)
+    # Both snapshots may have been replaced before the journal recorded the backup.
+    if store.kept_snapshots(id) and not any(w.text == _BACKUP for w in warnings):
+        warnings = (*warnings, DriveWarning("storage", _BACKUP, stopped, False, True))
     session = replace(session, origin="recovered", state="incomplete", parts=parts,
-                      stopped_at=stopped, warnings=(*session.warnings, warning))
+                      stopped_at=stopped, warnings=warnings)
     store.save(session)
     return session
 
@@ -414,7 +422,11 @@ class DriveRecorder:
         self._counts = dict.fromkeys(("wifi", "ble", "bt", "aircraft", "mesh", "alerts",
                                       "rows", "placed", "unplaced", "ignored", "dropped"), 0)
         self._counts.update(session.counts)
-        warnings = tuple(w for w in session.warnings if not w.text.endswith(_UNREAD_SUFFIX))
+        backup = next((w for w in session.warnings if w.text == _BACKUP), None)
+        warnings = tuple(
+            w for w in session.warnings
+            if w.text != _BACKUP and not w.text.endswith((_UNREAD_SUFFIX, _EXTRA_SUFFIX))
+        )
         self._warnings = {w.text: _Occurrence(w) for w in warnings if w.lasting}
         self._missed_evidence = 0
         self._lost = self._restored = None
@@ -423,8 +435,8 @@ class DriveRecorder:
         self._last_fix = None
         self._dirty = False
         self._settle_at = math.inf
-        self._aircraft = _snapshot(20_000)
-        self._nodes = _snapshot(20_000)
+        self._aircraft = _snapshot(_SNAPSHOT_LIMIT)
+        self._nodes = _snapshot(_SNAPSHOT_LIMIT)
         self._pending = {key: {} if key == "alerts" else [] for key in _STREAMS}
         self._alert_versions: dict[str, tuple[int, float]] = {}
         self._parts = list(session.parts)
@@ -435,6 +447,7 @@ class DriveRecorder:
         self._offset = self._stored
         self._battery_due = False
         self._batch = None
+        extra = 0
         if session.state != "waiting" or session.parts:
             for stream in _STREAMS:
                 cursor = 0
@@ -453,15 +466,32 @@ class DriveRecorder:
                     if len(page.rows) < 10_000:
                         break
                 self._cursors[stream] = cursor
-            for row in store.read(session.id, "aircraft", 0, 20_000).rows:
-                self._aircraft.put(row["icao"], row)
-            for row in store.read(session.id, "mesh_nodes", 0, 20_000).rows:
-                self._nodes.put((row["network"], row["node_id"].lower()), row)
+            for stream, table in (("aircraft", self._aircraft), ("mesh_nodes", self._nodes)):
+                snapshot = store.read_snapshot(session.id, stream)
+                unique = dict(snapshot.rows)
+                for key, row in islice(unique.items(), _SNAPSHOT_LIMIT):
+                    table.put(key, row)
+                damaged += snapshot.damaged
+                extra += max(0, len(unique) - _SNAPSHOT_LIMIT)
+                if table.stats()["count"] < len(snapshot.rows) + snapshot.damaged:
+                    store.keep_snapshot(session.id, stream, snapshot.data)
+                    backup = None
         if damaged:
             rows = "row" if damaged == 1 else "rows"
             text = f"{damaged} saved {rows}{_UNREAD_SUFFIX}"
             self._warn("storage", text, lasting=True)
             warnings = (*warnings, self._warnings[text].warning)
+        if extra:
+            rows = "row is" if extra == 1 else "rows are"
+            text = f"{extra} extra snapshot {rows}{_EXTRA_SUFFIX}"
+            self._warn("storage", text, lasting=True)
+            warnings = (*warnings, self._warnings[text].warning)
+        if not held and store.kept_snapshots(session.id):
+            if backup is None:
+                self._warn("storage", _BACKUP, lasting=True)
+            else:
+                self._warnings[_BACKUP] = _Occurrence(backup)
+            warnings = (*warnings, self._warnings[_BACKUP].warning)
         self.session = replace(session, state="running", stopped_at=None, row_policy=policy,
                                warnings=warnings)
         self._held = held

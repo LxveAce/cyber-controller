@@ -6,23 +6,33 @@ import json
 import logging
 import re
 import time
+from collections.abc import Collection
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from hashlib import sha256
+from io import BytesIO
 from itertools import count, islice
 from pathlib import Path, PureWindowsPath
 from threading import RLock
+from typing import NamedTuple
 
 from src.core import install, kept_files
 from src.core.field import files
+from src.core.field.aircraft import Aircraft
 from src.core.field.codec import Page, filename, integer, pattern
 from src.core.field.drive import DriveSession
+from src.core.field.mesh import MeshPeer
 from src.core.field.source import FileKind, SourceFile
 
 _APPEND = {"observations", "track", "mesh_packets", "alerts"}
-_SNAPSHOTS = {"aircraft", "mesh_nodes"}
-_RECORDING_FILES = {"journal.json", "evidence.jsonl", *(f"{s}.jsonl" for s in _APPEND | _SNAPSHOTS)}
+_SNAPSHOTS = {
+    "aircraft": (Aircraft, lambda plane: plane.icao),
+    "mesh_nodes": (MeshPeer, lambda peer: (peer.network, peer.node_id.lower())),
+}
+_STREAMS = _APPEND | _SNAPSHOTS.keys()
+_BACKUP = re.compile(r"(?:" + "|".join(_SNAPSHOTS) + r")\.[1-9][0-9]*\.bak")
+_RECORDING_FILES = {"journal.json", "evidence.jsonl", *(f"{s}.jsonl" for s in _STREAMS)}
 _PART = re.compile(r"part-([0-9]{5,})\.jsonl")
 _session_id = pattern(r"[0-9]{8}-[0-9]{6}(?:-[0-9]+)?")
 
@@ -57,6 +67,22 @@ def _torn_tail(path: Path) -> bool:
         return stream.read(1) != b"\n"
 
 
+class Snapshot(NamedTuple):
+    rows: list[tuple[str | tuple[str, str], dict]]
+    damaged: int
+    data: bytes
+
+
+def _decode_line(line: bytes) -> dict | None:
+    if not line.endswith(b"\n"):
+        return None
+    try:
+        row = json.loads(line.decode("utf-8"))
+    except (ValueError, RecursionError):
+        return None
+    return row if isinstance(row, dict) else None
+
+
 def _read_page(path: Path, cursor: int, limit: int) -> Page:
     rows = []
     dropped = 0
@@ -65,11 +91,8 @@ def _read_page(path: Path, cursor: int, limit: int) -> Page:
     with path.open("rb") as source:
         for line in islice(source, cursor, None):
             cursor += 1
-            try:
-                row = json.loads(line.decode("utf-8"))
-            except (ValueError, RecursionError):
-                row = None
-            if not line.endswith(b"\n") or not isinstance(row, dict):
+            row = _decode_line(line)
+            if row is None:
                 dropped += 1
                 continue
             rows.append(row)
@@ -244,7 +267,7 @@ class SessionStore:
         sessions = self._list(self._load_for_recovery if restore_held else self.load)
         return [s.id for s in sessions if s.state in ("waiting", "running", "stopping")]
 
-    def _stream(self, id: str, stream: str, allowed: set[str]) -> Path:
+    def _stream(self, id: str, stream: str, allowed: Collection[str]) -> Path:
         if stream not in allowed:
             raise ValueError("invalid session stream")
         return _child(self.session_dir(id), f"{stream}.jsonl")
@@ -259,6 +282,54 @@ class SessionStore:
                 lines[0] = "\n" + lines[0]
             return files.append_lines(path, lines)
 
+    def read_snapshot(self, id: str, stream: str) -> Snapshot:
+        with self._io:
+            path = self._stream(id, stream, _SNAPSHOTS)
+            try:
+                data = path.read_bytes()
+            except FileNotFoundError:
+                return Snapshot([], 0, b"")
+        record, key = _SNAPSHOTS[stream]
+        rows = []
+        damaged = 0
+        for line in BytesIO(data):
+            row = _decode_line(line)
+            if row is None:
+                damaged += 1
+                continue
+            try:
+                item = record.from_json(row)
+                # A later save must also be able to write fields the reader ignores.
+                _line(row).encode()
+            except (ValueError, RecursionError):
+                damaged += 1
+                continue
+            rows.append((key(item), row))
+        return Snapshot(rows, damaged, data)
+
+    def keep_snapshot(self, id: str, stream: str, data: bytes) -> None:
+        with self._io:
+            folder = self._stream(id, stream, _SNAPSHOTS).parent
+            taken = set(folder.iterdir())
+            for number in count(1):
+                path = folder / f"{stream}.{number}.bak"
+                if path not in taken:
+                    files.atomic_write(path, data)
+                    return
+                try:
+                    if not path.is_symlink() and path.is_file() and path.read_bytes() == data:
+                        return
+                except OSError:
+                    # An unreadable copy still owns its number.
+                    continue
+
+    def kept_snapshots(self, id: str) -> bool:
+        with self._io:
+            return any(
+                _BACKUP.fullmatch(path.name) and not path.is_symlink() and path.is_file()
+                for path in self.session_dir(id).iterdir()
+            )
+
     def write_snapshot(self, id: str, stream: str, rows: list[dict]) -> int:
         data = "".join(_line(row) + "\n" for row in rows).encode()
         with self._io:
@@ -269,7 +340,7 @@ class SessionStore:
         integer(cursor)
         integer(limit, low=1)
         with self._io:
-            path = self._stream(id, stream, _APPEND | _SNAPSHOTS)
+            path = self._stream(id, stream, _STREAMS)
             return _read_page(path, cursor, limit)
 
     def add_original(self, id: str, name: str, data: bytes) -> SourceFile:
