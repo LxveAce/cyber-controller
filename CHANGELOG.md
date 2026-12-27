@@ -114,7 +114,6 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - New scanner recordings show code 8 as WAPI (0 points) and codes 17 and above as unknown (0 points). Older drives keep their saved WEP (5 points) and WPA2 (70 points) labels for those codes.
 - The target list and Wi-Fi analyzer keep a known security label when a later reading is unclear. Unrecognized host summaries and older board rows without security details now leave the label blank.
 - Windows networks using Open authentication with WEP encryption appear as WEP. Missing Linux capability and suite data or conflicting security fields leave the label unknown. Older board records retain personal, enterprise and mixed modes.
-- Drive scores include TKIP and CCMP listed in separate brackets. A numeric RSN method earns no WPA2 points, while WPA3-192 stays under WPA3. Hunt uses the same open labels as Drive.
 - Long tables opened from a workspace menu now scroll without sending you back to Inventory.
 - If a job changes while you press STOP or Details, the table asks you to press again even when the browser omits the pointer ID.
 - Drive counts TKIP and CCMP even when they appear in separate brackets. An unfamiliar detail no longer hides a known security mode in brackets. Hunt uses the same open labels as Drive.
