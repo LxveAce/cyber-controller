@@ -3,7 +3,7 @@
 import json
 import logging
 import sys
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -25,7 +25,8 @@ from tests.workspace.test_wire_appearance import workspace
 
 READ = "uploadKeys.read"
 SAVE = "uploadKeys.save"
-LABELS = ("WiGLE", "WDG Wars", "Wardrift")
+FORGET = "uploadKeys.forget"
+SERVICE_LABELS = tuple(zip(SERVICES, ("WiGLE", "WDG Wars", "Wardrift"), strict=True))
 
 
 def offline(*args, **kwargs):
@@ -60,14 +61,14 @@ def keys(tmp_path):
 def rows(bench):
     reply = bench.send(READ)
     assert reply.state == "done"
-    return reply.result["services"]
+    assert set(reply.result) == set(SERVICES)
+    return [reply.result[name] for name in SERVICES]
 
 
-@pytest.mark.parametrize("service,label", zip(SERVICES, LABELS))
+@pytest.mark.parametrize("service,label", SERVICE_LABELS)
 def test_save_and_replace_one_key(keys, service, label):
     bench, _, _ = keys
     listed = rows(bench)
-    assert [row["id"] for row in listed] == list(SERVICES)
     row = listed[SERVICES.index(service)]
     assert row["now"] == "No key."
     assert row["save"]["label"] == f"Save a {label} key"
@@ -88,6 +89,34 @@ def test_save_and_replace_one_key(keys, service, label):
         assert state["services"][service]["configured"]
         assert row["now"] == "Key saved."
         assert row["save"]["label"] == f"Replace the {label} key"
+
+
+@pytest.mark.parametrize("service,label", SERVICE_LABELS)
+def test_forget_one_key(keys, service, label):
+    bench, _, _ = keys
+    assert rows(bench)[0]["forget"] is None
+    missing = bench.send(FORGET, service=service)
+    assert missing.code == "conflict" and f"There is no {label} key" in missing.reason
+    settings.patch_settings({"uploads": dict.fromkeys(KEY_FIELDS.values(), OLD)})
+    path = paths.file("settings")
+    before = path.read_bytes()
+    offer = rows(bench)[SERVICES.index(service)]["forget"]
+    assert offer["label"] == f"Forget the {label} key"
+    cancel = bench.send(offer, confirm=False)
+    assert f"It stays valid at {label} until you revoke it there." in cancel.review
+    assert "Files waiting to go there stay waiting." in cancel.review
+    assert "damaged" not in cancel.review and path.read_bytes() == before
+    kept = path.with_name("settings.unreadable-20000101_120000.json")
+    kept.write_text(OTHER)
+    result = bench.send(offer)
+    assert result.state == "done"
+    assert "A damaged settings file the app once set aside may still hold a key." in result.review
+    assert kept.name not in result.review
+    expected = json.loads(before)
+    expected["uploads"][KEY_FIELDS[service]] = ""
+    assert json.loads(path.read_text()) == expected
+    assert rows(bench)[SERVICES.index(service)]["now"] == "No key."
+    assert not bench.client.get("/api/uploads/state").json["services"][service]["configured"]
 
 
 def event(bench, command, **fields):
@@ -129,11 +158,12 @@ def test_unreadable_blank_and_refused(keys):
     broken, blank, _ = rows(bench)
     assert broken["now"] == "The saved key could not be read."
     assert broken["save"]["label"] == "Replace the WiGLE key"
+    assert broken["forget"]["label"] == "Forget the WiGLE key"
     assert blank["now"] == "No key."
     with patch("builtins.open", side_effect=PermissionError):
         for row in rows(bench):
             assert row["now"] == "Unknown. The settings file cannot be opened."
-            assert row["save"] is None
+            assert row["save"] is None and row["forget"] is None
         assert bench.send(broken["save"], key="newkey").code == "unavailable"
 
 
@@ -169,6 +199,7 @@ def test_confirmation_binds_one_service_and_this_request(keys, case, monkeypatch
 def test_access(keys, case, monkeypatch):
     bench, field, headers = keys
     events = [event(bench, READ), event(bench, SAVE, service="wigle", key="newkey")]
+    events.append(event(bench, FORGET, service="wigle"))
     if case == "viewer":
         monkeypatch.setattr(gate_api, "state", lambda: {"locked": True})
     elif case == "forwarded":
@@ -179,6 +210,29 @@ def test_access(keys, case, monkeypatch):
         headers = {}
     for data in events:
         assert bench.client.post(INVOKE, json=data, headers=headers).status_code == 403
+
+
+@pytest.mark.parametrize("change", ["editor", "older", "clear", "back"])
+def test_old_forget_cannot_remove_a_replacement(keys, change):
+    bench, _, headers = keys
+    settings.patch_settings({"uploads": {"wigle_token": OLD}})
+    data = event(bench, FORGET, service="wigle")
+    confirm = review(bench, headers, data)
+    second = Bench(bench.client, "preferences")
+    if change == "clear":
+        assert second.client.delete("/api/uploads/keys/wigle", headers=headers).status_code == 200
+    elif change == "older":
+        reply = second.client.post("/api/uploads/keys", headers=headers,
+                                   json=dict(service="wigle", key=NEW))
+        assert reply.status_code == 200
+    else:
+        assert second.send(SAVE, service="wigle", key=NEW).state == "done"
+        if change == "back":
+            assert second.send(SAVE, service="wigle", key=OLD).state == "done"
+    path = paths.file("settings")
+    before = path.read_bytes()
+    reply = bench.client.post(INVOKE, json=data, headers=confirm)
+    assert reply.json["refused"] and path.read_bytes() == before
 
 
 def test_newer_key_at_the_last_check_wins(keys, monkeypatch):
@@ -194,6 +248,19 @@ def test_newer_key_at_the_last_check_wins(keys, monkeypatch):
     result = bench.client.post(INVOKE, json=data, headers=confirm)
     assert result.json["code"] == "stale"
     assert settings.load_settings()["uploads"]["wigle_token"] == "later"
+
+
+@pytest.mark.parametrize("bad", [None, False, float("nan"), ["bad"], {"value": 3}])
+def test_repair_rejected_field(keys, bad):
+    bench, _, _ = keys
+    settings.patch_settings({"uploads": {"wigle_token": bad}})
+    broken = rows(bench)[0]
+    assert broken["now"] == "The saved key could not be read."
+    assert bench.send(broken["save"], key="repair").state == "done"
+    assert settings.load_settings()["uploads"]["wigle_token"] == "repair"
+    settings.patch_settings({"uploads": {"wigle_token": bad}})
+    assert bench.send(broken["forget"]).state == "done"
+    assert settings.load_settings()["uploads"]["wigle_token"] == ""
 
 
 def test_write_held_in_memory(keys):
@@ -220,7 +287,8 @@ def clean(surface, control):
 
 
 @pytest.mark.parametrize("ending", ["before", "after", "success"])
-def test_private_surfaces(keys, ending, monkeypatch, caplog):
+@pytest.mark.parametrize("command", [SAVE, FORGET])
+def test_private_surfaces(keys, ending, command, monkeypatch, caplog):
     bench, field, _ = keys
     settings.patch_settings({"uploads": {"wigle_token": OLD, "wardrift_key": OTHER}})
     write = settings.patch_settings
@@ -248,14 +316,15 @@ def test_private_surfaces(keys, ending, monkeypatch, caplog):
     root.addHandler(handler)
     try:
         root.warning("editor checkpoint")
-        offer = rows(bench)[0]["save"]
-        answer = bench.send(offer, key="  " + NEW + "  ")
+        row = rows(bench)[0]
+        answer = (bench.send(row["save"], key="  " + NEW + "  ") if command == SAVE else
+                  bench.send(row["forget"]))
         assert answer.state == {"before": "refused", "after": "unknown", "success": "done"}[ending]
-        expected = OLD if ending == "before" else NEW
+        expected = OLD if ending == "before" else (NEW if command == SAVE else "")
         assert settings.load_settings()["uploads"]["wigle_token"] == expected
         if ending == "before":
             assert answer.code == "unavailable" and "earlier choice holds" in answer.reason
-        clean(str(bench.unseen()), SAVE)
+        clean(str(bench.unseen()), command)
     finally:
         root.removeHandler(handler)
     report = diagnostics.build_report("", facts={}, logs="this_run", known=redaction.Known())
@@ -297,6 +366,17 @@ def test_save_does_not_start_a_pass_but_a_running_pass_sees_the_key(keys, tmp_pa
 if __name__ == "__main__":
     from tests.workspace.panel_shell import respond
 
-    with TemporaryDirectory() as folder, editor(Path(folder)) as (bench, _, _):
+    def failed_write(changes):
+        raise OSError(FAULT + changes["uploads"]["wigle_token"])
+
+    with (TemporaryDirectory() as folder, editor(Path(folder)) as (bench, _, _),
+          ExitStack() as stack):
         for line in sys.stdin:
-            print(json.dumps(respond(bench.client, json.loads(line))), flush=True)
+            request = json.loads(line)
+            if request.get("tell") == "fail":
+                settings.patch_settings({"uploads": {"wigle_token": OLD, "wardrift_key": OTHER}})
+                stack.enter_context(patch.object(settings, "patch_settings", failed_write))
+                answer = True
+            else:
+                answer = respond(bench.client, request)
+            print(json.dumps(answer), flush=True)

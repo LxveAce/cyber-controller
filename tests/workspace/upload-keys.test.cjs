@@ -48,6 +48,8 @@ test("save and replace one upload key at a time", {timeout: 120000}, async t => 
   });
   await panel.waitFor();
   assert.equal(await key.getAttribute("type"), "password");
+  assert.equal(await key.getAttribute("autocomplete"), "off");
+  assert.deepEqual(await panel.locator("h3").allTextContents(), labels);
   assert.equal(await panel.locator("input[type=password]").count(), 1);
   assert.match(await panel.innerText(), /not encrypted/);
   await button(page, "Save a WiGLE key").tap();
@@ -130,5 +132,72 @@ test("a lost reply leaves the key saved and no private text in the pending recor
   await page.reload();
   await button(page, "Replace the WiGLE key").waitFor();
   clean(await page.locator("body").innerText(), "Key saved.");
+  assert.deepEqual(errors, []);
+});
+
+test("cancel or confirm Forget with a touch on a narrow screen", {timeout: 90000}, async t => {
+  const {page, errors, invokes} = await open(t, {path, server, hasTouch: true});
+  await page.setViewportSize({width: 390, height: 844});
+  await page.locator("#workspace").evaluate(node => node.dataset.textSize = "largest");
+  for (const label of labels) {
+    const save = button(page, "Save a " + label + " key");
+    const forget = button(page, "Forget the " + label + " key");
+    await box(page).fill(old);
+    await save.tap();
+    await choose(page, "Confirm");
+    await forget.waitFor();
+    const state = section(page).getByText("Key saved.", {exact: true});
+    await state.scrollIntoViewIfNeeded();
+    assert.ok(await state.evaluate(node => {
+      const text = document.createRange();
+      text.selectNodeContents(node);
+      const rect = text.getBoundingClientRect();
+      return node.contains(document.elementFromPoint(rect.right - 2, rect.top + rect.height / 2));
+    }), "The action column covered the end of the saved state");
+    for (const action of ["Cancel", "Confirm"]) {
+      await forget.tap();
+      await dialog(page).waitFor();
+      clean(await dialog(page).innerText(), "It stays valid at " + label);
+      await choose(page, action);
+      await dialog(page).waitFor({state: "hidden"});
+    }
+    await save.waitFor();
+    clean(await section(page).innerHTML(), "No key.");
+  }
+  const confirmed = invokes.filter(item => item.id === "uploadKeys.forget" && item.decision);
+  assert.equal(confirmed.length, 3);
+  for (const entry of confirmed) assert.deepEqual(Object.keys(entry.request), ["service"]);
+  clean(invokes.map(entry => entry.reply), "Forget the saved");
+  assert.deepEqual(errors, []);
+});
+
+test("a refused write and a field error stay private", async t => {
+  const {page, tell, invokes, errors} = await open(t, {path, server, init: inspectPanel});
+  const panel = section(page), key = box(page);
+  const logs = [];
+  page.on("console", entry => logs.push(entry.text()));
+  await page.evaluate(() => console.info("checkpoint"));
+  await button(page, "Save a WiGLE key").waitFor();
+  assert.equal(await tell("fail"), true);
+  await button(page, "Reload").click();
+  const replace = button(page, "Replace the WiGLE key");
+  await replace.waitFor();
+  await key.fill(fresh + " invalid");
+  await replace.click();
+  await panel.getByText(/4 to 200 characters/).waitFor();
+  assert.equal(await key.getAttribute("aria-invalid"), "true");
+  await key.fill("  " + fresh + "  ");
+  await replace.click();
+  await dialog(page).waitFor();
+  clean(await dialog(page).innerText(), "[withheld]");
+  await choose(page, "Confirm");
+  await panel.getByText(/earlier choice holds/).waitFor();
+  await panel.locator(".ws-raw summary").click();
+  await panel.locator(".ws-raw pre").getByText(/results/).waitFor();
+  clean(await panel.innerHTML(), "earlier choice holds");
+  clean(await page.evaluate(() => window.keyContext.requests), "uploadKeys.read");
+  clean(await page.evaluate(() => ({...sessionStorage})), "workspace.unseen");
+  clean(logs, "checkpoint");
+  clean(invokes.map(entry => entry.reply), "earlier choice holds");
   assert.deepEqual(errors, []);
 });

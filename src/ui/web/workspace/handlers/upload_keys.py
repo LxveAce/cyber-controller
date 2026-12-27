@@ -1,15 +1,18 @@
 """Manage one upload key at a time without exposing saved or proposed values."""
 
+import math
 import re
 from dataclasses import dataclass
 from typing import Annotated
 
 from src.config import settings
 from src.core import wardrive_upload
+from src.core.storage import paths
 from src.ui.web.uploads_api import KEY_FIELDS, SERVICES
 
 from ..kit.commands import (
     ADMIN,
+    ERASES,
     WRITES,
     Key,
     Offer,
@@ -47,24 +50,34 @@ class Save:
 
 
 @dataclass(frozen=True)
-class Row:
-    id: str
-    service: str
-    now: str
+class Forget:
+    service: Service
+
+
+@dataclass(frozen=True)
+class KeyStatus:
+    now: Annotated[str, Shown(label="")]
     save: Offer | None
+    forget: Offer | None = None
 
 
 @dataclass(frozen=True)
 class UploadKeys:
-    services: list[Row]
+    wigle: Annotated[KeyStatus, Shown(label=LABELS["wigle"])]
+    wdgwars: Annotated[KeyStatus, Shown(label=LABELS["wdgwars"])]
+    wardrift: Annotated[KeyStatus, Shown(label=LABELS["wardrift"])]
 
 
 # Older editors also write these settings. Compare under the store's lock and only
 # let the revision, never a value or a fingerprint, travel with a decision.
 _seen: dict[str, tuple[object, int]] = {}
+_NAN = object()
 
 
 def _observe(service, value):
+    # JSON accepts NaN. Its unequal-to-itself comparison would expire every repair.
+    if isinstance(value, float) and math.isnan(value):
+        value = _NAN
     previous, revision = _seen.get(service, (value, 0))
     if type(previous) is not type(value) or previous != value:
         revision += 1
@@ -84,35 +97,43 @@ def _uploads():
 @panel.query("uploadKeys.read", label="Reload", menu=MENU, load="open",
              roles=("operator",), context=("document",))
 def read(call, request: Empty) -> UploadKeys:
-    rows = []
+    rows = {}
     with settings._WRITE_LOCK:
         uploads = _uploads()
         for service in SERVICES:
             label = LABELS[service]
             if uploads is None:
-                rows.append(Row(service, label, MESSAGES["unknown"], None))
+                rows[service] = KeyStatus(MESSAGES["unknown"], None)
                 continue
             state, _ = _observe(service, uploads.get(KEY_FIELDS[service], ""))
             verb = "Save a" if state == "none" else "Replace the"
             offer = save.offer(service=service, label=f"{verb} {label} key")
-            rows.append(Row(service, label, MESSAGES[state], offer))
-    return UploadKeys(rows)
+            clear = (forget.offer(service=service, label=f"Forget the {label} key")
+                     if state != "none" else None)
+            rows[service] = KeyStatus(MESSAGES[state], offer, clear)
+    return UploadKeys(**rows)
 
 
 def _subject(request):
     service = request.service
-    value = request.key.strip()
-    if len(value) < 4 or wardrive_upload._key_problem(LABELS[service], value):
-        raise Refused("invalid", "A key is one line without spaces, 4 to 200 characters. "
-                      "Nothing was changed.", field="key")
+    if isinstance(request, Save):
+        value = request.key.strip()
+        if len(value) < 4 or wardrive_upload._key_problem(LABELS[service], value):
+            raise Refused("invalid", "A key is one line without spaces, 4 to 200 characters. "
+                          "Nothing was changed.", field="key")
     uploads = _uploads()
     if uploads is None:
         raise Refused("unavailable", "The settings file cannot be opened, so what it holds "
                       "is not known. Nothing was changed.")
     state, revision = _observe(service, uploads.get(KEY_FIELDS[service], ""))
-    act = "save" if state == "none" else "replace"
-    return Subject("upload-key", service, (("act", act), ("state", state),
-                                           ("revision", str(revision))))
+    if isinstance(request, Forget):
+        if state == "none":
+            raise Refused("conflict", f"There is no {LABELS[service]} key. Nothing was changed.")
+        act = "forget"
+    else:
+        act = "save" if state == "none" else "replace"
+    facts = (("act", act), ("state", state), ("revision", str(revision)))
+    return Subject("upload-key", service, facts)
 
 
 def _subjects(call, request):
@@ -131,18 +152,23 @@ def _review(call, request):
     with settings._WRITE_LOCK:
         act = dict(_checked(call, request).facts)["act"]
     label = LABELS[request.service]
+    if act == "forget":
+        warning = (f"Forget the saved {label} key on this computer. You will have to enter it "
+                   f"again. It stays valid at {label} until you revoke it there. Files waiting "
+                   "to go there stay waiting.")
+        if any(paths.file("settings").parent.glob("settings.unreadable-*.json")):
+            warning += " A damaged settings file the app once set aside may still hold a key."
+        return warning
     first = (f"Save this {label} key on this computer." if act == "save" else
              f"Replace the saved {label} key. The app keeps no copy of the old one.")
     return (f"{first} It is not tested now. Files already waiting for a valid {label} key "
             "can go out with it, at the next upload or at once if one is running.")
 
 
-@panel.action("uploadKeys.save", WRITES, ADMIN, label="Save key", menu=MENU, fixed=True,
-              context=("document",), subjects=_subjects, review=_review)
-def save(call, request: Save) -> str:
+def _change(call, request: Save | Forget) -> str:
     service = request.service
     field = KEY_FIELDS[service]
-    value = request.key.strip()
+    value = request.key.strip() if isinstance(request, Save) else ""
     with settings._WRITE_LOCK:
         before = _checked(call, request)
         try:
@@ -161,3 +187,15 @@ def save(call, request: Save) -> str:
         if not settings.last_change_written():
             return "Only until the app closes. The settings file cannot be written."
         return "Saved."
+
+
+@panel.action("uploadKeys.save", WRITES, ADMIN, label="Save key", menu=MENU, fixed=True,
+              context=("document",), subjects=_subjects, review=_review)
+def save(call, request: Save) -> str:
+    return _change(call, request)
+
+
+@panel.action("uploadKeys.forget", ERASES, ADMIN, label="Forget key", menu=MENU,
+              context=("document",), subjects=_subjects, review=_review)
+def forget(call, request: Forget) -> str:
+    return _change(call, request)

@@ -18,7 +18,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - Set `CC_DATA_DIR` to the full path of a new or empty folder before you start the app, and it keeps its data there, on another drive for example. Nothing already kept is moved, and a folder with a variable of its own, such as `CC_TOOLS_DIR`, still lies where that one says. The app marks the folder as its own with the file `cyber-controller-data.txt`. The app refuses a path blocked by a file or on a missing drive. It also refuses a nonempty folder without the mark. If such a folder does hold the app's data, put an empty file of that name in it. With the variable set, an account without a home folder can start the app too. On Linux and macOS, images for SD cards and USB drives are not kept in the folder when another account can write in it or replace a folder above it, as is usual on a stick every account can write on.
 - In Operate > Broadcast, Stop checked devices sends a stop to the checked boards and shows a receipt for each one. It leaves other boards and the app's own work alone.
 - Every workspace page and popped-out window warns when a radio may still be sending. If the connection or reading fails, the warning stays marked "Last known". Choose Details to see the evidence for each board.
-- In Settings > Preferences, save or replace a WiGLE, WDG Wars or Wardrift key. Upload keys shows which services have a key without displaying it.
+- In Settings > Preferences, save, replace or forget a WiGLE, WDG Wars or Wardrift key. Upload keys shows which services have a key without displaying it.
 
 ### Changed
 
