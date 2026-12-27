@@ -173,9 +173,9 @@ main { flex: 1; }
 #field-safety-root:has(span:not(:empty)) { padding: 6px 12px; }
 body.ws-detached { grid-template-rows: auto auto minmax(0, 1fr) auto; }
 #announcements div:not(:empty) { padding: 8px 12px; }
-#announcements { position: relative; }
+/* Fixed, so it never makes #announcements scroll: a scrolling box is a stop for the Tab key. */
 #notice-announcement {
-  position: absolute;
+  position: fixed;
   inset: 0 auto auto 0;
   width: 1px;
   height: 1px;
