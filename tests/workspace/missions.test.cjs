@@ -90,8 +90,7 @@ test("invalid drafts reject unknown data without repeating it in diagnostics", (
 });
 
 test("the installed preview catalog and synthetic engine traces agree with the page", engineCheck);
-test("offline shell supports keyboard review, linked results, rejection and access changes",
-  { skip: "Tab from Reconnect reaches Existing pages before STOP ALL." }, headless);
+test("offline shell supports keyboard review, linked results, rejection and access changes", headless);
 
 function engineCheck() {
   const cases = examples.map(item => ({ ...item, repeat_count: 1 }));
@@ -190,12 +189,14 @@ async function headless(t) {
       const button = name => page.getByRole("button", { name, exact: true });
       const run = button("Run simulation");
       const check = button("Review plan");
-      const details = page.getByRole("tabpanel");
+      const details = page.locator(".missions").getByRole("tabpanel");
       const input = page.getByLabel("Mission JSON");
       assert.equal(await page.evaluate(() => navigator.onLine), false);
       await page.locator("#menus button").first().focus();
       await key("Tab");
       assert.ok(await page.locator("#reconnect:focus-visible").count());
+      await key("Tab");
+      assert.ok(await page.locator("#existing-pages:focus-visible").count());
       await key("Tab");
       assert.ok(await page.locator("#stop-all:focus-visible").count());
       await page.getByLabel("Example").selectOption({ label: "Safety refusal" });
