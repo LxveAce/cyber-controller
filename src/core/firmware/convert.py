@@ -28,6 +28,7 @@ from src.core.firmware.schema import (
     Origin,
     Profile,
     _one_of,
+    _pattern,
     _under,
     parse,
     read_text,
@@ -37,8 +38,7 @@ from src.core.firmware.schema import (
 _MOST_BYTES = 1024 * 1024
 #: ``int`` raises for a number of thousands of digits, so the pattern takes a few.
 _SIZE = re.compile(r"([1-9][0-9]{0,4})MB")
-#: A regular expression with no part of a name in it, as "" and "^(.*)$".
-_NAMES_NOTHING = re.compile(r"[\^$()]*(?:\.[*+?]{0,2}[\^$()]*)*")
+_UNRELATED_NAMES = ("a", "0.zip", "README.md", "checksums.txt")
 _KIND_OF_RESOLVER = {"github_release": "github_release", "pinned_release": "pinned_release",
                      "local": "your_file"}
 _OF_SHAPE_TWO = 'is a key of shape 2, and a file that has it has to say "shape": 2'
@@ -57,7 +57,9 @@ class Converted:
     def place(self, key: str) -> str:
         """Where *key*, a place in ``data``, stood in the file as it is written, or where it would
         stand if the file had it. A name with a dot or a bracket in it stands in quotes."""
-        key = _with_whole_names(self.data, key)
+        return self._original(_with_whole_names(self.data, key))
+
+    def _original(self, key: str) -> str:
         above = _start_of(key, self.stood_at)
         return self.stood_at.get(above, "") + key[len(above):]
 
@@ -74,9 +76,7 @@ def _whole(name: str) -> str:
 
 
 def _with_whole_names(data: Any, key: str) -> str:
-    """*key*, a place in *data*, with each of its names as ``_whole`` tells it. Where it can be read
-    in two ways the longer name is meant: ``schema.parse`` refuses a name that it does not know
-    before it looks at a value."""
+    """For an unquoted path, prefer the longest matching name at each step."""
     if isinstance(data, list):
         inside, told = {f"[{index}]": item for index, item in enumerate(data)}, str
     else:
@@ -123,12 +123,7 @@ def read(file: Path) -> Converted:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
         raise NotAProfile(file, "", "is not UTF-8 text") from None
-    found = to_shape_two(read_text(text, file=file), file=file)
-    try:
-        as_text(found.data).encode("utf-8")
-    except UnicodeEncodeError:  # JSON can escape one of the two halves
-        raise NotAProfile(file, "", "holds half of a letter, which UTF-8 cannot say") from None
-    return found
+    return to_shape_two(read_text(text, file=file), file=file)
 
 
 def profile_of(found: Converted, *, file: Path, origin: Origin,
@@ -136,9 +131,9 @@ def profile_of(found: Converted, *, file: Path, origin: Origin,
     """``schema.parse`` of what was *found* in *file*. A refusal names the place in the file as it
     is written."""
     try:
-        return parse(found.data, file=file, origin=origin, options_of=options_of)
+        return parse(found.data, file=file, origin=origin, options_of=options_of, name_of=_whole)
     except NotAProfile as exc:
-        raise NotAProfile(file, found.place(exc.key), exc.problem) from None
+        raise NotAProfile(file, found._original(exc.key), exc.problem) from None
 
 
 def as_text(data: Mapping[str, Any]) -> str:
@@ -213,6 +208,8 @@ class _OldFile:
         speed = holds.get("default_baud")
         self.expect(type(speed) is not int or speed != 0, "default_baud",
                     "is 0. Give the speed of the serial monitor, or leave the key out.")
+        self.expect(holds.get("default_variant", {}) is not None, "default_variant",
+                    "is null. Give a build selection rule, or leave the key out.")
         self.expect_named(holds.get("default_variant"), "by_chip", "default_variant", "build")
         self.expect_looked_for(_inside(holds, "default_variant", "prefer"),
                                "default_variant.prefer[{}]")
@@ -338,8 +335,14 @@ class _OldFile:
                                       ("chip_zip_boards", "zip_regex", archives),
                                       ("chip_uf2_boards", "zip_regex", archives)):
             pattern = _inside(release, holder, name)
-            self.expect(not isinstance(pattern, str) or not _NAMES_NOTHING.fullmatch(pattern),
-                        f"resolver_params.{holder}.{name}", "names no part of a file name. Say "
+            if not isinstance(pattern, str):
+                continue
+            place = f"resolver_params.{holder}.{name}"
+            flags = _inside(release, holder, "regex_flags") if holder == "asset_match" else None
+            ignore_case = isinstance(flags, list) and "IGNORECASE" in flags
+            rule = _pattern(pattern, self.file, place, re.IGNORECASE if ignore_case else 0)
+            self.expect(not rule.match("") and not all(map(rule.match, _UNRELATED_NAMES)),
+                        place, "names no part of a file name. Say "
                         f'which files of the release it takes, as "{example}".')
 
         match, place = release.get("asset_match"), "resolver_params.asset_match"
@@ -353,17 +356,28 @@ class _OldFile:
         self.expect(says_something, place, ("names no file" if match else "is empty") + ". Say "
                     'which files of the release it takes, as {"include_suffixes": [".bin"]}.')
 
+        for name in ("chip_map", "emit"):
+            self.expect(release.get(name, {}) is not None, f"resolver_params.{name}",
+                        "is null. Give an object, or leave the key out.")
         chip_map, place = release.get("chip_map"), "resolver_params.chip_map"
+        if not isinstance(chip_map, dict):
+            return
         # Left out it is "esp32", and shape 2 holds None for both.
-        self.expect(not isinstance(chip_map, dict) or chip_map.get("default", "") is not None,
+        self.expect(chip_map.get("default", "") is not None,
                     f"{place}.default", "is empty. Name the chip to use when no rule fits, or "
                     "leave the key out for esp32.")
-        if _inside(chip_map, "strategy") == "fragments":
+        if chip_map.get("strategy", "fixed") == "fixed":
+            if "rules" in chip_map and "chip" not in chip_map:
+                self.expect("strategy" in chip_map, f"{place}.strategy", _MISSING)
+            self.expect("chip" in chip_map, f"{place}.chip", _MISSING)
+            self.expect(chip_map["chip"] != "", f"{place}.chip",
+                        "is empty. Name the chip for these builds.")
+        elif chip_map.get("strategy") == "fragments":
             self.expect("rules" in chip_map, f"{place}.rules", _MISSING)
             self.expect(chip_map["rules"] != [], f"{place}.rules", "is empty, and so every build "
                         'is for one chip. Give a rule, as ["s3", "esp32s3"], or make the '
                         'chip_map {"strategy": "fixed", "chip": "esp32"}.')
-        rules = _inside(chip_map, "rules")
+        rules = chip_map.get("rules")
         self.expect_looked_for([rule[0] if isinstance(rule, list) and rule else None
                                 for rule in (rules if isinstance(rules, list) else ())],
                                f"{place}.rules[{{}}][0]")

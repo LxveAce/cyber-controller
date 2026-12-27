@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import MISSING, dataclass, fields, is_dataclass
 from functools import cache
 from pathlib import Path
@@ -415,6 +415,7 @@ def read_text(text: str, *, file: Path) -> dict[str, Any]:
         found: dict[str, Any] = {}
         for name, value in pairs:
             if name in found:
+                name.encode("utf-8")  # A duplicate is reported before the object is complete.
                 raise NotAProfile(file, _under("", name), "is written twice in one object")
             found[name] = value
         return found
@@ -424,8 +425,12 @@ def read_text(text: str, *, file: Path) -> dict[str, Any]:
 
     try:
         data = json.loads(text, object_pairs_hook=once, parse_constant=no_number)
+        if r"\u" in text:  # Even UTF-8 input can escape an unpaired surrogate.
+            json.dumps(data, ensure_ascii=False).encode("utf-8")
     except NotAProfile:
         raise
+    except UnicodeEncodeError:
+        problem = "holds half of a letter, which UTF-8 cannot say"
     except json.JSONDecodeError as exc:
         problem = f"is not JSON from line {exc.lineno}, column {exc.colno}"
     except (ValueError, RecursionError):  # or a number of thousands of digits, or as many brackets
@@ -444,10 +449,11 @@ def read_record[T](shape: type[T], data: object, *, file: Path, key: str) -> T:
 
 
 def parse(data: Mapping[str, object], *, file: Path, origin: Origin,
-          options_of: Mapping[str, type]) -> Profile:
+          options_of: Mapping[str, type], name_of: Callable[[str], str] = str) -> Profile:
     """The profile in *data*, the object of a *file* of shape 2. *options_of* gives the record that
-    a ``flash`` is read into, by the name of its backend."""
-    reader = _Reader(file, options_of)
+    a ``flash`` is read into, by the name of its backend. Format user keys before joining
+    them to their paths so a file called "boot.offset" can be told from the offset of "boot"."""
+    reader = _Reader(file, options_of, name_of)
     reader.expect(isinstance(data, Mapping), "", _AN_OBJECT)
     reader.expect("shape" in data, "shape", _MISSING)
     reader.expect(type(data["shape"]) is int and data["shape"] == 2, "shape", "has to be 2")
@@ -488,12 +494,21 @@ def _one_of(words: Iterable[str]) -> str:
     return f"has to be one of: {', '.join(map(json.dumps, words))}"
 
 
+def _pattern(text: str, file: Path, key: str, flags: int = 0) -> re.Pattern[str]:
+    try:
+        return re.compile(text, flags)
+    except (re.error, ValueError, OverflowError, RecursionError):
+        raise NotAProfile(file, key, "has to be a regular expression that compiles") from None
+
+
 class _Reader:
     """Reads the values of one file by the annotations of the fields they are for."""
 
-    def __init__(self, file: Path, options_of: Mapping[str, type] | None) -> None:
+    def __init__(self, file: Path, options_of: Mapping[str, type] | None,
+                 name_of: Callable[[str], str] = str) -> None:
         self.file = file
         self.options_of = options_of
+        self.name_of = name_of
 
     def refuse(self, key: str, problem: str) -> NoReturn:
         # A cause would carry the file's words into a traceback, as the message of `re.error` does.
@@ -508,7 +523,8 @@ class _Reader:
         self.expect(isinstance(data, Mapping), key, _AN_OBJECT)
         known = {name: field for name, field in _fields_of(shape).items() if name not in given}
         for name in data:
-            self.expect(name in known, _under(key, name), "is not a known key")
+            if name not in known:
+                self.refuse(_under(key, self.name_of(name)), "is not a known key")
         for name, field in known.items():
             self.expect(name in data or not field.needed, _under(key, name), _MISSING)
         return shape(**given, **{name: self.value(known[name].kind, value, _under(key, name))
@@ -529,7 +545,7 @@ class _Reader:
             return data
         if origin is Mapping:
             self.expect(isinstance(data, Mapping), key, _AN_OBJECT)
-            return MappingProxyType({name: self.value(inside[1], item, _under(key, name))
+            return MappingProxyType({name: self.value(inside[1], item, _under(key, self.name_of(name)))
                                      for name, item in data.items()})
         if origin is tuple:
             self.expect(isinstance(data, list), key, "has to be a list")
@@ -553,10 +569,7 @@ class _Reader:
             self.expect(_LISTED.fullmatch(text) is not None, key,
                         'has to be "sha256:" and 64 small hex digits')
         if kind is Pattern:
-            try:
-                re.compile(text)
-            except (re.error, ValueError, OverflowError, RecursionError):
-                self.refuse(key, "has to be a regular expression that compiles")
+            _pattern(text, self.file, key)
         return text
 
     def any_of(self, kinds: tuple[Any, ...], data: Any, key: str) -> Any:
