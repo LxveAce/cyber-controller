@@ -255,13 +255,29 @@ def test_a_file_released_by_an_outside_reader_writes_held_changes_on_the_next_sa
         held = S.patch_settings({"serial": {"default_baud": 230400}})
         assert path in S._NOT_TO_WRITE and not S.last_change_written()
         assert path.read_bytes() == GARBAGE
+        assert held["serial"]["default_baud"] == 230400
 
-    S.save_settings(held)
+    S.save_settings(S.load_settings())
 
     assert path not in S._NOT_TO_WRITE and S.last_change_written()
     assert S.load_settings()["serial"]["default_baud"] == 230400
     (kept,) = kept_beside(path)
     assert kept.read_bytes() == GARBAGE
+
+
+def test_a_view_made_while_the_file_was_busy_cannot_replace_the_saved_choices(path, monkeypatch):
+    path.write_bytes(SAVED)
+    with monkeypatch.context() as stand_in:
+        refuse_to_open(stand_in, path)
+        busy = S.patch_settings({"serial": {"default_baud": 230400}})
+    assert busy["uploads"]["wigle_token"] == ""
+
+    with pytest.raises(ValueError, match="Nothing was changed"):
+        S.save_settings(busy)
+
+    assert path.read_bytes() == SAVED
+    assert S.load_settings()["uploads"]["wigle_token"] == "secret"
+    assert S.load_settings()["serial"]["default_baud"] == 230400
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows holds open files against rename")
@@ -286,7 +302,7 @@ print("defaults", flush=True)
         assert child.stdout.readline().strip() == "file open"
         assert S.load_settings() == S._defaults_copy()
         assert path in S._NOT_TO_WRITE
-        held = S.patch_settings({"serial": {"default_baud": 230400}})
+        S.patch_settings({"serial": {"default_baud": 230400}})
         child.stdin.write("release\n")
         child.stdin.close()
         child.stdin = None
@@ -299,7 +315,7 @@ print("defaults", flush=True)
 
     (kept,) = kept_beside(path)
     assert kept.read_bytes() == GARBAGE and not path.exists()
-    S.save_settings(held)
+    S.save_settings(S.load_settings())
     assert path not in S._NOT_TO_WRITE
     assert S.last_change_written()
     assert S.load_settings()["serial"]["default_baud"] == 230400
