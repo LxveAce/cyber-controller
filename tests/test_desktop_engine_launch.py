@@ -263,7 +263,11 @@ def test_other_renderers_have_one_selection_and_no_probe(monkeypatch, platform, 
     assert view.initialized == [None] and view.initialize is initialize
 
 
-def test_chooser_application_keeps_the_first_switch(monkeypatch):
+@pytest.mark.parametrize("argv, name", [
+    (["C:/app/cyber-controller.exe", "--web"], "C:/app/cyber-controller.exe"),
+    ([""], "cyber-controller"), ([], "cyber-controller"),
+])
+def test_chooser_application_keeps_the_first_switch(monkeypatch, argv, name):
     pytest.importorskip("PyQt5")
     from src.ui import launcher
     from src.ui.web import desktop_engine
@@ -276,10 +280,11 @@ def test_chooser_application_keeps_the_first_switch(monkeypatch):
             return calls[0] if calls else None
 
         def __init__(self, argv):
-            assert argv[0] and not argv[0].startswith("-")
+            assert argv == [name]
             assert os.environ[FLAGS].split()[0].startswith("--enable-blink-features=")
             calls.append(self)
 
+    monkeypatch.setattr(sys, "argv", argv)
     monkeypatch.delenv(FLAGS, raising=False)
     monkeypatch.setattr(launcher, "QApplication", Application)
     monkeypatch.setattr("src.ui.qtshell.screen.enable_high_dpi", lambda: True)
