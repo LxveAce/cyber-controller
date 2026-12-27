@@ -15,7 +15,6 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - In Operate > Broadcast, Stop checked devices sends a stop to the checked boards and shows a receipt for each one. It leaves other boards and the app's own work alone.
 - Every workspace page and popped-out window warns when a radio may still be sending. If the connection or reading fails, the warning stays marked "Last known". Choose Details to see the evidence for each board.
 
-
 ### Changed
 
 - Choose Larger text or Smaller text in the desktop View menu. Preferences shows the same saved text size.
@@ -27,7 +26,6 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - The Wi-Fi analyzer now identifies open networks the same way as the rest of the app.
 - When you stop a drive, the recording counts missing board rows and warns if a row was still being saved.
 - Drive alerts now use the Bluetooth maker number reported by a board. For example, maker 76 rules out a Flock alert for a device named Flock-ABCDEF. An incomplete name no longer triggers a watched-name match on its first 64 characters.
-
 
 ### Fixed
 
