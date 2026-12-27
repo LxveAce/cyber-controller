@@ -1061,3 +1061,42 @@ def test_fixed_words_are_independent_of_the_password(monkeypatch, caplog):
         for mode in ["ok", "refuse", "error"]:
             for word in ["a", "password", "invalid", "01234567890123456789"]:
                 assert capture(word, mode) == capture("z" * len(word), mode)
+
+
+def test_once_is_an_action_result_field(declare):
+    (cmd,) = declare("""
+        @dataclass(frozen=True)
+        class Code:
+            words: Once
+        @panel.action("specimen.code", WRITES, label="Issue", menu=("Tools",))
+        def issue(call, request: Empty) -> Code:
+            return Code(Once("sample"))
+    """)
+    desc = commands.describe(cmd, cmd.id)
+    assert desc["result"]["fields"][0]["of"]["type"] == "once"
+    assert serialize(cmd, cmd.fn(None, None))[0] == {"words": "sample"}
+
+
+@pytest.mark.parametrize(("req", "result", "action"), [
+    ("Code", "Done", True), ("Empty", "Code", False), ("Empty", "Nested", True),
+    ("Empty", "Many", True), ("Empty", "list[Code]", True), ("Empty", "Once", True),
+    ("Empty", "Paged[Code]", True),
+])
+def test_once_is_not_a_request_query_or_nested_value(declare, req, result, action):
+    with pytest.raises(ValueError) as caught:
+        declare(f"""
+            @dataclass(frozen=True)
+            class Code:
+                words: Once
+            @dataclass(frozen=True)
+            class Nested:
+                inner: Code
+            @dataclass(frozen=True)
+            class Many:
+                words: list[Once]
+            @panel.{"action" if action else "query"}("specimen.code", {"WRITES," if action else ""}
+                label="Issue", menu=("Tools",))
+            def issue(call, request: {req}) -> {result}: ...
+        """)
+    assert str(caught.value).startswith("broken_specimen: specimen.code: ")
+    assert str(caught.value).endswith("A text shown one time is a direct field of an action's result.")

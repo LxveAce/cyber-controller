@@ -110,6 +110,12 @@ This disables matching by value and the four-character floor. Field
 masking remains in force. Set `Limit(low=0)` to accept an empty password.
 An offer can supply only an empty password and cannot supply a `Line`.
 
+Use `Once` only for a direct text field of an action result. Send it
+from the panel. The panel shows the text with Copy and Hide, and replaces
+it with a character count in the shared reply. Hide, leaving the page,
+rebuilding the panel or completing another action clears the text. A
+copy made to the system clipboard remains there until cleared.
+
 A different request returns a table to the top only if none of the
 visible row IDs remain. The table scrolls just far enough to show a new
 current row, and waits while the order is held. A hold ends after ten

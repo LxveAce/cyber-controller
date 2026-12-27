@@ -115,6 +115,13 @@ class Secret(str):
     """A password. Never echoed, never published to the shell's request slots, never logged."""
 
 
+class Once(str):
+    """An action result shown until the next successful action or until dismissed."""
+
+
+_ONCE_LOCATION = "A text shown one time is a direct field of an action's result."
+
+
 class Consent:
     """A tick the person gives for this one send. On the wire: `boolean`, and only true parses."""
 
@@ -476,7 +483,7 @@ class Panel:
             if not _holds(request, (Secret,)):
                 refuse("fixed", "fixed is for a command with a Secret.")
         _check_request(request, refuse, classify, top=True)
-        wires = _check_result(result, refuse, self.drawn == "kit")
+        wires = _check_result(result, refuse, self.drawn == "kit", kind == "action")
         sifts = [wire for _, wire, hint in _fields_of(request) if _unwrap(hint)[0] is Sift]
         if sifts and (kind != "query" or len(sifts) != 1 or not _sift_row(result)):
             refuse(sifts[-1], "Use one Sift on a query with exactly one direct Paged list of rows.")
@@ -895,6 +902,8 @@ def _check_request(cls, refuse, classify, *, top, where=""):
     defaults = {field.name: field.default for field in dataclasses.fields(cls)}
     for name, wire, hint in fields:
         field = where + wire
+        if _holds(hint, (Once,)):
+            refuse(field, _ONCE_LOCATION)
         try:
             kind_of(hint)
             base, metas, nullable = _unwrap(hint)
@@ -979,14 +988,18 @@ def _check_row(row, where, refuse):
             refuse(path, "Give its facts as columns, or a view.")
 
 
-def _check_result(result, refuse, kit) -> set[str]:
+def _check_result(result, refuse, kit, action) -> set[str]:
     """Every wire name in the result, at any depth."""
     wires: set[str] = set()
     seen: set = set()
 
-    def walk(tp, where):
+    def walk(tp, where, direct=False):
         _check_words(tp, where or "result", refuse)
         base, _, _ = _unwrap(tp)
+        if base is Once:
+            if not (action and direct):
+                refuse(where or "result", _ONCE_LOCATION)
+            return
         if get_origin(base) in (list, Paged):
             row = _unwrap(get_args(base)[0])[0]
             if kit and _frozen(row) and row not in (Offer, Run):
@@ -1011,7 +1024,7 @@ def _check_result(result, refuse, kit) -> set[str]:
             if names.count(wire) > 1:
                 refuse(path, "two fields share this wire name")
             wires.add(wire)
-            walk(hint, path)
+            walk(hint, path, direct=base is result)
 
     if get_origin(result) is Paged:
         wires.update({"rows", "total", "next", "all"})
@@ -1225,7 +1238,7 @@ def _field_desc(name: str, wire: str, hint: Any) -> dict:
     return desc
 
 
-SCALAR_TYPES = {str: "string", bool: "boolean", int: "integer", float: "number"}
+SCALAR_TYPES = {Once: "once", str: "string", bool: "boolean", int: "integer", float: "number"}
 
 
 def _type_desc(tp: Any, metas: tuple | None, label: str) -> dict:

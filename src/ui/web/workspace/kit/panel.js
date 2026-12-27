@@ -577,7 +577,9 @@
       return {name, why: sources[name].why};
     }
 
-    const hidden = command => command.request.some(field => ["secret", "line"].includes(field.type));
+    const onceFields = command => command.result.fields?.filter(field => field.of.type === "once") || [];
+    const hidden = command => command.request.some(field => ["secret", "line"].includes(field.type))
+      || onceFields(command).length > 0;
 
     function controlText(id, offer) {
       const found = item(id);
@@ -698,6 +700,7 @@
       const values = {...request};
       for (const field of fields) if (["secret", "line"].includes(field.type)) values[field.name] = "";
       const sent = {at: tick(), declared: JSON.stringify(command.result), values,
+        once: onceFields(command), generation, action: lane(command.id) !== "read",
         request: JSON.stringify(fields.map(field => values[field.name] ?? null))};
       if (lane(command.id) === "read") familyOf(command).reading = sent;
       return sent;
@@ -715,7 +718,63 @@
       return "Done.";
     }
 
-    function took(id, outcome, sent) {
+    let generation = 0;
+    const revealed = new Map();
+    function hide(node) {
+      node.querySelector("code").textContent = "";
+      node.remove();
+      revealed.delete(node);
+    }
+    function forgetCodes() {
+      generation++;
+      for (const node of revealed.keys()) hide(node);
+    }
+    function reveal(field) {
+      const node = add(null, "div", null, "ws-once");
+      add(node, "p", field.of.shown?.label || words(field.name));
+      const code = add(node, "code");
+      code.style.fontFamily = "var(--ws-font-data)";
+      code.style.overflowWrap = "anywhere";
+      code.style.display = "block";
+      const copy = add(node, "button", "Copy");
+      const dismiss = add(node, "button", "Hide");
+      copy.type = dismiss.type = "button";
+      const notice = add(node, "p");
+      dismiss.onclick = () => hide(node);
+      copy.onclick = async () => {
+        try {
+          await win.navigator.clipboard.writeText(code.textContent);
+          notice.textContent = "Copied. Other programs can read the clipboard. Clear it when you have written it down.";
+        } catch {
+          if (!node.isConnected) return;
+          const range = doc.createRange(), selection = win.getSelection();
+          range.selectNodeContents(code);
+          selection.removeAllRanges();
+          selection.addRange(range);
+          notice.textContent = "Select the text and press Ctrl+C.";
+        }
+      };
+      return node;
+    }
+
+    function moveCodes(outcome, sent) {
+      if (outcome.state !== "done" || !sent?.action) return;
+      const current = !closed && generation === sent.generation;
+      if (current) for (const node of revealed.keys()) hide(node);
+      for (const field of sent.once) {
+        const value = outcome.result?.[field.name];
+        if (typeof value !== "string") continue;
+        outcome.result[field.name] = "[" + [...value].length + " characters]";
+        if (current) {
+          const node = reveal(field);
+          node.querySelector("code").textContent = value;
+          revealed.set(node, sent);
+        }
+      }
+    }
+
+    function took(id, outcome, sent, deferred = false) {
+      if (!deferred && outcome) moveCodes(outcome, sent);
       if (!outcome) return;
       const command = declaredNow(id);
       if (!command) return;
@@ -729,7 +788,7 @@
         if (outcome.state === "done" && sent?.declared === JSON.stringify(command.result)) {
           for (const observe of family.tables) observe(id, outcome.result);
         }
-        waiting.set(id, [id, outcome, sent]);
+        waiting.set(id, [id, outcome, sent, true]);
         return;
       }
       if (read && sent?.declared === JSON.stringify(command.result)) {
@@ -768,6 +827,7 @@
       const result = family.result = {value: outcome.result, command: command.id, sent, expired: false};
       redraw(family);
       if (read) repeat(family);
+      for (const [node, owner] of revealed) if (owner === sent) family.region.append(node);
       follow(outcome.result, command.result, command.id, command);
       if (typeof outcome.expires === "number") {
         win.setTimeout(() => {
@@ -971,6 +1031,7 @@
       const previous = partsOf.get(parent) || new Map(), next = new Map();
       let after = null;
       draw((value, type, path, label) => {
+        if (type.type === "once" && !type.shown?.view) return;
         if (type.shown?.hidden || (type.type === "offer" && (value == null || absent(value)))) return;
         const entry = render(previous.get(path), value, type, path, label, parent, after);
         after = entry.node;
@@ -1385,6 +1446,7 @@
     }
 
     function clearResults() {
+      forgetCodes();
       for (const family of families.values()) reconcile(family.region, () => {});
       for (const slot of placements) reconcile(slot.node, () => {});
     }
@@ -1581,6 +1643,7 @@
       hint(id) {
         const entry = commands.get(id);
         if (!entry) return null;
+        if (onceFields(entry.command).length) return "Use the " + desc.title + " panel to send this.";
         const found = resolved(entry.command);
         if (found.open.length) return desc.title + ": " + needed(entry.command, found).why;
         if (hidden(entry.command)) return "Use the " + desc.title + " panel to send this.";
@@ -1635,6 +1698,7 @@
       for (const family of families.values()) repeat(family);
     }
     doc.addEventListener("visibilitychange", visible);
+    win.addEventListener("pagehide", forgetCodes);
     openReads();
 
     return {
@@ -1674,6 +1738,7 @@
         closed = true;
         listeners.abort();
         doc.removeEventListener("visibilitychange", visible);
+        win.removeEventListener("pagehide", forgetCodes);
         host.removeEventListener("pointerdown", press, {capture: true});
         host.removeEventListener("keydown", remember, {capture: true});
         for (const event of ends) win.removeEventListener(event, release, {capture: true});
