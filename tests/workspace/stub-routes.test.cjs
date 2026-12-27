@@ -71,15 +71,38 @@ test("the older view opens the requested tab or explains what is missing", async
       });
     }
 
+    const follow = hash => page.evaluate(fragment => new Promise(resolve => {
+      window.addEventListener("hashchange", () => resolve(), {once: true});
+      location.hash = fragment;
+    }), hash);
     for (const [hash, panel] of [["#subtab-hunt-graph", "#subpanel-hunt-graph"], ["#scanners", "#view-scanners"]]) {
       await t.test("an open window follows " + hash, async () => {
-        await page.evaluate(fragment => new Promise(resolve => {
-          window.addEventListener("hashchange", () => resolve(), {once: true});
-          location.hash = fragment;
-        }), hash);
+        await follow(hash);
         assert.ok(await page.locator(panel).isVisible(), panel + " is hidden after hashchange");
       });
     }
+
+    await t.test("only the latest tab opens after the last dialog closes", async () => {
+      await page.keyboard.press("Control+k");
+      await page.locator("#command-palette[open]").waitFor();
+      await follow("#subtab-hunt-graph");
+      await page.locator("#redock-status").evaluate(dialog => dialog.showModal());
+      await follow("#subtab-device-fw");
+      await page.getByRole("button", {name: "Stay here"}).click();
+      assert.ok(await page.locator("#view-scanners").isVisible());
+      await page.locator("#command-close").click();
+      assert.equal(new URL(page.url()).hash, "#device");
+      assert.ok(await page.locator("#subpanel-device-fw").isVisible());
+    });
+
+    await t.test("a view change cancels a tab waiting for a dialog", async () => {
+      await page.locator("#redock-status").evaluate(dialog => dialog.show());
+      await follow("#subtab-hunt-graph");
+      await page.locator("#railtab-scanners").click();
+      await page.getByRole("button", {name: "Stay here"}).click();
+      assert.equal(new URL(page.url()).hash, "#scanners");
+      assert.ok(await page.locator("#view-scanners").isVisible());
+    });
 
     for (const [path, label, view, anchor] of [
       ["/work/scan/targets?pane=actions", "Targets", "hunt", "subtab-hunt-targets"],

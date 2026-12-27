@@ -2,7 +2,7 @@ window.CCPalette = (function () {
   "use strict";
   const groups = [];
   const children = new Map();
-  let layout, storage, pages, navigate;
+  let layout, storage, pages, navigate, waitingForDialog;
 
   function addTabs(bar, buttons, visible) {
     const parent = bar.closest(".sub");
@@ -64,9 +64,19 @@ window.CCPalette = (function () {
   }
 
   function openAddress() {
+    waitingForDialog?.disconnect();
     const hash = location.hash;
     const status = document.getElementById("subtab-status");
     status.hidden = true;
+    const dialog = hash && modalOpen();
+    if (dialog) {
+      waitingForDialog = new MutationObserver(() => {
+        waitingForDialog.disconnect();
+        if (location.hash === hash) openAddress();
+      });
+      waitingForDialog.observe(dialog, {attributes: true, attributeFilter: ["open", "hidden", "aria-modal"]});
+      return false;
+    }
     const id = hash.slice(1);
     if (!id.startsWith("subtab-")) {
       return id !== layout.view && showPage(id, {}, false);
@@ -164,15 +174,6 @@ window.CCPalette = (function () {
       document.getElementById("depth").addEventListener("click", event => {
         if (event.target.closest("button")?.dataset.depth === "pro") openAddress();
       });
-      const notice = document.getElementById("first-run");
-      if (!notice.hidden) {
-        const observer = new MutationObserver(() => {
-          if (!notice.hidden) return;
-          observer.disconnect();
-          openAddress();
-        });
-        observer.observe(notice, {attributes: true, attributeFilter: ["hidden"]});
-      }
       if (openAddress()) return;
       if (!location.hash && stored && stored.view !== current) {
         const visible = pages.some(item => item.dataset.view === stored.view && !item.hidden);

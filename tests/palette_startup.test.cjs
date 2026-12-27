@@ -30,7 +30,10 @@ function startup(storedView, hash = "", {simple, modal, tabs = {}} = {}) {
       if (type === "DOMContentLoaded") ready = fn;
     },
   };
-  vm.runInNewContext(source, { window, document, location: { hash }, history: {replaceState() {}} });
+  class MutationObserver {
+    observe(target) { assert.equal(target, modal); }
+  }
+  vm.runInNewContext(source, { window, document, MutationObserver, location: { hash }, history: {replaceState() {}} });
   function group(view, name, values, parent) {
     const bar = {
       dataset: {tabs: name},
