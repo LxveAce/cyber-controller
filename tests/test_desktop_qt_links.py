@@ -133,6 +133,9 @@ def test_desktop_launch_wires_external_links_to_the_system_browser(monkeypatch):
     for name in ("QWebEnginePage", "QWebEngineScript", "QWebEngineSettings", "QWebEngineView"):
         setattr(web_engine, name, object)
     monkeypatch.setitem(sys.modules, web_engine.__name__, web_engine)
+    monkeypatch.setattr(desktop_qt.desktop_engine, "application", lambda cls: object())
+    monkeypatch.setattr(desktop_qt.desktop_engine, "probe_qt",
+                        lambda app: SimpleNamespace(reason=None))
 
     def opener(_url):
         pass
