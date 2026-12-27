@@ -9,8 +9,6 @@
     const doc = host.ownerDocument;
     const surface = doc.getElementById("workspace");
     const main = doc.getElementById("document");
-    const browser = doc.getElementById("browser-theme");
-    const preview = browser?.closest("section").querySelector('[role="status"]');
     const life = new AbortController();
     const { signal } = life;
     const ownsTokens = !surface.hasAttribute("data-workspace");
@@ -90,7 +88,7 @@
       const valid = saved && size.value && size.validity.valid;
       requests[reload] = {};
       requests[save] = saved && {
-        theme: theme.value, density: density.value + " (revision " + saved.revision + ")"
+        theme: theme.value, density: density.value, revision: saved.revision
       };
       requests[layout] = valid ? {
         page: page.value, setting: setting.value,
@@ -122,33 +120,23 @@
       drafts();
     }
 
-    function paint() {
-      if (!saved) return;
-      const choice = browser?.value;
-      surface.dataset.theme = choice === "light" || choice === "dark" ? choice : saved.theme;
-      surface.dataset.density = saved.density;
-      // The browser preview mounts before the server theme arrives.
-      if (preview && choice === "workspace") {
-        const label = saved.theme === "light" ? "Light" : "Dark";
-        const message = preview.textContent.replace(/^Using (Light|Dark)\./, "Using " + label + ".");
-        if (message !== preview.textContent) preview.textContent = message;
-      }
-    }
-
     function restore({detail}) {
       if (!detail?.layouts || !Number.isSafeInteger(detail.revision) ||
           (saved && detail.revision < saved.revision)) return;
       saved = detail;
       theme.value = saved.theme;
       density.value = saved.density;
-      paint();
+      context.appearance.profile(saved, saved.revision);
       showLayout();
       status.textContent = "Workspace revision " + saved.revision + ". Reload to discard unsaved changes.";
     }
 
     main.addEventListener("result", restore, {signal});
-    const previewChanges = new MutationObserver(paint);
-    if (preview) previewChanges.observe(preview, {childList: true});
+    main.addEventListener("workspaceCommandUnknown", ({detail}) => {
+      if (detail === save || detail === layout) {
+        status.textContent = "Save could not be confirmed. Reload appearance to check.";
+      }
+    }, {signal});
 
     function checkReview() {
       const title = doc.querySelector("body > dialog[open] > h2");
@@ -187,7 +175,6 @@
       update,
       unmount() {
         life.abort();
-        previewChanges.disconnect();
         reviews.disconnect();
         if (ownsTokens) surface.removeAttribute("data-workspace");
         for (const id of [reload, save, layout]) delete context.requests[id];

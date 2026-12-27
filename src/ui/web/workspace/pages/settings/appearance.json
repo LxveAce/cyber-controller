@@ -17,7 +17,7 @@
       "dangerClass": ["WRITES"], "qualifiers": [],
       "prerequisites": [],
       "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["appearance"], "handler": "appearance.save", "requestSchema": {"theme":"string","density":"string"},
+      "context": ["appearance"], "handler": "appearance.save", "requestSchema": {"theme":"string","density":"string","revision":"integer"},
       "confirmation": "required", "outputs": [{"type":"view","redact":[]}]
     }
   ]

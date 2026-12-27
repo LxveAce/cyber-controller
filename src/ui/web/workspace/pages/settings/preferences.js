@@ -23,7 +23,7 @@
     return commands.createRegistry({ version, commands: items, revision: "preferences-v1", disabled: {} }, {
       pages: [slug], contexts: ["document", slug], roles: ["operator", "viewer"],
       capabilities: ["localOnly", "madeHere"],
-      handlers: ["discard", "save", "reset"].map(id => slug + "." + id)
+      handlers: ["preferences.reset"]
     });
   }
 
@@ -71,12 +71,12 @@
     const { registry, documentId, revision } = context;
     const doc = host.ownerDocument;
     const access = { ...context, context: context.context || "document" };
-    const reason = key => registry.reason("preferences." + key, access);
+    const reason = () => registry.reason("preferences.reset", access);
     const life = new AbortController();
     const { signal } = life;
-    function resolve(key, request = {}) {
-      const id = "preferences." + key;
-      const item = registry.resolve({ id, documentId, revision, registryRevision: registry.revision, request }, access);
+    function resolveReset() {
+      const id = "preferences.reset";
+      const item = registry.resolve({ id, documentId, revision, registryRevision: registry.revision, request: {} }, access);
       if (item.page !== "preferences" || item.handler !== id) throw Error("Wrong command.");
       return item;
     }
@@ -115,9 +115,9 @@
       status.className = "ws-warning";
       status.textContent = "Access denied. Sign in as an operator on this computer and reopen Preferences.";
     }
-    if (reason("discard")) {
+    if (reason()) {
       deny();
-      status.textContent = reason("discard");
+      status.textContent = reason();
       return { ready: Promise.resolve(), destroy };
     }
     doc.addEventListener("cancelConfirmation", dismiss, { signal });
@@ -158,10 +158,6 @@
       return node;
     }
 
-    function option(control, value, label = String(value)) {
-      add(control, "option", label).value = String(value);
-    }
-
     function button(parent, label, click) {
       const node = add(parent, "button", label);
       node.type = "button";
@@ -174,20 +170,20 @@
     function action(parent, key, click) {
       const item = registry.commands.find(entry => entry.id === "preferences." + key);
       const node = button(parent, item?.menuPath.at(-1) || key, () => {
-        if (!reason(key)) click();
+        if (!reason()) click();
       });
-      if (reason(key)) {
+      if (reason()) {
         node.disabled = true;
-        node.setAttribute("aria-description", reason(key));
+        node.setAttribute("aria-description", reason());
       }
       return node;
     }
 
     const review = group(page, "Review saved choices");
     const toolbar = add(review, "div", "", "pref-actions");
-    const save = action(toolbar, "save", () => confirmChange(false));
-    const discard = action(toolbar, "discard", () => {
-      resolve("discard");
+    const saveLabel = "Save Settings · WRITES · ADMIN";
+    const save = button(toolbar, saveLabel, () => confirmChange(false));
+    const discard = button(toolbar, "Discard Changes", () => {
       fill(saved);
       show("Edits discarded.");
     });
@@ -205,12 +201,8 @@
     const touch = check(display, "touch", "Touch-friendly controls");
     const displayStatus = note(display, "Changes apply immediately and save in this browser.");
     displayStatus.setAttribute("role", "status");
-    const theme = field(display, "theme", "Theme");
-    option(theme, "dark", "Dark");
-    theme.disabled = true;
-    const themeNote = note(display, "The previous layout uses Dark. ", theme);
     const appearance = context.router.resolve("/work/settings/appearance");
-    add(themeNote, "a", "Choose the workspace theme in Appearance").href = appearance.fallback || appearance.href;
+    add(display, "a", "Choose theme and row density in Appearance").href = appearance.fallback || appearance.href;
 
     const displayChoices = desktop.textChoice(size, context, displayStatus);
     touch.checked = displayChoices.load()?.touch === true;
@@ -246,16 +238,16 @@
 
     function lock(next) {
       phase = next;
-      form.disabled = next !== "ready" || !!reason("save");
+      form.disabled = next !== "ready" || !!reason();
       save.disabled = form.disabled || !context.csrf || !context.stopAll;
-      reset.disabled = next !== "ready" || !!reason("reset") || !context.csrf || !context.stopAll;
-      discard.disabled = form.disabled || !!reason("discard");
+      reset.disabled = next !== "ready" || !!reason() || !context.csrf || !context.stopAll;
+      discard.disabled = form.disabled || !!reason();
       retry.hidden = !["unavailable", "uncertain"].includes(next);
       retry.textContent = next === "uncertain" ? "Reload saved settings" : "Retry loading";
       retry.disabled = retry.hidden;
       if (next === "ready") {
-        for (const [node, key] of [[save, "save"], [reset, "reset"]]) {
-          if (node.disabled) node.setAttribute("aria-description", reason(key) || "Reopen the workspace to make changes.");
+        for (const node of [save, reset]) {
+          if (node.disabled) node.setAttribute("aria-description", reason() || "Reopen the workspace to make changes.");
         }
       }
     }
@@ -294,8 +286,8 @@
       const key = isReset ? "reset" : "save";
       const { changes, lines } = draft();
       if (!isReset && !lines.length) return show("No changes to save.");
-      const request = isReset ? {} : { changes };
-      const item = resolve(key, request);
+      if (reason()) return deny();
+      const item = isReset ? resolveReset() : null;
       const title = isReset ? "Reset settings to defaults?" : "Save Settings?";
       const panel = dialog = add(page, "dialog");
       panel.setAttribute("aria-label", title);
@@ -309,7 +301,8 @@
         dismiss();
         context.stopAll();
       }).className = "emergency";
-      add(panel, "p", item.dangerClass.join(" · ") + " · This computer · Revision " + revision, "ws-danger");
+      const danger = item ? item.dangerClass.join(" · ") : "WRITES · ADMIN";
+      add(panel, "p", danger + " · This computer · Revision " + revision, "ws-danger");
       if (isReset) {
         add(panel, "p", "This clears the WiGLE token, WDG Wars token, Wardrift key, RuView address and RuView token. You may lose keys and tokens without a separate copy.");
         add(panel, "p", "It resets the GPS service address, Nmap path, tshark program selection, " +
@@ -325,13 +318,13 @@
       }
       const buttons = add(panel, "div", "", "pref-actions");
       button(buttons, "Cancel", dismiss).autofocus = true;
-      button(buttons, item.menuPath.at(-1), () => {
+      button(buttons, item ? item.menuPath.at(-1) : saveLabel, () => {
         if (dialog !== panel || !panel.open) return;
         dismiss();
-        if (phase !== "ready" || draft().changes !== changes || reason(key)) {
+        if (phase !== "ready" || draft().changes !== changes || reason()) {
           return show("Choices changed. Review them again.", true);
         }
-        resolve(key, request);
+        if (isReset) resolveReset();
         exchange(key, isReset ? JSON.stringify({ reset: true }) : changes);
       });
       panel.showModal();
@@ -339,7 +332,7 @@
 
     async function exchange(key, body) {
       const resetRequest = key === "reset";
-      if (!body && reason("discard")) return deny();
+      if (!body && reason()) return deny();
       lock("busy");
       show(!body ? "Loading settings…" : resetRequest ? "Resetting settings…" : "Saving settings…");
       const init = { method: "GET", credentials: "same-origin", cache: "no-store", redirect: "error", signal };

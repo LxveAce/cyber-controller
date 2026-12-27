@@ -14,8 +14,8 @@ from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, 
 
 PAGE = "/work/settings/appearance"
 STATE = persistence.CONTRACT["path"]
-LIGHT = {"theme": "light", "density": "compact (revision 0)"}
-DARK = {"theme": "dark", "density": "touch (revision 0)"}
+LIGHT = {"theme": "light", "density": "compact", "revision": 0}
+DARK = {"theme": "dark", "density": "touch", "revision": 0}
 
 
 @contextmanager
@@ -82,7 +82,7 @@ def test_two_users_restore_their_own_display_and_layout(desktop):
                               **{k: actual["state"][k] for k in ("theme", "density", "layouts")}}
     for client, csrf, display, ratio in profiles:
         restored = send(client, csrf, document(client)).json["result"]
-        assert restored == dict(revision=3, theme=display["theme"], density=display["density"].split()[0],
+        assert restored == dict(revision=3, theme=display["theme"], density=display["density"],
                                 layouts={"inventory": {"ratios": {"details": ratio}},
                                          "packets": {"dockHeight": 210}})
 
@@ -112,7 +112,7 @@ def test_stale_or_unauthorized_commands_never_reach_persistence(desktop):
     assert send(client, headers, doc, "save", LIGHT, token).status_code == 403
     stale = dict(page="inventory", setting="details", value=0.5, revision=1)
     assert send(client, headers, doc, "layout", stale).status_code == 409
-    assert send(client, headers, doc, "save", dict(LIGHT, density="touch (revision 1)")).status_code == 409
+    assert send(client, headers, doc, "save", dict(LIGHT, density="touch", revision=1)).status_code == 409
     with client.session_transaction() as session:
         session["user"] = "another"
     assert send(client, headers, doc).status_code == 403
@@ -125,6 +125,18 @@ def test_reload_uses_current_access_after_document_change(desktop):
     result = send(client, headers, doc)
     assert result.status_code == 200
     assert result.json["result"]["revision"] == 0
+
+
+def test_layout_then_profile_preserves_new_layout_and_rejects_second_window(desktop):
+    _, client, headers = desktop
+    first, second = document(client), document(client)
+    stale = send(client, headers, second, "save", DARK).json["decision"]
+    size = dict(page="inventory", setting="details", value=0.32, revision=0)
+    layout = reviewed(client, headers, first, "layout", size).json["result"]
+    assert send(client, headers, second, "save", DARK, stale).status_code == 409
+    result = reviewed(client, headers, first, "save", dict(LIGHT, revision=1)).json["result"]
+    assert result == dict(LIGHT, revision=2, layouts=layout["layouts"])
+    assert result["layouts"] == {"inventory": {"ratios": {"details": 0.32}}}
 
 
 def test_stale_edit_replay_depth_and_unrelated_state(desktop):
@@ -142,24 +154,31 @@ def test_stale_edit_replay_depth_and_unrelated_state(desktop):
     stale = dict(page="packets", setting="fields", value=0.78, revision=0)
     assert send(client, headers, doc, "layout", stale).status_code == 409
     assert client.get(STATE).json == initial
-    fresh = dict(LIGHT, density="compact (revision 1)")
+    fresh = dict(LIGHT, revision=1)
     token = send(client, headers, doc, "save", fresh).json["decision"]
     assert send(client, headers, doc, "save", fresh, token).status_code == 200
     assert send(client, headers, doc, "save", fresh, token).status_code == 409
-    assert send(client, headers, doc, "save", dict(fresh, density="compact (revision 2)"), token).status_code == 403
+    assert send(client, headers, doc, "save", dict(fresh, revision=2), token).status_code == 403
     assert client.get(STATE).json["revision"] == 2
     stored = client.get(STATE).json["state"]
     assert stored == dict(initial["state"], theme="light", density="compact")
     assert "mode" not in stored and "depth" not in stored
 
 
-def test_plain_display_request_only_initializes_new_settings(desktop):
+@pytest.mark.parametrize("extra", [
+    {}, {"revision": True}, {"revision": -1}, {"revision": 2**53 - 1},
+    {"density": "compact (revision 0)"}, {"revision": 0, "density": "compact (revision 0)"},
+    {"revision": 0, "theme": "unknown"}, {"revision": 0, "user": "someone"},
+])
+def test_display_requires_a_separate_revision(desktop, extra):
     _, client, headers = desktop
-    doc = document(client)
     plain = dict(theme="light", density="compact")
-    assert reviewed(client, headers, doc, "save", plain).status_code == 200
-    assert send(client, headers, doc, "save", dict(plain, theme="dark")).status_code == 409
-    assert client.get(STATE).json["state"]["theme"] == "light"
+    answer = send(client, headers, document(client), "save", plain | extra)
+    # The command registry refuses requests whose fields or wire types do not match.
+    valid_schema = set(extra) <= {"revision", "theme", "density"} and type(extra.get("revision")) is int
+    assert answer.status_code == (400 if valid_schema else 409)
+    assert "decision" not in answer.json
+    assert client.get(STATE).json["revision"] == 0
 
 
 @pytest.mark.parametrize("changes, status", [
@@ -185,7 +204,7 @@ def test_hidden_references_are_never_overwritten(desktop):
         result = client.put(STATE, headers=headers, json=dict(version=1, revision=0, state=state))
         assert result.status_code == 200
     assert client.get(STATE).json["state"]["selection"] == {}
-    assert reviewed(client, headers, doc, "save", dict(LIGHT, density="touch (revision 1)")).status_code == 403
+    assert reviewed(client, headers, doc, "save", dict(LIGHT, density="touch", revision=1)).status_code == 403
     assert client.get(STATE).json["revision"] == 1
 
 

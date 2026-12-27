@@ -35,7 +35,8 @@ test("Preferences uses the Settings route and checks the operator, host and loca
   for (const host of ["browser", "webview", "qtwebengine"]) {
     const current = { ...here, host };
     assert.equal(registry.reason("preferences.reset", current), null);
-    assert.ok(registry.reason("preferences.save", { ...current, role: "viewer" }));
+    assert.ok(registry.reason("preferences.reset", { ...current, role: "viewer" }));
+    assert.ok(!registry.commands.some(command => ["preferences.save", "preferences.discard"].includes(command.id)));
     for (const key of ["localOnly", "madeHere"]) {
       const capabilities = { ...here.capabilities, [key]: false };
       assert.ok(registry.reason("preferences.reset", { ...current, capabilities }));

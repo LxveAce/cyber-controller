@@ -13,7 +13,8 @@ import pytest
 from src.core.device_manager import DeviceManager
 from src.ui.web.workspace.kit import bindings, routes
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap
-from tests.workspace.test_wire_appearance import STATE, workspace
+from tests.workspace.test_wire_appearance import STATE, send, workspace
+from tests.workspace.test_wire_appearance import document as appearance_document
 
 PAGE = "/work/settings/preferences"
 LOAD = "preferences.discard"
@@ -66,84 +67,29 @@ def draft(revision=0, theme="light", density="compact", **extra):
     return json.dumps(dict(revision=revision, theme=theme, density=density, **extra))
 
 
-def test_installed_preferences_bind_without_services():
-    book = bindings.catalogue(routes.ROOT, required={LOAD, SAVE})
-    assert {LOAD, SAVE} <= book.bind(None).keys()
-
-
-def test_only_display_changes_for_the_confirming_user(desktop):
-    _, users = desktop
-    for profile, theme, density in zip(users, ("light", "dark"), ("compact", "touch")):
-        client, headers = profile
-        doc = document(client)
-        assert invoke(profile, doc).json["result"]["revision"] == 0
-        state = client.get(STATE).json["state"]
-        state["layouts"] = {"inventory": {"ratios": {"details": 0.42}}}
-        initial = dict(state=state, revision=0, version=1)
-        assert client.put(STATE, headers=headers, json=initial).status_code == 200
-        change = draft(1, theme, density)
-        review = invoke(profile, doc, change)
-        assert review.status_code == 428
-        assert all(value in review.json["consequences"] for value in (theme, density))
-        token = review.json["decision"]
-        result = invoke(profile, doc, change, token).json["result"]
-        assert result == dict(kind="displayPreferences", revision=2, theme=theme, density=density)
-        assert invoke(profile, doc, change, token).status_code == 409
-        assert client.get(STATE).json["state"] == dict(state, theme=theme, density=density)
-    for profile, density in zip(users, ("compact", "touch")):
-        result = invoke(profile, document(profile[0])).json["result"]
-        assert result["density"] == density and result["revision"] == 2
-
-
-def test_denied_stale_and_changed_requests_never_enter_workspace_views(desktop):
-    app, (profile, other) = desktop
+def test_old_requests_are_refused_without_opening_workspace_views(desktop):
+    app, (profile, _) = desktop
     client, _ = profile
     doc = document(client)
-    second = document(other[0])
+    before = client.get(STATE).json
     with patch.dict(app.view_functions, {
         "workspace.read_workspace": pytest.fail,
         "workspace.save_workspace": pytest.fail,
     }):
-        assert invoke((client, {}), doc).status_code == 403
-        remote = {"REMOTE_ADDR": "192.0.2.1"}
-        assert invoke(profile, doc, environ_overrides=remote).status_code == 403
-        assert invoke(profile, doc, draft(), environ_overrides=remote).status_code == 403
-        assert invoke(profile, dict(doc, revision=doc["revision"] + 1), draft()).status_code == 409
-        assert invoke(profile, dict(doc, registryRevision="old"), draft()).status_code == 409
-        assert invoke(profile, doc, draft(1)).status_code == 409
-        token = invoke(profile, doc, draft()).json["decision"]
-        assert invoke(other, second, draft(), token).status_code == 403
-        token = invoke(profile, doc, draft()).json["decision"]
-        assert invoke(profile, doc, draft(theme="dark"), token).status_code == 403
-        assert invoke(profile, doc, draft(), token).status_code == 403
-    assert client.get(STATE).json["revision"] == 0
+        for revision in ("old", doc["registryRevision"]):
+            for data in (None, draft()):
+                reply = invoke(profile, dict(doc, registryRevision=revision), data)
+                assert reply.status_code == 403
+                assert reply.json["refused"] is True and reply.json["code"] == "denied"
+                assert reply.json["error"] == "Command unavailable."
+                assert "decision" not in reply.json and "result" not in reply.json
+    assert client.get(STATE).json == before
 
 
-@pytest.mark.parametrize("invalid", [
-    draft(theme="blue"), draft(density="large"), draft(True), draft(-1), draft(2**53),
-    draft(user="second"), draft(safety={}), "[]", "{", draft()[:-1] + ', "theme":"dark"}',
-])
-def test_invalid_import_cannot_reach_review(desktop, invalid):
-    _, (profile, _) = desktop
-    client, _ = profile
-    response = invoke(profile, document(client), invalid)
-    assert response.status_code == 400 and "decision" not in response.json
-    assert client.get(STATE).json["revision"] == 0
-
-
-def test_stale_confirmation_keeps_the_winning_revision(desktop):
-    app, (profile, _) = desktop
-    client, headers = profile
-    doc = document(client)
-    token = invoke(profile, doc, draft()).json["decision"]
-    state = client.get(STATE).json["state"]
-    state["density"] = "touch"
-    winner = client.put(STATE, headers=headers, json=dict(state=state, version=1, revision=0))
-    assert winner.status_code == 200
-    with patch.dict(app.view_functions, {"workspace.save_workspace": pytest.fail}):
-        refused = invoke(profile, doc, draft(), token)
-        assert refused.status_code == 409 and refused.json["refused"]
-    assert client.get(STATE).json == winner.json
+def test_only_appearance_owns_display_changes():
+    installed = bindings.catalogue(routes.ROOT).bind(None)
+    assert {LOAD, SAVE}.isdisjoint(installed)
+    assert {"appearance.reload", "appearance.save", "appearance.layout"} <= installed.keys()
 
 
 @pytest.mark.parametrize("invalid", [True, False])
@@ -160,15 +106,17 @@ def test_corrupt_or_filtered_settings_are_neither_exposed_nor_replaced(desktop, 
     with closing(sqlite3.connect(tmp_path / "workspace.sqlite3")) as db, db:
         db.execute("INSERT INTO workspace VALUES (?, 1, 4, ?)", (user, json.dumps(state)))
         db.commit()
-        doc = document(client)
-        response = invoke(profile, doc)
+        doc = appearance_document(client)
+        response = send(*profile, doc)
         assert response.status_code == (503 if invalid else 200)
         assert "invalid-import" not in response.text and "missing-device" not in response.text
-        token = invoke(profile, doc, draft(4)).json["decision"]
-        assert invoke(profile, doc, draft(4), token).status_code == (503 if invalid else 403)
+        display = dict(theme="light", density="compact", revision=4)
+        token = send(*profile, doc, "save", display).json["decision"]
+        answer = send(*profile, doc, "save", display, token)
+        assert answer.status_code == (503 if invalid else 403)
         assert db.execute("SELECT body FROM workspace WHERE user=?", (user,)).fetchone() == (
             json.dumps(state),)
-    assert invoke(other, document(other[0])).json["result"]["revision"] == 0
+    assert send(*other, appearance_document(other[0])).json["result"]["revision"] == 0
 
 
 if __name__ == "__main__":

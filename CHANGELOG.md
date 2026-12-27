@@ -7,7 +7,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 ### Added
 
 - In Devices > Inventory, read Positioning to see which GPS receiver is in use and why a fix was lost. Review a receiver choice for this run or stop shared positioning.
-- The theme saved in this browser now applies to every workspace page and detached tab.
+- Choose the workspace theme and row density in Settings > Appearance. A theme saved in this browser applies to every workspace page and detached tab.
 
 - In Settings > Preferences, review and change this computer's preferred port, serial speed and flash speed. In Updates, turn automatic release checks on or off.
 - In Settings > Updates, check GitHub for releases, retry a failed check and see the last successful answer. The local build notice reports changes to the program file or, for source copies, the version file.

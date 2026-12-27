@@ -104,54 +104,30 @@ async function bounds(page) {
   }));
 }
 
-test("offline shell restores choices and handles conflicts", async t => {
+test("standalone browser choices never load or replace the workspace profile", async t => {
   const { chromium } = require("playwright-core");
   const browser = await chromium.launch({ channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
   t.after(() => browser.close());
   const proof = await withOfflinePage(browser, { viewport: { width: 1280, height: 800 } }, shell(), async page => {
     const button = name => page.locator(".appearance").getByRole("button", { name, exact: true });
-    const theme = page.getByRole("combobox", { name: "Theme", exact: true });
     const choice = page.getByLabel("Workspace on next open");
     const next = () => page.evaluate(() => CCAppearance.nextOpen(storage));
-    assert.equal(await theme.inputValue(), "light");
-    assert.equal(await page.locator("body").getAttribute("data-theme"), "light");
-    assert.equal(await page.locator("body").getAttribute("data-density"), "compact");
-    assert.doesNotMatch(await page.locator(".appearance").innerText(), /\b(Pro|Simple)\b/);
-    await page.locator("main").focus();
-    await page.keyboard.press("Tab");
-    assert.ok(await theme.evaluate(el => el.matches(":focus-visible")));
-    await page.keyboard.press("Control+m");
-    assert.equal(await page.evaluate(() => calls.length), 1);
-    await page.keyboard.press("ArrowUp");
-    await page.keyboard.press("Tab");
-    await page.keyboard.press("Home");
-    await page.keyboard.press("Tab");
-    await page.keyboard.press("Enter");
-    assert.ok(await button("Cancel").evaluate(el => el === document.activeElement));
-    await page.keyboard.press("Escape");
-    assert.ok(await button("Save appearance · WRITES").evaluate(el => el === document.activeElement));
-    assert.equal(await page.evaluate(() => calls.length), 1);
-    await page.keyboard.press("Enter");
-    await page.keyboard.press("Tab");
-    await page.keyboard.press("Enter");
-    const put = await page.evaluate(() => calls.find(c => c.method === "PUT"));
-    assert.equal(put.csrf, "sample");
-    assert.equal(put.body.revision, 4);
-    assert.deepEqual(put.body.state, { page: "appearance", theme: "dark", density: "default",
-      sessionRef: "session", selection: {}, layouts: {}, filterRefs: [], history: ["saved"] });
+    assert.equal(await page.getByLabel("Theme", {exact: true}).count(), 0);
+    assert.equal(await page.getByLabel("Density").count(), 0);
+    assert.equal(await page.locator("body").getAttribute("data-theme"), null);
+    assert.deepEqual(await page.evaluate(() => calls), []);
     await choice.selectOption("legacy");
     assert.equal(await next(), "/reform?workspace=legacy");
     await page.getByLabel("Color palette").selectOption("ocean");
     await page.evaluate(() => reopen());
-    assert.equal(await theme.inputValue(), "dark");
     assert.equal(await choice.inputValue(), "legacy");
     assert.equal(await page.getByLabel("Color palette").inputValue(), "ocean");
     await choice.selectOption("new");
     assert.equal(await next(), "/work/devices/inventory");
     assert.equal(await page.evaluate(() => window.destination), undefined);
     await page.getByText("Platform tips and credits").click();
-    await theme.focus();
+    await choice.focus();
     await page.keyboard.press("Tab");
     await bounds(page);
     const png = await page.screenshot();
@@ -160,17 +136,9 @@ test("offline shell restores choices and handles conflicts", async t => {
     const dialog = page.getByRole("dialog");
     assert.equal(await folder.count(), 0);
     assert.equal(await page.evaluate(() => calls.some(c => c.url === "/api/settings")), false);
-    await page.evaluate(() => { window.conflict = true; });
-    await theme.selectOption("light");
-    await button("Save appearance · WRITES").click();
-    await dialog.getByRole("button", { name: /Save appearance/ }).click();
-    assert.match(await page.locator(".appearance").innerText(), /Reload before saving/);
-    assert.ok(await button("Save appearance · WRITES").isDisabled());
-    await button("Reload appearance").click();
-    assert.equal(await theme.inputValue(), "dark");
+    assert.deepEqual(await page.evaluate(() => calls), []);
     await button("Preferences").click();
     assert.equal(await page.evaluate(() => destination), "/work/settings/preferences");
-    await button("Save appearance · WRITES").click();
     const changes = await page.evaluate(async () => {
       const stale = view.update({ documentId: "display", revision: 1 });
       const other = view.update({ documentId: "other", revision: 2 });
@@ -193,27 +161,16 @@ test("offline shell restores choices and handles conflicts", async t => {
     await page.getByLabel("Workspace on next open").selectOption("legacy");
     assert.equal(await page.evaluate(() => CCAppearance.nextOpen(storage)), null);
     assert.match(await page.locator(".appearance").innerText(), /could not save/i);
-    await page.getByLabel("Density").selectOption("touch");
     await bounds(page);
-    await page.getByRole("button", { name: /Save appearance/ }).click();
-    await bounds(page);
-    await page.keyboard.press("Control+Shift+F12");
-    assert.equal(await page.getByRole("dialog").count(), 0);
-    assert.equal(await page.evaluate(() => calls.length), 1);
-    await page.evaluate(async () => {
-      snapshot.state.density = "touch";
-      await reopen();
-    });
-    await bounds(page);
-    assert.ok(await page.getByLabel("Density").evaluate(el => el.getBoundingClientRect().height >= 44));
+    assert.equal(await page.getByRole("button", {name: /Save appearance/}).count(), 0);
+    assert.deepEqual(await page.evaluate(() => calls), []);
     await page.evaluate(async () => {
       options.fetch = async () => ({ ok: false, status: 403 });
       storage.getItem = () => { throw Error(); };
       await reopen();
     });
-    assert.match(await page.locator(".appearance").innerText(), /Access denied/);
     assert.match(await page.locator(".appearance").innerText(), /Using Ace Purple/);
-    assert.ok(await page.getByLabel("Theme", { exact: true }).isDisabled());
+    assert.equal(await page.getByLabel("Theme", {exact: true}).count(), 0);
   });
   if (process.env.APPEARANCE_PROOF) {
     fs.writeFileSync(process.env.APPEARANCE_PROOF, proof, { flag: "wx" });

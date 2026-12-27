@@ -84,7 +84,7 @@ for (const host of ["browser", "webview", "qtwebengine"]) for (const role of ["o
         await page.keyboard.press("Escape");
       }
       if (name === "settings/preferences?pane=equipment") {
-        assert.equal(await page.getByRole("link", {name: "Open display preferences"}).count(), 1);
+        assert.equal(await page.getByRole("link", {name: "Choose theme and row density in Appearance"}).count(), 1);
       }
       if (role === "operator" && name === "devices/inventory") {
         grey = Object.values(snapshot().disabled).filter(reason => reason.includes("No installed handler")).length;

@@ -39,8 +39,18 @@ test("keyboard review persists each change once and restores the signed-in works
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
   t.after(() => browser.close());
   const client = offlineClient(t);
-  const page = await browser.newPage({viewport: {width: 1320, height: 960}, serviceWorkers: "block"});
-  page.setDefaultTimeout(6000);
+  const context = await browser.newContext({viewport: {width: 1280, height: 960}, hasTouch: true, serviceWorkers: "block"});
+  const page = await context.newPage();
+  page.setDefaultTimeout(10000);
+  let reverse = false;
+  let loseReply = false;
+  await page.addInitScript(() => {
+    new MutationObserver((changes, observer) => {
+      if (!document.querySelector("#navigation a")) return;
+      window.firstTheme = document.body.dataset.theme;
+      observer.disconnect();
+    }).observe(document, {childList: true, subtree: true});
+  });
   const errors = [];
   const posts = [];
   page.on("pageerror", error => errors.push(error.message));
@@ -54,8 +64,20 @@ test("keyboard review persists each change once and restores the signed-in works
       name === "content-type" || name === "x-csrf-token" || name.startsWith("x-workspace-")));
     const item = {path: url.pathname, method: req.method(), headers, data: req.postData()};
     const answer = await client(item);
+    if (url.pathname === path && reverse) {
+      answer.body = answer.body.replace(/(<script id="workspace-config"[^>]*>)(.*?)(<\/script>)/s,
+        (_, head, json, tail) => {
+          const config = JSON.parse(json);
+          config[1].modules.find(m => m.slug === "appearance").panels.reverse();
+          return head + JSON.stringify(config) + tail;
+        });
+    }
     if (item.method === "POST") {
       posts.push({event: JSON.parse(item.data), status: answer.status, reply: JSON.parse(answer.body)});
+    }
+    if (loseReply && headers["x-workspace-confirm"]) {
+      loseReply = false;
+      return route.abort();
     }
     await route.fulfill(answer);
   });
@@ -174,12 +196,80 @@ test("keyboard review persists each change once and restores the signed-in works
   assert.equal(await density.inputValue(), "compact");
   await picker.selectOption("light");
   await page.getByRole("button", {name: "Save in this browser"}).click();
-  await page.goto(origin + "/work/devices/inventory");
+  const inventory = origin + "/work/devices/inventory";
+  await page.locator('button[aria-controls="stage-devices"]').click();
+  await page.locator('#stage-devices a[href="/work/devices/inventory"]').click();
+  await page.waitForURL(inventory);
+  await page.locator(".ws-dock").waitFor({state: "attached"});
+  assert.equal(await page.evaluate(() => window.firstTheme), "light");
+  await page.goto(inventory);
   await page.waitForSelector("#navigation a");
-  assert.equal(await page.locator("body").getAttribute("data-theme"), "light");
+  for (const reopen of [false, true]) {
+    if (reopen) await page.reload();
+    await page.locator(".ws-dock").waitFor({state: "attached"});
+    assert.equal(await page.evaluate(() => window.firstTheme), "light");
+    assert.equal(await page.locator(".ws-dock").evaluate(el => getComputedStyle(el).backgroundColor),
+      "rgb(255, 255, 255)");
+  }
+  reverse = true;
   await page.goto(origin + path);
+  await page.getByText("Workspace revision 4.", {exact: false}).waitFor();
+  assert.equal(await picker.inputValue(), "light");
+  assert.equal(await theme.inputValue(), "dark");
+  const localSave = page.getByRole("button", {name: "Save in this browser"});
+  let beforeBrowser = posts.length;
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({width, height: width === 390 ? 844 : 960});
+    for (const size of ["normal", "largest"]) {
+      await page.evaluate(size => localStorage.setItem("cc.display", JSON.stringify({size})), size);
+      await page.reload();
+      await page.getByText("Workspace revision 4.", {exact: false}).waitFor();
+      assert.equal(await page.locator("body").getAttribute("data-text-size") || "normal", size);
+      assert.deepEqual(posts.slice(beforeBrowser).map(p => p.event.id), ["appearance.reload"]);
+      beforeBrowser = posts.length;
+      for (const colour of ["dark", "light"]) {
+        await picker.selectOption(colour);
+        if (colour === "light") await localSave.tap();
+        else await localSave.press("Enter");
+        assert.equal(await page.evaluate(() => localStorage.getItem("cc.appearance.theme")), colour);
+        assert.equal(await page.locator("body").getAttribute("data-theme"), colour);
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+        if (process.env.THEME_PICTURES) {
+          await picker.evaluate(el => el.closest("section").scrollIntoView({block: "center"}));
+          await page.screenshot({path: process.env.THEME_PICTURES + "/" + [width, size, colour].join("-") + ".png"});
+        }
+      }
+    }
+  }
+  assert.equal(posts.length, beforeBrowser);
+  await page.setViewportSize({width: 1280, height: 960});
   await picker.selectOption("workspace");
-  await page.getByRole("button", {name: "Save in this browser"}).click();
+  await localSave.click();
+  await theme.selectOption("light");
+  loseReply = true;
+  await choose("appearance.save");
+  await confirm.click();
+  await page.getByText("Save could not be confirmed. Reload appearance to check.").waitFor();
+  assert.deepEqual(posts.slice(beforeBrowser).map(item => item.status), [428, 200]);
+  await page.getByRole("button", {name: "Reload appearance", exact: true}).click();
+  assert.equal((await revision(5)).theme, "light");
+  const neighbour = await page.context().newPage();
+  await neighbour.route("**/*", route => route.fulfill({contentType: "text/html", body: "<title>Second tab</title>"}));
+  await neighbour.goto(origin + "/second");
+  await picker.selectOption("dark");
+  await neighbour.evaluate(() => localStorage.setItem("cc.appearance.theme", "light"));
+  await theme.selectOption("dark");
+  await page.getByRole("button", {name: /Save appearance/}).click();
+  await confirm.click();
+  await page.getByText("Workspace revision 6.", {exact: false}).waitFor();
+  assert.equal(await picker.inputValue(), "dark");
+  await picker.press("Escape");
+  assert.equal(await picker.inputValue(), "light");
+  assert.equal(await page.locator("body").getAttribute("data-theme"), "light");
+  await neighbour.evaluate(() => localStorage.clear());
+  await page.waitForFunction(() => document.body.dataset.theme === "dark");
+  assert.equal(await picker.inputValue(), "workspace");
+  await neighbour.close();
   const count = posts.length;
   await page.evaluate(() => {
     const button = document.querySelector("#appearance-theme").closest("section").querySelector("button");

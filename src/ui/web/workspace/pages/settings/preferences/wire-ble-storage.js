@@ -41,9 +41,6 @@ WorkspaceRoutes.registerExtension("preferences", "wire-ble-storage", (host, init
   const save = add(fields, "button", "Save storage choice · WRITES");
   const message = add(fields, "p", "", "ws-status");
   message.setAttribute("role", "status");
-  if (context.registry.reason("preferences.save", context)?.includes("No installed handler")) {
-    add(panel, "p", "Other Preferences settings are not connected in this build.", "ws-status");
-  }
 
   function draw() {
     const reason = context.registry.reason(write, context);

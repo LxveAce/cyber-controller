@@ -1,9 +1,6 @@
 {
   "version": 1,
   "bindings": [
-    {"scope": "preferences", "id": "preferences.discard", "handler": "preferences.discard",
-     "classes": ["READ"]},
-    {"scope": "preferences", "id": "preferences.save", "handler": "preferences.save",
-     "classes": ["WRITES", "ADMIN"], "freeText": ["changes"]}
+    {"scope": "appearance", "id": "appearance.reload", "handler": "appearance.reload", "classes": ["READ"]}
   ]
 }

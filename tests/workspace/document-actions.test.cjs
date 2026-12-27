@@ -437,7 +437,7 @@ test("unavailable commands explain missing handlers before focus", async t => {
   const page = await workspace(t, "limited");
   await page.goto("/work/devices/inventory");
   await page.locator(".palette-trigger").click();
-  await page.locator(".ws-palette input").fill("preferences.save");
+  await page.locator(".ws-palette input").fill("preferences.reset");
   assert.match(await page.locator(".palette-option").first().innerText(), /No installed handler/);
   await page.goto("/work/analyze/map");
   const notice = await page.locator(".ws-unconnected-notice").innerText();

@@ -1,7 +1,6 @@
 (function (root) {
   "use strict";
 
-  const key = "cc.appearance.theme";
   const choices = { workspace: "Follow workspace", dark: "Dark", light: "Light" };
   const tips = {
     "browser-theme": "Use the arrow keys to preview a theme. Press Esc to cancel.",
@@ -12,21 +11,10 @@
     "appearance-firmware-vault-path": "Enter a folder on the computer running Cyber Controller."
   };
 
-  function readChoice(storage) {
-    try {
-      const value = (storage ?? root.localStorage).getItem(key);
-      return Object.hasOwn(choices, value) ? value : "workspace";
-    } catch {
-      return null;
-    }
-  }
-
   function mount(host, context) {
     const doc = host.ownerDocument;
     const forced = doc.defaultView.matchMedia("(forced-colors: active)");
-    let page;
-    let workspace = "dark";
-    let saved = readChoice(context.storage);
+    const controller = context.appearance;
 
     function add(parent, tag, text = "", className = "") {
       const node = doc.createElement(tag);
@@ -41,6 +29,7 @@
     section.setAttribute("aria-label", "Browser theme");
     add(section, "h2", "Theme preview");
     const fields = add(section, "div", "", "appearance-fields");
+    add(fields, "p", "Workspace default applies to your account. Browser theme applies to everyone using this browser.");
     const row = add(fields, "div", "", "appearance-field");
     const label = add(row, "label", "Browser theme");
     const picker = add(row, "select");
@@ -65,48 +54,18 @@
       "The Socket.IO contributors provide the live updates client. " +
       "See CREDITS.md for licences and acknowledgments.");
 
-    const observer = new MutationObserver(() => {
-      workspace = page.dataset.theme || "dark";
-      paint();
-    });
-
-    function update(snapshot) {
-      observer.disconnect();
-      page?.removeEventListener("focusin", showTip);
-      page = doc.getElementById("appearance-theme")?.closest(".appearance");
-      if (page) {
-        page.addEventListener("focusin", showTip);
-        observer.observe(page, { attributes: true, attributeFilter: ["data-theme"] });
-      }
-      if (snapshot.theme === "light" || snapshot.theme === "dark") workspace = snapshot.theme;
-      if (page?.dataset.theme) workspace = page.dataset.theme;
-      restore();
-    }
-
-    function paint(message) {
-      const theme = picker.value === "workspace" ? workspace : picker.value;
-      for (const surface of [doc.getElementById("workspace"), host.closest("[data-workspace]"),
-          page?.parentElement?.closest("[data-workspace]"), page]) {
-        if (surface && surface.dataset.theme !== theme) surface.dataset.theme = theme;
-      }
-      // Appearance writes the server theme on reload. Ignore our own preview writes.
-      observer.takeRecords();
-      const preview = picker.value !== (saved ?? "workspace");
-      save.disabled = cancel.disabled = !preview;
-      let state = "Using " + choices[theme] + ". Choose another option to preview it.";
-      if (preview) state = "Previewing " + choices[theme] + ".";
+    function paint({saved, preview, theme}, message) {
+      picker.value = preview ?? saved ?? "workspace";
+      save.disabled = cancel.disabled = preview === null;
+      let state = "Using " + choices[theme] + ".";
+      if (preview !== null) state = "Previewing " + choices[theme] + ".";
       else if (saved === null) state = "Browser storage unavailable. Using the workspace theme.";
       status.textContent = (message || state) +
         (forced.matches ? " System forced colours take priority." : "");
     }
 
-    function restore() {
-      picker.value = saved ?? "workspace";
-      paint();
-    }
-
     function cancelPreview() {
-      restore();
+      controller.preview(null);
       picker.focus();
     }
 
@@ -118,9 +77,12 @@
       else if (Object.hasOwn(tips, control.id)) tip.textContent = tips[control.id];
     }
 
-    function refresh() { paint(); }
-
-    picker.onchange = refresh;
+    const refresh = () => paint(controller.read());
+    const unsubscribe = controller.subscribe(paint);
+    picker.onchange = () => {
+      const saved = controller.read().saved ?? "workspace";
+      controller.preview(picker.value === saved ? null : picker.value);
+    };
     cancel.onclick = cancelPreview;
     section.onkeydown = event => {
       if (event.key === "Escape" && !event.isComposing && !cancel.disabled) {
@@ -130,36 +92,27 @@
       }
     };
     save.onclick = () => {
-      try {
-        (context.storage ?? root.localStorage).setItem(key, picker.value);
-      } catch {
-        picker.value = saved ?? "workspace";
-        paint("Could not save the theme. Check browser storage and try again.");
-        picker.focus();
-        return;
-      }
-      saved = picker.value;
-      paint("Saved in this browser. Workspace settings stay unchanged.");
+      const ok = controller.save(picker.value);
+      paint(controller.read(), ok ? "Saved in this browser. Workspace settings stay unchanged."
+        : "Could not save the theme. Check browser storage and try again.");
       picker.focus();
     };
-    container.addEventListener("focusin", showTip);
+    doc.addEventListener("focusin", showTip);
     forced.addEventListener("change", refresh);
-    update(context);
 
     return {
-      update,
+      update: refresh,
       unmount() {
-        observer.disconnect();
-        page?.removeEventListener("focusin", showTip);
-        container.removeEventListener("focusin", showTip);
+        unsubscribe();
+        doc.removeEventListener("focusin", showTip);
         forced.removeEventListener("change", refresh);
         picker.onchange = cancel.onclick = section.onkeydown = save.onclick = null;
-        restore();
+        controller.preview(null);
         container.remove();
       }
     };
   }
 
-  if (typeof module === "object" && module.exports) module.exports = { readChoice };
+  if (typeof module === "object" && module.exports) module.exports = { mount };
   else root.WorkspaceRoutes.registerExtension("appearance", "themes", mount);
 })(globalThis);

@@ -1,7 +1,6 @@
 """Read and edit the signed-in user's display settings through workspace persistence."""
 
 import json
-import re
 import sqlite3
 from contextlib import closing
 from io import BytesIO
@@ -72,13 +71,12 @@ def _check_complete(services, call, snapshot):
             _refuse(403)
 
 
-def _display(data):
-    choice = re.fullmatch(r"(compact|default|touch)(?: \(revision ([0-9]{1,16})\))?",
-                          data["density"])
-    if not choice or data["theme"] not in ("light", "dark"):
+def _display(data: dict) -> tuple[str, str, int]:
+    theme, density, revision = data["theme"], data["density"], data["revision"]
+    if (theme not in ("light", "dark") or density not in ("compact", "default", "touch")
+            or type(revision) is not int or not 0 <= revision < persistence.MAX_REVISION):
         _refuse(400)
-    # A request without a workspace revision can only initialize a new row.
-    return choice[1], int(choice[2] or 0)
+    return theme, density, revision
 
 
 def _layout(data):
@@ -108,15 +106,11 @@ def _workspace(user, revision):
 
 
 def bind(services):
-    def reload(call):
-        return _appearance(_read(call))
-
     def subjects(call):
         if call.user != session.get("user") or call.scope != "appearance":
             return ()
         # The document revision tracks connected devices, not the user's settings.
-        expected = (call.request["revision"] if call.command["id"] == "appearance.layout"
-                    else _display(call.request)[1])
+        expected = call.request["revision"]
         row = _stored(services, call)
         revision = row[0] if row else 0
         if expected != revision:
@@ -124,9 +118,9 @@ def bind(services):
         return _workspace(call.user, revision)
 
     def save(call):
-        density, _ = _display(call.request)
+        theme, density, _ = _display(call.request)
         snapshot = editable(call)
-        snapshot["state"].update(theme=call.request["theme"], density=density)
+        snapshot["state"].update(theme=theme, density=density)
         return _appearance(_write(snapshot))
 
     def layout(call):
@@ -148,4 +142,4 @@ def bind(services):
 
     save.classify = layout.classify = _classify
     save.subjects = layout.subjects = subjects
-    return {"appearance.reload": reload, "appearance.save": save, "appearance.layout": layout}
+    return {"appearance.save": save, "appearance.layout": layout}

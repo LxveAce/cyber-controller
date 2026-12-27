@@ -1442,6 +1442,9 @@
       const stamps = new Map(Array.from((panel && hearing.get(panel)) || [], entry =>
         [entry, entry.stamp(event.id, event.request)]));
       const result = await settled(event, quiet, own, access, onResult);
+      if (result.state === "unknown" && !signal.aborted) {
+        host.dispatchEvent(new win.CustomEvent("workspaceCommandUnknown", {detail: event.id}));
+      }
       if (panel) {
         const heard = {type: "outcome", op: event.id, command: event.id,
           requestId: result.requestId ?? null, outcome: result};

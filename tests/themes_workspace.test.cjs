@@ -6,7 +6,7 @@ const path = require("node:path");
 const test = require("node:test");
 const { withOfflinePage, press } = require("./workspace/headless.cjs");
 const { contrast } = require("./workspace/harness.cjs");
-const themes = require("../src/ui/web/workspace/pages/settings/appearance/themes.js");
+const themes = require("../src/ui/web/workspace/kit/theme.js");
 const appearance = "pages/settings/appearance";
 const read = file => fs.readFileSync(path.join(__dirname, "../src/ui/web/workspace", file), "utf8");
 const panel = JSON.parse(read(appearance + "/themes.json"));
@@ -23,11 +23,13 @@ test("the sibling manifest registers a single Appearance extension", () => {
 });
 
 test("only a recognised browser preference overrides the workspace theme", () => {
+  const doc = {body: {dataset: {}}, defaultView: new EventTarget()};
+  const read = storage => themes.create(doc, null, {storage}).read().saved;
   for (const value of ["dark", "light", "workspace", null, "purple", "constructor", "Pro"]) {
     const storage = { getItem: () => value };
-    assert.equal(themes.readChoice(storage), ["dark", "light"].includes(value) ? value : "workspace");
+    assert.equal(read(storage), ["dark", "light"].includes(value) ? value : "workspace");
   }
-  assert.equal(themes.readChoice({ getItem() { throw Error(); } }), null);
+  assert.equal(read({ getItem() { throw Error(); } }), null);
 });
 
 function fixture() {
@@ -37,7 +39,7 @@ function fixture() {
   data.catalog.modules = [{ slug: commands.slug, page: commands.slug,
     panels: [{ name: panel.name, title: panel.title }] }];
   const styles = ["kit/tokens", "kit/persistence", appearance];
-  const scripts = ["kit/routes", "kit/tokens", "kit/registry", "kit/persistence", appearance,
+  const scripts = ["kit/theme", "kit/routes", "kit/tokens", "kit/registry", "kit/persistence", appearance,
     appearance + "/" + panel.name];
   return {
     html: '<!doctype html><html lang="en"><title>Cyber Controller</title>' +
@@ -45,11 +47,7 @@ function fixture() {
       '<body id="workspace" data-workspace><main></main>' +
       scripts.map(name => "<script>" + read(name + ".js") + "</script>").join("") +
       "<script>window.sample = " + JSON.stringify(data) + "</script></body></html>",
-    fixtures: { routes: { "GET /api/work/state": { body: {
-      version: 1, revision: 3, outdated: false, tasks: [],
-      state: { sessionRef: null, page: "appearance", selection: {}, layouts: {}, filterRefs: [],
-        history: [], theme: "light", density: "compact", depth: "Simple", mode: "Pro" }
-    } } } },
+    fixtures: {},
     async mount(harness) {
       const { commands, catalog, tokens } = window.sample;
       const values = new Map([["cc.palette", "ocean"], ["cc.workspace", "legacy"]]);
@@ -62,7 +60,8 @@ function fixture() {
           values.set(key, value);
         }
       };
-      const context = { documentId: "display", revision: 1, role: "viewer", host: "browser",
+      const appearance = CCTheme.create(document, {theme: "light", density: "compact"}, {storage});
+      const context = { appearance, documentId: "display", revision: 1, role: "viewer", host: "browser",
         fetch: harness.fetch, catalog, tokens, storage, width: innerWidth, height: innerHeight,
         registry: CCAppearance.createRegistry(commands), router: WorkspaceRoutes.createRouter(catalog) };
       const root = document.querySelector("main");
@@ -97,15 +96,15 @@ test("keyboard previews, persistence and offline help in all four colour modes",
             const status = page.getByRole("region", { name: "Browser theme" }).getByRole("status");
             const preview = theme === "dark" ? "ArrowDown" : "End";
             assert.equal(await page.evaluate(() => navigator.onLine), false);
-            assert.deepEqual(await palettes(), ["light", "light"]);
-            assert.equal(await page.getByLabel("Density").inputValue(), "compact");
+            assert.deepEqual(await palettes(), ["light"]);
+            assert.equal(await page.locator("body").getAttribute("data-density"), "compact");
             assert.equal(await page.getByLabel("Color palette").inputValue(), "ocean");
             assert.equal(await page.getByRole("heading", { name: panel.title }).count(), 1);
             await page.locator("summary", { hasText: "Platform tips and credits" }).focus();
             await press(page, "Tab", "browser-theme");
             await page.keyboard.press(preview);
             assert.equal(await picker.inputValue(), theme);
-            assert.deepEqual(await palettes(), [theme, theme]);
+            assert.deepEqual(await palettes(), [theme]);
             assert.equal(/forced colours/i.test(await status.innerText()), forcedColors === "active");
             const sample = await picker.evaluate(el => {
               const style = getComputedStyle(el);
@@ -121,7 +120,7 @@ test("keyboard previews, persistence and offline help in all four colour modes",
             assert.ok(contrast(sample.focus, sample.canvas) >= 3);
             if (!proof) proof = await page.screenshot({ fullPage: true });
             await page.keyboard.press("Escape");
-            assert.deepEqual(await palettes(), ["light", "light"]);
+            assert.deepEqual(await palettes(), ["light"]);
             assert.equal(await picker.inputValue(), "workspace");
             await page.keyboard.press(preview);
             await page.keyboard.press("Tab");
@@ -135,24 +134,10 @@ test("keyboard previews, persistence and offline help in all four colour modes",
             assert.deepEqual(await page.evaluate(() => writes), [["cc.appearance.theme", theme]]);
             await page.evaluate(() => reopen());
             assert.equal(await picker.inputValue(), theme);
-            assert.deepEqual(await palettes(), [theme, theme]);
-            await page.getByRole("button", { name: "Reload appearance" }).evaluate(button =>
-              new Promise(resolve => {
-                const observer = new MutationObserver(() => {
-                  if (!button.disabled) {
-                    observer.disconnect();
-                    resolve();
-                  }
-                });
-                observer.observe(button, { attributes: true, attributeFilter: ["disabled"] });
-                button.click();
-              }));
-            assert.equal(await page.locator(".ws-persistence").innerText(), "Workspace loaded.");
-            assert.equal(await page.getByLabel("Density").isEnabled(), true);
-            assert.deepEqual(await palettes(), [theme, theme]);
+            assert.deepEqual(await palettes(), [theme]);
             const tips = page.locator("#theme-tip");
-            await page.getByLabel("Density").focus();
-            assert.match(await tips.innerText(), /touch/i);
+            await page.getByLabel("Color palette").focus();
+            assert.match(await tips.innerText(), /previous workspace/i);
             await picker.focus();
             assert.match(await tips.innerText(), /arrow/i);
             await page.locator("summary", { hasText: "Workspace credits" }).focus();
@@ -164,29 +149,29 @@ test("keyboard previews, persistence and offline help in all four colour modes",
             await picker.focus();
             const other = theme === "dark" ? "light" : "dark";
             await press(page, theme === "dark" ? "ArrowDown" : "ArrowUp", "browser-theme");
-            assert.deepEqual(await palettes(), [other, other]);
+            assert.deepEqual(await palettes(), [other]);
             assert.ok(await picker.evaluate(el =>
               parseFloat(getComputedStyle(el).fontSize) >= 26 && el.scrollWidth <= el.clientWidth));
             await press(page, "Escape", "browser-theme");
-            assert.deepEqual(await palettes(), [theme, theme]);
+            assert.deepEqual(await palettes(), [theme]);
             assert.equal(await page.evaluate(() => view.update({ documentId: "display", revision: 1 })), false);
             assert.equal(await page.evaluate(() => view.update({ documentId: "display", revision: 2 })), true);
             await page.evaluate(() => view.ready);
-            assert.deepEqual(await palettes(), [theme, theme]);
-            await page.getByLabel("Density").focus();
-            assert.match(await tips.innerText(), /touch/i);
+            assert.deepEqual(await palettes(), [theme]);
+            await page.getByLabel("Color palette").focus();
+            assert.match(await tips.innerText(), /previous workspace/i);
             await page.evaluate(() => { window.blocked = true; });
             await picker.selectOption(other);
             await page.getByRole("button", { name: "Save in this browser" }).click();
             assert.match(await status.innerText(), /could not save/i);
-            assert.deepEqual(await palettes(), [theme, theme]);
+            assert.deepEqual(await palettes(), [theme]);
             await picker.selectOption(other);
             await page.evaluate(() => view.destroy());
             assert.deepEqual(await palettes(), [theme]);
             assert.equal(await picker.count(), 0);
             assert.equal(await page.locator("main").innerText(), "");
             assert.deepEqual(await harness.evaluate(h => h.calls.map(c => c.key)),
-              Array(4).fill("GET /api/work/state"));
+              []);
           });
           completed++;
         });

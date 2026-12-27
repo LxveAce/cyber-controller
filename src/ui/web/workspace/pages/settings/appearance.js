@@ -1,11 +1,11 @@
 (function (root, factory) {
   "use strict";
   if (typeof module === "object" && module.exports) {
-    module.exports = factory(require("../../kit/registry.js"), require("../../kit/persistence.js"));
+    module.exports = factory(require("../../kit/registry.js"));
   } else {
-    root.CCAppearance = factory(root.CCCommandRegistry, root.CCPersistence);
+    root.CCAppearance = factory(root.CCCommandRegistry);
   }
-})(globalThis, function (commands, persistence) {
+})(globalThis, function (commands) {
   "use strict";
 
   const catalog = {
@@ -59,20 +59,12 @@
   }
 
   function render(host, context) {
-    const { documentId, revision, registry, role, storage, stopAll } = context;
+    const { documentId, revision, registry, role, storage } = context;
     const doc = host.ownerDocument;
     const access = { documentId, revision, role, host: context.host, context: "appearance",
       capabilities: {} };
     const reason = name => registry.reason("appearance." + name, access);
     let closed = false;
-
-    function resolve(name, request = {}) {
-      const id = "appearance." + name;
-      const item = registry.resolve({ id, request, documentId, revision,
-        registryRevision: registry.revision }, access);
-      if (item.handler !== id || item.page !== "appearance") throw new Error("Command unavailable.");
-      return item;
-    }
 
     function add(parent, tag, text = "", className = "") {
       const node = doc.createElement(tag);
@@ -84,7 +76,6 @@
 
     const page = add(host, "section", "", "appearance");
     page.setAttribute("aria-label", "Appearance");
-    page.dataset.workspace = "";
     if (reason("reload")) {
       add(page, "p", reason("reload"), "ws-warning").setAttribute("role", "alert");
       return { ready: Promise.resolve(), destroy: () => page.remove() };
@@ -115,103 +106,6 @@
       const line = add(parent, "p", "", "ws-status ws-secondary");
       line.setAttribute("role", "status");
       return line;
-    }
-
-    function button(parent, label, action) {
-      const control = add(parent, "button", label);
-      control.type = "button";
-      control.onclick = () => { if (!closed) action(); };
-      return control;
-    }
-
-    function command(parent, name, action) {
-      const item = registry.commands.find(item => item.id === "appearance." + name);
-      const control = button(parent, item.menuPath.at(-1), () => {
-        if (!reason(name)) action();
-      });
-      const blocked = reason(name);
-      if (blocked) {
-        control.disabled = true;
-        control.setAttribute("aria-description", blocked);
-      }
-      return control;
-    }
-
-    let dialog;
-    function dismiss() {
-      if (!dialog) return;
-      dialog.close();
-      dialog.remove();
-      dialog = null;
-    }
-    doc.addEventListener("cancelConfirmation", dismiss);
-
-    function openDialog(title) {
-      dialog = add(page, "dialog");
-      dialog.setAttribute("aria-label", title);
-      dialog.oncancel = event => {
-        event.preventDefault();
-        dismiss();
-      };
-      const bar = add(dialog, "div", "", "appearance-actions");
-      add(bar, "h2", title);
-      button(bar, "STOP ALL", () => {
-        dismiss();
-        stopAll();
-      }).className = "emergency";
-      return dialog;
-    }
-
-    function review(name, request, description, commit) {
-      const item = resolve(name, request);
-      const label = item.menuPath.at(-1);
-      const review = openDialog(label);
-      add(review, "p", description);
-      const actions = add(review, "div", "", "appearance-actions");
-      button(actions, "Cancel", dismiss).autofocus = true;
-      button(actions, label, () => {
-        if (dialog !== review) return;
-        dismiss();
-        resolve(name, request);
-        commit();
-      });
-      review.showModal();
-    }
-
-    const display = section("Display");
-    const theme = field(display, "Theme", { dark: "Dark", light: "Light" });
-    const density = field(display, "Density", { default: "Default", compact: "Compact", touch: "Touch" });
-    const actions = add(display, "div", "", "appearance-actions");
-    const save = command(actions, "save", () => {
-      const draft = { theme: theme.value, density: density.value };
-      const summary = theme.selectedOptions[0].text + " theme, " + density.selectedOptions[0].text + " density.";
-      review("save", draft, "Save these display settings for your workspace? " + summary,
-        () => exchange({ ...saved.state, ...draft }));
-    });
-    const reload = command(actions, "reload", () => exchange());
-    const store = persistence.mount(display, context);
-    let saved;
-
-    async function exchange(state) {
-      theme.disabled = density.disabled = save.disabled = reload.disabled = true;
-      saved = null;
-      try {
-        if (!state) resolve("reload");
-        saved = await (state ? store.save(state) : store.load());
-        if (!saved || closed) return;
-        theme.value = saved.state.theme;
-        density.value = saved.state.density;
-        for (const root of [doc.getElementById("workspace"), host.closest("[data-workspace]"), page]) {
-          if (!root) continue;
-          root.dataset.theme = theme.value;
-          root.dataset.density = density.value;
-        }
-        theme.disabled = density.disabled = save.disabled = !!reason("save");
-      } catch {
-        // Persistence announces the failure and requires a fresh revision before another save.
-      } finally {
-        reload.disabled = false;
-      }
     }
 
     const browser = section("This browser");
@@ -252,7 +146,6 @@
       }
     };
 
-    const ready = exchange();
     const serial = section("Serial Defaults");
     add(serial, "p", "Choose the default port and speed in Preferences. Saving a port does not connect to it.");
     const preferences = add(serial, "button", "Preferences");
@@ -269,12 +162,9 @@
     add(tips, "p", "Thanks to the Socket.IO contributors for the live updates client.");
 
     return {
-      ready,
+      ready: Promise.resolve(),
       destroy() {
         closed = true;
-        doc.removeEventListener("cancelConfirmation", dismiss);
-        dismiss();
-        store.destroy();
         page.remove();
       }
     };
