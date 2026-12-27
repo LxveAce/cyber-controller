@@ -13,6 +13,7 @@ from typing import NamedTuple
 import pytest
 
 from src.core import flash_core
+from src.core.firmware import registry
 from src.core.flash_engine import FirmwareProfile, FlashEngine
 from tests.github_stand_in import asset
 from tests.golden.flash import record
@@ -150,6 +151,24 @@ ONCE_WRONG = {
               "seeedstudio-wio-tracker-l2 WaveSentry-R1 waveshare-esp32-c3-lcd-147 "
               "waveshare-esp32-p4-wifi6-touch-lcd-5 xteink-x3-x4 xteink-x4pro",
 }
+
+
+@pytest.mark.parametrize("profile,name,chip,size_mb,mode,freq", [
+    ("bruce", "M5Stack Tab5", "esp32p4", 16, "qio", "40m"),
+    ("ghost_esp", "ESP32-S2 Generic", "esp32s2", 4, "dio", "80m"),
+    ("ghost_esp", "ESP32-C3 Generic", "esp32c3", 4, "dio", "80m"),
+])
+def test_shipped_flash_settings(profile, name, chip, size_mb, mode, freq):
+    shipped = registry.load(record.PROFILES)
+    boards = [board for board in shipped.profiles[profile].boards if board.name == name]
+    assert len(boards) == 1, (profile, name)
+    board = boards[0]
+    assert board.chip == chip, (profile, name, "chip")
+    flash = board.flash_chip
+    assert flash is not None, (profile, name, "flash_chip")
+    assert flash.size_mb == size_mb, (profile, name, "size_mb")
+    assert flash.mode == mode, (profile, name, "mode")
+    assert flash.freq == freq, (profile, name, "freq")
 
 
 def flashed(release, build, chip):
