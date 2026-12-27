@@ -320,6 +320,31 @@ dialog .caption { position: sticky; top: 0; padding: 0 0 8px; }
   padding: 4px 12px; background: var(--header); font-size: 13px; border-block: 1px solid var(--divider);
 }
 #workspace #document > section:not(.ws-page, .work-results) > div { padding: 6px 12px; }
+#workspace .ws-fact { --label-width: min(7em, 35%); overflow-wrap: anywhere; }
+#workspace .ws-fact > span { display: inline-block; vertical-align: top; max-width: 100%; }
+#workspace .ws-fact-label {
+  width: var(--label-width);
+  padding-inline-end: 0.5em;
+  white-space: pre-wrap;
+  color: var(--secondary);
+}
+#workspace .ws-fact-label + span { max-width: calc(100% - var(--label-width)); }
+#workspace .ws-fact meter { margin-inline-end: 0.5em; max-width: 50%; }
+#workspace label.ws-field, #workspace .ws-field > label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  margin-inline-end: 8px;
+}
+#workspace .ws-field > :is(input, select) { min-width: 0; }
+#workspace .ws-controls, #workspace .ws-run:not(.cc-table *) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+#workspace .ws-record > div > button + button { margin-inline-start: 6px; }
 #workspace .ws-filter-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 #workspace .ws-filter-bar:empty, #workspace .ws-filter-bar:not(:has(> :not([hidden]))) { display: none; }
 #workspace .ws-filter-bar label { display: inline-flex; align-items: center; gap: 6px; flex: 1; min-width: 16em; }

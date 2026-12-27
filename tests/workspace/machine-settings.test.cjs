@@ -25,16 +25,32 @@ test("Refresh ports reads once per press on Preferences and Equipment", {timeout
   const shown = message => result.getByText(message, {exact: true}).waitFor();
   await page.locator("section:has(> h2:text-is('This computer'))").filter({has: button}).waitFor();
   await button.waitFor();
+  await page.setViewportSize({width: 390, height: 800});
   assert.equal(await tell(["COM10", "COM9"]), 0);
   await button.click();
   await shown("2 ports found.");
+  const message = result.locator("[data-path='machine.ports.message']");
+  assert.equal(await message.innerText(), "2 ports found.");
+  const filter = result.getByRole("searchbox", {name: "Filter ports", exact: true});
+  await result.getByText("Filter ports", {exact: true}).waitFor();
   assert.deepEqual(await result.locator("tbody tr td:first-child").allTextContents(), ["COM9", "COM10"]);
+  await filter.fill("COM9");
+  assert.deepEqual(await result.locator("tbody tr td:first-child").allTextContents(), ["COM9"]);
+  await filter.fill("");
+  await page.locator("#workspace").evaluate(node => node.dataset.textSize = "largest");
+  await page.waitForFunction(() => {
+    const cells = document.querySelectorAll("[data-result='machine.ports'] tbody td");
+    return cells.length === 4 && Array.from(cells).every(td => td.scrollWidth <= td.clientWidth);
+  });
+  assert.ok(await page.locator("#document").evaluate(node => node.scrollWidth <= node.clientWidth));
   assert.equal(await tell([]), 1);
   await button.press("Enter");
   await shown("No serial port is plugged in.");
+  assert.equal(await result.innerText(), "No serial port is plugged in.");
   assert.equal(await result.getByText("COM9").count(), 0);
 
   await page.goto(origin + path + "?pane=equipment");
+  await page.locator("#workspace").evaluate(node => node.dataset.textSize = "largest");
   await button.waitFor();
   for (let index = 0; index < 3; index++) {
     const port = "USB-" + index;
@@ -42,6 +58,10 @@ test("Refresh ports reads once per press on Preferences and Equipment", {timeout
     await button.tap();
     await result.getByText(port, {exact: true}).waitFor();
   }
+  assert.ok(await result.evaluate(node => node.scrollWidth <= node.clientWidth));
+  assert.equal(await message.innerText(), "1 port found.");
+  await page.setViewportSize({width: 1280, height: 900});
+  await page.locator("#workspace").evaluate(node => delete node.dataset.textSize);
   assert.equal(await tell([]), 5);
   await page.locator("#menus").getByRole("menuitem", {name: "Tools", exact: true}).click();
   for (const label of ["Settings", "This computer", "Refresh ports"]) {

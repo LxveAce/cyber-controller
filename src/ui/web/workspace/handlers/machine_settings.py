@@ -25,8 +25,8 @@ class Port:
 @dataclass(frozen=True)
 class Ports:
     state: Annotated[Literal["listed", "empty", "failed"], Shown(hidden=True)]
-    message: str
-    rows: list[Port]
+    message: Annotated[str, Shown(label="")]
+    rows: Annotated[list[Port], Shown(label="ports", empty="")]
 
 
 class Machine:

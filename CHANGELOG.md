@@ -31,6 +31,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 ### Fixed
 
 - Changing the web password now also disconnects a page that is still signing in at that moment.
+- Workspace results now separate labels from values when displayed or copied. Table filters name what they filter, and columns resize when the text size changes.
 - On Windows, checking the system name, processor or version no longer flashes a command window when WMI is unavailable.
 - Boards you did not select can no longer crowd out your Drive readings or inflate the lost reading count.
 - In small windows, Inventory and Health keep a full row of controls in view after a failed read, even at the largest text size.

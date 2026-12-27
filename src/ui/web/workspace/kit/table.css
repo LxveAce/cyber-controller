@@ -1,11 +1,13 @@
 #workspace .cc-table { max-width: 100%; min-width: 0; }
 #workspace .cc-table > [data-message] { min-height: var(--ws-row-height); }
-#workspace .cc-table .ct-line {
+#workspace .cc-table .ct-line, #workspace .cc-table .ct-line label {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
 }
+#workspace .cc-table .ct-line input { min-width: 0; max-width: 100%; }
+#workspace .cc-table .ct-line label:has(input[hidden]) .ct-prefix { display: none; }
 #workspace .cc-table .ct-scroll {
   overflow: auto;
   overflow-anchor: none;

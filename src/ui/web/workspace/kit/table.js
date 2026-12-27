@@ -68,10 +68,12 @@
     const box = add(host, "div", null, "cc-table");
     box.dataset.path = path;
     const line = add(box, "div", null, "ct-line");
-    add(line, "span", title);
-    const filter = add(line, "input");
+    const label = add(line, "label");
+    const prompt = add(label, "span");
+    add(prompt, "span", "Filter ", "ct-prefix");
+    prompt.append(title);
+    const filter = add(label, "input");
     filter.type = "search";
-    filter.setAttribute("aria-label", "Filter " + title);
     const total = add(line, "span");
     const message = add(box, "div");
     message.dataset.message = "";
@@ -174,9 +176,13 @@
       const ch = gap.getBoundingClientRect().width / 8;
       sizes.forEach((width, i) => { sizes[i] = Math.ceil(width * ch) + 16; });
       height = Math.max(density(), buttons.offsetHeight + 1);
-      if (available.length) sizes[press] = Math.ceil(buttons.getBoundingClientRect().width) + 6;
       if (sizes.length && press !== 0) sizes[0] = Math.ceil(name.getBoundingClientRect().width);
-      const held = press > 0 && sizes[0] + sizes[press] + 8 * ch <= sample.clientWidth + 1;
+      const pressRoom = sample.clientWidth - (press > 0 ? sizes[0] + 8 * ch : 0);
+      if (available.length) {
+        sizes[press] = Math.max(Math.ceil(buttons.getBoundingClientRect().width) + 6,
+          Math.min(sizes[press], Math.floor(pressRoom)));
+      }
+      const held = press > 0 && sizes[press] <= pressRoom + 1;
       port.style.setProperty("--ct-first", (sizes[0] || 0) + "px");
       port.style.setProperty("--ct-press", (held ? sizes[press] : 0) + "px");
       body.style.setProperty("--ct-height", height + "px");
@@ -461,6 +467,8 @@
     });
     observer.observe(port);
     observer.observe(head);
+    // The filter follows the text size even when the table has fixed row and column sizes.
+    observer.observe(label);
     return {state, tell, live: bound?.live, update(next) {
       const changed = data && data.part !== next.part;
       if (data?.failed) tell("");

@@ -89,6 +89,20 @@ test("the specimen panel draws every kind of field and value from its descriptio
   // Values, by type.
   const echoed = result("specimen.echo");
   await echoed.locator("[data-path='specimen.echo.text']").getByText("loud 3").waitFor();
+  const text = echoed.locator("[data-path='specimen.echo.text']");
+  assert.equal(await text.innerText(), "Text loud 3");
+  assert.ok(await text.evaluate(node => {
+    const label = node.firstElementChild, value = node.querySelector("output");
+    return getComputedStyle(label).color !== getComputedStyle(value).color &&
+      label.getBoundingClientRect().right <= value.getBoundingClientRect().left;
+  }));
+  assert.equal(await text.evaluate(node => {
+    const selection = getSelection();
+    selection.selectAllChildren(node);
+    const copied = selection.toString();
+    selection.removeAllRanges();
+    return copied;
+  }), "Text loud 3");
   assert.equal(await echoed.locator("[data-path='specimen.echo.flag'] output").textContent(), "Yes");
   assert.deepEqual(await echoed.locator("ul[data-path='specimen.echo.words'] li").allTextContents(),
     ["red", "blue"]);
@@ -124,6 +138,21 @@ test("the specimen panel draws every kind of field and value from its descriptio
   assert.deepEqual(boards.request, {port: "COM7", ports: ["COM7"]});
   await result("specimen.boards").locator("[data-path='specimen.boards.port'] output")
     .getByText(boards.reply.result.port, {exact: true}).waitFor();
+  const port = result("specimen.boards").locator("[data-path='specimen.boards.port']");
+  await page.setViewportSize({width: 390, height: 800});
+  for (const size of ["normal", "largest"]) {
+    await page.locator("#workspace").evaluate((node, size) => node.dataset.textSize = size, size);
+    const lines = await port.evaluate(node => {
+      const range = document.createRange();
+      range.selectNodeContents(node.querySelector("output"));
+      const left = node.getBoundingClientRect().left;
+      return Array.from(range.getClientRects(), rect => rect.left - left);
+    });
+    assert.ok(lines.length > 1 && lines.every(x => x > 0 && x === lines[0]), JSON.stringify(lines));
+    assert.ok(await panel.evaluate(node => node.scrollWidth <= node.clientWidth));
+  }
+  await page.locator("#workspace").evaluate(node => delete node.dataset.textSize);
+  await page.setViewportSize({width: 1280, height: 900});
 
   // A refusal is shown beside its control and marks the field it names.
   from = view.invokes.length;
@@ -231,6 +260,7 @@ test("tones, meters, grids, hidden values, views, blocked offers and socket runs
   assert.deepEqual(await meter.evaluate(node => [node.max, node.value]), [10, 4]);
   const picks = shows.locator("[data-path='specimen.shows.picks'] table");
   assert.deepEqual(await picks.locator("th").allTextContents(), ["Name", "Pick"]);
+  assert.ok(await picks.locator("th").last().evaluate(th => th.scrollWidth <= th.clientWidth));
   const current = picks.locator("tr[data-current]");
   assert.equal(await current.getAttribute("data-path"), "specimen.shows.picks.r-0002");
   assert.equal(await shows.locator("[data-path='specimen.shows.inner']").count(), 0);

@@ -1165,6 +1165,7 @@
       let after = null;
       draw((value, type, path, label) => {
         if (type.type === "once" && !type.shown?.view) return;
+        if (type.type === "list" && !type.shown?.view && type.shown?.empty === "" && value?.length === 0) return;
         if (type.shown?.hidden || (type.type === "offer" && (value == null || absent(value)))) return;
         const entry = render(previous.get(path), value, type, path, label, parent, after);
         after = entry.node;
@@ -1240,16 +1241,17 @@
         }, destroy: () => reconcile(list, () => {})};
       }
       node.className = "ws-fact";
-      add(node, "span", title);
+      if (title) add(node, "span", title + " ", "ws-fact-label");
+      const valueBox = add(node, "span");
       let meter;
       if (kind !== "empty" && shown.low != null && shown.high != null) {
-        meter = add(node, "meter");
+        meter = add(valueBox, "meter");
         meter.min = shown.low;
         meter.max = shown.high;
         meter.setAttribute("aria-label", title);
       }
-      const output = add(node, "output");
-      if (shown.unit && kind !== "empty") add(node, "span", shown.unit);
+      const output = add(valueBox, "output");
+      if (shown.unit && kind !== "empty") add(valueBox, "span", " " + shown.unit);
       return {node, update(value) {
         if (meter) meter.value = value;
         const text = value == null ? shown.empty || "None." : typeof value === "boolean" ? (value ? "Yes" : "No") : spelling(type, value, String(value));

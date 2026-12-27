@@ -153,7 +153,8 @@ class Words:
 
 @dataclass(frozen=True)
 class Shown:
-    """How a field is drawn. Display only. It never changes what is sent."""
+    """How a field is drawn. An empty label omits a fact's heading. An empty string
+    for `empty` omits an empty list. Neither changes the result sent to the page."""
     label: str | None = None
     unit: str | None = None
     low: float | None = None
@@ -1187,7 +1188,7 @@ def _words(name: str) -> str:
 
 def _shown(metas: tuple, label: str) -> dict:
     shown = _meta(metas, Shown) or Shown()
-    desc: dict[str, Any] = {"label": shown.label or label}
+    desc: dict[str, Any] = {"label": label if shown.label is None else shown.label}
     for key in ("unit", "low", "high", "width", "empty", "view"):
         if getattr(shown, key) is not None:
             desc[key] = getattr(shown, key)
