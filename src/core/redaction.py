@@ -12,7 +12,6 @@ import contextlib
 import getpass
 import ipaddress
 import os
-import platform
 import re
 import socket
 from collections.abc import Callable, Iterable, Iterator
@@ -48,7 +47,9 @@ class Known:
         homes |= _short_forms(homes)
         users = {_login(), os.environ.get("USERNAME", ""), os.environ.get("USER", ""),
                  *(_parts(home)[-1] for home in homes)}
-        host = {platform.node(), socket.gethostname()}
+        host = {socket.gethostname()}
+        if hasattr(os, "uname"):
+            host.add(os.uname().nodename)
         computers = host | {name.split(".")[0] for name in host}
         return cls(user_names=_given(users), computer_names=_given(computers),
                    homes=_given(homes))

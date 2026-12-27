@@ -41,9 +41,29 @@ def _here(monkeypatch, *, home, environment, login, node, hostname):
     for name, value in environment.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(getpass, "getuser", lambda: login)
-    monkeypatch.setattr(platform, "node", lambda: node)
+    monkeypatch.setattr(os, "uname", lambda: SimpleNamespace(nodename=node), raising=False)
     monkeypatch.setattr(socket, "gethostname", lambda: hostname)
     return Known.here()
+
+
+def test_here_needs_no_version_command_when_wmi_fails(monkeypatch):
+    def unavailable(*args):
+        raise OSError("WMI unavailable")
+
+    def no_process(*args, **kwargs):
+        pytest.fail("A hostname lookup started a process")
+
+    _short_names(monkeypatch, {})
+    monkeypatch.setattr(os.path, "expanduser", lambda path: "/home/quill")
+    for name in ("USERPROFILE", "HOME", "USERNAME", "USER"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(getpass, "getuser", lambda: "quill")
+    monkeypatch.setattr(socket, "gethostname", lambda: "desk.example")
+    monkeypatch.delattr(os, "uname", raising=False)
+    monkeypatch.setattr(platform, "_uname_cache", None, raising=False)
+    monkeypatch.setattr(platform, "_wmi_query", unavailable, raising=False)
+    monkeypatch.setattr(subprocess.Popen, "__init__", no_process)
+    assert set(Known.here().computer_names) == {"desk.example", "desk"}
 
 
 def test_here_reads_the_home_folder_the_user_and_the_computer(monkeypatch):
@@ -94,7 +114,7 @@ def test_here_reads_on_when_the_system_knows_no_login(monkeypatch, failure):
     for name in ("USERPROFILE", "HOME", "USER"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("USERNAME", "quill")
-    monkeypatch.setattr(platform, "node", lambda: "box")
+    monkeypatch.setattr(os, "uname", lambda: SimpleNamespace(nodename="box"), raising=False)
     monkeypatch.setattr(socket, "gethostname", lambda: "box")
     assert "quill" in Known.here().user_names
 
@@ -106,6 +126,7 @@ def test_redact_reads_nothing_of_the_host(monkeypatch):
     for module, name in ((os.path, "expanduser"), (getpass, "getuser"), (platform, "node"),
                          (socket, "gethostname"), (os.path, "realpath")):
         monkeypatch.setattr(module, name, host)
+    monkeypatch.setattr(os, "uname", host, raising=False)
     monkeypatch.setattr(os, "environ", {})
     done = redact("nothing private in this line", Known())
     assert done == Redacted("nothing private in this line", {}, {}, (), 0)
