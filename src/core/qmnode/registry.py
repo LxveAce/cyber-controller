@@ -1,6 +1,7 @@
 """Saved scanner preferences and the last reports from each board."""
 
 import re
+import secrets
 import time
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
@@ -47,6 +48,18 @@ def _name(value):
     return " ".join(value.split())[:16].rstrip()
 
 
+def light_choices(board: str) -> tuple[str, ...]:
+    family = "c5" if board in ("c5-8mb", "stamp-c5") else board
+    return ("none", *sorted(_LIGHTS[family])) if family in _LIGHTS else ()
+
+
+def light_warning(board: str, light: str) -> str:
+    if board == "stamp-c5" and light == "gpio,28":
+        return ("GPIO 28 is the pairing button on this board. "
+                "With this light the button no longer opens pairing.")
+    return ""
+
+
 def _light(value, board=""):
     if isinstance(value, str):
         if value == "none":
@@ -61,8 +74,7 @@ def _light(value, board=""):
     kind, pin, low = value.get("kind"), value.get("gpio"), value.get("active_low", False)
     if kind == "none" and pin is None and not low:
         return {"kind": "none", "gpio": None, "active_low": False}
-    family = "c5" if board in ("c5-8mb", "stamp-c5") else board
-    options = _LIGHTS.get(family, set()) if board else set.union(*_LIGHTS.values())
+    options = light_choices(board) if board else set.union(*_LIGHTS.values())
     if kind not in ("gpio", "ws2812") or type(pin) is not int or not 0 <= pin <= 48:
         raise ValueError("Invalid node light")
     if f"{kind},{pin}" + (",1" if low else "") not in options:
@@ -286,6 +298,27 @@ def _acknowledged(health, record, at):
     return health
 
 
+@dataclass(frozen=True)
+class Slots:
+    total: int
+    wired: int
+    wireless: int
+    total_limit: int = _LIMITS["total"]
+    wired_limit: int = _LIMITS["wired"]
+    wireless_limit: int = _LIMITS["wireless"]
+
+
+@dataclass(frozen=True)
+class Removal:
+    id: str
+    name: str
+    mark: str
+
+
+class Superseded(ValueError):
+    """The removal named in a review can no longer be undone."""
+
+
 class NodeRegistry:
     def __init__(self, load_settings, patch_settings):
         self._lock = RLock()
@@ -294,6 +327,8 @@ class NodeRegistry:
         self._saved = self._boards()
         self._seen: dict[str, _Link] = {}
         self._ports: dict[str, _Link] = {}
+        self._removal: Removal | None = None
+        self._removed_row: dict | None = None
 
     def _boards(self, *, editing=False):
         view = self._load()
@@ -304,6 +339,16 @@ class NodeRegistry:
 
     def limits(self) -> dict:
         return _LIMITS.copy()
+
+    def slots(self) -> Slots:
+        with self._lock:
+            total = len(self._saved)
+            wireless = sum(row.get("wireless", False) for row in self._saved.values())
+            return Slots(total, total - wireless, wireless)
+
+    def saved_row(self, node_id: str) -> dict | None:
+        with self._lock:
+            return deepcopy(self._saved.get(node_id))
 
     def set_plan_state(self, node_id: str, version: int, state: str) -> None:
         with self._lock:
@@ -390,6 +435,9 @@ class NodeRegistry:
     def _persist(self, entries):
         self._patch({"scanners": {"nodes": deepcopy(list(entries.values()))}})
         self._saved = entries
+        if self._removal and self._removal.id in entries:
+            # Keep only the mark to explain a stale Undo after a save or restore.
+            self._removed_row = None
 
     def save(self, node_id, *, name, ble, led):
         if not isinstance(node_id, str) or not _ID.fullmatch(node_id):
@@ -412,11 +460,48 @@ class NodeRegistry:
                 row["led"] = _light(led, link.hello.board if link and link.hello else "")
             self._persist({**self._saved, node_id: row})
 
+    def set_light(self, node_id, light) -> None:
+        with self._lock, settings._WRITE_LOCK:
+            entries = self._boards(editing=True)
+            if node_id not in entries:
+                raise ValueError("That board is no longer saved.")
+            link = self._seen.get(node_id)
+            board = link.hello.board if link and link.hello else ""
+            entries[node_id]["led"] = _light(light, board)
+            self._persist(entries)
+
     def remove(self, node_id):
         with self._lock, settings._WRITE_LOCK:
             self._saved = self._boards(editing=True)
             if node_id in self._saved:
-                self._persist({key: row for key, row in self._saved.items() if key != node_id})
+                row = self._saved[node_id]
+                removal = Removal(node_id, row["name"], secrets.token_hex(8))
+                self._persist({key: value for key, value in self._saved.items() if key != node_id})
+                self._removal, self._removed_row = removal, row
+
+    def removal(self) -> Removal | None:
+        with self._lock:
+            return self._removal if self._removed_row else None
+
+    def removed_row(self, mark: str) -> dict:
+        with self._lock:
+            if self._removal is None:
+                raise Superseded("Nothing to undo.")
+            if self._removal.mark != mark:
+                raise Superseded("Another board was removed since. Nothing was restored.")
+            if self._removed_row is None or self._removal.id in self._saved:
+                raise Superseded("That board is saved again. Nothing was restored.")
+            return deepcopy(self._removed_row)
+
+    def restore(self, mark: str) -> None:
+        with self._lock, settings._WRITE_LOCK:
+            self._saved = self._boards(editing=True)
+            row = self.removed_row(mark)
+            _check_room(self._saved, row.get("wireless", False))
+            if self.last_hub():
+                row.pop("hub", None)
+                row.pop("last_hub", None)
+            self._persist({**self._saved, row["id"]: row})
 
     def count_line(self, port: str, kind: wire.LineKind, origin: str = "") -> None:
         with self._lock:

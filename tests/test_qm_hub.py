@@ -5,12 +5,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.core.node_provision import VaultLockedError
 from src.core.field.files import atomic_write
-from src.core.qmnode.hub import Hub, build
+from src.core.node_provision import VaultLockedError
 from src.core.qmnode import wire
+from src.core.qmnode.hub import Hub, build
 from src.core.qmnode.registry import NodeRegistry
-
 
 HUB = "aabbccddeeff"
 CHILD = "112233445566"
@@ -308,3 +307,30 @@ def test_child_error_is_not_hub_success():
     assert result["passed_on"] is True
     assert links.audit_calls[-1][1]["control"] == "hub_relay"
     assert links.audit_calls[-1][1]["node"] == CHILD
+
+
+def test_removed_member_stays_found_on_another_report():
+    settings = {"scanners": {"nodes": [{"id": HUB, "hub": True}]}}
+    nodes = NodeRegistry(lambda: settings, settings.update)
+    links = Links()
+    hub = Hub(links, nodes, lambda: Vault(), None)
+
+    def deliver(record):
+        nodes.apply("COM1", record, time.time())
+        report(links, record)
+
+    def hello(key):
+        return wire.Hello(1, key, "1.3.0", "0.0", 8, 0, "c5", ("wifi24",), "US", 0, "idle")
+
+    deliver(hello(HUB))
+    deliver(wire.Cluster(1, 6, 60, 0, "idle", 0, 0))
+    deliver(wire.Candidate(2, CHILD, -60, "1.3.0", "c5"))
+    assert hub.admit(CHILD, confirmed=True)["ok"]
+    deliver(wire.Member(3, CHILD, "up", 100, -60, 4, 0, HUB, 1))
+    deliver(wire.Relayed(CHILD, hello(CHILD)))
+    assert {n.id for n in nodes.saved()} == {HUB, CHILD}
+    nodes.remove(CHILD)
+    deliver(wire.Member(4, CHILD, "up", 120, -60, 6, 0, HUB, 1))
+    deliver(wire.Relayed(CHILD, hello(CHILD)))
+    assert [n.id for n in nodes.saved()] == [HUB]
+    assert [n.id for n in nodes.found()] == [CHILD]

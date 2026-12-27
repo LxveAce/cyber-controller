@@ -182,3 +182,76 @@ def test_usb_ble_without_a_fix_keeps_old_reports_but_ignores_invalid_signal():
     assert (sighting.kind, sighting.address_type, sighting.mfgr_id) == ("ble", "random", 42)
     assert (sighting.name, sighting.name_hex) == ("Tag\ufffd", "546167ff00")
     assert sighting.heard_at == 84 and sighting.lat is sighting.accuracy_m is None
+
+
+def test_lights_and_slots():
+    expected = {
+        "c3": ("none", "gpio,8,1", "ws2812,8"),
+        "c5": ("none", "gpio,27,1", "gpio,28", "ws2812,27"),
+        "c6": ("none", "gpio,15,1", "ws2812,8"),
+        "s3": ("none", "gpio,21,1", "ws2812,38", "ws2812,48"),
+    }
+    expected["stamp-c5"] = expected["c5-8mb"] = expected["c5"]
+    for board, choices in expected.items():
+        assert registry.light_choices(board) == choices
+    assert registry.light_choices("unknown") == ()
+    assert "pairing button" in registry.light_warning("stamp-c5", "gpio,28")
+    assert not registry.light_warning("c5", "gpio,28")
+    nodes, _ = fleet([dict(id=BOARD), dict(id=CHILD, wireless=True)])
+    slots = nodes.slots()
+    assert (slots.total, slots.wired, slots.wireless) == (2, 1, 1)
+
+
+def test_restore_row_once_and_leave_a_new_hub_alone():
+    nodes, patches = fleet()
+    nodes.save(BOARD, name="West", ble=True, led=None)
+    nodes.set_light(BOARD, "gpio,8,1")
+    nodes.set_hub(BOARD)
+    original = patches[-1]
+    nodes.remove(BOARD)
+    mark = nodes.removal().mark
+    nodes.restore(mark)
+    assert original == patches[-1] and nodes.removal() is None
+    with pytest.raises(registry.Superseded, match="saved again"):
+        nodes.restore(mark)
+    nodes.remove(BOARD)
+    mark = nodes.removal().mark
+    nodes.save(CHILD, name="East", ble=False, led=None)
+    nodes.set_hub(CHILD)
+    nodes.restore(mark)
+    assert nodes.last_hub() == CHILD
+    assert [n.id for n in nodes.saved() if n.is_hub] == [CHILD]
+    assert nodes.saved()[-1].led == registry._light("gpio,8,1")
+
+
+def test_superseded_mark_save_hub_and_restart():
+    nodes, _ = fleet([dict(id=BOARD), dict(id=CHILD)])
+    nodes.apply(PORT, hello(), 0)
+    nodes.remove(CHILD)
+    mark = nodes.removal().mark
+    nodes.remove(BOARD)
+    with pytest.raises(registry.Superseded, match="Another board"):
+        nodes.restore(mark)
+    mark = nodes.removal().mark
+    nodes.set_hub(BOARD)
+    with pytest.raises(registry.Superseded, match="saved again"):
+        nodes.restore(mark)
+    nodes.remove(BOARD)
+    mark = nodes.removal().mark
+    nodes.save(BOARD, name="New", ble=False, led=None)
+    with pytest.raises(registry.Superseded, match="saved again"):
+        nodes.restore(mark)
+    with pytest.raises(registry.Superseded, match="Nothing to undo"):
+        fleet()[0].restore(mark)
+
+
+@pytest.mark.parametrize("wireless,limit", [(False, 8), (True, 17)])
+def test_restore_needs_room(wireless, limit):
+    rows = [dict(id=f"{i:012x}", wireless=wireless) for i in range(limit)]
+    nodes, patches = fleet([dict(id=BOARD, wireless=wireless)])
+    nodes.remove(BOARD)
+    mark = nodes.removal().mark
+    patches.append({"scanners": {"nodes": rows}})
+    with pytest.raises(ValueError, match=f"At most {limit}"):
+        nodes.restore(mark)
+    assert nodes.removal().mark == mark and patches[-1]["scanners"]["nodes"] == rows
