@@ -7,6 +7,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 ### Added
 
 - In Devices > LoRa, choose a USB radio, confirm the receiving frequencies and stop listening from the workspace.
+- In Devices > Accessories, get qFlipper on Windows, update official firmware, and back up or restore Flipper Zero internal storage. Interrupted backups stay listed without a restore button. Erase and wipe each explain what will be lost.
 - In Capture > Library, view a recording's GPS trail while it grows. Save the displayed points privately on this computer and reopen them with gaps preserved.
 - In Operate > Messages, review and send a Meshtastic message through a connected board. See local write results and remove messages from the app's in-memory list.
 - In Capture > Library, inspect a saved recording to map a log offline. Analyze WiGLE CSV files and save a local KML, GPX or GeoJSON copy.
