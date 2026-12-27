@@ -130,4 +130,30 @@ test("automatic reads", async t => {
     await page.clock.runFor(5000);
     assert.deepEqual(await page.evaluate(() => sent.map(x => x.id)), ["read", "read"]);
   });
+  await check("refresh uses the last answer and current sort", async page => {
+    await page.evaluate(() => {
+      const of = record(field("count", "number"));
+      window.respond = () => ({state: "done", result: {rows: [{count: 1}], total: 1}});
+      mount([command("read", [{name: "sift", type: "sift"}, {name: "word", type: "text", nullable: true}],
+        {type: "paged", of}, "open"), command("act")]);
+    });
+    await page.locator("[data-field=word]").fill("not submitted");
+    await page.evaluate(() => {
+      document.querySelector("th button").click();
+      answer("act", done());
+    });
+    assert.deepEqual(await page.evaluate(() => sent.map(x => x.request)),
+      [{word: null, sift: null}, {word: null, sift: {sort: "count", down: false, find: ""}}]);
+  });
+  await check("a new follow target replaces the loop request", async page => {
+    await page.evaluate(() => {
+      window.respond = () => done(1);
+      mount([command("read", [], {type: "run"}), command("track", [{name: "key", type: "key"}])]);
+      window.follow = key => show({$run: key, state: "Running", how: "poll", follow: offer("track", {key})});
+      follow("one");
+    });
+    await page.evaluate(() => { follow("one"); follow("two"); });
+    await page.clock.runFor(1000);
+    assert.deepEqual(await page.evaluate(() => sent.map(x => x.request.key)), ["one", "two", "two"]);
+  });
 });
