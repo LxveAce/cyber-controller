@@ -197,7 +197,7 @@ function layout() {
 }
 
 test('offline shell, keyboard, linked panes and layout',
-  { skip: "The Packets grid does not expose cell 12 for the initial click." }, async t => {
+  { skip: "At 1440 by 900 the Packets pane leaves space unused and shows only six rows, hiding frame 12." }, async t => {
     const { chromium } = require('playwright-core');
     const browser = await chromium.launch({ channel: 'chrome', headless: true,
         args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'] });
