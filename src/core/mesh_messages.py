@@ -201,7 +201,7 @@ class MessageRefused(Exception):
 
 def send(dm, hub, store: MeshMessages, port: str, text: str, *,
          channel: int | None = None, to: int | None = None,
-         reviewed: ReviewedNode | None = None) -> dict:
+         reviewed: ReviewedNode | None = None, stopped: Callable[[], bool] | None = None) -> dict:
     """Send a message as the person's own, from the node on *port*, and keep it.
 
     *channel* none is the node's primary channel. *to* none is everyone on the channel. Both are
@@ -250,7 +250,7 @@ def send(dm, hub, store: MeshMessages, port: str, text: str, *,
                 or not any(index == channel for index, _, _ in reviewed.channels)
                 or to == mp.BROADCAST_NUM):
             raise MessageRefused("The board or channel changed. Read messages again.")
-    state = _write(dm, port, backend, frame)
+    state = _write(dm, port, backend, frame, stopped)
     record = store.sent(
         port, to_num=dest, to_id="broadcast" if to is None else mp.node_id_str(to),
         direct=to is not None, channel=channel, text=text, state=state,
@@ -267,12 +267,14 @@ def _utf8_size(text: str) -> int | None:
         return None
 
 
-def _write(dm, port: str, backend, frame: bytes) -> str:
+def _write(dm, port: str, backend, frame: bytes, stopped: Callable[[], bool] | None) -> str:
     """Write *frame* on the connection *backend* is attached to. Gives ``sent``, or ``uncertain``
     when the write failed in a way that does not say whether any of it reached the node."""
     conn = dm.get_connection(port)
     if getattr(conn, "mesh_backend", None) is not backend:
         raise MessageRefused("The connection on this port changed.")
+    if stopped and stopped():
+        raise MessageRefused("STOP ALL arrived before the write.")
     try:
         dm.send_bytes(port, conn, frame, origin=Origin.PERSON)
     except SendRefused as refusal:

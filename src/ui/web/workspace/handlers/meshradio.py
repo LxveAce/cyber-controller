@@ -269,7 +269,8 @@ def send(call, request: Send) -> Outcome:
         raise Refused("rate", "Too many messages. Try again later.")
     port, reviewed, num, _, _ = _destination(call, request)
     try:
-        sent = desk.transmit(port, str(request.text), channel=request.channel, to=num, reviewed=reviewed)
+        sent = desk.transmit(port, str(request.text), channel=request.channel, to=num,
+                             reviewed=reviewed, stopped=call.stopped)
     except MessageRefused as error:
         raise Refused("conflict", str(error)) from None
     words = ("Written to the board. Delivery is unconfirmed." if sent["state"] == "sent"

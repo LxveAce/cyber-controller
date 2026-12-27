@@ -67,7 +67,7 @@ def bind(services):
             conflict = _listener_conflict(service, state, devices, owners)
             if pinned and conflict:
                 abort(409, description=conflict)
-            page = service.nodes(0, 500).to_json()
+            page = service.nodes(0, 500, attach=False).to_json()
         rows = None if devices is None else [
             dict(id=_radio_id(d), label=d["product"] or d["kind"],
                  owner=owners[d["port"]] if owners is not None else None)

@@ -143,7 +143,7 @@ def test_pinned_read_requires_the_same_active_listener():
         assert submit().status_code == 409
         desk.service._turn = None
         assert submit().status_code == 409
-        desk.reads.assert_called_once_with(0, 500)
+        desk.reads.assert_called_once_with(0, 500, attach=False)
 
 
 def test_drive_ownership_refuses_another_listener():

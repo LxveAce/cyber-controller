@@ -267,10 +267,10 @@ def _find(radio_id):
     raise radios.RadioOpenError("absent")
 
 
-def _open(radio_id, owner, selected=None):
+def _open(radio_id, owner, selected=None, *, reviewed=None):
     info, canonical, identity = _find(radio_id)
     changed = "Radio changed. Select a radio to listen."
-    if selected is not None and identity != selected:
+    if (selected is not None and identity != selected) or (reviewed is not None and info != reviewed):
         raise radios.RadioOpenError(changed)
     try:
         radio = radios.open_radio(info, owner)
@@ -279,9 +279,9 @@ def _open(radio_id, owner, selected=None):
             raise radios.RadioOpenError(_no_usb() or exc.reason) from exc
         raise
     try:
-        if identity is not None:
-            _, address, current = _find(identity.port)
-            if address != canonical or current != identity:
+        if identity is not None or reviewed is not None:
+            found, address, current = _find(info["port"])
+            if address != canonical or current != identity or (reviewed is not None and found != reviewed):
                 raise radios.RadioOpenError(changed)
         return radio, canonical, identity
     except (OSError, RuntimeError):
@@ -355,6 +355,7 @@ class LoraService:
         self._closed = self._located = False
         self._attached_until = 0
         self._stop = Event()
+        self.stops = 0
         self._unsubscribe = companion_feed.subscribe(ctx.event_bus, self._companion)
 
     def _companion(self, peer):
@@ -368,11 +369,15 @@ class LoraService:
     def _waiting(self):
         return self._session_id is not None and not self._located
 
-    def start(self, session_id, request):
+    def start(self, session_id, request, *, reviewed=None, stops=None, stopped=None):
         with self._lifecycle:
+            if stopped and (stopped() or self.stops != stops):
+                return {"ok": False, "reason": "Stopped before listening started."}
             if self._closed:
                 return {"ok": False, "reason": "closed"}
             if self._thread and self._thread.is_alive():
+                if reviewed is not None:
+                    return {"ok": False, "reason": "busy"}
                 return self.status()
             turns = _turns(request)
             if not turns:
@@ -387,8 +392,12 @@ class LoraService:
             own_id = f"{own:08x}" if type(own) is int and own else None
             radio = selected = None
             try:
-                radio, radio_id, selected = _open(radio_id, self._reservation)
+                radio, radio_id, selected = _open(radio_id, self._reservation, reviewed=reviewed)
                 _configure(radio, turns[0])
+                if stopped and (stopped() or self.stops != stops):
+                    _close_radio(radio)
+                    self._reservation.close()
+                    return {"ok": False, "reason": "Stopped during radio setup."}
             except radios.RadioOpenError as exc:
                 self._reservation.close()
                 if session_id is None or radio_id != "auto" or exc.reason != "absent":
@@ -584,8 +593,14 @@ class LoraService:
         finally:
             self._reservation.close()
 
-    def stop(self):
+    def stop(self, *, standalone=False):
+        # A stop invalidates offers even when it reaches the listener ahead of the start.
+        self.stops += 1
         with self._lifecycle:
+            if standalone and self._session_id is not None:
+                return {"ok": False, "reason": "Drive controls this radio."}
+            if standalone and not self._thread:
+                return {"ok": True}
             if self._thread:
                 self._stop.set()
                 with self.submission_lock:
@@ -653,9 +668,10 @@ class LoraService:
         # The panel polls once a second only while visible. An unattended drive skips chat.
         self._attached_until = time.monotonic() + 3
 
-    def nodes(self, cursor=0, limit=500) -> Page:
+    def nodes(self, cursor=0, limit=500, *, attach=True) -> Page:
         with self._lock:
-            self._attach()
+            if attach:
+                self._attach()
             feed = self._feed
             peers = [peer for seq, peer in feed.peers.values() if seq > cursor]
             end, dropped = feed.changes, feed.dropped

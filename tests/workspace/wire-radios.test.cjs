@@ -11,10 +11,11 @@ const panel = require("../../src/ui/web/workspace/pages/devices/lora/wire-radios
 const server = require("../../src/ui/web/workspace/handlers/wire_radios.json");
 
 test("the peer report shares the LoRa registry without changing listener access", () => {
-  const commands = [...pageManifest.commands, ...panel.commands];
+  const actions = require("./declared_items.json").commands.filter(c => ["lora.listen", "lora.stop"].includes(c.id));
+  const commands = [...pageManifest.commands, ...panel.commands, ...actions];
   const registry = createRegistry({ version: 1, commands, revision: "current", disabled: {} }, {
     pages: ["lora"], handlers: commands.map(c => c.handler), roles: ["operator", "viewer"],
-    capabilities: [], contexts: ["document"],
+    capabilities: ["local"], contexts: ["document"],
   });
   const viewer = { role: "viewer", host: "browser", context: "document" };
   for (const id of ["lora.refresh", "lora.peers"]) assert.equal(registry.reason(id, viewer), null);

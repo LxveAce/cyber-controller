@@ -1778,6 +1778,15 @@
         }
         const select = slot.select;
         const offers = new Map(list.filter(row => row[part.by] && !absent(row[part.by])).map(row => [row.id, row[part.by]]));
+        const selected = offers.get(select.value);
+        for (const target of families.values()) {
+          if (target.carried?.path !== select.dataset.offer) continue;
+          if (selected?.select && !reasonFor(selected) &&
+              JSON.stringify(selected.fixed) === JSON.stringify(target.carried.fixed)) continue;
+          target.carried = null;
+          mark(target);
+          select.value = "";
+        }
         select.onchange = () => {
           const offer = offers.get(select.value);
           if (offer && !reasonFor(offer)) takeOffer(offer, select.dataset.offer);

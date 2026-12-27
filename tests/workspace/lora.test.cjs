@@ -10,9 +10,10 @@ const { createRouter } = require(path.join(workspace, 'kit/routes.js'));
 const routes = require(path.join(workspace, 'kit/routes.json'));
 const manifest = require(path.join(workspace, 'pages/devices/lora.json'));
 const lora = require(path.join(workspace, 'pages/devices/lora.js'));
-const catalog = { pages: ['lora'], contexts: ['document'], capabilities: [], roles: ['operator', 'viewer'],
+const catalog = { pages: ['lora'], contexts: ['document'], capabilities: ['local'], roles: ['operator', 'viewer'],
   handlers: ['lora.refresh', 'lora.listen', 'lora.stop'] };
-const snapshot = { version: manifest.version, revision: 'sample', commands: manifest.commands, disabled: {} };
+const commands = require('./declared_items.json').commands.filter(c => catalog.handlers.includes(c.id));
+const snapshot = { version: manifest.version, revision: 'sample', commands, disabled: {} };
 const options = { radio_id: 'lora:2-9', country: 'CA', networks: ['longfast'], lorawan: true };
 
 test('Devices route keeps both legacy tabs and leaves the scan entry alone', () => {
@@ -31,10 +32,10 @@ test('registry checks role, revision and typed plan before opening a listener', 
   const access = { documentId: 'radio', revision: 1, role: 'viewer', host: 'webview', context: 'document' };
   assert.equal(registry.reason('lora.refresh', access), null);
   for (const id of ['lora.listen', 'lora.stop']) assert.ok(registry.reason(id, access));
-  const operator = { ...access, role: 'operator' };
-  const request = { radio_id: options.radio_id, country: 'CA', plan: 'longfast', lorawan: true };
+  const operator = { ...access, role: 'operator', capabilities: { local: true } };
+  const request = { radio: 'a'.repeat(32), country: 'CA', plan: 'longfast', lorawan: true };
   const event = { id: 'lora.listen', documentId: 'radio', revision: 1, registryRevision: 'sample', request };
-  assert.deepEqual(registry.resolve(event, operator).dangerClass, ['READ']);
+  assert.deepEqual(registry.resolve(event, operator).dangerClass, ['WRITES']);
   assert.deepEqual(registry.resolve({ ...event, id: 'lora.stop', request: {} }, operator).dangerClass, ['STOP']);
   assert.throws(() => registry.resolve({ ...event, revision: 0 }, operator), /stale/);
   assert.throws(() => registry.resolve({ ...event, request: options }, operator), /request/);
@@ -140,7 +141,9 @@ test('offline shell handles keyboard, listener changes, peer details and overflo
         window.view = WorkspaceRoutes.mountComponent(CCLora, document.querySelector('#document'), context);
         window.update = extra => view.update({ documentId: 'sample', revision: ++revision, ...extra });
         await view.ready;
-      }, { snapshot, catalog });
+      }, { snapshot: { ...snapshot, commands: commands.map(command => command.id !== 'lora.listen' ? command :
+        { ...command, dangerClass: ['READ'], confirmation: 'none', prerequisites: [],
+          requestSchema: { radio_id: 'string', country: 'string', plan: 'string', lorawan: 'boolean' } }) }, catalog });
 
       const panel = page.locator('.lora');
       const button = name => panel.getByRole('button', { name, exact: true });

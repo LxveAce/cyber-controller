@@ -13,6 +13,8 @@ from typing import Any, Generic, TypeVar
 
 from flask import current_app
 
+from src.ui.web.field_wiring import Stopped, not_admitted
+
 from .commands import FILE_GONE, Board, FileRef, Refused, withhold
 
 S = TypeVar("S")
@@ -47,6 +49,7 @@ class Call:
     network_stops: Any
     command: dict               # the registry item that was pressed
     held: tuple[str, ...] = ()  # the request's own Line and Secret values, see `withhold`
+    stopped: Stopped = not_admitted
 
     def audit(self, action: str, **facts: str) -> None:
         """One audit line through the same writer the core uses, with this command's id."""
@@ -93,7 +96,7 @@ def call_of(invocation: Any, services: Any, held: tuple[str, ...] = ()) -> Call:
         access=invocation.access, scope=invocation.scope,
         boards=services.boards_of(invocation.document), subjects=invocation.subjects,
         services=services, network_stops=invocation.network_stops,
-        command=invocation.command, held=held,
+        command=invocation.command, held=held, stopped=invocation.stopped,
     )
 
 

@@ -67,8 +67,8 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
     store.on_dropped = lambda port, message_id: emit(
         "mesh_message_dropped", {"port": port, "id": message_id})
 
-    def transmit(port, text, *, channel, to, reviewed=None):
-        extra = {} if reviewed is None else {"reviewed": reviewed}
+    def transmit(port, text, *, channel, to, reviewed=None, stopped=None):
+        extra = {} if reviewed is None else {"reviewed": reviewed, "stopped": stopped}
         sent = send(device_manager, hub(), store, port, text, channel=channel, to=to, **extra)
         words = sent.pop("words")
         try:

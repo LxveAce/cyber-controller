@@ -61,6 +61,51 @@ def _listen_options(data):
     return {"country": country, "networks": networks, "lorawan": data["lorawan"]}
 
 
+def start_listening(ctx, radio_id, data, **checks):
+    service = ctx.service("lora")
+    if service is None:
+        return {"error": "LoRa is unavailable."}, 503
+    with ctx.starting() as ready:
+        if not ready:
+            return {"error": "The app is closing."}, 503
+        state = service.status()
+        if state.get("session_id") is not None or state.get("running"):
+            return {"error": "The radio is already in use."}, 409
+        try:
+            view = ctx.load_settings()
+            saved = _preferences(view.get("lora", {}))
+            if rejected_in(view, "lora.networks"):
+                saved["networks"] = None
+            options = _listen_options({**saved, **data})
+        except ValueError as exc:
+            return {"error": str(exc)}, 400
+        result = service.start(None, {**options, "radio_id": radio_id}, **checks)
+        if result.get("session_id") is not None:
+            return {"error": "The drive controls this radio."}, 409
+        if result.get("ok"):
+            try:
+                ctx.patch_settings({"lora": options})
+            except (OSError, ValueError):
+                return {**result, "error": "Listening started, but the preferences could not be saved."}, 500
+        return result, 200
+
+
+def stop_listening(ctx):
+    service = ctx.service("lora")
+    if service is None:
+        return {"error": "LoRa is unavailable."}, 503
+    with ctx.starting() as ready:
+        if not ready:
+            return {"error": "The app is closing."}, 503
+        state = service.status()
+        if state.get("session_id") is not None:
+            return {"error": "Drive controls this radio. Stop the session in Drive."}, 409
+        result = service.stop(standalone=True)
+        if not result.get("ok"):
+            return {"error": result["reason"]}, 409
+        return result, 200
+
+
 def register(app, ctx):
     def settings():
         return ctx.load_settings().get("lora", {})
@@ -100,47 +145,16 @@ def register(app, ctx):
             return {"error": "Choose a USB radio or automatic selection."}, 400
         if ctx.limited():
             return {"error": "Too many requests."}, 429
-        service = ctx.service("lora")
-        if service is None:
-            return {"error": "LoRa is unavailable."}, 503
-        with ctx.starting() as ready:
-            if not ready:
-                return {"error": "The app is closing."}, 503
-            state = service.status()
-            if state.get("session_id") is not None or state.get("running"):
-                return {"error": "The radio is already in use."}, 409
-            try:
-                view = ctx.load_settings()
-                saved = _preferences(view.get("lora", {}))
-                if rejected_in(view, "lora.networks"):
-                    saved["networks"] = None
-                options = _listen_options({**saved, **data})
-            except ValueError as exc:
-                return {"error": str(exc)}, 400
-            result = service.start(None, {**options, "radio_id": radio_id})
-            if result.get("session_id") is not None:
-                return {"error": "The drive controls this radio."}, 409
-            if result.get("ok"):
-                try:
-                    ctx.patch_settings({"lora": options})
-                except (OSError, ValueError):
-                    return {"error": "Listening started, but the preferences could not be saved."}, 500
-            return result
+        result, status = start_listening(ctx, radio_id, data)
+        if status == 500:
+            return {"error": result["error"]}, status
+        return result, status
 
     @app.route("/api/lora/listen/stop", methods=["POST"])
     @ctx.requires_auth
     @ctx.requires_csrf
     def lora_listen_stop():
-        service = ctx.service("lora")
-        if service is None:
-            return {"error": "LoRa is unavailable."}, 503
-        with ctx.starting() as ready:
-            if not ready:
-                return {"error": "The app is closing."}, 503
-            state = service.status()
-            if state.get("session_id") is not None:
-                return {"error": "The drive controls this radio."}, 409
-            return service.stop() if state.get("running") else {"ok": True}
+        return stop_listening(ctx)
 
     def feed(name):
         service = ctx.service("lora")

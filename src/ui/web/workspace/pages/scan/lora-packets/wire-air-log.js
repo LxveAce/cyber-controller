@@ -22,6 +22,7 @@ WorkspaceRoutes.registerExtension("lora-packets", "wire-air-log", (root, initial
   raw.style.maxBlockSize = "var(--ws-dock-open)";
   const bar = add(root, "div", "", "lp-heading");
   const button = add(bar, "button");
+  add(bar, "a", "Open LoRa").href = "/work/devices/lora";
   const status = add(bar, "span", "", "ws-secondary");
   status.setAttribute("role", "status");
   const body = add(root, "div");

@@ -381,7 +381,7 @@ def test_a_graded_command_checks_its_grade_even_outside_the_free_text_set(declar
         invocation = types.SimpleNamespace(
             user="ace", document_id="doc", document=types.SimpleNamespace(revision=1),
             scope="broadcast", access=None, command=commands.item_of(found, id),
-            request={"level": 1.0, "band": band}, subjects=(), network_stops=None)
+            request={"level": 1.0, "band": band}, subjects=(), network_stops=None, stopped=lambda: False)
         with Flask(__name__).test_request_context():
             return run(invocation)
 

@@ -196,6 +196,21 @@ def test_changed_radio_and_channel_at_handoff(rig):
     dm.send_bytes.assert_not_called()
 
 
+def test_stop_all_at_handoff_cancels_mesh_write(rig):
+    desk, dm, _, _ = rig
+    pick = inbox(desk)["targets"][0]["pick"]
+    real = mesh_api.send
+
+    def interrupted(*args, **kwargs):
+        desk.client.application.extensions["cc_field"].ask_to_stop()
+        return real(*args, **kwargs)
+
+    with patch.object(mesh_api, "send", interrupted):
+        answer = desk.send(pick, channel=0, text="keep this draft")
+        assert answer.review and answer.state == "refused"
+    dm.send_bytes.assert_not_called()
+
+
 def test_uncertain_and_failed_notification(rig, caplog):
     desk, dm, _, _ = rig
     pick = inbox(desk)["targets"][0]["pick"]

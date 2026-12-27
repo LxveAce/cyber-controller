@@ -56,8 +56,9 @@ test("dependent panel reads", async t => {
 test("a refreshed list keeps a valid choice and skips the empty prompt", async t => {
   const check = await fixture(t, () => {
     mount([command("read", [], {type: "list", of: record(field("id", "string"), field("pick", "offer"))}),
-      command("act")], [{row: [{choose: "read", by: "pick"}]}]);
-    window.fill = (...ids) => show(ids.map(id => ({id, pick: {...offer("act", {}, id), select: true}})));
+      command("act", [{name: "key", type: "key", missing: "Choose."}])],
+      [{row: [{choose: "read", by: "pick"}, {press: "act"}]}]);
+    window.fill = (...ids) => show(ids.map(id => ({id, pick: {...offer("act", {key: id}, id), select: true}})));
     fill("one", "two");
   });
   await check("a removed choice returns to the prompt", async page => {
@@ -68,7 +69,9 @@ test("a refreshed list keeps a valid choice and skips the empty prompt", async t
     await list.blur();
     await page.evaluate(() => fill("three", "two"));
     assert.equal(await list.inputValue(), "two");
+    assert.ok(await page.locator("button[data-command=act]:not([data-offer])").isEnabled());
     await page.evaluate(() => fill("three"));
+    assert.ok(await page.locator("button[data-command=act]:not([data-offer])").isDisabled());
     assert.equal(await list.inputValue(), "");
   }, {realClock: true});
 });

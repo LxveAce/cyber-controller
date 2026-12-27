@@ -81,3 +81,54 @@
   .lora .lr-command input { flex-basis: 100%; }
   .lora .lr-grid .cg-bar form { margin-inline-start: 0; }
 }
+
+#workspace .ws-row:has([data-command^="lora."]):not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--ws-gap-sm);
+  padding-block: var(--ws-gap-xs);
+}
+
+#workspace .ws-row:has([data-command="lora.listen"]) label:has(select, input[type="text"]) {
+  display: grid;
+  gap: var(--ws-gap-xs);
+}
+
+#workspace .ws-row:has([data-command="lora.listen"]) :is(span, label, select, input) {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+#workspace .ws-row:has([data-command="lora.listen"]) input[type="text"] {
+  inline-size: 6em;
+}
+
+#workspace .ws-row:has([data-command="lora.listen"]):not(:has([data-offer] option:nth-child(2))) {
+  display: none;
+}
+
+#workspace [data-command="lora.stop"][aria-busy="true"]::after {
+  content: " · Stopping…";
+}
+
+#workspace p[data-family^="lora."]:not(.ws-warning) {
+  position: absolute;
+  clip-path: inset(50%);
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+}
+
+@media (min-width: 1100px) {
+  #workspace :has(> .ws-row > [data-command="lora.listen"]):has(> .ws-row [data-offer] option:nth-child(2)) {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    column-gap: var(--ws-pane-inset);
+    align-items: center;
+
+    > * { grid-column: 1 / -1; }
+    > .ws-row:has([data-command="lora.listen"]) { grid-area: 3 / 1; }
+    > [data-result="lora.radios"] { grid-area: 3 / 2; }
+  }
+}
