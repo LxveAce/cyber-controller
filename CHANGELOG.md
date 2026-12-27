@@ -31,6 +31,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 - Changing the web password now also disconnects a page that is still signing in at that moment.
 - On Windows, checking the system name, processor or version no longer flashes a command window when WMI is unavailable.
+- Boards you did not select can no longer crowd out your Drive readings or inflate the lost reading count.
 - In small windows, Inventory and Health keep a full row of controls in view after a failed read, even at the largest text size.
 - A web page can send commands and receive live updates only after its connection passes the sign-in checks. If those checks fail, the app refuses the connection.
 

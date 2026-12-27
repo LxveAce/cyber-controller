@@ -767,6 +767,34 @@ def test_what_one_reader_receives_from_one_session_never_goes_back(feed):
     assert len(got) == 300 and all(before < after for before, after in zip(got, got[1:]))
 
 
+def test_port_selection_cannot_run_subscriber_code_on_the_reader(feed, held):
+    gate = held(RuntimeError("broken"))
+    other = []
+    feed.on(lambda event, where: other.append(where.seq), name="all", queue=2,
+            at_close=AtClose.DRAIN)
+    with pytest.raises(TypeError, match="ports"):
+        feed.on(nothing, name="bad", queue=1, at_close=AtClose.DROP, ports=gate)
+
+    class SlowSet(frozenset):
+        def __contains__(self, value):
+            gate(None, heard(1, 0))
+
+    with pytest.raises(TypeError, match="ports"):
+        feed.on(nothing, name="slow", queue=1, at_close=AtClose.DROP, ports=SlowSet())
+
+    class Port(str):
+        def __hash__(self):
+            raise RuntimeError("unexpected hash")
+
+    chosen = feed.on(nothing, name="chosen", queue=1, at_close=AtClose.DRAIN,
+                     ports=frozenset({"PORT_A"}))
+    feed.publish(seen(), dataclasses.replace(heard(1, 1), port=Port("PORT_A")), "")
+    feed.publish(seen(), dataclasses.replace(heard(1, 2), port="PORT_B"), "")
+    assert feed.idle(PATIENCE)
+    assert other == [1, 2] and chosen.state().calls == 1
+    assert not gate.entered.is_set()
+
+
 def test_a_reader_of_one_class_sees_gaps_in_seq_and_has_lost_nothing(feed):
     got = []
     box = feed.on(lambda event, heard: got.append((type(event), heard.seq)), ApSeen,

@@ -74,14 +74,14 @@ class _Run:
         self.lost = None
         self.unsettled = False
         self.listening = feed.on(self.observe, ApSeen, ApListed, ClientSeen, BleSeen, BleReport,
-                                 name="drive road", queue=MAILBOX_SIZE, at_close=AtClose.DRAIN)
+                                 name="drive road", queue=MAILBOX_SIZE, at_close=AtClose.DRAIN,
+                                 ports=None if ports is None else frozenset(ports),
+                                 exclude_firmware=frozenset((DRAGON, QUARTERMASTER)),
+                                 exclude_rogue=True)
 
     def observe(self, event, heard):
-        skip = ((self.ports is not None and heard.port not in self.ports)
-                or heard.firmware in (DRAGON, QUARTERMASTER)
-                or (isinstance(event, ApSeen) and event.rogue))
         item = None
-        if not skip and not isinstance(event, ApListed):
+        if not isinstance(event, ApListed):
             try:
                 item = _observation(event, heard, self.session_id)
             except (ValueError, TypeError):
@@ -90,8 +90,6 @@ class _Run:
             if self.stopped:
                 return
             self.decided += 1
-            if skip:
-                return
             if item is None:
                 self.dropped += 1
                 return
@@ -121,7 +119,6 @@ class _Run:
     def status(self, running):
         lost = self.lost
         if lost is None:
-            # Losses before port selection can include another board's rows.
             state = self.listening.state()
             lost = state.dropped + state.late
         settling = self.unsettled and self.publishing

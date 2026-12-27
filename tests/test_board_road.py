@@ -438,15 +438,49 @@ def test_a_row_in_hand_at_disconnect_counts_as_lost(road):
     assert road.source.stop() == stopped(1)
 
 
-def test_mailbox_loss_can_include_an_unchosen_port(road, monkeypatch):
+def test_an_unchosen_port_cannot_displace_a_chosen_row(road, monkeypatch):
     monkeypatch.setattr(board_feed, "MAILBOX_SIZE", 1)
     road.source.start("drive", {"ports": ["board"]})
     with held_reader(road):
-        for seq in (2, 3):
+        road.feed.publish(typed("ap_found", dict(AP, ssid="second")), replace(HEARD, seq=2), "")
+        for seq in (3, 4):
             road.feed.publish(typed("ap_found", AP), replace(HEARD, port="other", seq=seq), "")
+        assert road.source.status()["lost"] == 0
+    assert road.source.stop() == stopped()
+    assert [(row.source.id, row.name) for row in road.rows] == [("board", "test"), ("board", "second")]
+
+
+def test_only_a_wanted_row_can_displace_another_or_count_as_late(road, monkeypatch):
+    monkeypatch.setattr(board_feed, "MAILBOX_SIZE", 1)
+    result = road.source.start("drive", {"ports": ["board", "missing"]})
+    assert result["ports"] == ("board",)
+    event = typed("ap_found", AP)
+    ignored = [(event, replace(HEARD, port="missing")), (event, replace(HEARD, firmware=DRAGON)),
+               (event, replace(HEARD, firmware=QUARTERMASTER)), (typed("rogue_ap", AP), HEARD)]
+    with held_reader(road):
+        road.feed.publish(event, HEARD, "")
+        road.feed.publish(typed("ap_found", dict(AP, ssid="last")), HEARD, "")
+        for record, heard in ignored:
+            road.feed.publish(record, heard, "")
         assert road.source.status()["lost"] == 1
-    assert road.source.stop() == stopped(1)
-    assert len(road.rows) == 1 and road.rows[0].source.id == "board"
+        road.feed.close(HEARD.session)
+        for record, heard in ignored:
+            road.feed.publish(record, heard, "")
+        road.feed.publish(event, HEARD, "")
+        assert road.source.status()["lost"] == 2
+    assert road.source.stop() == stopped(2)
+    assert [row.name for row in road.rows] == ["test", "last"]
+
+
+def test_automatic_selection_follows_new_ports_across_sessions(road):
+    assert road.source.start("drive", {})["ports"] is None
+    for session, port in enumerate(("board", "new", "renamed"), 1):
+        if session > 1:
+            road.feed.close(session - 1)
+            road.feed.open(session)
+        road.feed.publish(typed("ap_found", AP), replace(HEARD, session=session, port=port), "")
+    assert road.source.stop() == stopped()
+    assert [row.source.id for row in road.rows] == ["board", "new", "renamed"]
 
 
 @pytest.mark.parametrize("point, stored, lost", [

@@ -20,7 +20,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 
-from src.protocols.events import BoardSaid, Event, Sighting
+from src.protocols.events import ApSeen, BoardSaid, Event, Sighting
 
 __all__ = ["AtClose", "Closing", "EventFeed", "HandlerState", "Heard", "Link", "Listening"]
 
@@ -121,19 +121,50 @@ def _raised_at(error: BaseException) -> str:
     return f"{file}:{last.lineno} in {last.name}"
 
 
+@dataclass(frozen=True, slots=True)
+class _Selection:
+    ports: frozenset[str] | None
+    exclude_firmware: frozenset[str]
+    exclude_rogue: bool
+
+    def __post_init__(self) -> None:
+        # A subscriber's own membership test could stall every publisher.
+        def names(values: object) -> bool:
+            return type(values) is frozenset and all(type(value) is str for value in values)
+
+        if self.ports is not None and not names(self.ports):
+            raise TypeError("ports must be a frozenset of strings or None")
+        if not names(self.exclude_firmware):
+            raise TypeError("exclude_firmware must be a frozenset of strings")
+        if type(self.exclude_rogue) is not bool:
+            raise TypeError("exclude_rogue must be a boolean")
+
+    def takes(self, event: Event, heard: Heard) -> bool:
+        # Hash only plain strings, even when a reader supplies a string subclass.
+        if (self.ports is not None and isinstance(heard.port, str)
+                and str.__str__(heard.port) not in self.ports):
+            return False
+        if (self.exclude_firmware and isinstance(heard.firmware, str)
+                and str.__str__(heard.firmware) in self.exclude_firmware):
+            return False
+        return not (self.exclude_rogue and isinstance(event, ApSeen) and event.rogue is True)
+
+
 class _Reader:
     """One handler with its mailbox and its counts. Every field is read and written with the
     feed's lock held."""
 
-    __slots__ = ("name", "handler", "types", "queue", "at_close", "raw", "items", "held",
+    __slots__ = ("name", "handler", "types", "selection", "queue", "at_close", "raw", "items", "held",
                  "wake", "closed", "ended", "closing", "running", "calls", "dropped", "raw_dropped",
                  "late", "lost", "failed", "slowest_ms")
 
     def __init__(self, handler: Callable[..., object], types: tuple[type[Event], ...], name: str,
-                 queue: int, at_close: AtClose | None, raw: bool, lock: threading.Lock) -> None:
+                 queue: int, at_close: AtClose | None, raw: bool, lock: threading.Lock,
+                 selection: _Selection) -> None:
         self.name = name
         self.handler = handler
         self.types = types
+        self.selection = selection
         self.queue = queue
         self.at_close = at_close
         self.raw = raw
@@ -376,7 +407,9 @@ class EventFeed:
             return _SessionClosing(inline, self._quiet, session)
 
     def on(self, handler: Callable[..., object], *types: type[Event], name: str, queue: int = 0,
-           at_close: AtClose | None = None, raw: bool = False) -> Listening:
+           at_close: AtClose | None = None, raw: bool = False,
+           ports: frozenset[str] | None = None, exclude_firmware: frozenset[str] = frozenset(),
+           exclude_rogue: bool = False) -> Listening:
         """Register one handler.
 
         With ``queue=0`` the handler runs on the reader's thread, and may name only classes
@@ -384,6 +417,11 @@ class EventFeed:
         of its own, takes the classes it names or every record when it names none, and says
         with *at_close* what becomes of the records that wait at a close. It is called with
         the record and its ``Heard``, and with the line as well when *raw* is true.
+
+        *ports* selects exact port names, including later sessions on those ports. None
+        takes every port. *exclude_firmware* skips named firmware and *exclude_rogue* skips
+        access points marked rogue. Selections are immutable data. A record outside them
+        never enters this listening's mailbox or counts against it, even when late.
 
         A mailbox holds at most *queue* records and at most ``MAILBOX_BYTES`` of records
         and lines together. For a record there is no room for, the oldest go until there
@@ -419,7 +457,8 @@ class EventFeed:
                 raise ValueError(f"{name} names something that is not under Event")
             if at_close is None:
                 raise ValueError(f"{name} has a mailbox and names no at_close for it")
-        reader = _Reader(handler, types, name, queue, at_close, bool(raw), self._lock)
+        selection = _Selection(ports, exclude_firmware, exclude_rogue)
+        reader = _Reader(handler, types, name, queue, at_close, bool(raw), self._lock, selection)
         with self._lock:
             if self._stopped:
                 raise RuntimeError("the feed has shut down")
@@ -451,7 +490,8 @@ class EventFeed:
             if self._stopped:
                 return
             session = self._open.get(heard.session)
-            readers = tuple(reader for reader in self._readers if reader.queue or said)
+            readers = tuple(reader for reader in self._readers
+                            if (reader.queue or said) and reader.selection.takes(event, heard))
             if session is None:
                 for reader in readers:
                     if not reader.closed and reader.takes(event):
