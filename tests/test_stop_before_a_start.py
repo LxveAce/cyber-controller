@@ -11,6 +11,7 @@ import pytest
 
 from src.core import safety
 from src.core.broadcast import stop_lines
+from src.core.device_manager import CTRL_C, MOST_PRESSES, presses_in
 from src.core.hostradio import service, wifi_inventory, wifi_sweep
 from src.core.macro_recorder import MacroRecorder
 from src.core.recon import radio, radio_net
@@ -174,9 +175,13 @@ def typed(desk, door, command):  # noqa: F811
 
 
 @pytest.mark.parametrize("door", ["route", "socket", "terminal"])
-@pytest.mark.parametrize("line", ["help", "stopscan; help", "stopscan"])
+@pytest.mark.parametrize("line", ["help", "stopscan; help", "stopscan", CTRL_C,
+                                  CTRL_C * MOST_PRESSES, CTRL_C + "help", "help" + CTRL_C])
 def test_waiting_for_macro(desk, tmp_path, monkeypatch, door, line):  # noqa: F811
-    board = desk.board(PORT)
+    flipper = CTRL_C in line
+    board = desk.board(PORT, "flipper" if flipper else "marauder")
+    first = "info" + board.line_ending
+    last = (CTRL_C * MOST_PRESSES).encode() if flipper else "stopscan\n"
     recorder = MacroRecorder(macros_dir=tmp_path)
     desk.start(macro_recorder=recorder)
     post = Sender(desk.app, desk.client)
@@ -213,15 +218,30 @@ def test_waiting_for_macro(desk, tmp_path, monkeypatch, door, line):  # noqa: F8
             release.set()
         answer = reply.result(WAIT)
     assert post.answers[0].status_code == 200
-    if line == "stopscan":
-        assert board.wire == ["info\n", "stopscan\n", "stopscan\n"]
+    if line in (CTRL_C, CTRL_C * MOST_PRESSES):
+        assert board.wire == [first, line.encode(), last]
+    elif line == "stopscan":
+        assert board.wire == [first, "stopscan\n", last]
     else:
-        assert board.wire == ["info\n", "stopscan\n"]
+        assert board.wire == [first, last]
         if door == "socket":
             assert f"[{REFUSED.format('command')}]" in answer
         else:
             assert answer.status_code == 409
             assert answer.json["error"] == REFUSED.format("command")
+
+
+def test_presses_are_one_write_and_never_a_macro_step(desk, tmp_path):  # noqa: F811
+    board = desk.board(PORT, "flipper")
+    recorder = MacroRecorder(macros_dir=tmp_path)
+    desk.start(macro_recorder=recorder)
+    recorder.start_recording(PORT)
+    assert typed(desk, "route", CTRL_C * 2).status_code == 200
+    refused = typed(desk, "route", CTRL_C * (MOST_PRESSES + 1))
+    assert refused.status_code == 400
+    assert refused.json["disposition"] == WriteDisposition.DEFINITELY_NOT_WRITTEN
+    assert board.wire == [(CTRL_C * 2).encode()]
+    assert recorder.recording_status()["steps"] == 0
 
 
 def event(desk, action, **request):  # noqa: F811
@@ -323,8 +343,15 @@ def test_ending(line):
     assert safety.ends_something(line)
 
 
+@pytest.mark.parametrize("line", [CTRL_C, CTRL_C * 2, CTRL_C * MOST_PRESSES,
+                                  CTRL_C + "stopscan", "disarm" + CTRL_C])
+def test_interrupt_or_stopping_text(line):
+    assert safety.ends_something(line)
+
+
 @pytest.mark.parametrize("line", [
     "", " ; ", "stopscan; help", "stopscan & help", "stopscan | help", "help",
+    CTRL_C + "help", "help" + CTRL_C, CTRL_C + "stopscan; help",
     "AT+BEACON=stop", "startportal BusStop", "beaconspam stop", "join -a 0 -p stop",
     "subghz scan 7 stop", "scanap stop", "#TO,3,START", "webauth off", "webuiap off",
     "settings reset", "apps reset 7", "factory_reset", "attack -t sleep", "clearlist",
@@ -366,8 +393,8 @@ def test_ending_lines():
                 endings.add(line.casefold())
     assert entries == listed, (entries - listed, listed - entries)
     for stop in stops:
-        if stop != "\x03" * 3:
-            assert safety.ends_something(stop), stop
+        assert safety.ends_something(stop), stop
+        if not presses_in(stop):
             assert stop.casefold() in endings, stop
 
 

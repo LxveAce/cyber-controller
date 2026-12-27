@@ -398,6 +398,11 @@ def _ends_one(line: str) -> bool:
 
 def ends_something(line: str) -> bool:
     """Only an entirely stopping line may follow a STOP ALL that overtook it."""
+    from src.core.device_manager import CTRL_C, presses_in
+
+    if presses_in(line):
+        return True
+    line = line.replace(CTRL_C, "")
     parts = [_normalized(part) for part in _SEPARATORS.split(line) if part.strip()]
     return bool(parts) and all(_ends_one(part) for part in parts)
 

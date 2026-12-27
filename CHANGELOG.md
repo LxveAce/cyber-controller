@@ -132,6 +132,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - Drive refuses a survey download if every saved row it needs is unreadable. A drive with no rows still exports normally.
 - Recovery reads valid rows from a damaged drive journal, reports unreadable rows and keeps the original journal in a local .bak file.
 - STOP ALL now prevents pending LoRa messages, Wi-Fi sweeps, board commands and board scans from starting. You can still send a stop or disarm a board.
+- STOP ALL now prevents pending LoRa messages, Wi-Fi sweeps, board commands and board scans from starting. You can still send a stop or disarm a board. A line of one to three Ctrl+C presses goes out without a line ending.
 
 ## [2.1.0-beta.3] (2026-12-16)
 

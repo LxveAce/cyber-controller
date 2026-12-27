@@ -61,8 +61,10 @@ from src.core.device_manager import (
     BeforeWrite,
     ConnectionBinding,
     DeviceManager,
+    Presses,
     UnlockMayHaveCounted,
     UnlockNotKnown,
+    presses_in,
     usb_identity,
 )
 from src.core.device_readiness import DeviceStatusFacts, explain_readiness
@@ -3755,7 +3757,15 @@ def create_app(
             check = {"before_write": before_write} if before_write is not None else {}
             if unless is not None or stopped is not None:
                 check["unless"] = refuse_write
-            heard = device_manager.send_text(port, command, origin=origin, bound=bound, **check)
+            presses = presses_in(command) if origin is Origin.PERSON else 0
+            if presses:
+                result = device_manager.send(port, Presses(presses), origin=origin, bound=bound,
+                                             **check)
+                if not result.delivered:
+                    raise result.cause
+                heard = result.line_open
+            else:
+                heard = device_manager.send_text(port, command, origin=origin, bound=bound, **check)
         except Exception as failure:
             end = failed_write(failure)
             # Report a gate refusal only if no bytes went out. Otherwise the write may
@@ -3779,7 +3789,7 @@ def create_app(
         # Record only after sending. A recorder fault mustn't invite the user to
         # repeat a command that already went out.
         try:
-            if macro_recorder.record_command(command, port=port):
+            if not presses and macro_recorder.record_command(command, port=port):
                 socketio.emit("macro_recording", macro_recorder.recording_status())
         except Exception:
             log.exception("recording a command sent to %s failed", port)
