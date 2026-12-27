@@ -5238,8 +5238,8 @@ def create_app(
         # A handler may have started work after the first stop.
         failed.extend(_each((_stop_cancellable_work,
                              lambda: work.close(server_lifecycle.STOP_WAIT_SECONDS, wait))))
-        logged(field_ctx.close_all, "Some field services could not close")
-        logged(recon_service.close, "the scans that could not be saved were not tried at close")
+        logged(lambda: field_ctx.close_all(), "Some field services could not close")
+        logged(lambda: recon_service.close(), "the scans that could not be saved were not tried at close")
 
         if host_shell_enabled:
             with _host_shells_lock:
