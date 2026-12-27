@@ -488,6 +488,7 @@ test("missing Drive and Preferences support does not suggest signing in again", 
     await page.goto("/work/" + path);
     const panel = page.locator("#document");
     await page.locator("body[data-component=mounted]").waitFor();
+    await panel.filter({hasText: /not connected|No installed handler/}).waitFor();
     assert.match(await panel.innerText(), /not connected|No installed handler/, path);
     assert.doesNotMatch(await panel.innerText(), /Access denied|Sign in/i, path);
   }
