@@ -268,9 +268,10 @@ def load_settings() -> dict[str, Any]:
     return read_settings().values
 
 
-def rejected_words() -> str | None:
+def rejected_words(rejected: frozenset[str] | None = None) -> str | None:
     """Only schema names may reach the warning, never user input."""
-    rejected = read_settings().rejected
+    if rejected is None:
+        rejected = read_settings().rejected
     names = sorted(rejected - {"security.secure_container"})
     words = []
     if names:
@@ -386,7 +387,7 @@ def patch_settings(changes: dict[str, Any], *, follow: Iterable[str] = (),
                 _SAVED_AFTER_RECOVERY.add(settings_file)
             _PENDING_EDITS.pop(settings_file, None)
             _LAST_SETTINGS[settings_file] = copy.deepcopy(committed)
-        return dict(_reading(settings_file).values)
+        return _reading(settings_file).values
 
 
 def patch_map_entry(section: str, field: str, key: str, value: Any, *, patch=patch_settings):

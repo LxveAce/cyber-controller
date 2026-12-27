@@ -52,6 +52,7 @@ from flask_socketio import SocketIO, emit, join_room, leave_room
 
 from src.config import loadout
 from src.config import settings as app_settings
+from src.config.settings_schema import SETTINGS, SettingsView, rejected_in
 from src.core import flash_backends, flash_badges, host_shell, node_provision, tool_process
 from src.core.action_resolver import FailedWrite, failed_write
 from src.core.channel_survey import survey_channels
@@ -2542,12 +2543,19 @@ def create_app(
             "uploads": {"wigle_token_set": bool(s["uploads"]["wigle_token"])},
         }
 
-    def _with_problem(body: dict, *, changed: bool = False, recovery: bool = False) -> dict:
+    def _with_problem(body: dict, *, view: dict | None = None, changed: bool = False,
+                      recovery: bool = False) -> dict:
         """*body*, with what a person is told when the settings could not be read or opened."""
-        if "settings" in body:
-            invalid = app_settings.rejected_words()
+        if view is not None:
+            # The warning and repair choices must refer to the same snapshot as the form.
+            public = body["settings"] = _settings_public(view)
+            rejected = view.rejected if isinstance(view, SettingsView) else frozenset()
+            invalid = app_settings.rejected_words(rejected)
             if invalid:
                 body["invalid"] = invalid
+                body["rejected"] = sorted(
+                    row.name for row in SETTINGS if row.key in public.get(row.section, {})
+                    and (row.name in rejected or row.section in rejected))
         problem = app_settings.problem()
         if problem:
             body["problem"] = problem
@@ -2563,8 +2571,7 @@ def create_app(
     @requires_auth
     def api_settings_get():
         """Live settings for the reform SETTINGS surface (secret-free). GET only, no mutation."""
-        return jsonify(_with_problem(
-            {"ok": True, "settings": _settings_public(app_settings.load_settings())}, recovery=True))
+        return jsonify(_with_problem({"ok": True}, view=app_settings.load_settings(), recovery=True))
 
     @app.route("/api/settings", methods=["POST"])
     @requires_auth
@@ -2592,9 +2599,8 @@ def create_app(
             _follow_auto_check(committed)
             _audit("web_settings_reset")
             return jsonify(_with_problem({"ok": True, "reset": True,
-                                          "removed": removed, "removed_more": removed_more,
-                                          "settings": _settings_public(committed)}, changed=True,
-                                          recovery=True))
+                                          "removed": removed, "removed_more": removed_more},
+                                         view=committed, changed=True, recovery=True))
 
         from src.core.firmware_vault import vault_dir_problem
 
@@ -2664,8 +2670,7 @@ def create_app(
                 local_request("The WiGLE token is changed")
                 _put("uploads", "wigle_token", stripped)
 
-        # The page echoes unlisted values on every save. Allow the stored baud even
-        # if it came from a hand-edited file or an older build.
+        # Older pages can echo a stored speed that is absent from the current menu.
         stored = app_settings.load_settings()
         _apply_int("serial", "default_baud", (*_SERIAL_BAUDS, stored["serial"]["default_baud"]))
         serial = _sec("serial")
@@ -2673,7 +2678,8 @@ def create_app(
             port = serial["default_port"]
             if port != _named_port(port):
                 errors.append("serial.default_port")
-            elif port != stored["serial"].get("default_port"):
+            elif port != stored["serial"].get("default_port") or rejected_in(
+                    stored, "serial", "serial.default_port"):
                 ports = _live_serial_ports() if port else set()
                 if ports is None:
                     return jsonify({"ok": False, "errors": ["serial.default_port"],
@@ -2738,8 +2744,7 @@ def create_app(
             return jsonify({"ok": False, "errors": ["write_failed"]}), 500
         _follow_auto_check(committed)
         _audit("web_settings_saved")
-        return jsonify(_with_problem({"ok": True, "settings": _settings_public(committed)},
-                                    changed=True, recovery=True))
+        return jsonify(_with_problem({"ok": True}, view=committed, changed=True, recovery=True))
 
     @app.route("/api/first-run", methods=["POST"])
     @requires_auth

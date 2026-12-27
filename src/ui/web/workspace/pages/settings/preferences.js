@@ -322,6 +322,7 @@
     }
 
     let saved;
+    let rejected = new Set();
     let runOnly = false;
     let phase;
 
@@ -382,14 +383,16 @@
       const body = {};
       const lines = [];
       function change(section, key, value, label, text = value) {
-        if (value === saved[section][key]) return;
+        const repair = rejected.has(section + "." + key);
+        if (!repair && value === saved[section][key]) return;
         (body[section] ||= {})[key] = value;
-        lines.push(label + " · " + text);
+        lines.push(label + " · " + text + (repair ? ", the saved value could not be read" : ""));
       }
       change("serial", "default_baud", Number(baud.value), "Default baud");
       change("flash", "flash_baud", flash.value === "auto" ? null : Number(flash.value),
         "Flash baud", flash.selectedOptions[0].text);
       change("vault", "dir", path.value.trim(), "Vault directory", "Replace folder");
+      change("interface", "theme", theme.value, "Theme", "Dark");
       for (const [key, node] of Object.entries(switches)) {
         change("safety", key, node.checked, warnings[key][0], node.checked ? "On" : "Off");
       }
@@ -498,6 +501,7 @@
         if (!response.ok || !validReply(reply, resetRequest)) throw Error();
         if (key === "save" && !confirmsChanges(reply.settings, JSON.parse(body))) throw Error();
         saved = reply.settings;
+        rejected = new Set(reply.rejected || []);
         runOnly = reply.run_only === true || reply.recovery?.state === "run_only";
         fill(saved);
         lock("ready");
@@ -509,9 +513,10 @@
             " No saved fields changed.";
           if (reply.removed_more) result += " Plus " + reply.removed_more + " more.";
         }
-        recovery.textContent = reply.recovery?.message || reply.problem ||
+        const notice = [reply.recovery?.message || reply.problem, reply.invalid].filter(Boolean).join(" ");
+        recovery.textContent = notice ||
           "Check these values before saving. Defaults can replace choices from a damaged file.";
-        recovery.className = reply.problem || reply.recovery ? "ws-status ws-warning" : "ws-status ws-secondary";
+        recovery.className = notice ? "ws-status ws-warning" : "ws-status ws-secondary";
         show(result, reply.run_only);
       } catch {
         if (signal.aborted) return;

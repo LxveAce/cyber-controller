@@ -242,6 +242,7 @@ window.CCViews["settings"] = function (ctx) {
     var loadout = loadoutField && loadoutField.elements ? initLoadout(loadoutField, markEdited) : null;
     var statusEl = document.getElementById("set-status");
     var lastConfirmed = null, settingsWriting = false, settingsLoading = false, savedShown = false;
+    var rejected = new Set();
     var portPicker = document.getElementById("set-serial-port");
     var refreshBtn = document.getElementById("set-refresh-ports");
     var portStatus = document.getElementById("set-port-status");
@@ -393,7 +394,8 @@ window.CCViews["settings"] = function (ctx) {
     }
 
     // Only a complete server reply can replace the last confirmed settings.
-    function hydrate(s) {
+    function hydrate(s, reply) {
+      rejected = new Set(reply.rejected || []);
       savedPort = s.serial.default_port;
       if (portPicker && savedPort !== undefined) {
         showPorts(savedPort, null);
@@ -439,7 +441,7 @@ window.CCViews["settings"] = function (ctx) {
       getJSON("/api/settings").then(function (r) {
         var confirmed = confirmedSettings(r);
         if (!confirmed) throw new Error("settings unavailable");
-        hydrate(confirmed);
+        hydrate(confirmed, r);
         var recovery = r.recovery && typeof r.recovery.message === "string" ? r.recovery.message : "";
         var notice = recovery || (r.problem ? "Settings problem. " + r.problem : "");
         if (typeof r.invalid === "string") notice = [notice, r.invalid].filter(Boolean).join(" ");
@@ -457,29 +459,33 @@ window.CCViews["settings"] = function (ctx) {
     loadGeneralSettings();
 
     // A blank token must stay out of the request so the stored one survives.
-    function gather() {
+    function gather(repairs) {
       var tok = document.getElementById("set-wigle-token");
       var body = {};
-      function changed(section, key, value) {
-        if (lastConfirmed[section][key] === value) return;
+      function changed(section, key, value, label) {
+        if (rejected.has(section + "." + key)) {
+          var shown = typeof value === "boolean" ? (value ? "On" : "Off") :
+            value === null ? "Auto" : value === "" ? "No preference" : value;
+          repairs.push(label + " · " + shown + ", the saved value could not be read");
+        } else if (lastConfirmed[section][key] === value) return;
         if (!body[section]) body[section] = {};
         body[section][key] = value;
       }
-      changed("serial", "default_baud", parseInt(valOf("set-serial-baud"), 10));
-      if (portPicker && savedPort !== undefined) changed("serial", "default_port", portPicker.value);
+      changed("serial", "default_baud", parseInt(valOf("set-serial-baud"), 10), "Default baud");
+      if (portPicker && savedPort !== undefined) changed("serial", "default_port", portPicker.value, "Default serial port");
       var flash = valOf("set-flash-baud");
-      changed("flash", "flash_baud", flash === "auto" ? null : parseInt(flash, 10));
-      changed("interface", "theme", valOf("set-theme"));
+      changed("flash", "flash_baud", flash === "auto" ? null : parseInt(flash, 10), "Flash baud");
+      changed("interface", "theme", valOf("set-theme"), "Theme");
       if (loadout && loadout.edited) changed("interface", "loadout", loadout.gather());
-      changed("updates", "enabled", chipOn(document.getElementById("set-updates-enabled")));
-      changed("safety", "confirm_dangerous", chipOn(document.getElementById("set-confirm-dangerous")));
-      changed("safety", "suppress_all_warnings", chipOn(document.getElementById("set-suppress-warnings")));
-      changed("safety", "identify_on_connect", chipOn(document.getElementById("set-identify-on-connect")));
+      changed("updates", "enabled", chipOn(document.getElementById("set-updates-enabled")), "Check for updates");
+      changed("safety", "confirm_dangerous", chipOn(document.getElementById("set-confirm-dangerous")), "Confirm dangerous commands");
+      changed("safety", "suppress_all_warnings", chipOn(document.getElementById("set-suppress-warnings")), "Suppress all safety warnings");
+      changed("safety", "identify_on_connect", chipOn(document.getElementById("set-identify-on-connect")), "Identify on connect");
       var arrival = chipOn(document.getElementById("set-connect-on-arrival"));
-      if (arrival !== (lastConfirmed.safety.connect_on_arrival === true)) {
-        changed("safety", "connect_on_arrival", arrival);
+      if (lastConfirmed.safety.connect_on_arrival !== undefined || arrival) {
+        changed("safety", "connect_on_arrival", arrival, "Connect boards when they arrive");
       }
-      changed("security", "secure_container", chipOn(document.getElementById("set-secure-container")));
+      changed("security", "secure_container", chipOn(document.getElementById("set-secure-container")), "Encrypt saved macros");
       changed("vault", "dir", valOf("set-vault-dir"));
       // Only send the token when the user typed a new one (blank field = leave the stored one alone).
       if (tok && tok.value.trim()) body.uploads = { wigle_token: tok.value.trim() };
@@ -504,18 +510,21 @@ window.CCViews["settings"] = function (ctx) {
     var saveBtn = document.getElementById("set-save");
     if (saveBtn) saveBtn.addEventListener("click", function () {
       if (settingsLocked()) return;
+      var repairs = [];
+      var changes = gather(repairs);
+      if (repairs.length && !window.confirm("Save these choices?\n\n" + repairs.join("\n"))) return;
       settingsWriting = true;
       savedShown = false;
       updateSettingControls();
       setStatus("saving…");
-      postJSON("/api/settings", gather()).then(function (r) {
+      postJSON("/api/settings", changes).then(function (r) {
         var confirmed = confirmedSettings(r);
         if (!confirmed) {
           setStatus("could not confirm saved settings — your edits are unchanged; reload to check", true);
           if (retryBtn) { retryBtn.textContent = "Reload saved settings"; retryBtn.hidden = false; }
           return;
         }
-        hydrate(confirmed);
+        hydrate(confirmed, r);
         settingsWriteFeedback(r, "saved ✓");
         savedShown = !r.run_only;
       }).catch(function (err) {
@@ -546,7 +555,7 @@ window.CCViews["settings"] = function (ctx) {
           if (retryBtn) { retryBtn.textContent = "Reload saved settings"; retryBtn.hidden = false; }
           return;
         }
-        hydrate(confirmed);
+        hydrate(confirmed, r);
         var details = r.removed.length ? "Fields reset or removed: " + r.removed.join(", ") :
           "No saved fields changed";
         if (r.removed_more) details += ", and " + r.removed_more + " more fields";

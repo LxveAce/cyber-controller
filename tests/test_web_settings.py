@@ -429,7 +429,27 @@ def test_unusable_choices_name_only_known_fields(_isolate, caplog):
     body = response.get_json()
     assert body["settings"]["security"]["secure_container"] is True
     assert body["settings"]["uploads"]["wigle_token_set"] is False
+    assert body["rejected"] == ["security.secure_container", "serial.default_baud"]
     assert body["invalid"] == (
         "Some saved settings could not be used, so the usual value applies: "
         "serial.default_baud, uploads.wigle_token. Encrypt saved macros could not be read. "
         "New macros need the access gate until you choose.")
+
+
+def test_repair_empty_port_even_when_it_matches_the_fallback(_isolate):
+    _isolate.write_text(json.dumps({"serial": {"default_port": 7}, "drive": {"ignore": 5}}))
+    client = _client()
+    assert client.get("/api/settings").json["rejected"] == ["serial.default_port"]
+    reply = client.post("/api/settings", json={"serial": {"default_port": ""}},
+                        headers={"X-CSRF-Token": "tok"})
+    assert reply.status_code == 200
+    assert not reply.json.get("rejected")
+    assert "drive.ignore" in reply.json["invalid"] and "serial." not in reply.json["invalid"]
+    assert json.loads(_isolate.read_text()) == {"serial": {"default_port": ""}, "drive": {"ignore": 5}}
+
+
+def test_broken_sections_name_projected_rows_only(_isolate):
+    _isolate.write_text(json.dumps({"serial": 5, "updates": None, "security": "broken"}))
+    reply = _client().get("/api/settings").json
+    assert reply["rejected"] == ["security.secure_container", "serial.default_baud",
+                                 "serial.default_port", "updates.enabled"]
