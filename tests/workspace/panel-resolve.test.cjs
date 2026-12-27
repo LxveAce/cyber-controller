@@ -129,3 +129,12 @@ test("closing during a press removes pointer listeners even when the engine igno
   assert.deepEqual([getEventListeners(host, "pointerdown").length,
     getEventListeners(win, "pointerup").length, getEventListeners(win, "pointercancel").length], [0, 0, 0]);
 });
+
+test("omission and missing commands", () => {
+  const desc = {...panel, absent: ["wifi.removed"]};
+  const parts = [{omit: "wifi.refresh"}, {omit: "wifi.removed"}, {table: "wifi.removed.rows"},
+    {row: [{press: "wifi.removed"}, {field: "wifi.removed.name"}, {press: "wifi.refresh"}]}];
+  assert.deepEqual(check({parts}, desc), []);
+  for (const omit of ["wifi.unknown", "wifi.stop"])
+    assert.equal(check({parts: [{omit}]}, desc, id => id === "wifi.stop" ? "stop" : "read").length, 1);
+});

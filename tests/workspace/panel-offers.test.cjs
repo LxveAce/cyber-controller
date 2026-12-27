@@ -62,3 +62,70 @@ test("offers and focus", async t => {
     assert.equal(await focused(page), "INPUT");
   });
 });
+
+test("who can press", async t => {
+  const check = await fixture(t, () => {
+    const row = record(field("id", "string"), field("name", "string"),
+      field("remove", "offer"), field("change", "offer"));
+    const result = record(field("run", "offer"), field("other", "offer"),
+      {name: "items", of: {type: "list", of: row}});
+    const key = {name: "key", type: "key", hidden: true, missing: "Pick one."};
+    window.build = parts => {
+      mount([command("read", [], result), command("act", [key]), command("stop", [key]),
+        command("visible", [{name: "value", type: "text", nullable: true}])], parts, ["missing"]);
+      window.draw = (target = "missing") => show({run: offer("act", {key: "r"}, "Run"),
+        other: offer(target), items: [{id: "first", name: "Row", remove: offer(target),
+          change: offer("act", {key: "row"}, "Change")}]});
+      draw();
+    };
+  });
+  await check("required hidden fields have no standing control even for STOP", async page => {
+    await page.evaluate(() => build());
+    assert.deepEqual(await page.locator(".ws-controls button").allTextContents(), ["read", "visible"]);
+    assert.equal(await page.evaluate(() => CCPanel.hint("act")), "Sample: Pick one.");
+    await page.evaluate(() => CCPanel.focus("act"));
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.result), "act");
+  });
+  await check("absent offers leave no column or control", async page => {
+    await page.evaluate(() => build());
+    assert.deepEqual(await page.locator("th").allTextContents(), ["name", "change"]);
+    assert.equal(await page.locator("[data-command=missing]").count(), 0);
+    await page.evaluate(() => draw("other"));
+    assert.equal(await page.locator("td button").first().getAttribute("title"), "This press belongs to another panel.");
+    await page.evaluate(() => draw());
+    assert.deepEqual(await page.locator("th").allTextContents(), ["name", "change"]);
+  });
+  await check("a row goes with its last command", async page => {
+    await page.evaluate(() => build([{row: [{field: "visible.value"}, {press: "missing"}]},
+      {row: [{press: "act"}, {press: "missing"}]}, {result: "missing"}]));
+    assert.equal(await page.locator(".ws-warning:not(:empty)").count(), 0);
+    assert.deepEqual(await page.locator(".ws-row").allTextContents(), ["act · WRITES + ERASES"]);
+    assert.equal(await page.locator(".ws-row input").count(), 0);
+  });
+  await check("omit and placement leave one offer across replies", async page => {
+    await page.evaluate(() => build([{omit: "visible"}, {omit: "act"}, {row: [{offer: "read.run"}]}]));
+    assert.equal(await page.locator(".ws-controls [data-command=visible]").count(), 0);
+    assert.equal(await page.locator("[data-offer='read.run']").count(), 1);
+    const run = page.locator(".ws-row button");
+    assert.equal(await run.textContent(), "Run · WRITES + ERASES");
+    await run.focus();
+    await page.evaluate(() => { for (let i = 0; i < 10; i++) draw(); });
+    assert.ok(await run.evaluate(el => el === document.activeElement));
+  });
+  await check("access refreshes buttons in place and a row shows the outcome", async page => {
+    await page.evaluate(() => build());
+    const button = page.locator("td button").last();
+    await button.focus();
+    await page.evaluate(() => {
+      context.registry.reason = id => id === "act" ? "Local access required." : null;
+      return panel.update(context);
+    });
+    assert.equal(await button.getAttribute("title"), "Local access required.");
+    assert.ok(await button.isDisabled());
+    assert.equal(await page.evaluate(() => document.activeElement.tagName), "TR");
+    await page.evaluate(() => { context.registry.reason = () => null; return panel.update(context); });
+    await button.press("Enter");
+    assert.equal(await page.locator(".cc-table [role=status]").textContent(), "Done.");
+    assert.deepEqual(await page.evaluate(() => sent[0].request), {key: "row"});
+  });
+});

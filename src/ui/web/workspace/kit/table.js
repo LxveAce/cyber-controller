@@ -56,7 +56,7 @@
     return result;
   }
 
-  function mount(host, {path, title, columns, cell, ask, change, release, caption, bind}) {
+  function mount(host, {path, title, columns, cell, ask, change, release, caption, bind, absent}) {
     const doc = host.ownerDocument, win = doc.defaultView;
     function add(parent, tag, value, cls) {
       const node = doc.createElement(tag);
@@ -75,8 +75,7 @@
     const total = add(line, "span");
     const message = add(box, "div");
     message.setAttribute("role", "status");
-    const empty = add(box, "p", "", "ws-empty");
-    const port = add(box, "div", null, "ct-scroll");
+    const empty = add(box, "p", "", "ws-empty"), port = add(box, "div", null, "ct-scroll");
     const grid = add(port, "table");
     grid.setAttribute("role", "grid");
     grid.setAttribute("aria-label", title);
@@ -92,18 +91,14 @@
     };
     const actions = columns.filter(field => field.of.type === "offer");
     const bound = bind?.({box, body, fields, actions, path, message, tell, activity});
-    const live = (rows, partial) => bound?.live(rows, partial);
     const numeric = field => ["integer", "number"].includes(field.of.type);
-    const custom = field => !sortable(field) || field.of.shown?.view;
-    const label = field => field.of.shown?.label || field.name;
-    for (const field of fields) {
-      add(group, "col");
-      const th = add(head, "th");
+    const layout = fields.map(field => ({field, th: add(head, "th"), col: add(group, "col")}));
+    for (const {field, th} of layout) {
       th.scope = "col";
       if (numeric(field)) th.className = "ct-number";
-      th.title = label(field);
-      if (!sortable(field)) { th.textContent = label(field); continue; }
-      const button = add(th, "button", label(field));
+      th.title = field.of.shown?.label || field.name;
+      if (!sortable(field)) { th.textContent = th.title; continue; }
+      const button = add(th, "button", th.title);
       button.type = "button";
       button.tabIndex = heads.length ? -1 : 0;
       heads.push(button);
@@ -119,6 +114,31 @@
         apply(false);
       };
     }
+    function fit(rows) {
+      if (!absent) return;
+      let index = 0;
+      for (const {field, th, col} of layout) {
+        const offers = field.of.type === "offer" && rows.map(row => row[field.name]).filter(Boolean);
+        const skip = offers?.length && offers.every(absent);
+        if (skip && th.parentNode) {
+          for (const tr of drawn.values()) {
+            const td = tr.cells[index];
+            if (td.firstChild) release(td.firstChild);
+            td.remove();
+          }
+          th.remove(); col.remove();
+          fields.splice(index, 1);
+          widths.splice(index, 1);
+        } else if (!skip && !th.parentNode) {
+          for (const tr of drawn.values()) tr.insertCell(index);
+          head.insertBefore(th, head.cells[index] || null);
+          group.insertBefore(col, group.children[index] || null);
+          fields.splice(index, 0, field);
+          widths.splice(index, 0, 0);
+        }
+        if (!skip) index++;
+      }
+    }
     const ruler = add(box, "span", "", "ct-ruler");
     function measure() {
       const ch = ruler.getBoundingClientRect().width / 100 || 8;
@@ -126,7 +146,7 @@
       const sizes = fields.map((field, i) => {
         const action = !sortable(field);
         const fixed = field.of.shown?.width;
-        let width = Math.max(widths[i] || 4, label(field).length + 2, fixed || 0);
+        let width = Math.max(widths[i] || 4, head.cells[i].title.length + 2, fixed || 0);
         if (!fixed || action) for (const row of data.rows) {
           if (!action && width >= 48) break;
           const value = row[field.name];
@@ -212,7 +232,7 @@
       fields.forEach((field, i) => {
         const td = tr.cells[i];
         td.classList.toggle("ct-press", head.cells[i].classList.contains("ct-press"));
-        if (custom(field)) {
+        if (!sortable(field) || field.of.shown?.view) {
           const before = td.firstChild, next = cell(row, field, before);
           if (next !== before) {
             if (before) { release?.(before); before.remove(); }
@@ -294,7 +314,7 @@
       const changed = displayed.some((entry, i) => entry.id !== ordered[i]?.id);
       const selected = ordered.find(entry => entry.choice?.current)?.id;
       held = changed || (hold && selected !== current);
-      const found = data.failed ? data.all ?? data.found : data.found;
+      const found = (data.failed ? data.all : null) ?? data.found;
       const reach = (data.failed || (!ask && state())) && data.rows.length < found ? data.rows.length : null;
       total.textContent = count({...data, found, shown: ordered.length, reach}) + (changed ? " · order held" : "");
       grid.setAttribute("aria-rowcount", displayed.length + 1);
@@ -440,11 +460,12 @@
     });
     observer.observe(port);
     observer.observe(head);
-    return {state, tell, live, update(next) {
+    return {state, tell, live: bound?.live, update(next) {
       const changed = data && data.part !== next.part;
       if (data?.failed) tell("");
       data = {...next, found: next.found ?? next.rows.length};
-      live(next.rows, next.rows.length < (next.all ?? next.found));
+      fit(next.rows);
+      bound?.live(next.rows, next.rows.length < (next.all ?? next.found));
       height = density();
       grid.removeAttribute("aria-busy");
       measure();

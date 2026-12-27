@@ -81,17 +81,18 @@ class Catalogue:
                 if declared.panel.page != page:
                     continue
                 shown = [commands.describe(declared, key) for key in declared.ids if key in listed]
-                if not shown:
-                    continue
                 entry = panels.setdefault(declared.panel, {
                     "name": declared.panel.name, "title": declared.panel.title,
                     "note": declared.panel.note, "dock": declared.panel.dock, "views": [],
-                    "commands": []})
+                    "commands": [], "absent": []})
+                entry["absent"].extend(key for key in declared.ids if key not in listed)
+                if not shown:
+                    continue
                 entry["commands"].extend(shown)
                 entry["views"].extend(view for view in commands.views_of(declared)
                                       if view not in entry["views"])
         return {"version": 1, "page": page, "registryRevision": snapshot["revision"],
-                "panels": list(panels.values())}
+                "panels": [entry for entry in panels.values() if entry["commands"]]}
 
 
 def _pairs(root):

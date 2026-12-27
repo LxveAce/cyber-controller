@@ -243,3 +243,19 @@ def test_the_packaged_report_carries_the_digest_and_the_count():
     book = bindings.catalogue(routes.ROOT)
     assert packaged_smoke.workspace_report() == {
         "workspace_digest": book.digest(), "workspace_bound": len(book.bind(None))}
+
+
+def test_description_names_unavailable_siblings(installed, monkeypatch):
+    declare_module(installed, "counts", monkeypatch)
+    source = installed / "handlers" / "counts.py"
+    source.write_text(DECLARED_SOURCE + """
+@counts.query("counts.details", label="Details", menu=("View", "Counts"), roles=("operator",))
+def details(call, request: Ask) -> Said:
+    return Said(request.level)
+""")
+    book = bindings.catalogue(installed)
+    for role, absent in [("operator", []), ("viewer", ["counts.details"])]:
+        snapshot = book.registry.snapshot(Access(role, "browser", {}))
+        panel = book.description("inventory", snapshot)["panels"][0]
+        assert panel["absent"] == absent
+        assert all(command["id"] not in absent for command in panel["commands"])

@@ -105,22 +105,42 @@
   const element = type => ["list", "paged"].includes(type?.type) ? type.of : null;
   const rows = type => element(type)?.type === "record";
 
+  const needsRow = command => command.request.some(field => field.hidden && !field.nullable);
+
+  function present(spec, panel) {
+    const commands = [...panel.commands, ...(panel.absent || []).map(id => ({id}))];
+    const allowed = part => {
+      const path = part?.press || part?.field || part?.choose || part?.offer || part?.omit ||
+        part?.result || part?.table || part?.facts || part?.notes || part?.of;
+      return !panel.absent?.includes(split(path, commands)?.command.id);
+    };
+    return (spec?.parts || []).filter(allowed).flatMap(part => {
+      if (!Array.isArray(part?.row)) return [part];
+      const row = part.row.filter(allowed);
+      if (!row.length || (part.row.some(item => item?.press) && !row.some(item => item?.press || item?.offer))) return [];
+      return [{row}];
+    });
+  }
+
   /**
    * Pure. The parts of an arrangement the description of `panel` does not have, each named.
    * Empty when every part can be placed.
    */
-  function check(spec, panel) {
+  function check(spec, panel, lane = () => null) {
     const problems = [];
     const commands = panel.commands;
     const result = path => {
       const found = split(path, commands);
       return found && typeAt(found.command.result, found.names);
     };
-    for (const part of spec?.parts || []) {
+    for (const part of present(spec, panel)) {
       const name = JSON.stringify(part, (key, value) => typeof value === "function" ? "text" : value);
       const bad = () => problems.push(name);
       if (!part || typeof part !== "object") bad();
-      else if ("row" in part) {
+      else if ("omit" in part) {
+        const command = commands.find(item => item.id === part.omit);
+        if (!command || (!needsRow(command) && lane(part.omit) === "stop")) bad();
+      } else if ("row" in part) {
         if (!Array.isArray(part.row)) bad();
         else for (const item of part.row) {
           if (!item || typeof item !== "object") bad();
@@ -613,7 +633,7 @@
       if (auto && hidden(command)) return;
       const {request, sources, open} = resolved(command);
       if (open.length) return;
-      await send(command, request, sources, op, null, auto);
+      return send(command, request, sources, op, null, auto);
     }
 
     async function send(command, request, sources, op, at, auto) {
@@ -656,6 +676,12 @@
       return closed ? null : commands.get(id)?.command;
     }
 
+    function sentence(outcome) {
+      if (outcome.state === "refused") return "Refused. " + outcome.reason;
+      if (outcome.state === "unknown") return "State unknown. Check the log before trying again.";
+      return "Done.";
+    }
+
     function took(id, outcome, sent) {
       if (!outcome) return;
       const command = declaredNow(id);
@@ -680,7 +706,7 @@
       const place = family.outcome;
       if (outcome.state === "refused") {
         place.className = "ws-warning";
-        place.textContent = "Refused. " + outcome.reason;
+        place.textContent = sentence(outcome);
         if (outcome.field) {
           const name = outcome.field.split(".")[0];
           const made = family.inputs.get(name);
@@ -695,7 +721,7 @@
       }
       if (outcome.state === "unknown") {
         place.className = "ws-warning";
-        place.textContent = "State unknown. Check the log before trying again.";
+        place.textContent = sentence(outcome);
         return;
       }
       if (sent?.declared !== JSON.stringify(command.result)) {
@@ -704,7 +730,7 @@
       }
       if (sent.auto !== "repeat") {
         place.className = "";
-        place.textContent = "Done.";
+        place.textContent = sentence(outcome);
       }
       const result = family.result = {value: outcome.result, command: command.id, sent, expired: false};
       redraw(family);
@@ -812,7 +838,7 @@
         family.carried = {fixed: offer.fixed, path, revision};
         mark(family);
         stale(family);
-        if (lane(target.id) === "read") ask(target, path);
+        if (lane(target.id) === "read") return ask(target, path);
         return;
       }
       const found = resolved(target, {fixed: offer.fixed, path});
@@ -832,6 +858,9 @@
       return found ? familyOf(found.command) : null;
     }
 
+    const absent = offer => desc.absent?.includes(offer?.$offer);
+    const reasonFor = offer => offer.blocked || (commands.has(offer.$offer)
+      ? context.registry?.reason?.(offer.$offer, context) : "This press belongs to another panel.");
     const offerText = offer => controlText(offer.$offer, offer);
 
     function giveFocus(node, path) {
@@ -844,32 +873,40 @@
     }
 
     function activate(button, offer, path) {
-      const row = button.closest("tr"), table = row?.closest("table");
+      const row = button.closest("tr"), grid = row?.closest("table");
       const key = row?.key;
       const restore = () => {
-        if (doc.activeElement !== doc.body || !table?.isConnected) return;
-        Array.from(table.rows).find(tr => tr.key === key)?.focus({preventScroll: true});
+        if (doc.activeElement !== doc.body || !grid?.isConnected) return;
+        Array.from(grid.rows).find(tr => tr.key === key)?.focus({preventScroll: true});
       };
       const afterClose = () => win.setTimeout(restore, 0);
-      if (table) doc.addEventListener("close", afterClose, true);
-      return Promise.resolve(takeOffer(offer, path)).finally(() => {
+      if (grid) doc.addEventListener("close", afterClose, true);
+      const message = button.closest(".cc-table")?.querySelector("[role=status]");
+      const before = message?.textContent;
+      return Promise.resolve(takeOffer(offer, path)).then(outcome => {
+        if (message && message.textContent === before && outcome && outcome.state !== "lost") {
+          message.textContent = sentence(outcome);
+          message.className = outcome.state === "done" ? "" : "ws-warning";
+        }
+      }).finally(() => {
         doc.removeEventListener("close", afterClose, true);
-        if (table) restore();
+        if (grid) restore();
       });
     }
 
     const runText = (title, run) => title + ": " + run.state;
 
-    const guards = new WeakMap();
+    const guards = new WeakMap(), offers = new WeakMap();
     function updateOffer(button, offer, path) {
       const target = commands.get(offer.$offer)?.command;
+      offers.set(button, offer);
       const caption = offerText(offer);
       if (button.textContent !== caption) button.textContent = caption;
       button.type = "button";
       button.dataset.command = offer.$offer;
       button.dataset.offer = path;
       if (target) button.dataset.open = resolved(target, {fixed: offer.fixed, path}).open.join(" ");
-      const blocked = offer.blocked || (target ? "" : "This press belongs to another panel.");
+      const blocked = reasonFor(offer);
       if (blocked) button.dataset.blocked = blocked;
       else delete button.dataset.blocked;
       button.title = blocked || caption;
@@ -881,7 +918,7 @@
       if (offer.select && target && lane(target.id) === "read") button.dataset.openRow = "true";
       else delete button.dataset.openRow;
       button.onclick = event => {
-        if (guards.get(event)?.() !== false && target && !cancelled(button, target)) activate(button, offer, path);
+        if (guards.get(event)?.() !== false && target && !cancelled(button, target) && !reasonFor(offer)) activate(button, offer, path);
       };
     }
 
@@ -899,7 +936,7 @@
       const previous = partsOf.get(parent) || new Map(), next = new Map();
       let after = null;
       draw((value, type, path, label) => {
-        if (type.shown?.hidden || (value == null && type.type === "offer")) return;
+        if (type.shown?.hidden || (type.type === "offer" && (value == null || absent(value)))) return;
         const entry = render(previous.get(path), value, type, path, label, parent, after);
         after = entry.node;
         next.set(path, entry);
@@ -1150,7 +1187,7 @@
       const sift = type.type === "paged" && command.request.find(field => field.type === "sift");
       const next = add(node, "div");
       delete node.dataset.path;
-      const table = root.CCTable.mount(node, {path, title, columns: type.of.fields, bind: bindPresses,
+      const table = root.CCTable.mount(node, {path, title, columns: type.of.fields, bind: bindPresses, absent,
         caption(value, field) {
           if (!value) return "";
           if (field.of.type === "offer") return offerText(value);
@@ -1158,7 +1195,7 @@
         },
         cell(row, field, before) {
           const value = row[field.name];
-          if (value == null && !field.of.shown?.view) return null;
+          if ((value == null && !field.of.shown?.view) || absent(value)) return null;
           const at = field.of.type === "offer" ? path : path + "." + row.id;
           const shown = field.of.type === "run" && value?.stop ? {...value, stop: null} : value;
           const entry = render(cells.get(before), shown, field.of, at + "." + field.name);
@@ -1305,13 +1342,13 @@
           slot.select.dataset.offer = part.choose + "." + part.by;
         }
         const select = slot.select;
-        const offers = new Map(list.filter(row => row[part.by]).map(row => [row.id, row[part.by]]));
+        const offers = new Map(list.filter(row => row[part.by] && !absent(row[part.by])).map(row => [row.id, row[part.by]]));
         select.onchange = () => {
           const offer = offers.get(select.value);
-          if (offer) takeOffer(offer, select.dataset.offer);
+          if (offer && !reasonFor(offer)) takeOffer(offer, select.dataset.offer);
         };
         const fill = () => {
-          const options = JSON.stringify([...offers].map(([id, offer]) => [id, offer.label, offer.current]));
+          const options = JSON.stringify([...offers].map(([id, offer]) => [id, offer.label, offer.current, reasonFor(offer)]));
           if (slot.options === options) return;
           slot.options = options;
           select.replaceChildren();
@@ -1319,6 +1356,7 @@
           for (const [id, offer] of offers) {
             const option = add(select, "option", offer.label || id);
             option.value = id;
+            option.disabled = !!reasonFor(offer);
             if (offer.current) select.value = id;
           }
         };
@@ -1383,19 +1421,21 @@
           family.outcome, family.notice, family.region);
       }
       const spec = specs.get(key);
-      const problems = spec ? check(spec, desc) : [];
+      const problems = spec ? check(spec, desc, lane) : [];
       const placed = [];
       const place = (slot, path) => {
         placements.push(slot);
         slot.family = path && familyOfPath(path);
         slot.family?.placed.add(slot.node);
       };
+      for (const {button, command} of commands.values()) if (needsRow(command)) button.remove();
       if (spec && problems.length) {
         add(host, "p", "This panel's arrangement names " + problems[0] +
           ", which its commands do not have. It is drawn the default way.", "ws-warning");
       } else if (spec) {
-        for (const part of spec.parts) {
-          if ("row" in part) {
+        for (const part of present(spec, desc)) {
+          if ("omit" in part) commands.get(part.omit).button.remove();
+          else if ("row" in part) {
             const row = add(null, "div", null, "ws-row");
             for (const entry of part.row) {
               if ("press" in entry) row.append(commands.get(entry.press).button);
@@ -1405,6 +1445,7 @@
                 if (field) row.append(field.node);
               } else {
                 place({node: add(row, "span"), part: entry}, entry.offer || entry.choose);
+                if (entry.offer) placedPaths.add(entry.offer);
               }
             }
             placed.push(row);
@@ -1467,8 +1508,8 @@
         const family = familyOf(entry.command);
         const field = found.open.length ? needed(entry.command, found).name
           : entry.command.request.find(item => ["secret", "line"].includes(item.type))?.name;
-        if (field && family.inputs.has(field)) family.inputs.get(field).focus();
-        else if (field) { family.region.tabIndex = -1; family.region.focus(); }
+        if (!entry.button.isConnected || (field && !family.inputs.has(field))) family.region.focus();
+        else if (field) family.inputs.get(field).focus();
         else entry.button.focus();
         return true;
       },
@@ -1536,6 +1577,11 @@
           for (const made of family.inputs.values()) made.fill?.();
           mark(family);
         }
+        for (const button of host.querySelectorAll("button[data-offer]")) {
+          const offer = offers.get(button);
+          if (offer && !button.closest(".ct-gone")) updateOffer(button, offer, button.dataset.offer);
+        }
+        for (const slot of placements) if (slot.part.choose) drawPlaced(slot);
         if (newer) openReads();
       },
       unmount() {
