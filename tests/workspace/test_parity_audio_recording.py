@@ -222,7 +222,7 @@ def browser():
             assert release.wait(30)
             promote(part, final)
 
-        with patch.object(files, "promote", delayed):
+        with patch.object(files, "promote", delayed), patch("src.core.sdr.audio._STOP_WAIT", 0.3):
             try:
                 serve(desk, release)
             finally:
@@ -241,6 +241,20 @@ def serve(desk, release):
             elif message["input"] == "release":
                 release.set()
                 wait_for_writer(writer)
+                if desk.stream.session.claim.cancel.is_set():
+                    desk.stream.session.thread.join(5)
+                    assert not desk.stream.session.thread.is_alive()
+            elif message["input"] == "saving":
+                writer = desk.stream.session.writer
+                release.clear()
+                writer.request_close()
+            elif message["input"] == "all":
+                desk.field.ask_to_stop()
+                assert desk.stream.session.claim.cancel.wait(5)
+            elif message["input"] == "lost":
+                desk.stream.session.stream.failure = "Receiver unavailable."
+                desk.stream.eof.set()
+                assert desk.stream.session.claim.cancel.wait(5)
             elif message["input"] == "prompt":
                 # Model completion before the deadline even on a busy disk.
                 done = desk.stream.session.writer.done
@@ -258,6 +272,15 @@ def serve(desk, release):
         elif message["path"] == INVOKE:
             assert message["json"]["id"].startswith("listen.")
             reply = desk.dispatch(**message)
+            if message["json"]["id"] == "listen.start" and reply.status_code == 200:
+                cancel = desk.stream.session.claim.cancel
+                signal = cancel.set
+
+                def stop():
+                    signal()
+                    desk.stream.eof.set()
+
+                cancel.set = stop
             result = dict(status=reply.status_code, json=reply.json)
         elif message["path"] == COMMANDS:
             result = dict(json=desk.client.get(COMMANDS, headers=message.get("headers", {})).json)

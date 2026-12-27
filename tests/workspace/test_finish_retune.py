@@ -129,6 +129,100 @@ def test_limit_is_visible_and_keeps_receiving(tmp_path, kind):
         assert writer.result.frames == 1440 and desk.owner.owner_of(RTL.id) == run
 
 
+@pytest.mark.parametrize("action", ["record", "tune"])
+def test_late_legacy_command_protects_new_take(tmp_path, action):
+    with desktop(tmp_path) as desk:
+        run, old = record(desk, "session")
+        desk.audio.record(run, False)
+        wait_for_writer(old)
+        desk.stream.feed(PCM)
+        desk.audio.record(run, True)
+        current = desk.stream.session.writer
+        desk.stream.feed(PCM)
+        url = f"/api/sdr/listen/{run}/{action}"
+        body = dict(on=False) if action == "record" else dict(freq_hz=NEW, acknowledged=True)
+        for stale in (old.record, None):
+            reply = desk.client.post(url, headers=desk.headers, json=dict(body, record=stale))
+            assert reply.status_code == 409, reply.json
+            assert "recording" in reply.json["message"].lower()
+            assert not current.closing and desk.audio.status(run)["freq_hz"] == HZ
+        reply = desk.client.post(url, headers=desk.headers, json=dict(body, record=current.record))
+        assert reply.status_code == 200, reply.json
+        wait_for_writer(current)
+        assert current.result.frames == 480
+
+
+@pytest.mark.parametrize("disk", [False, True])
+def test_stop_deadline_keeps_claim_until_complete(tmp_path, disk):
+    from src.core.sdr import audio
+
+    with desktop(tmp_path) as desk, hold("promote") as (entered, release):
+        run, writer = record(desk, "session")
+        thread = desk.stream.session.thread
+        join = thread.join
+        calls = []
+
+        def bounded(timeout=None):
+            calls.append(timeout)
+            join(0.01)
+
+        if disk:
+            desk.stream.session.claim.cancel.set()
+            desk.stream.eof.set()
+            assert entered.wait(5)
+        with patch.object(audio, "_STOP_WAIT", 0.01), patch.object(thread, "join", bounded):
+            reply = desk.send("listen.halt", dict(runId=run, decoder=False)).json["result"]
+            assert calls == [0.01]
+            assert not reply["halted"] and not reply["released"]
+            assert "asked to stop" in reply["progress"]
+            assert desk.owner.owner_of(RTL.id) == run
+            with pytest.raises(ValueError):
+                desk.audio.start(RTL.id, NEW, "wfm", 0, "auto")
+        release.set()
+        desk.stream.eof.set()
+        join(5)
+        assert not thread.is_alive() and desk.owner.owner_of(RTL.id) is None
+        final = desk.send("listen.follow", dict(runId=run, decoder=False)).json["result"]
+        assert final["released"] and final["file"] == writer.result.wire()
+
+
+def test_disconnect_during_gap_save_protects_the_wav(tmp_path):
+    with desktop(tmp_path) as desk, hold(".gaps") as (entered, release):
+        run, writer = record(desk, "logged")
+        request = dict(runId=run, record=writer.record)
+        writer.request_close()
+        assert entered.wait(5)
+        assert desk.send(takes.LIST, {"runId": run}).json["result"]["rows"][0]["state"] == "finishing"
+        assert gaps.only(desk.send(gaps.LIST, {"runId": run}))["state"] == "Finishing"
+        assert desk.send(takes.REMOVE, request).status_code == 409
+        desk.stream.session.stream.failure = "Receiver unavailable."
+        desk.stream.session.claim.cancel.set()
+        release.set()
+        wait_for_writer(writer)
+        assert writer.result.state == "partial" and writer.result.frames == 480
+    with desktop(tmp_path) as reopened:
+        assert reopened.send(takes.REMOVE, request).status_code == 409
+        row, = reopened.send(takes.LIST, {"runId": run}).json["result"]["rows"]
+        assert row["state"] == "partial"
+        assert gaps.only(reopened.send(gaps.LIST, {"runId": run}))["state"] == "Interrupted"
+
+
+def test_old_callback_cannot_enter_the_next_recording(tmp_path):
+    with desktop(tmp_path) as desk:
+        run, first = record(desk, "logged")
+        session = desk.stream.session
+        old = session.stream
+        assert desk.audio.tune(run, NEW).state == "tuned"
+        session.receive(session.stream, PCM)
+        desk.audio.record(run, True)
+        second = session.writer
+        session.receive(old, PCM)
+        session.receive(session.stream, PCM)
+        session.finish_recording(timeout=5)
+        assert second.result.frames == 480 and second.result.hz == NEW
+        assert first.result.frames == 480 and first.result.hz == HZ
+
+
 def test_stop_releases_before_disk_and_keeps_status_live(tmp_path):
     with desktop(tmp_path) as desk, ThreadPoolExecutor(4) as pool, hold("promote") as barrier:
         entered, release = barrier
