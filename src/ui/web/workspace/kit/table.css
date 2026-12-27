@@ -1,5 +1,5 @@
 #workspace .cc-table { max-width: 100%; min-width: 0; }
-#workspace .cc-table > [role=status] { min-height: var(--ws-row-height); }
+#workspace .cc-table > [data-message] { min-height: var(--ws-row-height); }
 #workspace .cc-table .ct-line {
   display: flex;
   align-items: center;

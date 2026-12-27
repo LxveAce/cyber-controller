@@ -28,6 +28,7 @@ function setup() {
 test("wide results", async t => {
   const check = await fixture(t, setup);
   await check("labels leave the request alone", async page => {
+    assert.equal(await page.getByRole("grid").count(), 1);
     for (const selector of ["[data-field=link]", "[data-field=many]", "[data-field=links]",
                             "[data-path='read.fact']", "[data-path='read.facts']", "tbody td:nth-child(5)"]) {
       assert.match(await page.locator(selector).first().textContent(), /Wi-Fi/);
@@ -113,4 +114,49 @@ test("wide results", async t => {
     for (let i = 0; i < 80 && !(await end())[2]; i++) await page.keyboard.press("ArrowLeft");
     assert.deepEqual(await end(), [1, false, true]);
   });
+});
+
+test("two clicks and a changing offer", async t => {
+  const check = await fixture(t, () => {
+    const key = {name: "key", type: "key", hidden: true};
+    const type = record(field("name", "string"), field("open", "offer"), field("work", "run"));
+    mount([command("read", [], {type: "list", of: type}), command("open", [key]), command("stop", [key])]);
+    window.rows = ["A", "B"].map(id => ({id, name: id, open: {...offer("open", {key: id}), select: true},
+      work: {$run: id, state: "Running", stop: offer("stop", {key: id})}}));
+    show(structuredClone(rows));
+  });
+  for (const change of ["end", "remove", "sort", "filter", "key", "block", "second down", "button"]) {
+    await check(change, async page => {
+      const target = page.locator(change === "button" ? "td button" : "td").first();
+      const {x, y, width, height} = await target.boundingBox();
+      const point = [x + width / 2, y + height / 2];
+      if (change === "button") {
+        await page.mouse.move(...point);
+        await page.mouse.down();
+      } else {
+        await page.mouse.click(...point);
+        await page.clock.runFor(2);
+        if (change === "second down") await page.mouse.down({clickCount: 2});
+      }
+      await page.evaluate(change => {
+        if (change === "end") rows[0].work.stop = null;
+        if (change === "remove") rows.shift();
+        if (change === "key") rows[0].open.fixed.key = "new";
+        if (change === "sort") for (let i = 0; i < 2; i++) host.querySelector("th button").click();
+        if (change === "filter") {
+          const filter = host.querySelector("input[type=search]");
+          filter.value = "B";
+          filter.dispatchEvent(new Event("input"));
+        }
+        if (change === "block" || change === "button" || change === "second down") rows[0].open.blocked = "Busy";
+        show(structuredClone(rows));
+      }, change);
+      if (change === "button") await page.mouse.up();
+      else if (change === "second down") await page.mouse.up({clickCount: 2});
+      else await page.mouse.click(...point, {clickCount: 2});
+      await page.clock.runFor(20);
+      assert.deepEqual(await page.evaluate(() => sent), []);
+      assert.match(await page.locator(".cc-table [role=status]").textContent(), /row changed/);
+    });
+  }
 });

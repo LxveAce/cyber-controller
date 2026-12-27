@@ -224,8 +224,10 @@
     function flush() {
       win.clearTimeout(timeout);
       pressing = false;
-      for (const args of waiting.values()) took(...args);
+      const batch = {refresh: false};
+      for (const args of waiting.values()) took(...args, batch);
       waiting.clear();
+      if (batch.refresh) refreshReads();
     }
     function release() {
       if (pressing) {
@@ -679,6 +681,7 @@
       if (!auto || !lastSent) lastSent = {command: command.id, op, request: maskRequest(command, request), sources};
       showRaw();
       const button = commands.get(command.id)?.button;
+      const opener = !auto && button === doc.activeElement;
       button?.setAttribute("aria-busy", "true");
       for (const made of family.inputs.values()) made.clear();
       let outcome;
@@ -690,6 +693,8 @@
         if (now) mark(familyOf(now));
       }
       took(command.id, outcome, sent);
+      if (opener && !closed && (doc.activeElement === doc.body || (button.disabled && doc.activeElement === button)))
+        (button.disabled ? family.region : button).focus({preventScroll: true});
       return outcome;
     }
 
@@ -740,7 +745,12 @@
       const dismiss = add(node, "button", "Hide");
       copy.type = dismiss.type = "button";
       const notice = add(node, "p");
-      dismiss.onclick = () => hide(node);
+      dismiss.onclick = () => {
+        const next = Array.from(host.querySelectorAll("button:enabled, input:enabled, select:enabled, summary"))
+          .find(el => el.tabIndex >= 0 && el.getClientRects().length && (dismiss.compareDocumentPosition(el) & 4));
+        hide(node);
+        next?.focus();
+      };
       copy.onclick = async () => {
         try {
           await win.navigator.clipboard.writeText(code.textContent);
@@ -773,8 +783,8 @@
       }
     }
 
-    function took(id, outcome, sent, deferred = false) {
-      if (!deferred && outcome) moveCodes(outcome, sent);
+    function took(id, outcome, sent, batch) {
+      if (!batch && outcome) moveCodes(outcome, sent);
       if (!outcome) return;
       const command = declaredNow(id);
       if (!command) return;
@@ -788,13 +798,16 @@
         if (outcome.state === "done" && sent?.declared === JSON.stringify(command.result)) {
           for (const observe of family.tables) observe(id, outcome.result);
         }
-        waiting.set(id, [id, outcome, sent, true]);
+        waiting.set(read ? id : sent, [id, outcome, sent]);
         return;
       }
       if (read && sent?.declared === JSON.stringify(command.result)) {
         if (afterRead(family, command, sent, outcome)) return;
       } else if (!read && (["done", "unknown"].includes(outcome.state) ||
-          ["conflict", "stale"].includes(outcome.code))) refreshReads();
+          ["conflict", "stale"].includes(outcome.code))) {
+        if (batch) batch.refresh = true;
+        else refreshReads();
+      }
       const place = family.outcome;
       if (outcome.state === "refused") {
         place.className = "ws-warning";
@@ -971,21 +984,29 @@
       const row = button.closest("tr"), grid = row?.closest("table");
       const key = row?.key;
       const restore = () => {
-        if (doc.activeElement !== doc.body || !grid?.isConnected) return;
-        Array.from(grid.rows).find(tr => tr.key === key)?.focus({preventScroll: true});
+        if (doc.activeElement !== doc.body || closed) return;
+        const region = familyOfPath(path)?.region;
+        const table = grid?.closest(".cc-table");
+        const target = grid ? Array.from(grid.rows).find(tr => tr.key === key) ||
+          table?.querySelector(".ws-empty:not([hidden])") || grid : button;
+        const focus = target?.isConnected && !target.disabled ? target : region;
+        if (focus && !focus.matches("button, tr")) focus.tabIndex = -1;
+        focus?.focus({preventScroll: true});
       };
       const afterClose = () => win.setTimeout(restore, 0);
-      if (grid) doc.addEventListener("close", afterClose, true);
-      const message = button.closest(".cc-table")?.querySelector("[role=status]");
+      doc.addEventListener("close", afterClose, true);
+      const message = button.closest(".cc-table")?.querySelector("[data-message]");
       const before = message?.textContent;
       return Promise.resolve(takeOffer(offer, path)).then(outcome => {
         if (message && message.textContent === before && outcome && outcome.state !== "lost") {
-          message.textContent = sentence(outcome);
+          // The family announces the outcome. This copy is for the person looking at the row.
+          message.firstChild.textContent = "";
+          message.lastChild.textContent = sentence(outcome);
           message.className = outcome.state === "done" ? "" : "ws-warning";
         }
       }).finally(() => {
         doc.removeEventListener("close", afterClose, true);
-        if (grid) restore();
+        restore();
       });
     }
 
@@ -1132,9 +1153,9 @@
       // A reply can replace a job while the grid is still holding the old drawing.
       const jobs = fields.filter(field => field.of.type === "run");
       const controls = new Map(), presses = new Map();
-      let latest = [], activating, lastPointer, doublePress;
+      let latest = [], activating, lastPointer, firstClick, doublePress;
       const changed = "This row changed while you pressed. Nothing was sent. Press again.";
-      const offerKey = offer => offer && [offer.$offer, offer.fixed, offer.select];
+      const offerKey = offer => offer && [offer.$offer, offer.fixed, offer.select, offer.blocked || ""];
       const identity = row => row && JSON.stringify([row.id, row.board, row.port, jobs.length && row.name,
         ...jobs.map(({name}) => [row[name]?.$run, offerKey(row[name]?.stop)]),
         ...actions.map(({name}) => offerKey(row[name]))]);
@@ -1203,7 +1224,16 @@
       box.addEventListener("click", event => {
         if (!activating && event.detail <= 0) return;
         const press = activating || presses.get(event.pointerId) || presses.get(lastPointer);
-        if (event.detail === 2) doublePress = press;
+        if (event.detail === 1) {
+          // Some input sources restart the click count at the same point mid-gesture.
+          const {clientX: x, clientY: y, timeStamp: time} = event;
+          if (!firstClick || time - firstClick.time > 500 || firstClick.x !== x || firstClick.y !== y)
+            firstClick = {x, y, time, identity: !press?.cancelled && press?.identity};
+        }
+        if (event.detail === 2) {
+          doublePress = firstClick && firstClick.identity === press?.identity ? press : null;
+          firstClick = null;
+        }
         if (!press && !event.target.closest("[data-offer]")) return;
         if (!check(press) || (event.target.closest("button") && !press.button.contains(event.target))) {
           event.preventDefault();
@@ -1266,7 +1296,7 @@
         const press = doublePress;
         doublePress = null;
         if (!row?.entry || e.target.closest("button") || !row.querySelector("[data-open-row]")) return;
-        if ((press || e.detail > 0) && !check(press)) return;
+        if (!check(press) || row !== press.owner) return;
         activating = press;
         open(row);
         activating = null;

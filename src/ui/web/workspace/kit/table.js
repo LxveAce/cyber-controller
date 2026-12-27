@@ -74,7 +74,9 @@
     filter.setAttribute("aria-label", "Filter " + title);
     const total = add(line, "span");
     const message = add(box, "div");
-    message.setAttribute("role", "status");
+    message.dataset.message = "";
+    const status = add(message, "span"), mirror = add(message, "span");
+    status.setAttribute("role", "status");
     const empty = add(box, "p", "", "ws-empty"), port = add(box, "div", null, "ct-scroll");
     const grid = add(port, "table");
     grid.setAttribute("role", "grid");
@@ -86,8 +88,9 @@
     const state = () => !sort && !filter.value.trim() ? null :
       {sort: sort?.name ?? null, down: !!sort?.down, find: filter.value};
     const tell = (words, tone) => {
+      mirror.textContent = "";
       message.className = tone ? "ws-" + tone : "";
-      message.textContent = words;
+      status.textContent = words;
     };
     const actions = columns.filter(field => field.of.type === "offer");
     const bound = bind?.({box, body, fields, actions, path, message, tell, activity});

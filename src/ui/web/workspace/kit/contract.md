@@ -115,6 +115,7 @@ from the panel. The panel shows the text with Copy and Hide, and replaces
 it with a character count in the shared reply. Hide, leaving the page,
 rebuilding the panel or completing another action clears the text. A
 copy made to the system clipboard remains there until cleared.
+STOP ALL closes a review and leaves any displayed code and unsent draft in place.
 
 A different request returns a table to the top only if none of the
 visible row IDs remain. The table scrolls just far enough to show a new

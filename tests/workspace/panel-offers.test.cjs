@@ -125,7 +125,7 @@ test("who can press", async t => {
     assert.equal(await page.evaluate(() => document.activeElement.tagName), "TR");
     await page.evaluate(() => { context.registry.reason = () => null; return panel.update(context); });
     await button.press("Enter");
-    assert.equal(await page.locator(".cc-table [role=status]").textContent(), "Done.");
+    assert.equal(await page.locator(".cc-table [data-message]").textContent(), "Done.");
     assert.deepEqual(await page.evaluate(() => sent[0].request), {key: "row"});
   });
 });
@@ -158,6 +158,43 @@ test("field problems", async t => {
       await box.fill("1");
       assert.ok(await button.isEnabled());
       assert.notEqual(await box.getAttribute("aria-invalid"), "true");
+    });
+  }
+});
+
+test("outcome and review fallback", async t => {
+  const check = await fixture(t, setup);
+  for (const state of ["done", "refused", "unknown"]) {
+    await check("one live sentence on " + state, async page => {
+      const counts = await page.evaluate(async state => {
+        window.respond = () => ({state, result: "Saved", code: "invalid", reason: "Busy"});
+        const live = [];
+        const outcome = host.querySelector("p[data-family=act]");
+        return new Promise(resolve => {
+          const observer = new MutationObserver(entries => {
+            for (const {target} of entries) if (target.closest?.('[aria-live=polite], [role=status], output'))
+              live.push(target.textContent);
+            if (host.querySelector(".cc-table [data-message]").textContent) {
+              observer.disconnect();
+              resolve([outcome.getAttribute("aria-live"), live.filter(text => text === outcome.textContent).length]);
+            }
+          });
+          observer.observe(host, {childList: true, subtree: true});
+          button.click();
+        });
+      }, state);
+      assert.deepEqual(counts, ["polite", 1]);
+    });
+  }
+  for (const choice of ["Confirm", "Cancel"]) {
+    await check(choice + " when all rows disappear", async page => {
+      await page.evaluate(() => { button.focus(); button.click(); show([]); });
+      await page.getByText(choice, {exact: true}).click();
+      await page.waitForFunction(() => !!window.finish, null, {polling: 10});
+      await page.clock.runFor(30);
+      assert.equal(await page.evaluate(() => document.activeElement.textContent), "None.");
+      await page.evaluate(() => { document.activeElement.blur(); finish(); });
+      assert.equal(await page.evaluate(() => document.activeElement.textContent), "None.");
     });
   }
 });

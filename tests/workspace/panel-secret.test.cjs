@@ -273,3 +273,44 @@ test("menu, palette and shortcut defer to the panel", async t => {
   assert.equal(await page.evaluate(() => document.activeElement.dataset.command), "specimen.note");
   assert.equal(invokes.filter(item => item.id === "specimen.note").length, 0);
 });
+
+test("Hide gives focus to the next panel control", async t => {
+  const check = await fixture(t, onceSetup);
+  await check("keyboard dismissal", async page => {
+    await page.evaluate(() => issue());
+    await page.getByRole("button", {name: "Hide"}).press("Enter");
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.command), "read");
+  });
+});
+
+test("STOP ALL closes review without discarding a code or draft", async t => {
+  const {page, invokes} = await require("./panel-page.cjs").open(t);
+  const dialog = page.locator("dialog[open]");
+  await page.evaluate(() => {
+    const place = document.createElement("div");
+    document.querySelector("main").prepend(place);
+    const action = {id: "issue", family: "issue", load: "press", request: [],
+      result: {type: "record", fields: [{name: "code", of: {type: "once"}}]}};
+    CCPanel.mounter({panels: [{name: "sample", commands: [action]}]}, "extra", "sample")(place, {
+      revision: 1, registry: {commands: [{id: "issue", label: "Issue", dangerClass: ["WRITES"]}]},
+      requests: {}, send: () => ({state: "done", result: {code: "sample"}})
+    });
+    place.querySelector("button").click();
+  });
+  const code = page.locator(".ws-once code");
+  assert.equal(await code.textContent(), "sample");
+  const field = page.locator('[data-family="specimen.secret"] input');
+  await field.fill("test value");
+  const opener = page.locator('button[data-command="specimen.secret"]');
+  await opener.click();
+  await dialog.locator(".emergency").click();
+  await dialog.waitFor({state: "hidden"});
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const focus = await opener.evaluate(el => document.activeElement === el || document.activeElement.dataset.result === el.dataset.command);
+  assert.ok(!invokes.some(x => x.id === "specimen.secret" && x.decision));
+  await field.fill("new draft");
+  await page.locator("#stop-all").click();
+  assert.equal(await field.inputValue(), "new draft");
+  assert.equal(await code.textContent(), "sample");
+  assert.ok(focus);
+});

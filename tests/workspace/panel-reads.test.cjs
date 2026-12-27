@@ -170,3 +170,31 @@ test("automatic reads", async t => {
     assert.deepEqual(await page.evaluate(() => sent.map(x => x.request.key)), ["one", "two", "two"]);
   });
 });
+
+test("each held action contributes to one refresh", async t => {
+  const check = await fixture(t, () => {
+    mount([command("read", [], undefined, "open"), command("editing", [], undefined, "edit"), command("stop")]);
+  });
+  for (const code of ["done", "unknown", "stale", "conflict"]) {
+    await check(code + " followed by a refusal", async page => {
+      await page.evaluate(code => {
+        host.dispatchEvent(new PointerEvent("pointerdown"));
+        answer("stop", ["unknown", "done"].includes(code) ? {state: code, result: "OK"} : {state: "refused", code});
+        answer("stop", {state: "refused", code: "invalid", reason: "Busy"});
+        dispatchEvent(new PointerEvent("pointerup"));
+      }, code);
+      await page.clock.runFor(10);
+      assert.deepEqual(await page.evaluate(() => sent.map(x => x.id)), ["read", "editing", "read", "editing"]);
+      assert.match(await page.locator("p[data-family=stop]").innerText(), /Busy/);
+    });
+  }
+  await check("two successes", async page => {
+    await page.evaluate(() => {
+      host.dispatchEvent(new PointerEvent("pointerdown"));
+      for (const result of ["first", "second"]) answer("stop", {state: "done", result});
+      dispatchEvent(new PointerEvent("pointerup"));
+    });
+    await page.clock.runFor(10);
+    assert.equal(await page.evaluate(() => sent.length), 4);
+  });
+});
