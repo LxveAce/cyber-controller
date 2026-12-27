@@ -1,3 +1,10 @@
 CCPanel.arrange("scanner-nodes", "boards", {parts: [
-  {omit: "scanners.open"}, {omit: "scanners.close"}
+  {row: [
+    {choose: "scanners.list.boards", by: "pick", label: "Board"},
+    {field: "scanners.save.name"},
+    {press: "scanners.save"}
+  ]},
+  {omit: "scanners.open"}, {omit: "scanners.close"},
+  {omit: "scanners.light"}, {omit: "scanners.bluetooth"},
+  {omit: "scanners.remove"}, {omit: "scanners.restore"}
 ]});

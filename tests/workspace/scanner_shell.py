@@ -10,7 +10,7 @@ import serial
 from src.core import device_manager
 from src.core.qmnode import feed, hub, link, registry, run
 from src.models.device import Device
-from tests.test_qm_link import BOARD, Board, Clock
+from tests.test_qm_link import BOARD, CHILD, Board, Clock
 from tests.workspace import bench, panel_shell
 from tests.workspace import test_wire_broadcast_send as broadcast
 
@@ -76,6 +76,10 @@ class ScannerBoards(broadcast.Boards):
 def told(rig, action):
     if action == "attach":
         rig.attach()
+    elif action == "duplicate":
+        rig.nodes.save(CHILD, name="West", ble=False, led=None)
+    elif action == "refuse":
+        rig.devices["COM7"].refuses["LED"] = "gpio"
     elif action == "unplug":
         rig.conns["COM7"].disconnect()
         rig.links.pump()

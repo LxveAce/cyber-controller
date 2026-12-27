@@ -132,3 +132,89 @@ test("keyboard on a narrow screen", async t => {
   await press(page, "open").waitFor();
   assert.deepEqual(view.errors, []);
 });
+
+
+const choice = page => page.locator('select[data-offer="scanners.list.boards.pick"]');
+const nameField = page => page.locator('[data-field="name"]').first();
+const save = page => page.locator('button[data-command="scanners.save"]:not([data-offer])').first();
+
+test("names, light replies and undo follow the selected board", async t => {
+  const view = await ready(t);
+  const {page} = view;
+  await review(page, "open", /Opens COM7/);
+  await press(page, "close").waitFor();
+  await view.tell("duplicate");
+  await page.reload();
+  const board = choice(page);
+  const name = nameField(page);
+  await board.selectOption("a1b2c3d4e5f6");
+  await name.fill("West");
+  await save(page).tap();
+  await confirm(page).waitFor();
+  assert.match(await page.locator("dialog[open]").textContent(), /Another board has this name: 0a0b0c0d0e0f/);
+  await confirm(page).tap();
+  const row = table(page, "boards").locator('tr[data-path$=".a1b2c3d4e5f6"]');
+  await row.getByText("West", {exact: true}).waitFor();
+  assert.equal(await name.inputValue(), "West");
+  await name.fill("half");
+  await board.selectOption("0a0b0c0d0e0f");
+  await row.locator('button[data-command="scanners.list"]').tap();
+  const light = page.locator('button[data-command="scanners.light"]').filter({hasText:"GPIO 28"});
+  await light.tap();
+  await confirm(page).waitFor();
+  assert.match(await page.locator("dialog[open]").textContent(), /by cable on COM7/);
+  await confirm(page).tap();
+  await light.locator("xpath=ancestor::tr").getByText("Saved", {exact: true}).waitFor();
+  await view.tell("refuse");
+  await review(page, "light", /by cable/);
+  await page.getByText(/The board cannot use that pin/).first().waitFor();
+  assert.ok(await light.locator("xpath=ancestor::tr").getByText("Saved", {exact: true}).isVisible());
+  await review(page, "remove", /Removes the name/);
+  await review(page, "restore", /with the settings it had/);
+  await row.getByText("West", {exact: true}).waitFor();
+  assert.equal(await name.inputValue(), "half");
+  assert.deepEqual(view.errors, []);
+});
+
+
+test("keys alone choose a board, save its name, set a light and undo removal", async t => {
+  const view = await ready(t);
+  const {page} = view;
+  await page.setViewportSize({width: 360, height: 800});
+  const key = value => page.keyboard.press(value);
+  const accept = async () => {
+    await key("Enter");
+    await tabTo(page, confirm(page));
+    await key("Enter");
+  };
+  await tabTo(page, table(page, "ports").locator("tbody tr[data-path]").first());
+  await key("ArrowRight");
+  await accept();
+  await press(page, "close").waitFor();
+  await press(page, "list").waitFor();
+  await tabTo(page, choice(page));
+  await key("ArrowDown");
+  await tabTo(page, nameField(page));
+  await page.keyboard.type("North");
+  await tabTo(page, save(page));
+  await key("Enter");
+  await page.getByText(/The page changed/).first().waitFor();
+  await tabTo(page, save(page));
+  await accept();
+  const board = table(page, "boards").locator("tbody tr[data-path]").first();
+  await board.getByText("North", {exact: true}).waitFor();
+  await tabTo(page, board);
+  await key("Enter");
+  const lights = table(page, "detail.lights");
+  await tabTo(page, lights.locator("tbody tr[data-path]").first());
+  await key("ArrowDown");
+  await key("ArrowRight");
+  await accept();
+  await lights.getByText("Saved", {exact: true}).waitFor();
+  await tabTo(page, press(page, "remove"));
+  await accept();
+  await tabTo(page, press(page, "restore"));
+  await accept();
+  await board.getByText("North", {exact: true}).waitFor();
+  assert.deepEqual(view.errors, []);
+});

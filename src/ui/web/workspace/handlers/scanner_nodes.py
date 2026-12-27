@@ -1,5 +1,7 @@
 """Local scanner board connections and delivery diagnostics."""
 
+import hashlib
+import json
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -7,9 +9,26 @@ from typing import Annotated
 
 from flask import current_app
 
+from src.core.qmnode import controls, registry
+from src.core.qmnode.link import NO_ROUTE
 from src.ui.web.scanners_api import firmware
 
-from ..kit.commands import WRITES, Key, Need, Offer, Panel, Refused, Reply, Shown
+from ..kit.commands import (
+    ERASES,
+    TX,
+    WRITES,
+    Key,
+    Limit,
+    Need,
+    Offer,
+    Panel,
+    Refused,
+    Reply,
+    Shown,
+    Subject,
+    Text,
+    Uncertain,
+)
 
 boards = Panel("scanner-nodes", "boards", "Boards and ports", above="node-stats")
 MENU = ("Tools", "Devices", "Scanner nodes")
@@ -17,7 +36,8 @@ LOCAL = (Need("local", "Local access required."),)
 BOARD = re.compile("[0-9a-f]{12}")
 HIDDEN = Shown(hidden=True)
 UNAVAILABLE = "Scanner service unavailable."
-WAITING = ("save", "remove", "light", "identify", "stop", "restart", "make", "admit", "pair",
+NOT_READY = "Wait for the board to be ready."
+WAITING = ("identify", "stop", "restart", "make", "admit", "pair",
            "close-pairing", "check", "unpair", "forget", "folder")
 BLOCKED = "Not available in this build. No installed handler."
 KINDS = {
@@ -82,6 +102,7 @@ class BoardRow:
     sightings: int
     rejected: int
     lost: int
+    pick: Annotated[Offer, HIDDEN]
 
 
 @dataclass(frozen=True)
@@ -90,6 +111,13 @@ class Line:
     kind: str
     count: int
     meaning: str
+
+
+@dataclass(frozen=True)
+class LightRow:
+    id: str
+    light: Offer
+    setting: str
 
 
 @dataclass(frozen=True)
@@ -114,6 +142,9 @@ class Detail:
     free_memory: Annotated[int | None, Shown(unit="bytes", empty="Not reported")]
     last_note: str
     lines: list[Line]
+    lights: list[LightRow]
+    bluetooth: Offer
+    remove: Annotated[Offer | None, Shown(empty="Not saved.")]
     waiting: Annotated[list[Waiting], Shown(label=BLOCKED, empty="")]
 
 
@@ -135,6 +166,8 @@ class Fleet:
     firmware: Annotated[str | None, Shown(view="scanner-firmware", label="", empty="")]
     others: Annotated[str | None, Shown(label="Other ports", empty="")]
     boards: list[BoardRow]
+    removed: Annotated[str | None, Shown(empty="")]
+    undo: Annotated[Offer | None, Shown(empty="")]
     detail: Annotated[Detail | None, Shown(label="Details", empty="Press Details in a row.")]
     closed: Annotated[list[ClosedLink], Shown(label="Closed links")]
 
@@ -174,7 +207,8 @@ def _board_row(node, selected, stats):
                     listing.select(board=node.id, label="Details", current=node.id == selected),
                     node.id, group, link, node.via or node.port or "—", node.board or UNKNOWN,
                     node.firmware or UNKNOWN, _when(node.last_heard_at), stats.get("sightings", 0),
-                    _rejected(stats.get("lines", {})), node.health.seq_lost)
+                    _rejected(stats.get("lines", {})), node.health.seq_lost,
+                    save.select(id=node.id, label=f"{node.name} ({node.id})"))
 
 
 def _channels(call, key):
@@ -205,7 +239,103 @@ def _detail(call, registry, node, stats, link, operator):
                   node.firmware or UNKNOWN, state, node.country or UNKNOWN, _channels(call, node.id),
                   health.sweeps if reported else None, health.networks if reported else None,
                   health.devices if reported else None, health.free_heap, health.last_note or "—",
-                  lines, waiting)
+                  lines, _lights(node), _bluetooth_offer(node),
+                  remove.offer(id=node.id) if node.saved else None, waiting)
+
+
+@dataclass(frozen=True)
+class Board:
+    id: Annotated[Key, BOARD, HIDDEN]
+
+
+@dataclass(frozen=True)
+class Save(Board):
+    name: Annotated[Text | None, Limit(high=16)]
+
+
+@dataclass(frozen=True)
+class Light(Board):
+    light: Annotated[Key, re.compile("none|(gpio|ws2812),[0-9]{1,2}(,1)?"), HIDDEN]
+
+
+@dataclass(frozen=True)
+class Bluetooth(Board):
+    state: Annotated[Key, re.compile("on|off"), HIDDEN]
+
+
+@dataclass(frozen=True)
+class Restore:
+    mark: Annotated[Key, re.compile("[0-9a-f]{16}"), HIDDEN]
+
+
+def _node(call, request):
+    nodes = _service(call, "node_registry")
+    for node in nodes.snapshot():
+        if node.id == request.id:
+            return nodes, node
+    raise Refused("missing", "That board is no longer listed.")
+
+
+def _subject(kind, key, *facts):
+    data = json.dumps(facts, sort_keys=True).encode()
+    return Subject(kind, key, (("digest", hashlib.sha256(data).hexdigest()),))
+
+
+def _board_subjects(call, request):
+    nodes, node = _node(call, request)
+    route = _service(call, "qm_links").reach(node.id)
+    return (_subject("board", node.id, nodes.saved_row(node.id), node.board, route),)
+
+
+def _checked(call, request):
+    if _board_subjects(call, request)[0].encode() not in call.subjects:
+        raise Refused("stale", "That board changed. Check the selection and try again.")
+    return _node(call, request)
+
+
+def _change(action, *args, **options):
+    try:
+        return action(*args, **options)
+    except registry.Superseded as error:
+        code = "missing" if str(error) == "Nothing to undo." else "conflict"
+        raise Refused(code, str(error)) from error
+    except ValueError as error:
+        raise Refused("conflict", str(error)) from error
+
+
+def _name(request):
+    name = " ".join((request.name or "").split())
+    if "\0" in name:
+        raise Refused("invalid", "Invalid node name", field="name")
+    return name
+
+
+def _check_save(call, request):
+    _node(call, request)
+    _name(request)
+    return {WRITES}, set()
+
+
+def _save_review(call, request):
+    nodes, node = _checked(call, request)
+    name = _name(request)
+    text = (f"Saves {node.id} as {name}." if name else
+            f"Saves {node.id} with no name. It shows as {node.id[-4:].upper()}.")
+    room = nodes.slots()
+    text += (f" Saved {room.total} of {room.total_limit}. Wired {room.wired} of {room.wired_limit}."
+             f" Wireless {room.wireless} of {room.wireless_limit}.")
+    for other in nodes.saved():
+        if other.id != node.id and name and other.name.casefold() == name.casefold():
+            text += f" Another board has this name: {other.id}."
+    return text
+
+
+@boards.action("scanners.save", WRITES, label="Save", menu=MENU, context=("document",),
+               classify=_check_save, subjects=_board_subjects, review=_save_review)
+def save(call, request: Save) -> Status:
+    nodes, node = _checked(call, request)
+    _change(nodes.save, node.id, name=_name(request), ble=node.ble_enabled, led=node.led)
+    return Status("Board saved.")
 
 
 @boards.query("scanners.list", label="Refresh", load="open", context=("document",),
@@ -235,12 +365,14 @@ def listing(call, request: ListBoards) -> Reply[Fleet]:
         else:
             detail = _detail(call, registry, node, stats.get(node.id, {}), opened.get(node.port, {}),
                              operator)
+    removal = registry.removal() if operator else None
     closed = [ClosedLink(f"{c['port']}-{c['at']}", c["port"], c["node_id"] or "—",
                          _when(c["at"]), c["reason"]) for c in reversed(links.closings())]
     return Reply(Fleet(says, ports, None if ports else "/work/devices/firmware?pane=jobs",
                        (f"{others} more ports are not listed: named another firmware, or on a USB "
                         "adapter no scanner board uses. See Devices.") if others else None,
-                       rows, detail, closed), again=2, expires=6)
+                       rows, _removed(removal) if removal else None,
+                       restore.offer(mark=removal.mark) if removal else None, detail, closed), again=2, expires=6)
 
 
 def _check_open(call, request):
@@ -301,3 +433,154 @@ def close_port(call, request: Port) -> Status:
     if not answer["ok"]:
         raise Refused("conflict", answer["reason"])
     return Status(f"Closed {request.port}.")
+
+
+def _light_name(value):
+    if value == "none":
+        return "No light"
+    kind, pin, *_ = value.split(",")
+    return f"{kind.upper()} {pin}"
+
+
+def _lights(node):
+    rows = []
+    for key in registry.light_choices(node.board):
+        saved = node.led == registry._light(key, node.board)
+        offer = light.offer(id=node.id, light=key, label=_light_name(key),
+                            blocked="" if node.link_state == "ready" else NOT_READY)
+        rows.append(LightRow(key, offer, "Saved" if saved else ""))
+    return rows
+
+
+def _check_light(call, request):
+    _, node = _node(call, request)
+    if request.light not in registry.light_choices(node.board):
+        raise Refused("invalid", "This board does not support that light")
+    if node.link_state != "ready":
+        raise Refused("conflict", NOT_READY)
+    return {TX, WRITES}, set()
+
+
+def _light_review(call, request):
+    _, node = _checked(call, request)
+    route = _service(call, "qm_links").reach(node.id)
+    if not route:
+        raise Refused("conflict", NO_ROUTE)
+    how = (f"by radio through hub {route['via']}" if route["via"] else
+           f"by cable on {route['port']}")
+    words = f"Sends the light setting to {node.name} {how}."
+    if not node.saved:
+        words += " It is kept on the board alone."
+    warning = registry.light_warning(node.board, request.light)
+    return words + (" " + warning if warning else "")
+
+
+@boards.action("scanners.light", TX, WRITES, label="Set light", menu=MENU, context=("document",),
+               classify=_check_light, subjects=_board_subjects, review=_light_review)
+def light(call, request: Light) -> Status:
+    nodes, node = _checked(call, request)
+    value = registry._light(request.light, node.board)
+    result = controls.request_control(_service(call, "qm_links"), node.id, "light", value,
+                                      confirmed=True, user=call.user)
+    if result["state"] in ("waiting", "unanswered"):
+        raise Uncertain("State unknown. Check the log before trying again.")
+    if result["state"] != "ok":
+        raise Refused("conflict", result["outcome"])
+    if node.saved:
+        try:
+            nodes.set_light(node.id, value)
+        except ValueError as error:
+            raise Refused("conflict", f"The board saved its light. This computer did not. {error}") from error
+    return Status(result["outcome"])
+
+
+def _bluetooth_reason(node):
+    if not node.saved:
+        return "Save this board first."
+    return "" if "ble" in node.capabilities else "This board reports no Bluetooth."
+
+
+def _bluetooth_offer(node):
+    state = "off" if node.ble_enabled else "on"
+    return bluetooth.offer(id=node.id, state=state, label=f"Bluetooth {state}",
+                           blocked=_bluetooth_reason(node))
+
+
+def _check_bluetooth(call, request):
+    _, node = _node(call, request)
+    if reason := _bluetooth_reason(node):
+        raise Refused("conflict", reason)
+    return {WRITES}, set()
+
+
+def _bluetooth_review(call, request):
+    return ("Saved on this computer. A scan that asks for Bluetooth uses it from its next plan. "
+            "Nothing is sent now.")
+
+
+@boards.action("scanners.bluetooth", WRITES, label="Bluetooth", menu=MENU, context=("document",),
+               classify=_check_bluetooth, subjects=_board_subjects, review=_bluetooth_review)
+def bluetooth(call, request: Bluetooth) -> Status:
+    nodes, node = _checked(call, request)
+    row = nodes.saved_row(node.id)
+    if row is None:
+        raise Refused("conflict", "Save this board first.")
+    _change(nodes.save, node.id, name=row["name"], ble=request.state == "on", led=row.get("led"))
+    return Status(f"Bluetooth {request.state}.")
+
+
+def _check_remove(call, request):
+    _, node = _node(call, request)
+    if not node.saved:
+        raise Refused("conflict", "Not saved.")
+    return {ERASES}, set()
+
+
+def _remove_review(call, request):
+    _, node = _checked(call, request)
+    return (f"Removes the name, Bluetooth and light settings of {node.name} ({node.id}) from "
+            "this computer. The board and its hub are not told. A board that is still linked "
+            "moves to Found.")
+
+
+@boards.action("scanners.remove", ERASES, label="Remove", menu=MENU, context=("document",),
+               classify=_check_remove, subjects=_board_subjects, review=_remove_review)
+def remove(call, request: Board) -> Status:
+    nodes, node = _checked(call, request)
+    _change(nodes.remove, node.id)
+    return Status("Board removed.")
+
+
+def _removed(removal):
+    name = removal.name or removal.id[-4:].upper()
+    return (f"{name} ({removal.id}). Undo is here for every operator until another board "
+            "is removed or the app closes.")
+
+
+def _removal(call, request):
+    nodes = _service(call, "node_registry")
+    row = _change(nodes.removed_row, request.mark)
+    return row, nodes.last_hub() if row.get("last_hub") else None
+
+
+def _check_restore(call, request):
+    _removal(call, request)
+    return {WRITES}, set()
+
+
+def _restore_subjects(call, request):
+    return (_subject("removal", request.mark, *_removal(call, request)),)
+
+
+def _restore_review(call, request):
+    row, hub = _removal(call, request)
+    name = row["name"] or row["id"][-4:].upper()
+    words = f"Saves {name} ({row['id']}) again with the settings it had."
+    return words + (f" {hub} stays the hub." if hub else "")
+
+
+@boards.action("scanners.restore", WRITES, label="Undo remove", menu=MENU, context=("document",),
+               classify=_check_restore, subjects=_restore_subjects, review=_restore_review)
+def restore(call, request: Restore) -> Status:
+    _change(_service(call, "node_registry").restore, request.mark)
+    return Status("Board restored.")

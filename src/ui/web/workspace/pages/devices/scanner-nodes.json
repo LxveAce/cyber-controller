@@ -5,28 +5,6 @@
   "extensions": [],
   "commands": [
     {
-      "id": "scanners.save", "label": "Save", "page": "scanner-nodes",
-      "menuPath": ["Tools", "Devices", "Scanner nodes", "Save"], "shortcut": null,
-      "dangerClass": ["WRITES"], "qualifiers": [],
-      "prerequisites": [],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "scanners.save",
-      "requestSchema": {"id": "string", "kind": "string", "gpio": "string", "active_low": "boolean", "name": "string", "ble": "boolean"},
-      "confirmation": "required",
-      "outputs": [{"type": "status", "redact": []}]
-    },
-    {
-      "id": "scanners.remove", "label": "Remove", "page": "scanner-nodes",
-      "menuPath": ["Tools", "Devices", "Scanner nodes", "Remove"], "shortcut": null,
-      "dangerClass": ["ERASES"], "qualifiers": [],
-      "prerequisites": [],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "scanners.remove",
-      "requestSchema": {"id": "string"},
-      "confirmation": "required",
-      "outputs": [{"type": "status", "redact": []}]
-    },
-    {
       "id": "scanners.identify", "label": "Identify", "page": "scanner-nodes",
       "menuPath": ["Tools", "Devices", "Scanner nodes", "Identify"], "shortcut": null,
       "dangerClass": ["TX"], "qualifiers": [],
@@ -34,17 +12,6 @@
       "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
       "context": ["document"], "handler": "scanners.identify",
       "requestSchema": {"id": "string"},
-      "confirmation": "required",
-      "outputs": [{"type": "status", "redact": []}]
-    },
-    {
-      "id": "scanners.light", "label": "Set light", "page": "scanner-nodes",
-      "menuPath": ["Tools", "Devices", "Scanner nodes", "Set light"], "shortcut": null,
-      "dangerClass": ["TX","WRITES"], "qualifiers": [],
-      "prerequisites": [],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "scanners.light",
-      "requestSchema": {"id": "string", "kind": "string", "gpio": "string", "active_low": "boolean"},
       "confirmation": "required",
       "outputs": [{"type": "status", "redact": []}]
     },
