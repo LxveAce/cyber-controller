@@ -964,3 +964,15 @@ class DriveRecorder:
                 self._check_health()
                 self._flush("stopped" if keep else "discarded")
             return self.session
+
+    def handlers(self):
+        from src.core.field import drive_sources
+
+        channels = dict.fromkeys(feed.channel for spec in drive_sources.DRIVE_SOURCES
+                                 for feed in spec.feeds if feed.keeps is not None)
+        channels[drive_sources.ALERT.channel] = None
+        for channel in channels:
+            handler = getattr(self, "on_" + channel, None)
+            if not callable(handler):
+                raise ValueError(f"No drive handler for {channel}.")
+            yield channel, handler

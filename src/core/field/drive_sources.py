@@ -159,6 +159,11 @@ def families() -> frozenset[str]:
     return frozenset(OTHER_FAMILIES).union(*(spec.families for spec in DRIVE_SOURCES))
 
 
+def reviewed() -> tuple[DriveSourceSpec, ...]:
+    specs = (spec for spec in DRIVE_SOURCES if spec.review)
+    return tuple(sorted(specs, key=lambda spec: spec.country_pattern is None))
+
+
 def source_of(family: str) -> DriveSourceSpec | None:
     return next((spec for spec in DRIVE_SOURCES if family in spec.families), None)
 

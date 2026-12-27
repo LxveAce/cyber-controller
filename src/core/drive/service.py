@@ -12,6 +12,7 @@ from hashlib import sha256
 from threading import RLock
 
 from src.core.aircraft.files import write_drive_files
+from src.core.field import drive_sources, streams
 from src.core.field.codec import (
     Page,
     boolean,
@@ -36,21 +37,13 @@ from src.core.wardrive import (
     wigle_preamble,
 )
 
-from .board_feed import BoardsUnavailable, selected_ports, session_ports
+from .board_feed import session_ports
 from .recorder import DriveRecorder, IgnoreList, _journal, recover
 
-SOURCE_NAMES = ("hostradio", "boards", "scanners", "aircraft", "lora")
-_FAMILIES = {"boards": "board", "scanners": "qm_node", "aircraft": "aircraft", "lora": "lora"}
-_HOST_INPUTS = {"wifi": "host_wifi", "ble": "host_ble", "deep_scan": "deepscan"}
+SOURCE_NAMES = drive_sources.names()
 _PREFS = {
     "drive": ("row_policy", "ignore", "part_rows", "rssi_step", "relog_meters", "relog_seconds"),
     "gps": ("source", "gpsd_host", "gpsd_port"),
-    "hostradio": ("wifi", "ble", "deep_scan", "deep_scan_plan", "deep_scan_adapter",
-                  "wifi_adapters", "wifi_bands", "wifi_pause", "min_rssi", "ble_source",
-                  "ble_random", "ble_interval"),
-    "scanners": ("country", "bands", "ble"),
-    "aircraft": ("source", "max_range_km"),
-    "lora": ("country", "networks", "lorawan"),
 }
 
 
@@ -78,7 +71,7 @@ def saved_boards(store, session):
         return []
     try:
         checkpoint = json.loads(path.read_bytes())
-        rows = _board_rows(checkpoint["boards"])
+        rows = _board_rows(checkpoint[drive_sources.BOARDS.name])
         if (checkpoint["session"]["id"] == session.id
                 and tuple(row["port"] for row in rows) == ports):
             return list(rows)
@@ -107,14 +100,14 @@ class _BoardRecorder(DriveRecorder):
         cursor = 0
         damaged = 0
         while True:
-            page = store.read(session.id, "observations", cursor, 4096)
+            page = store.read(session.id, streams.OBSERVATIONS.name, cursor, 4096)
             for row in page.rows:
                 try:
                     obs = Observation.from_json(row)
                 except ValueError:
                     damaged += 1
                     continue
-                if obs.source.family == "board":
+                if obs.source.family in drive_sources.BOARDS.families:
                     self._seen.add((obs.kind, obs.key))
             if len(page.rows) < 4096:
                 break
@@ -122,7 +115,7 @@ class _BoardRecorder(DriveRecorder):
         return damaged
 
     def on_observation(self, obs):
-        if obs.source.family == "board":
+        if obs.source.family in drive_sources.BOARDS.families:
             # The feed can publish a session-bound sighting before start returns.
             allowed = self.started_ports
             if allowed is None:
@@ -133,7 +126,7 @@ class _BoardRecorder(DriveRecorder):
 
     def _count_boards(self, observations):
         for obs in observations:
-            if obs.source.family != "board":
+            if obs.source.family not in drive_sources.BOARDS.families:
                 continue
             row = self._boards[obs.source.id]
             row[obs.kind] += 1
@@ -157,7 +150,7 @@ class _BoardRecorder(DriveRecorder):
     def boards(self):
         with self._board_lock:
             with self._lock:
-                pending = self._pending["observations"][self._counted:]
+                pending = self._pending[streams.OBSERVATIONS.name][self._counted:]
             self._count_boards(pending)
             self._counted += len(pending)
             return list(self._results())
@@ -166,11 +159,11 @@ class _BoardRecorder(DriveRecorder):
         # The recorder swaps the pending lists under its lock. Keep the raw list
         # until its totals join the same atomic journal as the compacted rows.
         with self._board_lock:
-            pending = self._pending["observations"]
+            pending = self._pending[streams.OBSERVATIONS.name]
             prepared = super()._prepare(state)
             self._count_boards(pending[self._counted:])
             self._counted = 0
-            prepared[0]["boards"] = list(self._results())
+            prepared[0][drive_sources.BOARDS.name] = list(self._results())
             return prepared
 
 
@@ -216,7 +209,7 @@ def _finished_files(store, session, first_part):
         if not part.rows or part.state != "complete":
             cursor += part.rows
             continue
-        page = store.read(session.id, "observations", cursor, part.rows)
+        page = store.read(session.id, streams.OBSERVATIONS.name, cursor, part.rows)
         if page.dropped or len(page.rows) != part.rows:
             raise ValueError("Incomplete drive part.")
         cursor = page.next_cursor
@@ -228,11 +221,11 @@ def _finished_files(store, session, first_part):
         if len(lines) > 2:
             yield f"{session.id}-{part.index}.wigle.csv", ("\n".join(lines) + "\n").encode()
 
-    if session.counts.get("aircraft"):
-        planes = store.read(session.id, "aircraft", 0, 20_000).rows
+    if session.counts.get(streams.AIRCRAFT.name):
+        planes = store.read(session.id, streams.AIRCRAFT.name, 0, 20_000).rows
         yield from write_drive_files(planes, _snapshot_stem(session.id, planes)).items()
     if session.counts.get("mesh"):
-        nodes = store.read(session.id, "mesh_nodes", 0, 20_000).rows
+        nodes = store.read(session.id, streams.MESH_NODES.name, 0, 20_000).rows
         networks = sorted({node["network"] for node in nodes})
         yield from write_mesh_files(nodes, networks, _snapshot_stem(session.id, nodes)).items()
 
@@ -319,8 +312,9 @@ class _DriveUploads:
 def _selection(request):
     if not isinstance(request, dict):
         raise ValueError("Expected a drive request.")
-    names = request.get("sources", [name for name in SOURCE_NAMES if name in request])
-    if not isinstance(names, (list, tuple)) or any(name not in SOURCE_NAMES for name in names):
+    known = drive_sources.names()
+    names = request.get("sources", [name for name in known if name in request])
+    if not isinstance(names, (list, tuple)) or any(name not in known for name in names):
         raise ValueError("Expected a list of known drive sources.")
     if not names:
         raise ValueError("Choose at least one drive source.")
@@ -371,6 +365,12 @@ def _stop_input(name, source, recorder):
         raise RuntimeError(f"{name} did not stop.")
 
 
+def _settings_sources(names):
+    # Explicit devices came first in both validation and saved resume requests.
+    return sorted((spec for spec in drive_sources.DRIVE_SOURCES if spec.name in names),
+                  key=lambda spec: spec.available is None)
+
+
 def _choices(names, drive, inputs, *, active):
     logging = dict(row_policy=drive.get("row_policy", "representative"),
                    part_rows=drive.get("part_rows", 50_000))
@@ -380,15 +380,16 @@ def _choices(names, drive, inputs, *, active):
     else:
         logging["ignore"] = list(entries)
     choices = {"sources": list(names), "drive": logging}
-    for name, key, default in (("scanners", "country", "US"), ("lora", "country", ""),
-                               ("hostradio", "log_hidden", True)):
-        if not active or name in names:
-            choices[name] = {key: inputs.get(name, {}).get(key, default)}
+    for spec in drive_sources.reviewed():
+        if not active or spec.name in names:
+            key, default = spec.review
+            choices[spec.name] = {key: inputs.get(spec.name, {}).get(key, default)}
     return choices
 
 
 class DriveService:
     def __init__(self, ctx):
+        drive_sources.check()
         self._ctx = ctx
         self._lock = RLock()
         self._active: _Drive | None = None
@@ -396,25 +397,21 @@ class DriveService:
 
     def preferences(self) -> dict:
         settings = self._ctx.load_settings()
+        sections = dict(_PREFS)
+        sections.update((spec.name, spec.prefs) for spec in drive_sources.DRIVE_SOURCES if spec.prefs)
         return {name: {k: v for k, v in settings.get(name, {}).items() if k in keys}
-                for name, keys in _PREFS.items()}
+                for name, keys in sections.items()}
 
     def _recording(self, request, selected):
         settings = self.preferences()
-        if "boards" in selected:
-            ports = selected_ports(request.get("boards", {}))
-            if ports:
-                settings["boards"] = {"ports": ports}
-        for name in selected:
-            if name in _PREFS:
-                settings[name].update({key: value for key, value in request.get(name, {}).items()
-                                       if key in _PREFS[name]})
-        if "hostradio" in selected:
-            host = settings["hostradio"]
-            for key in _HOST_INPUTS:
-                host[key] = boolean(host.get(key, key == "wifi"))
-            if not any(host[key] for key in _HOST_INPUTS):
-                raise ValueError("Choose a host radio input.")
+        for spec in _settings_sources(selected):
+            options = request.get(spec.name, {})
+            if spec.chosen:
+                chosen = spec.chosen(options, settings.get(spec.name, {}))
+                if chosen is not None:
+                    settings[spec.name] = chosen
+            elif spec.prefs:
+                settings[spec.name].update((k, v) for k, v in options.items() if k in spec.prefs)
         prefs = settings["drive"]
         prefs.update({key: request[key] for key in _PREFS["drive"] if key in request})
         if prefs.get("row_policy", "representative") not in ("representative", "full"):
@@ -457,13 +454,14 @@ class DriveService:
             status = recon.state() if hasattr(recon, "state") else recon.status()
             if status.get("running") or status.get("active") or status.get("state") == "running":
                 reasons.append("Stop Recon before starting a drive.")
-        if service("alert_watch") is None:
-            reasons.append("alert_watch is not available.")
+        if service(drive_sources.WATCH) is None:
+            reasons.append(f"{drive_sources.WATCH} is not available.")
 
         issues = reasons.copy()
         sources = {}
-        for name in SOURCE_NAMES:
-            reason = _unavailable(service(name))
+        for spec in drive_sources.DRIVE_SOURCES:
+            name = spec.name
+            reason = _unavailable(service(spec.service))
             sources[name] = dict(ok=not reason, reason=reason)
             if name in selected and reason:
                 reasons.append(f"{name}: {reason}")
@@ -478,8 +476,8 @@ class DriveService:
             if not prefs:
                 raise ValueError("Invalid recording preferences.")
             requested = _choices(names, prefs["drive"], prefs, active=False)
-            for name in ("scanners", "lora", "hostradio"):
-                requested[name].update(draft.get(name, {}))
+            for spec in drive_sources.reviewed():
+                requested[spec.name].update(draft.get(spec.name, {}))
             return {
                 "ok": check["ok"],
                 "issues": check["issues"],
@@ -507,29 +505,28 @@ class DriveService:
             session = store.load(id)
             if session.origin == "import" or session.state == "discarded":
                 raise ValueError("This session cannot be resumed.")
-            ports = session_ports(session)
-            names = ["boards" if source.family == "board" else source.id for source in session.sources]
+            names = []
+            for ref in session.sources:
+                spec = drive_sources.source_of(ref.family)
+                if spec is None:
+                    raise ValueError("Expected a list of known drive sources.")
+                names.append(spec.name)
             request = dict(sources=names, row_policy=session.row_policy)
-            if ports:
-                request["boards"] = {"ports": ports}
-            if "hostradio" in names:
-                families = {source.family for source in session.sources}
-                request["hostradio"] = {key: family in families for key, family in _HOST_INPUTS.items()}
+            for spec in _settings_sources(names):
+                if spec.resumed:
+                    options = spec.resumed(session.sources)
+                    if options:
+                        request[spec.name] = options
             return self._begin(request, session)
 
     @staticmethod
     def _sources(names, preferences):
         for name in names:
-            if name == "boards" and name in preferences:
-                for port in preferences[name]["ports"]:
-                    yield SourceRef("board", port, "boards", None, False)
-                continue
-            if name != "hostradio":
-                yield SourceRef(_FAMILIES[name], name, "", None, False)
-                continue
-            for key, family in _HOST_INPUTS.items():
-                if preferences[name][key]:
-                    yield SourceRef(family, name, "", None, False)
+            spec = drive_sources.source(name)
+            if spec.refs:
+                yield from spec.refs(name, preferences.get(name, {}))
+            else:
+                yield SourceRef(spec.families[0], name)
 
     def _begin(self, request, session=None):
         check = self.preflight(request)
@@ -538,9 +535,10 @@ class DriveService:
         service = self._ctx.service
         store = service("drive_store")
         names = check["selected"]
-        ports = check["preferences"].get("boards", {}).get("ports")
-        if ports and set(ports).isdisjoint(service("boards").connected()):
-            raise BoardsUnavailable("Start failed. None of the selected boards is available.")
+        selected = [drive_sources.source(name) for name in names]
+        for spec in selected:
+            if spec.available:
+                spec.available(service(spec.service), check["preferences"].get(spec.name, {}))
         fresh = session is None
         if fresh:
             store.recover_interrupted(lambda db, key: recover(db, key, restore_parts=True))
@@ -564,14 +562,16 @@ class DriveService:
         choices = _choices(names, recorder.prefs, request, active=True)
         drive = _Drive(recorder, ExitStack(), choices, ownership=ownership)
         try:
-            for channel in ("observation", "aircraft", "mesh_node", "mesh_packet", "alert"):
-                handler = getattr(recorder, "on_" + channel)
+            for channel, handler in recorder.handlers():
                 drive.inputs.callback(self._ctx.hub.subscribe(channel, handler))
-            for name in [*names, "alert_watch"]:
-                source = service(name)
-                if name == "alert_watch":
+            for spec in [*selected, None]:
+                if spec is None:
+                    name = drive_sources.WATCH
+                    source = service(name)
                     result = source.start(session.id)
                 else:
+                    name = spec.name
+                    source = service(spec.service)
                     result = source.start(session.id, request.get(name, {}))
                 if result is not None:
                     if result.get("ok") is False:
@@ -579,8 +579,8 @@ class DriveService:
                     if result.get("session_id", session.id) != session.id:
                         raise ValueError(f"{name} is already in use.")
                 drive.inputs.callback(_stop_input, name, source, recorder)
-                if name == "boards" and isinstance(recorder, _BoardRecorder):
-                    recorder.started_ports = result["ports"]
+                if spec is not None and spec.started:
+                    spec.started(recorder, result)
             if fresh:
                 recorder.publish()
                 uploads = _DriveUploads(service("uploads"), store, session)
