@@ -188,6 +188,7 @@ test("offline shell retains notification choices, list reviews and sound assignm
 
     await action("save").focus();
     await press("Enter");
+    await dialog.waitFor();
     await bounds(page);
     await press("Escape");
     await dialog.waitFor({ state: "hidden" });
@@ -295,17 +296,29 @@ test("offline shell retains notification choices, list reviews and sound assignm
     await press("Control+Shift+F12");
     await dialog.waitFor({ state: "hidden" });
     assert.equal(await page.evaluate(() => calls.length), requests);
-    await page.evaluate(() => { window.reply = () => new Promise(resolve => { window.complete = resolve; }); });
-    await action("save").click();
-    await page.waitForFunction(() => window.complete);
-    await press("Control+Shift+F12");
-    await page.evaluate(() => {
-      window.reply = null;
-      complete(Response.json({ prefs: db.prefs, kinds: sample.kinds }));
-    });
-    await root.getByText("Cancelled. Nothing was saved. Save again to review.").waitFor();
-    assert.equal(await dialog.count(), 0);
-    assert.equal(await page.evaluate(() => calls.length), requests + 1);
+    for (const confirmed of [false, true]) {
+      if (confirmed) {
+        await action("save").click();
+        await dialog.waitFor();
+      }
+      await page.evaluate(() => {
+        calls.length = 0;
+        window.complete = null;
+        window.reply = () => new Promise(resolve => { window.complete = resolve; });
+      });
+      if (confirmed) await dialog.getByRole("button", { name: /^Save/ }).click();
+      else await action("save").click();
+      await page.waitForFunction(() => window.complete);
+      await press("Control+Shift+F12");
+      await page.evaluate(() => {
+        window.reply = null;
+        complete(Response.json({ prefs: db.prefs, kinds: sample.kinds }));
+      });
+      await root.getByText("Cancelled. Nothing was saved. Save again to review.").waitFor();
+      await root.locator("fieldset:enabled").waitFor();
+      assert.equal(await dialog.count(), 0);
+      assert.deepEqual(await page.evaluate(() => calls.map(call => call.method)), ["GET"]);
+    }
     await action("save").click();
     await update({ revision: 2, role: "viewer" });
     assert.equal(await dialog.count(), 0);

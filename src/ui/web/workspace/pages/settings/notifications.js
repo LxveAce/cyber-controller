@@ -362,9 +362,14 @@
 
     async function save() {
       const before = stops;
+      // STOP ALL can arrive during either read, when there is no dialog to close.
+      const stopped = () => {
+        if (before === stops) return false;
+        report("Cancelled. Nothing was saved. Save again to review.", true);
+        return true;
+      };
       const latest = await api("prefs");
-      // STOP ALL can arrive during this read, when there is no dialog to close yet.
-      if (before !== stops) return report("Cancelled. Nothing was saved. Save again to review.", true);
+      if (stopped()) return;
       if (!validPreferences(latest)) throw Error();
       const saved = latest.prefs;
       const scalar = {};
@@ -400,6 +405,7 @@
       ];
       review("save", request, "Save preferences?", summary.join("\n"), async () => {
         const current = await api("prefs");
+        if (stopped()) return;
         if (JSON.stringify(current.prefs) !== JSON.stringify(saved)) {
           return report("Preferences changed during review. Save again to review the latest choices.", true);
         }
