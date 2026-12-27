@@ -46,13 +46,13 @@ async function openDesktop(t) {
     const url = new URL(request.url());
     const path = url.pathname;
     if (url.origin !== origin || !(path.startsWith("/work/assets/") ||
-        ["/work/settings/preferences", "/api/work/commands", "/api/work/invoke"].includes(path))) {
+        ["/work/settings/preferences", "/api/work/commands", "/api/work/invoke", "/api/work/describe"].includes(path))) {
       errors.push(path);
       return route.abort();
     }
     const headers = Object.fromEntries(Object.entries(request.headers()).filter(([name]) =>
       name.startsWith("x-workspace-") || ["content-type", "x-csrf-token"].includes(name)));
-    const reply = await send({path, method: request.method(), headers, data: request.postData()});
+    const reply = await send({path: path + url.search, method: request.method(), headers, data: request.postData()});
     if (path === "/api/work/invoke") {
       assert.ok(headers["x-csrf-token"]);
       commands.push({event: request.postDataJSON(), status: reply.status,

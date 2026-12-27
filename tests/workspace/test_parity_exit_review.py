@@ -16,6 +16,7 @@ from src.core.storage import paths
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
 
 PAGE = "/work/settings/preferences"
+DESCRIBE = "/api/work/describe"
 REVIEW = "preferences.reviewExit"
 EXIT = "preferences.saveAndExit"
 FIRST = "20261201-101010-a111"
@@ -166,7 +167,7 @@ def serve(root):
                 reply = dict(closed=len(closed), held=sorted(scans._unsaved))
             else:
                 path = message["path"]
-                assert path in (PAGE, COMMANDS, INVOKE) or path.startswith("/work/assets/")
+                assert path.split("?")[0] in (PAGE, COMMANDS, INVOKE, DESCRIBE) or path.startswith("/work/assets/")
                 response = client.open(path, method=message["method"], headers=message["headers"],
                                        data=message.get("data"))
                 reply = dict(status=response.status_code, contentType=response.content_type,

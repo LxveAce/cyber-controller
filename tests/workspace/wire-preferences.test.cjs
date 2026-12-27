@@ -46,13 +46,13 @@ test("review display changes in the shell and restore only the signed-in profile
       const req = route.request();
       const url = new URL(req.url());
       if (url.origin !== origin || !(url.pathname.startsWith("/work/assets/") ||
-          [path, "/api/work/commands", "/api/work/invoke"].includes(url.pathname))) {
+          [path, "/api/work/commands", "/api/work/invoke", "/api/work/describe"].includes(url.pathname))) {
         errors.push(url.pathname);
         return route.abort();
       }
       const headers = Object.fromEntries(Object.entries(req.headers()).filter(([name]) =>
         ["content-type", "x-csrf-token"].includes(name) || name.startsWith("x-workspace-")));
-      const reply = await request({profile, path: url.pathname, method: req.method(),
+      const reply = await request({profile, path: url.pathname + url.search, method: req.method(),
         environ_overrides: remote ? {REMOTE_ADDR: "192.0.2.1"} : {},
         data: req.postData(), headers});
       if (req.method() === "POST") {
