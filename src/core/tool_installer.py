@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import platform
 import shutil
 import stat
 import subprocess
@@ -31,6 +30,7 @@ import zipfile
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
+from src.core import host_platform as platform
 from src.core.storage import paths
 
 from .crack_pipeline import AIRCRACK, CONVERTER, HASHCAT

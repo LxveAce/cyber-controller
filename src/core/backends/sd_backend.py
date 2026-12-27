@@ -21,7 +21,6 @@ import json
 import logging
 import lzma
 import os
-import platform
 import re
 import stat
 import subprocess
@@ -38,6 +37,7 @@ from typing import BinaryIO, Callable, Dict, List, Mapping, Optional, Tuple
 
 import requests
 
+from src.core import host_platform as platform
 from src.core import kept_files
 from src.core.storage import paths
 

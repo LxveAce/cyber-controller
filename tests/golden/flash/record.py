@@ -25,7 +25,6 @@ import io
 import json
 import lzma
 import os
-import platform
 import re
 import shutil
 import socket
@@ -51,6 +50,7 @@ from src.core import (
     flash_badges,  # noqa: F401 - loaded before a program's start is a stray
     flash_core,
     flash_engine,
+    host_platform,
     kept_files,
     os_catalog,
     profile_loader,
@@ -972,7 +972,7 @@ class _Bench(contextlib.ExitStack):
         self.put(socket, "getaddrinfo", asked_for_a_host)
 
     def _put_the_drives(self) -> None:
-        self.put(platform, "system", lambda: self.computer.platform)
+        self.put(host_platform, "system", lambda: self.computer.platform)
         there, chosen = _UF2_DRIVES[self.request.uf2_drive]
         names = _DRIVES[self.computer.platform]
         self.drives = {names[one]: os.path.join(self.root, "drives", str(one)) for one in there}

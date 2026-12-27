@@ -11,7 +11,7 @@ variable says, whatever ``CC_DATA_DIR`` says. A new folder is a new row of ``PLA
 from __future__ import annotations
 
 import os
-import platform
+import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePath
@@ -241,7 +241,8 @@ def cache_root(*, system: str | None = None, euid: int | None = None,
     macOS and on some Linux setups, and the person whose home that is could swap a folder in it
     between the check and the write.
     """
-    if (platform.system() if system is None else system) not in ("Linux", "Darwin"):
+    posix_cache = sys.platform in ("linux", "darwin") if system is None else system in ("Linux", "Darwin")
+    if not posix_cache:
         return root()
     if (os.geteuid() if euid is None else euid) == 0:
         home = _own_home_of_root() if own_home is None else own_home(0)

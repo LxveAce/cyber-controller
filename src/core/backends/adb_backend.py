@@ -20,7 +20,6 @@ import inspect
 import ipaddress
 import json
 import os
-import platform
 import re
 import shutil
 import subprocess
@@ -37,6 +36,7 @@ from typing import Callable, Dict, Iterator, List, NamedTuple, Optional, Tuple
 import requests
 
 from src.core import downloads, flash_core, kept_files, releases, tool_process
+from src.core import host_platform as platform
 from src.core.storage import paths
 
 Line = Callable[[str], None]

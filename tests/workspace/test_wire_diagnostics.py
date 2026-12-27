@@ -30,7 +30,7 @@ def desktop():
         )]
         stack.enter_context(patch("src.ui.web.diagnostics_api._saved", return_value={}))
         stack.enter_context(patch.object(redaction.Known, "here", return_value=redaction.Known()))
-        stack.enter_context(patch("platform.platform", return_value="Offline"))
+        stack.enter_context(patch.object(diagnostics.host_platform, "description", return_value="Offline"))
         with redirect_stderr(StringIO()):
             app = stack.enter_context(factory())
         app.config["WORKSPACE_ENABLED"] = True

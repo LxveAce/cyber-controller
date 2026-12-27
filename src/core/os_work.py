@@ -6,7 +6,6 @@ import hashlib
 import json
 import logging
 import os
-import platform
 import secrets
 import tempfile
 import threading
@@ -15,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
+from src.core import host_platform as platform
 from src.core import os_catalog
 from src.core.backends import sd_backend as sd
 from src.core.storage import paths

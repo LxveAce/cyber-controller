@@ -47,7 +47,7 @@ VARIABLE = re.compile(r"CC_[A-Z0-9_]+_DIR|CC_DATA_WITHIN|CC_GATE_CONFIG")
 FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 
 #: What the owner may load, and what it may ask of ``os``.
-OWNER_LOADS = {"__future__", "os", "platform", "pwd", "collections.abc", "dataclasses", "pathlib",
+OWNER_LOADS = {"__future__", "os", "sys", "pwd", "collections.abc", "dataclasses", "pathlib",
                "typing"}
 OWNER_ASKS = {"os.environ", "os.path", "os.path.realpath", "os.pathsep", "os.geteuid"}
 #: The calls of ``pathlib`` and of Python itself that make, open or change something.

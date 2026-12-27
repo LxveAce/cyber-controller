@@ -19,7 +19,6 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
-import platform
 import struct
 import subprocess
 import sys
@@ -27,8 +26,8 @@ import tempfile
 import urllib.request
 from typing import Any, Callable, Mapping, Sequence
 
-from src.core import (flash_core, install, relaunch_args, update_exe_format, update_select,
-                      updater)
+from src.core import flash_core, install, relaunch_args, update_exe_format, update_select, updater
+from src.core import host_platform as platform
 from src.version import __version__
 
 log = logging.getLogger(__name__)

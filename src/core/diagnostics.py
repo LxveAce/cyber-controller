@@ -23,7 +23,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import BinaryIO
 
-from src.core import kept_files, redaction
+from src.core import host_platform, kept_files, redaction
 from src.core.command_secrets import REMOVED, without_secrets
 from src.core.report_preview import MAX_ALLOW, _render_scalar, build_preview
 from src.version import __version__
@@ -496,7 +496,7 @@ def _fact_lines(facts: dict, allow: tuple[str, ...]) -> list[_FactLine]:
     """The facts on *allow* one a line, the report's own beneath the caller's, and the names of
     the others in one line with no value. A fact of ``REPORT_FACTS`` is the report's own words,
     its name and its value; any other was handed in."""
-    own = {"app": "Cyber Controller", "version": __version__, "platform": platform.platform(),
+    own = {"app": "Cyber Controller", "version": __version__, "platform": host_platform.description(),
            "python": platform.python_version(), "frozen": bool(getattr(sys, "frozen", False))}
     preview = build_preview({**own, **facts}, allow=allow)
     lines: list[_FactLine] = []
