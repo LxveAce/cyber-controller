@@ -6,6 +6,8 @@ from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from threading import RLock
 
+from src.config import settings
+
 from ..field.codec import integer
 from ..field.node import NodeHealth, ScannerNode
 from ..field.source import SourceRef
@@ -286,10 +288,17 @@ class NodeRegistry:
     def __init__(self, load_settings, patch_settings):
         self._lock = RLock()
         self._patch = patch_settings
-        settings = load_settings().get("scanners")
-        self._saved = _preferences(settings.get("nodes") if isinstance(settings, dict) else None)
+        self._load = load_settings
+        self._saved = self._boards()
         self._seen: dict[str, _Link] = {}
         self._ports: dict[str, _Link] = {}
+
+    def _boards(self, *, editing=False):
+        view = self._load()
+        if editing and isinstance(view, settings.UnconfirmedSettings):
+            raise ValueError(view.message)
+        scanners = view.get("scanners")
+        return _preferences(scanners.get("nodes") if isinstance(scanners, dict) else None)
 
     def limits(self) -> dict:
         return _LIMITS.copy()
@@ -307,7 +316,8 @@ class NodeRegistry:
             link.health = replace(link.health, plan_version=integer(version), plan_state=state)
 
     def set_hub(self, node_id: str | None) -> None:
-        with self._lock:
+        with self._lock, settings._WRITE_LOCK:
+            self._saved = self._boards(editing=True)
             entries = {key: row.copy() for key, row in self._saved.items()}
             for row in entries.values():
                 row.pop("hub", None)
@@ -384,7 +394,8 @@ class NodeRegistry:
             raise ValueError("Expected a twelve-digit lowercase hex node ID")
         if type(ble) is not bool:
             raise ValueError("Bluetooth must be enabled or disabled")
-        with self._lock:
+        with self._lock, settings._WRITE_LOCK:
+            self._saved = self._boards(editing=True)
             link = self._seen.get(node_id)
             row = self._saved.get(node_id, {}).copy()
             if not row:
@@ -400,7 +411,8 @@ class NodeRegistry:
             self._persist({**self._saved, node_id: row})
 
     def remove(self, node_id):
-        with self._lock:
+        with self._lock, settings._WRITE_LOCK:
+            self._saved = self._boards(editing=True)
             if node_id in self._saved:
                 self._persist({key: row for key, row in self._saved.items() if key != node_id})
 

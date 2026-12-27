@@ -9,7 +9,6 @@ from src.core.field.node import ScannerNode
 from src.core.field.observation import Observation
 from src.core.qmnode import feed, registry, wire
 
-
 BOARD = "00112233abcd"
 CHILD = "11223344abcd"
 PORT = "test-port"
@@ -22,8 +21,8 @@ def hello(key=BOARD):
 
 def fleet(rows=()):
     patches = []
-    ctx = SimpleNamespace(load_settings=lambda: {"scanners": {"nodes": list(rows)}},
-                          patch_settings=patches.append)
+    initial = {"scanners": {"nodes": list(rows)}}
+    ctx = SimpleNamespace(load_settings=lambda: patches[-1] if patches else initial, patch_settings=patches.append)
     return registry.build(ctx), patches
 
 

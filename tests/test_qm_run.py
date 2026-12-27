@@ -56,7 +56,8 @@ class Links:
 
 
 def real_registry(*idents):
-    registry = NodeRegistry(lambda: {}, lambda changes: None)
+    saved = {}
+    registry = NodeRegistry(lambda: saved, saved.update)
     for index, ident in enumerate(idents):
         port = f"COM{index + 1}"
         registry.apply(port, wire.Hello(1, ident, "1.3.0", "0.3", 4, 0,

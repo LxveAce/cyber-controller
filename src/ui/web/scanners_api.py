@@ -185,7 +185,10 @@ def register(app, ctx):
     def scanners_remove(node_id):
         if load_registry() is None:
             return _unavailable()
-        registry.remove(node_id)
+        try:
+            registry.remove(node_id)
+        except ValueError as error:
+            return _invalid(str(error))
         return {"ok": True}
 
     @app.route("/api/scanners/nodes/<node_id>/control", methods=["POST"])
