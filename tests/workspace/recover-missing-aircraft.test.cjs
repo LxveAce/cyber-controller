@@ -2,7 +2,7 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const {open} = require("./workspace/panel-page.cjs");
+const {open} = require("./panel-page.cjs");
 
 test("Library reviews staged journals once and keeps completed companions", {timeout: 150000}, async t => {
   const {page, invokes, errors, tell, requests, hold} = await open(t, {path: "/work/capture/library",
