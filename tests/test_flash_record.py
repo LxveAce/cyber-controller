@@ -842,6 +842,12 @@ WITH_IMAGE_TOOL = _writes(
 PACKAGE = File("", "package", "dfu-package.zip", "", "")
 DFU = File("", "firmware", "firmware.dfu", "", "")
 WITH_QFLIPPER = _writes("qFlipper-cli", "-d", "1", "firmware", "<firmware>", files=(DFU,))
+WITH_ADAFRUIT = _writes("adafruit-nrfutil", "dfu", "serial", "-pkg", "<package>", "-p", "PORTX",
+                        "-b", "115200", "-fc", "0", files=(PACKAGE,))
+WITH_NRFUTIL = _writes("nrfutil", "dfu", "usb-serial", "-pkg", "<package>", "-p", "PORTX",
+                       files=(PACKAGE,))
+ALL_PROGRAMS = _found("cc2538-bsl.py", "cc2538-bsl", "hackrf_spiflash", "nrfutil",
+                      "adafruit-nrfutil", "dfu-util", "qFlipper", "qFlipper-cli", IMAGE_TOOL)
 
 
 def _uf2(drive: str) -> tuple[str, Request]:
@@ -859,11 +865,8 @@ def _image_on(drive: str, name: str, packed: str = "") -> Handed:
 
 #: The profile and the request, the computer, and what is then handed over, or the refusal.
 INPUTS = {
-    "adafruit-nrfutil found": (NORDIC, _found("adafruit-nrfutil"), _writes(
-        "adafruit-nrfutil", "dfu", "serial", "-pkg", "<package>", "-p", "PORTX", "-b", "115200",
-        "-fc", "0", files=(PACKAGE,))),
-    "nrfutil found": (NORDIC, _found("nrfutil"), _writes(
-        "nrfutil", "dfu", "usb-serial", "-pkg", "<package>", "-p", "PORTX", files=(PACKAGE,))),
+    "adafruit-nrfutil found": (NORDIC, _found("adafruit-nrfutil"), WITH_ADAFRUIT),
+    "nrfutil found": (NORDIC, _found("nrfutil"), WITH_NRFUTIL),
     "neither found": (NORDIC, Computer(), _unavailable("adafruit-nrfutil")),
     "no switch for qFlipper": (FLIPPER, Computer(), _refuses(
         "Nothing was written. qFlipper-cli, which writes the firmware, was not found on this "
@@ -881,6 +884,8 @@ INPUTS = {
         "/Volumes/BOARD-ONE", "firmware", "firmware.uf2")),
     "two drives, the second chosen": (_uf2("the second of two"), Computer(), _on(
         "F:\\", "firmware", "firmware.uf2")),
+    "UF2 with all programs installed": (_uf2("the second of two"), ALL_PROGRAMS, _on(
+        "F:\\", "firmware", "firmware.uf2")),
     "two drives, none chosen": (_uf2("two, none chosen"), Computer(), _refuses(
         "Nothing was written. More than one board is in bootloader mode: "
         "E:\\ (Model: Stand-in, Board-ID: STAND-IN-0), "
@@ -897,6 +902,8 @@ INPUTS = {
         "drive one", "two.img", ".xz")),
     "another drive": (_image("one.img", "drive two"), Computer(), _image_on(
         "drive two", "one.img")),
+    "image with all programs installed": (_image("one.img", "drive two"), ALL_PROGRAMS,
+                                          _image_on("drive two", "one.img")),
 }
 if os.name == "nt":
     # The app fetches qFlipper on Windows alone, and asks what it fetched for its version.
@@ -918,6 +925,63 @@ def test_each_input_reaches_the_old_path(asked: tuple[str, Request], computer: C
         assert not record.differences(row, expected, handed)
     except record.NotProvidedFor as error:
         raise record.NotProvidedFor(f"{row}: {error}") from error
+
+
+@pytest.mark.parametrize("port", ["LAB42", "LAB47"])
+@pytest.mark.parametrize("asked, expected", [
+    pytest.param(("catsniffer", Request(file="firmware.hex")), _writes(
+        "cc2538-bsl", "-p", "PORTX", "-ewv", "<firmware>",
+        files=(File("", "firmware", "firmware.hex", "", ""),)), id="tools/bsl/CatSniffer"),
+    pytest.param(("mayhem", Request(file="raw.bin")), _writes(
+        "hackrf_spiflash", "-R", "-w", "<file>", files=(File("", "file", "raw.bin", "", ""),)),
+        id="tools/bsl/illegal-tx/PortaPack"),
+    pytest.param(NORDIC, WITH_ADAFRUIT, id="tools/nordic/default"),
+    pytest.param(("golden/flash/tools/nordic/preferred.json", Request(file="dfu-package.zip")),
+                 WITH_NRFUTIL, id="tools/nordic/preferred"),
+    pytest.param(("golden/flash/tools/dfu/usb-dfu.json", Request(file="firmware.dfu")),
+                 _writes("dfu-util", "-a", "0", "-D", "<firmware>", "-R", files=(DFU,)),
+                 id="tools/dfu/USB"),
+    pytest.param(FLIPPER, WITH_QFLIPPER, id="tools/dfu/Flipper"),
+    pytest.param(REALTEK, WITH_IMAGE_TOOL, id="Realtek"),
+])
+def test_the_selected_port_and_program_with_all_programs_installed(
+        monkeypatch, port: str, asked: tuple[str, Request], expected: Handed) -> None:
+    monkeypatch.setattr(record, "PORT", port)
+    profile, request = asked
+    release = record._release_of(profile, rules.Listing("", ()))
+    with record._Bench(Board("", None), request, ALL_PROGRAMS, rules.STORED, release) as bench:
+        handed = bench.what_was_handed(bench.ask(profile))
+    write, = expected.starts
+    args = tuple(port if word == "PORTX" else word for word in write.args)
+    assert handed == expected._replace(starts=(write._replace(args=args),))
+    assert bench.said[-1] == "Flash complete"
+
+
+@pytest.mark.parametrize("asked", [
+    Request(file="whole-image.bin", backup_first=True), Request(job="backup"),
+    Request(job="restore", file="backup.bin"), Request(job="erase"),
+    Request(job="file", file="whole-image.bin"),
+], ids=lambda asked: asked.job)
+@pytest.mark.parametrize("variant", rules.VARIANTS)
+def test_esptool_keeps_the_selected_port_with_all_programs_installed(
+        monkeypatch, asked: Request, variant: Variant) -> None:
+    monkeypatch.setattr(record, "PORT", "LAB42")
+    case = rules.case_of("custom", "", Board("esp32c3", 4), asked, ALL_PROGRAMS)
+    handed = record.run(case, variant, rules.Listing("", ()))
+    assert handed.refused is None
+    assert handed.starts[-1].touches == ("board read" if asked.job == "backup" else "board write")
+    for start in handed.starts:
+        assert start.program == (rules.PACKAGED_ESPTOOL if variant.packaged else rules.ESPTOOL)
+        assert start.args.count("--port") == 1
+        assert start.args[start.args.index("--port") + 1] == "LAB42"
+
+
+def test_a_nordic_zip_without_a_manifest_never_starts_a_write(monkeypatch) -> None:
+    monkeypatch.setattr(record, "_dfu_package", lambda seed: record._zip({"notes.txt": seed}))
+    profile, request = NORDIC
+    case = rules.case_of(profile, "", Board("", None), request, ALL_PROGRAMS)
+    assert record.run(case, rules.STORED, rules.Listing("", ())) == _refuses(
+        'Nothing was written. nrfutil takes an nRF DFU package, and "dfu-package.zip" is an archive.')
 
 
 # The command.
