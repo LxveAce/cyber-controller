@@ -39,6 +39,61 @@ class _Tree:
         return True
 
 
+@pytest.mark.parametrize("case", ["brief", "late cancel", "stays", "stop all", "already gone"])
+def test_after_exit_only_a_remaining_program_is_stopped(monkeypatch, case):
+    tree = _Tree()
+    seen = tool_process.Seen()
+    cancelled = threading.Event()
+    stop = threading.Event()
+    elapsed = 0
+
+    def advance(seconds):
+        nonlocal elapsed
+        elapsed += seconds
+        assert elapsed < 2
+        if case == "late cancel":
+            cancelled.set()
+        if case == "stop all":
+            stop.set()
+        return stop.is_set()
+
+    def gone():
+        return case == "already gone" or (case in ("brief", "late cancel") and elapsed >= .04)
+
+    monkeypatch.setattr(tree, "gone", gone)
+    monkeypatch.setattr(tool_process, "bytes_from", lambda fd: b"")
+    monkeypatch.setattr(tool_process.time, "monotonic", lambda: elapsed)
+    monkeypatch.setattr(tool_process.time, "sleep", advance)
+    monkeypatch.setattr(stop, "wait", advance)
+    with tool_process.for_work(None if case == "brief" else stop):
+        assert tool_process._pass_on(tree, pytest.fail, 5, cancelled=cancelled,
+                                     seen=seen) == (None, True)
+    assert seen.code == 0
+    assert tree.ended == seen.stopped_child == (case in ("stays", "stop all"))
+    if case == "already gone":
+        assert elapsed == 0
+    elif case == "stop all":
+        assert stop.is_set() and elapsed <= tool_process._TICK
+    elif case == "stays":
+        assert 1.33 < elapsed < 2
+    else:
+        assert elapsed >= .04
+        assert cancelled.is_set() == (case == "late cancel")
+
+
+def test_a_work_stop_does_not_wait_out_the_open_pipe(monkeypatch):
+    tree = _Tree()
+    seen = tool_process.Seen()
+    stop = threading.Event()
+    stop.set()
+    monkeypatch.setattr(tool_process, "bytes_from", lambda fd: b"" if tree.ended else None)
+    monkeypatch.setattr(tool_process.time, "sleep", pytest.fail)
+    with tool_process.for_work(stop):
+        assert tool_process._pass_on(tree, pytest.fail, 5, seen=seen) == (
+            tool_process.OUTPUT_HELD, True)
+    assert tree.ended and seen.stopped_child
+
+
 @pytest.mark.parametrize("kind", ["whole", "stop", "silence"])
 def test_no_limit_of_the_tool_is_said_once_it_has_ended(monkeypatch, kind):
     clock = _Clock()

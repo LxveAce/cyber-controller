@@ -33,6 +33,8 @@ GONE_WAIT = 10.0
 #: How long the output of a tool that has ended is still read when something the tool started
 #: holds it open.
 LEFT_OPEN = 1.0
+#: A console host can still be leaving the job just after its program exits.
+_EXIT_GRACE = 1.6
 #: How many reads of 64 KiB what a tool left in its pipe gets, however long they take: a pipe holds
 #: less, so a slow computer loses no line of it.
 _LEFT_READS = 16
@@ -619,6 +621,20 @@ class _Output:
             self._say(self._text)
 
 
+def _gone_after_exit(tree: _Tree, exited: float) -> bool:
+    """Allow a helper to finish. A work stop wakes the wait without changing the parent exit."""
+    stop = getattr(_work, "stop", None)
+    while not tree.gone():
+        left = exited + _EXIT_GRACE - time.monotonic()
+        if left <= 0 or stop_asked():
+            return False
+        if stop is None:
+            time.sleep(min(left, _TICK))
+        else:
+            stop.wait(min(left, _TICK))
+    return True
+
+
 def _pass_on(tree: _Tree, say: Callable[[str], None], silence: float,
              *, whole: Optional[float] = None,
              say_error: Optional[Callable[[str], None]] = None,
@@ -662,7 +678,7 @@ def _pass_on(tree: _Tree, say: Callable[[str], None], silence: float,
             read_what_is_there(ended=True)
             if not any(output.open for output in outputs):
                 break
-            if now - over_since >= LEFT_OPEN:
+            if now - over_since >= LEFT_OPEN or stop_asked():
                 cut = OUTPUT_HELD
                 break
             came = False
@@ -688,7 +704,9 @@ def _pass_on(tree: _Tree, say: Callable[[str], None], silence: float,
             heard = time.monotonic()
         else:
             time.sleep(_TICK)
-    if cut is None or cut is OUTPUT_HELD:
+    if cut is None:
+        gone = _gone_after_exit(tree, over_since)
+    elif cut is OUTPUT_HELD:
         gone = tree.gone()
     if not gone:
         seen.stopped_child = cut is None or cut is OUTPUT_HELD

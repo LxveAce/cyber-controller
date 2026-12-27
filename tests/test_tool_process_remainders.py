@@ -26,7 +26,8 @@ import subprocess, sys, time
 from pathlib import Path
 script, marker, mode, line, code = sys.argv[1:]
 stream = sys.stdout if mode == 'inherited' else subprocess.DEVNULL
-reader = subprocess.Popen([sys.executable, '-c', script, marker, '.01' if mode == 'wait' else '5'],
+pause = {'wait': '.01', 'brief': '.08'}.get(mode, '5')
+reader = subprocess.Popen([sys.executable, '-c', script, marker, pause],
                           stdout=stream, stderr=stream)
 until = time.monotonic() + 10
 while not Path(marker).exists() and time.monotonic() < until:
@@ -44,6 +45,7 @@ sys.exit(int(code))
     ("closed", "", 0, Unknown),
     ("inherited", "Writing\n", 0, Failed),
     ("wait", "Writing\n", 0, Written),
+    ("brief", "Writing\n", 0, Written),
     ("closed", "Writing\nDone\n", 0, Written),
     ("closed", "Writing\nDone", 0, Failed),
     ("inherited", "Writing\nDone\n", 0, Written),
@@ -54,14 +56,18 @@ def test_a_parent_cannot_finish_the_write_of_a_program_the_app_stopped(
     marker = tmp_path / "progress"
     shown = []
     end = by_write(child(_PARENT, _READER, marker, mode, line, code), shown.append)
-    assert marker.read_text() == ("done" if mode == "wait" else "part")
+    finished = mode in ("wait", "brief")
+    assert marker.read_text() == ("done" if finished else "part")
     stages = Stages(writing=("Writing",), stopped_before=("Stop",))
     if "Done" in line:
         stages = Stages(writing=("Writing",), completed=("Done",))
     outcome, notes = _conclude("flash", end, ended=by_exit_code,
                                stages={"put": stages} if line else None, command=("put",))
     assert isinstance(outcome, expected)
-    if mode != "wait":
+    if finished:
+        assert isinstance(end, Ended) and not end.stopped_child
+        assert not any("program" in text and "stopped" in text for text in (*shown, *notes))
+    else:
         assert any("program" in text and "stopped" in text for text in (*shown, *notes,
                                                                         outcome.message))
 
