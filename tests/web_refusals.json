@@ -1745,7 +1745,8 @@
                 "temporary": false,
                 "scheduled_until": null,
                 "placement": "bottom",
-                "complete": true
+                "complete": true,
+                "temporary_until": 0
               },
               "log": {
                 "value": [],
