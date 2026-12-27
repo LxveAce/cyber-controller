@@ -499,9 +499,11 @@
           return;
         }
         if (!approved && descriptor(name).confirmation === "required") {
+          const confirmation = WorkspaceRoutes.confirmationSignal(doc);
           const lines = describe(name, event.request);
           if (name === "queue" || name === "wdgwars") {
             const { result } = await respond(eventFor(name, false), ticket);
+            if (confirmation.aborted) throw new ReviewError("Review cancelled.");
             if (withheld(result) || result?.error !== "confirm_required" || result.queued !== 0) {
               throw new ReviewError("Share review unavailable. Check the queue.");
             }
@@ -513,6 +515,7 @@
             }
           }
           if (generation !== ticket) return;
+          if (confirmation.aborted) throw new ReviewError("Review cancelled.");
           review = { name, opener, event };
           note.textContent = "";
           heading.textContent = name === "queue" ? "Share these files with the selected services?" : label(name);
@@ -585,7 +588,7 @@
       event.preventDefault();
       if (!event.repeat) (provider.value === "wigle" ? upload : wars).click();
     };
-    doc.addEventListener("cancelConfirmation", cancel, { signal: life.signal });
+    doc.addEventListener("cancelConfirmation", () => { if (review) cancel(); }, { signal: life.signal });
     doc.addEventListener("deviceChanged", cancel, { signal: life.signal });
     update(initial);
     return { update, destroy() {

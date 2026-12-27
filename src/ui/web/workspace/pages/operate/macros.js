@@ -618,8 +618,10 @@
         const data = { ...identity(entry), port: board().port, speed: parsed.speed, literal: lineFor(parsed.speed) };
         const values = Object.fromEntries([...inputs].map(([key, input]) => [key, input.value]));
         close();
+        const confirmation = WorkspaceRoutes.confirmationSignal(doc);
         say("Checking the filled request…");
         request("review", data, result => {
+          if (confirmation.aborted) return say("Playback cancelled.");
           const id = classify(result);
           const original = classify(entry);
           if (!id || (original !== "macros.read" && id !== original &&
@@ -786,7 +788,10 @@
       if (event.detail?.documentId === documentId &&
           (event.detail.revision == null || event.detail.revision === current.revision)) select(event.detail.deviceId);
     }, { signal: life.signal });
-    doc.addEventListener("cancelConfirmation", cancel, { signal: life.signal });
+    doc.addEventListener("cancelConfirmation", () => {
+      close();
+      disarm();
+    }, { signal: life.signal });
     page.onkeydown = event => {
       if (event.isComposing || event.altKey || event.metaKey || dialog.open) return;
       if (event.key === "F5" && event.shiftKey && !stop.disabled) {

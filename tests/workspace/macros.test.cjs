@@ -126,6 +126,7 @@ async function mount(page, harness) {
       ...initial, registry, requestStop: frame.requestStop, copy(text) { window.copied = text; },
       async replay(event, inputs) {
         events.push(event);
+        if (event.id === window.hold) await new Promise(resolve => { window.release = resolve; });
         const { id, request } = event;
         let body;
         if (id === "macros.list") body = await (await harness.fetch("/api/macros")).json();
@@ -259,7 +260,11 @@ async function editFlow(page, harness) {
   await area.getByLabel("Name", { exact: true }).fill("Copy");
   await area.getByLabel("Command", { exact: true }).fill("sample status");
   await click("Save · WRITES");
+  await page.evaluate(() => { window.hold = "macros.save"; });
   await dialog.getByRole("button", { name: "Save · WRITES" }).click();
+  await page.keyboard.press("Control+Shift+F12");
+  await page.evaluate(() => { window.hold = null; release(); });
+  assert.match(await area.innerText(), /Saved in the simulation/);
   await click("Save as new · WRITES");
   await dialog.getByRole("button", { name: "Save as new · WRITES" }).click();
   await click("Delete · ERASES");
@@ -284,6 +289,15 @@ async function editFlow(page, harness) {
   await page.keyboard.press("Control+Shift+F12");
   assert.equal(await dialog.count(), 0);
   assert.equal(await page.evaluate(() => events.at(-1).id), "macros.list");
+  await page.evaluate(() => { window.hold = "macros.review"; });
+  await click("Play · READ");
+  await dialog.getByLabel("STATION").fill("synthetic-only");
+  await dialog.getByLabel("NOTE").fill("private-sample");
+  await click("Run · READ");
+  await page.keyboard.press("Control+Shift+F12");
+  await page.evaluate(() => { window.hold = null; release(); });
+  assert.equal(await page.evaluate(() => events.at(-1).id), "macros.review");
+  assert.match(await area.innerText(), /Playback cancelled/);
   assert.equal(await page.evaluate(() => panel.update({ documentId: "example", revision: 2, role: "viewer" })), true);
   assert.equal(await area.locator("fieldset").count(), 0);
   assert.ok(await area.getByRole("button", { name: "Edit", exact: true }).first().isDisabled());

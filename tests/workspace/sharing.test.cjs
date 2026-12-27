@@ -116,6 +116,7 @@ async function mount(page, harness, theme) {
     window.events = [];
     fixture.respond = async event => {
       events.push(event);
+      if (window.hold === event.id) await new Promise(resolve => { window.release = resolve; });
       const { documentId, revision, id, request } = event;
       const results = {
         "sharing.browse": { path: "sample/river.csv" },
@@ -205,8 +206,18 @@ async function exercise(page, harness, theme) {
   await key("Escape");
   assert.ok(await focused(queue));
   assert.equal(await page.evaluate(() => events.some(e => e.request.confirm)), false);
-  await key("Enter");
+  await page.evaluate(() => { window.hold = "sharing.preview"; });
+  await queue.click();
+  await key("Control+Shift+F12");
+  await page.evaluate(() => { window.hold = null; release(); });
+  await page.locator("#hide-results").click();
+  assert.equal(await dialog.count(), 0);
+  await queue.click();
+  await page.evaluate(() => { window.hold = "sharing.queue"; });
   await accept();
+  await key("Control+Shift+F12");
+  await page.evaluate(() => { window.hold = null; release(); });
+  await page.locator("#hide-results").click();
   assert.match(await note(), /1 queued · Pending/);
   assert.equal(await page.evaluate(() => events.filter(e => e.request.confirm).length), 1);
 
