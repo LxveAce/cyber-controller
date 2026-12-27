@@ -113,6 +113,7 @@ from src.ui.web import (
     tool_lines,
     update_install_api,
 )
+from src.ui.web.body_wait import limit_body_wait
 from src.ui.web.json_body import NestedTooDeep
 
 log = logging.getLogger(__name__)
@@ -318,6 +319,7 @@ def create_app(
         # appearance makes one, can share its ``g``, and a copy of its context on another thread
         # shares its ``request``. The end of either would give this lease back too early.
         request_ctx._cc_runtime_lease = lease
+        limit_body_wait(request.environ)
 
     @app.teardown_request
     def _leave_runtime_request(_error):
