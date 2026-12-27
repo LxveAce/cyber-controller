@@ -401,12 +401,14 @@ def test_audio_edit_during_a_long_refusal_keeps_existing_choices(web):
 
 def test_preferences_explains_a_held_change_until_a_successful_save(web):
     settings.save_settings({"alerts": ALERTS})
+    before = on_disk()
     with patch.object(settings, "open", create=True, side_effect=PermissionError("busy")):
         settings.patch_settings({"interface": {"mode": "simple"}})
     reply = web.request("GET", "/api/settings")
     assert reply["recovery"]["state"] == "run_only"
     assert "Save any setting" in reply["recovery"]["message"]
-    assert on_disk()["interface"]["mode"] == "pro"
+    assert on_disk() == before == {"alerts": ALERTS}
+    assert reply["settings"]["interface"]["mode"] == "simple"
     web.request("POST", "/api/settings", json={"updates": {"enabled": False}})
     assert "recovery" not in web.request("GET", "/api/settings")
     assert on_disk()["interface"]["mode"] == "simple"

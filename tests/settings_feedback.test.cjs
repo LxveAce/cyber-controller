@@ -106,7 +106,7 @@ test("the theme loads, saves, and returns on reset", async () => {
   const f = await loaded(block);
   assert.equal(f.el("set-theme").value, "dark");
   f.el("set-save").fire("click"); await flush();
-  assert.equal(f.post().body.interface.theme, "dark");
+  assert.equal(f.post().body.interface, undefined);
   f.post().res(VALID); await flush();
   assert.equal(f.el("set-theme").value, "dark");
   f.el("set-reset").fire("click"); await flush();

@@ -41,7 +41,7 @@ window.CCViews["settings"] = function (ctx) {
   }
 
   // Settings: live read + owner write-back to the real settings store
-  // Hydrates every control from /api/settings, then Save posts the whole form back (secret-free:
+  // Hydrates every control from /api/settings, then Save posts only changed fields (secret-free:
   // the WiGLE token only leaves the box when the user types a NEW one). Gate status stays read-only.
   function chipOn(el) { return !!(el && el.classList.contains("on")); }
   function setChip(el, on) {
@@ -459,27 +459,28 @@ window.CCViews["settings"] = function (ctx) {
     // A blank token must stay out of the request so the stored one survives.
     function gather() {
       var tok = document.getElementById("set-wigle-token");
-      var body = {
-        serial: { default_baud: parseInt(valOf("set-serial-baud"), 10) },
-        flash: {
-          // "auto" -> null (use the firmware's own baud); a number -> explicit override.
-          flash_baud: valOf("set-flash-baud") === "auto" ? null : parseInt(valOf("set-flash-baud"), 10),
-        },
-        interface: { theme: valOf("set-theme") },
-        updates: { enabled: chipOn(document.getElementById("set-updates-enabled")) },
-        safety: {
-          confirm_dangerous: chipOn(document.getElementById("set-confirm-dangerous")),
-          suppress_all_warnings: chipOn(document.getElementById("set-suppress-warnings")),
-          identify_on_connect: chipOn(document.getElementById("set-identify-on-connect")),
-          connect_on_arrival: chipOn(document.getElementById("set-connect-on-arrival")),
-        },
-        security: { secure_container: chipOn(document.getElementById("set-secure-container")) },
-        vault: { dir: valOf("set-vault-dir") },
-      };
-      if (loadout && loadout.edited) body.interface.loadout = loadout.gather();
-      if (portPicker && savedPort !== undefined && portPicker.value !== savedPort) {
-        body.serial.default_port = portPicker.value;
+      var body = {};
+      function changed(section, key, value) {
+        if (lastConfirmed[section][key] === value) return;
+        if (!body[section]) body[section] = {};
+        body[section][key] = value;
       }
+      changed("serial", "default_baud", parseInt(valOf("set-serial-baud"), 10));
+      if (portPicker && savedPort !== undefined) changed("serial", "default_port", portPicker.value);
+      var flash = valOf("set-flash-baud");
+      changed("flash", "flash_baud", flash === "auto" ? null : parseInt(flash, 10));
+      changed("interface", "theme", valOf("set-theme"));
+      if (loadout && loadout.edited) changed("interface", "loadout", loadout.gather());
+      changed("updates", "enabled", chipOn(document.getElementById("set-updates-enabled")));
+      changed("safety", "confirm_dangerous", chipOn(document.getElementById("set-confirm-dangerous")));
+      changed("safety", "suppress_all_warnings", chipOn(document.getElementById("set-suppress-warnings")));
+      changed("safety", "identify_on_connect", chipOn(document.getElementById("set-identify-on-connect")));
+      var arrival = chipOn(document.getElementById("set-connect-on-arrival"));
+      if (arrival !== (lastConfirmed.safety.connect_on_arrival === true)) {
+        changed("safety", "connect_on_arrival", arrival);
+      }
+      changed("security", "secure_container", chipOn(document.getElementById("set-secure-container")));
+      changed("vault", "dir", valOf("set-vault-dir"));
       // Only send the token when the user typed a new one (blank field = leave the stored one alone).
       if (tok && tok.value.trim()) body.uploads = { wigle_token: tok.value.trim() };
       return body;

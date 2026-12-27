@@ -318,7 +318,8 @@ def test_edits_after_a_successful_set_aside_are_reported_as_written(client, path
     assert notice["due"] is False and "run_only" not in notice
     assert saved["ok"] is True and "run_only" not in saved
     assert reset["ok"] is True and "run_only" not in reset
-    assert on_disk(path)["serial"]["default_baud"] == 115200
+    assert "default_baud" not in on_disk(path).get("serial", {})
+    assert S.load_settings()["serial"]["default_baud"] == 115200
     assert on_disk(path)["_disclaimer_ack"] is True
 
 

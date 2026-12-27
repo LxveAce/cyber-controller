@@ -1,7 +1,6 @@
 """Concurrent web writes must preserve preferences acknowledged by another request."""
 from __future__ import annotations
 
-import json
 import threading
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -146,7 +145,7 @@ def test_update_completion_preserves_concurrent_settings(updates_app, store, res
             "updates": {"enabled": False}, "uploads": {"wigle_token": "new-fixture-token"}}
         saved = post(env.app, "/api/settings", body)
         assert saved.status_code == 200
-        acknowledged = json.loads(store.read_text(encoding="utf8"))
+        acknowledged = settings.load_settings()
     finally:
         env.fetch.release.set()
         result = settle(thread, outcome)

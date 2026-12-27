@@ -11,12 +11,21 @@ import os
 import stat
 import threading
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from pathlib import Path
 from typing import Any
 
-from src.config.settings_schema import DEFAULTS, SETTINGS, SettingsView, older, settled
+from src.config.settings_schema import (
+    BY_NAME,
+    DEFAULTS,
+    SETTINGS,
+    Setting,
+    SettingsView,
+    older,
+    settled,
+)
 from src.core.storage import paths
 from src.security.win_acl import owner_only, secure_dir
 
@@ -47,16 +56,22 @@ class MapEdits(dict[str, Any]):
 
 
 def _deep_merge(base: dict[str, Any], override: dict[str, Any], *,
-                pending: bool = False) -> dict[str, Any]:
+                pending: bool = False, follow: Iterable[Setting] = ()) -> dict[str, Any]:
     """Return a new dict with override applied one level deep. Missing section keys keep
     their defaults. Preserve unknown top-level keys for forward compatibility.
     """
     merged = copy.deepcopy(base)
+    for row in follow:
+        fields = merged.get(row.section) if row.section else merged
+        if isinstance(fields, dict) and row.key in fields:
+            del fields[row.key]
+            if row.section and not fields:
+                del merged[row.section]
     for key, changes in override.items():
         section = merged.get(key)
         if not isinstance(changes, dict):
             # Ignore malformed sections such as a null serial setting.
-            if not isinstance(section, dict):
+            if not isinstance(section, dict) or isinstance(DEFAULTS.get(key), bool):
                 merged[key] = changes
             continue
         if not isinstance(section, dict):
@@ -318,7 +333,7 @@ def last_change_written() -> bool:
 
 
 def save_settings(settings: dict[str, Any]) -> None:
-    """Merge settings over DEFAULTS and write complete JSON with mode 0600. Create the
+    """Replace the file with these choices, without adding defaults. Create the
     directory if needed. Serialize writers in this process and replace the file
     atomically via a temporary file. Use patch_settings for read-modify-write.
 
@@ -330,25 +345,42 @@ def save_settings(settings: dict[str, Any]) -> None:
     patch_settings(settings, reset=True)
 
 
-def patch_settings(changes: dict[str, Any], *, reset: bool = False) -> dict[str, Any]:
-    """Apply a caller-validated section patch and return the result. Hold the settings
-    lock across load, merge and write. Preserve omitted keys and accept explicit nulls.
-    reset=True starts from defaults and drops saved extras. Separate load_settings and
-    save_settings calls aren't transactional. The lock doesn't coordinate other
-    processes.
-    """
+class SettingsHeld(RuntimeError):
+    """A refused file can hold an edit for this run, but cannot forget a saved choice."""
+
+
+def patch_settings(changes: dict[str, Any], *, follow: Iterable[str] = (),
+                   reset: bool = False) -> dict[str, Any]:
+    """Change only the supplied members. Following a default removes its saved override."""
+    if older(changes):
+        # A caller passing an older snapshot must not mark new choices as frozen defaults.
+        changes = {**changes, "serial": changes["serial"].copy()}
+        del changes["serial"]["timeout"]
+    following = []
+    for name in follow:
+        row = BY_NAME.get(name)
+        if row is None:
+            raise ValueError(f"Unknown setting: {name}")
+        fields = changes.get(row.section, {}) if row.section else changes
+        if not isinstance(fields, dict) or row.key in fields:
+            raise ValueError(f"Cannot set and follow the same setting: {name}")
+        following.append(row)
+
     settings_file = paths.file("settings")
     with _WRITE_LOCK:
         current = load_settings()
         if settings_file in _NOT_TO_WRITE and not isinstance(current, UnconfirmedSettings):
-            current = load_settings()
-        committed = _deep_merge({} if reset else _with_edits(settings_file), changes)
+            load_settings()
         if settings_file in _NOT_TO_WRITE:
+            if following:
+                raise SettingsHeld("The settings file could not be opened. Try again.")
             previous, previous_reset = _PENDING_EDITS.get(settings_file, ({}, False))
             held = _deep_merge({} if reset else previous, copy.deepcopy(changes), pending=True)
             _PENDING_EDITS[settings_file] = (held, reset or previous_reset)
         else:
-            _save_settings_unlocked(committed)
+            raw = {} if reset else _with_edits(settings_file)
+            committed = _deep_merge(raw, changes, follow=following)
+            _save_settings_unlocked(settings_file, committed)
             _WRITTEN.add(settings_file)
             if settings_file in _KEPT_AS:
                 _SAVED_AFTER_RECOVERY.add(settings_file)
@@ -383,16 +415,14 @@ def reset_settings() -> tuple[dict[str, Any], list[str], int]:
         return committed, [name[:80] for name in names[:64]], max(0, len(names) - 64)
 
 
-def _save_settings_unlocked(settings: dict[str, Any]) -> None:
-    settings_file = paths.file("settings")
-    merged = _deep_merge(DEFAULTS, settings)
+def _save_settings_unlocked(settings_file: Path, settings: dict[str, Any]) -> None:
     # Windows needs an owner-only ACL because chmod cannot enforce these permissions.
     secure_dir(settings_file.parent)
 
     tmp_path = settings_file.with_suffix(".json.tmp")
     try:
         with open(tmp_path, "w", encoding="utf-8") as fh:
-            json.dump(merged, fh, indent=2)
+            json.dump(settings, fh, indent=2)
             # os.replace can commit the rename before the data reaches disk. Flush first so
             # power loss cannot leave a zero-filled settings file and reset every preference.
             fh.flush()

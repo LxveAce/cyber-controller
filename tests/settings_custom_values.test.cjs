@@ -186,13 +186,12 @@ test("a stored baud the page does not list loads an enabled form and shows as a 
   assert.deepEqual(f.depths, ["simple"], "the stored depth is shown with the rest of the settings");
 });
 
-test("saving with the custom value untouched sends it back unchanged", async () => {
+test("untouched custom speeds stay out of the patch", async () => {
   const f = await loaded(settings(250000, 74880));
   f.el("set-save").fire("click");
   await flush();
   const body = f.posts()[0].body;
-  assert.equal(body.serial.default_baud, 250000);
-  assert.equal(body.flash.flash_baud, 74880);
+  assert.deepEqual(Object.keys(body), []);
 });
 
 test("the custom value can be changed, and it leaves the list once the change is saved", async () => {
@@ -218,7 +217,7 @@ test("listed values and Auto select their own option without adding one", async 
   assert.equal(selected(f.el("set-flash-baud")).value, "auto");
   f.el("set-save").fire("click");
   await flush();
-  assert.equal(f.posts()[0].body.flash.flash_baud, null);
+  assert.equal(f.posts()[0].body.flash, undefined);
 });
 
 for (const rate of [19200, 38400, 57600]) {
@@ -229,7 +228,13 @@ for (const rate of [19200, 38400, 57600]) {
     assert.equal(selected(serial).text, String(rate));
     f.el("set-save").fire("click");
     await flush();
-    assert.equal(f.posts()[0].body.serial.default_baud, rate);
+    assert.equal(f.posts()[0].body.serial, undefined);
+    f.posts()[0].res(settings(115200, null));
+    await flush();
+    serial.selectedIndex = serial.options.findIndex(o => o.text === String(rate));
+    f.el("set-save").fire("click");
+    await flush();
+    assert.equal(f.posts()[1].body.serial.default_baud, rate);
   });
 }
 
@@ -263,7 +268,7 @@ test("the identify switch loads off, and a save sends what the person set", asyn
   assert.equal(chip.getAttribute("aria-checked"), "false");
   f.el("set-save").fire("click");
   await flush();
-  assert.equal(f.posts()[0].body.safety.identify_on_connect, false);
+  assert.equal(f.posts()[0].body.safety, undefined);
 
   f.posts()[0].res(settings(115200, null));
   await flush();
@@ -272,4 +277,35 @@ test("the identify switch loads off, and a save sends what the person set", asyn
   f.el("set-save").fire("click");
   await flush();
   assert.equal(f.posts()[1].body.safety.identify_on_connect, true);
+});
+
+test("retry posts only the edited switch and keeps a speed changed elsewhere", async () => {
+  const f = await loaded(settings(115200, null));
+  f.el("set-identify-on-connect").fire("click");
+  const other = settings(250000, null);
+  for (const attempt of [0, 1]) {
+    f.el("set-save").fire("click");
+    await flush();
+    const post = f.posts()[attempt];
+    assert.deepEqual(JSON.parse(JSON.stringify(post.body)), { safety: { identify_on_connect: true } });
+    if (!attempt) post.rej(500);
+    else {
+      Object.assign(other.settings.safety, post.body.safety);
+      post.res(other);
+    }
+    await flush();
+  }
+  assert.equal(selected(f.el("set-serial-baud")).value, "250000");
+  assert.equal(f.el("set-identify-on-connect").getAttribute("aria-checked"), "true");
+});
+
+test("choosing Auto and entering a token sends just those changes", async () => {
+  const f = await loaded(settings(115200, 230400));
+  f.el("set-flash-baud").selectedIndex = 0;
+  f.el("set-wigle-token").value = "  synthetic  ";
+  f.el("set-save").fire("click");
+  await flush();
+  assert.deepEqual(JSON.parse(JSON.stringify(f.posts()[0].body)), {
+    flash: { flash_baud: null }, uploads: { wigle_token: "synthetic" },
+  });
 });
