@@ -20,7 +20,8 @@ function fixture() {
       {name: "sift", type: "sift"}, {name: "detail", type: "key", nullable: true, hidden: true},
       {name: "boards", type: "list", of: {type: "board"}}
     ]},
-    {id: "stop", family: "stop", load: "press", request: [], result: {type: "string"}}
+    {id: "stop", family: "stop", load: "press",
+      request: [{name: "detail", type: "key", hidden: true, missing: "Choose a job."}], result: {type: "string"}}
   ];
   const host = document.querySelector("main");
   window.sent = [];
@@ -37,6 +38,11 @@ function fixture() {
     }, destroy() { alive--; }};
   });
   window.rows = Array.from({length: 100}, (_, i) => ({id: "r" + i, name: "Row " + i, level: i}));
+  window.running = (name = "Alpha", job = "job1") => ({...rows[0], name,
+    open: {$offer: "read", fixed: {detail: name}, label: "Details", grade: "", select: true},
+    run: {$run: job, state: "Running", stop: {$offer: "stop", label: "STOP", grade: "",
+      fixed: {detail: name + "/" + job}}}
+  });
   window.answer = (rows, total = rows.length) => ({state: "done", result: {
     items: {rows, total}, alerts: [], ports: [80, 443]
   }});
@@ -64,9 +70,7 @@ function fixture() {
 }
 
 test("replies to a described panel", async t => {
-  let chromium;
-  try { ({chromium} = require("playwright-core")); }
-  catch { return t.skip("Playwright unavailable"); }
+  const {chromium} = require("playwright-core");
   const browser = await chromium.launch({channel: "chrome", headless: true,
     ignoreDefaultArgs: ["--hide-scrollbars"], args: ["--disable-background-networking"]});
   t.after(() => browser.close());
@@ -85,6 +89,141 @@ test("replies to a described panel", async t => {
     await page.evaluate(fixture);
     await run(page);
     assert.deepEqual(errors, []);
+  });
+
+  const warning = "This row changed while you pressed. Nothing was sent. Press again.";
+  const stop = ".ws-run button", details = "td > button[data-offer]";
+  for (const mode of ["sideways scroll", "320 pixels", "filter", "sort past viewport", "edit",
+                      "failed read", "held order"]) {
+    await check("STOP keeps its board and job after " + mode, async page => {
+      await page.setViewportSize({width: mode === "320 pixels" ? 320 : 520, height: 800});
+      await page.evaluate(mode => {
+        const list = [running("Zulu", "job1"), ...rows.slice(1)];
+        reply(answer(list, mode === "failed read" ? 500 : list.length));
+        if (mode === "sideways scroll") {
+          show(list.map(row => row.id === "r1" ? {...row, name: "W".repeat(48)} : row));
+          port().scrollLeft = port().scrollWidth;
+        }
+        if (mode === "sort past viewport") head().click();
+        if (mode === "edit") document.querySelector("input[type=checkbox]").click();
+        if (mode === "failed read") { window.next = {state: "lost"}; head().click(); }
+      }, mode);
+      if (mode === "filter") await page.locator("input[type=search]").fill("Row 7");
+      if (mode === "held order") {
+        await page.locator("tbody td").first().hover();
+        await page.evaluate(() => show([...rows.slice(1), running("Zulu", "job1")]));
+        assert.match(await page.locator(".ct-line").innerText(), /order held/);
+      }
+      if (mode === "sideways scroll") assert.ok(await page.evaluate(() => port().scrollLeft > 0));
+      const hit = await page.evaluate(selector => {
+        const button = document.querySelector(selector);
+        if (!button || button.disabled) return null;
+        const rect = button.getBoundingClientRect();
+        const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
+        return document.elementFromPoint(x, y) === button ? {x, y} : null;
+      }, stop);
+      assert.ok(hit, "STOP reachable without scrolling");
+      await page.mouse.click(hit.x, hit.y);
+      assert.deepEqual(await page.evaluate(() => sent.filter(action => action.id === "stop")),
+        [{id: "stop", request: {detail: "Zulu/job1"}}]);
+      const strip = page.locator(".ct-stops");
+      assert.equal(await strip.count(), 1);
+      assert.match(await strip.innerText(), /Zulu.*job1/);
+      assert.equal(await page.locator(".ct-scroll .ws-run button").count(), 0);
+    });
+  }
+
+  await check("many live runs have a count and their own scroll area", async page => {
+    await page.setViewportSize({width: 320, height: 600});
+    await page.evaluate(() => show(rows.map((row, i) => ({...running(row.name, "job" + i), id: row.id}))));
+    const strip = page.locator(".ct-stops");
+    assert.equal(await strip.locator("button").count(), 100);
+    assert.match(await strip.innerText(), /100 live runs/);
+    assert.ok(await strip.locator(".ct-runs").evaluate(list => list.scrollHeight > list.clientHeight &&
+      list.scrollWidth === list.clientWidth && !list.closest(".ct-scroll")));
+    await strip.locator("button").last().click();
+    assert.equal(await page.evaluate(() => sent[0].request.detail), "Row 99/job99");
+  });
+
+  for (const [name, selector, board, delay, key] of [
+    ["STOP at the draw limit", stop, "Charlie", 2010],
+    ["long STOP", stop, "Charlie", 2198],
+    ["long Details", details, "Charlie", 2195],
+    ["new job on the same board", stop, "Alpha", 2198],
+    ["same Details offer, different job", details, "Alpha", 750],
+    ["queued replacement", stop, "Charlie", 150],
+    ["Space on STOP", stop, "Alpha", 2100, "Space"],
+    ["Enter on Details", details, "Charlie", 100, "Enter"],
+    ["Enter on the row", "tbody tr", "Alpha", 100, "Enter"]
+  ]) {
+    await check(name + " cannot act on a replacement", async page => {
+      await page.evaluate(() => { show([running()]); window.next = answer(rows); });
+      const target = page.locator(selector);
+      if (key) { await target.focus(); await page.keyboard.down(key); }
+      else { await target.hover(); await page.mouse.down(); }
+      await page.evaluate(board => show([running(board, "job2")]), board);
+      await page.clock.runFor(delay);
+      if (key) await page.keyboard.up(key);
+      else await page.mouse.up();
+      await page.clock.runFor(1);
+      assert.deepEqual(await page.evaluate(() => sent), []);
+      assert.equal(await page.locator(".cc-table .ws-warning").innerText(), warning);
+      await page.locator(stop).click();
+      assert.deepEqual(await page.evaluate(() => sent), [{id: "stop", request: {detail: board + "/job2"}}]);
+    });
+  }
+
+  await check("a press holds the table for exactly two seconds while STOP stays current", async page => {
+    await page.evaluate(() => show([running()]));
+    await page.locator(details).hover();
+    await page.mouse.down();
+    await page.evaluate(() => show([running("Charlie", "job2")]));
+    await page.clock.runFor(750);
+    assert.equal(await page.evaluate(() => first()), "Alpha");
+    assert.equal(await page.locator(".ct-stops").count(), 1);
+    assert.match(await page.locator(".ct-stops").innerText(), /Charlie.*job2/);
+    await page.clock.runFor(1249);
+    assert.equal(await page.evaluate(() => first()), "Alpha");
+    await page.clock.runFor(1);
+    assert.equal(await page.evaluate(() => first()), "Charlie");
+    await page.mouse.up();
+    assert.deepEqual(await page.evaluate(() => sent), []);
+  });
+
+  await check("a replacement between release and click cancels the press", async page => {
+    await page.evaluate(() => {
+      show([running()]);
+      window.addEventListener("pointerup", () => show([running("Charlie", "job2")]), {once: true});
+    });
+    await page.locator(stop).click();
+    assert.deepEqual(await page.evaluate(() => sent), []);
+    assert.equal(await page.locator(".cc-table .ws-warning").innerText(), warning);
+  });
+
+  await check("a lost poll retries the original read after an edit and caps its delay", async page => {
+    await page.evaluate(() => {
+      reply({...answer([rows[0]]), again: 1});
+      window.next = new Promise(resolve => window.finish = resolve);
+    });
+    await page.clock.runFor(1000);
+    await page.evaluate(() => {
+      document.querySelector("input[type=checkbox]").click();
+      finish({state: "lost"});
+      window.next = {state: "lost"};
+    });
+    let count = 1;
+    for (const delay of [2, 4, 8, 10, 10]) {
+      await page.clock.runFor(delay * 1000 - 1);
+      assert.equal(await page.evaluate(() => sent.length), count);
+      if (count === 5) await page.evaluate(() => { window.next = answer([rows[1]]); });
+      await page.clock.runFor(1);
+      assert.equal(await page.evaluate(() => sent.length), ++count);
+    }
+    assert.ok(await page.evaluate(() => sent.every(action => action.request.boards.length === 0)));
+    assert.equal(await page.evaluate(() => first()), "Row 1");
+    assert.equal(await page.locator("[data-result=read]").getAttribute("data-stale"), "true");
+    await page.clock.runFor(12000);
+    assert.equal(await page.evaluate(() => sent.length), count);
   });
 
   await check("a different detail keeps a visible selection in place", async page => {
@@ -166,7 +305,7 @@ test("replies to a described panel", async t => {
   await check("a run leaves room to click Stop and read the grade", async page => {
     await page.evaluate(() => show([{...rows[0],
       open: {$offer: "read", fixed: {}, grade: "lab-only", label: "Inspect contents"},
-      run: {state: "Running", stop: {$offer: "stop", label: "Stop task", grade: "", fixed: {}}}
+      run: {state: "Running", stop: {$offer: "stop", label: "Stop task", grade: "", fixed: {detail: "r0"}}}
     }]));
     const stop = page.locator(".ws-run button");
     assert.ok(await stop.evaluate(button => {
