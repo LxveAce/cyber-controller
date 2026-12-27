@@ -234,6 +234,16 @@ dialog .caption { position: sticky; top: 0; padding: 0 0 8px; }
   footer { padding: 4px; }
   #live-status > * { border: 0; padding-left: 0; }
 }
+@media (max-width: 640px) and (max-height: 480px) {
+  /* Leave a touch row below the receipt even when the radio warning is present. */
+  #workspace[data-density="touch"]:has(#receipts:not([hidden])) {
+    #toolbar { flex-wrap: nowrap; }
+    #tools { flex-basis: 0; }
+    .instruments { flex: 1.5; }
+    #dock, footer { max-height: calc(var(--control) + 2px); overflow: auto; }
+    footer { padding-block: 0; }
+  }
+}
 @media (forced-colors: active) {
   :focus-visible { outline-color: Highlight; }
   [aria-disabled="true"] { color: GrayText; opacity: 1; }

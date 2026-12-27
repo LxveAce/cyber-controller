@@ -74,7 +74,8 @@ function shell() {
     const initial = { documentId: "choices", revision: 1, page: "Preferences",
       breadcrumb: "Settings / Preferences", session: "Sample session", connected: false };
     const frame = WorkspaceFrame.mount(document, { initial });
-    document.querySelector(".stage").textContent = "Settings";
+    window.testFrame = frame;
+    document.querySelector(".stage").firstChild.textContent = "Settings ";
     const values = new Map();
     window.calls = [];
     window.options = {
@@ -99,6 +100,54 @@ function shell() {
     await view.ready;
   } };
 }
+
+test("STOP ALL leaves room for the radio warning and a touch control at 512 by 384", async t => {
+  const { chromium } = require("playwright-core");
+  const browser = await chromium.launch({ channel: "chrome", headless: true,
+    args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
+  t.after(() => browser.close());
+  for (const size of ["normal", "largest"]) {
+    for (const dock of [false, true]) {
+      await t.test(size + (dock ? " with dock" : " without dock"), async () => {
+        await withOfflinePage(browser, { viewport: { width: 512, height: 384 } }, shell(), async page => {
+          await page.locator("#pref-size").selectOption(size);
+          await page.evaluate(async dock => {
+            document.body.dataset.density = "touch";
+            document.querySelector("#tools").innerHTML = "<button>Detach</button>";
+            if (dock) document.querySelector("#dock").innerHTML = "<div><button>Alerts</button></div><button>Clear</button>";
+            testFrame.update({ ...options, revision: 2, connected: true });
+            const warn = () => {
+              const at = Date.now() / 1000;
+              const value = { still_running: [{ port: "demo", what: ["survey"] }] };
+              testFrame.setStatus({ at, safety: { at, good_for: 30, value } });
+            };
+            if (dock) warn();
+            await testFrame.requestStop();
+            if (!dock) warn();
+          }, dock);
+          assert.match(await page.locator("#field-safety-root").innerText(), /demo/);
+          assert.match(await page.locator("#stop-status").innerText(), /Latest request/);
+          const clipped = await page.evaluate(() => {
+            const doc = document.querySelector("#document");
+            const row = document.querySelector("#pref-size");
+            doc.scrollTop += row.getBoundingClientRect().top - doc.getBoundingClientRect().top
+              - (doc.clientHeight - row.offsetHeight) / 2;
+            return ["#stop-all", "#field-safety-root span", "#field-safety-root button",
+              "#stop-status", "#hide-results", "#pref-size"].filter(selector => {
+              const node = document.querySelector(selector);
+              const box = node.getBoundingClientRect();
+              return [box.top + 1, box.bottom - 1].some(y =>
+                !node.contains(document.elementFromPoint(box.left + box.width / 2, y)));
+            });
+          });
+          assert.deepEqual(clipped, []);
+          await page.locator("#receipts").press("End");
+          await page.waitForFunction(() => document.querySelector("#receipts").scrollTop > 0);
+        });
+      });
+    }
+  }
+});
 
 async function bounds(page) {
   const overflow = await page.evaluate(() => {
