@@ -1039,7 +1039,6 @@
     }
 
     const partsOf = new WeakMap();
-    const cells = new WeakMap();
     const offerType = {type: "offer"};
     function dispose(entry) {
       giveFocus(entry.node, entry.path);
@@ -1287,6 +1286,14 @@
         for (const press of presses.values()) check(press);
       }
 
+      body.oncopy = event => {
+        const tr = doc.activeElement.closest("tr");
+        if (!body.contains(tr) || !win.getSelection().isCollapsed) return;
+        const text = Array.from(tr.cells, td => td.firstChild?.dataset?.offer ?
+          Array.from(td.children, node => node.textContent).join("\t") : td.textContent);
+        event.clipboardData.setData("text/plain", text.join("\t"));
+        event.preventDefault();
+      };
       function open(tr) {
         const first = tr.querySelector("[data-offer]");
         if (first?.dataset.openRow && !first.disabled) first.click();
@@ -1319,19 +1326,27 @@
           if (field.of.type === "offer") return offerText(value);
           return runText(field.of.shown?.label || "", value);
         },
-        cell(row, field, before) {
-          const value = row[field.name];
-          if ((value == null && !field.of.shown?.view) || absent(value)) return null;
-          const at = field.of.type === "offer" ? path : path + "." + row.id;
-          const shown = field.of.type === "run" && value?.stop ? {...value, stop: null} : value;
-          const entry = render(cells.get(before), shown, field.of, at + "." + field.name);
-          cells.set(entry.node, entry);
-          return entry.node;
+        cell(td, row, fields, saved) {
+          reconcile(td, put => {
+            for (const {name, of} of fields) {
+              const value = row[name];
+              if (value == null && !of.shown?.view) continue;
+              const at = of.type === "offer" ? path : path + "." + row.id;
+              put(of.type === "run" && value?.stop ? {...value, stop: null} : value, of, at + "." + name);
+            }
+          });
+          for (const button of td.querySelectorAll("button")) {
+            button.tabIndex = button === doc.activeElement ? 0 : -1;
+            if (saved) {
+              if (button === doc.activeElement) td.parentNode.focus({preventScroll: true});
+              if (button.dataset.offer) button.dataset.blocked = "This row is gone.";
+              else saved.set(button, {disabled: button.disabled, title: button.title});
+              button.disabled = true;
+              button.title = "This row is gone.";
+            }
+          }
         },
-        release(child) {
-          const entry = cells.get(child);
-          if (entry) { dispose(entry); cells.delete(child); }
-        },
+        release: td => reconcile(td, () => {}),
         change: sift ? value => { family.sift = value; mark(family); } : null,
         ask: sift && !hidden(command) ? value => {
           const sent = family.result.sent;

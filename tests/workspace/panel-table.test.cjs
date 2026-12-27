@@ -116,7 +116,7 @@ test("desktop table", async t => {
   await scroll(0);
   const choose = panel.locator("select[data-offer='second.tracks.rows.choose']");
   assert.equal(await choose.locator("option").count(), 121);
-  assert.deepEqual(await rows.locator("th").allTextContents(), ["Name", "Size", "Open", "Choose"]);
+  assert.deepEqual(await rows.locator("th").allTextContents(), ["Name", "Size", "Open · Choose"]);
   assert.equal(await rows.locator("th button").count(), 2);
   assert.ok(await rows.locator("tbody tr").count() <= 60);
   assert.ok(await row(1).evaluate(tr => tr.offsetHeight ===

@@ -160,3 +160,85 @@ test("two clicks and a changing offer", async t => {
     });
   }
 });
+
+test("both actions fit at each density and text size", async t => {
+  const check = await fixture(t, () => {});
+  await check("wide lists", async page => {
+    const failures = [];
+    const match = await page.addStyleTag({content: "#workspace .cc-table tbody {font-size: inherit}"});
+    for (const inherit of [false, true]) {
+      await match.evaluate((el, on) => { el.sheet.disabled = !on; }, inherit);
+      for (const width of [360, 512, 1280]) {
+        await page.setViewportSize({width, height: width === 512 ? 384 : 640});
+        const cases = await page.evaluate(() => {
+          const errors = [];
+          for (const size of [12, 14, 18]) for (const n of [1, 40, 2000]) for (let cols = 3; cols <= 14; cols++) {
+            window.panel?.unmount();
+            host.style.fontSize = size + "px";
+            host.dataset.density = size === 18 ? "touch" : size === 12 ? "compact" : "normal";
+            const fields = Array.from({length: cols}, (_, i) => field("data" + i, "string", {width: 64}));
+            fields[0] = field("name", "string");
+            fields[Math.min(3, cols - 2)] = field("unlock", "offer");
+            fields[cols - 1] = field("reset", "offer");
+            const key = {name: "key", type: "key", hidden: true};
+            mount([command("read", [], {type: "list", of: record(...fields)}), command("act", [key]), command("actReset", [key])]);
+            const graded = cols % 2 === 0;
+            context.registry.commands[1].dangerClass.push("TX");
+            show(Array.from({length: n}, (_, i) => ({id: String(i), name: "N".repeat(48),
+              unlock: {...offer("act", {key: i}, "Unlock B" + i), grade: graded ? "lab-only" : ""},
+              reset: offer("actReset", {key: i}, "Reset")})));
+            const port = host.querySelector(".ct-scroll"), row = port.querySelector("tbody tr");
+            const inside = el => {
+              const r = el.getBoundingClientRect(), view = port.getBoundingClientRect();
+              return r.left >= view.left - 1 && r.right <= view.left + port.clientWidth + 1 &&
+                [r.left + 2, r.right - 2, r.left + r.width / 2].every(x => el.contains(document.elementFromPoint(x, r.y + r.height / 2)));
+            };
+            const buttons = row.querySelectorAll("button");
+            for (const x of [0, port.scrollWidth]) {
+              port.scrollLeft = x;
+              if (buttons.length !== 2 || !inside(row.cells[0]) || Array.from(buttons).some(button =>
+                button.scrollWidth > button.clientWidth + 1 || button.scrollHeight > button.clientHeight + 1 || !inside(button)))
+                errors.push([size, n, cols, x]);
+            }
+          }
+          return errors;
+        });
+        if (cases.length) failures.push({inherit, width, total: cases.length, first: cases[0]});
+      }
+    }
+    assert.deepEqual(failures, []);
+    assert.equal(await page.getByRole("grid", {name: "read"}).count(), 1);
+  });
+});
+
+test("focus exposes the entire action when a word is too wide to pin", async t => {
+  const check = await fixture(t, () => {
+    const of = record(field("name", "string"), field("note", "string", {width: 64}),
+      field("unlock", "offer"), field("reset", "offer"), field("last", "string", {width: 40}));
+    const key = {name: "key", type: "key", hidden: true};
+    mount([command("read", [], {type: "list", of}), command("act", [key]), command("actTwo", [key])]);
+    show([{id: "A", name: "A".repeat(48), note: "note", last: "end",
+      unlock: offer("act", {key: "A"}, "Unlock".repeat(4) + "Board"), reset: offer("actTwo", {key: "A"}, "Reset")}]);
+  });
+  await check("keyboard, mouse and touch agree", async page => {
+    const port = page.locator(".ct-scroll");
+    const first = page.locator("tbody td").first();
+    const unlock = page.locator("td button").first();
+    assert.ok((await unlock.boundingBox()).x >= (await port.boundingBox()).width);
+    await page.locator("tbody tr").first().focus();
+    for (const id of ["act", "actTwo"]) {
+      await page.keyboard.press("ArrowRight");
+      const focused = page.locator("td button:focus");
+      assert.equal(await focused.getAttribute("data-command"), id);
+      const rect = await focused.boundingBox(), name = await first.boundingBox(), view = await port.boundingBox();
+      assert.ok(rect.x >= name.x + name.width - 1 && rect.x + rect.width <= view.x + view.width + 1);
+      const point = [rect.x + rect.width / 2, rect.y + rect.height / 2];
+      await page.keyboard.press("Enter");
+      await page.mouse.click(...point);
+      await page.clock.runFor(10);
+      await page.touchscreen.tap(...point);
+      await page.clock.runFor(10);
+      assert.deepEqual(await page.evaluate(() => sent.splice(0).map(x => x.id)), [id, id, id]);
+    }
+  });
+});

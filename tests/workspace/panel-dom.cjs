@@ -10,7 +10,7 @@ async function fixture(t, setup) {
   t.after(() => browser.close());
   const kit = file => path.resolve(__dirname, "../../src/ui/web/workspace/kit", file);
   return (name, run) => t.test(name, async t => {
-    const page = await browser.newPage({viewport: {width: 360, height: 800}});
+    const page = await browser.newPage({hasTouch: true, viewport: {width: 360, height: 800}});
     t.after(() => page.close());
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));

@@ -72,8 +72,10 @@ declaration order. Leave out `above` to append the panel.
 
 A list of records gets a table with a filter and sortable columns. Give
 each row a stable `id: str`. Rows with an offer or a run require it.
-The first visible column and the first column of actions or runs stay in
-sight when the table scrolls sideways. Keep action labels short. The
+The first visible column stays in sight. Row actions share a column and
+wrap or stack to fit. If keeping both columns would leave fewer than
+eight characters for the rest, the actions scroll into view on focus.
+Keep action labels short. The
 caption need not repeat the first column. Use Left and Right on the
 headers to read a wide column before moving to the next one.
 

@@ -82,7 +82,9 @@
     grid.setAttribute("role", "grid");
     grid.setAttribute("aria-label", title);
     const group = add(grid, "colgroup"), head = grid.createTHead().insertRow(), body = grid.createTBody();
-    const fields = columns.filter(visible), heads = [], drawn = new Map();
+    const offers = columns.filter(field => visible(field) && field.of.type === "offer");
+    const fields = columns.filter(field => visible(field) && offers.indexOf(field) < 1);
+    const heads = [], drawn = new Map();
     let data, sort = null, ordered = [], displayed = [], widths = [], current, active;
     let hover, touch = false, delay, idle, pending, frame, height, held = false, request = 0;
     const state = () => !sort && !filter.value.trim() ? null :
@@ -117,61 +119,77 @@
         apply(false);
       };
     }
+    const sample = add(box, "div", null, "ct-fit");
+    sample.setAttribute("aria-hidden", "true");
+    const name = add(sample, "span"), buttons = add(sample, "div"), gap = add(sample, "span");
+    let available = [];
     function fit(rows) {
-      if (!absent) return;
-      let index = 0;
-      for (const {field, th, col} of layout) {
-        const offers = field.of.type === "offer" && rows.map(row => row[field.name]).filter(Boolean);
-        const skip = offers?.length && offers.every(absent);
-        if (skip && th.parentNode) {
-          for (const tr of drawn.values()) {
-            const td = tr.cells[index];
-            if (td.firstChild) release(td.firstChild);
-            td.remove();
-          }
-          th.remove(); col.remove();
-          fields.splice(index, 1);
-          widths.splice(index, 1);
-        } else if (!skip && !th.parentNode) {
-          for (const tr of drawn.values()) tr.insertCell(index);
-          head.insertBefore(th, head.cells[index] || null);
-          group.insertBefore(col, group.children[index] || null);
-          fields.splice(index, 0, field);
-          widths.splice(index, 0, 0);
-        }
-        if (!skip) index++;
+      if (!offers.length) return;
+      available = offers.filter(field => {
+        const values = rows.map(row => row[field.name]).filter(Boolean);
+        return !values.length || !values.every(absent);
+      });
+      const index = layout.findIndex(entry => entry.field === offers[0]);
+      const {th, col} = layout[index];
+      th.textContent = th.title = available.map(field => field.of.shown?.label || field.name).join(" · ");
+      if (!available.length && th.parentNode) {
+        for (const tr of drawn.values()) { release(tr.cells[index]); tr.deleteCell(index); }
+        th.remove(); col.remove();
+        fields.splice(index, 1);
+        widths.splice(index, 1);
+      } else if (available.length && !th.parentNode) {
+        for (const tr of drawn.values()) tr.insertCell(index);
+        head.insertBefore(th, head.cells[index] || null);
+        group.insertBefore(col, group.children[index] || null);
+        fields.splice(index, 0, offers[0]);
+        widths.splice(index, 0, 0);
       }
     }
-    const ruler = add(box, "span", "", "ct-ruler");
     function measure() {
-      const ch = ruler.getBoundingClientRect().width / 100 || 8;
-      const press = fields.findIndex(field => !sortable(field));
+      const press = available.length ? fields.indexOf(offers[0]) : fields.findIndex(field => !sortable(field));
       const sizes = fields.map((field, i) => {
-        const action = !sortable(field);
         const fixed = field.of.shown?.width;
         let width = Math.max(widths[i] || 4, head.cells[i].title.length + 2, fixed || 0);
-        if (!fixed || action) for (const row of data.rows) {
-          if (!action && width >= 48) break;
+        if (!fixed && field !== offers[0]) for (const row of data.rows) {
+          if (width >= 48) break;
           const value = row[field.name];
-          width = Math.max(width, action ? (caption?.(value, field) || "").length : shown(value, field.of).length);
+          width = Math.max(width, (sortable(field) ? shown(value, field.of) : caption(value, field)).length);
         }
-        widths[i] = action ? width : fixed || Math.min(48, width);
-        return Math.ceil(widths[i] * ch) + (action || !i ? 6 : 16);
+        return widths[i] = fixed || Math.min(48, width);
       });
-      const right = press > 0 ? sizes[press] : 0;
-      if (sizes.length && press !== 0) sizes[0] = Math.min(sizes[0],
-        Math.max(Math.ceil(12 * ch) + 6, Math.floor(port.clientWidth - right - 8 * ch)));
+      // CSS lays out the captions in the body's font. Virtual scrolling needs the resulting row height.
+      sample.style.font = win.getComputedStyle(body).font;
+      sample.style.width = (port.clientWidth || box.clientWidth) + "px";
+      name.style.width = press === 0 ? "0" : "calc(" + (sizes[0] || 0) + "ch + 6px)";
+      sample.style.setProperty("--ct-min", press === 0 ? "0px" : "calc(" + Math.min(12, sizes[0] || 0) + "ch + 6px)");
+      buttons.replaceChildren();
+      for (const field of available) {
+        let longest = "";
+        for (const row of data.rows) {
+          const text = caption(row[field.name], field);
+          if (text.length > longest.length) longest = text;
+        }
+        add(buttons, "span", longest || field.name);
+      }
+      const ch = gap.getBoundingClientRect().width / 8;
+      sizes.forEach((width, i) => { sizes[i] = Math.ceil(width * ch) + 16; });
+      height = Math.max(density(), buttons.offsetHeight + 1);
+      if (available.length) sizes[press] = Math.ceil(buttons.getBoundingClientRect().width) + 6;
+      if (sizes.length && press !== 0) sizes[0] = Math.ceil(name.getBoundingClientRect().width);
+      const held = press > 0 && sizes[0] + sizes[press] + 8 * ch <= sample.clientWidth + 1;
       port.style.setProperty("--ct-first", (sizes[0] || 0) + "px");
-      port.style.setProperty("--ct-press", right + "px");
+      port.style.setProperty("--ct-press", (held ? sizes[press] : 0) + "px");
+      body.style.setProperty("--ct-height", height + "px");
+      grid.classList.toggle("ct-loose", !held);
       sizes.forEach((size, i) => {
         group.children[i].style.width = size + "px";
-        head.cells[i].classList.toggle("ct-press", i === press && i > 0);
+        head.cells[i].classList.toggle("ct-press", i === press);
       });
       grid.style.width = sizes.reduce((a, b) => a + b, 0) + "px";
     }
 
     function across(index, step) {
-      const rect = port.getBoundingClientRect(), first = head.cells[0], press = head.querySelector(".ct-press");
+      const rect = port.getBoundingClientRect(), first = head.cells[0], press = grid.classList.contains("ct-loose") ? null : head.querySelector(".ct-press");
       const free = Math.max(1, port.clientWidth - first.offsetWidth - (press?.offsetWidth || 0));
       const edge = th => {
         const before = press && th.cellIndex < press.cellIndex;
@@ -236,21 +254,7 @@
         const td = tr.cells[i];
         td.classList.toggle("ct-press", head.cells[i].classList.contains("ct-press"));
         if (!sortable(field) || field.of.shown?.view) {
-          const before = td.firstChild, next = cell(row, field, before);
-          if (next !== before) {
-            if (before) { release?.(before); before.remove(); }
-            if (next) td.append(next);
-          }
-          for (const button of td.querySelectorAll("button")) {
-            button.tabIndex = button === doc.activeElement ? 0 : -1;
-            if (gone) {
-              if (button === doc.activeElement) tr.focus({preventScroll: true});
-              if (button.dataset.offer) button.dataset.blocked = "This row is gone.";
-              else tr.saved.set(button, {disabled: button.disabled, title: button.title});
-              button.disabled = true;
-              button.title = "This row is gone.";
-            }
-          }
+          cell(td, row, field === offers[0] ? available : [field], tr.saved);
         } else {
           const value = shown(row[field.name], field.of);
           if (td.textContent !== value) td.textContent = td.title = value;
@@ -289,7 +293,7 @@
       for (const tr of Array.from(body.rows)) if (!keep.has(tr)) {
         if (tr.entry) {
           drawn.delete(tr.key);
-          for (const td of tr.cells) if (td.firstElementChild) release?.(td.firstElementChild);
+          for (const td of tr.cells) if (td.firstElementChild) release?.(td);
         }
         tr.remove();
       }
@@ -408,6 +412,7 @@
       if (heads.includes(e.target)) for (const h of heads) h.tabIndex = h === e.target ? 0 : -1;
       const tr = focusRow();
       if (tr) {
+        if (e.target.closest("td") && !e.target.closest("td.ct-press")) e.target.scrollIntoView({block: "nearest", inline: "nearest"});
         if (drawn.has(active)) drawn.get(active).tabIndex = -1;
         active = tr.key;
         tr.tabIndex = e.target === tr ? 0 : -1;
@@ -436,18 +441,12 @@
         else if (step) {
           const stops = [tr, ...tr.querySelectorAll("button:enabled")];
           const next = stops[stops.indexOf(e.target) + step];
-          next?.focus({preventScroll: next === tr || !!next.closest(".ct-press")});
+          next?.focus({preventScroll: next === tr || !grid.classList.contains("ct-loose") && !!next.closest(".ct-press")});
         } else if (key === "Enter" && e.target === tr) bound?.open(tr);
         else return;
       } else return;
       e.preventDefault();
       e.stopPropagation();
-    };
-    body.oncopy = e => {
-      const tr = focusRow();
-      if (!tr || !win.getSelection().isCollapsed) return;
-      e.clipboardData.setData("text/plain", Array.from(tr.cells, td => td.textContent).join("\t"));
-      e.preventDefault();
     };
     port.onscroll = () => paint();
     const density = () => parseFloat(win.getComputedStyle(box).getPropertyValue("--ws-row-height")) || 22;
@@ -456,7 +455,6 @@
       frame = win.requestAnimationFrame(() => {
         if (!data) return;
         const top = port.scrollTop / height;
-        height = density();
         measure();
         paint(top * height);
       });
@@ -469,7 +467,6 @@
       data = {...next, found: next.found ?? next.rows.length};
       fit(next.rows);
       bound?.live(next.rows, next.rows.length < (next.all ?? next.found));
-      height = density();
       grid.removeAttribute("aria-busy");
       measure();
       arrange({changed});
@@ -481,7 +478,7 @@
       win.cancelAnimationFrame(frame);
       win.clearTimeout(delay);
       win.clearTimeout(pending);
-      for (const tr of drawn.values()) for (const td of tr.cells) if (td.firstElementChild) release?.(td.firstElementChild);
+      for (const tr of drawn.values()) for (const td of tr.cells) if (td.firstElementChild) release?.(td);
       box.remove();
     }};
   }
