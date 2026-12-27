@@ -224,3 +224,28 @@ def test_a_line_said_after_the_app_began_to_close_reaches_no_tracker(monkeypatch
     board.say(_SOUTH)
     assert fed == [(_NORTH, "COM7")]
     rig.app.extensions["cc_finish_close"]()
+
+
+def test_replacing_the_link_ignores_a_queued_line_and_late_close(monkeypatch):
+    rig = _Rig(monkeypatch, "COM7")
+    closes = []
+    first = rig.boards["COM7"]
+    first.on_state_change = closes.append
+    rig.dm._fire_conn_opened("COM7", first)
+    rig.connect("COM7").say(_NORTH)
+    assert rig.gps()["lat"] > 0
+    queued = first.callbacks[-1]
+    second = rig.boards["COM7"] = _Board()
+    second.on_state_change = closes.append
+    rig.dm._connections["COM7"] = second
+    rig.dm._fire_conn_opened("COM7", second)
+    assert rig.gps() == {"has_fix": False}
+    rig.connect("COM7").say(_SOUTH)
+    queued(_NORTH)
+    closes[0](None)
+    assert rig.gps()["lat"] < 0
+    closes[-1](None)
+    second.say(_NORTH)
+    assert rig.gps() == {"has_fix": False}
+    rig.app.extensions["cc_begin_close"]()
+    rig.app.extensions["cc_finish_close"]()

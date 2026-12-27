@@ -30,6 +30,14 @@ class Port:
     bridge: bool
     unique: bool
 
+    @property
+    def label(self):
+        if not self.canonical:
+            return "Invalid port"
+        if "://" in self.port or "/by-id/" in self.port or (self.usb and self.usb[2] in self.port):
+            return "Receiver " + self.key[:8]
+        return self.port
+
 
 def identity(port, generation):
     return hashlib.sha256(json.dumps([port, generation], sort_keys=True).encode()).hexdigest()

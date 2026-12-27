@@ -277,3 +277,21 @@ def test_inspection_never_applies_a_loss_or_recovery(monkeypatch):
     tracker.update(sentence(GGA), "A")
     assert service.nearest(first.time_utc) == first
     service.close()
+
+
+def test_sentence_pair_needs_the_same_air_answer():
+    answers = iter([("running",), None])
+    tracker = GpsTracker(lambda port: next(answers))
+    tracker.update(sentence("BDRMC,235959,A,4807.038,N,01131.000,E,10,84,311225,,"), "A")
+    tracker.update(sentence(GGA), "A")
+    fix, details = tracker.readings()["A"]
+    assert details["air"] is None and fix.speed_mps is None and not fix.sure
+
+
+def test_negative_receipt_age_and_old_receiver_time_cannot_be_used():
+    tracker = GpsTracker(lambda port: ())
+    tracker.update(sentence(GGA), "A")
+    fix, details = tracker.readings()["A"]
+    for age in (-1, float("nan"), float("inf")):
+        assert not position._health(fix, dict(details, age=age), fix.time_utc, 0)["usable"]
+    assert position._health(fix, dict(details, utc=123), fix.time_utc, 0)["reason"] == "invalid_time"

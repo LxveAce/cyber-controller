@@ -18,6 +18,7 @@ from src.core.drive import recorder, service
 from src.core.drive.board_feed import BoardSource
 from src.core.drive.store import SessionStore
 from src.core.geo import position
+from src.models.device import Device
 from tests.test_board_road import BoardInput
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
 from tests.workspace.test_wire_drive_live import PAGE, preflight, start
@@ -34,6 +35,7 @@ class Replay:
         self.ingestor = BoardInput()
         self.ingestor.feed.on = Mock(wraps=self.ingestor.feed.on)
         self.tracker = gps_tracker.GpsTracker(lambda _: (), self.monotonic)
+        field.device_manager.add_device(Device("receiver", connected=True))
         field.gps_tracker = self.tracker
         field.health = lambda: self.health
         settings = field.load_settings()
