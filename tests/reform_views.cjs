@@ -96,7 +96,11 @@ if (require.main === module) {
       CCBLEReports: { create: () => ({}) }, CCBLEHistory: { create: () => ({}) },
     });
     context.window = context;
-    for (const name of views) vm.runInContext(files.get(name), context, { filename: name });
+    // The firmware view reads its result display when it starts, so the page has to load that file.
+    for (const name of ["firmware_end.js", ...views]) {
+      assert.ok(files.has(name), "The page does not load " + name);
+      vm.runInContext(files.get(name), context, { filename: name });
+    }
     assert.deepEqual(events, []);
     for (const name of views) {
       const key = path.basename(name, ".js");
