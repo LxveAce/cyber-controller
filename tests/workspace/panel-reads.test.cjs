@@ -61,6 +61,19 @@ test("automatic reads", async t => {
     await page.clock.runFor(5000);
     assert.equal(await count(page), 2);
   });
+  await check("refresh repeats a newly answered manual request without again", async page => {
+    await page.evaluate(() => start("open", done()));
+    const input = page.locator("[data-field=word]");
+    await input.fill("submitted");
+    await page.evaluate(() => {
+      next.push(new Promise(resolve => window.finish = resolve));
+      press();
+      act(done());
+    });
+    await input.fill("unfinished");
+    await page.evaluate(() => finish(done()));
+    assert.deepEqual(await page.evaluate(() => sent.map(x => x.request.word)), [null, "submitted", "submitted"]);
+  });
   await check("backoff, recovery and the end of a loop", async page => {
     await page.evaluate(() => {
       start();

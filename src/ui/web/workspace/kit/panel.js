@@ -767,6 +767,7 @@
       }
       const result = family.result = {value: outcome.result, command: command.id, sent, expired: false};
       redraw(family);
+      if (read) repeat(family);
       follow(outcome.result, command.result, command.id, command);
       if (typeof outcome.expires === "number") {
         win.setTimeout(() => {
@@ -850,7 +851,8 @@
           if (retry) family.notice.textContent = (outcome.reason || "State unknown.") + " Asked again in " + wait + " s.";
         } else stopLoop(family);
       }
-      repeat(family);
+      // A successful read must become the current result before a waiting refresh uses it.
+      if (outcome.state !== "done") repeat(family);
       return retry && automatic;
     }
 
