@@ -13,6 +13,7 @@ import pytest
 from flask import Blueprint, Flask
 from flask.templating import _default_template_ctx_processor
 from flask_socketio import Namespace
+from jinja2 import DictLoader
 from werkzeug.routing import Rule
 
 from src import app as launcher
@@ -212,16 +213,50 @@ def test_unknown_hook_in_any_scope(pair, kind):
         app.end_setup(sockets)
 
 
+@pytest.mark.parametrize("extra", [False, True])
+def test_flask_constructor_defaults(monkeypatch, request, extra):
+    if extra:
+        initialize = Flask.__init__
+
+        def with_default(self, *args, **kwargs):
+            initialize(self, *args, **kwargs)
+            self.extra_default = "set by Flask"
+
+        monkeypatch.setattr(Flask, "extra_default", None, raising=False)
+        monkeypatch.setattr(Flask, "__init__", with_default)
+
+    app, sockets = request.getfixturevalue("pair")
+    app.end_setup(sockets)
+
+
+@pytest.mark.parametrize("replace", [False, True])
+def test_jinja_loader_is_not_a_constructor_default(pair, replace):
+    app, sockets = pair
+    app.jinja_loader
+    if replace:
+        app.jinja_loader = DictLoader({})
+    with pytest.raises(Undeclared, match="jinja_loader: .*IN_PLACE"):
+        app.end_setup(sockets)
+
+
+@pytest.mark.parametrize("name", [
+    "dispatch_request", "full_dispatch_request", "session_interface", "handle_user_exception",
+])
+def test_request_replacement_is_refused(pair, name):
+    app, sockets = pair
+    setattr(app, name, tides)
+    with pytest.raises(Undeclared, match=f"{name}: .*IN_PLACE"):
+        app.end_setup(sockets)
+
+
 @pytest.mark.parametrize("way, message", [
-    ("attribute", "dispatch_request: .*IN_PLACE"), ("logger", "log_exception: .*IN_PLACE"),
+    ("logger", "log_exception: .*IN_PLACE"),
     ("outside", "outer wsgi_app"), ("inside", "inner wsgi_app"),
     ("other app", "inner wsgi_app"), ("twice", "inner wsgi_app"),
 ])
 def test_what_handles_the_request(pair, way, message):
     app, sockets = pair
-    if way == "attribute":
-        app.dispatch_request = tides
-    elif way == "logger":
+    if way == "logger":
         app.log_exception = tides
     elif way == "outside":
         app.wsgi_app = tides
@@ -275,7 +310,9 @@ def ordinary(monkeypatch):
 def test_the_hooks_and_replacements_are_exact(ordinary):
     app, sockets = ordinary
     app.logger
-    assert vars(app).keys() & set(dir(type(app))) == IN_PLACE.keys()
+    defaults = vars(Flask(__name__)).keys() & set(dir(Flask))
+    assert set(IN_PLACE) == {"name", "jinja_env", "logger", "wsgi_app", "log_exception"}
+    assert vars(app).keys() & set(dir(type(app))) == defaults | IN_PLACE.keys()
     assert sockets.declared == {
         "connect": Handshake(), "disconnect": Farewell(),
         "subscribe_serial": SignedIn(), "send_command": SignedIn(),

@@ -106,7 +106,7 @@ HOOKS: tuple[Hook, ...] = (
     Hook("url_value_preprocessors", "src.ui.web.field_wiring", "admitted_on_arrival.<locals>.admit", 13),
 )
 IN_PLACE: Mapping[str, str] = {
-    "_static_folder": "", "_static_url_path": "", "name": "", "jinja_env": "", "logger": "",
+    "name": "", "jinja_env": "", "logger": "",
     "wsgi_app": "", "log_exception": "src.ui.web.request_log.register.<locals>.log_exception",
 }
 
@@ -128,7 +128,10 @@ def _name(function):
 class WebApp(Flask):
     def __init__(self, *args, **kwargs):
         self._finished = False
+        before = set(vars(self))
         super().__init__(*args, **kwargs)
+        # Flask versions differ in which class defaults they set on each instance.
+        self._flask_defaults = (vars(self).keys() - before) & set(dir(Flask))
         # Keep the objects alive. A wrapper can copy attributes, but never identity.
         self._views = {}
         self._tokens = {}
@@ -215,7 +218,7 @@ class WebApp(Flask):
     def _check_chain(self, sockets):
         for name in vars(self).keys() & set(dir(type(self))):
             value = vars(self)[name]
-            expected = IN_PLACE.get(name)
+            expected = IN_PLACE.get(name, "" if name in self._flask_defaults else None)
             if expected is None or expected and f"{getattr(value, '__module__', '')}.{_name(value)}" != expected:
                 raise Undeclared(f"{name}: {describe(value)} replaces Flask behavior. Check IN_PLACE.")
         if self.wsgi_app is not sockets.sockio_mw:
