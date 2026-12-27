@@ -55,7 +55,10 @@ async function mount(t, hz, options = {}) {
     if (json.id === "listen.retune" && options.stale && headers["x-workspace-decision"]) {
       json.revision = -1;
     }
-    if (json.id === "listen.logAudio") await send({ input: "fresh" });
+    if (json.id === "listen.logAudio" ||
+        (json.id === "listen.follow" && !calls.some(call => call.id === "listen.follow"))) {
+      await send({ input: "fresh" });
+    }
     const reply = await send({ path, method: request.method(), headers, json });
     calls.push({ ...json, meant, status: reply.status, result: reply.json.result });
     if (json.id === "listen.retune" && reply.status === 200 && options.lose) return route.abort();
@@ -96,6 +99,7 @@ async function mount(t, hz, options = {}) {
     assert.equal(calls.findLast(c => c.id === "listen." + id).status, 409);
   }
   await see(String(hz));
+  await live.getByRole("status").filter({ hasText: "Receiving " + hz + " Hz." }).waitFor();
   const field = live.getByLabel("Frequency (Hz)");
   await field.fill(String(hz + 100000));
   assert.ok(await button(begin).isDisabled());

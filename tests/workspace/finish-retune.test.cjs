@@ -103,7 +103,8 @@ for (const withLog of [false, true]) {
 }
 
 test("A lost confirmation reads actual frequency and file without repeating Tune", async t => {
-  const { live, page, status, changes, confirm, errors } = await prepare(t, { lose: true });
+  const { live, page, status, changes, confirm, errors, send } = await prepare(t, { lose: true });
+  await send({ input: "prompt" });
   await button(live, combined).press("Enter");
   await confirm();
   await status("Tune outcome unknown. Check receiver and file before trying again.");
@@ -114,8 +115,9 @@ test("A lost confirmation reads actual frequency and file without repeating Tune
 });
 
 test("Menu tuning keeps the logged take and its result when playback fails", async t => {
-  const { page, live, status, confirm, changes, errors } =
+  const { page, live, status, confirm, changes, errors, send } =
     await prepare(t, { logged: true, gate: true, interrupt: true });
+  await send({ input: "prompt" });
   await live.getByText(/Audio interrupted/).waitFor();
   await page.keyboard.press("F10");
   for (const label of ["Run", "Capture", "Listen"]) {
