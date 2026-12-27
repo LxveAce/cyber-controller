@@ -125,10 +125,12 @@ test("filters role and host, keeps disabled entries and reports the first unmet 
 async function mount(harness) {
   const registry = await CCMenus.load(harness.fetch, window.catalog);
   window.events = [];
+  window.requests = {rename: {row: 4}};
   window.snapshot = { ...window.initial, registry };
   window.menus = WorkspaceRoutes.mountComponent(CCMenus, document.querySelector("nav"), {
     ...snapshot,
-    request: command => command.id === "rename" ? { row: 4 } : {},
+    request: command => requests[command.id] || {},
+    inputHint: id => id === "rename" && !requests.rename ? "Choose a recording first." : null,
     emit: (name, detail) => events.push({ name, detail }),
   });
   document.querySelector("main").focus();
@@ -207,6 +209,14 @@ test("offline F10, nested navigation, focus, revisions and overflow", async t =>
     await press("Enter");
     assert.equal(await active(), "Rename recording");
     assert.match(await panel.innerText(), /WRITES · ADMIN · lab-only/);
+    await page.evaluate(() => { delete requests.rename; });
+    await press("Enter");
+    assert.deepEqual(await page.evaluate(() => events), []);
+    assert.equal(await page.locator(":focus").getAttribute("aria-description"), "Choose a recording first.");
+    assert.match(await panel.innerText(), /Choose a recording first\./);
+    await page.evaluate(() => { requests.rename = {row: 4}; });
+    await press("ArrowLeft");
+    await press("ArrowRight");
     await press("Enter");
     assert.deepEqual(await page.evaluate(() => events), [{ name: "invoke", detail: {
       documentId: "recording", revision: 4, id: "rename", registryRevision: "r1", request: { row: 4 },

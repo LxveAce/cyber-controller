@@ -124,10 +124,12 @@ test("offline keyboard, focus, access changes and layout", async t => {
         document.body.dataset.theme = options.colorScheme || "dark";
         if (options.hasTouch) document.body.dataset.density = "touch";
         window.calls = [];
+        window.requests = current.requests;
         window.widget = WorkspaceRoutes.mountComponent(CCWorkspacePalette,
           document.querySelector("#mount"), {
             ...current, registry: CCCommandRegistry.createRegistry(snapshot, catalog),
             router: WorkspaceRoutes.createRouter(routes),
+            inputHint: id => id === "rename" && !requests.rename ? "Choose a recording first." : null,
             emit: (name, event) => calls.push({ name, event })
           });
       }, { current, snapshot, catalog, routes, options });
@@ -212,6 +214,15 @@ test("offline keyboard, focus, access changes and layout", async t => {
       await trigger.click();
       await button("STOP ALL").click();
       assert.equal((await events())[4].event.id, "stop-all");
+
+      await trigger.click();
+      await search.fill("rename");
+      await page.evaluate(() => { delete requests.rename; });
+      await press("Enter");
+      assert.equal((await events()).length, 5);
+      assert.equal(await page.getByRole("status").innerText(), "Choose a recording first.");
+      await page.evaluate(() => { requests.rename = {row: 3}; });
+      await press("Escape");
 
       await trigger.click();
       await search.fill("rename");

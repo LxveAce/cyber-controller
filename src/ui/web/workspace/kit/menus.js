@@ -125,7 +125,7 @@
         });
         registry.resolve(event, access(snapshot));
       } catch {
-        disable(item, "Check the command inputs and reopen the menu.");
+        disable(item, snapshot.inputHint?.(command.id) || "Check the command inputs and reopen the menu.");
         return;
       }
       close(true, false);

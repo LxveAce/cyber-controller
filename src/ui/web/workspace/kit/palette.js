@@ -9,6 +9,10 @@
     return command.roles.includes(current.role) && command.hosts.includes(current.host);
   }
 
+  function reason(id, current) {
+    return current.registry.reason(id, current) || current.inputHint?.(id) || null;
+  }
+
   function lookup(current, query, destinations = []) {
     const { registry, router } = current;
     const text = query.trim().toLowerCase().replace(/\s+/g, " ");
@@ -34,7 +38,7 @@
         if (command.menuPath[0] !== "Go" || command.page !== page || command.dangerClass[0] !== "READ") continue;
       } else if (!words.every(word => names.some(name => name.includes(word)))) continue;
       matches.push({
-        command, reason: registry.reason(command.id, current) || current.inputHint?.(command.id) || null,
+        command, reason: reason(command.id, current),
         risk: [...command.dangerClass, ...command.qualifiers].join(" · "),
         exact: !!text && names.includes(text)
       });
@@ -133,7 +137,7 @@
       try {
         event = resolve(command);
       } catch {
-        status.textContent = current.registry.reason(command.id, current) ||
+        status.textContent = reason(command.id, current) ||
           "Command unavailable. Check the selection and reopen the palette.";
         return;
       }
