@@ -30,6 +30,7 @@ from serial.tools import list_ports
 
 from src.config import settings
 from src.core import backup, firmware_files, host_shell, map_trails, qflipper_tool
+from src.core.alerts import notices
 from src.core.backends import sd_backend
 from src.core.device_manager import DeviceManager
 from src.core.sdr import discovery, programs
@@ -237,6 +238,9 @@ class Desk:
         sources.instance = "test"
         sources.faults = sources.log = tuple
         self.field = app.extensions["cc_field"]
+        ids = itertools.count(1)
+        monkeypatch.setattr(notices, "uuid4", lambda: UUID(int=next(ids)))
+        self.field.notices = notices.NoticeBook(clock=itertools.count().__next__)
         self.field.ask_to_stop = Mock(return_value=["test"])
         self.field._services["uploads"] = self.uploads
         self.field.admit = lambda: self._admit("field") or (lambda: False)

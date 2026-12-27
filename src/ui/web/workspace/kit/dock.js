@@ -728,6 +728,8 @@
     function resize(value) {
       const max = Math.max(min, panel.ownerDocument.documentElement.clientHeight - pixels("pane-min"));
       const size = Math.round(Math.max(min, Math.min(max, value)));
+      // The shell can mount before the workspace sizing tokens are available.
+      if (!Number.isFinite(size)) return;
       handle.setAttribute("aria-valuemin", min);
       handle.setAttribute("aria-valuemax", max);
       handle.setAttribute("aria-valuenow", size);
@@ -751,6 +753,97 @@
     handle.ondblclick = () => resize(min);
     resize(min);
     return handle;
+  }
+
+  const missing = "Not reported";
+  const utc = (value, seconds = true) => Number.isFinite(value)
+    ? new Date(value * 1000).toISOString().slice(11, seconds ? 19 : 16) + " UTC" : missing;
+  const title = word => word ? word[0].toUpperCase() + word.slice(1) : missing;
+  const totals = row => row.notices + " notices, " + row.held + " held, " + row.reports + " reports";
+
+  function tallyLines(drive, labels) {
+    if (!drive) return [];
+    if (drive.phase === "discarded") return ["Recording discarded"];
+    const sum = key => drive.rows.reduce((count, row) => count + row[key], 0);
+    const period = drive.ended == null
+      ? "This drive · since " + utc(drive.started, false) + (drive.phase === "finishing" ? " · Finishing" : "")
+      : "Last drive · " + utc(drive.started, false).slice(0, 5) + " to " + utc(drive.ended, false) + " · " + drive.phase;
+    return [
+      period + " · " + totals({notices: sum("notices"), held: sum("held"), reports: sum("reports")}),
+      ...drive.rows.map(row => (labels.get(row.category) || title(row.category.replaceAll("_", " "))) + " · " + totals(row)),
+      ["Removed from list " + drive.evicted, "Dropped " + drive.dropped, "Delayed " + drive.delayed,
+        "Evidence missed " + drive.missed, "Errors " + drive.errors].join(" · ")
+    ];
+  }
+
+  function alertList(pane, tab, notices) {
+    const summary = add(pane, "div", "", "notice-totals");
+    const list = add(pane, "div");
+    const entries = new Map();
+    const write = (node, text) => { if (node.textContent !== text) node.textContent = text; };
+
+    function entry(id) {
+      const row = add(list, "div", "", "notice-row");
+      row.tabIndex = -1;
+      row.dataset.id = id;
+      const main = add(row, "div", "", "notice-heading");
+      const level = add(main, "strong");
+      const message = add(main, "span");
+      const state = add(main, "span");
+      const undo = button(main, "Show again", () => notices.restore(id));
+      const detail = add(row, "div");
+      return {row, level, message, state, undo, detail};
+    }
+
+    function draw(alerts, stale) {
+      const rows = [...(alerts?.value || [])].sort((a, b) => b.at - a.at);
+      const lines = [];
+      if (stale) {
+        lines.push("Last known · notices unavailable");
+        if (alerts?.unknown_because) lines.push(alerts.unknown_because);
+      } else if (alerts === null) lines.push("Local operator access required.");
+      else if (!alerts) lines.push("Checking notices…");
+      else if (alerts.complete === false) lines.push(alerts.unknown_because || "Notices unknown");
+      else if (!rows.length) lines.push("No current alerts");
+      const labels = new Map(rows.filter(row => row.kind === "detection").map(row => [row.category, row.message]));
+      lines.push(...tallyLines(alerts?.current, labels), ...tallyLines(alerts?.previous, labels));
+      if (alerts?.lost) lines.push("Older faults and stops removed · " + alerts.lost);
+      write(summary, lines.join("\n"));
+      const ids = new Set(rows.map(row => row.id));
+      const doc = pane.ownerDocument;
+      for (const [id, item] of entries) {
+        if (ids.has(id)) continue;
+        if (item.row.contains(doc.activeElement)) tab.focus();
+        item.row.remove();
+        entries.delete(id);
+      }
+      let cursor = list.firstChild;
+      for (const notice of rows) {
+        const item = entries.get(notice.id) || entry(notice.id);
+        entries.set(notice.id, item);
+        const {row, level, message, state, undo, detail} = item;
+        if (row !== cursor) {
+          if (list.moveBefore) list.moveBefore(row, cursor);
+          else list.insertBefore(row, cursor);
+        }
+        cursor = row.nextSibling;
+        const hidden = notices?.dismissed(notice.id);
+        const status = notice.state === "dismissed" ? "Dismissed on the classic pages" : title(notice.state);
+        write(level, title(notice.severity));
+        write(message, notice.message);
+        write(state, hidden ? status + " · Dismissed here" : status);
+        if (undo === doc.activeElement && (!hidden || stale)) row.focus();
+        undo.hidden = !hidden;
+        undo.disabled = !!stale;
+        row.dataset.severity = notice.severity;
+        write(detail, ["Count " + (notice.count ?? missing), "Confidence " + (notice.confidence || missing),
+          "First " + utc(notice.first), "Last " + utc(notice.last), notice.sources?.join(", ") || missing,
+          "Peak " + (notice.peak == null ? missing : notice.peak + " dBm")].join(" · "));
+      }
+    }
+
+    const unsubscribe = notices?.subscribe(draw);
+    return {draw, focus: id => entries.get(id)?.row.focus(), unsubscribe};
   }
 
   function mount(root, context) {
@@ -792,6 +885,7 @@
       return pane;
     }
     for (const name of names) addPane(name, labels[name]);
+    const notices = alertList(panes.alerts, tabs.alerts, context.notices);
     // With the app's board list and stream the terminal is live. A preview keeps its bindings.
     const terminalPane = context.live ? liveTerminal(panes.terminal, context.live, () => snapshot)
       : terminal(panes.terminal, context, () => snapshot);
@@ -947,13 +1041,7 @@
           stopLines.set(stopKey(stop), line);
         }
       }
-      panes.alerts.replaceChildren();
-      if (!alerts?.length) add(panes.alerts, "div", alerts ? "No current alerts" : unknown("alerts"));
-      for (const fault of alerts || []) {
-        const row = add(panes.alerts, "div", "", "dock-line");
-        add(row, "strong", fault.severity || "Unknown", "ws-warning");
-        add(row, "span", fault.message);
-      }
+      if (!context.notices) notices.draw(status?.alerts, !!status && !alerts);
     }
 
     function show(collapsed) {
@@ -1026,6 +1114,10 @@
     else show(!!context.file);
     return {
       open, close, find, setStatus,
+      openAlerts(id, from) {
+        open("alerts", from);
+        notices.focus(id);
+      },
       addExtension(key, title) {
         const name = "extension-" + key;
         if (names.includes(name)) throw new Error("Duplicate dock pane");
@@ -1065,6 +1157,7 @@
       },
       destroy() {
         clearTimeout(expiry);
+        notices.unsubscribe?.();
         doc.removeEventListener("openDock", openDock);
         terminalPane.invalidate();
         terminalPane.destroy?.();

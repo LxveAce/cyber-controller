@@ -251,7 +251,7 @@ def test_only_existing_counts_sources_and_legacy_readers_name_files():
     allowed = {
         "exports.py": {168, 199},
         "legacy_folder.py": {32, 36},
-        "recorder.py": {483, 675},
+        "recorder.py": {496, 691},
         "report.py": {260, 290},
         "service.py": {42, 43, 52, 110, 160, 169, 219, 231, 232, 235, 567},
     }

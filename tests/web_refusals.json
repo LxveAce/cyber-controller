@@ -1627,7 +1627,7 @@
           "args": [
             {
               "instance": "test",
-              "revision": 1,
+              "revision": 2,
               "at": 1,
               "safety": {
                 "value": {
@@ -1698,10 +1698,54 @@
                 "unknown_because": ""
               },
               "alerts": {
-                "value": [],
+                "value": [
+                  {
+                    "id": "00000000000000000000000000000002",
+                    "kind": "stop_all",
+                    "severity": "urgent",
+                    "state": "new",
+                    "message": "STOP ALL requested. Check Stop results. A write does not confirm a stop.",
+                    "category": null,
+                    "confidence": null,
+                    "priority": 0,
+                    "sources": [
+                      "Workspace"
+                    ],
+                    "first": 1,
+                    "last": 1,
+                    "at": 1,
+                    "count": 1,
+                    "peak": null
+                  },
+                  {
+                    "id": "00000000000000000000000000000001",
+                    "kind": "stop_all",
+                    "severity": "urgent",
+                    "state": "ended",
+                    "message": "STOP ALL requested. Check Stop results. A write does not confirm a stop.",
+                    "category": null,
+                    "confidence": null,
+                    "priority": 0,
+                    "sources": [
+                      "Workspace"
+                    ],
+                    "first": 0,
+                    "last": 1,
+                    "at": 0,
+                    "count": 1,
+                    "peak": null
+                  }
+                ],
                 "at": 1,
                 "good_for": 30,
-                "unknown_because": ""
+                "unknown_because": "",
+                "current": null,
+                "previous": null,
+                "lost": 0,
+                "temporary": false,
+                "scheduled_until": null,
+                "placement": "bottom",
+                "complete": true
               },
               "log": {
                 "value": [],

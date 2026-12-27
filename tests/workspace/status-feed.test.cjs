@@ -22,7 +22,7 @@ test("a fresh served page draws the real status response without a dialog", asyn
   assert.match(shown[0], /0 recording.*0 running.*TX 0.*No device selected/);
   assert.equal(shown[1], "SAFE");
   assert.equal(shown[2], "0 warnings");
-  assert.equal(shown[3], "Drive · 0 queued");
+  assert.equal(shown[3], "Drive · 0 queued · No notices");
   assert.equal(shown[4], "No current alerts");
   assert.deepEqual(status.failures, []);
   assert.equal(await page.locator("dialog[open]").count(), 0);

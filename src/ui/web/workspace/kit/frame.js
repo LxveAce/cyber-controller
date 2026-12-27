@@ -233,6 +233,212 @@
     settings: "M2 6h4m4 0h8M6 4h4v4H6ZM2 14h8m4 0h4m-8-2h4v4h-4Z",
   };
 
+  function pick(alerts, {now, dismissed}) {
+    return alerts?.value?.find(row => {
+      if (dismissed(row.id)) return false;
+      if (row.severity === "urgent") {
+        return row.state === "new" || row.state === "acknowledged" ||
+          row.state === "cleared" && now - row.last <= 30;
+      }
+      if (row.severity === "warning") return row.state === "new";
+      return row.kind === "detection" && (row.state === "new" || row.state === "shown") &&
+        now - row.at <= 30 && alerts.temporary === false && alerts.scheduled_until == null;
+    }) || null;
+  }
+
+  const noticeLevel = value => value?.[0]?.toUpperCase() + value?.slice(1);
+  function driveNotices(alerts) {
+    if (!alerts?.value) return "Notices unknown";
+    const summary = [];
+    const fault = alerts.value.find(row => row.sources?.includes("Recorder") &&
+      ["new", "acknowledged"].includes(row.state));
+    if (fault) summary.push(noticeLevel(fault.severity));
+    const drive = alerts.current;
+    if (drive?.phase === "discarded") summary.push("Recording discarded");
+    else if (drive) {
+      const total = key => drive.rows.reduce((n, row) => n + row[key], 0);
+      if (drive.phase === "finishing") summary.push("Finishing");
+      if (["ended", "incomplete"].includes(drive.phase)) {
+        summary.push("Last drive " + total("notices") + " notices");
+        if (drive.phase === "incomplete") summary.push("Incomplete");
+      } else summary.push(total("notices") + " notices, " + total("held") + " held");
+    } else if (alerts.complete && !alerts.value.length) summary.push("No notices");
+    if (!alerts.complete) summary.push("Notices unknown");
+    if (alerts.scheduled_until) summary.push("Quiet until " + alerts.scheduled_until);
+    else if (alerts.temporary) summary.push("Quiet");
+    return summary.join(" · ");
+  }
+
+  function noticePresenter(doc, {receiptKey, openAlerts}) {
+    const get = id => doc.getElementById(id);
+    const root = get("field-banner-root");
+    const line = get("notice-announcement");
+    const level = root.querySelector("strong");
+    const words = get("notice-message");
+    const details = get("notice-details");
+    const hide = get("notice-dismiss");
+    const hint = get("notice-storage");
+    const life = new AbortController();
+    const options = {signal: life.signal};
+    const listeners = new Set();
+    const announced = new Set();
+    const key = "workspace.notices." + receiptKey;
+    let instance, alerts, visible, press, since, placement;
+    let stale = false;
+    let ids = new Set();
+    let local = !receiptKey;
+    const dismissed = id => ids.has(id);
+    const blocked = () => !!doc.querySelector('dialog[open], [role="dialog"]:not([hidden]), ' +
+      '[role="menu"]:not([hidden], [popover]), [role="menu"]:popover-open');
+    const focusTab = () => get("dock-tab-alerts")?.focus();
+    const write = (node, text) => { if (node.textContent !== text) node.textContent = text; };
+
+    function storage(action) {
+      if (local) return;
+      try { action(doc.defaultView.sessionStorage); }
+      catch (error) {
+        local = true;
+        console.warn("Dismissal lasts on this page.", error);
+      }
+    }
+
+    function save() {
+      storage(store => {
+        if (ids.size) store.setItem(key, JSON.stringify({instance, ids: [...ids]}));
+        else store.removeItem(key);
+      });
+    }
+
+    function controls() {
+      const off = blocked() || stale || !visible;
+      details.disabled = hide.disabled = off;
+      if (off) {
+        since = null;
+        write(line, "");
+        return;
+      }
+      since ??= Date.now();
+      if (!announced.has(visible.id)) {
+        announced.add(visible.id);
+        line.textContent = level.textContent + " · " + words.textContent;
+      }
+    }
+
+    function draw(refreshList = true) {
+      const next = stale ? visible : pick(alerts, {now: Date.now() / 1000, dismissed});
+      if (next?.id !== visible?.id) {
+        since = null;
+        write(line, "");
+      }
+      visible = next;
+      const focused = root.contains(doc.activeElement);
+      root.hidden = !visible && !stale;
+      root.dataset.id = visible?.id || "";
+      root.dataset.severity = visible?.severity || "";
+      write(level, visible ? noticeLevel(visible.severity) : "");
+      const message = visible ? visible.message + (visible.state === "cleared" ? " Cleared." : "") +
+        (visible.count > 1 ? " × " + visible.count : "") : "";
+      write(words, stale ? ["Last known · notices unavailable", message].filter(Boolean).join(" · ") : message);
+      hint.hidden = !local || !visible;
+      controls();
+      if (focused && (!visible || stale)) focusTab();
+      if (refreshList) for (const drawList of listeners) drawList(alerts, stale);
+    }
+
+    function update(reading, run) {
+      const changed = run !== instance || (reading?.value ? alerts !== reading || stale :
+        !stale || reading?.unknown_because !== alerts?.unknown_because);
+      if (!run && run === instance) return;
+      if (run !== instance) {
+        alerts = visible = press = null;
+        ids.clear();
+        announced.clear();
+        instance = run;
+        if (run) storage(store => {
+          const saved = JSON.parse(store.getItem(key) || "null");
+          if (saved?.instance === run && Array.isArray(saved.ids)) ids = new Set(saved.ids);
+          else if (saved) store.removeItem(key);
+        });
+        else save();
+      }
+      stale = !!run && !reading?.value;
+      if (stale && reading?.unknown_because) {
+        alerts = {...alerts, unknown_because: reading.unknown_because, complete: false};
+      }
+      if (run && !stale) {
+        alerts = reading;
+        if (alerts.complete) {
+          const kept = new Set(alerts.value.map(row => row.id));
+          const size = ids.size;
+          for (const id of ids) if (!kept.has(id)) ids.delete(id);
+          for (const id of announced) if (!kept.has(id)) announced.delete(id);
+          if (size !== ids.size) save();
+        }
+        const position = alerts.placement === "top" ? "document" : "dock";
+        if (position !== placement) {
+          placement = position;
+          const anchor = get(position);
+          if (root.nextElementSibling !== anchor) {
+            if (anchor.parentNode.moveBefore) anchor.parentNode.moveBefore(root, anchor);
+            else anchor.before(root);
+          }
+        }
+      }
+      draw(changed);
+    }
+
+    function change(id, hide) {
+      if (stale || blocked() || !alerts?.value.some(row => row.id === id)) return;
+      if (hide) ids.add(id);
+      else ids.delete(id);
+      save();
+      draw();
+    }
+
+    const dismiss = id => change(id, true);
+    const restore = id => change(id, false);
+    for (const button of [hide, details]) {
+      button.addEventListener("pointerdown", () => {
+        press = {button, id: visible?.id};
+      }, options);
+      button.addEventListener("pointercancel", () => { press = null; }, options);
+      button.addEventListener("click", event => {
+        if (!visible || stale || blocked()) return;
+        // A touch click may follow pointerup on a later turn.
+        if (event.detail && (!press || press.button !== button || press.id !== visible.id)) return;
+        press = null;
+        if (button === hide) dismiss(visible.id);
+        else openAlerts(visible.id, button);
+      }, options);
+    }
+    doc.addEventListener("keydown", event => {
+      if (event.key !== "F8" || !event.shiftKey || event.altKey || event.metaKey || event.ctrlKey ||
+          event.repeat || event.defaultPrevented || event.isComposing || !visible || stale || blocked() ||
+          since == null || Date.now() - since < 1000 || event.target.isContentEditable ||
+          event.target.closest?.('input, textarea, select, [role="textbox"], [role="combobox"], [data-terminal], [role="terminal"], ' +
+            '#dock-tab-terminal-pane, [role="grid"], [role="treegrid"], dialog, [role="menu"], [role="menubar"]')) return;
+      event.preventDefault();
+      dismiss(visible.id);
+    }, options);
+    const observer = new MutationObserver(() => {
+      if (visible && hide.disabled !== (stale || blocked())) controls();
+    });
+    observer.observe(doc.body, {subtree: true, childList: true, attributes: true, attributeFilter: ["open", "hidden"]});
+    doc.addEventListener("toggle", controls, {...options, capture: true});
+    return {update, dismiss, restore, dismissed,
+      subscribe(drawList) {
+        listeners.add(drawList);
+        drawList(alerts, stale);
+        return () => listeners.delete(drawList);
+      },
+      destroy() {
+        observer.disconnect();
+        life.abort();
+        listeners.clear();
+      }
+    };
+  }
+
   function mount(doc, adapters = {}) {
     const get = id => doc.getElementById(id);
     const config = JSON.parse(get("frame-config").textContent);
@@ -243,6 +449,8 @@
     const popup = get("popup");
     const picker = get("device");
     const emergency = get("stop-all");
+    const notices = noticePresenter(doc, {receiptKey: adapters.initial?.receiptKey,
+      openAlerts: adapters.openAlerts || (() => emit("openDock", {pane: "alerts"}))});
     const safetyRoot = get("field-safety-root");
     const safetyText = safetyRoot.querySelector("span");
     const safetyDetails = safetyRoot.querySelector("button");
@@ -345,9 +553,10 @@
       return adapters.refreshStatus?.();
     }
 
-    function statusFailed(reason) {
+    function statusFailed(reason, denied = false) {
       if (life.signal.aborted || !online) return;
-      if (status) status = {...status, safety: null};
+      if (status) status = {...status, safety: null, alerts: null, operator: !denied && status.operator};
+      if (denied) notices.update(null, null);
       drawActivity();
       setEvidence({reason});
     }
@@ -553,7 +762,11 @@
       if (review) closeDialog();
       const initial = snapshot.revision < 0;
       online = next.connected === true;
-      if (!online && status) status = {...status, safety: null};
+      if (!online && status) status = {...status, safety: null, alerts: null};
+      if (next.role === "viewer") {
+        notices.update(null, null);
+        if (status) status = {...status, alerts: null, operator: false};
+      }
       if (online || snapshot.revision < 0) snapshot = next;
       else snapshot = { ...snapshot, revision: next.revision };
       get("connection").textContent = online ? "Connected" : "Offline · Snapshot frozen";
@@ -582,10 +795,9 @@
       drive.hidden = !snapshot.drive;
       if (snapshot.drive) {
         drive.textContent = [snapshot.drive.label || "Drive", count(snapshot.drive.waiting) + " queued",
-          snapshot.drive.storageWarning && "Storage warning"].filter(Boolean).join(" · ");
+          snapshot.drive.storageWarning && "Storage warning", snapshot.notices].filter(Boolean).join(" · ");
         drive.className = snapshot.drive.storageWarning ? "warning" : "";
       }
-      get("field-banner-root").textContent = snapshot.alert || "";
     }
 
     // The shell's board list, when it has one, fills the picker. It changes without a new
@@ -677,7 +889,10 @@
       drawSafety(read("safety"));
       const warnings = read("warnings");
       const drive = read("drive");
-      drawSummary({warnings: warnings?.length, alert: read("alerts")?.[0]?.message,
+      const alerts = read("alerts") || status.alerts?.value === null ? status.alerts : null;
+      const restricted = status.operator === false;
+      notices.update(alerts, restricted ? null : status.instance);
+      drawSummary({warnings: warnings?.length, notices: restricted ? "" : driveNotices(alerts),
         drive: {label: !drive ? "Drive unknown" : drive.active ? "Drive " + drive.state : "Drive",
           waiting: read("uploads")?.waiting, storageWarning: drive?.warnings?.includes("storage")}});
       get("warnings").title = list(warnings).map(row => row.message).join("\n");
@@ -916,9 +1131,10 @@
         if (!event.defaultPrevented && event.reason?.name !== "AbortError") recover("Rejection");
       });
     }
-    return { update, setDevices, setStatus, statusFailed, refreshSafety, requestStop, confirmWithdrawal, updateOwed: log.updateOwed,
+    return { update, notices, setDevices, setStatus, statusFailed, refreshSafety, requestStop, confirmWithdrawal, updateOwed: log.updateOwed,
       compose: options => compose(doc, {...options, pressed}, adapters.fetch),
       destroy() {
+        notices.destroy();
         life.abort();
         clearTimeout(expiry);
         clearTimeout(activityTimer);
@@ -1174,7 +1390,7 @@
     };
   }
 
-  const api = { current, lamp, safetyLines, receipt, stopLog, mount };
+  const api = { current, lamp, safetyLines, receipt, stopLog, pick, noticePresenter, mount };
   if (typeof module === "object" && module.exports) module.exports = api;
   else {
     root.WorkspaceFrame = api;

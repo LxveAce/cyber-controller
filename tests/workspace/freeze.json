@@ -98,6 +98,8 @@
         "lamp": "function(1)",
         "current": "function(2)",
         "safetyLines": "function(1)",
+        "pick": "function(2)",
+        "noticePresenter": "function(2)",
         "receipt": "function(2)",
         "stopLog": "function(1)",
         "mount": "function(1)"

@@ -601,11 +601,6 @@ class DriveWatch:
             temporary, until = self._quiet_status(self._settings if self._session else saved)
             return WatchNotices(rows, tally, self._previous, temporary, until)
 
-    def recent_alerts(self, limit=20):
-        stats = self._history.stats()
-        cursor = max(0, stats["dropped"] + stats["count"] - limit)
-        return self.feed(cursor, limit).rows
-
     def feed(self, cursor=0, limit=100):
         page = self._history.since(cursor)
         rows = []

@@ -25,6 +25,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - In Capture > Library, inspect saved recordings, see which could not be read and download a file or export after checking what it contains.
 - Delete a saved file or recording from Library after checking what will go. If a file is busy, close the program using it and try again.
 - Resume a saved drive from Library after checking its sources, board connections and automatic uploads.
+- The workspace shows urgent recording faults before other alerts. Dismiss a notice in one tab and bring it back from Alerts, where you can also see this drive’s totals and the previous drive’s results.
 
 ### Changed
 

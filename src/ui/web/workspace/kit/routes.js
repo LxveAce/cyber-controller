@@ -758,14 +758,15 @@
         try {
           const response = await win.fetch("/api/work/status",
             {credentials: "same-origin", cache: "no-store", headers, signal: request.signal});
-          if (!response.ok) throw new Error("HTTP " + response.status);
+          if (!response.ok) throw Object.assign(new Error("HTTP " + response.status),
+            {denied: [401, 403].includes(response.status)});
           const next = await response.json();
           if (again || (last !== before && last.instance !== next.instance)) continue;
           waiting = false;
           receive(next);
         } catch (error) {
           if (!signal.aborted && !again && last === before) {
-            failed("Status read failed (" + error.message + ").");
+            failed("Status read failed (" + error.message + ").", error.denied);
           }
         } finally {
           win.clearTimeout(timeout);
@@ -943,6 +944,7 @@
     let refreshStatus;
     const frame = win.WorkspaceFrame.mount(doc, {initial: snapshot, invoke, emit: frameEvent, requestWithdrawal,
       refreshStatus: () => refreshStatus?.(),
+      openAlerts: (id, from) => dock.openAlerts(id, from),
       fetch: (url, options) => win.fetch(url, options), csrf: () => csrf});
     views.push(frame);
     function drawBoards({boards: listed, board}) {
@@ -2113,7 +2115,7 @@
       route: {...route, scope: initial.scope}, trigger, symbol: name => win.CCWorkspaceTokens.symbol(name)});
     composed.update(snapshot);
     views.push(composed);
-    dock = win.CCDock.mount(get("dock"), {...snapshot, pane: route.refs.pane});
+    dock = win.CCDock.mount(get("dock"), {...snapshot, pane: route.refs.pane, notices: frame.notices});
     views.push(dock);
     if (typeof frame.setStatus !== "function" || typeof dock.setStatus !== "function") {
       throw new TypeError("The workspace frame and dock must both implement setStatus.");

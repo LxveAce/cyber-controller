@@ -12,6 +12,7 @@ from uuid import uuid4
 from flask import copy_current_request_context, request
 
 from src.core import diagnostics, log_files
+from src.core.alerts.notices import KINDS, Notice, Tally, WatchNotices
 from src.core.drive.service import free_bytes
 from src.ui.web.door import SignedIn
 
@@ -62,9 +63,14 @@ class Jobs(Reading[tuple[JobLine, ...]]):
 
 
 @dataclass(frozen=True)
-class AlertLine:
-    message: str
-    severity: str
+class Alerts(Reading[tuple[Notice, ...]]):
+    current: Tally | None = None
+    previous: Tally | None = None
+    lost: int = 0
+    temporary: bool | None = None
+    scheduled_until: str | None = None
+    placement: str = "bottom"
+    complete: bool = True
 
 
 @dataclass(frozen=True)
@@ -94,7 +100,7 @@ class Status:
     jobs: Jobs
     warnings: Reading[tuple[WarningLine, ...]]
     drive: Reading[DriveLine]
-    alerts: Reading[tuple[AlertLine, ...]]
+    alerts: Alerts
     log: Reading[tuple[str, ...]]
     uploads: Reading[dict]
     free_bytes: Reading[int]
@@ -115,6 +121,8 @@ class Sources:
     images: Callable = tuple
     leases: Callable = lambda owner: None
     faults: Callable = lambda: None
+    notices: Callable = lambda: ((), 0)
+    alert_settings: Callable = dict
     load: Callable | None = None
     clock: Callable = time
     instance: str = field(default_factory=lambda: uuid4().hex)
@@ -170,10 +178,38 @@ def _log_tail():
     return tuple(match[0] for line in ring.records()[-50:] if (match := header.match(line)))
 
 
-def _alerts(watch):
-    return tuple(AlertLine(row["label"], row["confidence"] + " confidence")
-                 for row in reversed(watch.recent_alerts())
-                 if row["state"] in ("new", "shown"))
+_ORDER = {kind: position for position, kind in enumerate(KINDS)}
+
+
+def read_notices(services: Sources, read=None) -> Alerts:
+    if read is None:
+        def read(name, query):
+            try:
+                return Reading(query(), services.clock())
+            except Exception:
+                logger.exception("Workspace status could not read %s", name)
+                return Reading(None, None, unknown_because=f"{name} read failed")
+
+    settings = read("alert settings", services.alert_settings)
+    saved = settings.value or {}
+    book = read("notices", services.notices)
+
+    def detections():
+        watch = services.service("alert_watch")
+        return watch.notices(saved) if watch is not None else WatchNotices()
+
+    watch = read("alert_watch", detections)
+    reason = ", ".join(part.unknown_because for part in (settings, book, watch) if part.unknown_because)
+    if watch.value is None and book.value is None:
+        return Alerts(None, None, unknown_because=reason, complete=False)
+    events, lost = book.value or ((), 0)
+    seen = watch.value or WatchNotices()
+    rows = sorted((*events, *seen.rows), key=lambda row: (_ORDER[row.kind], -row.priority, -row.at))
+    return Alerts(tuple(rows), min(part.at for part in (book, watch) if part.at is not None),
+                  unknown_because=reason, current=seen.current, previous=seen.previous,
+                  lost=lost, temporary=seen.temporary if watch.value else None,
+                  scheduled_until=seen.scheduled_until, complete=not reason,
+                  placement="top" if saved.get("placement") == "top" else "bottom")
 
 
 JOB_LABELS = {
@@ -309,7 +345,7 @@ def snapshot(services: Sources, *, home=False) -> Status:
         receivers = service("receiver_owner", services.leases, ())
         uploads = service("uploads", _uploads, dict(waiting=[], running=False))
         faults = read("launcher log", services.faults, optional=True)
-        alerts = service("alert_watch", _alerts, ())
+        alerts = read_notices(services, read)
         # Include recovery in this sample so the log tail does not change the next revision.
         for name in sorted(services.causes.keys() - causes.keys() - {"log"}):
             logger.info("Workspace status source recovered: %s", name)
@@ -344,6 +380,8 @@ def register(app, bp, services, requires_auth, enabled):
         safety=lambda: app.extensions["cc_safety_state"](),
         service=lambda name: services.field.loaded_service(name),
         load=lambda name: services.field.service(name),
+        notices=lambda: services.field.notices.rows(),
+        alert_settings=lambda: services.field.load_settings().get("alerts", {}),
         work=lambda: app.extensions["cc_runtime_work"].snapshot(),
         macro=lambda: app.extensions["cc_macro_recording"](),
         log=_log_tail, faults=log_files.launcher_events,

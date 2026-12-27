@@ -1,7 +1,7 @@
 "use strict";
 
 // Opens the signed-in Broadcast page of tests/workspace/panel_shell.py in headless Chrome.
-// Every request goes to that app; nothing is answered here but the status feed. Each invoke
+// With live, the status feed goes to the app too. Each invoke
 // is recorded with its request id, and a test can hold one reply back until it releases it.
 //
 // `second` adds the described panel of second_panel.py. `view.describe` is what becomes of a
@@ -17,7 +17,7 @@ const origin = "https://workspace.invalid";
 
 async function open(t, {server = "tests.workspace.panel_shell",
                         path = "/work/operate/broadcast", init = null, second = false, describe = null,
-                        hasTouch = false} = {}) {
+                        hasTouch = false, live = false} = {}) {
   const {chromium} = require("playwright-core");
   const browser = await chromium.launch({channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
@@ -32,9 +32,9 @@ async function open(t, {server = "tests.workspace.panel_shell",
     child.stdin.end();
     assert.equal((await exit)[0], 0);
   });
-  const page = await browser.newPage({serviceWorkers: "block", hasTouch, viewport: {width: 1280, height: 900}});
-  page.setDefaultTimeout(10000);
-  page.setDefaultNavigationTimeout(60000);
+  const context = await browser.newContext({serviceWorkers: "block", hasTouch, viewport: {width: 1280, height: 900}});
+  context.setDefaultTimeout(10000);
+  context.setDefaultNavigationTimeout(60000);
   const invokes = [];
   const errors = [];
   const holds = [];
@@ -45,49 +45,58 @@ async function open(t, {server = "tests.workspace.panel_shell",
     assert.ok(!line.done, "Flask client closed");
     return JSON.parse(line.value);
   }
-  const view = {tell: value => exchange({tell: value}), origin, page, invokes, errors, hold, describe, described: 0,
+  const view = {tab, tell: value => exchange({tell: value}), origin, invokes, errors, hold, describe, described: 0,
     letDescribe() { for (const go of waiting.splice(0)) go(); }};
-  page.on("pageerror", error => errors.push(error.message));
   const consoled = [];
-  page.on("console", message => {
-    if (message.type() === "error") consoled.push(message.text());
-  });
-  await require("./workspace-route.cjs")(page, origin, async route => {
-    const request = route.request();
-    const url = new URL(request.url());
-    if (url.origin !== origin) {
-      errors.push("outside: " + request.url());
-      return route.abort();
-    }
-    const body = request.postData();
-    const response = await exchange({path: url.pathname + url.search, method: request.method(),
-      headers: request.headers(), body});
-    if (url.pathname === "/api/work/describe") {
-      view.described++;
-      if (view.describe === "fail") return route.fulfill({status: 500, body: "{}"});
-      if (view.describe === "hold") await new Promise(resolve => waiting.push(resolve));
-      if (typeof view.describe === "function") {
-        response.body = JSON.stringify(view.describe(JSON.parse(response.body)));
+  view.requests = [];
+  async function tab(path) {
+    const page = await context.newPage();
+    page.on("pageerror", error => errors.push(error.message));
+    page.on("console", message => {
+      if (message.type() === "error") consoled.push(message.text());
+    });
+    await require("./workspace-route.cjs")(page, origin, async route => {
+      const request = route.request();
+      const url = new URL(request.url());
+      if (url.origin !== origin) {
+        errors.push("outside: " + request.url());
+        return route.abort();
       }
-    }
-    if (url.pathname === "/api/work/invoke") {
-      const event = JSON.parse(body);
-      const headers = request.headers();
-      const reply = (() => { try { return JSON.parse(response.body); } catch { return {}; } })();
-      const entry = {id: event.id, request: event.request, documentId: event.documentId,
-        requestId: headers["x-workspace-request"], decision: headers["x-workspace-decision"] || null,
-        status: response.status, reply};
-      invokes.push(entry);
-      const hold = holds.findIndex(item => item.match(entry));
-      if (hold >= 0) {
-        const [item] = holds.splice(hold, 1);
-        item.held(entry);
-        await item.release;
+      view.requests.push(url.pathname);
+      const body = request.postData();
+      const response = await exchange({path: url.pathname + url.search, method: request.method(),
+        headers: request.headers(), body});
+      if (url.pathname === "/api/work/describe") {
+        view.described++;
+        if (view.describe === "fail") return route.fulfill({status: 500, body: "{}"});
+        if (view.describe === "hold") await new Promise(resolve => waiting.push(resolve));
+        if (typeof view.describe === "function") {
+          response.body = JSON.stringify(view.describe(JSON.parse(response.body)));
+        }
       }
-    }
-    try { await route.fulfill(response); }
-    catch { /* The page went away while its reply was held. */ }
-  }, {seen: true});
+      if (url.pathname === "/api/work/invoke") {
+        const event = JSON.parse(body);
+        const headers = request.headers();
+        const reply = (() => { try { return JSON.parse(response.body); } catch { return {}; } })();
+        const entry = {id: event.id, request: event.request, documentId: event.documentId,
+          requestId: headers["x-workspace-request"], decision: headers["x-workspace-decision"] || null,
+          status: response.status, reply};
+        invokes.push(entry);
+        const hold = holds.findIndex(item => item.match(entry));
+        if (hold >= 0) {
+          const [item] = holds.splice(hold, 1);
+          item.held(entry);
+          await item.release;
+        }
+      }
+      try { await route.fulfill(response); }
+      catch { /* The page went away while its reply was held. */ }
+    }, {seen: true, live});
+    if (init) await page.addInitScript(init);
+    await page.goto(origin + path);
+    await page.waitForFunction(() => typeof window.workspace?.attempt === "function");
+    return page;
+  }
 
   // Holds the reply of the first invoke that matches. Gives {arrived, release()}.
   function hold(match) {
@@ -98,10 +107,7 @@ async function open(t, {server = "tests.workspace.panel_shell",
     return {arrived, release};
   }
 
-  if (init) await page.addInitScript(init);
-  await page.goto(origin + path);
-  await page.waitForFunction(() => typeof window.workspace?.attempt === "function");
-  return Object.assign(view, {consoled});
+  return Object.assign(view, {page: await tab(path), consoled});
 }
 
 module.exports = {open, origin};

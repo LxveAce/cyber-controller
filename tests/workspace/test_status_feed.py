@@ -148,12 +148,12 @@ def test_job_sources_log_and_alerts_fail_independently():
     work = TrackedWork("private", True, "flash", "private")
     services = {"qm_hub": Mock(running=lambda: True),
                 "alert_watch": Mock(running=lambda: False,
-                                    recent_alerts=Mock(side_effect=OSError("private")))}
+                                    notices=Mock(side_effect=OSError("private")))}
     sources = Sources(lambda: None, service=services.get, work=lambda: (work,),
                       log=lambda: ("App ready",))
     status = snapshot(sources)
     assert status.log.value == ("App ready",)
-    assert status.alerts.value is None
+    assert status.alerts.value == () and not status.alerts.complete
     assert "alert_watch" in {row.name for row in status.failures}
     flash, partners = status.jobs.value
     assert flash.must_finish and flash.stop is None and flash.kind == "flash"
@@ -229,6 +229,7 @@ def test_inventory_reads_the_same_status_and_keeps_details_local(tmp_path):
 def test_drive_watch_and_log_details_use_only_approved_fields():
     from unittest.mock import patch
 
+    from src.core.alerts.notices import Notice, WatchNotices
     from src.ui.web.workspace.kit.status import Sources, _log_tail, snapshot
 
     drive = Mock(running=lambda: True, state=lambda: {
@@ -236,17 +237,16 @@ def test_drive_watch_and_log_details_use_only_approved_fields():
         "counts": {"stored": 10}, "position": {"age_seconds": 20},
         "warnings": [{"code": "storage", "acknowledged": False, "text": "private"}],
     })
-    alerts = Mock(running=lambda: False, recent_alerts=lambda: [
-        {"state": "dismissed", "label": "private"},
-        {"state": "new", "label": "Notice", "confidence": "low", "name": "private"},
-    ])
+    notice = Notice("a" * 32, "detection", "notice", "new", "Notice", "other", "low",
+                    0, (), 1, 1, 1, 1, None)
+    alerts = Mock(running=lambda: False, notices=lambda saved: WatchNotices((notice,)))
     ring = Mock(records=lambda: ["2026-01-01 01:01:01,000 INFO src.example: private"])
     services = {"drive": drive, "alert_watch": alerts}
     sources = Sources(lambda: None, service=services.get, work=lambda: (), log=_log_tail)
     with patch("src.core.diagnostics.get_ring_handler", return_value=ring):
         status = snapshot(sources)
     assert "private" not in str(status)
-    assert status.alerts.value[0].message == "Notice"
+    assert status.alerts.value == (notice,)
     assert status.drive.value.stored == 10 and status.recordings.value.n == 1
     assert status.log.value == ("2026-01-01 01:01:01,000 INFO src.example",)
     assert any(row.message == "Drive storage" for row in status.warnings.value)

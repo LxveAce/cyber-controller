@@ -8,7 +8,7 @@ function status() {
 }
 
 // These offline peers serve only their panel endpoints. The shell also reads status and acknowledges results.
-module.exports = function workspaceRoute(target, origin, handle, {socket = false, seen = false} = {}) {
+module.exports = function workspaceRoute(target, origin, handle, {socket = false, seen = false, live = false} = {}) {
   return target.route("**/*", route => {
     const request = route.request();
     if (request.method() === "GET") {
@@ -17,7 +17,7 @@ module.exports = function workspaceRoute(target, origin, handle, {socket = false
           contentType: "application/javascript"});
       }
       if (!socket && request.url() === origin + "/static/vendor/socket.io.min.js") return route.abort();
-      if (request.url() === origin + "/api/work/status") return route.fulfill({json: status()});
+      if (!live && request.url() === origin + "/api/work/status") return route.fulfill({json: status()});
     }
     if (!seen && request.method() === "POST" && request.url() === origin + "/api/work/outcomes/seen") {
       const {requestIds} = request.postDataJSON();
