@@ -857,9 +857,8 @@ def test_the_board_list_still_says_whether_a_board_is_connected():
 
 def exchange(desk, data):
     path = data["path"]
-    assert path.split("?")[0] in ("/work/devices/firmware", COMMANDS, INVOKE,
-                                  "/static/vendor/socket.io.min.js") or path.startswith(
-        "/work/assets/")
+    assert path.startswith("/work/assets/") or path in (
+        PAGE, COMMANDS, INVOKE, "/static/vendor/socket.io.min.js", "/api/work/describe?page=firmware")
     if path == INVOKE:
         response = desk.client.post(path, headers=data["headers"], data=data["body"])
     else:

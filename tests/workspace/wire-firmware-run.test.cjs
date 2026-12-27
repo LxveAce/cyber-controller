@@ -58,7 +58,8 @@ async function jobs(t) {
     const req = route.request();
     const url = new URL(req.url());
     const pagePath = url.pathname + url.search;
-    if (url.origin !== origin || !(url.pathname.startsWith("/work/assets/") ||
+    const describe = pagePath === "/api/work/describe?page=firmware" && req.method() === "GET";
+    if (url.origin !== origin || !(describe || url.pathname.startsWith("/work/assets/") ||
         [path, "/static/vendor/socket.io.min.js", "/api/work/commands", "/api/work/invoke"]
           .includes(pagePath))) {
       errors.push(url.pathname);
@@ -67,6 +68,7 @@ async function jobs(t) {
     const body = req.postData();
     const headers = req.headers();
     const response = await app.request({path: pagePath, headers, body});
+    if (describe) assert.equal(response.status, 200);
     // The job list beside this panel sends its own reads; count only this panel's.
     if (body && MINE.has(JSON.parse(body).id)) {
       posts.push({event: JSON.parse(body), headers, status: response.status,

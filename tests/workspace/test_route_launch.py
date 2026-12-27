@@ -10,7 +10,6 @@ from src.ui.web.workspace.kit import bindings, routes
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap
 from tests.workspace.test_wire_appearance import workspace
 
-
 PAGE = "/work/settings/help"
 
 
@@ -126,10 +125,11 @@ async function exercise() {
     const path = "/work/settings/help";
     let queue = Promise.resolve();
     let forwarded = false;
-    await page.route("**/*", route => {
+    await require("./tests/workspace/workspace-route.cjs")(page, "http://localhost", route => {
       const request = route.request();
       const url = new URL(request.url());
-      if (url.origin !== "http://localhost" || !(url.pathname.startsWith("/work/assets/") ||
+      const describe = request.method() === "GET" && url.pathname + url.search === "/api/work/describe?page=help";
+      if (url.origin !== "http://localhost" || !(describe || url.pathname.startsWith("/work/assets/") ||
           [path, "/api/work/commands", "/api/work/invoke", "/api/work/boards", "/api/help/guide"].includes(url.pathname))) {
         errors.push(url.pathname);
         return route.abort();
@@ -138,10 +138,11 @@ async function exercise() {
         key.startsWith("x-workspace-") || key === "x-csrf-token" || key === "content-type"));
       const event = request.method() === "POST" ? request.postDataJSON() : null;
       if (forwarded && event) headers["X-Forwarded-For"] = "192.0.2.1";
-      const data = {method: request.method(), path: url.pathname, headers, data: request.postData()};
+      const data = {method: request.method(), path: url.pathname + url.search, headers, data: request.postData()};
       queue = queue.then(async () => {
         app.stdin.write(JSON.stringify(data) + "\n");
         const reply = JSON.parse((await replies.next()).value);
+        if (describe) assert.equal(reply.status, 200);
         if (event) calls.push([event.id, event.request.mode, reply.status]);
         await route.fulfill(reply);
       });
@@ -156,6 +157,7 @@ async function exercise() {
     const focused = item => item.evaluate(el => el === document.activeElement);
     const saved = name => panel.getByText("Saved default · " + name + ".", {exact: true}).waitFor();
     await page.goto("http://localhost" + path);
+    await page.getByText(/^Nothing is sent\. The app removes/).waitFor();
     await saved("Ask each time");
     const topics = page.getByRole("navigation", {name: "Help topics"});
     await topics.getByRole("button", {name: "Launch mode", exact: true}).click();

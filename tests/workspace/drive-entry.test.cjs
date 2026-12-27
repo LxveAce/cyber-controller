@@ -41,7 +41,9 @@ async function shell(t) {
   await page.route("**/*", async route => {
     const req = route.request();
     const {origin: site, pathname: path, search} = new URL(req.url());
-    if (site !== origin || !(path + search === "/api/work/describe?page=inventory" ||
+    const describe = req.method() === "GET" &&
+      ["/api/work/describe?page=inventory", "/api/work/describe?page=help"].includes(path + search);
+    if (site !== origin || !(describe ||
         path.startsWith("/work/assets/") || [home, calculator, help,
       "/api/work/commands", "/api/work/invoke", "/api/work/query", "/api/work/boards"].includes(path))) {
       return route.abort();
@@ -59,6 +61,7 @@ async function shell(t) {
     const line = await lines.next();
     assert.ok(!line.done, path);
     const reply = JSON.parse(line.value);
+    if (describe) assert.equal(reply.status, 200);
     if (path === "/api/work/commands") {
       const body = JSON.parse(reply.body);
       for (const cmd of (body.registry || body).commands) {
@@ -151,6 +154,7 @@ test("Page errors return Home, preserve the recorder and tabs, and pause repeate
   async function fail(path, promise) {
     await page.goto(origin + path);
     await page.waitForFunction(() => window.workspace && document.body.dataset.component === "mounted");
+    if (path === help) await page.getByText(/^Nothing is sent\. The app removes/).waitFor();
     await page.evaluate(reject => {
       setTimeout(() => {
         const error = new Error("private-marker /local/private");

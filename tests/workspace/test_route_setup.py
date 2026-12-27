@@ -147,13 +147,14 @@ def test_runtime_refusal_and_untrusted_fields_stay_private(desktop, tmp_path, ca
 def test_keyboard_in_shell(desktop, tmp_path):
     client, _ = desktop
     statuses = []
+    descriptions = []
     with subprocess.Popen(["node", "-e", BROWSER], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True, encoding="utf-8") as browser:
         for line in lines_of(browser):
             message = json.loads(line)
             path = message["path"]
             assert path.startswith("/work/assets/") or path in {
-                PAGE, "/work/devices/firmware", COMMANDS, INVOKE}
+                PAGE, "/work/devices/firmware", COMMANDS, INVOKE, "/api/work/describe?page=firmware"}
             setup = path == INVOKE
             if setup:
                 data = json.loads(message["data"])
@@ -166,6 +167,8 @@ def test_keyboard_in_shell(desktop, tmp_path):
                 else:
                     assert data["id"] == COMMAND
             response = client.open(**message)
+            if path == "/api/work/describe?page=firmware":
+                descriptions.append(response.status_code)
             if setup:
                 statuses.append(response.status_code)
                 if len(statuses) <= 3:
@@ -180,6 +183,7 @@ def test_keyboard_in_shell(desktop, tmp_path):
             browser.stdin.flush()
         assert browser.wait(timeout=15) == 0
     assert statuses == [428, 400, 428, 200, 428, 200]
+    assert descriptions == [200]
 
 
 BROWSER = r"""
@@ -198,8 +202,9 @@ async function exercise(browser) {
   page.setDefaultTimeout(10000);
   page.on("pageerror", error => errors.push(error.message));
   await page.route("**/*", async route => {
-    const req = route.request(), url = new URL(req.url()), path = url.pathname;
-    if (url.origin !== origin || !(path.startsWith("/work/assets/") ||
+    const req = route.request(), url = new URL(req.url()), path = url.pathname + url.search;
+    const describe = req.method() === "GET" && path === "/api/work/describe?page=firmware";
+    if (url.origin !== origin || !(describe || path.startsWith("/work/assets/") ||
         ["/work/devices/firmware", "/work/devices/protection", "/api/work/commands",
          "/api/work/invoke"].includes(path))) return route.abort();
     const headers = Object.fromEntries(Object.entries(req.headers()).filter(([name]) =>

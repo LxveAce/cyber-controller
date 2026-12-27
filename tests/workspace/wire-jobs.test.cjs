@@ -58,7 +58,8 @@ test("review current work and request one safe stop through the mounted Jobs pan
     const req = route.request();
     const url = new URL(req.url());
     const pagePath = url.pathname + url.search;
-    if (url.origin !== origin || !(url.pathname.startsWith("/work/assets/") ||
+    const describe = pagePath === "/api/work/describe?page=firmware" && req.method() === "GET";
+    if (url.origin !== origin || !(describe || url.pathname.startsWith("/work/assets/") ||
         [path, "/static/vendor/socket.io.min.js", "/api/work/commands", "/api/work/invoke"]
           .includes(pagePath))) {
       errors.push(url.pathname);
@@ -67,6 +68,7 @@ test("review current work and request one safe stop through the mounted Jobs pan
     const body = req.postData();
     const headers = req.headers();
     const response = await app.request({path: pagePath, headers, body});
+    if (describe) assert.equal(response.status, 200);
     // Other panels on the Firmware page send their own reads; count only this panel's.
     const id = body && JSON.parse(body).id;
     if (["firmware-jobs.refresh", "firmware-jobs.stop", "firmware-jobs.cancel"].includes(id)) {

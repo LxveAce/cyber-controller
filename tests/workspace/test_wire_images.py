@@ -176,8 +176,8 @@ if __name__ == "__main__":
         for line in sys.stdin:
             message = json.loads(line)
             path = message["path"]
-            assert path in (PAGE, PAGE.split("?")[0], COMMANDS, INVOKE) or path.startswith(
-                "/work/assets/")
+            assert path.startswith("/work/assets/") or path in (
+                PAGE, PAGE.split("?")[0], COMMANDS, INVOKE, "/api/work/describe?page=firmware")
             response = client.open(**message)
             print(json.dumps(dict(status=response.status_code, contentType=response.content_type,
                                   body=response.get_data(as_text=True))), flush=True)

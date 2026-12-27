@@ -191,8 +191,8 @@ def test_tool_release_and_unstoppable_work_remain_distinct():
 
 def exchange(desk, data):
     path = data["path"]
-    assert path in (PAGE, COMMANDS, INVOKE, "/static/vendor/socket.io.min.js") or path.startswith(
-        "/work/assets/")
+    assert path.startswith("/work/assets/") or path in (
+        PAGE, COMMANDS, INVOKE, "/static/vendor/socket.io.min.js", "/api/work/describe?page=firmware")
     if path == INVOKE:
         response = desk.client.post(path, headers=data["headers"], data=data["body"])
     else:

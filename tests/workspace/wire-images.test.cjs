@@ -38,6 +38,7 @@ test("inspect and compare through the mounted Files pane and signed-in dispatche
   page.setDefaultTimeout(8000);
   const errors = [];
   const posts = [];
+  const savedReads = [];
   const origin = "http://localhost";
   let snapshot;
   page.on("pageerror", error => errors.push(error.message));
@@ -45,7 +46,8 @@ test("inspect and compare through the mounted Files pane and signed-in dispatche
     const req = route.request();
     const url = new URL(req.url());
     const path = url.pathname + url.search;
-    if (url.origin !== origin || !([firmware, files, commands, invoke].includes(path) ||
+    const describe = path === "/api/work/describe?page=firmware" && req.method() === "GET";
+    if (url.origin !== origin || !(describe || [firmware, files, commands, invoke].includes(path) ||
         path.startsWith("/work/assets/"))) {
       errors.push(path);
       return route.abort();
@@ -54,8 +56,14 @@ test("inspect and compare through the mounted Files pane and signed-in dispatche
     client.stdin.write(JSON.stringify({path, headers, method: req.method(), data: req.postData()}) + "\n");
     const response = JSON.parse((await replies.next()).value);
     if (path === commands) snapshot = JSON.parse(response.body);
-    // Other panels on the Firmware page send their own reads; count only this panel's.
-    if (path === invoke && String(req.postDataJSON().id || "").startsWith("firmware-files.")) posts.push({event: req.postDataJSON(), headers, response});
+    if (describe) assert.equal(response.status, 200);
+    if (path === invoke) {
+      const event = req.postDataJSON();
+      if (["firmware-files.files", "firmware-files.downloads"].includes(event.id)) {
+        assert.equal(response.status, 200);
+        savedReads.push(event.id);
+      } else if (event.id.startsWith("firmware-files.")) posts.push({event, headers, response});
+    }
     await route.fulfill(response);
   });
 
@@ -63,6 +71,7 @@ test("inspect and compare through the mounted Files pane and signed-in dispatche
   await page.getByRole("link", {name: "Open image and backup tools"}).click();
   const file = page.getByLabel("Intel HEX or UF2 image");
   await file.waitFor();
+  await page.getByRole("heading", {name: "Saved files", exact: true}).waitFor();
   const boot = await page.evaluate(() => JSON.parse(document.querySelector("#workspace-config").textContent)[0]);
   const raw = page.locator(".work-results pre");
   const summary = page.getByLabel("Image and backup evidence");
@@ -128,6 +137,7 @@ test("inspect and compare through the mounted Files pane and signed-in dispatche
   const refused = await check(6, "compare", /flash size was assumed/);
   assert.equal(refused.comparison.verified, false);
   assert.deepEqual(refused.comparison.changed, []);
+  assert.deepEqual(savedReads.sort(), ["firmware-files.downloads", "firmware-files.files"]);
   await page.setViewportSize({width: 640, height: 600});
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   const next = {documentId: boot.documentId, revision: boot.revision + 1};

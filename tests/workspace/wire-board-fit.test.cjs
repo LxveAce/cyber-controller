@@ -66,13 +66,16 @@ test("signed-in keyboard and form reads share one handler and render real eviden
     await require("./workspace-route.cjs")(page, origin, async route => {
       const req = route.request();
       const url = new URL(req.url());
-      if (url.origin !== origin || url.search || !(url.pathname.startsWith("/work/assets/") ||
-          [path, "/api/work/commands", invoke].includes(url.pathname))) {
+      const pagePath = url.pathname + url.search;
+      const describe = pagePath === "/api/work/describe?page=firmware" && req.method() === "GET";
+      if (url.origin !== origin || !(describe || (!url.search && url.pathname.startsWith("/work/assets/")) ||
+          [path, "/api/work/commands", invoke].includes(pagePath))) {
         errors.push(url.pathname);
         return route.abort();
       }
       const body = req.postData();
-      const {calls, engine, ...response} = await request({path: url.pathname, headers: req.headers(), body});
+      const {calls, engine, ...response} = await request({path: pagePath, headers: req.headers(), body});
+      if (describe) assert.equal(response.status, 200);
       if (body) posts.push({event: JSON.parse(body), calls, engine, status: response.status,
         result: JSON.parse(response.body).result});
       await route.fulfill(response);

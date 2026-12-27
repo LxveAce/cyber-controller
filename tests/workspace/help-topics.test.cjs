@@ -6,7 +6,7 @@ const {readFileSync} = require("node:fs");
 const {join} = require("node:path");
 const {open} = require("./panel-page.cjs");
 
-test("Settings opens the workspace guide and all ten offline Help topics", async t => {
+test("Settings opens the offline Help topics and the Report a Bug form", async t => {
   const view = await open(t, {path: "/work/settings/help"});
   const {page, errors} = view;
   await page.context().setOffline(true);
@@ -16,8 +16,7 @@ test("Settings opens the workspace guide and all ten offline Help topics", async
   const topic = name => topics.getByRole("button", {name, exact: true});
   const article = page.locator(".ws-help article");
   await topics.waitFor();
-  assert.deepEqual(await topics.locator("button:disabled").allTextContents(), ["Report a Bug"]);
-  await topics.getByText(/No installed handler/).waitFor();
+  assert.deepEqual(await topics.locator("button:disabled").allTextContents(), []);
   await article.getByText(/^# Workspace guide/).waitFor();
 
   for (const [name, file] of [
@@ -48,5 +47,13 @@ test("Settings opens the workspace guide and all ten offline Help topics", async
   await article.getByText("Cyber Controller by LxveAce for LxveLabs · MIT License.", {exact: true}).waitFor();
   await topic("About Cyber Controller").click();
   await article.getByText(/^Cyber Controller v\d/).waitFor();
+
+  await page.locator("#menus").getByRole("menuitem", {name: "Help", exact: true}).click();
+  await page.getByRole("menu").getByText("Reference", {exact: true}).click();
+  await page.getByRole("menu").getByRole("menuitem", {name: /^Report a Bug/}).click();
+  const report = page.locator("section:has(> h2:text-is('Report a Bug'))");
+  await report.getByText("Refused. Offline. Command was not sent.", {exact: true}).waitFor();
+  assert.ok(!view.invokes.some(entry => entry.id === "help.support"));
+  await report.getByText(/^Nothing is sent\..*It can miss private details\./).waitFor();
   assert.deepEqual(errors, []);
 });

@@ -11,9 +11,17 @@ async function open(t) {
   const app = spawn("py", ["-3.12", "-m", "tests.workspace.test_parity_alert_audio"],
     { windowsHide: true, stdio: ["pipe", "pipe", "inherit"] });
   const closed = once(app, "close");
+  let browser;
+  let pending = Promise.resolve();
   t.after(async () => {
-    app.stdin.end();
-    assert.equal((await closed)[0], 0);
+    try {
+      // Notices poll while the page is open. Finish their reads before closing the client.
+      await browser?.close();
+      await pending;
+    } finally {
+      app.stdin.end();
+      assert.equal((await closed)[0], 0);
+    }
   });
   const lines = createInterface({input: app.stdout})[Symbol.asyncIterator]();
   async function read() {
@@ -22,7 +30,6 @@ async function open(t) {
     return JSON.parse(line.value);
   }
   const {html, assets} = await read();
-  let pending = Promise.resolve();
   function send(request) {
     pending = pending.then(() => {
       app.stdin.write(JSON.stringify(request) + "\n");
@@ -31,10 +38,9 @@ async function open(t) {
     return pending;
   }
 
-  const browser = await chromium.launch({channel: "chrome", headless: true,
+  browser = await chromium.launch({channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND", "--mute-audio"]});
   const page = await browser.newPage({serviceWorkers: "block"});
-  t.after(() => browser.close());
   page.setDefaultTimeout(6000);
   const errors = [], calls = [];
   page.on("pageerror", error => errors.push(error.message));

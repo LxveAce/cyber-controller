@@ -189,7 +189,8 @@ def browser_request(desk, message):
         desk.manager._devices["USB-B"] = Device("USB-B", firmware="sample")
         return {}
     path = message["path"]
-    assert path in {PAGE, COMMANDS, INVOKE} or path.startswith("/work/assets/")
+    assert path.startswith("/work/assets/") or path in {
+        PAGE, COMMANDS, INVOKE, "/api/work/describe?page=firmware"}
     if path == INVOKE:
         response = desk.client.post(path, data=message["body"], headers=message["headers"])
     else:

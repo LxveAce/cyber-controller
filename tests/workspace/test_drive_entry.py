@@ -153,6 +153,7 @@ if __name__ == "__main__":
             assert path.startswith("/work/assets/") or path in {
                 HOME, "/work/operate/calculator", "/work/settings/help", COMMANDS, INVOKE,
                 "/api/work/query", "/api/work/boards", "/api/work/describe?page=inventory",
+                "/api/work/describe?page=help",
             }
             if path == INVOKE:
                 assert json.loads(request["data"])["id"] in {CHECK, START, STOP}
