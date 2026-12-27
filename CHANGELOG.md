@@ -100,6 +100,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - Firmware and board job messages now hide commands, local paths, MAC addresses and labelled passwords from pages on other devices. Pages on this computer still receive the original output.
 - Correcting one receiver now keeps the corrections for your other receivers. Changing or clearing the path to one receiver program keeps the paths to the others.
 - Saving a RuView server keeps your other servers and their tokens. If the settings file is temporarily unavailable, the app keeps your last known choices and Preferences tells you how to save pending changes.
+- If the app cannot read your settings at startup, it retries before asking you to try again. Editing Watch leaves Silenced alone, removing a sound clears its assignments first, and adding a scanner after a reset no longer restores old boards.
 
 ## [2.1.0-beta.3] (2026-12-16)
 
