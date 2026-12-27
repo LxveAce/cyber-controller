@@ -552,14 +552,51 @@ _LAUNCHERS = {
 
 
 
-def _acquire_instance_lock():
-    """Prevent multiple instances on Windows via named mutex."""
-    if sys.platform == "win32":
-        import ctypes
-        ctypes.windll.kernel32.CreateMutexW(None, False, "CyberController_SingleInstance")
-        if ctypes.windll.kernel32.GetLastError() == 183:
-            return False
-    return True
+def _acquire_instance_lock() -> bool:
+    """Refuse only a live holder for this account and data folder."""
+    import stat
+
+    from src.core.kept_files import _lock_once
+
+    try:
+        if os.name == "nt":
+            import ctypes
+
+            from src.security.win_acl import _current_user_sid
+
+            # The Windows smoke checks use this signal across all data folders.
+            ctypes.windll.kernel32.CreateMutexW(None, False, "CyberController_SingleInstance")
+            account = _current_user_sid()
+            if not account:
+                raise OSError("account unavailable")
+        else:
+            account = str(os.geteuid())
+
+        folder = paths.root()
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(folder / f".instance-{account}.lock", flags, 0o600)
+        with contextlib.ExitStack() as cleanup:
+            cleanup.callback(os.close, fd)
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or (
+                os.name != "nt" and (info.st_uid != os.geteuid() or info.st_mode & 0o077)
+            ):
+                raise OSError("unsafe lock file")
+            held = _lock_once(fd)
+            if held is None:
+                raise OSError("locking unavailable")
+            if held:
+                # Never unlink it. Another start could lock a replacement while we still run.
+                release = cleanup.pop_all().close
+                atexit.register(release)
+                if hasattr(os, "register_at_fork"):
+                    os.register_at_fork(after_in_child=release)
+            return held
+    except OSError as exc:
+        log.warning("Cannot lock the data folder (%s). Another copy may start.",
+                    exc.strerror or str(exc))
+        return True
 
 
 _MB_ICONWARNING = 0x30

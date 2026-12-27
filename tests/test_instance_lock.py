@@ -5,7 +5,6 @@ import errno
 import os
 import subprocess
 import sys
-import time
 import uuid
 from contextlib import contextmanager
 from types import SimpleNamespace
@@ -18,7 +17,6 @@ from src.core import kept_files
 _START = """
 import os
 import sys
-from pathlib import Path
 from types import SimpleNamespace
 
 from src import app
@@ -40,8 +38,7 @@ def bootstrap():
 
 def serve(*args, **kwargs):
     print("listener", flush=True)
-    if "READY_FILE" in os.environ:
-        Path(os.environ["READY_FILE"]).touch()
+    if "WAIT_FOR_STOP" in os.environ:
         sys.stdin.readline()
     return 0
 
@@ -68,18 +65,13 @@ def _start(env, *args):
 
 
 @contextmanager
-def _running(env, tmp_path):
-    ready = tmp_path / "ready"
+def _running(env):
     with subprocess.Popen([sys.executable, "-c", _START, *_WEB],
-                          env=dict(env, READY_FILE=str(ready)), stdin=subprocess.PIPE,
+                          env=dict(env, WAIT_FOR_STOP="1"), stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as proc:
         try:
-            deadline = time.monotonic() + 30
-            while not ready.exists():
-                if proc.poll() is not None:
-                    pytest.fail(str(proc.communicate()))
-                assert time.monotonic() < deadline, "launch timed out"
-                time.sleep(0.02)
+            assert proc.stdout.readline().strip() == "bootstrap"
+            assert proc.stdout.readline().strip() == "listener"
             yield proc
         finally:
             if proc.poll() is None:
@@ -87,8 +79,8 @@ def _running(env, tmp_path):
             proc.wait(timeout=10)
 
 
-def test_duplicate_stops_before_bootstrap_and_kill_releases_the_lock(launch_env, tmp_path):
-    with _running(launch_env, tmp_path):
+def test_duplicate_stops_before_bootstrap_and_kill_releases_the_lock(launch_env):
+    with _running(launch_env):
         second = _start(launch_env)
         assert second.returncode == 1, second
         assert second.stdout.splitlines() == ["Cyber Controller is already running."]
@@ -99,7 +91,7 @@ def test_duplicate_stops_before_bootstrap_and_kill_releases_the_lock(launch_env,
 
 
 def test_two_data_folders_run_independently(launch_env, tmp_path):
-    with _running(launch_env, tmp_path) as proc:
+    with _running(launch_env) as proc:
         other = _start(dict(launch_env, CC_DATA_DIR=str(tmp_path / "other")))
         assert other.returncode == 0, (other.stdout, other.stderr)
         assert other.stdout.splitlines() == ["bootstrap", "listener"]
@@ -109,15 +101,15 @@ def test_two_data_folders_run_independently(launch_env, tmp_path):
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows account identity")
-def test_another_account_does_not_block_startup(launch_env, tmp_path):
-    with _running(launch_env, tmp_path):
+def test_another_account_does_not_block_startup(launch_env):
+    with _running(launch_env):
         other = _start(dict(launch_env, TEST_ACCOUNT="S-1-5-21-100-200-300-400"))
         assert other.returncode == 0, (other.stdout, other.stderr)
         assert "listener" in other.stdout
 
 
-def test_one_shots_keep_their_exit_codes(launch_env, tmp_path):
-    with _running(launch_env, tmp_path):
+def test_one_shots_keep_their_exit_codes(launch_env):
+    with _running(launch_env):
         for flag, code in [("--gate-status", 0), ("--list-os", 0), ("--help", 0), ("--version", 2)]:
             result = _start(launch_env, flag)
             assert result.returncode == code, result.stderr
@@ -159,6 +151,25 @@ def test_a_held_lock_refuses_the_second_start(monkeypatch, platform, posix):
     assert app._acquire_instance_lock() is False
     with pytest.raises(OSError):
         os.fstat(seen[0])
+
+
+def test_the_lock_lasts_until_exit_but_a_fork_does_not_keep_it(posix, monkeypatch, data_root):
+    system, locks = posix
+    exits, children, held = [], [], []
+    monkeypatch.setattr(app, "atexit", SimpleNamespace(register=exits.append))
+    system.register_at_fork = lambda after_in_child: children.append(after_in_child)
+    locks.flock = lambda fd, flags: held.append(fd)
+
+    assert app._acquire_instance_lock()
+    fd, = held
+    lock, = data_root.iterdir()
+    assert os.path.samestat(os.fstat(fd), lock.stat())
+    assert not os.get_inheritable(fd)
+    children[0]()
+    with pytest.raises(OSError):
+        os.fstat(fd)
+    exits[0]()
+    assert lock.exists()
 
 
 @pytest.mark.parametrize("failure", ["read-only", "unsupported", "foreign"])
