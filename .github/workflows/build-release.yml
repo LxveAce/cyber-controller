@@ -210,8 +210,8 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install pyinstaller==6.22.3 pyinstaller-hooks-contrib==2026.10 pyelftools
-          pip install ".[desktop]" esptool==5.6.0
+          pip install pyinstaller==6.22.3 pyinstaller-hooks-contrib==2026.11 pyelftools
+          pip install ".[desktop]" esptool==5.7.0
       - name: Build executable
         run: python build.py
       - name: Verify frozen ABI and native renderer
@@ -262,7 +262,7 @@ jobs:
           /usr/bin/python3 -m venv --system-site-packages .linux-build-venv
           .linux-build-venv/bin/python -m pip install --upgrade pip
           .linux-build-venv/bin/python -m pip install \
-            pyinstaller==6.22.3 pyinstaller-hooks-contrib==2026.10 pyelftools ".[desktop]" esptool==5.6.0
+            pyinstaller==6.22.3 pyinstaller-hooks-contrib==2026.11 pyelftools ".[desktop]" esptool==5.7.0
       - name: Build and verify native ARM executable
         run: |
           .linux-build-venv/bin/python build.py
@@ -304,8 +304,8 @@ jobs:
         # The macOS runner does not guarantee it is installed.
         run: |
           python -m pip install --upgrade pip
-          pip install pyinstaller==6.22.3 pyinstaller-hooks-contrib==2026.10 pillow
-          pip install ".[desktop]" esptool==5.6.0
+          pip install pyinstaller==6.22.3 pyinstaller-hooks-contrib==2026.11 pillow
+          pip install ".[desktop]" esptool==5.7.0
       - name: Build executable
         run: python build.py
       - name: Rename binary

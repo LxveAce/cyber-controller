@@ -1,5 +1,5 @@
 """requirements-build-windows.txt: every line is one package at one version, and everything
-pyproject.toml asks a Windows desktop install for is on the list at a version it accepts."""
+pyproject.toml asks a Windows desktop and radio install for is pinned at a version it accepts."""
 from __future__ import annotations
 
 import tomllib
@@ -28,7 +28,8 @@ def pinned() -> dict[str, str]:
 
 def asked_for() -> list[Requirement]:
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-    stated = project["dependencies"] + project["optional-dependencies"]["desktop"]
+    extras = project["optional-dependencies"]
+    stated = project["dependencies"] + extras["desktop"] + extras["radio"]
     return [found for found in map(Requirement, stated)
             if found.marker is None or found.marker.evaluate(WINDOWS)]
 
@@ -38,6 +39,7 @@ def test_every_line_pins_one_package_to_one_version():
 
     assert len(pins) > 40
     assert "pyinstaller" in pins, "the tool that makes the build is pinned with its inputs"
+    assert "websockets" in pins, "the Windows smoke check exercises the WebSocket upgrade"
     assert "cyber-controller" not in pins, "the app is built from the checkout, never installed"
 
 
@@ -55,7 +57,7 @@ def test_what_the_project_asks_for_is_pinned_at_a_version_it_accepts(wanted):
 def test_the_windows_only_and_linux_only_packages_are_told_apart():
     names = {canonicalize_name(found.name) for found in asked_for()}
 
-    assert {"pywebview", "pythonnet", "flask"} <= names
+    assert {"pywebview", "pythonnet", "flask", "bleak", "pyusb"} <= names
     assert "pyqtwebengine" not in names and "qtpy" not in names
 
 
