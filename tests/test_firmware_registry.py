@@ -134,7 +134,7 @@ def test_a_name_is_looked_for_as_an_id_first_and_as_a_broken_file_last(shipped):
 def test_the_files_are_read_in_one_order_on_every_system(shipped, yours):
     for name in ("b.json", "C.json", "sz.json", "a.json", "D.JSON", "\u00df.json"):
         new(shipped, name)
-    for name in ("z.json", "Y.json"):
+    for name in ("z.json", "Y.json", "x.JsOn"):
         new(yours, name)
     (shipped / "e.json").mkdir()
     new(shipped / "e.json", "inside.json")
@@ -142,7 +142,7 @@ def test_the_files_are_read_in_one_order_on_every_system(shipped, yours):
     new(shipped, "json")
 
     reg = load(shipped, yours)
-    assert list(reg.profiles) == ["a", "b", "C", "D", "\u00df", "sz", "Y", "z"]
+    assert list(reg.profiles) == ["a", "b", "C", "D", "\u00df", "sz", "x", "Y", "z"]
     assert reg.errors == ()
 
 
@@ -217,6 +217,15 @@ def test_a_letter_that_can_be_written_in_two_ways_makes_one_name(shipped, yours)
     assert list(reg.profiles) == ["alpha", "zeta"]
     assert [(error.id, error.key) for error in reg.errors[1:]] == [
         ("beta", "name"), ("gamma", "aliases[0]")]
+
+
+def test_a_circled_digit_is_distinct_from_a_plain_digit(shipped, yours):
+    new(shipped, "alpha.json", name="Temp1")
+    new(yours, "beta.json", name="Temp\u2460")
+    reg = load(shipped, yours)
+
+    assert reg.errors == ()
+    assert list(reg.profiles) == ["alpha", "beta"]
 
 
 def test_a_letter_that_has_two_capitals_makes_one_name_with_them(shipped, yours):
@@ -312,7 +321,10 @@ def test_a_file_is_read_up_to_one_mebibyte_and_as_utf_8(shipped):
 
 
 @pytest.mark.parametrize("keys", [
-    {"name": "W\ud800"}, {"W\udc00": 1}, {"shape": 2, "id": "alpha", "name": "W\ud800"}])
+    {"name": "W\ud800"}, {"W\udc00": 1}, {"shape": 2, "id": "alpha", "name": "W\ud800"},
+    {"default_variant": {"by_chip": {"\ud800": ""}}},
+    {"resolver": "github_release", "resolver_params": {
+        "chip_uf2_boards": {"emit": {"\ud800": 1}}}}])
 def test_a_file_with_half_a_letter_is_refused_in_words_that_can_be_shown(shipped, keys):
     """JSON can write one of the two halves of a letter, and no page and no file can hold it."""
     old(shipped, "alpha.json", **keys)

@@ -520,6 +520,7 @@ def test_a_file_of_the_old_shape_is_told_from_one_of_shape_two_even_where_nothin
 
 @pytest.mark.parametrize("ids, aliases", [
     ({"id": "made_up", "core_id": "made_up"}, None),
+    ({"id": "Made_Up"}, ["Made_Up"]),
     ({"id": "made_up", "core_id": "made-up"}, ["made-up"]),
     ({"core_id": "second", "id": "first"}, ["first", "second"]),
     ({"id": "one", "core_id": "one"}, ["one"])])
@@ -549,7 +550,7 @@ def test_a_file_that_takes_no_ending_is_not_one_that_names_none():
 
 @pytest.mark.parametrize("key", ["uf2_asset", "dfu_package"])
 def test_a_board_takes_the_file_it_names_and_any_where_it_names_none(key):
-    names = ["board1.zip", "board[12].zip"]
+    names = ["board1.zip", "board[12].zip", " board[12].zip"]
 
     def taken_today(old: dict) -> list[str]:
         profile = flash_engine.FirmwareProfile(boards=old["boards"])
@@ -561,11 +562,17 @@ def test_a_board_takes_the_file_it_names_and_any_where_it_names_none(key):
         return [name for name in names if not pattern or re.fullmatch(pattern, name)]
 
     board = {"name": "Alpha", "chip": "nrf52840"}
-    for its, takes in ((board, names), ({**board, key: names[1]}, names[1:])):
+    for its, takes in ((board, names), ({**board, key: names[1]}, [names[1]]),
+                       ({**board, key: names[2]}, [names[2]])):
         assert taken({"boards": [its]}) == taken_today({"boards": [its]}) == takes
     empty = {"boards": [{**board, key: ""}]}
     assert taken_today(empty) == []
     assert refusal(empty).key == f"boards[0].{key}"
+
+
+def test_a_large_flash_size_keeps_every_digit():
+    old = {"boards": [{"name": "Alpha", "flash_size": "1024MB"}]}
+    assert parsed(convert.to_shape_two(old, file=FILE)).boards[0].flash_chip.size_mb == 1024
 
 
 def test_a_package_is_made_where_the_file_says_what_it_needs(start_of):
@@ -675,6 +682,19 @@ def test_a_name_with_a_dot_or_a_bracket_is_told_as_one_name(old, key, problem):
 
     assert exc.key == key
     assert exc.problem.startswith(problem)
+
+
+def test_an_offset_is_not_the_file_beside_it():
+    pin = {"source": "a", "offset": "0x0", "sha256": "0" * 64}
+    files = {"boot": pin, "boot.offset": pin}
+    old = {"image_model": "intel_hex", "support_files": {
+        "source": "pinned", "pinned_files": files}}
+    assert refusal(old) is None
+    files["boot"] = {**pin, "offset": 2}
+    assert refusal(old).key == "support_files.pinned_files.boot.offset"
+    files["boot"] = pin
+    files["boot.offset"] = 2
+    assert refusal(old).key == 'support_files.pinned_files."boot.offset"'
 
 
 def test_the_place_of_a_long_key_is_told_at_once():
@@ -812,6 +832,30 @@ def a_release(**params: object) -> dict:
         "asset_match": {"include_suffixes": [".bin"]}, **params}}
 
 
+@pytest.mark.parametrize("old, key", [
+    (a_release(chip_map=None), "resolver_params.chip_map"),
+    (a_release(emit=None), "resolver_params.emit"),
+    ({"default_variant": None}, "default_variant")])
+def test_null_settings_are_not_omitted_settings(old, key):
+    exc = refusal(old)
+    assert exc is not None, "it was read"
+    assert exc.key == key and "leave" in exc.problem
+    assert refusal(changed(old, steps_to(key), without=True)) is None
+
+
+@pytest.mark.parametrize("strategy", [{}, {"strategy": "fixed"}])
+@pytest.mark.parametrize("setting", [{}, {"chip": ""}])
+def test_a_fixed_map_names_its_chip(strategy, setting):
+    chip_map = strategy | setting
+    old = a_release(chip_map=chip_map)
+    assert profile_loader.why_no_file(old).key == "resolver_params.chip_map"
+    exc = refusal(old)
+    assert exc is not None, "it was read"
+    assert exc.key == "resolver_params.chip_map.chip"
+    assert exc.problem.startswith("is empty" if setting else "is missing")
+    assert refusal(a_release(chip_map={**chip_map, "chip": "esp32"})) is None
+
+
 def test_the_chip_of_a_build_that_no_rule_fits_is_named_or_left_out():
     chip_map = {"strategy": "fragments", "rules": [["s3", "esp32s3"]]}
     empty = {**chip_map, "default": None}
@@ -836,6 +880,31 @@ NO_NAME = "names no part of a file name. Say which files of the release it takes
 ARCHIVES = "^firmware-(esp32|esp32s3)-(.+)[.]zip$"
 
 
+@pytest.mark.parametrize("holder, key", [
+    ("asset_match", "include_regex"), ("chip_zip_boards", "zip_regex"),
+    ("chip_uf2_boards", "zip_regex")])
+@pytest.mark.parametrize("pattern, accepted", [
+    ("", False), (".*", False), ("^(.+)$", False), ("^.*$", False),
+    ("^app[.]bin$|", False), ("^(?:.*)$", False), ("(?i).*", False),
+    ("^.{0,}$", False), ("^(?:.+)$", False), (r"^([\s\S]+)$", False),
+    ("^(.+)(.*)$", False), ("^(.*?)(.*)$", False), ("^(?:.+)(.*)$", False),
+    ("^(.*)((?:.*))$", False), ("^app[.]bin$", True), ("^(.+)[.]bin$", True),
+    (r"^firmware-(\w+)-(.+)\.zip$", True), ("(?:firmware|app)[.](?:bin|hex)$", True)])
+def test_a_release_pattern_must_distinguish_file_names(holder, key, pattern, accepted):
+    rule = {}
+    if key == "zip_regex":
+        rule = OLD["resolver_params"]["chip_uf2_boards"].copy()
+        rule.pop("emit")
+    rule[key] = pattern
+    exc = refusal(a_release(**{holder: rule}))
+    if accepted:
+        assert exc is None
+    else:
+        assert exc is not None, "it was read"
+        assert exc.key == f"resolver_params.{holder}.{key}"
+        assert exc.problem.startswith(NO_NAME)
+
+
 @pytest.mark.parametrize("old, key, problem, mended", [
     (a_release(asset_match={}), "resolver_params.asset_match",
      'is empty. Say which files of the release it takes, as {"include_suffixes": [".bin"]}.',
@@ -843,7 +912,8 @@ ARCHIVES = "^firmware-(esp32|esp32s3)-(.+)[.]zip$"
     *[(a_release(asset_match=match), "resolver_params.asset_match", "names no file. Say which",
        {"include_suffixes": [".bin"]})
       for match in ({"expand": ""}, {"regex_flags": ["IGNORECASE"]},
-                    {"exclude_substrings": [], "regex_flags": []})],
+                    {"exclude_substrings": [], "regex_flags": []},
+                    {"exclude_substrings": [], "regex_flags": [], "expand": ""})],
     *[(a_release(asset_match={"include_regex": regex, "exclude_substrings": ["sdk"]}),
        "resolver_params.asset_match.include_regex",
        f'{NO_NAME} "^app-.+[.]bin$".', "^app-.+[.]bin$")
@@ -857,6 +927,10 @@ ARCHIVES = "^firmware-(esp32|esp32s3)-(.+)[.]zip$"
      "resolver_params.chip_zip_boards.zip_regex", f'{NO_NAME} "{ARCHIVES}".', ARCHIVES),
     (a_release(asset_match={"include_suffixes": [".zip", ""]}),
      "resolver_params.asset_match.include_suffixes[1]", FITS_ALL, ".bin"),
+    (a_release(asset_match={"include_suffixes": ["", ".bin"]}),
+     "resolver_params.asset_match.include_suffixes[0]", FITS_ALL, ".zip"),
+    (a_release(asset_match={"include_suffixes": [".bin", ".zip", ""]}),
+     "resolver_params.asset_match.include_suffixes[2]", FITS_ALL, ".hex"),
     (a_release(asset_match={"include_suffixes": [".bin"], "exclude_substrings": [""]}),
      "resolver_params.asset_match.exclude_substrings[0]", FITS_ALL, "sdk"),
     (with_chips(), "resolver_params.chip_map.rules",
@@ -1022,7 +1096,7 @@ def test_a_key_taken_out_of_a_shipped_file_is_missed_by_its_own_name(stem):
 
 
 @pytest.mark.parametrize("steps", [
-    ("default_variant",), ("control",), ("default_baud",), ("boards", 0, "flash_size"),
+    ("control",), ("default_baud",), ("boards", 0, "flash_size"),
     ("resolver_params", "chip_uf2_boards"), ("support_files", "by_board")])
 def test_a_null_that_shape_two_takes_goes_over(steps):
     found = convert.to_shape_two(changed(OLD, steps, None), file=FILE)
@@ -1116,6 +1190,8 @@ def test_who_follows_the_example_of_the_command_ends_with_a_file_that_is_read(tm
     ('{"resolver": "github_release", "resolver_params": {}}',
      "made_up.json: resolver_params.api_url: is missing"),
     ('{"name": "\\ud800"}', "made_up.json: holds half of a letter"),
+    (r'{"\ud800": 1, "\ud800": 2}', "made_up.json: holds half of a letter"),
+    (r'{"name": "\ud800", "default_baud": 0}', "made_up.json: holds half of a letter"),
     ("{", "made_up.json: is not JSON")])
 def test_the_command_prints_nothing_for_a_file_that_is_refused(tmp_path, text, told):
     (tmp_path / "made_up.json").write_text(text, encoding="utf-8")
