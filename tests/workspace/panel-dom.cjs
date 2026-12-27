@@ -19,7 +19,7 @@ async function fixture(t, setup) {
     await page.goto("https://fixture.invalid/");
     await page.setContent('<main id="workspace" style="display:block;margin:4px;--ws-row-height:var(--row);--ws-font-data:Consolas,monospace"></main>');
     for (const file of ["table.css", "frame.css"]) await page.addStyleTag({path: kit(file)});
-    for (const file of ["tickets.js", "panel.js", "table.js"]) await page.addScriptTag({path: kit(file)});
+    for (const file of ["tickets.js", "panel.js", "table.js", "routes.js"]) await page.addScriptTag({path: kit(file)});
     await page.clock.install({time: 100000});
     await page.clock.pauseAt(101000);
     await page.evaluate(() => {

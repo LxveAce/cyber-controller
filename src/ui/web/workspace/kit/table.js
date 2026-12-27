@@ -443,8 +443,7 @@
           const stops = [tr, ...tr.querySelectorAll("button:enabled")];
           const next = stops[stops.indexOf(e.target) + step];
           next?.focus({preventScroll: next === tr || !grid.classList.contains("ct-loose") && !!next.closest(".ct-press")});
-        } else if (key === "Enter" && e.target === tr) bound?.open(tr);
-        else return;
+        } else return;
       } else return;
       e.preventDefault();
       e.stopPropagation();

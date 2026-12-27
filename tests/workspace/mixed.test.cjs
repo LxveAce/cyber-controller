@@ -96,9 +96,12 @@ test("a panel press held across STOP ALL cannot start a new question", {timeout:
   const note = page.locator('button[data-command="specimen.note"]:not([data-offer])');
   await page.locator('[data-family="specimen.note"] [data-field="note"]').fill("Example");
   await note.focus();
+  const stop = page.waitForRequest(request => request.url().endsWith("/api/broadcast/intent") &&
+    request.method() === "POST" && request.postDataJSON().verb === "stop_all");
   await page.keyboard.down("Space");
   await page.keyboard.press("Control+Shift+F12");
   await page.keyboard.up("Space");
+  await stop;
   await page.waitForFunction(() => document.querySelector("dialog[open]") ||
     document.body.innerText.includes("Not sent. Cancelled."));
   assert.equal(invokes.some(entry => entry.id === "specimen.note"), false);

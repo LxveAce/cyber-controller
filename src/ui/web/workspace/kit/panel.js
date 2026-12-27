@@ -229,30 +229,96 @@
       waiting.clear();
       if (batch.refresh) refreshReads();
     }
-    function release() {
+    // The sequence also distinguishes a STOP ALL between the two clicks that open a row.
+    const presses = new Map(), tables = new WeakMap();
+    let lastPointer, activating, stoppedAt = 0;
+    function cancelConfirmation() { stoppedAt = tick(); }
+
+    function checkPress(press) {
+      if (!press) return false;
+      if (press.at < stoppedAt && !press.stop) {
+        const command = declaredNow(press.command);
+        if (command) {
+          const place = familyOf(command).outcome;
+          place.className = "ws-warning";
+          place.textContent = "Not sent. Cancelled.";
+        }
+        return false;
+      }
+      return !press.table || press.table.matches(press);
+    }
+
+    function remember(event) {
+      const {key, target, pointerId} = event;
+      if (key && key !== "Enter" && key !== " ") return;
+      if (!key) lastPointer = pointerId;
+      const table = tables.get(target.closest?.(".cc-table"));
+      const owner = table && target.closest("tr[data-path], .ct-runs .ws-run");
+      const button = target.closest?.("button[data-command]") || owner?.querySelector("[data-open-row]");
+      if (!button || button.disabled || (key && target !== button && target !== owner)) return;
+      if (key) {
+        if (target === owner && key !== "Enter") return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.repeat) return;
+        table?.activity();
+      }
+      const command = button.dataset.command;
+      const press = {button, target, command, stop: lane(command) === "stop", at: tick(), key: key || pointerId};
+      if (owner) {
+        const row = owner.entry?.row || owner.row;
+        Object.assign(press, {table, owner, run: owner.run, id: row.id, identity: table.identity(row)});
+      }
+      presses.set(press.key, press);
+      checkPress(press);
+    }
+
+    function activatePress(press) {
+      if (!checkPress(press)) return;
+      activating = press;
+      try { press.button.click(); }
+      finally { activating = null; }
+    }
+
+    function keyUp(event) {
+      const press = presses.get(event.key);
+      if (!press) return;
+      presses.delete(event.key);
+      event.preventDefault();
+      if (event.target === press.target) activatePress(press);
+    }
+
+    function release(event) {
+      const press = presses.get(event.pointerId);
+      if (press) {
+        if (event.type === "pointercancel" || !event.composedPath().includes(host)) presses.delete(press.key);
+        else win.setTimeout(() => {
+          if (presses.get(press.key) === press) presses.delete(press.key);
+        }, 0);
+      }
       if (pressing) {
         win.clearTimeout(timeout);
         timeout = win.setTimeout(flush, 0);
       }
     }
-    // A Space key or a pointer can stay down across STOP ALL, before the click reaches the gate.
-    const presses = new WeakMap();
-    function remember(event) {
-      if (event.type === "keydown" && (event.repeat || ![" ", "Enter"].includes(event.key))) return;
-      const button = event.target.closest?.("button[data-command]");
-      if (button && lane(button.dataset.command) === "act") {
-        presses.set(button, root.WorkspaceRoutes.confirmationSignal(doc));
-      }
+
+    function pointerPress(event) {
+      return presses.get(event.pointerId ?? lastPointer);
     }
-    function cancelled(button, command) {
-      const confirmation = presses.get(button);
-      presses.delete(button);
-      if (!confirmation?.aborted || lane(command.id) !== "act") return false;
-      const place = familyOf(command).outcome;
-      place.className = "ws-warning";
-      place.textContent = "Not sent. Cancelled.";
+
+    function allowClick(event, button) {
+      if (!activating && !event.detail) return true;
+      const press = activating || pointerPress(event);
+      if (!press) {
+        tables.get(button.closest(".cc-table"))?.changed();
+        return false;
+      }
+      presses.delete(press.key);
+      if (!checkPress(press) || press.button !== button || press.command !== button.dataset.command) return false;
+      press.table?.clear(press);
       return true;
     }
+
     function press(event) {
       remember(event);
       win.clearTimeout(timeout);
@@ -262,6 +328,8 @@
     const ends = ["pointerup", "pointercancel"];
     host.addEventListener("pointerdown", press, {capture: true});
     host.addEventListener("keydown", remember, {capture: true});
+    win.addEventListener("keyup", keyUp, {capture: true});
+    doc.addEventListener("cancelConfirmation", cancelConfirmation);
     for (const event of ends) win.addEventListener(event, release, {capture: true});
     // Orders edits and sends. Two of them can share a millisecond, so no clock is read.
     let ticks = 0;
@@ -1012,7 +1080,7 @@
 
     const runText = (title, run) => title + ": " + run.state;
 
-    const guards = new WeakMap(), offers = new WeakMap();
+    const offers = new WeakMap();
     function updateOffer(button, offer, path) {
       const target = commands.get(offer.$offer)?.command;
       offers.set(button, offer);
@@ -1034,7 +1102,7 @@
       if (offer.select && target && lane(target.id) === "read") button.dataset.openRow = "true";
       else delete button.dataset.openRow;
       button.onclick = event => {
-        if (guards.get(event)?.() !== false && target && !cancelled(button, target) && !reasonFor(offer)) activate(button, offer, path);
+        if (allowClick(event, button) && target && !reasonFor(offer)) activate(button, offer, path);
       };
     }
 
@@ -1151,99 +1219,44 @@
       strip.hidden = true;
       // A reply can replace a job while the grid is still holding the old drawing.
       const jobs = fields.filter(field => field.of.type === "run");
-      const controls = new Map(), presses = new Map();
-      let latest = [], activating, lastPointer, firstClick, doublePress;
+      const controls = new Map();
+      let latest = [], firstClick, doublePress;
       const changed = "This row changed while you pressed. Nothing was sent. Press again.";
       const offerKey = offer => offer && [offer.$offer, offer.fixed, offer.select, offer.grade, offer.blocked || ""];
       const identity = row => row && JSON.stringify([row.id, row.board, row.port, jobs.length && row.name,
         ...jobs.map(({name}) => [row[name]?.$run, offerKey(row[name]?.stop)]),
         ...actions.map(({name}) => offerKey(row[name]))]);
-      function check(press) {
-        if (!press) {
-          tell(changed, "warning");
-          return false;
-        }
-        const row = press.run ? controls.get(press.run)?.row : latest.find(row => row.id === press.id);
-        if (press.cancelled || identity(row) !== press.identity) {
+      const table = {
+        activity, identity,
+        changed() { tell(changed, "warning"); },
+        matches(press) {
+          const row = press.run ? controls.get(press.run)?.row : latest.find(row => row.id === press.id);
+          if (!press.cancelled && identity(row) === press.identity) return true;
           press.cancelled = true;
           press.owner.setAttribute("aria-description", changed);
-          tell(changed, "warning");
+          table.changed();
           return false;
+        },
+        clear(press) {
+          press.owner.removeAttribute("aria-description");
+          if (message.textContent === changed) tell("");
         }
-        return true;
-      }
-      function remember(event) {
-        const key = event.key;
-        if (!key) lastPointer = event.pointerId;
-        if (key && key !== "Enter" && key !== " ") return;
-        const owner = event.target.closest("tr[data-path], .ct-runs .ws-run");
-        if (!owner) return;
-        const button = event.target.closest("button") || owner.querySelector("[data-offer]");
-        if (!button || button.disabled || (key && event.target !== owner && event.target !== button)) return;
-        if (event.target === owner && !button.dataset.openRow) return;
-        if (key) {
-          if (event.target === owner && key !== "Enter") return;
-          event.preventDefault();
-          event.stopPropagation();
-          activity();
-          if (event.repeat) return;
-        }
-        const row = owner.entry?.row || owner.row;
-        const press = {button, target: event.target, owner, key: key || event.pointerId,
-          run: owner.run, id: row.id, identity: identity(row)};
-        presses.set(press.key, press);
-        check(press);
-      }
-      function released(event) {
-        const press = presses.get(event.pointerId);
-        if (!press) return;
-        if (event.type === "pointercancel" || !event.composedPath().includes(box)) {
-          presses.delete(event.pointerId);
-          return;
-        }
-        win.setTimeout(() => {
-          if (presses.get(event.pointerId) === press) presses.delete(event.pointerId);
-        }, 0);
-      }
-      box.addEventListener("pointerdown", remember, true);
-      win.addEventListener("pointercancel", released, true);
-      win.addEventListener("pointerup", released, true);
-      box.addEventListener("keydown", remember, true);
-      box.addEventListener("keyup", event => {
-        const press = presses.get(event.key);
-        if (!press) return;
-        event.preventDefault();
-        if (check(press) && event.target === press.target) {
-          activating = press;
-          press.button.click();
-          activating = null;
-        }
-        presses.delete(event.key);
-      }, true);
+      };
+      tables.set(box, table);
       box.addEventListener("click", event => {
-        if (!activating && event.detail <= 0) return;
-        const press = activating || presses.get(event.pointerId) || presses.get(lastPointer);
+        if (!event.detail || event.target.closest("button") || !event.target.closest("tr[data-path]")) return;
+        const press = pointerPress(event);
         if (event.detail === 1) {
           // Some input sources restart the click count at the same point mid-gesture.
           const {clientX: x, clientY: y, timeStamp: time} = event;
           if (!firstClick || time - firstClick.time > 500 || firstClick.x !== x || firstClick.y !== y)
-            firstClick = {x, y, time, identity: !press?.cancelled && press?.identity};
+            firstClick = {x, y, time, press};
         }
         if (event.detail === 2) {
-          doublePress = firstClick && firstClick.identity === press?.identity ? press : null;
+          doublePress = firstClick?.press && firstClick.press.identity === press?.identity ? press : null;
+          if (doublePress) doublePress.first = firstClick.press;
           firstClick = null;
         }
-        if (!press && !event.target.closest("[data-offer]")) return;
-        if (!check(press) || (event.target.closest("button") && !press.button.contains(event.target))) {
-          event.preventDefault();
-          event.stopImmediatePropagation();
-        } else guards.set(event, () => {
-          presses.delete(press.key);
-          if (!check(press)) return false;
-          press.owner.removeAttribute("aria-description");
-          if (message.textContent === changed) tell("");
-          return true;
-        });
       }, true);
 
       function live(rows, partial) {
@@ -1283,7 +1296,7 @@
           strip.hidden = !controls.size;
           countRuns.textContent = controls.size + (controls.size === 1 ? " live run" : " live runs");
         }
-        for (const press of presses.values()) check(press);
+        for (const press of presses.values()) if (press.table === table) checkPress(press);
       }
 
       body.oncopy = event => {
@@ -1294,23 +1307,17 @@
         event.clipboardData.setData("text/plain", text.join("\t"));
         event.preventDefault();
       };
-      function open(tr) {
-        const first = tr.querySelector("[data-offer]");
-        if (first?.dataset.openRow && !first.disabled) first.click();
-      }
       body.ondblclick = e => {
         const row = e.target.closest("tr");
         const press = doublePress;
         doublePress = null;
         if (!row?.entry || e.target.closest("button") || !row.querySelector("[data-open-row]")) return;
-        if (!check(press) || row !== press.owner) return;
-        activating = press;
-        open(row);
-        activating = null;
+        if (!press || row !== press.owner) return table.changed();
+        if (checkPress(press.first)) activatePress(press);
       };
-      return {live, open, destroy() {
-        win.removeEventListener("pointercancel", released, true);
-        win.removeEventListener("pointerup", released, true);
+      return {live, destroy() {
+        tables.delete(box);
+        for (const [key, press] of presses) if (press.table === table) presses.delete(key);
       }};
     }
 
@@ -1592,8 +1599,8 @@
         const button = add(family.controls, "button");
         button.type = "button";
         button.dataset.command = command.id;
-        button.addEventListener("click", () => {
-          if (cancelled(button, command)) return;
+        button.addEventListener("click", event => {
+          if (!allowClick(event, button)) return;
           const {request, sources, open} = resolved(command);
           if (open.length) {
             family.inputs.get(open[0])?.focus();
@@ -1786,6 +1793,9 @@
         win.removeEventListener("pagehide", forgetCodes);
         host.removeEventListener("pointerdown", press, {capture: true});
         host.removeEventListener("keydown", remember, {capture: true});
+        win.removeEventListener("keyup", keyUp, {capture: true});
+        doc.removeEventListener("cancelConfirmation", cancelConfirmation);
+        presses.clear();
         for (const event of ends) win.removeEventListener(event, release, {capture: true});
         unmountTimers();
         win.clearTimeout(timeout);

@@ -118,6 +118,8 @@ it with a character count in the shared reply. Hide, leaving the page,
 rebuilding the panel or completing another action clears the text. A
 copy made to the system clipboard remains there until cleared.
 STOP ALL closes a review and leaves any displayed code and unsent draft in place.
+Releasing a pointer or key held across STOP ALL cannot start a command or
+open a row. A stop still goes through if its row and job are unchanged.
 
 A different request returns a table to the top only if none of the
 visible row IDs remain. The table scrolls just far enough to show a new
