@@ -1,0 +1,2815 @@
+{
+  "answers": {
+    "behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"The activity log is cleared only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "no session": {
+      "status": 401,
+      "type": "text/html; charset=utf-8",
+      "body": "Authentication required.\n",
+      "challenge": "Basic realm=\"Cyber Controller\"",
+      "audit": [
+        "web_auth_fail"
+      ]
+    },
+    "no token": {
+      "status": 403,
+      "type": "text/html; charset=utf-8",
+      "body": "<!doctype html>\n<html lang=en>\n<title>403 Forbidden</title>\n<h1>Forbidden</h1>\n<p>You don&#39;t have the permission to access the requested resource. It is either read-protected or not readable by the server.</p>\n",
+      "challenge": null,
+      "audit": [
+        "web_csrf_fail"
+      ]
+    },
+    "body only": {
+      "status": 422,
+      "type": "text/html; charset=utf-8",
+      "body": "Test field refused",
+      "challenge": null,
+      "audit": []
+    },
+    "relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"The activity log is cleared only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "gate": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_proved\",\"message\":\"admin password required (failed: 1)\"}\n",
+      "challenge": null,
+      "audit": [
+        "access_gate_attempt_failed"
+      ],
+      "attempts": [
+        0,
+        1
+      ]
+    },
+    "field + gate": {
+      "status": 400,
+      "type": "application/json",
+      "body": "{\"error\":\"invalid\",\"message\":\"Send only: current.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "closing": {
+      "status": 503,
+      "type": "application/json",
+      "body": "{\"error\":\"application is closing\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "DELETE /api/activity-log/files/<name> behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"An activity log file is deleted only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "DELETE /api/activity-log/files/<name> relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"An activity log file is deleted only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "DELETE /api/activity-log/files/<name> field + gate": {
+      "status": 400,
+      "type": "application/json",
+      "body": "{\"error\":\"invalid\",\"message\":\"Send only: current, first.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "DELETE /api/aircraft/captures/<stem> behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"Aircraft captures can be deleted only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "DELETE /api/aircraft/captures/<stem> relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"Aircraft captures can be deleted only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "GET /api/aircraft/captures/<stem>/<kind> behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"Aircraft captures can be saved only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "GET /api/aircraft/captures/<stem>/<kind> relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"Aircraft captures can be saved only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/aircraft/viewer behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"Aircraft reception starts only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/aircraft/viewer relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"Aircraft reception starts only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/backup behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A board backup is made only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "limit": {
+      "status": 429,
+      "type": "application/json",
+      "body": "{\"error\":\"rate limited\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/backup relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A board backup is made only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "GET /api/backups behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"Board backups are listed only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "GET /api/backups relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"Board backups are listed only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "DELETE /api/backups/<name> behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A board backup is deleted only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "DELETE /api/backups/<name> relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A board backup is deleted only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/backups/check behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A board backup is checked only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/backups/check relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A board backup is checked only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "DELETE /api/ble-history/segments behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A BLE history segment is removed only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "DELETE /api/ble-history/segments relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A BLE history segment is removed only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/ble-history/storage behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"BLE history storage is changed only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/ble-history/storage relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"BLE history storage is changed only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/board/cyd behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A detection probe is flashed to a named board only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/board/cyd relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A detection probe is flashed to a named board only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/crack/file behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"A capture file is cracked by its path only at this computer: in the app's own window, or in a browser on it. Nothing was read on this computer. A capture in Captured Handshakes can still be cracked from this device.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/diagnostics behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A diagnostics report is made only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/diagnostics relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A diagnostics report is made only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/diagnostics/terminal-history behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"Serial history for reports is changed only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/diagnostics/terminal-history relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"Serial history for reports is changed only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "DELETE /api/drive/sessions/<id>/files/<group>/<name> behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A saved drive file is selected only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "DELETE /api/drive/sessions/<id>/files/<group>/<name> relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A saved drive file is selected only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/firmware-files behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A firmware file is handed over only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/firmware-files relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A firmware file is handed over only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "GET /api/gate/drives behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"The access gate is changed only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "GET /api/gate/drives relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"The access gate is changed only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/gate/duress field + gate": {
+      "status": 400,
+      "type": "application/json",
+      "body": "{\"error\":\"invalid\",\"message\":\"Send only: threshold, again, current.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/gate/key field + gate": {
+      "status": 400,
+      "type": "application/json",
+      "body": "{\"error\":\"invalid\",\"message\":\"Send only: drive, current.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/gate/password field + gate": {
+      "status": 400,
+      "type": "application/json",
+      "body": "{\"error\":\"invalid\",\"message\":\"Send only: new, current, alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/gate/policy field + gate": {
+      "status": 400,
+      "type": "application/json",
+      "body": "{\"error\":\"invalid\",\"message\":\"Send only: policy, current, without_code.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/gate/recovery-code/remove field + gate": {
+      "status": 400,
+      "type": "application/json",
+      "body": "{\"error\":\"invalid\",\"message\":\"Send only: current, without_code, gate_only.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/hostradio/ble behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"Host Bluetooth is controlled only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/hostradio/ble relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"Host Bluetooth is controlled only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/hostradio/deepscan behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"Deep scan is controlled only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/hostradio/deepscan relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"Deep scan is controlled only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/hostradio/programs behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"The TShark path is set only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/hostradio/programs relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"The TShark path is set only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/hostradio/refresh behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"Radio adapters are checked only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/hostradio/refresh relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"Radio adapters are checked only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/hostradio/sweep behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A Wi-Fi sweep is started only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/hostradio/sweep relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A Wi-Fi sweep is started only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/lora/listen behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A LoRa radio can be opened only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/lora/listen relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A LoRa radio can be opened only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "conditional limit": {
+      "status": 429,
+      "type": "application/json",
+      "body": "{\"error\":\"Too many requests.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "field + limit": {
+      "status": 400,
+      "type": "application/json",
+      "body": "{\"error\":\"Choose a USB radio or automatic selection.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/maps/camera-file behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"Camera files can be viewed or exported only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/maps/camera-file relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"Camera files can be viewed or exported only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/maps/convert-file behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A log can be analyzed or exported only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/maps/convert-file relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A log can be analyzed or exported only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/maps/import-file behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"code\":\"not_here\",\"message\":\"A map file can be read only at this computer, in the app's own window or a browser on it; nothing was read.\",\"ok\":false}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/maps/tile-cache behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"The tile source and downloads are managed only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/maps/tile-cache relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"The tile source and downloads are managed only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "GET /api/maps/trails behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"Drive trails are listed, opened and saved only at this computer: in the app's own window, or in a browser on it. Nothing was read or saved.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/nodes/attach behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"Wireless node settings and links are changed only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/nodes/attach relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"Wireless node settings and links are changed only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/nodes/attach field + gate": {
+      "status": 400,
+      "type": "application/json",
+      "body": "{\"error\":\"current must be text\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "node + current": {
+      "status": 400,
+      "type": "application/json",
+      "body": "{\"error\":\"node_id is required\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "GET /api/os/choices behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"The OS writer is used only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "GET /api/os/choices relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"The OS writer is used only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "GET /api/os/drives behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"External drives are listed only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "GET /api/os/drives relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"External drives are listed only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/qm/import/archive/commit behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"Aircraft files can be recovered only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/qm/import/archive/commit relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"Aircraft files can be recovered only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/qm/import/archive/preview behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"Aircraft files can be previewed only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/qm/import/archive/preview relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"Aircraft files can be previewed only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/qm/import/folder behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A local folder can be read only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/qm/import/folder relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A local folder can be read only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "DELETE /api/qm/link behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A handheld link can be used only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "DELETE /api/qm/link relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A handheld link can be used only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/restore behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A board backup is restored only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/restore relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A board backup is restored only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/scanners/firmware/folder behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A firmware folder is read only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/scanners/firmware/folder relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A firmware folder is read only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/scanners/link behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A scanner port is opened or closed only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/scanners/link relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A scanner port is opened or closed only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "GET /api/sd/drives behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"SD image drives are listed only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "GET /api/sd/drives relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"SD image drives are listed only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "GET /api/sd/images behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"SD image releases are looked up only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "GET /api/sd/images relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"SD image releases are looked up only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/sd/write behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"An SD image is written only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/sd/write relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"An SD image is written only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/sdr/jobs behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"Receiver controls are available only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/sdr/jobs relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"Receiver controls are available only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/sdr/listen behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A receiver opens only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/sdr/listen relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A receiver opens only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "DELETE /api/sdr/recordings/<name> behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A recording is removed only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "DELETE /api/sdr/recordings/<name> relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A recording is removed only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "GET /api/sdr/recordings/<name> behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A recording opens only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "GET /api/sdr/recordings/<name> relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A recording opens only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "GET /api/uf2/drives behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"UF2 bootloader drives are listed only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "GET /api/uf2/drives relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"UF2 bootloader drives are listed only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/updates/install behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"An update is installed only at this computer, in the app's own window. Nothing was downloaded.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/updates/install/go-back behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"The program is changed only at this computer, in the app's own window. Nothing was changed.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/updates/install/notice behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"The notice of an update that was not put in place is dismissed only at this computer. It was not dismissed.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/updates/install/restart behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"An update is installed only at this computer, in the app's own window. Nothing was handed over.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/uploads/keys behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"An upload key is saved only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/uploads/keys relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"An upload key is saved only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "DELETE /api/uploads/keys/<service> behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"An upload key is removed only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "DELETE /api/uploads/keys/<service> relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"An upload key is removed only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "GET /api/uploads/preview behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"Files to upload are previewed only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "GET /api/uploads/preview relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"Files to upload are previewed only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/uploads/queue behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"Files are uploaded only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/uploads/queue relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"Files are uploaded only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/uploads/retry behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"Uploads are retried only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/uploads/retry relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"Uploads are retried only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/uploads/stats/refresh behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"Upload statistics are refreshed only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/uploads/stats/refresh relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"Upload statistics are refreshed only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/uploads/stats/sign-in behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A Wardrift account is signed in only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/uploads/stats/sign-in relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A Wardrift account is signed in only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/uploads/stats/sign-out behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A Wardrift account is signed out only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/uploads/stats/sign-out relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A Wardrift account is signed out only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/uploads/test behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"An upload account is checked only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/uploads/test relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"An upload account is checked only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/wardrive/upload behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A file is sent to WiGLE only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/wardrive/upload relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A file is sent to WiGLE only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/web-password behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"The web login password is changed only at this computer: in the app's own window, or in a browser on it. Nothing was changed.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/web-password relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"The web login password is changed only at this computer: in the app's own window, or in a browser on it. On this computer, use 127.0.0.1 or localhost with the same port. Nothing was changed.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "event host_shell_open": {
+      "ack": [],
+      "sent": [
+        {
+          "name": "host_shell_output",
+          "args": [
+            {
+              "text": "[The host shell opens only at this computer: in the app's own window, or in a browser on it. No shell was started.]\r\n"
+            }
+          ],
+          "namespace": "/"
+        },
+        {
+          "name": "host_shell_status",
+          "args": [
+            {
+              "open": false
+            }
+          ],
+          "namespace": "/"
+        }
+      ],
+      "audit": []
+    },
+    "event host_shell_open relayed": {
+      "ack": [],
+      "sent": [
+        {
+          "name": "host_shell_output",
+          "args": [
+            {
+              "text": "[The host shell opens only at this computer: in the app's own window, or in a browser on it. On this computer, use 127.0.0.1 or localhost with the same port. No shell was started.]\r\n"
+            }
+          ],
+          "namespace": "/"
+        },
+        {
+          "name": "host_shell_status",
+          "args": [
+            {
+              "open": false
+            }
+          ],
+          "namespace": "/"
+        }
+      ],
+      "audit": []
+    },
+    "event host_shell_open limit": {
+      "ack": [],
+      "sent": [
+        {
+          "name": "host_shell_status",
+          "args": [
+            {
+              "open": true
+            }
+          ],
+          "namespace": "/"
+        }
+      ],
+      "audit": [
+        "host_shell_open"
+      ]
+    },
+    "event host_shell_open older session": {
+      "ack": [],
+      "sent": [],
+      "audit": []
+    },
+    "viewer": {
+      "status": 200,
+      "type": "text/html; charset=utf-8",
+      "body": {
+        "role": "viewer"
+      },
+      "challenge": null,
+      "audit": []
+    },
+    "conditional place": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"Device monitoring starts only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "other branch": {
+      "status": 400,
+      "type": "application/json",
+      "body": "{\"error\":\"Choose at least one available source.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "disarm": {
+      "status": 200,
+      "type": "application/json",
+      "body": "{\"answered\":false,\"arm\":{\"age_s\":null,\"can_transmit\":null,\"seen_running\":[],\"since_s\":null,\"state\":\"\",\"supports_arm\":true,\"words\":\"The board has not said whether it is armed. Ask it.\"},\"status\":\"sent\",\"step\":\"disarm\",\"words\":\"The board did not answer about its arm state. If it says it is locked, type agree in its terminal: the app does not accept its terms for you.\"}\n",
+      "challenge": null,
+      "audit": [
+        "arm_step"
+      ]
+    },
+    "stop": {
+      "status": 503,
+      "type": "application/json",
+      "body": "{\"error\":\"The device layer is not running in this window.\",\"field_stopped\":[\"test\"]}\n",
+      "challenge": null,
+      "audit": [
+        "stop_all_work"
+      ]
+    },
+    "GET /api/captures viewer": {
+      "status": 200,
+      "type": "application/json",
+      "body": {
+        "captures": [],
+        "keys_note": "A recovered key is shown only at this computer: in the app's own window, or in a browser on it.",
+        "keys_shown": false
+      },
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/drive/prefs conditional place": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"Set a network GPS service at this computer.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/drive/prefs other branch": {
+      "status": 200,
+      "type": "application/json",
+      "body": "{\"gps\":{}}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/drive/sessions conditional place": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"Drive devices are selected only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/drive/sessions other branch": {
+      "status": 200,
+      "type": "application/json",
+      "body": "{\"started\":false}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/drive/sessions/<id>/resume other branch": {
+      "status": 404,
+      "type": "application/json",
+      "body": "{\"error\":\"Session or recording not found.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "GET /api/drive/state conditional place": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"Connected boards are listed only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "GET /api/drive/state other branch": {
+      "status": 200,
+      "type": "application/json",
+      "body": "{\"active\":false,\"can_select_boards\":false}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/flash conditional place": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A UF2 bootloader drive is selected only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/flash other branch": {
+      "status": 400,
+      "type": "application/json",
+      "body": "{\"error\":\"profile_id is required\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/flash-file conditional place": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A file is written at a place you name only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/flash-file other branch": {
+      "status": 400,
+      "type": "application/json",
+      "body": "{\"error\":\"port is required\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "GET /api/gate-status viewer": {
+      "status": 200,
+      "type": "application/json",
+      "body": {
+        "count": 0
+      },
+      "challenge": null,
+      "audit": []
+    },
+    "GET /api/hostradio/state viewer": {
+      "status": 200,
+      "type": "application/json",
+      "body": {
+        "adapters": [],
+        "available": false,
+        "ble": {
+          "attempts": null,
+          "available": false,
+          "exhausted": false,
+          "reason": "Service not available.",
+          "retry_limit": 3
+        },
+        "capabilities": [],
+        "capabilities_reason": "not looked yet",
+        "deepscan": {
+          "available": false,
+          "reason": "Service not available."
+        },
+        "health": {
+          "restoration_uncertain": false
+        },
+        "local": false,
+        "tshark_configured": null,
+        "wifi": {
+          "available": false,
+          "reason": "Service not available."
+        }
+      },
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/lora/chat field + limit": {
+      "status": 400,
+      "type": "application/json",
+      "body": "{\"error\":\"Invalid public message.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/qflipper/control conditional place": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"A Flipper is backed up to, or restored from, a folder only at this computer: in the app's own window, or in a browser on it.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/qflipper/control other branch": {
+      "status": 400,
+      "type": "application/json",
+      "body": "{\"error\":\"unknown qFlipper op: (none)\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/recon/check conditional place": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"field\":\"command\",\"message\":\"Custom commands can read files on this computer. Enter them only in the app's own window or a browser on this computer. From another device, choose a profile without editing it or leave Command empty. Enter targets in Targets.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/recon/check other branch": {
+      "status": 400,
+      "type": "application/json",
+      "body": "{\"error\":\"invalid\",\"field\":\"engine\",\"message\":\"The engine must be nmap, builtin or radio.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/recon/engines/nmap conditional place": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"local_only\",\"message\":\"The Nmap program is chosen only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/recon/engines/nmap other branch": {
+      "status": 400,
+      "type": "application/json",
+      "body": "{\"error\":\"invalid\",\"field\":\"path\",\"message\":\"Send the path of the Nmap program, or an empty path to clear it.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "GET /api/recon/scans/<scan_id>/export conditional place": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"The original XML can contain passwords. Download it only on this computer or export JSON or CSV instead.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "GET /api/recon/scans/<scan_id>/export other branch": {
+      "status": 404,
+      "type": "application/json",
+      "body": "{\"error\":\"not_found\",\"id\":\"1\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "GET /api/remote-access viewer": {
+      "status": 200,
+      "type": "application/json",
+      "body": {
+        "generated": true,
+        "lan_ip": "",
+        "local_only": true,
+        "message": "The generated web password is shown only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.",
+        "password": null,
+        "port": "",
+        "revealed": false,
+        "source": "env",
+        "username": "admin"
+      },
+      "challenge": null,
+      "audit": []
+    },
+    "GET /api/sdr/listen/state conditional place": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"Receiver discovery runs only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "GET /api/sdr/listen/state other branch": {
+      "status": 400,
+      "type": "application/json",
+      "body": "{\"message\":\"Enter a two-letter country code.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "GET /api/sdr/programs viewer": {
+      "status": 200,
+      "type": "application/json",
+      "body": {
+        "dropped": 0,
+        "local": false,
+        "next_cursor": 0,
+        "rows": []
+      },
+      "challenge": null,
+      "audit": []
+    },
+    "GET /api/sdr/state viewer": {
+      "status": 200,
+      "type": "application/json",
+      "body": {
+        "active": 0,
+        "available": false,
+        "can_delete": false,
+        "local": false,
+        "operations": [],
+        "owners": {}
+      },
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/settings conditional place": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"Settings are reset only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/settings other branch": {
+      "status": 400,
+      "type": "application/json",
+      "body": "{\"errors\":[\"serial.default_baud\"],\"ok\":false}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "hidden": {
+      "status": 404,
+      "type": "text/html; charset=utf-8",
+      "body": "<!doctype html>\n<html lang=en>\n<title>404 Not Found</title>\n<h1>Not Found</h1>\n<p>The requested URL was not found on the server. If you entered the URL manually please check your spelling and try again.</p>\n",
+      "challenge": null,
+      "audit": []
+    },
+    "GET /api/work/boards conditional place": {
+      "status": 403,
+      "type": "text/html; charset=utf-8",
+      "body": "<!doctype html>\n<html lang=en>\n<title>403 Forbidden</title>\n<h1>Forbidden</h1>\n<p>You don&#39;t have the permission to access the requested resource. It is either read-protected or not readable by the server.</p>\n",
+      "challenge": null,
+      "audit": []
+    },
+    "GET /api/work/commands hidden": {
+      "status": 404,
+      "type": "application/json",
+      "body": "{\"error\":\"The requested URL was not found on the server. If you entered the URL manually please check your spelling and try again.\",\"refused\":true}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "GET /api/work/commands conditional place": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"You don't have the permission to access the requested resource. It is either read-protected or not readable by the server.\",\"refused\":true}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/work/invoke hidden": {
+      "status": 404,
+      "type": "application/json",
+      "body": "{\"code\": \"missing\", \"error\": \"The requested URL was not found on the server. If you entered the URL manually please check your spelling and try again.\", \"refused\": true, \"requestId\": \"test-request\"}",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/work/invoke no token": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"code\": \"denied\", \"error\": \"You don't have the permission to access the requested resource. It is either read-protected or not readable by the server.\", \"refused\": true, \"requestId\": \"test-request\"}",
+      "challenge": null,
+      "audit": [
+        "web_csrf_fail"
+      ]
+    },
+    "POST /api/work/invoke stop": {
+      "status": 503,
+      "type": "application/json",
+      "body": "{\"error\": \"The device layer is not running in this window.\", \"field_stopped\": [\"test\"], \"requestId\": \"test-request\"}",
+      "challenge": null,
+      "audit": [
+        "stop_all_work"
+      ]
+    },
+    "POST /api/work/invoke other branch": {
+      "status": 409,
+      "type": "application/json",
+      "body": "{\"code\": \"conflict\", \"error\": \"Invalid command.\", \"refused\": true, \"requestId\": \"test-request\"}",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/work/invoke conditional place": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"code\": \"denied\", \"error\": \"Command unavailable.\", \"refused\": true, \"requestId\": \"test-request\"}",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/work/invoke conditional limit": {
+      "status": 429,
+      "type": "application/json",
+      "body": "{\"code\": \"rate\", \"error\": \"Rate limited.\", \"refused\": true, \"requestId\": \"test-request\"}",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/work/invoke closing": {
+      "status": 503,
+      "type": "application/json",
+      "body": "{\"error\": \"application is closing\", \"requestId\": \"test-request\"}",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/work/maps/interactive conditional limit": {
+      "status": 429,
+      "body": "<!doctype html>\n<html lang=en>\n<title>429 Too Many Requests</title>\n<h1>Too Many Requests</h1>\n<p>This user has exceeded an allotted request count. Try again later.</p>\n",
+      "type": "text/html; charset=utf-8",
+      "challenge": null,
+      "audit": []
+    },
+    "GET /api/work/status viewer": {
+      "status": 200,
+      "type": "application/json",
+      "body": {
+        "operator": false,
+        "alerts": {
+          "at": null,
+          "good_for": 30,
+          "unknown_because": "Local operator access required.",
+          "value": null
+        },
+        "log": {
+          "at": null,
+          "good_for": 30,
+          "unknown_because": "Local operator access required.",
+          "value": null
+        }
+      },
+      "challenge": null,
+      "audit": []
+    },
+    "event watch_workspace_status": {
+      "ack": [],
+      "sent": [
+        {
+          "name": "workspace_status",
+          "args": [
+            {
+              "instance": "test",
+              "revision": 1,
+              "at": 1,
+              "safety": {
+                "value": {
+                  "armed": false,
+                  "sure": true,
+                  "armed_rules": [],
+                  "gates": [],
+                  "unlocks_not_known": [],
+                  "armed_boards": [],
+                  "still_running": [],
+                  "not_known": []
+                },
+                "at": 1,
+                "good_for": 30,
+                "unknown_because": ""
+              },
+              "transmitting": {
+                "value": {
+                  "n": 0,
+                  "complete": true
+                },
+                "at": 1,
+                "good_for": 30,
+                "unknown_because": ""
+              },
+              "recordings": {
+                "value": {
+                  "n": 0,
+                  "complete": true
+                },
+                "at": 1,
+                "good_for": 30,
+                "unknown_because": ""
+              },
+              "jobs": {
+                "value": [
+                  {
+                    "kind": "uploads",
+                    "label": "the upload queue",
+                    "must_finish": false,
+                    "progress": null,
+                    "stop": null
+                  }
+                ],
+                "at": 1,
+                "good_for": 30,
+                "unknown_because": "",
+                "complete": true
+              },
+              "warnings": {
+                "value": [],
+                "at": 1,
+                "good_for": 30,
+                "unknown_because": ""
+              },
+              "drive": {
+                "value": {
+                  "active": false,
+                  "state": "stopped",
+                  "id": null,
+                  "started": null,
+                  "stored": null,
+                  "position_age": null,
+                  "warnings": []
+                },
+                "at": 1,
+                "good_for": 30,
+                "unknown_because": ""
+              },
+              "alerts": {
+                "value": null,
+                "at": null,
+                "good_for": 30,
+                "unknown_because": "Local operator access required."
+              },
+              "log": {
+                "value": null,
+                "at": null,
+                "good_for": 30,
+                "unknown_because": "Local operator access required."
+              },
+              "uploads": {
+                "value": {
+                  "waiting": 0
+                },
+                "at": 1,
+                "good_for": 30,
+                "unknown_because": ""
+              },
+              "failures": [],
+              "operator": false
+            }
+          ],
+          "namespace": "/"
+        }
+      ],
+      "audit": []
+    },
+    "event watch_workspace_status limit": {
+      "ack": [],
+      "sent": [
+        {
+          "name": "workspace_status",
+          "args": [
+            {
+              "instance": "test",
+              "revision": 1,
+              "at": 1,
+              "safety": {
+                "value": {
+                  "armed": false,
+                  "sure": true,
+                  "armed_rules": [],
+                  "gates": [],
+                  "unlocks_not_known": [],
+                  "armed_boards": [],
+                  "still_running": [],
+                  "not_known": []
+                },
+                "at": 1,
+                "good_for": 30,
+                "unknown_because": ""
+              },
+              "transmitting": {
+                "value": {
+                  "n": 0,
+                  "complete": true
+                },
+                "at": 1,
+                "good_for": 30,
+                "unknown_because": ""
+              },
+              "recordings": {
+                "value": {
+                  "n": 0,
+                  "complete": true
+                },
+                "at": 1,
+                "good_for": 30,
+                "unknown_because": ""
+              },
+              "jobs": {
+                "value": [
+                  {
+                    "kind": "uploads",
+                    "label": "the upload queue",
+                    "must_finish": false,
+                    "progress": null,
+                    "stop": null
+                  }
+                ],
+                "at": 1,
+                "good_for": 30,
+                "unknown_because": "",
+                "complete": true
+              },
+              "warnings": {
+                "value": [],
+                "at": 1,
+                "good_for": 30,
+                "unknown_because": ""
+              },
+              "drive": {
+                "value": {
+                  "active": false,
+                  "state": "stopped",
+                  "id": null,
+                  "started": null,
+                  "stored": null,
+                  "position_age": null,
+                  "warnings": []
+                },
+                "at": 1,
+                "good_for": 30,
+                "unknown_because": ""
+              },
+              "alerts": {
+                "value": [],
+                "at": 1,
+                "good_for": 30,
+                "unknown_because": ""
+              },
+              "log": {
+                "value": [],
+                "at": 1,
+                "good_for": 30,
+                "unknown_because": ""
+              },
+              "uploads": {
+                "value": {
+                  "waiting": 0
+                },
+                "at": 1,
+                "good_for": 30,
+                "unknown_because": ""
+              },
+              "failures": [],
+              "operator": true
+            }
+          ],
+          "namespace": "/"
+        }
+      ],
+      "audit": []
+    },
+    "event connect": {
+      "ack": true,
+      "sent": [],
+      "audit": []
+    },
+    "event connect older session": {
+      "ack": false,
+      "sent": [],
+      "audit": [
+        "ws_reject_unauth"
+      ]
+    },
+    "event connect closing": {
+      "ack": false,
+      "sent": [],
+      "audit": []
+    },
+    "event subscribe_serial": {
+      "ack": {
+        "port": "USB-A",
+        "following": false,
+        "reason": "limited"
+      },
+      "sent": [
+        {
+          "name": "serial_output",
+          "args": [
+            {
+              "port": "USB-A",
+              "line": "[Rate limited]",
+              "app": true
+            }
+          ],
+          "namespace": "/"
+        }
+      ],
+      "audit": []
+    },
+    "event subscribe_serial older session": {
+      "ack": {
+        "following": false,
+        "reason": "signed-out"
+      },
+      "sent": [],
+      "audit": []
+    },
+    "event unsubscribe_serial": {
+      "ack": {
+        "port": "USB-A",
+        "following": false
+      },
+      "sent": [],
+      "audit": []
+    },
+    "event send_command": {
+      "ack": [],
+      "sent": [
+        {
+          "name": "serial_output",
+          "args": [
+            {
+              "port": "USB-A",
+              "line": "[Rate limited]",
+              "app": true
+            }
+          ],
+          "namespace": "/"
+        }
+      ],
+      "audit": []
+    },
+    "event host_shell_input": {
+      "ack": [],
+      "sent": [
+        {
+          "name": "host_shell_output",
+          "args": [
+            {
+              "text": "[rate limited]\r\n"
+            }
+          ],
+          "namespace": "/"
+        }
+      ],
+      "audit": []
+    },
+    "event host_shell_close": {
+      "ack": [],
+      "sent": [
+        {
+          "name": "host_shell_status",
+          "args": [
+            {
+              "open": false
+            }
+          ],
+          "namespace": "/"
+        }
+      ],
+      "audit": []
+    },
+    "event disconnect": {
+      "ack": null,
+      "sent": [],
+      "audit": []
+    }
+  },
+  "usual": {
+    "limit + field": "limit",
+    "token + field": "no token",
+    "no session": "no session",
+    "token alone": "no session",
+    "older session": "no session",
+    "no token": "no token",
+    "wrong token": "no token",
+    "body only": "body only",
+    "session + token": "no session",
+    "token + place": "no token",
+    "gate": "gate",
+    "place + field": "GET /api/gate/drives behind a trusted proxy",
+    "closing": "closing",
+    "session + place": "no session",
+    "limit": "limit",
+    "gate + late field": "gate",
+    "token + limit": "no token",
+    "limit + node": "limit",
+    "node + current": "node + current",
+    "node + gate": "node + current",
+    "no queue": "no session",
+    "limit + place": "limit",
+    "hidden": "hidden"
+  },
+  "own": {
+    "DELETE /api/activity-log/files/<name>": {
+      "behind a trusted proxy": "DELETE /api/activity-log/files/<name> behind a trusted proxy",
+      "open to network": "DELETE /api/activity-log/files/<name> behind a trusted proxy",
+      "forwarded": "DELETE /api/activity-log/files/<name> behind a trusted proxy",
+      "relayed": "DELETE /api/activity-log/files/<name> relayed",
+      "no Host": "DELETE /api/activity-log/files/<name> relayed",
+      "network": "DELETE /api/activity-log/files/<name> behind a trusted proxy",
+      "place + gate": "DELETE /api/activity-log/files/<name> behind a trusted proxy",
+      "field + gate": "DELETE /api/activity-log/files/<name> field + gate",
+      "place + field": "DELETE /api/activity-log/files/<name> behind a trusted proxy"
+    },
+    "DELETE /api/aircraft/captures/<stem>": {
+      "behind a trusted proxy": "DELETE /api/aircraft/captures/<stem> behind a trusted proxy",
+      "open to network": "DELETE /api/aircraft/captures/<stem> behind a trusted proxy",
+      "forwarded": "DELETE /api/aircraft/captures/<stem> behind a trusted proxy",
+      "relayed": "DELETE /api/aircraft/captures/<stem> relayed",
+      "no Host": "DELETE /api/aircraft/captures/<stem> relayed",
+      "network": "DELETE /api/aircraft/captures/<stem> behind a trusted proxy"
+    },
+    "DELETE /api/backups/<name>": {
+      "behind a trusted proxy": "DELETE /api/backups/<name> behind a trusted proxy",
+      "open to network": "DELETE /api/backups/<name> behind a trusted proxy",
+      "forwarded": "DELETE /api/backups/<name> behind a trusted proxy",
+      "relayed": "DELETE /api/backups/<name> relayed",
+      "no Host": "DELETE /api/backups/<name> relayed",
+      "network": "DELETE /api/backups/<name> behind a trusted proxy"
+    },
+    "DELETE /api/ble-history/segments": {
+      "behind a trusted proxy": "DELETE /api/ble-history/segments behind a trusted proxy",
+      "open to network": "DELETE /api/ble-history/segments behind a trusted proxy",
+      "forwarded": "DELETE /api/ble-history/segments behind a trusted proxy",
+      "relayed": "DELETE /api/ble-history/segments relayed",
+      "no Host": "DELETE /api/ble-history/segments relayed",
+      "network": "DELETE /api/ble-history/segments behind a trusted proxy"
+    },
+    "DELETE /api/drive/sessions/<id>/files/<group>/<name>": {
+      "behind a trusted proxy": "DELETE /api/drive/sessions/<id>/files/<group>/<name> behind a trusted proxy",
+      "open to network": "DELETE /api/drive/sessions/<id>/files/<group>/<name> behind a trusted proxy",
+      "forwarded": "DELETE /api/drive/sessions/<id>/files/<group>/<name> behind a trusted proxy",
+      "relayed": "DELETE /api/drive/sessions/<id>/files/<group>/<name> relayed",
+      "no Host": "DELETE /api/drive/sessions/<id>/files/<group>/<name> relayed",
+      "network": "DELETE /api/drive/sessions/<id>/files/<group>/<name> behind a trusted proxy"
+    },
+    "DELETE /api/qm/link": {
+      "behind a trusted proxy": "DELETE /api/qm/link behind a trusted proxy",
+      "open to network": "DELETE /api/qm/link behind a trusted proxy",
+      "forwarded": "DELETE /api/qm/link behind a trusted proxy",
+      "relayed": "DELETE /api/qm/link relayed",
+      "no Host": "DELETE /api/qm/link relayed",
+      "network": "DELETE /api/qm/link behind a trusted proxy"
+    },
+    "DELETE /api/sdr/recordings/<name>": {
+      "behind a trusted proxy": "DELETE /api/sdr/recordings/<name> behind a trusted proxy",
+      "open to network": "DELETE /api/sdr/recordings/<name> behind a trusted proxy",
+      "forwarded": "DELETE /api/sdr/recordings/<name> behind a trusted proxy",
+      "relayed": "DELETE /api/sdr/recordings/<name> relayed",
+      "no Host": "DELETE /api/sdr/recordings/<name> relayed",
+      "network": "DELETE /api/sdr/recordings/<name> behind a trusted proxy"
+    },
+    "DELETE /api/uploads/keys/<service>": {
+      "behind a trusted proxy": "DELETE /api/uploads/keys/<service> behind a trusted proxy",
+      "open to network": "DELETE /api/uploads/keys/<service> behind a trusted proxy",
+      "forwarded": "DELETE /api/uploads/keys/<service> behind a trusted proxy",
+      "relayed": "DELETE /api/uploads/keys/<service> relayed",
+      "no Host": "DELETE /api/uploads/keys/<service> relayed",
+      "network": "DELETE /api/uploads/keys/<service> behind a trusted proxy"
+    },
+    "GET /": {
+      "viewer": "viewer"
+    },
+    "GET /api/aircraft/captures/<stem>/<kind>": {
+      "behind a trusted proxy": "GET /api/aircraft/captures/<stem>/<kind> behind a trusted proxy",
+      "open to network": "GET /api/aircraft/captures/<stem>/<kind> behind a trusted proxy",
+      "forwarded": "GET /api/aircraft/captures/<stem>/<kind> behind a trusted proxy",
+      "relayed": "GET /api/aircraft/captures/<stem>/<kind> relayed",
+      "no Host": "GET /api/aircraft/captures/<stem>/<kind> relayed",
+      "network": "GET /api/aircraft/captures/<stem>/<kind> behind a trusted proxy"
+    },
+    "GET /api/backups": {
+      "behind a trusted proxy": "GET /api/backups behind a trusted proxy",
+      "open to network": "GET /api/backups behind a trusted proxy",
+      "forwarded": "GET /api/backups behind a trusted proxy",
+      "relayed": "GET /api/backups relayed",
+      "no Host": "GET /api/backups relayed",
+      "network": "GET /api/backups behind a trusted proxy"
+    },
+    "GET /api/captures": {
+      "viewer": "GET /api/captures viewer"
+    },
+    "GET /api/diagnostics/<report_id>": {
+      "behind a trusted proxy": "POST /api/diagnostics behind a trusted proxy",
+      "open to network": "POST /api/diagnostics behind a trusted proxy",
+      "forwarded": "POST /api/diagnostics behind a trusted proxy",
+      "relayed": "POST /api/diagnostics relayed",
+      "no Host": "POST /api/diagnostics relayed",
+      "network": "POST /api/diagnostics behind a trusted proxy"
+    },
+    "GET /api/drive/sessions/<id>/files/<group>/<name>": {
+      "behind a trusted proxy": "DELETE /api/drive/sessions/<id>/files/<group>/<name> behind a trusted proxy",
+      "open to network": "DELETE /api/drive/sessions/<id>/files/<group>/<name> behind a trusted proxy",
+      "forwarded": "DELETE /api/drive/sessions/<id>/files/<group>/<name> behind a trusted proxy",
+      "relayed": "DELETE /api/drive/sessions/<id>/files/<group>/<name> relayed",
+      "no Host": "DELETE /api/drive/sessions/<id>/files/<group>/<name> relayed",
+      "network": "DELETE /api/drive/sessions/<id>/files/<group>/<name> behind a trusted proxy"
+    },
+    "GET /api/drive/state": {
+      "conditional place": "GET /api/drive/state conditional place",
+      "other branch": "GET /api/drive/state other branch"
+    },
+    "GET /api/gate-status": {
+      "viewer": "GET /api/gate-status viewer"
+    },
+    "GET /api/gate/drives": {
+      "behind a trusted proxy": "GET /api/gate/drives behind a trusted proxy",
+      "open to network": "GET /api/gate/drives behind a trusted proxy",
+      "forwarded": "GET /api/gate/drives behind a trusted proxy",
+      "relayed": "GET /api/gate/drives relayed",
+      "no Host": "GET /api/gate/drives relayed",
+      "network": "GET /api/gate/drives behind a trusted proxy"
+    },
+    "GET /api/hostradio/state": {
+      "viewer": "GET /api/hostradio/state viewer"
+    },
+    "GET /api/maps/trails": {
+      "behind a trusted proxy": "GET /api/maps/trails behind a trusted proxy",
+      "forwarded": "GET /api/maps/trails behind a trusted proxy",
+      "relayed": "GET /api/maps/trails behind a trusted proxy",
+      "no Host": "GET /api/maps/trails behind a trusted proxy",
+      "network": "GET /api/maps/trails behind a trusted proxy"
+    },
+    "GET /api/maps/trails/<name>": {
+      "behind a trusted proxy": "GET /api/maps/trails behind a trusted proxy",
+      "forwarded": "GET /api/maps/trails behind a trusted proxy",
+      "relayed": "GET /api/maps/trails behind a trusted proxy",
+      "no Host": "GET /api/maps/trails behind a trusted proxy",
+      "network": "GET /api/maps/trails behind a trusted proxy"
+    },
+    "GET /api/os/choices": {
+      "behind a trusted proxy": "GET /api/os/choices behind a trusted proxy",
+      "open to network": "GET /api/os/choices behind a trusted proxy",
+      "forwarded": "GET /api/os/choices behind a trusted proxy",
+      "relayed": "GET /api/os/choices relayed",
+      "no Host": "GET /api/os/choices relayed",
+      "network": "GET /api/os/choices behind a trusted proxy"
+    },
+    "GET /api/os/drives": {
+      "behind a trusted proxy": "GET /api/os/drives behind a trusted proxy",
+      "open to network": "GET /api/os/drives behind a trusted proxy",
+      "forwarded": "GET /api/os/drives behind a trusted proxy",
+      "relayed": "GET /api/os/drives relayed",
+      "no Host": "GET /api/os/drives relayed",
+      "network": "GET /api/os/drives behind a trusted proxy"
+    },
+    "GET /api/os/work/status": {
+      "behind a trusted proxy": "GET /api/os/choices behind a trusted proxy",
+      "open to network": "GET /api/os/choices behind a trusted proxy",
+      "forwarded": "GET /api/os/choices behind a trusted proxy",
+      "relayed": "GET /api/os/choices relayed",
+      "no Host": "GET /api/os/choices relayed",
+      "network": "GET /api/os/choices behind a trusted proxy"
+    },
+    "GET /api/qm/link/logs": {
+      "behind a trusted proxy": "DELETE /api/qm/link behind a trusted proxy",
+      "open to network": "DELETE /api/qm/link behind a trusted proxy",
+      "forwarded": "DELETE /api/qm/link behind a trusted proxy",
+      "relayed": "DELETE /api/qm/link relayed",
+      "no Host": "DELETE /api/qm/link relayed",
+      "network": "DELETE /api/qm/link behind a trusted proxy"
+    },
+    "GET /api/recon/scans/<scan_id>/export": {
+      "conditional place": "GET /api/recon/scans/<scan_id>/export conditional place",
+      "other branch": "GET /api/recon/scans/<scan_id>/export other branch"
+    },
+    "GET /api/remote-access": {
+      "viewer": "GET /api/remote-access viewer"
+    },
+    "GET /api/sd/drives": {
+      "behind a trusted proxy": "GET /api/sd/drives behind a trusted proxy",
+      "open to network": "GET /api/sd/drives behind a trusted proxy",
+      "forwarded": "GET /api/sd/drives behind a trusted proxy",
+      "relayed": "GET /api/sd/drives relayed",
+      "no Host": "GET /api/sd/drives relayed",
+      "network": "GET /api/sd/drives behind a trusted proxy"
+    },
+    "GET /api/sd/images": {
+      "behind a trusted proxy": "GET /api/sd/images behind a trusted proxy",
+      "open to network": "GET /api/sd/images behind a trusted proxy",
+      "forwarded": "GET /api/sd/images behind a trusted proxy",
+      "relayed": "GET /api/sd/images relayed",
+      "no Host": "GET /api/sd/images relayed",
+      "network": "GET /api/sd/images behind a trusted proxy"
+    },
+    "GET /api/sdr/listen/state": {
+      "conditional place": "GET /api/sdr/listen/state conditional place",
+      "other branch": "GET /api/sdr/listen/state other branch"
+    },
+    "GET /api/sdr/programs": {
+      "viewer": "GET /api/sdr/programs viewer"
+    },
+    "GET /api/sdr/recordings/<name>": {
+      "behind a trusted proxy": "GET /api/sdr/recordings/<name> behind a trusted proxy",
+      "open to network": "GET /api/sdr/recordings/<name> behind a trusted proxy",
+      "forwarded": "GET /api/sdr/recordings/<name> behind a trusted proxy",
+      "relayed": "GET /api/sdr/recordings/<name> relayed",
+      "no Host": "GET /api/sdr/recordings/<name> relayed",
+      "network": "GET /api/sdr/recordings/<name> behind a trusted proxy"
+    },
+    "GET /api/sdr/state": {
+      "viewer": "GET /api/sdr/state viewer"
+    },
+    "GET /api/uf2/drives": {
+      "behind a trusted proxy": "GET /api/uf2/drives behind a trusted proxy",
+      "open to network": "GET /api/uf2/drives behind a trusted proxy",
+      "forwarded": "GET /api/uf2/drives behind a trusted proxy",
+      "relayed": "GET /api/uf2/drives relayed",
+      "no Host": "GET /api/uf2/drives relayed",
+      "network": "GET /api/uf2/drives behind a trusted proxy"
+    },
+    "GET /api/uploads/preview": {
+      "behind a trusted proxy": "GET /api/uploads/preview behind a trusted proxy",
+      "open to network": "GET /api/uploads/preview behind a trusted proxy",
+      "forwarded": "GET /api/uploads/preview behind a trusted proxy",
+      "relayed": "GET /api/uploads/preview relayed",
+      "no Host": "GET /api/uploads/preview relayed",
+      "network": "GET /api/uploads/preview behind a trusted proxy"
+    },
+    "GET /api/work/boards": {
+      "conditional place": "GET /api/work/boards conditional place"
+    },
+    "GET /api/work/commands": {
+      "hidden": "GET /api/work/commands hidden",
+      "conditional place": "GET /api/work/commands conditional place"
+    },
+    "GET /api/work/describe": {
+      "conditional place": "GET /api/work/boards conditional place"
+    },
+    "GET /api/work/maps/projection": {
+      "conditional place": "GET /api/work/boards conditional place"
+    },
+    "GET /api/work/maps/raster": {
+      "conditional place": "GET /api/work/boards conditional place"
+    },
+    "GET /api/work/maps/vector": {
+      "conditional place": "GET /api/work/boards conditional place"
+    },
+    "GET /api/work/status": {
+      "viewer": "GET /api/work/status viewer"
+    },
+    "GET /reform": {
+      "viewer": "viewer"
+    },
+    "GET /work/<stage>/<slug>": {
+      "conditional place": "hidden"
+    },
+    "POST /api/activity-log/clear": {
+      "behind a trusted proxy": "behind a trusted proxy",
+      "open to network": "behind a trusted proxy",
+      "forwarded": "behind a trusted proxy",
+      "relayed": "relayed",
+      "no Host": "relayed",
+      "network": "behind a trusted proxy",
+      "place + gate": "behind a trusted proxy",
+      "field + gate": "field + gate",
+      "place + field": "behind a trusted proxy"
+    },
+    "POST /api/aircraft/viewer": {
+      "behind a trusted proxy": "POST /api/aircraft/viewer behind a trusted proxy",
+      "open to network": "POST /api/aircraft/viewer behind a trusted proxy",
+      "forwarded": "POST /api/aircraft/viewer behind a trusted proxy",
+      "relayed": "POST /api/aircraft/viewer relayed",
+      "no Host": "POST /api/aircraft/viewer relayed",
+      "network": "POST /api/aircraft/viewer behind a trusted proxy"
+    },
+    "POST /api/alerts/recon": {
+      "conditional place": "conditional place",
+      "other branch": "other branch"
+    },
+    "POST /api/alerts/sounds": {
+      "body only": "no token"
+    },
+    "POST /api/arm": {
+      "conditional limit": "limit",
+      "disarm": "disarm"
+    },
+    "POST /api/backup": {
+      "behind a trusted proxy": "POST /api/backup behind a trusted proxy",
+      "open to network": "POST /api/backup behind a trusted proxy",
+      "place + limit": "POST /api/backup behind a trusted proxy",
+      "forwarded": "POST /api/backup behind a trusted proxy",
+      "relayed": "POST /api/backup relayed",
+      "no Host": "POST /api/backup relayed",
+      "network": "POST /api/backup behind a trusted proxy"
+    },
+    "POST /api/backups/check": {
+      "behind a trusted proxy": "POST /api/backups/check behind a trusted proxy",
+      "open to network": "POST /api/backups/check behind a trusted proxy",
+      "place + limit": "POST /api/backups/check behind a trusted proxy",
+      "forwarded": "POST /api/backups/check behind a trusted proxy",
+      "relayed": "POST /api/backups/check relayed",
+      "no Host": "POST /api/backups/check relayed",
+      "network": "POST /api/backups/check behind a trusted proxy"
+    },
+    "POST /api/ble-history/storage": {
+      "behind a trusted proxy": "POST /api/ble-history/storage behind a trusted proxy",
+      "open to network": "POST /api/ble-history/storage behind a trusted proxy",
+      "forwarded": "POST /api/ble-history/storage behind a trusted proxy",
+      "relayed": "POST /api/ble-history/storage relayed",
+      "no Host": "POST /api/ble-history/storage relayed",
+      "network": "POST /api/ble-history/storage behind a trusted proxy"
+    },
+    "POST /api/board/cyd": {
+      "behind a trusted proxy": "POST /api/board/cyd behind a trusted proxy",
+      "open to network": "POST /api/board/cyd behind a trusted proxy",
+      "place + limit": "POST /api/board/cyd behind a trusted proxy",
+      "forwarded": "POST /api/board/cyd behind a trusted proxy",
+      "relayed": "POST /api/board/cyd relayed",
+      "no Host": "POST /api/board/cyd relayed",
+      "network": "POST /api/board/cyd behind a trusted proxy"
+    },
+    "POST /api/broadcast/intent": {
+      "conditional limit": "limit",
+      "stop": "stop"
+    },
+    "POST /api/crack/file": {
+      "behind a trusted proxy": "POST /api/crack/file behind a trusted proxy",
+      "body only": "no token",
+      "forwarded": "POST /api/crack/file behind a trusted proxy",
+      "relayed": "POST /api/crack/file behind a trusted proxy",
+      "no Host": "POST /api/crack/file behind a trusted proxy",
+      "network": "POST /api/crack/file behind a trusted proxy"
+    },
+    "POST /api/diagnostics": {
+      "behind a trusted proxy": "POST /api/diagnostics behind a trusted proxy",
+      "open to network": "POST /api/diagnostics behind a trusted proxy",
+      "place + limit": "POST /api/diagnostics behind a trusted proxy",
+      "forwarded": "POST /api/diagnostics behind a trusted proxy",
+      "relayed": "POST /api/diagnostics relayed",
+      "no Host": "POST /api/diagnostics relayed",
+      "network": "POST /api/diagnostics behind a trusted proxy"
+    },
+    "POST /api/diagnostics/terminal-history": {
+      "behind a trusted proxy": "POST /api/diagnostics/terminal-history behind a trusted proxy",
+      "open to network": "POST /api/diagnostics/terminal-history behind a trusted proxy",
+      "place + limit": "POST /api/diagnostics/terminal-history behind a trusted proxy",
+      "forwarded": "POST /api/diagnostics/terminal-history behind a trusted proxy",
+      "relayed": "POST /api/diagnostics/terminal-history relayed",
+      "no Host": "POST /api/diagnostics/terminal-history relayed",
+      "network": "POST /api/diagnostics/terminal-history behind a trusted proxy"
+    },
+    "POST /api/drive/prefs": {
+      "conditional place": "POST /api/drive/prefs conditional place",
+      "other branch": "POST /api/drive/prefs other branch"
+    },
+    "POST /api/drive/sessions": {
+      "conditional place": "POST /api/drive/sessions conditional place",
+      "other branch": "POST /api/drive/sessions other branch"
+    },
+    "POST /api/drive/sessions/<id>/resume": {
+      "conditional place": "POST /api/drive/sessions conditional place",
+      "other branch": "POST /api/drive/sessions/<id>/resume other branch"
+    },
+    "POST /api/firmware-files": {
+      "behind a trusted proxy": "POST /api/firmware-files behind a trusted proxy",
+      "open to network": "POST /api/firmware-files behind a trusted proxy",
+      "body only": "no token",
+      "place + limit": "POST /api/firmware-files behind a trusted proxy",
+      "forwarded": "POST /api/firmware-files behind a trusted proxy",
+      "relayed": "POST /api/firmware-files relayed",
+      "no Host": "POST /api/firmware-files relayed",
+      "network": "POST /api/firmware-files behind a trusted proxy"
+    },
+    "POST /api/flash": {
+      "conditional place": "POST /api/flash conditional place",
+      "other branch": "POST /api/flash other branch"
+    },
+    "POST /api/flash-file": {
+      "conditional place": "POST /api/flash-file conditional place",
+      "other branch": "POST /api/flash-file other branch"
+    },
+    "POST /api/gate/duress": {
+      "behind a trusted proxy": "GET /api/gate/drives behind a trusted proxy",
+      "open to network": "GET /api/gate/drives behind a trusted proxy",
+      "forwarded": "GET /api/gate/drives behind a trusted proxy",
+      "relayed": "GET /api/gate/drives relayed",
+      "no Host": "GET /api/gate/drives relayed",
+      "network": "GET /api/gate/drives behind a trusted proxy",
+      "place + gate": "GET /api/gate/drives behind a trusted proxy",
+      "field + gate": "POST /api/gate/duress field + gate"
+    },
+    "POST /api/gate/key": {
+      "behind a trusted proxy": "GET /api/gate/drives behind a trusted proxy",
+      "open to network": "GET /api/gate/drives behind a trusted proxy",
+      "forwarded": "GET /api/gate/drives behind a trusted proxy",
+      "relayed": "GET /api/gate/drives relayed",
+      "no Host": "GET /api/gate/drives relayed",
+      "network": "GET /api/gate/drives behind a trusted proxy",
+      "place + gate": "GET /api/gate/drives behind a trusted proxy",
+      "field + gate": "POST /api/gate/key field + gate"
+    },
+    "POST /api/gate/password": {
+      "behind a trusted proxy": "GET /api/gate/drives behind a trusted proxy",
+      "open to network": "GET /api/gate/drives behind a trusted proxy",
+      "forwarded": "GET /api/gate/drives behind a trusted proxy",
+      "relayed": "GET /api/gate/drives relayed",
+      "no Host": "GET /api/gate/drives relayed",
+      "network": "GET /api/gate/drives behind a trusted proxy",
+      "place + gate": "GET /api/gate/drives behind a trusted proxy",
+      "field + gate": "POST /api/gate/password field + gate"
+    },
+    "POST /api/gate/policy": {
+      "behind a trusted proxy": "GET /api/gate/drives behind a trusted proxy",
+      "open to network": "GET /api/gate/drives behind a trusted proxy",
+      "forwarded": "GET /api/gate/drives behind a trusted proxy",
+      "relayed": "GET /api/gate/drives relayed",
+      "no Host": "GET /api/gate/drives relayed",
+      "network": "GET /api/gate/drives behind a trusted proxy",
+      "place + gate": "GET /api/gate/drives behind a trusted proxy",
+      "field + gate": "POST /api/gate/policy field + gate"
+    },
+    "POST /api/gate/recovery-code": {
+      "behind a trusted proxy": "GET /api/gate/drives behind a trusted proxy",
+      "open to network": "GET /api/gate/drives behind a trusted proxy",
+      "forwarded": "GET /api/gate/drives behind a trusted proxy",
+      "relayed": "GET /api/gate/drives relayed",
+      "no Host": "GET /api/gate/drives relayed",
+      "network": "GET /api/gate/drives behind a trusted proxy",
+      "place + gate": "GET /api/gate/drives behind a trusted proxy",
+      "field + gate": "field + gate"
+    },
+    "POST /api/gate/recovery-code/confirm": {
+      "behind a trusted proxy": "GET /api/gate/drives behind a trusted proxy",
+      "open to network": "GET /api/gate/drives behind a trusted proxy",
+      "forwarded": "GET /api/gate/drives behind a trusted proxy",
+      "relayed": "GET /api/gate/drives relayed",
+      "no Host": "GET /api/gate/drives relayed",
+      "network": "GET /api/gate/drives behind a trusted proxy"
+    },
+    "POST /api/gate/recovery-code/drop": {
+      "behind a trusted proxy": "GET /api/gate/drives behind a trusted proxy",
+      "open to network": "GET /api/gate/drives behind a trusted proxy",
+      "forwarded": "GET /api/gate/drives behind a trusted proxy",
+      "relayed": "GET /api/gate/drives relayed",
+      "no Host": "GET /api/gate/drives relayed",
+      "network": "GET /api/gate/drives behind a trusted proxy",
+      "place + gate": "GET /api/gate/drives behind a trusted proxy",
+      "field + gate": "field + gate"
+    },
+    "POST /api/gate/recovery-code/remove": {
+      "behind a trusted proxy": "GET /api/gate/drives behind a trusted proxy",
+      "open to network": "GET /api/gate/drives behind a trusted proxy",
+      "forwarded": "GET /api/gate/drives behind a trusted proxy",
+      "relayed": "GET /api/gate/drives relayed",
+      "no Host": "GET /api/gate/drives relayed",
+      "network": "GET /api/gate/drives behind a trusted proxy",
+      "place + gate": "GET /api/gate/drives behind a trusted proxy",
+      "field + gate": "POST /api/gate/recovery-code/remove field + gate"
+    },
+    "POST /api/gate/remove": {
+      "behind a trusted proxy": "GET /api/gate/drives behind a trusted proxy",
+      "open to network": "GET /api/gate/drives behind a trusted proxy",
+      "forwarded": "GET /api/gate/drives behind a trusted proxy",
+      "relayed": "GET /api/gate/drives relayed",
+      "no Host": "GET /api/gate/drives relayed",
+      "network": "GET /api/gate/drives behind a trusted proxy",
+      "place + gate": "GET /api/gate/drives behind a trusted proxy",
+      "field + gate": "field + gate"
+    },
+    "POST /api/hostradio/ble": {
+      "behind a trusted proxy": "POST /api/hostradio/ble behind a trusted proxy",
+      "open to network": "POST /api/hostradio/ble behind a trusted proxy",
+      "forwarded": "POST /api/hostradio/ble behind a trusted proxy",
+      "relayed": "POST /api/hostradio/ble relayed",
+      "no Host": "POST /api/hostradio/ble relayed",
+      "network": "POST /api/hostradio/ble behind a trusted proxy"
+    },
+    "POST /api/hostradio/deepscan": {
+      "behind a trusted proxy": "POST /api/hostradio/deepscan behind a trusted proxy",
+      "open to network": "POST /api/hostradio/deepscan behind a trusted proxy",
+      "forwarded": "POST /api/hostradio/deepscan behind a trusted proxy",
+      "relayed": "POST /api/hostradio/deepscan relayed",
+      "no Host": "POST /api/hostradio/deepscan relayed",
+      "network": "POST /api/hostradio/deepscan behind a trusted proxy"
+    },
+    "POST /api/hostradio/programs": {
+      "behind a trusted proxy": "POST /api/hostradio/programs behind a trusted proxy",
+      "open to network": "POST /api/hostradio/programs behind a trusted proxy",
+      "forwarded": "POST /api/hostradio/programs behind a trusted proxy",
+      "relayed": "POST /api/hostradio/programs relayed",
+      "no Host": "POST /api/hostradio/programs relayed",
+      "network": "POST /api/hostradio/programs behind a trusted proxy"
+    },
+    "POST /api/hostradio/refresh": {
+      "behind a trusted proxy": "POST /api/hostradio/refresh behind a trusted proxy",
+      "open to network": "POST /api/hostradio/refresh behind a trusted proxy",
+      "forwarded": "POST /api/hostradio/refresh behind a trusted proxy",
+      "relayed": "POST /api/hostradio/refresh relayed",
+      "no Host": "POST /api/hostradio/refresh relayed",
+      "network": "POST /api/hostradio/refresh behind a trusted proxy"
+    },
+    "POST /api/hostradio/sweep": {
+      "behind a trusted proxy": "POST /api/hostradio/sweep behind a trusted proxy",
+      "open to network": "POST /api/hostradio/sweep behind a trusted proxy",
+      "forwarded": "POST /api/hostradio/sweep behind a trusted proxy",
+      "relayed": "POST /api/hostradio/sweep relayed",
+      "no Host": "POST /api/hostradio/sweep relayed",
+      "network": "POST /api/hostradio/sweep behind a trusted proxy"
+    },
+    "POST /api/incidents/import": {
+      "body only": "no token"
+    },
+    "POST /api/lora/chat": {
+      "conditional limit": "conditional limit",
+      "field + limit": "POST /api/lora/chat field + limit"
+    },
+    "POST /api/lora/listen": {
+      "behind a trusted proxy": "POST /api/lora/listen behind a trusted proxy",
+      "open to network": "POST /api/lora/listen behind a trusted proxy",
+      "forwarded": "POST /api/lora/listen behind a trusted proxy",
+      "relayed": "POST /api/lora/listen relayed",
+      "no Host": "POST /api/lora/listen relayed",
+      "network": "POST /api/lora/listen behind a trusted proxy",
+      "conditional limit": "conditional limit",
+      "field + limit": "field + limit",
+      "place + field": "POST /api/lora/listen behind a trusted proxy"
+    },
+    "POST /api/maps/camera-file": {
+      "behind a trusted proxy": "POST /api/maps/camera-file behind a trusted proxy",
+      "open to network": "POST /api/maps/camera-file behind a trusted proxy",
+      "body only": "no token",
+      "forwarded": "POST /api/maps/camera-file behind a trusted proxy",
+      "relayed": "POST /api/maps/camera-file relayed",
+      "no Host": "POST /api/maps/camera-file relayed",
+      "network": "POST /api/maps/camera-file behind a trusted proxy"
+    },
+    "POST /api/maps/convert-file": {
+      "behind a trusted proxy": "POST /api/maps/convert-file behind a trusted proxy",
+      "open to network": "POST /api/maps/convert-file behind a trusted proxy",
+      "body only": "no token",
+      "forwarded": "POST /api/maps/convert-file behind a trusted proxy",
+      "relayed": "POST /api/maps/convert-file relayed",
+      "no Host": "POST /api/maps/convert-file relayed",
+      "network": "POST /api/maps/convert-file behind a trusted proxy"
+    },
+    "POST /api/maps/import-file": {
+      "behind a trusted proxy": "POST /api/maps/import-file behind a trusted proxy",
+      "body only": "no token",
+      "forwarded": "POST /api/maps/import-file behind a trusted proxy",
+      "relayed": "POST /api/maps/import-file behind a trusted proxy",
+      "no Host": "POST /api/maps/import-file behind a trusted proxy",
+      "network": "POST /api/maps/import-file behind a trusted proxy"
+    },
+    "POST /api/maps/tile-cache": {
+      "behind a trusted proxy": "POST /api/maps/tile-cache behind a trusted proxy",
+      "open to network": "POST /api/maps/tile-cache behind a trusted proxy",
+      "forwarded": "POST /api/maps/tile-cache behind a trusted proxy",
+      "relayed": "POST /api/maps/tile-cache relayed",
+      "no Host": "POST /api/maps/tile-cache relayed",
+      "network": "POST /api/maps/tile-cache behind a trusted proxy"
+    },
+    "POST /api/maps/trails": {
+      "behind a trusted proxy": "GET /api/maps/trails behind a trusted proxy",
+      "place + token": "GET /api/maps/trails behind a trusted proxy",
+      "forwarded": "GET /api/maps/trails behind a trusted proxy",
+      "relayed": "GET /api/maps/trails behind a trusted proxy",
+      "no Host": "GET /api/maps/trails behind a trusted proxy",
+      "network": "GET /api/maps/trails behind a trusted proxy"
+    },
+    "POST /api/nodes/attach": {
+      "behind a trusted proxy": "POST /api/nodes/attach behind a trusted proxy",
+      "open to network": "POST /api/nodes/attach behind a trusted proxy",
+      "place + limit": "POST /api/nodes/attach behind a trusted proxy",
+      "forwarded": "POST /api/nodes/attach behind a trusted proxy",
+      "relayed": "POST /api/nodes/attach relayed",
+      "no Host": "POST /api/nodes/attach relayed",
+      "network": "POST /api/nodes/attach behind a trusted proxy",
+      "place + gate": "POST /api/nodes/attach behind a trusted proxy",
+      "field + gate": "POST /api/nodes/attach field + gate"
+    },
+    "POST /api/nodes/deprovision": {
+      "behind a trusted proxy": "POST /api/nodes/attach behind a trusted proxy",
+      "open to network": "POST /api/nodes/attach behind a trusted proxy",
+      "place + limit": "POST /api/nodes/attach behind a trusted proxy",
+      "forwarded": "POST /api/nodes/attach behind a trusted proxy",
+      "relayed": "POST /api/nodes/attach relayed",
+      "no Host": "POST /api/nodes/attach relayed",
+      "network": "POST /api/nodes/attach behind a trusted proxy",
+      "place + gate": "POST /api/nodes/attach behind a trusted proxy",
+      "field + gate": "POST /api/nodes/attach field + gate"
+    },
+    "POST /api/nodes/detach": {
+      "behind a trusted proxy": "POST /api/nodes/attach behind a trusted proxy",
+      "open to network": "POST /api/nodes/attach behind a trusted proxy",
+      "place + limit": "POST /api/nodes/attach behind a trusted proxy",
+      "forwarded": "POST /api/nodes/attach behind a trusted proxy",
+      "relayed": "POST /api/nodes/attach relayed",
+      "no Host": "POST /api/nodes/attach relayed",
+      "network": "POST /api/nodes/attach behind a trusted proxy",
+      "place + gate": "POST /api/nodes/attach behind a trusted proxy",
+      "field + gate": "POST /api/nodes/attach field + gate"
+    },
+    "POST /api/nodes/pair": {
+      "behind a trusted proxy": "POST /api/nodes/attach behind a trusted proxy",
+      "open to network": "POST /api/nodes/attach behind a trusted proxy",
+      "place + limit": "POST /api/nodes/attach behind a trusted proxy",
+      "forwarded": "POST /api/nodes/attach behind a trusted proxy",
+      "relayed": "POST /api/nodes/attach relayed",
+      "no Host": "POST /api/nodes/attach relayed",
+      "network": "POST /api/nodes/attach behind a trusted proxy",
+      "place + gate": "POST /api/nodes/attach behind a trusted proxy",
+      "field + gate": "POST /api/nodes/attach field + gate"
+    },
+    "POST /api/nodes/provision": {
+      "behind a trusted proxy": "POST /api/nodes/attach behind a trusted proxy",
+      "open to network": "POST /api/nodes/attach behind a trusted proxy",
+      "place + limit": "POST /api/nodes/attach behind a trusted proxy",
+      "forwarded": "POST /api/nodes/attach behind a trusted proxy",
+      "relayed": "POST /api/nodes/attach relayed",
+      "no Host": "POST /api/nodes/attach relayed",
+      "network": "POST /api/nodes/attach behind a trusted proxy",
+      "place + gate": "POST /api/nodes/attach behind a trusted proxy",
+      "field + gate": "POST /api/nodes/attach field + gate"
+    },
+    "POST /api/nodes/rotate": {
+      "behind a trusted proxy": "POST /api/nodes/attach behind a trusted proxy",
+      "open to network": "POST /api/nodes/attach behind a trusted proxy",
+      "place + limit": "POST /api/nodes/attach behind a trusted proxy",
+      "forwarded": "POST /api/nodes/attach behind a trusted proxy",
+      "relayed": "POST /api/nodes/attach relayed",
+      "no Host": "POST /api/nodes/attach relayed",
+      "network": "POST /api/nodes/attach behind a trusted proxy",
+      "place + gate": "POST /api/nodes/attach behind a trusted proxy",
+      "field + gate": "POST /api/nodes/attach field + gate"
+    },
+    "POST /api/nodes/status": {
+      "behind a trusted proxy": "POST /api/nodes/attach behind a trusted proxy",
+      "open to network": "POST /api/nodes/attach behind a trusted proxy",
+      "place + limit": "POST /api/nodes/attach behind a trusted proxy",
+      "forwarded": "POST /api/nodes/attach behind a trusted proxy",
+      "relayed": "POST /api/nodes/attach relayed",
+      "no Host": "POST /api/nodes/attach relayed",
+      "network": "POST /api/nodes/attach behind a trusted proxy",
+      "place + gate": "POST /api/nodes/attach behind a trusted proxy",
+      "field + gate": "POST /api/nodes/attach field + gate"
+    },
+    "POST /api/offline-metadata/summarize": {
+      "body only": "no token"
+    },
+    "POST /api/os/work": {
+      "behind a trusted proxy": "GET /api/os/choices behind a trusted proxy",
+      "open to network": "GET /api/os/choices behind a trusted proxy",
+      "forwarded": "GET /api/os/choices behind a trusted proxy",
+      "relayed": "GET /api/os/choices relayed",
+      "no Host": "GET /api/os/choices relayed",
+      "network": "GET /api/os/choices behind a trusted proxy"
+    },
+    "POST /api/os/work/cancel": {
+      "behind a trusted proxy": "GET /api/os/choices behind a trusted proxy",
+      "open to network": "GET /api/os/choices behind a trusted proxy",
+      "forwarded": "GET /api/os/choices behind a trusted proxy",
+      "relayed": "GET /api/os/choices relayed",
+      "no Host": "GET /api/os/choices relayed",
+      "network": "GET /api/os/choices behind a trusted proxy"
+    },
+    "POST /api/os/work/confirm": {
+      "behind a trusted proxy": "GET /api/os/choices behind a trusted proxy",
+      "open to network": "GET /api/os/choices behind a trusted proxy",
+      "forwarded": "GET /api/os/choices behind a trusted proxy",
+      "relayed": "GET /api/os/choices relayed",
+      "no Host": "GET /api/os/choices relayed",
+      "network": "GET /api/os/choices behind a trusted proxy"
+    },
+    "POST /api/qflipper/control": {
+      "conditional place": "POST /api/qflipper/control conditional place",
+      "other branch": "POST /api/qflipper/control other branch"
+    },
+    "POST /api/qm/import/archive/commit": {
+      "behind a trusted proxy": "POST /api/qm/import/archive/commit behind a trusted proxy",
+      "open to network": "POST /api/qm/import/archive/commit behind a trusted proxy",
+      "body only": "no token",
+      "forwarded": "POST /api/qm/import/archive/commit behind a trusted proxy",
+      "relayed": "POST /api/qm/import/archive/commit relayed",
+      "no Host": "POST /api/qm/import/archive/commit relayed",
+      "network": "POST /api/qm/import/archive/commit behind a trusted proxy"
+    },
+    "POST /api/qm/import/archive/preview": {
+      "behind a trusted proxy": "POST /api/qm/import/archive/preview behind a trusted proxy",
+      "open to network": "POST /api/qm/import/archive/preview behind a trusted proxy",
+      "body only": "no token",
+      "forwarded": "POST /api/qm/import/archive/preview behind a trusted proxy",
+      "relayed": "POST /api/qm/import/archive/preview relayed",
+      "no Host": "POST /api/qm/import/archive/preview relayed",
+      "network": "POST /api/qm/import/archive/preview behind a trusted proxy"
+    },
+    "POST /api/qm/import/files": {
+      "body only": "no token"
+    },
+    "POST /api/qm/import/folder": {
+      "behind a trusted proxy": "POST /api/qm/import/folder behind a trusted proxy",
+      "open to network": "POST /api/qm/import/folder behind a trusted proxy",
+      "forwarded": "POST /api/qm/import/folder behind a trusted proxy",
+      "relayed": "POST /api/qm/import/folder relayed",
+      "no Host": "POST /api/qm/import/folder relayed",
+      "network": "POST /api/qm/import/folder behind a trusted proxy"
+    },
+    "POST /api/qm/link": {
+      "behind a trusted proxy": "DELETE /api/qm/link behind a trusted proxy",
+      "open to network": "DELETE /api/qm/link behind a trusted proxy",
+      "forwarded": "DELETE /api/qm/link behind a trusted proxy",
+      "relayed": "DELETE /api/qm/link relayed",
+      "no Host": "DELETE /api/qm/link relayed",
+      "network": "DELETE /api/qm/link behind a trusted proxy"
+    },
+    "POST /api/qm/link/fetch": {
+      "behind a trusted proxy": "DELETE /api/qm/link behind a trusted proxy",
+      "open to network": "DELETE /api/qm/link behind a trusted proxy",
+      "forwarded": "DELETE /api/qm/link behind a trusted proxy",
+      "relayed": "DELETE /api/qm/link relayed",
+      "no Host": "DELETE /api/qm/link relayed",
+      "network": "DELETE /api/qm/link behind a trusted proxy"
+    },
+    "POST /api/qm/link/unlock": {
+      "behind a trusted proxy": "DELETE /api/qm/link behind a trusted proxy",
+      "open to network": "DELETE /api/qm/link behind a trusted proxy",
+      "forwarded": "DELETE /api/qm/link behind a trusted proxy",
+      "relayed": "DELETE /api/qm/link relayed",
+      "no Host": "DELETE /api/qm/link relayed",
+      "network": "DELETE /api/qm/link behind a trusted proxy"
+    },
+    "POST /api/recon/check": {
+      "conditional place": "POST /api/recon/check conditional place",
+      "other branch": "POST /api/recon/check other branch"
+    },
+    "POST /api/recon/engines/nmap": {
+      "conditional place": "POST /api/recon/engines/nmap conditional place",
+      "other branch": "POST /api/recon/engines/nmap other branch"
+    },
+    "POST /api/recon/import": {
+      "body only": "no token"
+    },
+    "POST /api/recon/scans": {
+      "conditional place": "POST /api/recon/check conditional place",
+      "other branch": "POST /api/recon/check other branch"
+    },
+    "POST /api/restore": {
+      "behind a trusted proxy": "POST /api/restore behind a trusted proxy",
+      "open to network": "POST /api/restore behind a trusted proxy",
+      "place + limit": "POST /api/restore behind a trusted proxy",
+      "forwarded": "POST /api/restore behind a trusted proxy",
+      "relayed": "POST /api/restore relayed",
+      "no Host": "POST /api/restore relayed",
+      "network": "POST /api/restore behind a trusted proxy"
+    },
+    "POST /api/scanners/firmware/folder": {
+      "behind a trusted proxy": "POST /api/scanners/firmware/folder behind a trusted proxy",
+      "open to network": "POST /api/scanners/firmware/folder behind a trusted proxy",
+      "forwarded": "POST /api/scanners/firmware/folder behind a trusted proxy",
+      "relayed": "POST /api/scanners/firmware/folder relayed",
+      "no Host": "POST /api/scanners/firmware/folder relayed",
+      "network": "POST /api/scanners/firmware/folder behind a trusted proxy"
+    },
+    "POST /api/scanners/link": {
+      "behind a trusted proxy": "POST /api/scanners/link behind a trusted proxy",
+      "open to network": "POST /api/scanners/link behind a trusted proxy",
+      "forwarded": "POST /api/scanners/link behind a trusted proxy",
+      "relayed": "POST /api/scanners/link relayed",
+      "no Host": "POST /api/scanners/link relayed",
+      "network": "POST /api/scanners/link behind a trusted proxy"
+    },
+    "POST /api/sd/write": {
+      "behind a trusted proxy": "POST /api/sd/write behind a trusted proxy",
+      "open to network": "POST /api/sd/write behind a trusted proxy",
+      "place + limit": "POST /api/sd/write behind a trusted proxy",
+      "forwarded": "POST /api/sd/write behind a trusted proxy",
+      "relayed": "POST /api/sd/write relayed",
+      "no Host": "POST /api/sd/write relayed",
+      "network": "POST /api/sd/write behind a trusted proxy"
+    },
+    "POST /api/sdr/jobs": {
+      "behind a trusted proxy": "POST /api/sdr/jobs behind a trusted proxy",
+      "open to network": "POST /api/sdr/jobs behind a trusted proxy",
+      "forwarded": "POST /api/sdr/jobs behind a trusted proxy",
+      "relayed": "POST /api/sdr/jobs relayed",
+      "no Host": "POST /api/sdr/jobs relayed",
+      "network": "POST /api/sdr/jobs behind a trusted proxy"
+    },
+    "POST /api/sdr/listen": {
+      "behind a trusted proxy": "POST /api/sdr/listen behind a trusted proxy",
+      "open to network": "POST /api/sdr/listen behind a trusted proxy",
+      "forwarded": "POST /api/sdr/listen behind a trusted proxy",
+      "relayed": "POST /api/sdr/listen relayed",
+      "no Host": "POST /api/sdr/listen relayed",
+      "network": "POST /api/sdr/listen behind a trusted proxy"
+    },
+    "POST /api/sdr/programs": {
+      "behind a trusted proxy": "POST /api/sdr/jobs behind a trusted proxy",
+      "open to network": "POST /api/sdr/jobs behind a trusted proxy",
+      "forwarded": "POST /api/sdr/jobs behind a trusted proxy",
+      "relayed": "POST /api/sdr/jobs relayed",
+      "no Host": "POST /api/sdr/jobs relayed",
+      "network": "POST /api/sdr/jobs behind a trusted proxy"
+    },
+    "POST /api/sdr/receivers/<receiver_id>/calibrate": {
+      "behind a trusted proxy": "POST /api/sdr/jobs behind a trusted proxy",
+      "open to network": "POST /api/sdr/jobs behind a trusted proxy",
+      "forwarded": "POST /api/sdr/jobs behind a trusted proxy",
+      "relayed": "POST /api/sdr/jobs relayed",
+      "no Host": "POST /api/sdr/jobs relayed",
+      "network": "POST /api/sdr/jobs behind a trusted proxy"
+    },
+    "POST /api/sdr/receivers/<receiver_id>/check": {
+      "behind a trusted proxy": "POST /api/sdr/jobs behind a trusted proxy",
+      "open to network": "POST /api/sdr/jobs behind a trusted proxy",
+      "forwarded": "POST /api/sdr/jobs behind a trusted proxy",
+      "relayed": "POST /api/sdr/jobs relayed",
+      "no Host": "POST /api/sdr/jobs relayed",
+      "network": "POST /api/sdr/jobs behind a trusted proxy"
+    },
+    "POST /api/sdr/receivers/<receiver_id>/correction": {
+      "behind a trusted proxy": "POST /api/sdr/jobs behind a trusted proxy",
+      "open to network": "POST /api/sdr/jobs behind a trusted proxy",
+      "forwarded": "POST /api/sdr/jobs behind a trusted proxy",
+      "relayed": "POST /api/sdr/jobs relayed",
+      "no Host": "POST /api/sdr/jobs relayed",
+      "network": "POST /api/sdr/jobs behind a trusted proxy"
+    },
+    "POST /api/sdr/spectrum": {
+      "behind a trusted proxy": "POST /api/sdr/jobs behind a trusted proxy",
+      "open to network": "POST /api/sdr/jobs behind a trusted proxy",
+      "forwarded": "POST /api/sdr/jobs behind a trusted proxy",
+      "relayed": "POST /api/sdr/jobs relayed",
+      "no Host": "POST /api/sdr/jobs relayed",
+      "network": "POST /api/sdr/jobs behind a trusted proxy"
+    },
+    "POST /api/settings": {
+      "conditional place": "POST /api/settings conditional place",
+      "other branch": "POST /api/settings other branch"
+    },
+    "POST /api/updates/install": {
+      "behind a trusted proxy": "POST /api/updates/install behind a trusted proxy",
+      "open to network": "POST /api/updates/install behind a trusted proxy",
+      "forwarded": "POST /api/updates/install behind a trusted proxy",
+      "relayed": "POST /api/updates/install behind a trusted proxy",
+      "no Host": "POST /api/updates/install behind a trusted proxy",
+      "network": "POST /api/updates/install behind a trusted proxy"
+    },
+    "POST /api/updates/install/go-back": {
+      "behind a trusted proxy": "POST /api/updates/install/go-back behind a trusted proxy",
+      "open to network": "POST /api/updates/install/go-back behind a trusted proxy",
+      "forwarded": "POST /api/updates/install/go-back behind a trusted proxy",
+      "relayed": "POST /api/updates/install/go-back behind a trusted proxy",
+      "no Host": "POST /api/updates/install/go-back behind a trusted proxy",
+      "network": "POST /api/updates/install/go-back behind a trusted proxy"
+    },
+    "POST /api/updates/install/notice": {
+      "behind a trusted proxy": "POST /api/updates/install/notice behind a trusted proxy",
+      "open to network": "POST /api/updates/install/notice behind a trusted proxy",
+      "forwarded": "POST /api/updates/install/notice behind a trusted proxy",
+      "relayed": "POST /api/updates/install/notice behind a trusted proxy",
+      "no Host": "POST /api/updates/install/notice behind a trusted proxy",
+      "network": "POST /api/updates/install/notice behind a trusted proxy"
+    },
+    "POST /api/updates/install/restart": {
+      "behind a trusted proxy": "POST /api/updates/install/restart behind a trusted proxy",
+      "open to network": "POST /api/updates/install/restart behind a trusted proxy",
+      "forwarded": "POST /api/updates/install/restart behind a trusted proxy",
+      "relayed": "POST /api/updates/install/restart behind a trusted proxy",
+      "no Host": "POST /api/updates/install/restart behind a trusted proxy",
+      "network": "POST /api/updates/install/restart behind a trusted proxy"
+    },
+    "POST /api/uploads/keys": {
+      "behind a trusted proxy": "POST /api/uploads/keys behind a trusted proxy",
+      "open to network": "POST /api/uploads/keys behind a trusted proxy",
+      "forwarded": "POST /api/uploads/keys behind a trusted proxy",
+      "relayed": "POST /api/uploads/keys relayed",
+      "no Host": "POST /api/uploads/keys relayed",
+      "network": "POST /api/uploads/keys behind a trusted proxy"
+    },
+    "POST /api/uploads/queue": {
+      "behind a trusted proxy": "POST /api/uploads/queue behind a trusted proxy",
+      "open to network": "POST /api/uploads/queue behind a trusted proxy",
+      "forwarded": "POST /api/uploads/queue behind a trusted proxy",
+      "relayed": "POST /api/uploads/queue relayed",
+      "no Host": "POST /api/uploads/queue relayed",
+      "network": "POST /api/uploads/queue behind a trusted proxy"
+    },
+    "POST /api/uploads/retry": {
+      "behind a trusted proxy": "POST /api/uploads/retry behind a trusted proxy",
+      "open to network": "POST /api/uploads/retry behind a trusted proxy",
+      "forwarded": "POST /api/uploads/retry behind a trusted proxy",
+      "relayed": "POST /api/uploads/retry relayed",
+      "no Host": "POST /api/uploads/retry relayed",
+      "network": "POST /api/uploads/retry behind a trusted proxy"
+    },
+    "POST /api/uploads/stats/refresh": {
+      "behind a trusted proxy": "POST /api/uploads/stats/refresh behind a trusted proxy",
+      "open to network": "POST /api/uploads/stats/refresh behind a trusted proxy",
+      "forwarded": "POST /api/uploads/stats/refresh behind a trusted proxy",
+      "relayed": "POST /api/uploads/stats/refresh relayed",
+      "no Host": "POST /api/uploads/stats/refresh relayed",
+      "network": "POST /api/uploads/stats/refresh behind a trusted proxy"
+    },
+    "POST /api/uploads/stats/sign-in": {
+      "behind a trusted proxy": "POST /api/uploads/stats/sign-in behind a trusted proxy",
+      "open to network": "POST /api/uploads/stats/sign-in behind a trusted proxy",
+      "forwarded": "POST /api/uploads/stats/sign-in behind a trusted proxy",
+      "relayed": "POST /api/uploads/stats/sign-in relayed",
+      "no Host": "POST /api/uploads/stats/sign-in relayed",
+      "network": "POST /api/uploads/stats/sign-in behind a trusted proxy"
+    },
+    "POST /api/uploads/stats/sign-out": {
+      "behind a trusted proxy": "POST /api/uploads/stats/sign-out behind a trusted proxy",
+      "open to network": "POST /api/uploads/stats/sign-out behind a trusted proxy",
+      "forwarded": "POST /api/uploads/stats/sign-out behind a trusted proxy",
+      "relayed": "POST /api/uploads/stats/sign-out relayed",
+      "no Host": "POST /api/uploads/stats/sign-out relayed",
+      "network": "POST /api/uploads/stats/sign-out behind a trusted proxy"
+    },
+    "POST /api/uploads/test": {
+      "behind a trusted proxy": "POST /api/uploads/test behind a trusted proxy",
+      "open to network": "POST /api/uploads/test behind a trusted proxy",
+      "forwarded": "POST /api/uploads/test behind a trusted proxy",
+      "relayed": "POST /api/uploads/test relayed",
+      "no Host": "POST /api/uploads/test relayed",
+      "network": "POST /api/uploads/test behind a trusted proxy"
+    },
+    "POST /api/wardrive/upload": {
+      "behind a trusted proxy": "POST /api/wardrive/upload behind a trusted proxy",
+      "open to network": "POST /api/wardrive/upload behind a trusted proxy",
+      "forwarded": "POST /api/wardrive/upload behind a trusted proxy",
+      "relayed": "POST /api/wardrive/upload relayed",
+      "no Host": "POST /api/wardrive/upload relayed",
+      "network": "POST /api/wardrive/upload behind a trusted proxy"
+    },
+    "POST /api/web-password": {
+      "behind a trusted proxy": "POST /api/web-password behind a trusted proxy",
+      "forwarded": "POST /api/web-password behind a trusted proxy",
+      "relayed": "POST /api/web-password relayed",
+      "no Host": "POST /api/web-password relayed",
+      "network": "POST /api/web-password behind a trusted proxy"
+    },
+    "POST /api/work/invoke": {
+      "hidden": "POST /api/work/invoke hidden",
+      "no token": "POST /api/work/invoke no token",
+      "wrong token": "POST /api/work/invoke no token",
+      "body only": "POST /api/work/invoke no token",
+      "decision without session": "no session",
+      "decision without token": "POST /api/work/invoke no token",
+      "stop": "POST /api/work/invoke stop",
+      "other branch": "POST /api/work/invoke other branch",
+      "conditional place": "POST /api/work/invoke conditional place",
+      "token + place": "POST /api/work/invoke no token",
+      "place + limit": "POST /api/work/invoke conditional place",
+      "conditional limit": "POST /api/work/invoke conditional limit",
+      "token + limit": "POST /api/work/invoke no token",
+      "closing": "POST /api/work/invoke closing"
+    },
+    "POST /api/work/maps/close": {
+      "body only": "no token"
+    },
+    "POST /api/work/maps/interactive": {
+      "body only": "no token",
+      "conditional place": "GET /api/work/boards conditional place",
+      "conditional limit": "POST /api/work/maps/interactive conditional limit",
+      "limit + place": "POST /api/work/maps/interactive conditional limit",
+      "headers + limit": "GET /api/work/boards conditional place",
+      "token + headers": "no token"
+    },
+    "POST /api/work/outcomes/seen": {
+      "body only": "no token"
+    },
+    "POST /api/work/query": {
+      "body only": "no token",
+      "conditional place": "GET /api/work/boards conditional place"
+    },
+    "PUT /api/work/state": {
+      "body only": "no token"
+    },
+    "event connect": {
+      "limit": "event connect",
+      "older session": "event connect older session",
+      "closing": "event connect closing"
+    },
+    "event disconnect": {
+      "limit": "event disconnect",
+      "older session": "event disconnect",
+      "closing": "event disconnect"
+    },
+    "event host_shell_close": {
+      "limit": "event host_shell_close",
+      "older session": "event host_shell_close",
+      "closing": "event host_shell_open older session"
+    },
+    "event host_shell_input": {
+      "limit": "event host_shell_input",
+      "older session": "event host_shell_open older session",
+      "closing": "event host_shell_open older session"
+    },
+    "event host_shell_open": {
+      "behind a trusted proxy": "event host_shell_open",
+      "forwarded": "event host_shell_open",
+      "relayed": "event host_shell_open relayed",
+      "no Host": "event host_shell_open relayed",
+      "network": "event host_shell_open",
+      "limit": "event host_shell_open limit",
+      "older session": "event host_shell_open older session",
+      "closing": "event host_shell_open older session"
+    },
+    "event host_shell_resize": {
+      "limit": "event host_shell_open older session",
+      "older session": "event host_shell_open older session",
+      "closing": "event host_shell_open older session"
+    },
+    "event send_command": {
+      "limit": "event send_command",
+      "older session": "event host_shell_open older session",
+      "closing": "event host_shell_open older session"
+    },
+    "event subscribe_serial": {
+      "limit": "event subscribe_serial",
+      "older session": "event subscribe_serial older session",
+      "closing": "event host_shell_open older session"
+    },
+    "event unsubscribe_serial": {
+      "limit": "event unsubscribe_serial",
+      "older session": "event unsubscribe_serial",
+      "closing": "event host_shell_open older session"
+    },
+    "event watch_workspace_status": {
+      "viewer": "event watch_workspace_status",
+      "limit": "event watch_workspace_status limit",
+      "older session": "event host_shell_open older session",
+      "closing": "event host_shell_open older session"
+    }
+  }
+}
