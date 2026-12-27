@@ -387,12 +387,12 @@ GET	/work/<stage>/<slug>	workspace.workspace	signed in		asked in the view: a pri
 GET	/work/assets/<path:name>	workspace.asset	signed in							
 GET	/static/<path:filename>	static	public: shipped files							
 event	connect		handshake: session, token in the first message, generation again under the lock; lapsed: refused						refused	
-event	subscribe_serial		session; lapsed: {following: false, reason: signed-out}				yes		no answer	
-event	unsubscribe_serial		nobody asked: it ends something; lapsed: goes on						no answer	
-event	send_command		session; lapsed: no answer				yes		no answer	
+event	subscribe_serial		session, and a socket the handshake took; lapsed: {following: false, reason: signed-out}				yes		no answer	
+event	unsubscribe_serial		a socket the handshake took: it ends something; lapsed: goes on						no answer	
+event	send_command		session, and a socket the handshake took; lapsed: no answer				yes		no answer	
 event	host_shell_open		session, and a socket the handshake took; lapsed: no answer		made here				no answer	only when the host shell is on
-event	host_shell_input		session; lapsed: no answer				yes		no answer	only when the host shell is on
-event	host_shell_resize		session; lapsed: no answer						no answer	only when the host shell is on
-event	host_shell_close		nobody asked: it ends something; lapsed: goes on						no answer	only when the host shell is on
+event	host_shell_input		session, and a socket the handshake took; lapsed: no answer				yes		no answer	only when the host shell is on
+event	host_shell_resize		session, and a socket the handshake took; lapsed: no answer						no answer	only when the host shell is on
+event	host_shell_close		a socket the handshake took: it ends something; lapsed: goes on						no answer	only when the host shell is on
 event	disconnect		nobody asked: it ends something; lapsed: goes on						runs	
-event	watch_workspace_status		session, and again for each push; lapsed: no answer		words the answer				no answer	
+event	watch_workspace_status		session, and a socket the handshake took, and again for each push; lapsed: no answer		words the answer				no answer	

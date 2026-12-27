@@ -1,6 +1,7 @@
 """Only sockets accepted by the app may exchange application messages."""
 
 import ast
+import inspect
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -166,3 +167,132 @@ def test_direct_sends_are_detected():
     tree = ast.parse(Path(webapp.__file__).read_bytes())
     tree.body.extend(ast.parse("\n".join(additions)).body)
     assert set(_socket_uses(tree)[1]) == set(range(1, len(additions) + 1))
+
+
+def _change_password(web):
+    response = web.http.post("/api/web-password", headers={"X-CSRF-Token": "test-token"},
+                             json={"username": "admin", "current_password": "test-pass-123",
+                                   "new_password": "changed-pass-456"})
+    assert response.status_code == 200
+
+
+def _state(web, name):
+    handler = inspect.unwrap(web.server.handlers["/"]["disconnect"])
+    return inspect.getclosurevars(handler).nonlocals[name]
+
+
+def test_all_events_require_room_membership_even_during_close(web, monkeypatch):
+    page = web.connect()
+    assert page.is_connected()
+    sid = web.server.manager.sid_from_eio_sid(page.eio_sid, "/")
+    web.server.leave_room(sid, "taken")
+    dispatch = Mock()
+    monkeypatch.setattr(web.sockets, "_handle_event", dispatch)
+    handlers = web.server.handlers["/"]
+    assert "host_shell_open" in handlers
+    for closing in (False, True):
+        if closing:
+            web.app.extensions["cc_begin_close"]()
+        results = {event: handler(sid) for event, handler in handlers.items()
+                   if event not in {"connect", "disconnect"}}
+        dispatch.assert_not_called()
+        assert all(value is web.server.not_handled for value in results.values()), results
+
+
+def test_only_the_server_environment_can_start_a_handshake(web, monkeypatch):
+    page = web.connect()
+    sid = web.server.manager.sid_from_eio_sid(page.eio_sid, "/")
+    connect = web.server.handlers["/"]["connect"]
+    dispatch = Mock()
+    with monkeypatch.context() as patch:
+        patch.setattr(web.sockets, "_handle_event", dispatch)
+        for data in ((), ({},), ({"csrf": "test-token"},), ({"csrf": "other"},)):
+            assert connect(sid, *data) is web.server.not_handled
+        assert connect("absent") is False
+        dispatch.assert_not_called()
+    _change_password(web)
+    assert not page.is_connected()
+
+
+def test_cleanup_still_works_during_password_change(web, monkeypatch):
+    page = web.connect()
+    page.emit("host_shell_open")
+    web.shell.return_value.start.assert_called_once()
+    assert page.get_received()[0]["args"] == [{"open": True}]
+    disconnect = web.server.disconnect
+    held = Mock()
+    monkeypatch.setattr(web.server, "disconnect", held)
+    _change_password(web)
+    held.assert_called_once()
+    assert not _state(web, "_connected_sids")
+    reply = page.emit("unsubscribe_serial", {"port": "example"}, callback=True)
+    assert reply == {"port": "example", "following": False}
+    page.emit("host_shell_close")
+    web.shell.return_value.kill.assert_called_once()
+    disconnect(*held.call_args.args, **held.call_args.kwargs)
+    assert not page.is_connected()
+
+
+@pytest.mark.parametrize("error", [RuntimeError, KeyError, TypeError])
+@pytest.mark.parametrize("stage", ["check", "take", "join"])
+def test_handshake_error_refuses_once_and_releases_every_room(
+        web, monkeypatch, caplog, stage, error):
+    owner, name = {
+        "check": (webapp, "csrf_valid"),
+        "take": (web.sockets, "take"),
+        "join": (webapp, "join_room"),
+    }[stage]
+    original = getattr(owner, name)
+    failure = error("handshake failed")
+    attempts = []
+
+    def fail_once(*args, **kwargs):
+        attempts.append(webapp.request.sid)
+        if len(attempts) == 1:
+            raise failure
+        return original(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(owner, name, fail_once)
+        page = web.connect()
+    assert not page.is_connected()
+    assert len(attempts) == 1
+    assert any(record.exc_info and record.exc_info[1] is failure for record in caplog.records)
+    assert all(call.args[0] != "ws_reject_csrf" for call in web.audit.record_repeat.call_args_list)
+    assert not web.server.rooms(attempts[0])
+    disconnect = Mock()
+    monkeypatch.setattr(web.server, "disconnect", disconnect)
+    _change_password(web)
+    disconnect.assert_not_called()
+
+
+@pytest.mark.parametrize("stage", ["check", "taken", crack_file_api.HERE, tool_lines.ELSEWHERE])
+def test_disconnect_during_handshake_leaves_no_membership(web, monkeypatch, stage):
+    manager = web.server.manager
+    enter = manager.basic_enter_room
+    valid = webapp.csrf_valid
+    ended = []
+
+    def end(sid):
+        ended.append(sid)
+        web.server.disconnect(sid)
+
+    def checking(*args):
+        if stage == "check" and not ended:
+            end(webapp.request.sid)
+        return valid(*args)
+
+    def entering(sid, namespace, room, eio_sid=None):
+        if stage == room:
+            eio_sid = manager.eio_sid_from_sid(sid, namespace)
+            end(sid)
+        enter(sid, namespace, room, eio_sid=eio_sid)
+
+    monkeypatch.setattr(webapp.gate_api, "made_here", lambda proxy: stage != tool_lines.ELSEWHERE)
+    monkeypatch.setattr(webapp, "csrf_valid", checking)
+    monkeypatch.setattr(manager, "basic_enter_room", entering)
+    page = web.connect()
+    sid, = ended
+    assert not page.is_connected()
+    assert not web.server.rooms(sid)
+    assert not _state(web, "_connected_sids")

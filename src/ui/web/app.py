@@ -4838,37 +4838,56 @@ def create_app(
         """Reject any socket that is not from an authenticated session (current generation) with a valid
         CSRF/connection token. Returning False refuses the connection. A socket made at this
         computer joins :data:`crack_file_api.HERE`."""
-        if not _socket_authed():
-            log.warning("Rejected unauthenticated WebSocket %s",
-                        request_log.where(bool(trusted_proxy_ips)))
-            _audit_counted("ws_reject_unauth")
-            return False
-        # A malformed handshake must still reach the CSRF refusal and audit path.
-        if not isinstance(auth, dict):
-            auth = {}
-        if not csrf_valid(session.get("csrf"), auth.get("csrf")):
-            log.warning("Rejected WebSocket with bad CSRF %s",
-                        request_log.where(bool(trusted_proxy_ips)))
-            _audit_counted("ws_reject_csrf")
-            return False
-        # Check again under the revocation lock. A password change during the handshake
-        # could otherwise let a stale socket register after the sweep.
-        sess_gen = session.get("cred_gen")
-        with _sids_lock:
-            if not csrf_valid(creds.generation, sess_gen):
-                log.warning("Rejected WebSocket whose generation rotated mid-connect (%s)",
+        accepted = False
+        try:
+            if not _socket_authed():
+                log.warning("Rejected unauthenticated WebSocket %s",
                             request_log.where(bool(trusted_proxy_ips)))
-                _audit_counted("ws_reject_stale_gen")
+                _audit_counted("ws_reject_unauth")
                 return False
-            _connected_sids[request.sid] = sess_gen
-        socketio.take(request.sid)
-        if gate_api.made_here(bool(trusted_proxy_ips)):
-            join_room(crack_file_api.HERE)
-        else:
-            join_room(tool_lines.ELSEWHERE)
-        log.info("WebSocket client authenticated %s", request_log.where(bool(trusted_proxy_ips)))
-        log.debug("WebSocket client authenticated as %s", session.get("user"))
-        return True
+            # A malformed handshake must still reach the CSRF refusal and audit path.
+            if not isinstance(auth, dict):
+                auth = {}
+            if not csrf_valid(session.get("csrf"), auth.get("csrf")):
+                log.warning("Rejected WebSocket with bad CSRF %s",
+                            request_log.where(bool(trusted_proxy_ips)))
+                _audit_counted("ws_reject_csrf")
+                return False
+            # Check again under the revocation lock. A password change during the handshake
+            # could otherwise let a stale socket register after the sweep.
+            sess_gen = session.get("cred_gen")
+            with _sids_lock:
+                if not csrf_valid(creds.generation, sess_gen):
+                    log.warning("Rejected WebSocket whose generation rotated mid-connect (%s)",
+                                request_log.where(bool(trusted_proxy_ips)))
+                    _audit_counted("ws_reject_stale_gen")
+                    return False
+                _connected_sids[request.sid] = sess_gen
+            socketio.take(request.sid)
+            if gate_api.made_here(bool(trusted_proxy_ips)):
+                join_room(crack_file_api.HERE)
+            else:
+                join_room(tool_lines.ELSEWHERE)
+            # Disconnect can finish between the lookup and insertion of either room.
+            # Refusal makes Socket.IO remove any membership added after cleanup.
+            if socketio.gone(request.sid):
+                return False
+            log.info("WebSocket client authenticated %s", request_log.where(bool(trusted_proxy_ips)))
+            log.debug("WebSocket client authenticated as %s", session.get("user"))
+            accepted = True
+            return True
+        except Exception:
+            # Flask-SocketIO retries an uncaught TypeError without the connection token.
+            if socketio.gone(request.sid):
+                log.debug("Socket closed during sign-in", exc_info=True)
+            else:
+                log.exception("WebSocket sign-in failed")
+            return False
+        finally:
+            # A refused connection has no disconnect callback.
+            if not accepted:
+                with _sids_lock:
+                    _connected_sids.pop(request.sid, None)
 
     # Keep one callback per port and remember the connection it belongs to. Concurrent
     # subscribers can otherwise install two callbacks and lose the handle to one of them,
@@ -5176,12 +5195,29 @@ def create_app(
         if host_shell_enabled:
             _close_host_shell(sid)
 
-    # Socket.IO bypasses Flask's request callbacks, so guard its handlers separately.
-    # During shutdown the connect handler must refuse explicitly. None accepts the socket.
+    def _guard_socket_event(event, handler):
+        connecting = event == "connect"
+        guarded = callbacks.guard(handler, closed_result=False if connecting else None)
+
+        @functools.wraps(handler)
+        def dispatch(sid, *args):
+            if connecting:
+                # Only the server supplies the original WSGI environment.
+                environ = socketio.server.get_environ(sid)
+                if environ is None:
+                    return False
+                if not args or args[0] is not environ:
+                    return socketio.server.not_handled
+            elif not socketio.taken(sid):
+                # Even None would acknowledge the event, including during shutdown.
+                return socketio.server.not_handled
+            return guarded(sid, *args)
+
+        return dispatch
+
     for event, handler in tuple(socketio.server.handlers.get("/", {}).items()):
         if event != "disconnect":
-            socketio.server.handlers["/"][event] = callbacks.guard(
-                handler, closed_result=False if event == "connect" else None)
+            socketio.server.handlers["/"][event] = _guard_socket_event(event, handler)
     engine_connect = socketio.server.eio.handlers.get("connect")
     if engine_connect is not None:
         socketio.server.eio.handlers["connect"] = callbacks.guard(engine_connect, closed_result=False)
