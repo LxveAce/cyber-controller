@@ -210,11 +210,34 @@ _CH_RE = re.compile(r"\bCh(?:annel)?[:=]?\s*(\d+)", re.I)
 _SSID_RE = re.compile(
     r"\bE?SSID[:=]?\s*(.+?)(?:\s*\||\s+(?:B?SSID|Ch(?:annel)?|RSSI)[:=]|\s*$)", re.I
 )
-# A name can contain a security word. Only a complete field describes access.
-_AUTH_RE = re.compile(
-    r"(?:^|\|)\s*(?:(?:Security|Auth|Enc|Encryption)\s*[:=]\s*)?"
-    r"(WPA3|WPA2|WPA|WEP|OPEN)\s*(?=\||$)", re.I
+_AUTH_FIELD = re.compile(r"(?:^|\s)(?:Security|Auth|Enc|Encryption)\s*[:=]\s*", re.I)
+_AUTH_VALUE = re.compile(
+    r"WPA3(?:-SAE)?|WPA2(?:-Personal|-Enterprise|/WPA3)?|WPA(?:-PSK)?|WEP|OPEN", re.I
 )
+_NEXT_FIELD = re.compile(r"\s+(?:BSSID|Ch(?:annel)?|RSSI)\s*[:=]", re.I)
+
+
+def _legacy_auth(line: str) -> str | None:
+    """None leaves an earlier line intact. A blank marks inconclusive evidence."""
+    # An SSID can itself contain "Security: OPEN". Ignore the name before
+    # looking for named fields in a space-separated record.
+    values = set()
+    for part in line.split("|"):
+        part = _SSID_RE.sub("", part).strip()
+        if _AUTH_VALUE.fullmatch(part):
+            values.add(part.upper())
+            continue
+        for detail in _AUTH_FIELD.split(part)[1:]:
+            value = _NEXT_FIELD.split(detail, 1)[0].strip()
+            if not _AUTH_VALUE.fullmatch(value):
+                return ""
+            values.add(value.upper())
+    if not values:
+        return None
+    if len(values) > 1:
+        return ""
+    value = values.pop()
+    return "[ESS]" if value == "OPEN" else f"[{value}][ESS]"
 
 
 def _extract_ap_fields(line: str) -> Dict[str, object]:
@@ -243,10 +266,9 @@ def _extract_ap_fields(line: str) -> Dict[str, object]:
     sm = _SSID_RE.search(line)
     if sm:
         fields["ssid"] = sm.group(1).strip()
-    am = _AUTH_RE.search(line)
-    if am:
-        tok = am.group(1).upper()
-        fields["auth"] = "[ESS]" if tok == "OPEN" else f"[{tok}][ESS]"
+    auth = _legacy_auth(line)
+    if auth is not None:
+        fields["auth"] = auth
     return fields
 
 
@@ -287,6 +309,8 @@ class _ApAccumulator:
             return None
         if "ssid" in fields or self._record is None:
             self._record = {}
+        if "auth" in fields and "auth" in self._record and fields["auth"] != self._record["auth"]:
+            fields["auth"] = ""
         self._record.update(fields)
         if "bssid" in self._record and "rssi" in self._record:
             obs = _obs_from_fields(self._record)
@@ -674,7 +698,8 @@ def summarize_wigle_csv(text: str) -> dict:
 
     for mac, r in best.items():
         summary["networks"] += 1
-        security = parse_security(r["auth"])
+        wifi = r["type"].strip().upper() in ("", "WIFI")
+        security = parse_security(r["auth"]) if wifi else Security.UNKNOWN
         if security.is_open:
             summary["open"] += 1
         elif security is Security.WEP:

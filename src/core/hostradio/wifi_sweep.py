@@ -92,8 +92,14 @@ def _summary_auth(value):
     if not label.known:
         return ""
     if label.is_open:
-        wep = bool(re.search(r"(?m)^[ \t]*ENCRYPTION[ \t]*:[ \t]*WEP\b", text))
-        return _security([], privacy=wep)
+        # Open System authentication can still use WEP for encryption.
+        if not auth:
+            return _security([])
+        encryption = re.search(r"(?m)^[ \t]*ENCRYPTION[ \t]*:[ \t]*(.*)$", text)
+        cipher = encryption[1].strip() if encryption else ""
+        if cipher.startswith("WEP"):
+            return _security([], privacy=True)
+        return _security([]) if cipher == "NONE" else ""
     methods = []
     if "OWE" in text:
         methods.append("OWE")
@@ -197,7 +203,9 @@ def _iw(batch, text):
             continue
         cap = fields.get("capability", "")
         channel = fields.get("DS Parameter set", "").removeprefix("channel ")
-        auth = _security(suites, "Privacy" in cap, "WPS" in fields, "IBSS" in cap)
+        auth = ""
+        if suites or cap.strip():
+            auth = _security(suites, "Privacy" in cap, "WPS" in fields, "IBSS" in cap)
         batch.add(address, _ssid(fields.get("SSID", "")), auth,
                   mhz=_number(fields.get("freq", "")), rssi=round(float(signal[1])),
                   channel=_number(channel) or _number(fields.get("primary channel", "")),

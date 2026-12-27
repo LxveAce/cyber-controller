@@ -61,12 +61,14 @@ _JOINED = {
 }
 _PROTECTED = set().union(*(tokens for meaning, _, tokens in _MODES if meaning.is_protected))
 _FLAGS = {"ESS", "IBSS", "WPS"}
-_WORDS = _FLAGS.union(*(tokens for _, _, tokens in _MODES), {
+_CIPHERS = {"TKIP", "CCMP", "GCMP", "AES"}
+_WORDS = _FLAGS.union(_CIPHERS, *(tokens for _, _, tokens in _MODES), {
     "PSK", "PERSONAL", "CERT", "MIXED", "MODE", "EXT", "FT", "IEEE", "192",
-    "TKIP", "CCMP", "GCMP", "256", "AES", "SHA256", "SHA384",
+    "256", "SHA256", "SHA384",
 })
 _PART = r"[A-Z0-9.]+(?:[ /+_-]+[A-Z0-9.]+)*"
-_FORMAT = re.compile(rf"{_PART}|(?:\[{_PART}\])+")
+_FORMAT = re.compile(rf"{_PART}|(?:\[[^\[\]\x00-\x1f]+\])+")
+_OPEN_WORD = re.compile(r"(?<![A-Z0-9])(?:OPEN|NONE)(?![A-Z0-9])")
 _UNKNOWN = Security.UNKNOWN, "Unknown", frozenset()
 
 
@@ -83,19 +85,22 @@ def _bracket_words(label: str) -> tuple[frozenset[str], bool]:
         return frozenset(parts) | {"OPEN"}, False
     if parts[0] in ("OPEN", "NONE") and set(parts[1:]) <= _FLAGS:
         return frozenset(parts), False
+    if _OPEN_WORD.search(label):
+        return frozenset(), False
     words = set()
     unidentified = False
     for part in parts:
         tokens = _tokens(part)
-        if "OPEN" in tokens or "NONE" in tokens:
-            return frozenset(), False
         if part in _FLAGS:
             words.add(part)
+        elif tokens[0] in _CIPHERS:
+            words.update(_CIPHERS.intersection(tokens))
         elif tokens[0] in _PROTECTED:
             suite = set(tokens)
-            # The host writes unknown key methods as numbers or shortened names.
-            # RSN alone cannot identify their generation.
-            if tokens[0] == "RSN" and not suite <= _WORDS and "PSK" not in suite:
+            # A number in the RSN method slot is a selector, even when the same
+            # number describes a mode (WPA3-192) or a cipher (CCMP-256) elsewhere.
+            selector = len(tokens) > 1 and tokens[1].isdigit()
+            if tokens[0] == "RSN" and (selector or not suite <= _WORDS) and "PSK" not in suite:
                 unidentified = True
                 suite.remove("RSN")
             words.update(suite & _WORDS)
