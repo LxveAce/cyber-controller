@@ -129,8 +129,11 @@ test('offline workspace, keyboard, commands, revocation and layout', async t => 
         } });
         const context = { ...initial, registry: CCCommandRegistry.createRegistry(snapshot, catalog),
           emit: event => events.push(event), stopAll: frame.requestStop,
-          pickFolder: async () => 'synthetic-folder', openDashboard: () => calls.push('dashboard'),
-          saveHtml: (name, html) => window.exports.push({ name, html }),
+          pickFolder: async () => window.folder || 'synthetic-folder', openDashboard: () => calls.push('dashboard'),
+          async saveHtml(name, html) {
+            window.exports.push({ name, html });
+            if (window.writing) await new Promise(resolve => { window.saved = resolve; });
+          },
           get: async url => {
             calls.push(url);
             if (window.delay) return new Promise(resolve => { window.respond = resolve; });
@@ -191,11 +194,23 @@ test('offline workspace, keyboard, commands, revocation and layout', async t => 
       await page.getByLabel('Recording', { exact: true }).selectOption('device');
       await button('orbic.report').click();
       assert.match(await content.innerText(), /limited/);
+      await page.evaluate(() => { window.writing = true; });
       await button('orbic.export').click();
+      await page.waitForFunction(() => window.saved);
+      await press('Control+Shift+F12');
+      await page.evaluate(() => { window.writing = false; saved(); });
+      assert.match(await content.innerText(), /Simulation complete/);
+      await page.locator('#hide-results').click();
       assert.deepEqual(await page.evaluate(() => window.exports[1]),
         { name: 'rayhunter-report.html', html: '<p>Redacted example</p>' });
       assert.ok(await page.evaluate(() => calls.includes('dashboard')));
 
+      await page.evaluate(() => { window.delay = true; });
+      await button('orbic.export').click();
+      await press('Control+Shift+F12');
+      await page.evaluate(() => { window.delay = false; respond({ html: '<p>Redacted example</p>' }); });
+      assert.equal(await page.evaluate(() => window.exports.length), 2);
+      await page.locator('#hide-results').click();
       await page.evaluate(() => change(2));
       await button('flipper.wipe').focus();
       await press('Enter');
@@ -207,8 +222,19 @@ test('offline workspace, keyboard, commands, revocation and layout', async t => 
       await press('Enter');
       await press('Control+Shift+F12');
       assert.equal(await content.locator('dialog[open]').count(), 0);
-      assert.deepEqual(await page.evaluate(() => calls.filter(c => c === 'stop' || Array.isArray(c))), ['stop']);
+      assert.deepEqual(await page.evaluate(() => calls.filter(c => c === 'stop' || Array.isArray(c))), ['stop', 'stop', 'stop']);
       await page.locator('#hide-results').click();
+      for (const op of ['backup', 'restore']) {
+        await page.evaluate(() => {
+          window.folder = new Promise(resolve => { window.choose = resolve; });
+        });
+        await button('flipper.' + op).click();
+        await press('Control+Shift+F12');
+        await page.evaluate(() => { choose('synthetic-folder'); window.folder = null; });
+        assert.equal(await content.locator('dialog[open]').count(), 0);
+        assert.match(await content.innerText(), /Folder selection cancelled/);
+        await page.locator('#hide-results').click();
+      }
       for (const op of operations) {
         await button('flipper.' + op).click();
         assert.equal(await focus(), 'Cancel');

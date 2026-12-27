@@ -212,6 +212,17 @@ test('offline shell reviews one visible selection and cancels stale consent', as
       await page.evaluate(() => window.hold = true);
       await run.click();
       await button('Simulate action').click();
+      await keypress('Control+Shift+F12');
+      await page.evaluate(() => finish({ number_doubt: true, label: 'Check row again' }));
+      assert.equal(await dialog.count(), 0);
+      assert.match(await area.innerText(), /Review cancelled/);
+      await run.click();
+      await button('Simulate action').click();
+      await keypress('Control+Shift+F12');
+      await page.evaluate(() => finish({ status: 'unknown', written: 2, of: 2 }));
+      assert.match(await area.innerText(), /Uncertain.*2 of 2/);
+      await run.click();
+      await button('Simulate action').click();
       await update(4, sample(), { role: 'viewer' });
       await page.evaluate(() => finish({ sent: 0, error: 'Late reply' }));
       await cell('Orchard').waitFor();

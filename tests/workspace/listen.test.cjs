@@ -128,6 +128,7 @@ test('offline Listen in the shared shell', async t => {
             const { pathname, searchParams: q } = new URL(url, 'https://example.invalid');
             if (pathname === '/api/sdr/receivers') return { rows: devices };
             if (pathname === '/api/sdr/listen/state') {
+              if (q.has('direction') && window.hold === 'step') await new Promise(resolve => { window.release = resolve; });
               if (q.has('direction')) return { freq_hz: +q.get('freq_hz') + q.get('step_hz') * q.get('direction') };
               return { available: true, presets, defaults: request, country: q.get('country') || 'US' };
             }
@@ -135,6 +136,7 @@ test('offline Listen in the shared shell', async t => {
             throw Error(url);
           },
           async post(url, data) {
+            if (window.hold === url) await new Promise(resolve => { window.release = resolve; });
             if (url === '/api/work/query') {
               const start = data.cursor || 0;
               const end = Math.min(total, start + data.limit);
@@ -185,6 +187,24 @@ test('offline Listen in the shared shell', async t => {
           .filter(el => el.scrollWidth > el.clientWidth).map(el => el.className || el.tagName)), []);
       };
       assert.equal(await panel.getByRole('grid').count(), 0);
+      async function stopDuring(path, start) {
+        await page.evaluate(path => { window.hold = path; window.release = null; }, path);
+        await start();
+        await page.waitForFunction(() => window.release);
+        await press('Control+Shift+F12');
+        await page.evaluate(() => { window.hold = null; release(); });
+        await page.locator('#hide-results').click();
+      }
+      await stopDuring('/api/work/query', () => command('acknowledge').click());
+      assert.deepEqual(await page.evaluate(() => calls), []);
+      assert.match(await problem.textContent(), /Playback cancelled/);
+      await command('play').click();
+      await stopDuring('step', () => command('down').click());
+      assert.equal((await lastCall())[0], '/api/sdr/listen');
+      await stopDuring('/api/sdr/listen/demo/stop', () => panel.getByLabel('Mode', { exact: true }).selectOption('am'));
+      assert.equal((await lastCall())[0], '/api/sdr/listen/demo/stop');
+      assert.match(await problem.textContent(), /Restart cancelled/);
+      await page.evaluate(() => revise({}));
       await command('acknowledge').focus();
       await press('Enter');
       assert.deepEqual(await lastCall(), ['/api/sdr/listen', request]);

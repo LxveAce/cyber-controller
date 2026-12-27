@@ -131,6 +131,7 @@ test('offline shell handles keyboard, roles, revisions and overflow', async t =>
               return { name: program.name, run_only: true, fixture };
             }
             if ('ppm' in event.request) {
+              if (window.applying) await new Promise(resolve => { window.applied = resolve; });
               const row = fixture.sdr.receivers.rows.find(r => r.id === event.request.receiver_id);
               row.ppm_applied = event.request.ppm;
               row.ppm_pending = null;
@@ -168,8 +169,19 @@ test('offline shell handles keyboard, roles, revisions and overflow', async t =>
       await button('Apply 3 ppm · WRITES').click();
       assert.match(await root.innerText(), /Cancelled/);
       assert.equal((await calls()).length, 1);
-      await page.evaluate(() => { window.approved = true; });
+      await page.evaluate(() => {
+        window.approved = new Promise(resolve => { window.approve = resolve; });
+      });
       await button('Apply 3 ppm · WRITES').click();
+      await page.keyboard.press('Control+Shift+F12');
+      await page.evaluate(() => { approve(true); });
+      assert.equal((await calls()).length, 1);
+      assert.match(await root.innerText(), /Cancelled/);
+      await page.evaluate(() => { window.approved = window.applying = true; });
+      await button('Apply 3 ppm · WRITES').click();
+      await page.waitForFunction(() => window.applied);
+      await page.keyboard.press('Control+Shift+F12');
+      await page.evaluate(() => { window.applying = false; applied(); });
       assert.match(await root.innerText(), /Applied 3 ppm · Pending none/);
       await button('Reset to 0 ppm · WRITES').click();
       assert.match(await root.innerText(), /Applied 0 ppm · Pending none/);

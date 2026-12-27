@@ -148,9 +148,10 @@
       enable();
       try {
         if (item.confirmation === 'required') {
+          const confirmation = WorkspaceRoutes.confirmationSignal(host.ownerDocument);
           const approved = await confirm(item, event, consequence);
           if (pending !== event) return;
-          if (approved !== true || (typeof request === 'function' && request().path !== event.request.path)) {
+          if (confirmation.aborted || approved !== true || (typeof request === 'function' && request().path !== event.request.path)) {
             result.textContent = 'Cancelled. Review the current request.';
             return;
           }

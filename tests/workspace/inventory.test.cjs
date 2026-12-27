@@ -132,7 +132,10 @@ test('offline shell, hot plug, actions, keyboard and overflow', async t => {
             }
             calls.push([url, body]);
             if (window.delay) return new Promise(resolve => { window.answer = resolve; });
-            if (window.failure) throw { status: 409, error: 'Busy with maintenance' };
+            if (window.failure) {
+              await new Promise(resolve => { window.refuse = resolve; });
+              throw { status: 409, error: 'Busy with maintenance' };
+            }
             const target = rows.find(d => d.port === body.port);
             target.connected = url === '/api/connect';
             return { port: body.port, status: target.connected ? 'connected' : 'disconnected', probe: null };
@@ -141,7 +144,7 @@ test('offline shell, hot plug, actions, keyboard and overflow', async t => {
           openTerminal: event => calls.push(['terminal', event.request]),
           confirm: async (item, event, consequence) => {
             window.consequence = consequence;
-            return window.approved === true;
+            return window.approval || window.approved === true;
           },
         };
         window.view = WorkspaceRoutes.mountComponent(CCInventory, document.querySelector('#document'), context);
@@ -200,8 +203,19 @@ test('offline shell, hot plug, actions, keyboard and overflow', async t => {
       await button('Connect · WRITES').click();
       assert.deepEqual(await calls(), before);
       assert.match(await page.evaluate(() => window.consequence), /probe/);
+      await page.evaluate(() => {
+        window.approval = new Promise(resolve => { window.approve = resolve; });
+      });
+      await button('Connect · WRITES').click();
+      await page.keyboard.press('Control+Shift+F12');
+      await page.evaluate(() => { approve(true); window.approval = null; });
+      assert.deepEqual(await calls(), before);
+      assert.match(await page.locator('#document').innerText(), /Cancelled/);
       await page.evaluate(() => { window.approved = true; window.failure = true; });
       await button('Connect · WRITES').click();
+      await page.waitForFunction(() => window.refuse);
+      await page.keyboard.press('Control+Shift+F12');
+      await page.evaluate(() => refuse());
       assert.match(await page.locator('#document').innerText(), /Busy with maintenance/);
       assert.ok(await page.evaluate(() => events.some(event => event.type === 'connectionError' &&
         event.action === 'connect' && event.message === 'Busy with maintenance')));

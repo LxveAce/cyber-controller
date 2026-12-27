@@ -463,6 +463,7 @@
       }
 
       async function change(patch) {
+        const confirmation = WorkspaceRoutes.confirmationSignal(doc);
         const next = { ...tuned, ...patch };
         const restart = run && (next.mode !== tuned.mode || next.gain !== tuned.gain);
         if (restart) {
@@ -481,7 +482,10 @@
         if (!active()) return;
         tuned = next;
         sync();
-        if (restart) await start(line.value);
+        if (restart) {
+          if (confirmation.aborted) problem.textContent = 'Restart cancelled. Receiver stopped.';
+          else await start(line.value);
+        }
       }
 
       function payload(key) {
@@ -499,12 +503,15 @@
       }
 
       async function execute(key, data) {
+        const confirmation = WorkspaceRoutes.confirmationSignal(doc);
         switch (key) {
           case 'acknowledge':
             acknowledged = true;
             render();
             await libraryGrid();
-            if (active()) await start(data.line);
+            if (!active()) return;
+            if (confirmation.aborted) problem.textContent = 'Playback cancelled.';
+            else await start(data.line);
             break;
           case 'play': return start(data.line);
           case 'stop':
@@ -544,7 +551,9 @@
               freq_hz: tuned.freq_hz, direction: key === 'up' ? 1 : -1 });
             const reply = await listen.get(api + '/state?' + query);
             if (!validHz(reply.freq_hz)) throw Error('Tuning step unavailable.');
-            if (active()) await change({ freq_hz: reply.freq_hz });
+            if (!active()) return;
+            if (confirmation.aborted) problem.textContent = 'Tuning cancelled.';
+            else await change({ freq_hz: reply.freq_hz });
             break;
           }
           case 'copy': return ctx.copy(line.value);

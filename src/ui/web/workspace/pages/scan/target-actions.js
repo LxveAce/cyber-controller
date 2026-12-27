@@ -225,12 +225,17 @@
       sync();
       const { request } = event;
       const label = join('Simulation', control.button.textContent, request.port, request.action, request.target);
+      const confirmation = WorkspaceRoutes.confirmationSignal(doc);
       notice.textContent = join(label, 'Waiting for result.');
       try {
         const reply = await simulate(event);
         if (event !== pending) return;
         if (request.action) {
           if (reply?.number_doubt === true && reply.label && !request.acknowledge_number_doubt) {
+            if (confirmation.aborted) {
+              notice.textContent = 'Review cancelled.';
+              return;
+            }
             const next = Object.freeze({ ...event, request: Object.freeze({
               ...request, acknowledge_number_doubt: true,
             }) });

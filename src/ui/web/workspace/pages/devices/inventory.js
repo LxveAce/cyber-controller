@@ -424,9 +424,10 @@
             ? 'Opening the port can restart the board. An optional probe may count as a password attempt.'
             : action === 'disconnect' ? 'Release the Web connection. Other owners can keep the port open.'
               : 'This puts aside the note. It sends nothing to the board and stops nothing.';
+          const confirmation = WorkspaceRoutes.confirmationSignal(doc);
           const approved = await context.confirm(item, event, consequence);
           if (!live()) return;
-          if (approved !== true || status !== 'ready' || (action === 'aside' && !work.textContent)) {
+          if (confirmation.aborted || approved !== true || status !== 'ready' || (action === 'aside' && !work.textContent)) {
             output.textContent = action === 'aside' ? 'Cancelled. The note is still shown.' : 'Cancelled.';
             return;
           }

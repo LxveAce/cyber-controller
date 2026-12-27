@@ -372,9 +372,10 @@
         if (Object.hasOwn(consequences, action)) {
           let path;
           if (['flipper.backup', 'flipper.restore'].includes(action)) {
+            const confirmation = WorkspaceRoutes.confirmationSignal(doc);
             path = await pickFolder(action.split('.')[1]);
             if (pending !== ticket) return;
-            if (!path) {
+            if (confirmation.aborted || !path) {
               log.textContent = 'Folder selection cancelled.';
               return;
             }
@@ -397,6 +398,7 @@
         if (action === 'orbic.dashboard') {
           await openDashboard({ documentId, revision: current.revision });
         } else if (recording) {
+          const confirmation = WorkspaceRoutes.confirmationSignal(doc);
           const exportHtml = action === 'orbic.export';
           const path = exportHtml ? 'export' : 'report';
           const summary = source === 'local' ? data.localReport.summary
@@ -406,6 +408,10 @@
             if (!summary?.counts && !Array.isArray(summary?.timeline)) throw Error('Missing report');
             report = summary;
           } else {
+            if (confirmation.aborted) {
+              log.textContent = 'Export cancelled.';
+              return;
+            }
             const html = source === 'local' ? localHtml(summary, current.synthetic) : summary?.html;
             if (typeof html !== 'string' || !html.trim()) throw Error('Missing HTML');
             await saveHtml('rayhunter-report.html', html);
