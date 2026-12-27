@@ -188,6 +188,20 @@ test("each held action contributes to one refresh", async t => {
       assert.match(await page.locator("p[data-family=stop]").innerText(), /Busy/);
     });
   }
+  await check("two STOP replies settling at an outside lift", async page => {
+    await page.evaluate(() => {
+      const pending = [];
+      window.respond = id => id === "stop" ? new Promise(resolve => pending.push(resolve)) : null;
+      const stop = host.querySelector("[data-command=stop]");
+      stop.click();
+      stop.click();
+      host.dispatchEvent(new PointerEvent("pointerdown"));
+      for (const finish of pending) finish({state: "done", result: "Stopped"});
+      dispatchEvent(new PointerEvent("pointerup"));
+    });
+    await page.clock.runFor(10);
+    assert.deepEqual(await page.evaluate(() => sent.map(x => x.id)), ["read", "editing", "stop", "stop", "read", "editing"]);
+  });
   await check("two successes", async page => {
     await page.evaluate(() => {
       host.dispatchEvent(new PointerEvent("pointerdown"));

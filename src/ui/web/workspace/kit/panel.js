@@ -220,9 +220,10 @@
     const families = new Map();
     const commands = new Map();
     const waiting = new Map(), presses = new Map(), tables = new WeakMap();
-    let lastPointer, activating, stoppedAt = 0;
+    let lastPointer, activating, stoppedAt = 0, settling = false;
 
     function pressing() {
+      if (settling) return true;
       for (const press of presses.values()) if (press.timer != null) return true;
       return false;
     }
@@ -305,9 +306,15 @@
     function endPress(press) {
       win.clearTimeout(press.timer);
       presses.delete(press.pointerId);
-      flush();
-      // An older reply in the same family may have replaced the cancellation.
-      if (press.warning) warn(press.warning.place, press.warning.words);
+      // Include sends whose promises already resolved before the lift or click.
+      settling = true;
+      win.queueMicrotask(() => {
+        settling = false;
+        if (closed) return;
+        flush();
+        // An older reply in the same family may have replaced the cancellation.
+        if (press.warning) warn(press.warning.place, press.warning.words);
+      });
     }
 
     function discardLifted(event) {
