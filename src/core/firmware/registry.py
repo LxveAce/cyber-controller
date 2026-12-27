@@ -15,6 +15,7 @@ from src.core.firmware import convert
 from src.core.firmware.backend import options_of
 from src.core.firmware.schema import NotAProfile, Origin, Profile, ProfileId, Sha256
 from src.core.resources import resource_path
+from src.core.storage import paths
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,7 +71,7 @@ class Registry:
 
 def your_folder() -> Path:
     """Where a person puts the files of their own firmwares. It is not looked at and not made."""
-    return Path.home() / ".cyber-controller" / "firmware-profiles"
+    return paths.dir("firmware-profiles")
 
 
 def load(shipped: Path, yours: Path | None = None) -> Registry:

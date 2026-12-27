@@ -76,7 +76,7 @@ KEPT = (
     Item("The settings, with the WiGLE token in them."),
     Item("The web sign-in."),
     Item("The app's log and the activity log."),
-    Item("Downloaded firmware, tools, wordlists and map tiles."),
+    Item("Your firmware profiles, downloaded firmware, tools, wordlists and map tiles."),
 )
 
 

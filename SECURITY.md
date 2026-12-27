@@ -133,7 +133,8 @@ A flash, restore, erase or panel detection probe can destroy data. Check the boa
     and then deleted.
   - What stays: macros that are not encrypted, captures and wardrive logs, Recon scans and
     saved Flock data, the settings with the WiGLE token in them, the web sign-in, the app's log and
-    the activity log, and downloaded firmware, tools, wordlists and map tiles. The activity log can retain failed attempts and commands sent to boards.
+    the activity log, your firmware profiles, downloaded firmware, tools, wordlists and map tiles.
+    The activity log can retain failed attempts and commands sent to boards.
   - Only a wrong secret counts. A password that does not match, a recovery code that is
     well-formed and is not the gate's, a key file on the stick that belongs to another gate. A
     stick that is not in, or nothing typed, counts toward the lockout and not toward the wipe, so

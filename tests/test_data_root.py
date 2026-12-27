@@ -27,6 +27,7 @@ from test_data_paths import DOORS, ROOT_NAME, SETTINGS, answers, ask_from, choos
 from src import app
 from src.core import diagnostics, install, map_tiles
 from src.core.backends import sd_backend
+from src.core.firmware import registry
 from src.core.storage import paths
 from src.security import win_acl
 
@@ -40,7 +41,7 @@ ASKS = {
     "map_tiles.default_cache_root", "node_provision._lock_dir", "audit_trail.default_path",
     "log_files.folder", "app._default_log_file", "downloads.folder", "flash_core.cache_dir",
     "adb_backend.cache_dir", "map_files_api._camera_folder", "OSWorkService._note_path folder",
-    "firmware_files_api offline check",
+    "firmware_files_api offline check", "registry.your_folder",
     "Kept(backups).folder", "Kept(downloads).folder", "Kept(firmware-files).folder",
     "Kept(flock).folder", "Kept(map-exports).folder", "Kept(map-tiles).folder",
     "Kept(rayhunter-downloads).folder", "Kept(releases).folder", "Kept(trails).folder",
@@ -645,8 +646,14 @@ def test_a_chosen_folder_that_was_set_aside_is_begun_again_as_the_apps(
         tmp_path, monkeypatch, data_root, start):
     monkeypatch.chdir(tmp_path)
     assert start("--log-file", "own.log") == (0, [])
+    profiles = registry.your_folder()
+    assert profiles == data_root / "firmware-profiles"
+    profiles.mkdir()
+    (profiles / "mine.json").write_bytes(b"{}")
     aside = install.backup_config_dir()
     install.record_version()
+    assert (aside / "firmware-profiles" / "mine.json").read_bytes() == b"{}"
+    assert not profiles.exists()
     assert (aside / MARK).is_file() and (data_root / MARK).is_file()
     assert start("--log-file", "own.log") == (0, [])
 

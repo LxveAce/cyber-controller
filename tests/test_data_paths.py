@@ -40,6 +40,7 @@ from src.core import (  # noqa: E402
     wordlist_manager,
 )
 from src.core.backends import adb_backend, sd_backend  # noqa: E402
+from src.core.firmware import registry  # noqa: E402
 from src.core.storage import paths  # noqa: E402
 from src.security import (  # noqa: E402
     audit_trail,
@@ -154,6 +155,7 @@ DOORS = {
         lambda: settings.SETTINGS_DIR / "ruview-starts.json", "ruview-starts", fixed=True),
     "firmware_vault._DEFAULT_VAULT_DIR": Door(
         lambda: firmware_vault._DEFAULT_VAULT_DIR, "firmware-vault", fixed=True),
+    "registry.your_folder": Door(registry.your_folder, "firmware-profiles"),
     "macro_recorder._DEFAULT_MACROS_DIR": Door(
         lambda: macro_recorder._DEFAULT_MACROS_DIR, "macros", fixed=True),
     "web_auth._CONFIG_DIR": Door(lambda: web_auth._CONFIG_DIR, "", fixed=True),
@@ -228,7 +230,7 @@ def answers(root: Path, chosen: dict[str, Path], doors=None) -> dict[str, tuple]
 def test_every_place_of_the_record_is_reached_by_a_door():
     reached = {door.place for door in DOORS.values()}
     recorded = {*PLACES, *RECORD["kept"], *(CACHE_NAMES.get(n, n) for n in RECORD["caches"]), ""}
-    assert len(PLACES) == 25 and len(VARIABLES) == 14
+    assert len(PLACES) == 26 and len(VARIABLES) == 14
     # This one is asked for inside a request, and tests/workspace/test_wire_disks.py holds it.
     assert recorded - reached == {"os-images"}
     assert reached <= recorded

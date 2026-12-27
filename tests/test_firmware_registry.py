@@ -390,6 +390,11 @@ def test_a_persons_folder_is_named_and_not_made(home):
     assert os.listdir(home) == []
 
 
+def test_a_persons_folder_follows_the_chosen_data_folder(data_root):
+    assert registry.your_folder() == data_root / "firmware-profiles"
+    assert not data_root.exists()
+
+
 def test_the_registry_is_read_once_and_leaves_nothing_behind(home, monkeypatch, caplog):
     asked = []
 

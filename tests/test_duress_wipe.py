@@ -516,7 +516,8 @@ def test_both_lists_say_in_words_what_goes_and_what_stays():
     assert len(duress_wipe.WIPED) == 3 and len(duress_wipe.KEPT) >= 6
     for word in ("vault", "access gate", "encrypted macros"):
         assert word in goes.lower()
-    for word in ("activity log", "captures", "settings", "scans", "macros that are not encrypted"):
+    for word in ("activity log", "captures", "settings", "scans", "macros that are not encrypted",
+                 "firmware profiles"):
         assert word in stays.lower()
     assert all(item.words[0].isupper() and item.words.endswith(".")
                for item in (*duress_wipe.WIPED, *duress_wipe.KEPT))

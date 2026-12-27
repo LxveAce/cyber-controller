@@ -52,6 +52,7 @@ PLACES: tuple[Place, ...] = (
     # The vault's files lie in the root itself, and its variable moves nothing else that does.
     Place("vault", "dir", "", "CC_VAULT_DIR"),
     Place("firmware-vault", "dir", "firmware_vault"),
+    Place("firmware-profiles", "dir", "firmware-profiles"),
     Place("macros", "dir", "macros"),
     Place("secure", "dir", "secure"),
     Place("logs", "dir", "logs"),

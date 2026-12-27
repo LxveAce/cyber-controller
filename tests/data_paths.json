@@ -15,6 +15,7 @@
     {"name": "tile-cache", "kind": "dir", "under": "map-tiles", "variable": "CC_MAP_TILE_DIR"},
     {"name": "vault", "kind": "dir", "under": "", "variable": "CC_VAULT_DIR"},
     {"name": "firmware-vault", "kind": "dir", "under": "firmware_vault", "variable": ""},
+    {"name": "firmware-profiles", "kind": "dir", "under": "firmware-profiles", "variable": ""},
     {"name": "macros", "kind": "dir", "under": "macros", "variable": ""},
     {"name": "secure", "kind": "dir", "under": "secure", "variable": ""},
     {"name": "logs", "kind": "dir", "under": "logs", "variable": ""},
