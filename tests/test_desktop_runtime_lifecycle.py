@@ -388,12 +388,13 @@ def test_qt_failure_before_application_creation_never_binds(monkeypatch):
         servers.append(server)
         return server
 
-    def fail_before_any_window():
+    def fail_before_any_window(qapp):
         raise RuntimeError("synthetic failure before QApplication or any window")
 
     monkeypatch.setattr(webapp, "create_desktop_server", capture)
     monkeypatch.setattr(desktop_qt.desktop_engine, "probe_qt", lambda api: types.SimpleNamespace(reason=None))
-    monkeypatch.setattr("src.ui.qtshell.screen.enable_high_dpi", fail_before_any_window)
+    # An earlier test may have left an application, and then nothing asks for high DPI.
+    monkeypatch.setattr(desktop_qt.desktop_engine, "application", fail_before_any_window)
     with pytest.raises(RuntimeError, match="before QApplication"):
         desktop_qt.launch_desktop_qt(dm, engine, bus, pool)
     assert not servers
