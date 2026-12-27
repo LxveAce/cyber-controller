@@ -257,9 +257,13 @@ class DriveWatch:
             "ignore": _entries(self._drive_settings.get("ignore", settings.get("ignore", [])), 64, 64),
         }
 
-    def set_lists(self, watch, skip):
+    def set_lists(self, watch=None, skip=None):
         with self._lock:
-            values = {"watch": _entries(watch, 8, 32), "skip": _entries(skip, 32, 64)}
+            values = {}
+            if watch is not None:
+                values["watch"] = _entries(watch, 8, 32)
+            if skip is not None:
+                values["skip"] = _entries(skip, 32, 64)
             if self.patch_settings is not None:
                 self.patch_settings({"alerts": values})
             self._settings = {**self._settings, **values}

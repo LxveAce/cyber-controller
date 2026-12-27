@@ -179,6 +179,9 @@ def bind(services):
         # DriveWatch.start and set_lists take the watch lock before the settings lock.
         with watch._lock if watch else nullcontext(), settings._WRITE_LOCK:
             local = field.load_settings()
+            if (action == "silence" and data["duration"] == "saved"
+                    and isinstance(local, settings.UnconfirmedSettings)):
+                abort(409, local.message)
             prefs = local.get("alerts", {})
             drive = local.get("drive", {})
             running = watch is not None and watch.running()

@@ -17,7 +17,6 @@ from src.core.alerts.drive_watch import MAC
 from src.ui.web import alerts_api
 from src.ui.web.workspace.handlers import route_policy
 
-# Both lists are committed together by DriveWatch.set_lists.
 LISTS = alerts_api.PERSONAL_LISTS
 WEEK = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 HOURS_NOTICE = ("An alert held during quiet hours is announced the next time that device is heard "
@@ -64,7 +63,10 @@ def _entries(key, entries):
 
 
 def _lists(field):
-    alerts = field.load_settings().get("alerts", {})
+    view = field.load_settings()
+    if isinstance(view, settings.UnconfirmedSettings):
+        abort(409, view.message)
+    alerts = view.get("alerts", {})
     return {key: alerts.get(key, []) for key in LISTS}
 
 
@@ -159,8 +161,8 @@ def bind(services):
         if _subjects(raw) != call.subjects:
             abort(409, "The lists changed. Reload preferences.")
         values, unreadable = alerts_api.saved_lists(raw)
-        warning = "".join(f"{LISTS[name][0]} could not be read and will be replaced "
-                          "starting from an empty list. " for name in unreadable)
+        warning = (f"{title} could not be read and will be replaced starting from an empty list. "
+                   if key in unreadable else "")
         _edit(call, values)
         action = call.command["id"]
         entry = call.request["entry"].strip()
@@ -185,12 +187,12 @@ def bind(services):
                 abort(409, "The lists changed. Reload preferences.")
             values, _ = alerts_api.saved_lists(current)
             updated = _edit(call, values)
-            saved = watch.set_lists(updated["watch"], updated["skip"])
+            key = call.request["list"]
+            watch.set_lists(**{key: updated[key]})
             written = settings.last_change_written()
-        key = call.request["list"]
         return {"kind": "notificationLists", "list": key, "written": written,
-                "type": _type(key, call.request["entry"].strip()), "count": len(saved[key]),
-                "watch": saved["watch"], "skip": saved["skip"]}
+                "type": _type(key, call.request["entry"].strip()), "count": len(updated[key]),
+                "watch": updated["watch"], "skip": updated["skip"]}
 
     save.subjects = subjects
     save.classify = classify

@@ -36,8 +36,8 @@ def _library():
         abort(503, "Cannot read the local sound library.")
 
 
-def _choices(field):
-    prefs = field.load_settings().get("alerts", {})
+def _choices(view):
+    prefs = view.get("alerts", {})
     sounds = prefs.get("sounds", {})
     levels = prefs.get("audio_levels", {})
     speech = prefs.get("audio_speech", [])
@@ -53,7 +53,10 @@ def _choices(field):
 
 
 def _state(field):
-    state = _choices(field)
+    view = field.load_settings()
+    if isinstance(view, settings.UnconfirmedSettings):
+        abort(409, view.message)
+    state = _choices(view)
     clips = _library()
     state.update(levels=_LEVELS, tones=alerts_api.TONES, volumes=_VOLUME,
                  clips=[dict(clip=name, used=[row["label"] for row in state["categories"]
@@ -81,7 +84,7 @@ def _cue(state, row, source, quiet):
 
 
 def _current(field):
-    state = _choices(field)
+    state = _choices(field.load_settings())
     rows = {row["category"]: row for row in state["categories"]}
     cues = []
     watch = field.service("alert_watch")
@@ -164,21 +167,6 @@ def _publish(stem, wav):
         abort(409, "Cannot add this clip. No existing clip was replaced.")
 
 
-def _remove(field, clip, sounds):
-    path = alerts_api._clip(clip)
-    remaining = {key: tone for key, tone in sounds.items() if tone != "my:" + clip}
-    try:
-        if remaining != sounds:
-            field.patch_settings({"alerts": {"sounds": remaining}})
-            if not settings.last_change_written():
-                raise OSError
-        files.remove_file(path, reason="Confirmed removal of a local alert clip")
-    except OSError:
-        if remaining != sounds:
-            field.patch_settings({"alerts": {"sounds": sounds}})
-        abort(409, "Cannot remove the clip. Reload to check assignments.")
-
-
 def bind(services):
     def load(call):
         return dict(kind="audioSettings", **_state(services.field))
@@ -220,13 +208,19 @@ def bind(services):
         with settings._WRITE_LOCK:
             if subjects(call) != call.subjects:
                 abort(409, "The sound library changed. Review again.")
-            prefs = field.load_settings().get("alerts", {})
+            view = field.load_settings()
+            if isinstance(view, settings.UnconfirmedSettings):
+                abort(409, view.message)
+            prefs = view.get("alerts", {})
             sounds = dict(prefs.get("sounds", {}))
             if "filename" in data:
                 _publish(*_upload(data))
                 return dict(load(call), message="Local clip added.")
             if "clip" in data:
-                _remove(field, data["clip"], sounds)
+                try:
+                    alerts_api.remove_clip(field, data["clip"], sounds)
+                except OSError:
+                    abort(409, "Cannot save assignments or remove the clip. Reload to check assignments.")
                 return dict(load(call), message="Clip removed. Affected categories use defaults.")
             key, choice = data["category"], data["choice"]
             levels = dict(prefs.get("audio_levels", {}))

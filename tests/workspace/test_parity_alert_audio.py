@@ -19,8 +19,8 @@ from src.core.alerts.recon import ReconMode
 from src.core.drive.recorder import DriveRecorder
 from src.core.drive.service import DriveService, _Drive
 from src.core.drive.store import SessionStore
-from src.core.field.alert import Alert
 from src.core.field import files
+from src.core.field.alert import Alert
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap
 from tests.workspace.test_wire_appearance import workspace
 
@@ -150,6 +150,16 @@ def test_local_access_and_stale_review(desk):
     assert "flock" not in settings.load_settings()["alerts"]["sounds"]
     desk.field.local_only = False
     assert desk.send("load").status_code == 403
+
+
+def test_unseen_assignments_block_edits_but_not_recording_warnings(desk, tmp_path):
+    # The offline fixture normally copies settings into a plain dict to acknowledge the notice.
+    desk.field.load_settings = settings.load_settings
+    with (patch.object(settings, "SETTINGS_PATH", tmp_path / "cold.json"),
+          patch.object(settings, "open", create=True, side_effect=PermissionError("busy"))):
+        assert desk.send("load").status_code == 409
+        cues = desk.send("notices").json["result"]["cues"]
+        assert len([cue for cue in cues if cue["critical"]]) == 2
 
 
 def test_warnings_do_not_depend_on_clip_storage(desk):

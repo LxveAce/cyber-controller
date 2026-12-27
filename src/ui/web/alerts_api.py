@@ -165,6 +165,22 @@ def saved_lists(raw):
     return values, unreadable
 
 
+def remove_clip(field, name, sounds):
+    """Keep the clip until every saved reference has been cleared, under the settings lock."""
+    path = _clip(name)
+    remaining = {key: tone for key, tone in sounds.items() if tone != "my:" + name}
+    if remaining != sounds:
+        field.patch_settings({"alerts": {"sounds": remaining}})
+    try:
+        if not app_settings.last_change_written():
+            raise OSError("Sound assignments are still in memory.")
+        files.remove_file(path, reason="User removed an alert sound")
+    except OSError:
+        if remaining != sounds:
+            field.patch_settings({"alerts": {"sounds": sounds}})
+        raise
+
+
 def _check_prefs(data):
     kinds = {row["key"] for row in load_categories()}
     if data.keys() - DEFAULTS.keys():
@@ -286,8 +302,11 @@ def register(app, ctx):
             ctx.patch_settings({"alerts": data})
             return {"ok": True}
 
-    def personal_lists():
-        settings = ctx.load_settings().get("alerts", {})
+    def personal_lists(*, editing=False):
+        view = ctx.load_settings()
+        if editing and isinstance(view, app_settings.UnconfirmedSettings):
+            _fail(view.message, 409)
+        settings = view.get("alerts", {})
         return {key: settings.get(key, []) for key in ("watch", "skip")}
 
     @app.route("/api/alerts/lists")
@@ -314,12 +333,12 @@ def register(app, ctx):
             if not data or data.keys() - {"watch", "skip"}:
                 _fail("Choose a personal list.")
             with watch.edit_preferences(), app_settings._WRITE_LOCK:
-                values, unreadable = saved_lists(personal_lists())
+                values, unreadable = saved_lists(personal_lists(editing=True))
                 if unreadable:
                     _fail("A saved list could not be read. Review it on Notifications in the workspace.", 409)
-                values.update(data)
-                saved = watch.set_lists(_entries(values["watch"], 8, 32), _entries(values["skip"], 32, 64))
-            return {"watch": saved["watch"], "skip": saved["skip"]}
+                edits = {key: _entries(rows, *PERSONAL_LISTS[key][1:]) for key, rows in data.items()}
+                watch.set_lists(**edits)
+            return {**values, **edits}
 
     @app.route("/api/alerts/sounds")
     @ctx.requires_auth
@@ -371,17 +390,15 @@ def register(app, ctx):
     @ctx.requires_csrf
     def alerts_remove_sound(name):
         with changes, app_settings._WRITE_LOCK:
-            path = _clip(name)
             if name not in _clips():
                 _fail("Sound unavailable.", 404)
-            sounds = prefs()["sounds"]
-            remaining = {k: tone for k, tone in sounds.items() if tone != "my:" + name}
+            view = ctx.load_settings()
+            if isinstance(view, app_settings.UnconfirmedSettings):
+                _fail(view.message, 409)
             try:
-                files.remove_file(path, reason="User removed an alert sound")
+                remove_clip(ctx, name, view.get("alerts", {}).get("sounds", {}))
             except OSError:
-                _fail("Could not remove sound.", 503)
-            if sounds != remaining:
-                ctx.patch_settings({"alerts": {"sounds": remaining}})
+                _fail("Could not save assignments or remove the sound. Reload to check your choices.", 503)
         return {"ok": True}
 
     @app.route("/api/alerts/recon/state")
