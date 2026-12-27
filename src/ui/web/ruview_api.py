@@ -223,14 +223,14 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
     recorder: dict = {"active": None}
     ledger = recording_ledger.Ledger(app_settings.SETTINGS_DIR / "ruview-starts.json")
 
-    def saved() -> tuple[str, str]:
-        section = load_settings().get("ruview")
+    def saved(view) -> tuple[str, str]:
+        section = view.get("ruview")
         section = section if isinstance(section, dict) else {}
         url, token = section.get("url"), section.get("token")
         return (url if isinstance(url, str) else "", token if isinstance(token, str) else "")
 
-    def profiles() -> tuple[dict, str]:
-        section = load_settings().get("ruview")
+    def profiles(view) -> tuple[dict, str]:
+        section = view.get("ruview")
         section = section if isinstance(section, dict) else {}
         entries = section.get("profiles")
         entries = entries if isinstance(entries, dict) else {}
@@ -241,7 +241,7 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
         return valid, active if isinstance(active, str) and active in valid else ""
 
     def server() -> Server | None:
-        url, token = saved()
+        url, token = saved(load_settings())
         return Server(url, token) if url else None
 
     def body() -> dict:
@@ -252,8 +252,9 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
     @requires_auth
     def api_ruview_config():
         """The saved address, and whether a token is saved. The token never leaves the app."""
-        url, token = saved()
-        entries, active = profiles()
+        view = load_settings()
+        url, token = saved(view)
+        entries, active = profiles(view)
         answer = {"url": url, "token_set": bool(token)}
         if entries:
             answer.update({"profiles": sorted(entries), "active": active})
@@ -274,7 +275,6 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
             return jsonify({"error": "Give the profile a name of up to 60 characters."}), 400
         if not isinstance(raw_url, str) or not isinstance(raw_token, str):
             return jsonify({"error": "The address and the token must be text."}), 400
-        old_url, old_token = saved()
         if not raw_url.strip():
             url, token = "", ""
         else:
@@ -283,35 +283,38 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
             except ValueError as refused:
                 return jsonify({"error": str(refused)}), 400
             token = raw_token.strip()
+        # Address validation can resolve a host. Only serialize the choices that depend on disk.
+        with app_settings._WRITE_LOCK:
+            view = load_settings()
+            if isinstance(view, app_settings.UnconfirmedSettings) and (name or token and set(token) <= _MASK):
+                return jsonify({"error": view.message}), 409
+            old_url, old_token = saved(view)
             if token and set(token) <= _MASK:
                 token = old_token if url == old_url else ""
             if len(token) > MAX_TOKEN or any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in token):
                 return jsonify({"error": "That does not look like a RuView token."}), 400
-        entries, active = profiles()
-        chosen = name.strip() if isinstance(name, str) else active
-        changes = {"url": url, "token": token}
-        if not url and not name:
-            chosen = ""
-            if active:
-                changes["active"] = ""
-        if chosen:
-            if chosen not in entries and len(entries) >= MAX_PROFILES:
-                return jsonify({"error": "The profile list is full."}), 400
-            if not url:
-                return jsonify({"error": "A named profile needs a server address."}), 400
-            entries[chosen] = {"url": url, "token": token}
-            changes.update({"profiles": app_settings.MapEdits({chosen: entries[chosen]}),
-                            "active": chosen})
-        patch_settings({"ruview": changes})
-        if url != old_url:
-            recorder["active"] = None
+            entries, active = profiles(view)
+            chosen = name.strip() if isinstance(name, str) else active
+            changes = {"url": url, "token": token}
+            if not url and not name:
+                chosen = ""
+                if active:
+                    changes["active"] = ""
+            if chosen:
+                if chosen not in entries and len(entries) >= MAX_PROFILES:
+                    return jsonify({"error": "The profile list is full."}), 400
+                if not url:
+                    return jsonify({"error": "A named profile needs a server address."}), 400
+                changes.update(profiles=app_settings.MapEdits({chosen: changes.copy()}), active=chosen)
+            entries, active = profiles(patch_settings({"ruview": changes}))
+            if url != old_url:
+                recorder["active"] = None
+            answer = {"url": url, "token_set": bool(token)}
+            if entries:
+                answer.update({"profiles": sorted(entries), "active": active})
+            if not app_settings.last_change_written():
+                answer.update(problem=app_settings.problem(), run_only=True)
         audit("ruview_config", url=url, token_set=bool(token))
-        answer = {"url": url, "token_set": bool(token)}
-        if entries:
-            answer.update({"profiles": sorted(entries), "active": chosen})
-        if not app_settings.last_change_written():
-            answer["problem"] = app_settings.problem()
-            answer["run_only"] = True
         return jsonify(answer)
 
     @app.route("/api/ruview/profile/select", methods=["POST"])
@@ -319,7 +322,7 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
     @requires_csrf
     def api_ruview_profile_select():
         name = body().get("name")
-        entries, _ = profiles()
+        entries, _ = profiles(load_settings())
         if not isinstance(name, str) or name not in entries:
             return jsonify({"error": "Choose a saved profile."}), 400
         chosen = entries[name]
