@@ -479,6 +479,7 @@
       const proceed = add(node, "button", "Continue without failed files");
       const limit = Math.min(100, field.high ?? 100);
       const hint = add(node, "span", unsupported ? "Open the folder in Choose files and select the files together."
+        : field.totalBytes ? "Up to " + limit + " files, " + field.totalBytes / 1048576 + " MiB combined."
         : "Up to " + limit + " files, " + field.of.high / 1048576 + " MiB each.");
       const progress = add(node, "progress");
       progress.setAttribute("aria-label", "Upload progress");
@@ -491,7 +492,9 @@
       function show(message) {
         choose.disabled = denied() || !!abort;
         choose.textContent = files.length ? (folder ? "Replace folder" : "Replace files") : field.label;
-        cancel.hidden = progress.hidden = !abort;
+        progress.hidden = !abort;
+        cancel.hidden = !abort && (!files.length || steps[0]?.length > 1);
+        cancel.textContent = abort ? "Cancel" : "Clear selection";
         retry.hidden = ready || !!abort || !files.some(item => item.error);
         proceed.hidden = retry.hidden || !leader;
         hint.hidden = !!files.length;
@@ -575,13 +578,16 @@
         skipped = choice.length - direct.length;
         if (!direct.length) return show("No files in this folder.");
         if (direct.length > limit) return show("Choose up to " + limit + " files at a time. Split larger groups into separate recordings.");
+        if (field.totalBytes && direct.reduce((sum, file) => sum + file.size, 0) > field.totalBytes) {
+          return show("Choose up to " + field.totalBytes / 1048576 + " MiB in total. Split larger groups into separate recordings.");
+        }
         files = direct.map(file => ({file}));
         expiry = win.setTimeout(() => reset("The selection expired after ten minutes. Choose the files again."), 600000);
         upload();
       };
       retry.onclick = upload;
       proceed.onclick = finish;
-      cancel.onclick = () => { reset("Upload cancelled."); choose.focus(); };
+      cancel.onclick = () => { reset(abort ? "Upload cancelled." : "Selection cleared."); choose.focus(); };
       show("");
       return {node, clear() {}, discard, retire: discard, focus: () => choose.focus(),
         read: () => ready ? good().map(item => item.key) : undefined,
@@ -1053,7 +1059,7 @@
       if (start < 0) return;
       for (const family of families.values()) {
         const level = depth(family.id);
-        const retire = dependent(level) && level >= start;
+        const retire = level >= start && (dependent(level) || family.commands.some(picker));
         const sourced = depth(family.carried?.step) >= start;
         if (sourced || (retire && family.id !== id && family.carried)) {
           family.carried = null;

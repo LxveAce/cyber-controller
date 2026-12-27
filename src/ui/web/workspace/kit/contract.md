@@ -54,9 +54,11 @@ A page that wants another arrangement adds `<panel>.panel.js` calling
 `CCPanel.arrange(page, panel, {parts})`; one that needs a drawing the kit
 does not have adds `<view>.view.js` calling `CCPanel.view(name, mount)`.
 Either file with no declared panel to name it stops the start, and so does a
-declared panel with the name of an extension.
+declared panel with the name of an extension. A converted extension can keep
+its original script for the views beside its `<name>.panel.js` by replacing title and commands in its
+manifest with `"layout": true`. Only the described panel gets a heading.
 
-Use `list[Annotated[FileRef, Limit(high=bytes)]]` for one selection of up to 100 files. Each transfer has its own key. Subsequent transfers name the first key in X-Stage-First. A new selection replaces the whole list. Set `folders` in the arrangement to the command IDs that choose a directory.
+Use `list[Annotated[FileRef, Limit(high=bytes)]]` for one selection of up to 100 files. Set `Limit(high=count, total_bytes=bytes)` on the list for a smaller group. Each transfer has its own key. Subsequent transfers name the first key in X-Stage-First. A new selection replaces the whole list. Set `folders` in the arrangement to the command IDs that choose a directory.
 
 For a list of integer indices, `checks` maps a field path to `{rows: results => results[id]?.files, reset: "confirmationField"}`. Rows have index, name, reason and eligible. Editing the selection clears the named checkbox.
 

@@ -37,6 +37,22 @@ def test_a_served_panel_is_listed_with_its_files(tmp_path):
     assert routes._local(root, f"{FOLDER}/specimen.panel.js").is_file()
 
 
+def test_converted_extension_supplies_views_without_a_second_heading(tmp_path):
+    root = tree(tmp_path, "specimen.js")
+    manifest = root / FOLDER / "specimen.json"
+    manifest.write_text('{"version":1,"extends":"broadcast","name":"specimen","layout":true}')
+    module = {FOLDER + ".json"}
+    (root / (FOLDER + ".json")).write_text('{"version":1,"slug":"broadcast","page":"broadcast"}')
+    (root / (FOLDER + ".js")).write_text("")
+    with pytest.raises(ValueError, match="Invalid extension manifest"):
+        list(routes.module_bundles(root, module))
+    (root / FOLDER / "specimen.panel.js").write_text("")
+    (page_data, _), = routes.module_bundles(root, module)
+    (result,) = routes.described(root, [page_data], served())
+    assert result["extensions"] == [f"{FOLDER}/specimen.js", f"{FOLDER}/specimen.panel.js"]
+    assert [panel["name"] for panel in result["panels"]] == ["specimen"]
+
+
 def test_a_panel_without_files_adds_none(tmp_path):
     (module,) = routes.described(tree(tmp_path), [page()], served())
     assert module["extensions"] == [f"{FOLDER}/wire-receipts.js"]

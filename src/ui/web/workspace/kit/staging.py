@@ -134,7 +134,7 @@ class Store:
                         copy.revoked = True
             self._sweep()
 
-    def _reserve(self, owner, name, size, first):
+    def _reserve(self, owner, name, size, first, count, total):
         with self.lock:
             self._sweep()
             if self.closed:
@@ -143,8 +143,11 @@ class Store:
                 leader = self._get(owner, first)
                 if not leader or leader.first != first or leader.previewed:
                     raise Refused("missing", FILE_GONE)
-                if sum(c.first == first for c in self.copies.values()) >= 100:
-                    raise Refused("invalid", "Choose up to 100 files at a time.")
+                group = [c for c in self.copies.values() if c.first == first]
+                if len(group) >= count:
+                    raise Refused("invalid", f"Choose up to {count} files at a time.")
+                if total and sum(c.ref.size for c in group) + size > total:
+                    raise Refused("invalid", "Choose a smaller group and save it separately.")
             else:
                 for item in self.copies.values():
                     who = item.owner
@@ -163,8 +166,8 @@ class Store:
             self._sweep()
             return item
 
-    def receive(self, owner, name, size, read, check, *, first=""):
-        item = self._reserve(owner, name, size, first)
+    def receive(self, owner, name, size, read, check, *, first="", count=100, total=None):
+        item = self._reserve(owner, name, size, first, count, total)
         ready = False
         try:
             item.handle = _temporary()
@@ -259,7 +262,10 @@ def register(app, bp, services, current, book, requires_auth):
                     multiple = spec["type"] == "list"
                     field_spec = spec["of"] if multiple else spec
                     if field_spec["type"] == "file" and not spec.get("hidden") and field_spec.get("high"):
-                        fields[key, spec["name"]] = field_spec["high"], multiple
+                        count = min(100, spec.get("high", 100)) if multiple else 1
+                        total = spec.get("totalBytes")
+                        most = field_spec["high"]
+                        fields[key, spec["name"]] = min(most, total or most), count, total
 
     def access():
         doc = request.headers.get("X-Workspace-Document", "")
@@ -296,9 +302,9 @@ def register(app, bp, services, current, book, requires_auth):
     @field.requires_csrf_header
     def stage():
         owner = admit()
-        most, multiple = fields[owner.command, owner.field]
+        most, count, total = fields[owner.command, owner.field]
         first = request.headers.get("X-Stage-First", "")
-        if first and not multiple:
+        if first and count == 1:
             abort(400, "Choose one file.")
         length = declared_length(request.environ.get("CONTENT_LENGTH"), most)
         if (request.mimetype != "application/octet-stream" or "Transfer-Encoding" in request.headers
@@ -319,7 +325,8 @@ def register(app, bp, services, current, book, requires_auth):
                 or not local_paths.is_local_filename(name) or kept_files.is_device_name(name)):
             abort(400, "Choose one file with a simple name.")
         try:
-            item = store.receive(owner, name, length, request.environ["wsgi.input"].read, access, first=first)
+            item = store.receive(owner, name, length, request.environ["wsgi.input"].read, access,
+                                 first=first, count=count, total=total)
         except TimeoutError:
             abort(408, "No data arrived for 30 seconds.")
         except OSError:

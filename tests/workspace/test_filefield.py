@@ -165,6 +165,15 @@ def test_list_retains_each_upload_until_replaced(store):
         more()
 
 
+def test_selection_quota_before_read(store):
+    key = receive(store).ref.key
+    with pytest.raises(staging.Refused):
+        store.receive(OWNER, "extra", 1, Mock(side_effect=AssertionError), lambda: None,
+                      first=key, total=len(DATA))
+    assert list(store.copies) == [key]
+    store.receive(OWNER, "extra", 1, BytesIO(b"x").read, lambda: None, first=key, total=len(DATA) + 1)
+
+
 def test_expiry_claim_and_scope(store):
     item = receive(store)
     key = item.ref.key

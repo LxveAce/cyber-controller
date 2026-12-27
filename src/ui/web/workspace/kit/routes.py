@@ -156,6 +156,12 @@ def _extensions(root, base, slug, page, listed, commands, replacements, sources)
             if name + ".js" not in children:
                 raise ValueError(f"Missing workspace script: {name}.js")
             data = read_manifest(path, sources=sources)
+            if (data == {"version": 1, "extends": slug, "name": name, "layout": True}
+                    and type(data["version"]) is int and data["layout"] is True and page == slug
+                    and name + ".panel.js" in children):
+                # A converted panel can keep its views together in the original script.
+                names.add(name)
+                continue
             fields = {"version", "extends", "name", "title"}
             if (not isinstance(data, dict) or data.keys() - {"commands", "replaces"} != fields
                     or type(data["version"]) is not int or data["version"] != 1

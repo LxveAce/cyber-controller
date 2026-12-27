@@ -136,6 +136,7 @@ class Limit:
     low: float | None = None
     high: float | None = None
     above: float | None = None
+    total_bytes: int | None = None
 
 
 @dataclass(frozen=True)
@@ -1125,7 +1126,10 @@ def _parse_value(hint, value, call, path):
             if (not 1 <= len(value) <= 100 or not all(isinstance(v, str) for v in value)
                     or len(set(value)) != len(value)):
                 raise _invalid(path, "Choose between 1 and 100 distinct files.")
-            return [_parse_value(element, item, call, path) for item in value]
+            files = [_parse_value(element, item, call, path) for item in value]
+            if limit and limit.total_bytes and sum(f.size for f in files) > limit.total_bytes:
+                raise _invalid(path, "Choose a smaller group and save it separately.")
+            return files
         return [_parse_value(element, item, call, f"{path}.{index}")
                 for index, item in enumerate(value)]
     if dataclasses.is_dataclass(base):
@@ -1244,6 +1248,8 @@ def _field_desc(name: str, wire: str, hint: Any) -> dict:
             desc["low"] = low
         if limit.high is not None:
             desc["high"] = limit.high
+        if limit.total_bytes:
+            desc["totalBytes"] = limit.total_bytes
     desc["nullable"] = nullable
     desc["missing"] = MISSING.get(desc["type"], f"Enter {label[:1].lower() + label[1:]}.")
     return desc
