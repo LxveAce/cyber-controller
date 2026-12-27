@@ -15,6 +15,8 @@ async function fixture(t, setup) {
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
     page.setDefaultTimeout(4000);
+    await page.route("https://fixture.invalid/", route => route.fulfill({contentType: "text/html", body: ""}));
+    await page.goto("https://fixture.invalid/");
     await page.setContent('<main id="workspace" style="display:block;margin:4px;--ws-row-height:var(--row);--ws-font-data:Consolas,monospace"></main>');
     for (const file of ["table.css", "frame.css"]) await page.addStyleTag({path: kit(file)});
     for (const file of ["tickets.js", "panel.js", "table.js"]) await page.addScriptTag({path: kit(file)});

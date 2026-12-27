@@ -100,6 +100,16 @@ last answered request and current filter. An edit does not replace the
 request a loop repeats. The query can return `again` in seconds to
 continue polling. Leave it out to end the loop.
 
+A command without a standing control shows a field while an available
+offer still needs it. Dimmed results count. When the last such offer
+disappears, the field returns to its default.
+
+Use `fixed=True` on an action with a `Secret` only if every reply, review,
+refusal, subject and audit entry uses words independent of the request.
+This disables matching by value and the four-character floor. Field
+masking remains in force. Set `Limit(low=0)` to accept an empty password.
+An offer can supply only an empty password and cannot supply a `Line`.
+
 A different request returns a table to the top only if none of the
 visible row IDs remain. The table scrolls just far enough to show a new
 current row, and waits while the order is held. A hold ends after ten

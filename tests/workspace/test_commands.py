@@ -909,3 +909,155 @@ def test_wrong_words(declare, hint, message, request_side):
             def read(call, request: {"Bad" if request_side else "Empty"}) -> {"Done" if request_side else "Bad"}: ...
         """)
     assert str(caught.value) == "broken_specimen: specimen.words: field: " + message
+
+@pytest.mark.parametrize(("hint", "why"), [
+    ("int", "fixed is for a command with a Secret."),
+    ("Line", "A Line is echoed by its nature. Leave fixed out."),
+])
+def test_fixed_needs_a_secret_without_lines(declare, hint, why):
+    with pytest.raises(ValueError) as caught:
+        declare(f"""
+            @dataclass(frozen=True)
+            class Ask:
+                value: {hint}
+                port: Board
+            @panel.action("specimen.fixed", WRITES, fixed=True, label="Check", menu=("Tools",),
+                          classify=lambda call, request: ({{WRITES}}, set()))
+            def check(call, request: Ask) -> Done: ...
+        """)
+    assert str(caught.value) == "broken_specimen: specimen.fixed: fixed: " + why
+
+
+def test_an_offer_checks_the_field_type_even_for_plain_strings(declare):
+    (cmd,) = declare("""
+        @dataclass(frozen=True)
+        class Ask:
+            value: Secret
+            line: Line
+            port: Board
+        @panel.action("specimen.ask", WRITES, label="Check", menu=("Tools",),
+                      classify=lambda call, request: ({WRITES}, set()))
+        def check(call, request: Ask) -> Done: ...
+    """)
+    for name, value in [("value", "text"), ("value", None), ("line", ""), ("line", "text")]:
+        with pytest.raises(ValueError, match=f"specimen.ask: {name} cannot be offered, it is never echoed"):
+            cmd.offer(**{name: value})
+    assert cmd.offer(value="").fixed == {"value": ""}
+    with pytest.raises(commands.Refused):
+        commands.parse(cmd, {"value": "", "line": "text", "port": "sample"}, None)
+
+
+def test_fixed_only_accepts_empty_when_explicit(declare):
+    (cmd,) = declare("""
+        @dataclass(frozen=True)
+        class Ask:
+            value: Annotated[Secret, Limit(0, 20)]
+        @panel.action("specimen.fixed", WRITES, label="Check", menu=("Tools",), fixed=True)
+        def check(call, request: Ask) -> Done: ...
+    """)
+    assert commands.describe(cmd, cmd.id)["fixed"] is True
+    assert commands.secret_fields(cmd) == ("value",)
+    assert commands.held_of(cmd, {"value": "a"}) == ()
+    assert type(commands.parse(cmd, {"value": ""}, None).value) is Secret
+    for raw in [{}, {"value": None}, {"value": "x" * 21}]:
+        with pytest.raises(commands.Refused) as caught:
+            commands.parse(cmd, raw, None)
+        assert caught.value.field == "value"
+        assert "xxx" not in caught.value.description
+
+
+def test_fixed_failure_text_keeps_only_locations(declare, monkeypatch):
+    from src.ui.web.workspace.kit import web_context
+
+    (cmd,) = declare("""
+        @dataclass(frozen=True)
+        class Ask:
+            password: Annotated[Secret, Limit(1, 20)]
+        @panel.action("specimen.fixed", WRITES, label="Check", menu=("Tools",), fixed=True)
+        def check(call, request: Ask) -> Done:
+            try:
+                raise ValueError(request.password)
+            except ValueError as cause:
+                raise RuntimeError(request.password) from cause
+    """)
+    monkeypatch.setattr(web_context, "call_of", lambda *args: None)
+    run = commands.legacy_callable(cmd, None)
+    for value in ["a", "password", "invalid", "01234567890123456789"]:
+        with pytest.raises(commands.Failed) as caught:
+            run(types.SimpleNamespace(request={"password": value}))
+        assert re.fullmatch(r"RuntimeError\n(  [\w.]+:\d+\n)+  other code\nraised while handling\n"
+                            r"ValueError\n  other code\n", str(caught.value))
+
+
+def test_fixed_words_are_independent_of_the_password(monkeypatch, caplog):
+    from unittest.mock import patch
+
+    from tests.workspace import bench as rig
+
+    panel = Panel("broadcast", "fixed", "Fixed")
+
+    @dataclass(frozen=True)
+    class Ask:
+        password: Annotated[Secret, Limit(1, 20)]
+        mode: Literal["ok", "refuse", "error"]
+
+    @dataclass(frozen=True)
+    class Said:
+        words: str
+
+    @panel.action("specimen.fixed", commands.WRITES, fixed=True, label="Check", menu=("Tools",),
+                  subjects=lambda call, req: (commands.Subject("sample", "item"),),
+                  review=lambda call, req: "Check the password.")
+    def action(call, request: Ask) -> Said:
+        assert not call.held
+        call.audit("password check", result="invalid password")
+        if request.mode == "refuse":
+            raise commands.Refused("invalid", "The password was refused.", field="password")
+        if request.mode == "error":
+            raise RuntimeError(request.password)
+        return Said("The password was checked.")
+
+    original = rig._open_specimen
+
+    def collect(module):
+        return original(module) + ((action,) if module.__name__.endswith(".specimen") else ())
+
+    monkeypatch.setattr(rig, "_open_specimen", collect)
+    with rig.workspace_app() as app:
+        bench = rig.signed_in(app, "broadcast")
+        field = app.extensions["cc_field"]
+
+        def capture(value, mode):
+            caplog.clear()
+            post, replies = bench.client.post, []
+
+            def record(*args, **kwargs):
+                reply = post(*args, **kwargs)
+                replies.append((reply.status_code, {k: v for k, v in reply.json.items()
+                                                    if k not in {"decision", "requestId"}}))
+                return reply
+
+            with patch.object(field, "audit", wraps=field.audit) as audit, patch.object(bench.client, "post", record):
+                out = bench.send(action.id, password=value, mode=mode)
+            assert replies[0][0] == 428 and replies[0][1]["withheld"] == ["password"]
+            assert out.review.endswith("Check the password.")
+            assert out.state == {"ok": "done", "refuse": "refused", "error": "unknown"}[mode]
+            entries = [row for row in bench.unseen() if row["requestId"] == out.request_id]
+            notes = [(args, facts) for args, facts in audit.call_args_list]
+            assert any(args[0] == "password check" and facts["result"] == "invalid password"
+                       for args, facts in notes)
+            if mode == "refuse":
+                assert out.reason == "The password was refused." and out.code == "invalid"
+                assert entries and entries[0]["reason"] == out.reason
+            if mode == "error":
+                assert "RuntimeError" in caplog.text
+            messages = [record.getMessage().replace(out.request_id, "id") for record in caplog.records]
+            records = [{k: v for k, v in row.items() if k not in {"requestId", "started", "finished"}}
+                       for row in entries]
+            text = json.dumps([replies, records, notes, messages])
+            reference = re.search(r"Reference ([a-f0-9]{8})\.", out.reason)
+            return text.replace(reference[1], "reference") if reference else text
+
+        for mode in ["ok", "refuse", "error"]:
+            for word in ["a", "password", "invalid", "01234567890123456789"]:
+                assert capture(word, mode) == capture("z" * len(word), mode)

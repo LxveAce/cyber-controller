@@ -71,6 +71,7 @@
       if (carried && Object.prototype.hasOwnProperty.call(carried.fixed, name)) {
         from("carried", carried.fixed[name], carried.path + " at display revision " + carried.revision);
       }
+      if (!(name in sources) && field.type === "secret" && field.low === 0) from("default", "", "may be empty");
       if (!(name in sources) && field.nullable) from("default", null, "may be empty");
       if (!(name in sources)) {
         sources[name] = {from: "open", why: field.missing};
@@ -691,12 +692,13 @@
     }
 
     // What a reply is judged by when it lands: when it was asked for, the result the command
-    // declared then, and the request. The request may hold a secret, so it is never drawn.
+    // declared then, and the non-sensitive fields that identify the request.
     function sending(command, request) {
       const fields = command.request.filter(field => field.type !== "sift");
-      const sent = {at: tick(), declared: JSON.stringify(command.result),
-        values: hidden(command) ? null : request,
-        request: JSON.stringify(fields.map(field => request?.[field.name] ?? null))};
+      const values = {...request};
+      for (const field of fields) if (["secret", "line"].includes(field.type)) values[field.name] = "";
+      const sent = {at: tick(), declared: JSON.stringify(command.result), values,
+        request: JSON.stringify(fields.map(field => values[field.name] ?? null))};
       if (lane(command.id) === "read") familyOf(command).reading = sent;
       return sent;
     }
@@ -838,7 +840,7 @@
       const lost = outcome.state === "lost";
       if (outcome.state === "done") {
         stopLoop(family);
-        if (typeof outcome.again === "number" && sent.values)
+        if (typeof outcome.again === "number" && !hidden(command))
           schedule(family, command, sent, Math.max(MIN_AGAIN_S, outcome.again));
       } else if (automatic) {
         if (lost || retry) {
@@ -1238,7 +1240,7 @@
           if (entry) { dispose(entry); cells.delete(child); }
         },
         change: sift ? value => { family.sift = value; mark(family); } : null,
-        ask: sift ? value => {
+        ask: sift && !hidden(command) ? value => {
           const sent = family.result.sent;
           const request = {...sent.values, [sift.name]: value};
           return send(command, request, resolved(command).sources, path, sent.at);
@@ -1319,6 +1321,54 @@
       }, destroy: clean};
     }
 
+    function showFields() {
+      const needed = new Map();
+      for (const family of families.values()) {
+        if (family.inputs.size && !family.commands.some(cmd => host.contains(commands.get(cmd.id).button)))
+          needed.set(family.id, new Set());
+      }
+      if (!needed.size) return;
+      function visit(value) {
+        if (!value || typeof value !== "object") return;
+        if (!value.$offer) {
+          for (const child of Object.values(value)) visit(child);
+          return;
+        }
+        const command = commands.get(value.$offer)?.command;
+        const names = needed.get(command?.family);
+        if (!names || reasonFor(value)) return;
+        for (const {name} of command.request) {
+          if (!Object.prototype.hasOwnProperty.call(value.fixed, name)) names.add(name);
+        }
+      }
+      for (const family of families.values()) visit(family.result?.value);
+      for (const [id, names] of needed) {
+        const family = families.get(id);
+        for (const [name, made] of family.inputs) {
+          if (names.has(name)) {
+            made.anchor?.replaceWith(made.node);
+            made.anchor = null;
+          } else if (!made.anchor) {
+            if (made.node.contains(doc.activeElement)) family.region.focus({preventScroll: true});
+            for (const field of made.node.querySelectorAll("input, select")) {
+              if (field.tagName === "SELECT") field.selectedIndex = 0;
+              else if (["radio", "checkbox"].includes(field.type)) field.checked = false;
+              else field.value = "";
+              field.removeAttribute("aria-invalid");
+            }
+            made.node.removeAttribute("aria-invalid");
+            made.fill?.();
+            made.anchor = doc.createComment(name);
+            made.node.replaceWith(made.anchor);
+          }
+        }
+        mark(family);
+      }
+      for (const row of host.querySelectorAll(".ws-row")) {
+        row.hidden = !Array.from(row.children).some(node => node.tagName !== "SPAN" || node.childElementCount);
+      }
+    }
+
     let placements = [], placedPaths = new Set();
     function redraw(family) {
       const {value, command} = family.result;
@@ -1328,6 +1378,7 @@
       });
       for (const slot of placements) if (slot.family === family || slot.part.text) drawPlaced(slot);
       stale(family);
+      showFields();
       showRaw();
     }
 
@@ -1500,6 +1551,7 @@
       details.ontoggle = showRaw;
       for (const family of families.values()) mark(family);
       for (const slot of placements) drawPlaced(slot);
+      showFields();
     }
 
     function openReads() {
@@ -1613,6 +1665,7 @@
           if (offer && !button.closest(".ct-gone")) updateOffer(button, offer, button.dataset.offer);
         }
         for (const slot of placements) if (slot.part.choose) drawPlaced(slot);
+        showFields();
         if (newer) openReads();
       },
       unmount() {

@@ -293,7 +293,7 @@ def held_of(declared: Declared, raw: Any, *, strict: bool = True) -> tuple[str, 
     """The request's own Line and Secret values, read from the request as sent so that a
     request that does not parse is covered too. Under *strict* a Secret shorter than FLOOR
     is refused: as a whole token only, too much of it could still be echoed."""
-    if not isinstance(raw, dict):
+    if declared.fixed or not isinstance(raw, dict):
         return ()
     held = []
     for _, wire, hint in _fields_of(declared.request):
@@ -350,10 +350,11 @@ class Declared(Generic[R, T]):
     module: str = ""
     # A derived menu path gains the classes and qualifiers; one given explicitly is kept.
     derived_path: bool = True
+    fixed: bool = False
 
     def offer(self, *, grade: Grade = Grade.PLAIN, blocked: str = "", label: str | None = None,
               **fixed: Any) -> Offer:
-        """Refuses at once a name that is not a request field, and a Line or Secret value."""
+        """Only declared fields can be offered. A Secret may be empty. A Line never travels."""
         if grade is not Grade.PLAIN and len(self.ids) == 1:
             raise ValueError(f"{self.id}: only a graded command has a {grade.value} offer")
         fields = {name: (wire, hint) for name, wire, hint in _fields_of(self.request)}
@@ -361,9 +362,11 @@ class Declared(Generic[R, T]):
         for name, value in fixed.items():
             if name not in fields:
                 raise ValueError(f"{self.id}: {name} is not a request field")
-            if _carries(value, (Line, Secret)):
+            wire, hint = fields[name]
+            base, _, _ = _unwrap(hint)
+            empty = base is Secret and isinstance(value, str) and not isinstance(value, Line) and value == ""
+            if not empty and (base in (Line, Secret) or _carries(value, (Line, Secret))):
                 raise ValueError(f"{self.id}: {name} cannot be offered, it is never echoed")
-            wire, _ = fields[name]
             wired[wire] = _wire_in(value)
         return Offer(self.ids[list(Grade).index(grade)], wired, label, blocked, grade)
 
@@ -405,6 +408,7 @@ class Panel:
 
     def action(self, id: str, *classes: str, label: str, menu: tuple[str, ...] = (),
                menu_path: tuple[str, ...] | None = None, graded: bool = False,
+               fixed: bool = False,
                roles: tuple[str, ...] = ("operator",), hosts: tuple[str, ...] | None = None,
                needs: tuple[Need, ...] = (), shortcut: str | None = None,
                context: tuple[str, ...] | None = None, handler: str | None = None,
@@ -413,16 +417,20 @@ class Panel:
                subjects: Callable | None = None, review: Callable | None = None,
                ) -> Callable[[Callable], Declared]:
         """Anything that is not a plain read. `graded=True` declares `id`, `idLab` and
-        `idIllegal` from one function, and then `classify` must return a Grade."""
+        `idIllegal` from one function, and then `classify` must return a Grade.
+
+        With fixed=True, the author guarantees that replies, refusals, reviews,
+        subjects and audit text never derive their words from the request. A
+        password that matches those words must not change them."""
         return lambda fn: self._declare(
             fn, "action", id, classes, label=label, menu=menu, menu_path=menu_path, load="press",
             roles=roles, hosts=hosts, needs=needs, shortcut=shortcut, context=context,
             handler=handler, output=output, withheld=withheld, confirmation=confirmation,
-            classify=classify, subjects=subjects, review=review, graded=graded)
+            classify=classify, subjects=subjects, review=review, graded=graded, fixed=fixed)
 
     def _declare(self, fn, kind, id, classes, *, label, menu, menu_path, load, roles, hosts,
                  needs, shortcut, context, handler, output, withheld, confirmation, classify,
-                 subjects, review, graded) -> Declared:
+                 subjects, review, graded, fixed=False) -> Declared:
         module = getattr(fn, "__module__", "?")
 
         def refuse(field, what):
@@ -462,6 +470,11 @@ class Panel:
         for need in needs:
             if not need.reason:
                 refuse("needs", f"{need.capability} needs the reason shown while it is unmet")
+        if fixed and _frozen(request):
+            if _holds(request, (Line,)):
+                refuse("fixed", "A Line is echoed by its nature. Leave fixed out.")
+            if not _holds(request, (Secret,)):
+                refuse("fixed", "fixed is for a command with a Secret.")
         _check_request(request, refuse, classify, top=True)
         wires = _check_result(result, refuse, self.drawn == "kit")
         sifts = [wire for _, wire, hint in _fields_of(request) if _unwrap(hint)[0] is Sift]
@@ -483,7 +496,7 @@ class Panel:
             needs=tuple(needs), context=tuple(context or (self.page,)), handler=handler or id,
             output=output, withheld=tuple(withheld), load=load, confirmation=confirmation,
             classify=classify, subjects=subjects, review=review, module=module,
-            derived_path=menu_path is None,
+            derived_path=menu_path is None, fixed=fixed,
         )
         for key in ids:
             try:
@@ -635,6 +648,7 @@ def describe(declared: Declared, id: str) -> dict:
         "family": declared.id,
         "kind": declared.kind,
         "load": declared.load,
+        **({"fixed": True} if declared.fixed else {}),
         "request": [_field_desc(name, wire, hint)
                     for name, wire, hint in _fields_of(declared.request)],
         "result": _type_desc(declared.result, None, declared.result.__name__),
@@ -685,7 +699,8 @@ def legacy_callable(declared: Declared, services: Any) -> Callable[[Any], dict]:
                         envelope.attach(withhold({"code": error.why, "field": error.field}, held))
                     raise
                 except Exception as error:
-                    trace = "".join(traceback.format_exception(error))
+                    trace = (failure_text.where(error) if declared.fixed
+                             else "".join(traceback.format_exception(error)))
                     # The handler's own error may hold the request's text, so it is not
                     # chained where a traceback printer would show it; only where it failed is.
                     raise failure_text.carrying(Failed(withhold(trace, held)), error) from None
@@ -1073,6 +1088,8 @@ def _parse_value(hint, value, call, path):
     if base in (Line, Text, Key, Secret):
         if not isinstance(value, str):
             raise _invalid(path, "Enter text.")
+        if base is Secret and not value and (limit is None or limit.low != 0):
+            raise _invalid(path, "Enter a password.")
         if base is Line and any(ord(char) < 32 or char == "\x7f" for char in value):
             raise _invalid(path, "A line holds no line break or control character.")
         if base is Key:
