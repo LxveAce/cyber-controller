@@ -103,14 +103,26 @@ class SessionWriter(recordings.Writer):
             path = self.part.with_suffix(".wav")
             if path.parent != library or _stat(path).st_ino != self.inode:
                 raise ValueError("Recording replaced")
-            item = Take(path.name, self.inode, _digest(path),
-                        "partial" if self._reason() else "closed", self.dropped)
-            receipt = history / f"{self.run}-{self.record}.json"
-            files.atomic_write_private(receipt, json.dumps(asdict(item)).encode())
-            self.saved = True
+            # Protect the WAV through log publication and any interruption during it.
+            self.take = Take(path.name, self.inode, _digest(path), "partial", self.dropped)
+            self.receipt = history / f"{self.run}-{self.record}.json"
+            self._write_take(self.take)
         except (OSError, ValueError):
             self.error = ((self.error or "") + " Recording evidence unavailable. "
                           "Check the local recording folder.").strip()
+
+    def _write_take(self, item):
+        files.atomic_write_private(self.receipt, json.dumps(asdict(item)).encode())
+        self.saved = True
+
+    def _publish(self, result):
+        if result.state == "closed" and self.saved:
+            try:
+                self._write_take(replace(self.take, state=result.state))
+            except (OSError, ValueError):
+                return replace(result, state="partial", reason="Could not confirm the final receipt.",
+                               receipt=False)
+        return result
 
     def _result(self):
         result = super()._result()

@@ -194,6 +194,7 @@ def test_disconnect_during_gap_save_protects_the_wav(tmp_path):
         assert entered.wait(5)
         assert desk.send(takes.LIST, {"runId": run}).json["result"]["rows"][0]["state"] == "finishing"
         assert gaps.only(desk.send(gaps.LIST, {"runId": run}))["state"] == "Finishing"
+        assert not recordings.list()
         assert desk.send(takes.REMOVE, request).status_code == 409
         desk.stream.session.stream.failure = "Receiver unavailable."
         desk.stream.session.claim.cancel.set()

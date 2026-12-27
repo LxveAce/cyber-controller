@@ -88,7 +88,7 @@ class LoggedWriter(SessionWriter):
     def __init__(self, session, history, finished):
         super().__init__(session)
         self.history = history
-        self.finished = finished
+        self.retire = finished
         self.muted_at = None
         self.log_saved = False
 
@@ -105,7 +105,10 @@ class LoggedWriter(SessionWriter):
             offset = (self.stream.end - self.origin) // 2
             if self.muted_at is not None and offset > self.muted_at:
                 log.gap("Squelch", self.muted_at, offset)
-            return dict(runId=self.run, record=self.record, **asdict(log))
+            row = dict(runId=self.run, record=self.record, **asdict(log))
+            if self.done.is_set() and not self.log_saved:
+                row["logUnsaved"] = True
+            return row
 
     def request_close(self):
         with self.lock:
@@ -137,26 +140,45 @@ class LoggedWriter(SessionWriter):
             log.name = self.name or ""
             log.saved = self.frames or 0
             log.storageLoss = self.storage_loss
-            if self.error or log.storageLoss:
-                log.state = "Storage stopped"
-            elif self.stream.failure:
-                log.state = "Interrupted"
-            elif log.dropped:
-                log.state = "Queue overflow"
-            else:
-                log.state = "Closed" if log.saved else "No audible audio"
+            # An unfinished log must not attest to a successful close.
+            log.state = "Interrupted"
+        self._write_log()
+
+    def _write_log(self):
         try:
             if self.history != _folders()[1]:
                 raise ValueError
             path = self.history / f"{self.run}-{self.record}.gaps"
-            files.atomic_write_private(path, json.dumps(asdict(log)).encode())
+            files.atomic_write_private(path, json.dumps(asdict(self.timeline)).encode())
         except (OSError, ValueError):
-            self.error = ((self.error or "") + " Gap log unavailable on disk.").strip()
+            self.log_saved = False
         else:
             self.log_saved = True
 
-    def _result(self):
-        return replace(super()._result(), omitted=self.timeline.omitted, log_saved=self.log_saved)
+    def _publish(self, result):
+        result = super()._publish(result)
+        log = self.timeline
+        with self.lock:
+            if result.state == "closed":
+                log.state = "Closed"
+            elif result.state == "silent":
+                log.state = "No audible audio"
+            elif self.error or result.storage_loss or result.receipt is False:
+                log.state = "Storage stopped"
+            elif result.dropped:
+                log.state = "Queue overflow"
+            else:
+                log.state = "Interrupted"
+        if self.log_saved and log.state != "Interrupted":
+            self._write_log()
+        if not self.log_saved:
+            result = replace(result, state="partial" if result.name else "failed",
+                             reason=(result.reason + " Gap log unavailable on disk.").strip())
+        return replace(result, omitted=log.omitted, log_saved=self.log_saved)
+
+    def _work(self):
+        super()._work()
+        self.retire(self, self.result)
 
 
 def bind(services):

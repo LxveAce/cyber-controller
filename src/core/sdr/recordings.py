@@ -63,7 +63,7 @@ def list() -> list[dict]:
     rows = []
     for path in sorted(folder.glob("*.wav"), reverse=True):
         match = _NAME.fullmatch(path.name)
-        if not match or path.is_symlink():
+        if not match or path.is_symlink() or path.with_suffix(".part") in _PARTS:
             continue
         stamp, hz, mode = match.groups()
         try:
@@ -244,6 +244,9 @@ class Writer:
                           0 if state == "silent" else self.frames, self.padding, self.dropped,
                           None, self.queue_loss, self.storage_loss, None, None, reason)
 
+    def _publish(self, result):
+        return result
+
     def _work(self):
         try:
             try:
@@ -260,13 +263,15 @@ class Writer:
                     logger.exception("Recording evidence callback failed")
                     result = replace(result, state="partial" if result.name else "failed",
                                      reason=(result.reason + " Recording evidence unavailable.").strip())
-            self.result = result
+            self.result = self._publish(result)
         except Exception:
             logger.exception("Could not report the recording")
             self.error = "Recording evidence unavailable. Check the log."
             self.result = Writer._result(self)
         finally:
             self.done.set()
+            if self.part:
+                _PARTS.discard(self.part)
 
     def _run(self) -> None:
         part = None
