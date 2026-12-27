@@ -75,31 +75,31 @@ class Export(Selection):
 @dataclass(frozen=True)
 class Recording:
     id: str
-    name: str
+    name: Annotated[str, Shown(width=17)]
     state: str
+    warnings: Annotated[str, Shown(label="Note")]
+    rows: int | None
+    started: str
     origin: str
     recording: Annotated[str, Shown(label="ID")]
-    started: str
-    rows: int | None
-    warnings: str
     inspect: Offer | None
     resume: Offer | None
-    erase: Offer | None
+    erase: Annotated[Offer | None, Shown(label="Delete")]
 
 
 @dataclass(frozen=True)
 class SavedFile:
     id: str
     name: str
-    group: str
-    kind: str
     state: str
     rows: int
     bytes: Annotated[int, Shown(unit="B")]
-    privacy: str
     sent: str
-    save: Offer | None
-    erase: Offer | None
+    privacy: str
+    group: str
+    kind: str
+    save: Annotated[Offer | None, Shown(label="Download")]
+    erase: Annotated[Offer | None, Shown(label="Delete")]
 
 
 @dataclass(frozen=True)
@@ -119,7 +119,6 @@ class Contents:
 @dataclass(frozen=True)
 class Library:
     recordings: Annotated[Paged[Recording], Shown(empty="No saved recordings.", label="")]
-    notice: Annotated[str, Shown(view="drive-download", label="")] = ""
 
 
 @dataclass(frozen=True)
@@ -178,9 +177,11 @@ def _record(call, key):
     remove = None
     if call.access.role == "operator" and problem != BUSY:
         blocked = STOP if session and session.state not in CLOSED else ""
-        remove = erase.offer(session=key, blocked=blocked)
+        remove = erase.offer(session=key, blocked=blocked, label="Delete")
     if problem:
-        return Recording(key, key, "unreadable", "unknown", key, "", None, problem, None, None, remove)
+        note = "Busy. Close programs and refresh." if problem == BUSY else "Damaged file cannot be read."
+        return Recording(id=key, name=key, state="unreadable", warnings=note, rows=None, started="",
+                         origin="unknown", recording=key, inspect=None, resume=None, erase=remove)
     start = None
     if call.access.role == "operator" and session.state in CLOSED and session.origin != "import":
         start = resume.offer(session=key)
@@ -190,9 +191,10 @@ def _record(call, key):
     if session.state not in CLOSED:
         warnings.append(STOP)
     started = datetime(1970, 1, 1, tzinfo=UTC) + timedelta(seconds=session.started_at)
-    return Recording(key, _clean(session.name) or key, session.state, session.origin, key,
-                     started.isoformat(timespec="seconds"), session.counts.get("rows"),
-                     " · ".join(warnings), inspect.offer(session=key), start, remove)
+    return Recording(id=key, name=_clean(session.name) or key, state=session.state,
+                     warnings=" · ".join(warnings), rows=session.counts.get("rows"),
+                     started=started.isoformat(timespec="seconds"), origin=session.origin,
+                     recording=key, inspect=inspect.offer(session=key), resume=start, erase=remove)
 
 
 @panel.query("library.recordings", label="Refresh", menu=MENU, context=("grid",), load="open")
@@ -237,11 +239,12 @@ def inspect(call, request: Inspect) -> Contents:
         state = data.get("state", "imported")
         save = remove = None
         if operator and state != "active":
-            save = file.offer(session=session.id, ref=ref, blocked=blocked)
-            remove = erase_file.offer(session=session.id, ref=ref, blocked=blocked)
-        rows.append(SavedFile(ref, _clean(name), group, item.kind, state,
-                              data.get("rows", data.get("rows_ok")), item.bytes,
-                              data["privacy"].replace("_", " "), _sent(details["outcomes"], name), save, remove))
+            save = file.offer(session=session.id, ref=ref, blocked=blocked, label="Download")
+            remove = erase_file.offer(session=session.id, ref=ref, blocked=blocked, label="Delete")
+        rows.append(SavedFile(id=ref, name=_clean(name), state=state, rows=data.get("rows", data.get("rows_ok")),
+                              bytes=item.bytes, sent=_sent(details["outcomes"], name),
+                              privacy=data["privacy"].replace("_", " "), group=group, kind=item.kind,
+                              save=save, erase=remove))
     formats = [Format(key, label, download.offer(session=session.id, format=key, blocked=blocked))
                for key, label in _formats(session)] if operator else []
     return Contents(_name(session), listed(rows, request.sift), formats)

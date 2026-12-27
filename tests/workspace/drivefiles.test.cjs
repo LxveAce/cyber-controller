@@ -128,6 +128,79 @@ test("only a current press navigates, and errors distinguish HTTP from lost chec
   assert.equal(visits.length, 7);
 });
 
+async function checkNotes(page, table, width, size) {
+  const notes = table.locator('tr:has(td[title="unreadable"]) td:nth-child(3)');
+  assert.equal(await notes.count(), 2);
+  assert.deepEqual((await notes.allTextContents()).sort(),
+    ["Busy. Close programs and refresh.", "Damaged file cannot be read."]);
+  if (width === 390) {
+    await table.getByRole("button", {name: "Name", exact: true}).press("ArrowRight");
+    const state = table.locator('th[title="State"] button:focus');
+    for (let i = 0; i < 3 && await state.count(); i++) {
+      await page.keyboard.press("ArrowRight");
+    }
+    assert.equal(await table.locator('th[title="Note"] button:focus').count(), 1);
+  }
+  // On a narrow screen each press must pick up where the previous slice ended.
+  const seen = [0, 0];
+  for (let step = 0; step < 8; step++) {
+    if (process.env.DRIVE_PROOF && width === 390) {
+      await page.screenshot({path: process.env.DRIVE_PROOF + "/390-" + size + "-note-" + (step + 1) + ".png"});
+    }
+    const spans = await notes.evaluateAll(cells => cells.map(cell => {
+      const row = cell.parentElement;
+      const port = cell.closest(".ct-scroll");
+      const range = document.createRange();
+      range.selectNodeContents(cell);
+      const text = range.getBoundingClientRect();
+      const left = row.cells[0].getBoundingClientRect().right;
+      const right = Math.min(port.getBoundingClientRect().left + port.clientWidth,
+        row.querySelector(".ct-press").getBoundingClientRect().left);
+      return {note: cell.title, clipped: cell.scrollWidth > cell.clientWidth, scroll: port.scrollLeft,
+        start: left - text.left, end: right - text.left, length: text.width};
+    }));
+    for (const [i, span] of spans.entries()) {
+      assert.ok(!span.clipped && span.start <= seen[i] + 1, JSON.stringify(span));
+      if (width === 1280) assert.equal(span.scroll, 0);
+      seen[i] = span.end;
+    }
+    if (spans.every((span, i) => seen[i] >= span.length - 1)) return;
+    assert.equal(width, 390, JSON.stringify(spans));
+    await page.keyboard.press("ArrowRight");
+  }
+  assert.fail("The Note column never showed the full sentences");
+}
+
+test("damaged and busy notes remain readable beside the row buttons", async t => {
+  const {page, errors} = await open(t, {path, server, hasTouch: true, second: true});
+  const panel = panelOf(page);
+  await action(panel, "recording").tap();
+  await action(panel, "file").waitFor();
+  const table = panel.locator('[data-result="library.recordings"] table');
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({width, height: 900});
+    for (const size of ["normal", "largest"]) {
+      await page.locator("#workspace").evaluate((node, value) => node.dataset.textSize = value, size);
+      await panel.evaluate(async node => {
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        node.scrollIntoView({block: "start"});
+        for (const port of node.querySelectorAll(".ct-scroll")) port.scrollLeft = 0;
+      });
+      const box = await panel.boundingBox();
+      assert.ok(box.x >= 0 && box.x + box.width <= width + 1, JSON.stringify(box));
+      if (process.env.DRIVE_PROOF) {
+        await page.screenshot({path: process.env.DRIVE_PROOF + "/" + width + "-" + size + ".png"});
+      }
+      await checkNotes(page, table, width, size);
+    }
+  }
+  const headings = grid => grid.locator("thead th").evaluateAll(cells => cells.map(cell => cell.title).slice(0, -1));
+  assert.deepEqual(await headings(table), ["Name", "State", "Note", "Rows", "Started", "Origin", "ID"]);
+  assert.deepEqual(await headings(panel.locator('[data-result="library.recording"] table').first()),
+    ["Name", "State", "Rows", "Bytes", "Sent", "Privacy", "Group", "Kind"]);
+  assert.deepEqual(errors, []);
+});
+
 test("a tap reviews the selected files and resume returns the recording link", async t => {
   const {page, errors, invokes, consoled} = await open(t, {path, server, hasTouch: true});
   const panel = panelOf(page);
@@ -141,21 +214,8 @@ test("a tap reviews the selected files and resume returns the recording link", a
   assert.match(await review.innerText(), /The whole folder goes/);
   await choose("Cancel");
   assert.equal(invokes.filter(item => item.decision).length, 0);
-  for (const width of [1280, 390]) {
-    await page.setViewportSize({width, height: 900});
-    for (const size of ["normal", "largest"]) {
-      await page.locator("#workspace").evaluate((node, value) => node.dataset.textSize = value, size);
-      await panel.evaluate(node => {
-        node.scrollIntoView({block: "start"});
-        for (const table of node.querySelectorAll(".ct-scroll")) table.scrollLeft = 0;
-      });
-      const box = await panel.boundingBox();
-      assert.ok(box.x >= 0 && box.x + box.width <= width + 1, JSON.stringify(box));
-      if (process.env.DRIVE_PROOF) {
-        await page.screenshot({path: process.env.DRIVE_PROOF + "/" + width + "-" + size + ".png"});
-      }
-    }
-  }
+  await page.setViewportSize({width: 390, height: 900});
+  await page.locator("#workspace").evaluate(node => node.dataset.textSize = "largest");
   await action(panel, "resume").tap();
   assert.match(await review.innerText(), /An active scan sends probe requests/);
   await choose("Confirm");
@@ -169,7 +229,7 @@ test("a tap reviews the selected files and resume returns the recording link", a
   assert.deepEqual(errors, []);
 });
 
-test("a lost resume reply asks for a refresh without starting twice", async t => {
+test("a lost resume reply shows the kit's outcome without starting twice", async t => {
   const {page, errors, invokes} = await open(t, {path, server});
   const panel = panelOf(page);
   await action(panel, "resume").click();
@@ -187,7 +247,8 @@ test("a lost resume reply asks for a refresh without starting twice", async t =>
     };
   });
   await confirm.click();
-  await panel.getByText("Start unconfirmed. Refresh before you try again.", {exact: true}).waitFor();
+  await panel.getByText("State unknown. Check the log before trying again.", {exact: true}).first().waitFor();
+  assert.equal(await panel.locator('[data-path$=".notice"]').count(), 0);
   assert.equal(invokes.filter(item => item.id === "library.resume" && item.decision).length, 1);
   assert.deepEqual(errors, []);
 });

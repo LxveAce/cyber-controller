@@ -510,9 +510,27 @@ def test_resume_start_unconfirmed(saved):
     saved.drive.resume.assert_called_once_with(saved.key)
 
 
+@contextmanager
+def unreadable_examples(store):
+    if "--second" not in sys.argv:
+        yield
+        return
+    damaged = store.create("live", "Damaged").id
+    (store.session_dir(damaged) / "session.json").write_bytes(b"{")
+    busy = store.create("live", "Busy").id
+    load = store.load
+
+    def read(key):
+        if key == busy:
+            raise PermissionError
+        return load(key)
+
+    with patch.object(store, "load", read):
+        yield
+
 
 if __name__ == "__main__":
-    with TemporaryDirectory() as folder, opened(Path(folder)) as state:
+    with TemporaryDirectory() as folder, opened(Path(folder)) as state, unreadable_examples(state.store):
         for line in sys.stdin:
             message = json.loads(line)
             message["data"] = message.pop("body")

@@ -7,20 +7,6 @@ CCPanel.view("drive-download", (host, api) => {
     host.append(link);
     return {update(value) { link.href = value; }, destroy() { link.remove(); }};
   }
-  if (host.dataset?.path?.endsWith(".notice")) {
-    // An unanswered start has no result of its own. The kit keeps its outcome beside the control.
-    const outcome = doc.querySelector('p[data-family="library.resume"]');
-    host.setAttribute("role", "status");
-    host.classList.add("ws-warning");
-    const message = "Start unconfirmed. Refresh before you try again.";
-    function show() {
-      host.hidden = !outcome?.textContent.startsWith("State unknown.");
-      host.textContent = host.hidden ? "" : message;
-    }
-    const observer = new win.MutationObserver(show);
-    if (outcome) observer.observe(outcome, {childList: true, characterData: true, subtree: true});
-    return {update: show, destroy() { observer.disconnect(); }};
-  }
   const status = api.el("p", {role: "status"});
   const save = button("Save to computer", check);
   const retry = button("Retry", check);
