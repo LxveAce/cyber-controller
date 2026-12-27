@@ -41,7 +41,16 @@ test("Equipment health reads once from Inventory and keeps the dated result afte
   const table = result.getByRole("grid", {name: "Checks"});
   const rows = table.locator("tbody tr[data-path]");
   assert.equal(await rows.count(), 4);
+  assert.deepEqual(await table.locator("th").evaluateAll(headers => headers.map(th => th.title)),
+    ["Equipment", "State", "Check", "Look in", "Link", "App driver", "Host driver", "Observed UTC", "Age at report"]);
+  assert.ok(await table.getByRole("columnheader", {name: "Look in"}).evaluate(th =>
+    th.getBoundingClientRect().right <= window.innerWidth));
   await picture(page, "equipment");
+  const state = table.getByRole("columnheader", {name: "State"});
+  await state.click();
+  assert.equal(await rows.first().locator("td").nth(1).innerText(), "Incomplete");
+  await state.click();
+  assert.equal(await rows.first().locator("td").nth(1).innerText(), "Reported");
   await table.getByRole("columnheader", {name: "Equipment"}).click();
   assert.match(await rows.first().innerText(), /RTL-SDR/);
   const filter = result.getByRole("searchbox", {name: "Filter Checks"});

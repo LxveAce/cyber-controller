@@ -62,14 +62,14 @@ class Source:
 class Finding:
     id: str
     equipment: str
+    state: State
+    check: str
+    look_in: Annotated[str | None, Shown(label="Look in", empty="Nothing to inspect")]
     link: str
     app_driver: Annotated[str, Shown(label="App driver")]
     host_driver: Annotated[str, Shown(label="Host driver")]
-    check: str
     observed: Observed
     age: Age
-    state: State
-    look_in: Annotated[str | None, Shown(label="Look in", empty="Nothing to inspect")]
 
 
 @dataclass(frozen=True)
@@ -314,9 +314,11 @@ def report(call, request: ReportAsk) -> Reply[Report]:
                 state = "Old"
             deadlines[row.id] = sample.remaining
             where = "Serial ports" if boards else "Receivers"
-            findings.append(Finding(row.id, row.equipment, row.link, row.app_driver, row.host_driver,
-                                    row.check, sample.observed, sample.age, state,
-                                    None if state == "Reported" else where))
+            findings.append(Finding(
+                id=row.id, equipment=row.equipment, state=state, check=row.check,
+                look_in=None if state == "Reported" else where, link=row.link,
+                app_driver=row.app_driver, host_driver=row.host_driver,
+                observed=sample.observed, age=sample.age))
     counts = Counter(row.state for row in findings)
     summary = " · ".join(f"{name} {counts[name]}" for name in get_args(State) if counts[name])
     summary = summary or "No equipment to show. Check the sources."
