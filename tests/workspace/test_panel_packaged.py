@@ -47,8 +47,13 @@ def test_a_described_panel_and_its_view_are_packaged(build, tmp_path, monkeypatc
     assert set(broadcast["extensions"]) <= packaged
 
 
-def test_the_real_tree_packages_what_it_did(build):
+def test_the_real_tree_packages_exactly_the_described_views_and_panels(build):
     paths, _ = build._workspace_files()
     found = names(routes.ROOT, paths)
     assert "kit/panel.js" in found
-    assert not any(name.endswith((".panel.js", ".view.js")) for name in found)
+    book = bindings.catalogue(routes.ROOT)
+    modules = routes.described(routes.ROOT, book.modules, book.declared)
+    suffixes = (".panel.js", ".view.js")
+    expected = {name for module in modules for name in module["extensions"] if name.endswith(suffixes)}
+    assert "pages/settings/updates/release-link.view.js" in expected
+    assert {name for name in found if name.endswith(suffixes)} == expected

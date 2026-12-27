@@ -66,3 +66,10 @@
 }
 
 .updates dialog .update-actions { justify-content: end; }
+
+[data-result="updates.installState"] button {
+  white-space: normal;
+  max-inline-size: 100%;
+  min-block-size: var(--ws-tool-height);
+  margin-block: var(--ws-gap-xs);
+}

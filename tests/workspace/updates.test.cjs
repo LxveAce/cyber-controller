@@ -24,7 +24,7 @@ const sample = {
   }
 };
 
-test("Settings owns Updates and only local desktop operators can replace the program", () => {
+test("the legacy Updates page leaves release and installation commands to the panel", () => {
   const registry = updates.createRegistry(manifest);
   const here = { role: "operator", host: "webview", context: "document",
     capabilities: { localOnly: true, madeHere: true } };
@@ -41,10 +41,9 @@ test("Settings owns Updates and only local desktop operators can replace the pro
       assert.ok(registry.reason(item.id, { ...here, capabilities: { ...here.capabilities, [key]: false } }));
     }
   }
-  for (const key of ["download", "restart", "rollback"]) {
+  for (const key of ["release", "download", "restart", "rollback"]) {
     const id = "updates." + key;
-    assert.ok(registry.reason(id, { ...here, host: "browser" }));
-    assert.deepEqual(registry.commands.find(c => c.id === id).dangerClass.slice(0, 2), ["WRITES", "ADMIN"]);
+    assert.ok(!registry.commands.some(item => item.id === id));
   }
 });
 
@@ -140,15 +139,9 @@ test("offline shell exercises the keyboard, dialogs, revisions and narrow layout
       window.reply = () => data.newer;
     });
     await click("Check now");
-    await confirm("Download & install");
-    await page.evaluate(() => {
-      window.reply = () => ({ ...data.sample.install, phase: "failed", said: "Verification failed." });
-    });
-    await confirm("Download and check update");
-    assert.match(await dialog.innerText(), /Verification failed/);
-    await confirm("OK");
+    await confirm("Dismiss");
     assert.deepEqual(await page.evaluate(() => calls.map(c => c.id)), [
-      "updates.auto", "updates.check", "updates.check", "updates.download"
+      "updates.auto", "updates.check", "updates.check"
     ]);
     assert.equal(await page.locator(".updates a").count(), 0);
     await page.evaluate(() => { window.reply = () => new Promise(resolve => { window.finish = resolve; }); });
@@ -157,23 +150,12 @@ test("offline shell exercises the keyboard, dialogs, revisions and narrow layout
     await page.evaluate(() => finish(data.newer));
     assert.equal(await dialog.count(), 0);
     assert.match(await page.locator(".updates").innerText(), /2\.4\.0/);
-    await click("Download and check update");
-    await confirm("Download and check update");
-    await page.keyboard.press("Control+Shift+F12");
-    await page.evaluate(() => finish({ ...data.sample.install, phase: "failed", said: "Verification failed." }));
-    assert.equal(await dialog.count(), 0);
-    assert.match(await page.locator(".updates").innerText(), /Verification failed/);
-    await page.evaluate(() => { window.reply = () => ({ ...data.sample.install, tag: "v2.6.0" }); });
-    await click("Download and check update");
-    await confirm("Download and check update");
-    assert.match(await page.locator(".updates").innerText(), /Change unconfirmed/);
-    assert.equal(await page.locator('[data-action="restart"]:enabled').count(), 0);
+    assert.equal(await page.locator('[data-action="download"]').count(), 0);
     assert.equal(await page.evaluate(() => calls.some(c => c.id === "updates.release")), false);
   });
   const proof = await withOfflinePage(browser, { viewport: { width: 1120, height: 768 } }, shell(), async page => {
     const body = () => page.locator(".updates").innerText();
     const key = k => page.keyboard.press(k);
-    const focus = () => page.evaluate(() => document.activeElement.textContent);
     const button = name => page.getByRole("button", { name });
     const dialog = page.getByRole("dialog");
     assert.equal(await page.evaluate(() => navigator.onLine), false);
@@ -185,13 +167,7 @@ test("offline shell exercises the keyboard, dialogs, revisions and narrow layout
       getComputedStyle(document.activeElement).outlineStyle !== "none"));
     await fits(page);
     const png = await page.screenshot();
-    await button("Go back to the kept version").press("Enter");
-    assert.match(await focus(), /Stay on this version/);
-    assert.match(await dialog.innerText(), /2\.4\.0/);
-    assert.match(await dialog.innerText(), /2\.3\.0/);
-    await key("Escape");
-    assert.match(await focus(), /Go back to the kept version/);
-    await key("Enter");
+    assert.match(await body(), /Version 2\.3\.0 is kept/);
     await page.evaluate(() => view.update({ ...options, revision: 2 }));
     assert.equal(await dialog.count(), 0);
     assert.deepEqual(await page.evaluate(() => calls), []);
@@ -199,22 +175,13 @@ test("offline shell exercises the keyboard, dialogs, revisions and narrow layout
     assert.match(await dialog.innerText(), /Update check unavailable/);
     await key("Enter");
     assert.match(await body(), /2\.4\.0/);
-    assert.equal(await button("Restart when safe").isEnabled(), false);
+    assert.equal(await button("Restart when safe").count(), 0);
     assert.deepEqual(await page.evaluate(() => calls), [{ id: "updates.check", request: {} }]);
     await page.evaluate(() => { window.reply = () => data.newer; });
     await button("Check now").press("Space");
     assert.match(await dialog.innerText(), /Update available/);
     await key("Escape");
-    await button("Restart when safe").press("Enter");
-    assert.equal(await focus(), "Cancel");
-    await key("Escape");
-    await button("Go back to the kept version").press("Enter");
-    await page.evaluate(() => { window.reply = () => ({ phase: "going_back", tag: "2.3.0" }); });
-    await button("Go back when safe").press("Enter");
-    assert.deepEqual(await page.evaluate(() => calls.at(-1)), {
-      id: "updates.rollback", request: { from: current, to: "2.3.0" }
-    });
-    assert.match(await body(), /after restart/i);
+    assert.equal(await button("Go back to the kept version").count(), 0);
     await page.evaluate(() => { window.reply = () => new Promise(resolve => { window.finish = resolve; }); });
     await button("Check now").press("Enter");
     await page.evaluate(() => {
@@ -235,7 +202,7 @@ test("offline shell exercises the keyboard, dialogs, revisions and narrow layout
     assert.equal(await page.locator(".updates img, .updates a").count(), 0);
     assert.match(await page.locator(".updates").innerText(), /Update failed/);
     await fits(page);
-    await page.getByRole("button", { name: "Go back to the kept version" }).click();
+    await page.getByRole("checkbox", { name: /Auto-check/ }).click();
     await fits(page);
     await page.keyboard.press("Control+Shift+F12");
     assert.equal(await page.getByRole("dialog").count(), 0);

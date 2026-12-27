@@ -35,7 +35,7 @@
     return commands.createRegistry({ version, commands: items, revision: "updates-v1", disabled: {} }, {
       pages: [slug], contexts: ["document", slug], roles: ["operator", "viewer"],
       capabilities: ["localOnly", "madeHere"],
-      handlers: ["check", "auto", "download", "restart", "rollback"]
+      handlers: ["check", "auto"]
         .map(key => "updates." + key)
     });
   }
@@ -199,34 +199,17 @@
       }
     }
 
-    function action(parent, key, request, unavailable, label) {
-      const item = command(key);
-      if (!item) return;
-      const node = button(parent, label || item.label, () => review(key, request));
-      if (item.confirmation === "required") add(node, "span", risk(item), "ws-danger ws-status");
-      return bind(node, key, request, unavailable);
-    }
-
     function review(key, request) {
       if (reason(key)) return;
       const item = command(key);
       if (item.confirmation === "none") return run(key, request);
-      const { from, to, tag, enabled } = request;
-      const messages = {
-        auto: (enabled ? "Enable" : "Disable") + " automatic GitHub release checks at launch.",
-        download: "Download " + tag + " from GitHub and verify it. Restart requires a separate decision.",
-        restart: "Replace " + state.current + " with " + tag + " when work can safely stop. " +
-          "The app will restart and keep the current version instead of the previous recovery copy.",
-        rollback: "Go back from " + from + " to " + to + "? The app will restart when work can safely stop. " +
-          "It will keep " + from + " for recovery. Settings stay as they are."
-      };
+      const message = (request.enabled ? "Enable" : "Disable") + " automatic GitHub release checks at launch.";
       const box = open(item.label);
       add(box, "p", risk(item) + " · Revision " + context.revision, "ws-danger");
-      add(box, "p", messages[key]);
+      add(box, "p", message);
       const row = add(box, "div", "", "update-actions");
-      const cancel = button(row, key === "rollback" ? "Stay on this version" : "Cancel", close);
-      const verbs = { rollback: "Go back when safe", auto: "Save setting" };
-      button(row, verbs[key] || item.label, () => run(key, request));
+      const cancel = button(row, "Cancel", close);
+      button(row, "Save setting", () => run(key, request));
       show(cancel);
     }
 
@@ -251,30 +234,18 @@
         }
         if (key === "check") {
           snapshot = { ...snapshot, update: reply || {} };
-        } else if (key === "auto") {
+        } else {
           const saved = reply?.updates;
           const matches = Object.entries(request).every(([name, value]) => saved?.[name] === value);
           if (reply?.ok !== true || !matches) throw Error("Unconfirmed setting");
           snapshot = { ...snapshot, settings: { ...snapshot.settings, ...saved } };
           feedback = "Update preference saved.";
-        } else {
-          const expected = { download: ["downloading", "staged", "failed"], restart: ["handed_over", "failed"],
-            rollback: ["going_back", "failed"] };
-          if (!expected[key].includes(reply?.phase) || reply.tag !== (request.tag || request.to)) {
-            throw Error("Unconfirmed change");
-          }
-          snapshot = { ...snapshot, install: reply };
         }
       } catch (error) {
         if (pending !== event) return;
         if (error?.status === 401 || error?.status === 403) return deny();
         if (key === "check") snapshot = { ...snapshot, update: {} };
-        else if (key === "auto") {
-          feedback = "Preference change unconfirmed. Reopen Updates to check the setting.";
-        } else {
-          feedback = "Change unconfirmed. Reopen Updates to verify the result.";
-          snapshot = { ...snapshot, install: null };
-        }
+        else feedback = "Preference change unconfirmed. Reopen Updates to check the setting.";
       }
       pending = null;
       draw();
@@ -282,12 +253,6 @@
       (opener || page.querySelector('[data-action="check"]'))?.focus();
       if (confirmation.aborted) return;
       if (key === "check") notice();
-      if (["download", "restart", "rollback"].includes(key) &&
-          ["downloading", "failed"].includes(state.install.phase)) {
-        const box = open(state.install.phase === "failed" ? "Update failed" : "Updating");
-        add(box, "p", installNotice(state.install));
-        show(button(box, "OK", close));
-      }
     }
 
     function checkbox(parent, key, label, checked, change) {
@@ -301,15 +266,6 @@
       return input;
     }
 
-    function releaseActions(row, prompt) {
-      const { check, download, install } = state;
-      if (!check.tag || context.role !== "operator") return;
-      if (install.in_place === true && (!prompt || download)) {
-        action(row, "download", { tag: check.tag }, download ? "" : "Download already staged or in progress.",
-          prompt ? "Download & install" : null);
-      }
-    }
-
     function notice() {
       const { check, install } = state;
       const available = check.kind === "newer";
@@ -321,7 +277,6 @@
           "Open the release page to download the new version."));
       const row = add(box, "div", "", "update-actions");
       const dismiss = button(row, available ? "Dismiss" : "OK", close);
-      releaseActions(row, true);
       show(dismiss);
     }
 
@@ -348,11 +303,12 @@
       page.dataset.theme = context.theme || doc.body.dataset.theme || "dark";
       page.dataset.density = context.density || doc.body.dataset.density || "default";
       state = describe(snapshot);
-      const { current, check, install, rollback, restart } = state;
+      const { current, check, install } = state;
       const checks = group("Updates");
       const top = add(checks, "div", "", "update-bar");
       add(top, "strong", "Running version · " + (current || "Unknown"), "ws-data");
-      action(top, "check", {});
+      const checkNow = button(top, command("check").label, () => review("check", {}));
+      bind(checkNow, "check", {});
       add(checks, "p", versionNotice(snapshot.installation, current), "ws-secondary");
       const enabled = snapshot.settings?.enabled;
       if (command("auto") && context.role === "operator") {
@@ -377,18 +333,12 @@
         add(installGroup, "p", words(install.not_applied) || "The last change could not be confirmed.", "ws-warning");
       }
       const result = add(installGroup, "p", installNotice(install),
-        install.phase === "failed" ? "ws-danger" : restart ? "ws-valid" : "");
+        install.phase === "failed" ? "ws-danger" : "");
       result.setAttribute("role", "status");
       if (install.phase !== "failed" && words(install.said)) add(installGroup, "p", install.said);
-      const row = add(installGroup, "div", "", "update-actions");
-      releaseActions(row, false);
-      if (install.in_place === true) {
-        action(row, "restart", { tag: restart }, restart ? "" : "Check for a matching verified download first.");
-      }
       const recovery = group("Kept version");
       add(recovery, "p", words(install.kept?.said) ||
         (install.kept === null ? "No kept version." : "Kept version unknown."));
-      if (rollback) action(recovery, "rollback", rollback);
     }
 
     doc.addEventListener("cancelConfirmation", close, { signal: life.signal });

@@ -25,45 +25,6 @@
       "context": ["document","updates"], "handler": "updates.auto",
       "requestSchema": {"enabled":"boolean"}, "confirmation": "required",
       "outputs": [{"type":"updates","redact":["latest_url","release_page","path","last_update_not_applied"]}]
-    },
-    {
-      "id": "updates.download", "label": "Download and check update", "page": "updates",
-      "menuPath": ["Tools", "Settings", "Updates", "Download and check update · WRITES · ADMIN · SHARES"], "shortcut": null,
-      "dangerClass": ["WRITES","ADMIN","SHARES"], "qualifiers": [],
-      "prerequisites": [
-        {"capability":"localOnly","equals":true,"reason":"Turn off remote access to change updates."},
-        {"capability":"madeHere","equals":true,"reason":"Use the computer running the app."}
-      ],
-      "roles": ["operator"], "hosts": ["webview","qtwebengine"],
-      "context": ["document","updates"], "handler": "updates.download",
-      "requestSchema": {"tag":"string"}, "confirmation": "required",
-      "outputs": [{"type":"updates","redact":["latest_url","release_page","path","last_update_not_applied"]}]
-    },
-    {
-      "id": "updates.restart", "label": "Restart when safe", "page": "updates",
-      "menuPath": ["Tools", "Settings", "Updates", "Restart when safe · WRITES · ADMIN"], "shortcut": null,
-      "dangerClass": ["WRITES","ADMIN"], "qualifiers": [],
-      "prerequisites": [
-        {"capability":"localOnly","equals":true,"reason":"Turn off remote access to change updates."},
-        {"capability":"madeHere","equals":true,"reason":"Use the computer running the app."}
-      ],
-      "roles": ["operator"], "hosts": ["webview","qtwebengine"],
-      "context": ["document","updates"], "handler": "updates.restart",
-      "requestSchema": {"tag":"string"}, "confirmation": "required",
-      "outputs": [{"type":"updates","redact":["latest_url","release_page","path","last_update_not_applied"]}]
-    },
-    {
-      "id": "updates.rollback", "label": "Go back to the kept version", "page": "updates",
-      "menuPath": ["Tools", "Settings", "Updates", "Go back to the kept version · WRITES · ADMIN"], "shortcut": null,
-      "dangerClass": ["WRITES","ADMIN"], "qualifiers": [],
-      "prerequisites": [
-        {"capability":"localOnly","equals":true,"reason":"Turn off remote access to change updates."},
-        {"capability":"madeHere","equals":true,"reason":"Use the computer running the app."}
-      ],
-      "roles": ["operator"], "hosts": ["webview","qtwebengine"],
-      "context": ["document","updates"], "handler": "updates.rollback",
-      "requestSchema": {"from":"string","to":"string"}, "confirmation": "required",
-      "outputs": [{"type":"updates","redact":["latest_url","release_page","path","last_update_not_applied"]}]
     }
   ]
 }
