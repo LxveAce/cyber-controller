@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ctypes
 import dis
 import linecache
 import logging
@@ -12,6 +11,8 @@ import time
 from dataclasses import FrozenInstanceError
 
 import pytest
+
+from tests.support.traced import run_traced
 
 serial = pytest.importorskip("serial")
 serial_handler = pytest.importorskip("src.core.serial_handler")
@@ -2052,16 +2053,8 @@ def test_connect_failure_handler_entry_interruption_readies_reserved_error(
             raise interruption
         return interrupt_failure_handler
 
-    sys.settrace(interrupt_failure_handler)
-    try:
-        with pytest.raises(KeyboardInterrupt) as caught:
-            conn.connect()
-    finally:
-        sys.settrace(None)
-        # CPython 3.12 does not end the except block a trace function raised in: its exception
-        # stays the one being handled on this thread, and every later exception of the run
-        # would chain to it.
-        ctypes.pythonapi.PyErr_SetHandledException(None)
+    with pytest.raises(KeyboardInterrupt) as caught:
+        run_traced(conn.connect, interrupt_failure_handler)
 
     assert fired
     assert caught.value is interruption
@@ -2072,7 +2065,7 @@ def test_connect_failure_handler_entry_interruption_readies_reserved_error(
     assert conn._connect_attempt is None
     assert conn._state_notifications == []
     assert not conn._state_notification_dispatching
-    assert sys.exception() is None
+    assert sys.exc_info() == (None, None, None)
 
 
 def test_connect_failure_final_drain_control_exception_is_not_swallowed(

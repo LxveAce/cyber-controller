@@ -11,6 +11,7 @@ import pytest
 
 from src.core import tool_process
 from src.core.tool_process import Command, Touch
+from tests.support.traced import run_traced
 
 SLEEPS = "import time; time.sleep(60)"
 HELD = "esptool finished, but something it started kept its output open"
@@ -170,12 +171,7 @@ def interrupted(call, made, at=None):
                 raise KeyboardInterrupt
         return trace
 
-    previous = sys.gettrace()
-    sys.settrace(trace)
-    try:
-        call()
-    finally:
-        sys.settrace(previous)
+    run_traced(call, trace)
     return met
 
 
@@ -198,6 +194,7 @@ def test_an_interrupt_anywhere_from_the_start_to_the_end_leaves_no_tool_running(
         with pytest.raises(KeyboardInterrupt):
             interrupted(call, made, place)
         assert made[-1].poll() is not None, place
+    assert sys.exc_info() == (None, None, None)
 
 
 @pytest.mark.parametrize("say, ended, asked", [
