@@ -14,8 +14,8 @@ const { createRouter } = require(path.join(root, 'kit/routes.js'));
 const catalog = {
   pages: ['library'], contexts: ['document'], roles: ['operator', 'viewer'],
   capabilities: ['madeHere', 'localOnly'],
-  handlers: ['file', 'eraseFile',
-    'resume', 'download', 'erase', 'browse', 'open', 'analyze', 'saveKML', 'saveGPX', 'saveGeoJSON',
+  handlers: ['eraseFile',
+    'resume', 'erase', 'browse', 'open', 'analyze', 'saveKML', 'saveGPX', 'saveGeoJSON',
     'list', 'snapshot', 'trail', 'saveTrail', 'choose', 'folder', 'import', 'clear', 'connect',
     'unlock', 'preview', 'refresh', 'disconnect'].map(key => 'library.' + key)
 };
@@ -72,7 +72,7 @@ test('registry enforces local, desktop, role, classification and revision constr
   }
   assert.ok(registry.reason('library.browse', current));
   assert.equal(registry.reason('library.browse', { ...current, host: 'webview' }), null);
-  for (const key of ['connect', 'unlock', 'folder', 'analyze', 'file', 'eraseFile']) {
+  for (const key of ['connect', 'unlock', 'folder', 'analyze', 'eraseFile']) {
     assert.ok(registry.reason('library.' + key, { ...current, capabilities: { madeHere: true } }));
   }
   const event = { id: 'library.eraseFile', documentId: 'sample', revision: 1,
@@ -159,7 +159,7 @@ test('offline shell, keyboard, reviews, artifacts and responsive layout', async 
       await summary.nth(1).click();
       await summary.nth(2).click();
       await key('Tab');
-      assert.match(await active(), /Download file/);
+      assert.match(await active(), /Delete file/);
       assert.equal(await page.evaluate(() => {
         const el = document.activeElement;
         return el.matches(':focus-visible') && getComputedStyle(el).outlineStyle !== 'none';

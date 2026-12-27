@@ -140,11 +140,13 @@ class FieldDocuments:
     def resolve_port(self, port):
         return next((d["id"] for d in self._devices() if d["port"] == port), None)
 
-    def _sessions(self):
+    def _sessions(self, page):
         store = self.field.service("drive_store")
         if store is None:
             abort(503)
-        return store.list()
+        if page == "library":
+            return store.catalogue()
+        return store.list(), {}
 
     def _capture(self, ref):
         """A capture this operator opened, while its document is open at the same revision."""
@@ -195,7 +197,10 @@ class FieldDocuments:
         if page in {"inventory", "firmware"} and refs.keys() <= {"device", "pane"}:
             return "device" not in refs or any(d["id"] == refs["device"] for d in self._devices())
         if page in {"drive", "library"} and refs.keys() <= {"run", "pane"}:
-            return "run" not in refs or any(s.id == refs["run"] for s in self._sessions())
+            if "run" not in refs:
+                return True
+            sessions, unreadable = self._sessions(page)
+            return refs["run"] in unreadable or any(s.id == refs["run"] for s in sessions)
         return refs.keys() <= {"pane"}
 
     def document(self, user, page, refs):
@@ -227,8 +232,11 @@ class FieldDocuments:
         if page in RECORDING_PAGES and ("run" in refs or not refs.get("pane")):
             # A session is named by whoever recorded it, so its name is masked as the library's
             # own replies mask it.
+            sessions, unreadable = self._sessions(page)
             rows = [dict(id=s.id, name=redact(s.name, Known()).text, origin=s.origin, state=s.state)
-                    for s in self._sessions() if refs.get("run", s.id) == s.id]
+                    for s in sessions if refs.get("run", s.id) == s.id]
+            rows.extend(dict(id=key, name=key, origin="unknown", state="unreadable")
+                        for key in sorted(unreadable) if refs.get("run", key) == key)
             if "run" in refs and not rows:
                 return None
             if refs.get("pane"):

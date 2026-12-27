@@ -289,7 +289,7 @@ def test_drive_references_are_checked_against_current_storage(tmp_path):
                          request={"expression": 'name == "Example"'})
             result = client.post(INVOKE, json=event, headers=headers).json["result"]
             assert [row["id"] for row in result["page"]] == [recording.id]
-            with patch.object(store, "list", return_value=[]):
+            with patch.object(store, "_list", return_value=[]):
                 assert client.post(INVOKE, json=event, headers=headers).status_code == 403
 
 

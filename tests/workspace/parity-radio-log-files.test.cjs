@@ -43,15 +43,15 @@ async function mount(t) {
     const url = new URL(request.url());
     const path = url.pathname;
     if (url.origin !== origin || !(path.startsWith("/work/assets/") ||
-        [address, invoke, "/api/work/query", "/api/work/commands"].includes(path))) {
+        [address, invoke, "/api/work/query", "/api/work/commands", "/api/work/describe"].includes(path))) {
       errors.push(path);
       return route.abort();
     }
     const headers = Object.fromEntries(Object.entries(request.headers()).filter(([key]) =>
       key.startsWith("x-workspace-") || ["content-type", "x-csrf-token"].includes(key)));
     const data = request.postData();
-    const response = await send({method: request.method(), path, headers, data});
-    if (path === invoke) {
+    const response = await send({method: request.method(), path: path + url.search, headers, data});
+    if (path === invoke && request.postDataJSON().id !== "library.recordings") {
       assert.ok(headers["x-csrf-token"]);
       posts.push({id: JSON.parse(data).id, headers, status: response.status, ...JSON.parse(response.body)});
     }

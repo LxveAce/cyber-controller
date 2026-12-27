@@ -51,15 +51,17 @@ test("one keyboard delivery, new evidence per selection, stale refusal and teard
     const url = new URL(request.url());
     const path = url.pathname;
     if (url.origin !== origin || !(path.startsWith("/work/assets/") ||
-        [address, "/api/work/commands", invoke, "/api/work/query"].includes(path))) {
+        [address, "/api/work/commands", invoke, "/api/work/query", "/api/work/describe"].includes(path))) {
       errors.push(path);
       return route.abort();
     }
     const headers = Object.fromEntries(Object.entries(request.headers()).filter(([key]) =>
       ["x-workspace-document", "x-csrf-token", "content-type"].includes(key)));
-    const message = {method: request.method(), path, headers, data: request.postData()};
+    const message = {method: request.method(), path: path + url.search, headers, data: request.postData()};
     const {reads, ...reply} = await send(message);
-    if (path === invoke) posts.push({message, reads, result: JSON.parse(reply.body).result});
+    if (path === invoke && request.postDataJSON().id !== "library.recordings") {
+      posts.push({message, reads, result: JSON.parse(reply.body).result});
+    }
     await route.fulfill(reply);
   });
 
@@ -100,9 +102,9 @@ test("one keyboard delivery, new evidence per selection, stale refusal and teard
     const text = await page.locator("#document").innerText();
     assert.match(text, /Row 4.*missing.field/i);
     assert.match(text, /Sample rate mismatch/);
-    assert.match(text, /3 dropped/);
+    assert.equal(result.sessions.find(row => row.name === "Field notes").counts.dropped, 3);
     assert.match(text, /Withheld/);
-    assert.match(text, /State unknown/);
+    assert.match(text, /incomplete/);
     assert.doesNotMatch(text, /private-text|private label|private log/);
   }
   await check(1);

@@ -219,7 +219,8 @@ if __name__ == "__main__":
                 assert path in (INVOKE, "/api/work/query")
                 reply = client.post(path, data=message["data"], headers=message["headers"])
             else:
-                assert path in (PAGE, COMMANDS) or path.startswith("/work/assets/")
+                assert path in (PAGE, COMMANDS, "/api/work/describe?page=library") or path.startswith(
+                    "/work/assets/")
                 reply = client.get(path, headers=message["headers"])
             print(json.dumps(dict(status=reply.status_code, contentType=reply.content_type,
                                   body=reply.get_data(as_text=True), reads=reads.call_count)),

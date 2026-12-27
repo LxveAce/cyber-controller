@@ -340,7 +340,8 @@ def serve(root):
                 reply = dict(occupied=True)
             else:
                 path = message["path"]
-                assert path in (PAGE, COMMANDS, INVOKE, "/api/work/query") or path.startswith("/work/assets/")
+                assert path in (PAGE, COMMANDS, INVOKE, "/api/work/query",
+                                "/api/work/describe?page=library") or path.startswith("/work/assets/")
                 response = client.open(path, method=message["method"], headers=message["headers"],
                                        data=message.get("data"))
                 reply = dict(status=response.status_code, contentType=response.content_type,

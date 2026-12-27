@@ -257,12 +257,6 @@
         }
         note(body, scanNote);
       }
-      const format = select(tools, 'Format', info.options);
-      command(tools, 'download', request => {
-        result.textContent = 'Simulated download · ' + info.options[request.format] + ' · ' + session.id;
-      }, () => ({ ...ref(), format: format.value }), request => ({
-        detail: 'Download ' + session.id + ' as ' + info.options[request.format] + '. This may include locations.'
-      }));
       command(tools, 'erase', () => {
         result.textContent = 'Simulated deletion · ' + session.id + ' and all files retained.';
       }, ref, () => ({ title: 'Permanently delete local drive', verb: 'Delete drive',
@@ -293,9 +287,6 @@
       const message = status(box, 'File result');
       const ref = () => ({ session: session.id, group, file: name });
       const target = session.id + ' / ' + group + ' / ' + name;
-      command(row, 'file', () => {
-        message.textContent = 'Simulated download · ' + name;
-      }, ref, () => ({ detail: 'Download a local copy of ' + target + '?' }));
       command(row, 'eraseFile', () => {
         message.textContent = 'Simulated deletion · ' + name + ' retained.';
       }, ref, () => ({ title: 'Permanently delete local file', verb: 'Delete file',

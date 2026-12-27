@@ -247,7 +247,11 @@ class SessionStore:
     def list(self) -> list[DriveSession]:
         return self._list(self.load)
 
-    def _list(self, load) -> list[DriveSession]:
+    def catalogue(self) -> tuple[list[DriveSession], dict[str, str]]:
+        unreadable = {}
+        return self._list(self.load, unreadable), unreadable
+
+    def _list(self, load, unreadable=None) -> list[DriveSession]:
         sessions = self._sessions
         if not sessions.is_dir():
             return []
@@ -255,9 +259,22 @@ class SessionStore:
         for folder in sessions.iterdir():
             try:
                 session = load(folder.name)
-            except (FileNotFoundError, ValueError, RecursionError):
+            except FileNotFoundError:
+                continue
+            except (ValueError, RecursionError):
+                if unreadable is not None:
+                    try:
+                        self.session_dir(folder.name)
+                    except (ValueError, FileNotFoundError):
+                        continue
+                    except OSError:
+                        unreadable[folder.name] = "not opened now"
+                    else:
+                        unreadable[folder.name] = "damaged"
                 continue
             except OSError:
+                if unreadable is not None:
+                    unreadable[folder.name] = "not opened now"
                 logging.getLogger(__name__).warning(
                     "Could not open or save drive %s. Will try again at the next start.",
                     folder.name, exc_info=True)

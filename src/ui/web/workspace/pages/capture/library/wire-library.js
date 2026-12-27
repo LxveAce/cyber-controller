@@ -159,13 +159,6 @@ WorkspaceRoutes.registerExtension("library", "wire-library", (root, context) => 
     table("Recordings", ["WAV", "Sample rate", "Length", "Annotations"], result.recordings.map(r =>
       [r.name, r.sample_rate + " Hz", r.seconds + " s",
         r.alignment === "aligned" ? r.annotations + " aligned" : alignment[r.alignment]]));
-    table("Drive sessions", ["Session", "Origin", "State", "Evidence"], result.sessions.map(s =>
-      [s.name || s.id, s.origin, s.state === "incomplete" ? "Interrupted · State unknown" : s.state,
-        [s.id, s.counts?.dropped == null ? "Loss unknown" : s.counts.dropped + " dropped",
-          ...(s.warnings || [])].join(" · ")]));
-    table("Saved files", ["Name", "Session", "Bytes", "Provenance"], result.files.map(f =>
-      [f.name, f.session, f.bytes, [f.origin || f.state, f.kind,
-        f.rows_bad ? f.rows_bad + " rejected on import" : "", ...(f.notes || [])].filter(Boolean).join(" · ")]));
     const logs = result.logs;
     if (!logs) return;
     if (logs.elsewhere) warn("The current log is written elsewhere.");

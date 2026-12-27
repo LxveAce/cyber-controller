@@ -4,16 +4,6 @@
   "page": "library",
   "commands": [
     {
-      "id": "library.file", "label": "Download file", "page": "library",
-      "menuPath": ["File","Capture","Library","Download file"], "shortcut": null,
-      "dangerClass": ["WRITES"], "qualifiers": [],
-      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Open this workspace on the local computer."},{"capability":"localOnly","equals":true,"reason":"Requires local-only access."}],
-      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
-      "context": ["document"], "handler": "library.file",
-      "requestSchema": {"session":"string","group":"string","file":"string"}, "confirmation": "required",
-      "outputs": [{"type":"preview","redact":["path","pin"]}]
-    },
-    {
       "id": "library.eraseFile", "label": "Delete file…", "page": "library",
       "menuPath": ["File","Capture","Library","Delete file…"], "shortcut": null,
       "dangerClass": ["ERASES"], "qualifiers": [],
@@ -31,16 +21,6 @@
       "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
       "context": ["document"], "handler": "library.resume",
       "requestSchema": {"session":"string"}, "confirmation": "required",
-      "outputs": [{"type":"preview","redact":["path","pin"]}]
-    },
-    {
-      "id": "library.download", "label": "Download", "page": "library",
-      "menuPath": ["File","Capture","Library","Download"], "shortcut": null,
-      "dangerClass": ["WRITES"], "qualifiers": [],
-      "prerequisites": [],
-      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
-      "context": ["document"], "handler": "library.download",
-      "requestSchema": {"session":"string","format":"string"}, "confirmation": "required",
       "outputs": [{"type":"preview","redact":["path","pin"]}]
     },
     {
