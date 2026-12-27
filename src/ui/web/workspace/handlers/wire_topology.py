@@ -3,10 +3,8 @@
 import re
 import time
 from dataclasses import asdict
-from io import BytesIO
-from urllib.parse import urlencode
 
-from flask import abort, current_app, request, session
+from flask import abort, current_app, request
 
 from src.core.field.mesh import MeshPacket, MeshPeer
 from src.core.toolkit.mesh_history import MeshHistory, MeshSession
@@ -48,21 +46,6 @@ def _recordings(services, call):
         abort(403)
     return {_reference(call, library.revision, row["id"]): row for row in library.table.rows
             if row["state"] in {"stopped", "incomplete"}}
-
-
-def _inbox(port):
-    # The authenticated message view owns the app's in-memory list. Give it
-    # only the resolved port, never the outer command body or query.
-    identity = dict(session)
-    env = dict(request.environ, PATH_INFO="/api/mesh/messages", REQUEST_METHOD="GET",
-               QUERY_STRING=urlencode({"port": port}), CONTENT_LENGTH="0", CONTENT_TYPE="")
-    env["wsgi.input"] = BytesIO()
-    with current_app.app_context(), current_app.request_context(env):
-        session.update(identity)
-        response = current_app.make_response(current_app.view_functions["api_mesh_messages"]())
-    if response.status_code != 200:
-        abort(response.status_code)
-    return response.get_json()
 
 
 def _records(store, key, stream, record):
@@ -132,14 +115,13 @@ def bind(services):
         if port is None:
             abort(403, description="Choose a current Meshtastic node.")
         manager = services.field.device_manager
-        # Removal takes this same lock. Keep the inbox view's known-port
-        # check on the registered path, which never falls back to a scan.
+        # Port removal takes this same lock. Read only the reviewed registration.
         with manager.firmware_choice(port):
             choice = manager.stop_selection(port)
             if not choice or _reference(call, _digest([port, choice.generation])) != ref:
                 abort(409)
-            if call.command["id"] == "mesh.read":
-                return dict(kind="mesh-inbox", ref=ref, inbox=_inbox(port))
+            if call.command["id"] == "mesh.inbox":
+                return dict(kind="mesh-inbox", ref=ref, inbox=current_app.extensions["cc_mesh"].store.messages(port))
         hub = current_app.config.get("cc_hub")
         now = time.time()
         status = mesh_status_api.status_for(hub, port, now=now)
@@ -150,4 +132,4 @@ def bind(services):
         return dict(kind="mesh-status", ref=ref, status=status, nodes=nodes)
 
     node.classify = history.classify = _classify
-    return {"mesh.choose": choose, "mesh.refresh": node, "mesh.read": node, "mesh.history": history}
+    return {"mesh.choose": choose, "mesh.refresh": node, "mesh.inbox": node, "mesh.history": history}

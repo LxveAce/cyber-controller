@@ -28,6 +28,7 @@ WorkspaceRoutes.registerExtension("mesh", "wire-topology", (root, initial) => {
   raw.style.maxBlockSize = getComputedStyle(root).getPropertyValue("--ws-dock-open");
   raw.style.overflow = "auto";
   const bar = add(root, "div", "", "mesh-line");
+  add(bar, "a", "Open Messages").href = "/work/operate/messages";
   const recording = add(add(bar, "label", "Recording"), "select");
   const saved = add(bar, "button", "Read saved topology");
   const reload = add(bar, "button", "Refresh list");
@@ -39,13 +40,13 @@ WorkspaceRoutes.registerExtension("mesh", "wire-topology", (root, initial) => {
   notice.setAttribute("role", "status");
   const body = add(root, "div");
   const actions = new Map([
-    ["mesh.choose", reload], ["mesh.history", saved], ["mesh.refresh", refresh], ["mesh.read", read]
+    ["mesh.choose", reload], ["mesh.history", saved], ["mesh.refresh", refresh], ["mesh.inbox", read]
   ]);
 
   function controls() {
     context.requests["mesh.choose"] = {};
     context.requests["mesh.history"] = {recording: recording.value};
-    context.requests["mesh.refresh"] = context.requests["mesh.read"] = {port: port.value};
+    context.requests["mesh.refresh"] = context.requests["mesh.inbox"] = {port: port.value};
     for (const [id, button] of actions) {
       const reason = context.registry.reason(id, context) || (!context.connected && "Reconnect first.") ||
         (pending && "Reading…") || (button === saved && !recording.value && "Choose a recording.") ||

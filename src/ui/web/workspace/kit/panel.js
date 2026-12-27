@@ -38,6 +38,8 @@
       parts: Object.freeze([...spec.parts]),
       steps: Object.freeze((spec.steps || []).map(step =>
         Object.freeze(Array.isArray(step) ? [...step] : [step]))),
+      draft: spec.draft,
+      privateResults: !!spec.privateResults,
       unknown: Object.freeze({...spec.unknown})
     }));
   }
@@ -626,6 +628,22 @@
         case "text":
         case "secret": {
           const secret = field.type === "secret";
+          if (secret && specs.get(key)?.draft === family.id + "." + path) {
+            const box = control("textarea");
+            box.rows = 3;
+            box.autocomplete = "off";
+            box.spellcheck = false;
+            const count = add(wrap, "output");
+            const encoder = new TextEncoder();
+            function problem() {
+              const size = encoder.encode(box.value).length;
+              count.textContent = size + "/" + field.high + " UTF-8 bytes";
+              return size > field.high ? "This message is too long." : "";
+            }
+            function reset() { box.value = ""; problem(); }
+            return {node: wrap, read: () => box.value || undefined, focus: () => box.focus(),
+              problem, reset, clear() {}};
+          }
           const text = control("input", secret ? "password" : "text");
           text.autocomplete = "off";
           return {node: wrap, read: () => text.value === "" ? undefined : text.value,
@@ -941,6 +959,12 @@
         const now = declaredNow(command.id);
         if (now) mark(familyOf(now));
       }
+      if (specs.get(key)?.draft && outcome?.state === "done" && outcome.result?.state === "sent") {
+        for (const [name, made] of family.inputs) {
+          if (made.reset && made.read() === request[name]) made.reset();
+        }
+        mark(family);
+      }
       took(command.id, outcome, sent);
       if (opener && !closed && (doc.activeElement === doc.body || (button.disabled && doc.activeElement === button)))
         (button.disabled ? family.region : button).focus({preventScroll: true});
@@ -1098,7 +1122,7 @@
       }
       if (sent.auto !== "repeat") {
         place.className = "";
-        place.textContent = sentence(outcome);
+        place.textContent = specs.get(key)?.draft && !read ? "" : sentence(outcome);
       }
       const result = family.result = {value: outcome.result, command: command.id, sent, expired: false};
       redraw(family);
@@ -1217,6 +1241,10 @@
       if (!target || target.id !== offer.$offer) return;
       const family = familyOf(target);
       if (offer.select) {
+        if (family.carried && specs.get(key)?.draft) {
+          for (const made of family.inputs.values()) made.reset?.();
+          context.edited?.();
+        }
         family.carried = {fixed: offer.fixed, path, revision, step: familyOfPath(path)?.id};
         mark(family);
         stale(family);
@@ -1758,14 +1786,21 @@
           const options = JSON.stringify([...offers].map(([id, offer]) => [id, offer.label, offer.current, reasonFor(offer)]));
           if (slot.options === options) return;
           slot.options = options;
+          const before = select.value;
           select.replaceChildren();
-          add(select, "option", "Choose one.").value = "";
+          const prompt = add(select, "option", "Choose one.");
+          prompt.value = "";
+          if (specs.get(key)?.draft) {
+            prompt.disabled = true;
+            prompt.selected = true;
+          }
           for (const [id, offer] of offers) {
             const option = add(select, "option", offer.label || id);
             option.value = id;
             option.disabled = !!reasonFor(offer);
             if (offer.current) select.value = id;
           }
+          if (specs.get(key)?.draft && before && offers.has(before)) select.value = before;
         };
         if (doc.activeElement !== select) fill();
         select.onblur = fill;
@@ -1793,7 +1828,7 @@
 
     function showRaw() {
       if (!raw?.parentNode.open) return;
-      raw.textContent = JSON.stringify({sent: lastSent, results: lastResults()},
+      raw.textContent = JSON.stringify({sent: lastSent, results: specs.get(key)?.privateResults ? "[withheld]" : lastResults()},
         (_, value) => context.staged?.(value) ? "[withheld]" : value, 2);
     }
 

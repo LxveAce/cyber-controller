@@ -7,6 +7,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 ### Added
 
 - In Capture > Library, view a recording's GPS trail while it grows. Save the displayed points privately on this computer and reopen them with gaps preserved.
+- In Operate > Messages, review and send a Meshtastic message through a connected board. See local write results and remove messages from the app's in-memory list.
 - In Capture > Library, inspect a saved recording to map a log offline. Analyze WiGLE CSV files and save a local KML, GPX or GeoJSON copy.
 - In Devices > Firmware > Files, choose or drop one file up to 64 MiB. Check its header and SHA-256 before saving a local copy. The selection expires after ten minutes.
 - In Devices > Inventory, read Positioning to see which GPS receiver is in use and why a fix was lost. Review a receiver choice for this run or stop shared positioning.

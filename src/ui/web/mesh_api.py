@@ -10,7 +10,9 @@ text in the activity log, server log or exceptions.
 """
 from __future__ import annotations
 
+import logging
 import re
+from dataclasses import dataclass
 from typing import Any, Callable
 
 from flask import jsonify, request, session
@@ -38,6 +40,14 @@ def node_named(value: Any) -> int | None:
     raise ValueError(NAME_THE_NODE)
 
 
+@dataclass(frozen=True)
+class MeshDesk:
+    store: MeshMessages
+    transmit: Callable
+    clear: Callable
+    limited: Callable
+
+
 def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
              now: Callable[[], float], store: MeshMessages, device_manager,
              emit: Callable[[str, dict], None], body: Callable[[], dict],
@@ -56,6 +66,26 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
     """
     store.on_dropped = lambda port, message_id: emit(
         "mesh_message_dropped", {"port": port, "id": message_id})
+
+    def transmit(port, text, *, channel, to, reviewed=None):
+        extra = {} if reviewed is None else {"reviewed": reviewed}
+        sent = send(device_manager, hub(), store, port, text, channel=channel, to=to, **extra)
+        words = sent.pop("words")
+        try:
+            audit("mesh_message_sent", user=session.get("user"), port=port, channel=sent["channel"],
+                  direct=sent["direct"], state=sent["state"])
+            emit("mesh_message", {"port": port, "message": sent})
+        except Exception as error:
+            # The write has already happened. Never invite another send on a notification error.
+            logging.getLogger(__name__).warning("Mesh notification failed (%s)", type(error).__name__)
+        return {"state": sent["state"], "message": sent, "words": words}
+
+    def clear(port, expected=None):
+        removed = store.clear(port, expected=expected)
+        audit("mesh_messages_cleared", user=session.get("user"), port=port, count=removed)
+        return removed
+
+    app.extensions["cc_mesh"] = MeshDesk(store, transmit, clear, limited)
 
     def port_asked(value: Any, *, known: bool = True):
         """The port a request names, or the answer that says what is wrong with it. With
@@ -122,17 +152,12 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
             return jsonify({"error": NAME_THE_CHANNEL}), 400
         text = data.get("text")
         try:
-            sent = send(device_manager, hub(), store, port, text if isinstance(text, str) else "",
-                        channel=channel, to=to)
+            return jsonify(transmit(port, text if isinstance(text, str) else "",
+                                    channel=channel, to=to))
         except MessageRefused as refusal:
             if refusal.gated:
                 return jsonify({"error": str(refusal), "gated": True}), 409
             return jsonify({"error": str(refusal)}), 400
-        words = sent.pop("words")
-        audit("mesh_message_sent", user=session.get("user"), port=port, channel=sent["channel"],
-              direct=sent["direct"], state=sent["state"])
-        emit("mesh_message", {"port": port, "message": sent})
-        return jsonify({"state": sent["state"], "message": sent, "words": words})
 
     @app.route("/api/mesh/messages/<message_id>", methods=["DELETE"])
     @requires_auth
@@ -158,9 +183,7 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
             return jsonify({"error": "confirm_required", "what": "clear-messages", "message": (
                 f"This removes every message of {port} from the app. "
                 "Send it again with confirm to go on.")}), 409
-        removed = store.clear(port)
-        audit("mesh_messages_cleared", user=session.get("user"), port=port, count=removed)
-        return jsonify({"removed": removed})
+        return jsonify({"removed": clear(port)})
 
     def heard(_topic: str, event: dict) -> None:
         """Keep a message the hub decoded and send it to every page."""

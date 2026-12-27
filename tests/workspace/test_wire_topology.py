@@ -102,7 +102,7 @@ def open_mesh(desk):
     _, boot, _ = bootstrap(desk.client, PAGE)
     commands = desk.client.get(COMMANDS).json
     assert not boot["capabilities"].get("fixture")
-    assert "mesh.send" in commands["disabled"]
+    assert commands["disabled"]["mesh.send"] == "Open the command's page first."
     event = dict(id="mesh.choose", documentId=boot["documentId"], revision=boot["revision"],
                  registryRevision=commands["revision"], request={})
     choices = submit(desk, event).json["result"]
@@ -167,7 +167,7 @@ def test_incomplete_session_keeps_unknown_loss_and_withholds_unrecognized_event_
 def test_node_reports_and_inbox_keep_withholding_and_registration(tmp_path):
     with desktop(tmp_path) as desk:
         event, choices = open_mesh(desk)
-        event.update(id="mesh.read", request={"port": choices["ports"][0]["ref"]})
+        event.update(id="mesh.inbox", request={"port": choices["ports"][0]["ref"]})
         assert submit(desk, event, request={"port": PORT}).status_code == 403
         inbox = submit(desk, event).json["result"]["inbox"]
         assert inbox["dropped"] == 1 and inbox["kept"] == 2

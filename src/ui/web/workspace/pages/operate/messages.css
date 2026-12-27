@@ -105,3 +105,47 @@
   .op-messages ol { max-block-size: var(--ws-pane-min); }
   .op-messages > .msg-head { gap: var(--ws-gap-sm); }
 }
+
+#workspace .ws-row:has([data-command="mesh.send"]):not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: var(--ws-gap-sm);
+  flex-wrap: wrap;
+  margin-block: var(--ws-gap-sm);
+}
+
+#workspace .ws-row:has([data-command="mesh.send"]) label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: var(--ws-gap-sm);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+#workspace .ws-row:has([data-command="mesh.send"]) :is(select, textarea) {
+  max-inline-size: 100%;
+  min-inline-size: 0;
+}
+
+#workspace .ws-row:has([data-command="mesh.send"]) textarea {
+  font: inherit;
+  inline-size: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+}
+
+#workspace .ws-row:has([data-command="mesh.send"]) input {
+  inline-size: 6em;
+}
+
+#workspace .ws-row:has([data-command="mesh.send"]) label:has(textarea) {
+  flex: 1 1 21em;
+}
+
+#workspace [data-path="mesh.read.full"] output,
+body:has([data-command="mesh.send"]) > dialog > pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}

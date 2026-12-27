@@ -20,6 +20,8 @@ WorkspaceRoutes.registerExtension("messages", "chat", (root, initial) => {
   root.className = "op-messages chat-history";
   host.prepend(root.parentElement);
   const bar = add(root, "div", "", "msg-row msg-head");
+  add(bar, "a", "Open Mesh").href = "/work/devices/mesh";
+  add(bar, "a", "Open LoRa").href = "/work/devices/lora";
   const read = add(bar, "button");
   read.type = "button";
   const status = add(bar, "span", "", "ws-secondary");

@@ -123,7 +123,7 @@ test("keyboard reads saved topology, node status and withheld messages through F
   const status = await read("mesh.refresh", () => panel.getByRole("button", {name: "Refresh status"}).click());
   assert.equal(status.status.available, true);
   assert.match(await panel.innerText(), /Ridge.*Unknown/s);
-  const inbox = await read("mesh.read", () => panel.getByRole("button", {name: "Read messages"}).press("Enter"));
+  const inbox = await read("mesh.inbox", () => panel.getByRole("button", {name: "Read messages"}).press("Enter"));
   const original = evidence.inbox;
   assert.deepEqual(inbox.inbox.messages, original.messages.map(item => ({...item, text: "[withheld]"})));
   assert.equal(inbox.inbox.dropped, original.dropped);

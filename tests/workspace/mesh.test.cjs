@@ -10,11 +10,20 @@ const manifest = require(path.join(workspace, 'pages/devices/mesh.json'));
 const { createRegistry } = require(path.join(workspace, 'kit/registry.js'));
 const { createRouter } = require(path.join(workspace, 'kit/routes.js'));
 const routes = require(path.join(workspace, 'kit/routes.json'));
-const actions = ['refresh', 'choose', 'read', 'send', 'clear', 'remove',
+// The synthetic replay uses the original port-based payloads. Live actions have their own offers.
+const replay = require('./declared_items.json').commands.filter(item =>
+  ['mesh.send', 'mesh.remove', 'mesh.clear'].includes(item.id)).map(item => ({
+    ...item, page: 'mesh', requestSchema: {
+      'mesh.send': {port: 'string', channel: 'integer', to: 'string', text: 'string'},
+      'mesh.clear': {port: 'string', confirm: 'boolean'},
+      'mesh.remove': {port: 'string', id: 'string'}
+    }[item.id]
+  }));
+const actions = ['refresh', 'choose', 'inbox', 'send', 'clear', 'remove',
   'attach', 'detach', 'rotate', 'deprovision', 'provision'];
 const catalog = { pages: ['mesh'], contexts: ['document'], roles: ['operator', 'viewer'],
   capabilities: [], handlers: actions.map(name => 'mesh.' + name) };
-const registryData = { version: manifest.version, revision: 'example', commands: manifest.commands, disabled: {} };
+const registryData = { version: manifest.version, revision: 'example', commands: [...manifest.commands, ...replay], disabled: {} };
 const port = 'Sample A';
 const now = 1720094400;
 const local = { num: 101, node_id: '!00000065', long_name: 'Meadow', role: 'CLIENT', is_local: true };
@@ -54,7 +63,7 @@ test('Devices / Mesh resolves through the shell with classified, role-bound comm
   for (const item of registry.commands) {
     assert.equal(item.page, 'mesh');
     assert.equal(item.handler, item.id);
-    assert.equal(!registry.reason(item.id, current), ['mesh.refresh', 'mesh.choose', 'mesh.read'].includes(item.id));
+    assert.equal(!registry.reason(item.id, current), ['mesh.refresh', 'mesh.choose', 'mesh.inbox'].includes(item.id));
     assert.equal(item.confirmation, item.dangerClass.includes('READ') ? 'none' : 'required');
   }
   const risk = name => registry.commands.find(item => item.id === 'mesh.' + name).dangerClass;

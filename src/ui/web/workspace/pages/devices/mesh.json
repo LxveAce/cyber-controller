@@ -22,40 +22,13 @@
       "outputs": [{"type": "mesh-ports", "redact": []}]
     },
     {
-      "id": "mesh.read", "label": "Read messages", "page": "mesh",
+      "id": "mesh.inbox", "label": "Read messages", "page": "mesh",
       "menuPath": ["Tools", "Devices", "Mesh", "Read messages"], "shortcut": null,
       "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
       "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "mesh.read",
+      "context": ["document"], "handler": "mesh.inbox",
       "requestSchema": {"port": "string"}, "confirmation": "none",
       "outputs": [{"type": "mesh-messages", "redact": ["text"]}]
-    },
-    {
-      "id": "mesh.send", "label": "Send message", "page": "mesh",
-      "menuPath": ["Tools", "Devices", "Mesh", "Send message"], "shortcut": null,
-      "dangerClass": ["TX"], "qualifiers": [], "prerequisites": [],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "mesh.send",
-      "requestSchema": {"port": "string", "channel": "integer", "to": "string", "text": "string"}, "confirmation": "required",
-      "outputs": [{"type": "mesh-outcome", "redact": ["text"]}]
-    },
-    {
-      "id": "mesh.remove", "label": "Remove", "page": "mesh",
-      "menuPath": ["Edit", "Devices", "Mesh", "Remove"], "shortcut": null,
-      "dangerClass": ["ERASES"], "qualifiers": [], "prerequisites": [],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "mesh.remove",
-      "requestSchema": {"port": "string", "id": "string"}, "confirmation": "required",
-      "outputs": [{"type": "local-list", "redact": []}]
-    },
-    {
-      "id": "mesh.clear", "label": "Clear local list", "page": "mesh",
-      "menuPath": ["Edit", "Devices", "Mesh", "Clear local list"], "shortcut": null,
-      "dangerClass": ["ERASES"], "qualifiers": [], "prerequisites": [],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "mesh.clear",
-      "requestSchema": {"port": "string", "confirm": "boolean"}, "confirmation": "required",
-      "outputs": [{"type": "local-list", "redact": []}]
     },
     {
       "id": "mesh.attach", "label": "Attach locally", "page": "mesh",

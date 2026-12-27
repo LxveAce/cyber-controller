@@ -27,6 +27,7 @@ _REMEMBERED_PER_PLACE = 10
 
 @dataclass
 class _Port:
+    version: int = 0
     records: list[dict] = field(default_factory=list)  # oldest first, in the order they were kept
     dropped: int = 0  # records that went to make room, since the list was last cleared
     # The newest packets whose record went, oldest first, so that a repeat is not taken for a
@@ -68,13 +69,22 @@ class MeshMessages:
         }
         return self._keep(record, _packet(record))
 
+    def retained_ports(self) -> list[str]:
+        with self._lock:
+            return [port for port, held in self._ports.items() if held.records or held.dropped]
+
     def messages(self, port: str) -> dict:
+        return self.snapshot(port)[1]
+
+    def snapshot(self, port: str) -> tuple[int, dict]:
         """The whole list of *port*, oldest first, with how many are kept and how many went to
         make room since the list was last cleared."""
         with self._lock:
             held = self._ports.get(port, _Port())
-            return {"port": port, "messages": [dict(m) for m in held.records], "limit": self.limit,
-                    "kept": len(held.records), "dropped": held.dropped}
+            return held.version, {
+                "port": port, "messages": [dict(m) for m in held.records],
+                "limit": self.limit, "kept": len(held.records), "dropped": held.dropped,
+            }
 
     def delete(self, port: str, message_id: str) -> bool:
         """Remove one message of *port*. Says whether it was there."""
@@ -82,17 +92,21 @@ class MeshMessages:
             records = self._ports.get(port, _Port()).records
             for index, record in enumerate(records):
                 if record["id"] == message_id:
+                    self._ports[port].version += 1
                     del records[index]
                     return True
             return False
 
-    def clear(self, port: str) -> int:
+    def clear(self, port: str, *, expected: int | None = None) -> int:
         """Remove every message of *port* and forget how many went and which. Gives the count
         removed."""
         with self._lock:
             held = self._ports.get(port)
             if held is None:
                 return 0
+            if expected is not None and expected != held.version:
+                raise ListChanged("The list changed. Read messages again.")
+            held.version += 1
             removed, held.records, held.dropped = len(held.records), [], 0
             held.went.clear()
             return removed
@@ -117,6 +131,7 @@ class MeshMessages:
                         del held.went[next(iter(held.went))]
             self._made += 1
             record = {"id": str(self._made), **record, "at": int(self._clock())}
+            held.version += 1
             held.records.append(record)
         if gone is not None:
             try:
@@ -154,6 +169,24 @@ _WORDS = {
 }
 
 
+class ListChanged(Exception):
+    """The local list changed after it was reviewed."""
+
+
+@dataclass(frozen=True)
+class ReviewedNode:
+    generation: int
+    session: str
+    number: int
+    channels: tuple[tuple[int, int, str], ...]
+
+    @classmethod
+    def capture(cls, generation, backend, node):
+        return cls(generation, backend.session_id, node["my_node_num"],
+                   tuple((c["index"], c["role"], c.get("name") or "")
+                         for c in node["channels"] if c["role"] in (1, 2)))
+
+
 class MessageRefused(Exception):
     """A message was not sent. The text says why in plain words and ends by saying, once, that
     nothing went out. A reason that says so in its middle, as the gate's does, has it moved to
@@ -167,7 +200,8 @@ class MessageRefused(Exception):
 
 
 def send(dm, hub, store: MeshMessages, port: str, text: str, *,
-         channel: int | None = None, to: int | None = None) -> dict:
+         channel: int | None = None, to: int | None = None,
+         reviewed: ReviewedNode | None = None) -> dict:
     """Send a message as the person's own, from the node on *port*, and keep it.
 
     *channel* none is the node's primary channel. *to* none is everyone on the channel. Both are
@@ -210,6 +244,12 @@ def send(dm, hub, store: MeshMessages, port: str, text: str, *,
             raise MessageRefused(f"Node {mp.node_id_str(to)} cannot be written to.")
     dest = mp.BROADCAST_NUM if to is None else to
     frame = StreamFramer.frame(mp.encode_text_message(text, channel=channel, dest=dest))
+    if reviewed is not None:
+        if (not dm.selection_is_current(port, reviewed.generation)
+                or ReviewedNode.capture(reviewed.generation, backend, node) != reviewed
+                or not any(index == channel for index, _, _ in reviewed.channels)
+                or to == mp.BROADCAST_NUM):
+            raise MessageRefused("The board or channel changed. Read messages again.")
     state = _write(dm, port, backend, frame)
     record = store.sent(
         port, to_num=dest, to_id="broadcast" if to is None else mp.node_id_str(to),

@@ -447,8 +447,8 @@
       add(toolbar, 'h3', 'Meshtastic messages');
       const portField = field(toolbar, 'Inbox port');
       portField.placeholder = 'Choose a port';
-      const readButton = command(toolbar, 'read', () => load());
-      const info = notice(messages, reason('read') || 'Read messages to load the local list and destinations.');
+      const readButton = command(toolbar, 'inbox', () => load());
+      const info = notice(messages, reason('inbox') || 'Read messages to load the local list and destinations.');
       const feedback = notice(messages);
       const body = add(messages, 'div');
       function clear() {
@@ -462,14 +462,14 @@
       portField.onkeydown = e => { if (e.key === 'Enter') readButton?.click(); };
 
       async function load(outcomeText = '') {
-        if (reason('read')) return;
+        if (reason('inbox')) return;
         const [channel, destination] = body.querySelectorAll('.mesh-compose select');
         const savedDraft = { text: body.querySelector('textarea')?.value, port: portField.value,
           channel: channel?.value, destination: destination?.value };
         clear();
         const ticket = inboxTicket;
         let port = portField.value.trim();
-        resolve('read', { port });
+        resolve('inbox', { port });
         info.textContent = 'Reading messages…';
         feedback.textContent = outcomeText;
         try {
