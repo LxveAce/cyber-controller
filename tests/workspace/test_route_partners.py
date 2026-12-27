@@ -11,7 +11,7 @@ from src.ui.web.workspace.handlers.route_partners import bind
 from tests.test_partners_workspace import CHILD, SECOND, WIFI, SimulatedHub
 from tests.workspace.script_lines import lines_of
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap
-from tests.workspace.test_wire_coverage import PAGE, desktop
+from tests.workspace.test_wire_coverage import DESCRIBE, PAGE, desktop
 
 
 @contextmanager
@@ -105,9 +105,10 @@ def test_mounted_partner_controls_and_reports():
                 reply = {}
             else:
                 path = message["path"]
-                assert path in (PAGE, COMMANDS, INVOKE) or path.startswith("/work/assets/")
+                assert path in (PAGE, COMMANDS, DESCRIBE, INVOKE) or path.startswith("/work/assets/")
                 if path == INVOKE:
-                    assert json.loads(message["data"])["id"].startswith("partners.")
+                    command = json.loads(message["data"])["id"]
+                    assert command == "scanners.list" or command.startswith("partners.")
                 with desk.client.open(path, method=message["method"], headers=message["headers"],
                                       data=message["data"]) as response:
                     reply = dict(status=response.status_code, contentType=response.content_type,
@@ -135,7 +136,7 @@ async function exercise(browser) {
   const page = await browser.newPage({serviceWorkers: 'block', viewport: {width: 1360, height: 900}});
   const errors = [], posts = [];
   page.on('pageerror', error => errors.push(error.message));
-  await page.route('**/*', async route => {
+  await require("./tests/workspace/workspace-route.cjs")(page, origin, async route => {
     const req = route.request();
     const url = new URL(req.url());
     assert.equal(url.origin, origin);

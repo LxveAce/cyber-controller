@@ -39,14 +39,18 @@ test("keyboard and panel compare offline windows once per request through Flask"
   await require("./workspace-route.cjs")(page, origin, async route => {
     const req = route.request();
     const url = new URL(req.url());
-    if (url.origin !== origin || !(url.pathname.startsWith("/work/assets/") ||
+    const describe = url.pathname + url.search === "/api/work/describe?page=scanner-nodes";
+    if (url.origin !== origin || !(describe || url.pathname.startsWith("/work/assets/") ||
         [path, "/api/work/commands", "/api/work/invoke"].includes(url.pathname))) {
       errors.push(url.pathname);
       return route.abort();
     }
     const body = req.postData();
-    const response = await send({path: url.pathname, headers: req.headers(), body});
-    if (body) posts.push({event: JSON.parse(body), reply: JSON.parse(response.body),
+    const response = await send({path: url.pathname + url.search, headers: req.headers(), body});
+    if (body && JSON.parse(body).id === "scanners.list") {
+      assert.equal(response.status, 200);
+      assert.equal(JSON.parse(response.body).again, 2);
+    } else if (body) posts.push({event: JSON.parse(body), reply: JSON.parse(response.body),
                           status: response.status});
     await route.fulfill(response);
   });

@@ -8,12 +8,13 @@ from io import StringIO
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from src.core.qmnode import wire
+from src.core.qmnode import link, wire
 from src.core.qmnode.registry import NodeRegistry
 from src.core.toolkit import node_coverage as coverage
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
 
 PAGE = "/work/devices/scanner-nodes"
+DESCRIBE = "/api/work/describe?page=scanner-nodes"
 COMMAND = "scanners.coverage"
 compare = coverage.compare_node_coverage
 HUB = "aaaa00000001"
@@ -61,6 +62,7 @@ def desktop():
         app.config["WORKSPACE_ENABLED"] = True
         services = app.extensions["cc_field"]._services
         services["node_registry"] = registry(True)
+        services["qm_links"] = link.build(app.extensions["cc_field"])
         engine = stack.enter_context(patch.object(coverage, "compare_node_coverage", wraps=compare))
         client, headers = sign_in(app)
         yield SimpleNamespace(app=app, client=client, headers=headers, services=services,
@@ -151,7 +153,7 @@ def browser_request(desk, data):
     if "expected" in data:
         return dict(slices=expected(*data["expected"]), calls=desk.engine.call_count)
     path = data["path"]
-    assert path in (PAGE, COMMANDS, INVOKE) or path.startswith("/work/assets/")
+    assert path in (PAGE, COMMANDS, INVOKE, DESCRIBE) or path.startswith("/work/assets/")
     response = desk.client.open(path, method="POST" if path == INVOKE else "GET",
                                 headers=data["headers"], data=data["body"])
     with response:

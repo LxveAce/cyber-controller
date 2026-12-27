@@ -31,7 +31,6 @@ async function ready(t) {
 }
 
 async function shots(page) {
-  if (!process.env.SCANNER_SHOTS) return;
   for (const width of [1280, 390]) {
     await page.setViewportSize({width, height: 800});
     for (const size of ["normal", "largest"]) {
@@ -52,7 +51,7 @@ test("a touch review, changed document, live details and a lost board", async t 
   await press(page, "list").tap();
   await press(page, "identify").waitFor();
   assert.ok(await press(page, "identify").isDisabled());
-  await shots(page);
+  if (process.env.SCANNER_SHOTS) await shots(page);
   const filter = ports.locator("input");
   await filter.fill("COM7");
   const sort = ports.locator("th button").first();

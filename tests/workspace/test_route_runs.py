@@ -12,7 +12,7 @@ from src.core.qmnode.run import ScannerRun
 from tests.test_qm_run import Links, Ticket, real_registry
 from tests.workspace.script_lines import lines_of
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap
-from tests.workspace.test_wire_coverage import PAGE, desktop
+from tests.workspace.test_wire_coverage import DESCRIBE, PAGE, desktop
 
 COMMAND = "scanners.runStatus"
 EAST, WEST = "aaaa00000001", "bbbb00000002"
@@ -92,14 +92,15 @@ def test_keyboard_in_scanner_shell(tmp_path):
                 reply = {}
             else:
                 path = message["path"]
-                assert path in (PAGE, COMMANDS, INVOKE, DRIVE + owner, SURVEY) or path.startswith(
+                assert path in (PAGE, COMMANDS, DESCRIBE, INVOKE, DRIVE + owner, SURVEY) or path.startswith(
                     "/work/assets/")
                 data = message["data"]
-                if path == INVOKE:
-                    assert json.loads(data)["id"] == COMMAND
+                command = json.loads(data)["id"] if path == INVOKE else None
+                if command:
+                    assert command in (COMMAND, "scanners.list")
                 with desk.client.open(path, method=message["method"], headers=message["headers"],
                                       data=data) as response:
-                    if path == INVOKE:
+                    if command == COMMAND:
                         posts.append(response.status_code)
                     reply = dict(status=response.status_code, contentType=response.content_type,
                                  body=response.get_data(as_text=True))
@@ -132,13 +133,16 @@ async function check(browser) {
   const errors = [];
   const posts = [];
   page.on("pageerror", error => errors.push(error.message));
-  await page.route("**/*", async route => {
+  await require("./tests/workspace/workspace-route.cjs")(page, origin, async route => {
     const req = route.request();
     const url = new URL(req.url());
     assert.equal(url.origin, origin);
     const response = await request({path: url.pathname + url.search, method: req.method(),
                                     headers: req.headers(), data: req.postData()});
-    if (req.method() === "POST") posts.push(response.status);
+    if (req.method() === "POST") {
+      if (req.postDataJSON().id === "scanners.list") assert.equal(response.status, 200);
+      else posts.push(response.status);
+    }
     await route.fulfill(response);
   });
   await page.goto(origin + path);
