@@ -1,0 +1,9 @@
+{
+  "src/core/qmnode/link.py": {
+    "QmLinks.__init__": {
+      "reason": "WORKING_STATE",
+      "counts": {"maxlen": 1},
+      "why": "The in-memory diagnostics show the last ten scanner links closed during this app session."
+    }
+  }
+}
