@@ -338,6 +338,25 @@ test("drive refresh, fixed drive warning, lost selection, failed write and verif
     assert.match(await status(), /New key created on Sample USB/);
   }));
 
+test("STOP ALL during code creation leaves a way to replace the unseen code", () =>
+  offline(async page => {
+    const { pane, dialog, click, status, respond, button } = controls(page);
+    await click(/^Make a recovery/);
+    await respond({ path: "recovery-code", hold: true });
+    await dialog.getByRole("button", { name: /ADMIN/ }).click();
+    await page.evaluate(() => held);
+    await page.keyboard.press("Control+Shift+F12");
+    await page.evaluate(() => {
+      sample.gate.has_recovery = sample.gate.recovery_unconfirmed = true;
+      release(Response.json({ ok: true, state: sample.gate, code: "sample-unseen" }));
+      return view.ready;
+    });
+    assert.equal(await dialog.count(), 0);
+    assert.doesNotMatch(await pane.textContent(), /sample-unseen/);
+    assert.equal(await status(), "A new recovery code exists but is not confirmed. Select Make a recovery code to replace it.");
+    assert.ok(await button(/^Make a recovery/).isEnabled());
+  }));
+
 test("one-time code, deferral, confirmation and both removal questions stay distinct", () =>
   offline(async page => {
     const { pane, dialog, click, confirm, status, respond, posts } = controls(page);

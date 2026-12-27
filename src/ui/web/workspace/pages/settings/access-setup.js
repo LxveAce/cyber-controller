@@ -572,8 +572,11 @@
         const words = outcome(name, result, request);
         if (!words) throw Error();
         paint(result.state);
+        if (name === "make" && confirmation.aborted) {
+          return report("A new recovery code exists but is not confirmed. Select Make a recovery code to replace it.", "ws-warning");
+        }
         report(words, result.gate_only || name === "make" ? "ws-warning" : "ws-valid");
-        if (name === "make" && !confirmation.aborted) review("confirm", {}, result.code);
+        if (name === "make") review("confirm", {}, result.code);
       } catch {
         if (!signal.aborted) stale(submitted ? "Change status unknown." : "Could not verify the gate. Nothing was submitted.");
       } finally {
