@@ -22,7 +22,6 @@ from tests.test_aircraft_files import START, STEM
 from tests.test_qm_import import HEADER, WIFI, Importer
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
 
-
 PAGE = "/work/capture/library"
 LIST = "library.careList"
 PREVIEW = "library.carePreview"

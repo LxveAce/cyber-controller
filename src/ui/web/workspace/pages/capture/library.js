@@ -11,7 +11,6 @@
     rate_mismatch: 'Sample rates differ', unknown_phone_time: 'Unknown start time' };
   const formats = { wigle: 'WiGLE', summary: 'Summary', csv: 'CSV', geojson: 'GeoJSON',
     kml: 'KML', gpx: 'GPX', json: 'JSON', aircraft: 'Aircraft ZIP', mesh: 'Mesh ZIP' };
-  const scanNote = 'An active scan sends probe requests from this computer or scanner nodes.';
   const copies = 'Copies already sent to a service will remain there.';
   const count = n => Number.isSafeInteger(n) && n >= 0 ? n.toLocaleString('en-US') : 'Unknown';
   const label = (labels, key) => Object.hasOwn(labels, key) ? labels[key] : 'Unknown';
@@ -241,22 +240,6 @@
       }
       for (const file of session.parts || []) showFile(body, session, file);
       for (const file of session.files || []) showFile(body, session, file);
-      if (!info.closed) return note(body, 'File actions require a closed or interrupted session.');
-      if (current.role !== 'operator') return;
-      const tools = line(body);
-      const result = status(body, 'Session result');
-      const ref = () => ({ session: session.id });
-      if (info.resume) {
-        const resume = command(tools, 'resume', () => {
-          result.textContent = 'Simulated resume request · ' + session.id + ' · Run state unknown.';
-        }, ref, () => ({ detail: 'Resume ' + session.id + ' with the saved sources. ' + scanNote }));
-        if (info.boards && !(current.capabilities.madeHere && current.capabilities.localOnly)) {
-          resume.title = 'Resume with the selected boards on the local computer.';
-          disable(resume);
-          note(body, resume.title);
-        }
-        note(body, scanNote);
-      }
     }
 
     function showFile(parent, session, file) {

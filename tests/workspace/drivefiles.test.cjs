@@ -47,7 +47,7 @@ function mount() {
   global.CCPanel = {view(name, fn) { start = fn; }};
   require("../../src/ui/web/workspace/pages/capture/library/drive-download.view.js");
   delete global.CCPanel;
-  let timer, release;
+  let timer;
   const calls = [], nodes = [], visits = [];
   const win = {
     location: {assign: value => visits.push(value)},
@@ -66,8 +66,8 @@ function mount() {
     append(...children) { nodes.push(...children); }};
   const view = start(host, {el(tag, props) {
     return {...props, addEventListener(name, fn) { this.press = fn; }};
-  }, release(fn) { release = fn; }});
-  return {nodes, visits, calls, release, timeout: () => timer(), draw: value => view.update(value, {displayRevision: 1})};
+  }});
+  return {nodes, visits, calls, release: view.destroy, timeout: () => timer(), draw: value => view.update(value, {displayRevision: 1})};
 }
 
 test("only a current press navigates, and errors distinguish HTTP from lost checks", async () => {
@@ -126,4 +126,80 @@ test("only a current press navigates, and errors distinguish HTTP from lost chec
   calls.at(-1).reply("0");
   await gone;
   assert.equal(visits.length, 7);
+});
+
+test("a tap reviews the selected files and resume returns the recording link", async t => {
+  const {page, errors, invokes, consoled} = await open(t, {path, server, hasTouch: true});
+  const panel = panelOf(page);
+  const review = page.locator("dialog[open]");
+  const choose = name => review.getByRole("button", {name, exact: true}).tap();
+  await action(panel, "recording").tap();
+  await action(panel, "eraseFile").tap();
+  assert.match(await review.innerText(), /Rows imported from it stay/);
+  await choose("Cancel");
+  await action(panel, "erase").tap();
+  assert.match(await review.innerText(), /The whole folder goes/);
+  await choose("Cancel");
+  assert.equal(invokes.filter(item => item.decision).length, 0);
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({width, height: 900});
+    for (const size of ["normal", "largest"]) {
+      await page.locator("#workspace").evaluate((node, value) => node.dataset.textSize = value, size);
+      await panel.evaluate(node => {
+        node.scrollIntoView({block: "start"});
+        for (const table of node.querySelectorAll(".ct-scroll")) table.scrollLeft = 0;
+      });
+      const box = await panel.boundingBox();
+      assert.ok(box.x >= 0 && box.x + box.width <= width + 1, JSON.stringify(box));
+      if (process.env.DRIVE_PROOF) {
+        await page.screenshot({path: process.env.DRIVE_PROOF + "/" + width + "-" + size + ".png"});
+      }
+    }
+  }
+  await action(panel, "resume").tap();
+  assert.match(await review.innerText(), /An active scan sends probe requests/);
+  await choose("Confirm");
+  const link = panel.getByRole("link", {name: "Open Drive"});
+  await link.waitFor();
+  const sent = invokes.filter(item => item.id === "library.resume" && item.decision);
+  assert.equal(sent.length, 1);
+  assert.equal(await link.getAttribute("href"), "/work/capture/drive?run=" + sent[0].request.session);
+  await page.evaluate(() => window.workspace.destroy());
+  assert.deepEqual(consoled.filter(message => message.includes("View cleanup failed")), []);
+  assert.deepEqual(errors, []);
+});
+
+test("a lost resume reply asks for a refresh without starting twice", async t => {
+  const {page, errors, invokes} = await open(t, {path, server});
+  const panel = panelOf(page);
+  await action(panel, "resume").click();
+  const confirm = page.locator("dialog[open]").getByRole("button", {name: "Confirm", exact: true});
+  await confirm.waitFor();
+  await page.evaluate(() => {
+    const fetch = window.fetch;
+    window.fetch = async (...args) => {
+      const reply = await fetch(...args);
+      if (reply.url.endsWith("/api/work/invoke")) {
+        window.fetch = fetch;
+        throw new TypeError("Lost reply");
+      }
+      return reply;
+    };
+  });
+  await confirm.click();
+  await panel.getByText("Start unconfirmed. Refresh before you try again.", {exact: true}).waitFor();
+  assert.equal(invokes.filter(item => item.id === "library.resume" && item.decision).length, 1);
+  assert.deepEqual(errors, []);
+});
+
+test("a confirmed file removal refreshes the selected recording", async t => {
+  const {page, errors, invokes} = await open(t, {path, server, hasTouch: true});
+  const panel = panelOf(page);
+  await action(panel, "recording").tap();
+  await action(panel, "eraseFile").tap();
+  await page.locator("dialog[open]").getByRole("button", {name: "Confirm", exact: true}).tap();
+  await panel.getByText("File removed.", {exact: true}).waitFor();
+  await panel.locator('[data-result="library.recording"] tr').filter({hasText: "North & west"}).waitFor({state: "detached"});
+  assert.equal(invokes.filter(item => item.id === "library.eraseFile" && item.decision).length, 1);
+  assert.deepEqual(errors, []);
 });

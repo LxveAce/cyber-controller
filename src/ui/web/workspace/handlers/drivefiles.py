@@ -9,7 +9,9 @@ from stat import S_ISDIR, S_ISLNK, S_ISREG
 from typing import Annotated
 from urllib.parse import quote, urlencode
 
+from src.core.drive.board_feed import session_ports
 from src.core.drive.recorder import DriveRecorder
+from src.core.drive.service import StartKept
 from src.core.drive.store import ManifestNotSaved
 from src.core.redaction import Known, redact
 from src.ui.web.drive_api import _details
@@ -17,6 +19,7 @@ from src.ui.web.drive_api import _details
 from ..kit.commands import (
     ERASES,
     READ,
+    TX,
     WRITES,
     Key,
     Need,
@@ -27,6 +30,7 @@ from ..kit.commands import (
     Shown,
     Sift,
     Subject,
+    Uncertain,
 )
 from ..kit.listing import listed
 
@@ -72,13 +76,14 @@ class Export(Selection):
 class Recording:
     id: str
     name: str
-    recording: Annotated[str, Shown(label="ID")]
-    origin: str
     state: str
+    origin: str
+    recording: Annotated[str, Shown(label="ID")]
     started: str
     rows: int | None
     warnings: str
     inspect: Offer | None
+    resume: Offer | None
     erase: Offer | None
 
 
@@ -114,6 +119,7 @@ class Contents:
 @dataclass(frozen=True)
 class Library:
     recordings: Annotated[Paged[Recording], Shown(empty="No saved recordings.", label="")]
+    notice: Annotated[str, Shown(view="drive-download", label="")] = ""
 
 
 @dataclass(frozen=True)
@@ -129,7 +135,7 @@ def _clean(text):
 def _service(call, name):
     service = call.services.field.service(name)
     if service is None:
-        raise Refused("unavailable", "Drive storage is unavailable.")
+        raise Refused("unavailable", "The selected service is unavailable.")
     return service
 
 
@@ -174,15 +180,19 @@ def _record(call, key):
         blocked = STOP if session and session.state not in CLOSED else ""
         remove = erase.offer(session=key, blocked=blocked)
     if problem:
-        return Recording(key, key, key, "unknown", "unreadable", "", None, problem, None, remove)
+        return Recording(key, key, "unreadable", "unknown", key, "", None, problem, None, None, remove)
+    start = None
+    if call.access.role == "operator" and session.state in CLOSED and session.origin != "import":
+        start = resume.offer(session=key)
     warnings = [_clean(w.text) for w in session.warnings]
     if session.counts.get("dropped"):
         warnings.append(f"{session.counts['dropped']} dropped")
     if session.state not in CLOSED:
         warnings.append(STOP)
-    started = (datetime(1970, 1, 1, tzinfo=UTC) + timedelta(seconds=session.started_at)).isoformat(timespec="seconds")
-    return Recording(key, _clean(session.name) or key, key, session.origin, session.state, started,
-                     session.counts.get("rows"), " · ".join(warnings), inspect.offer(session=key), remove)
+    started = datetime(1970, 1, 1, tzinfo=UTC) + timedelta(seconds=session.started_at)
+    return Recording(key, _clean(session.name) or key, session.state, session.origin, key,
+                     started.isoformat(timespec="seconds"), session.counts.get("rows"),
+                     " · ".join(warnings), inspect.offer(session=key), start, remove)
 
 
 @panel.query("library.recordings", label="Refresh", menu=MENU, context=("grid",), load="open")
@@ -213,7 +223,7 @@ def _sent(outcomes, name):
                      for service, receipt in outcomes[name].items()) or "No upload recorded."
 
 
-@panel.query("library.recording", label="Inspect", menu=MENU, context=("grid",),
+@panel.query("library.recording", label="Inspect", menu=MENU, context=("grid",), load="open",
              classify=lambda call, request: ({READ}, set()))
 def inspect(call, request: Inspect) -> Contents:
     session = _session(call, request, closed=False)
@@ -447,3 +457,79 @@ def erase(call, request: Selection) -> Removal:
             return Removal(f"Not everything could be removed. {count} files are left. "
                            "Close programs that use them and delete again.")
     return Removal("Recording removed.")
+
+
+@dataclass(frozen=True)
+class Resumed:
+    state: str
+    recording: Annotated[str, Shown(label="ID")]
+    warnings: str
+    drive: Annotated[str, Shown(label="", view="drive-download")]
+
+
+def _resume_plan(call, request, drive):
+    if request.session not in call.document.objects:
+        raise Refused("stale", CHANGED)
+    if drive._active:
+        if drive._active.recorder.session.id == request.session:
+            raise Refused("conflict", "This recording is already running.")
+        raise Refused("conflict", "Another drive is running.")
+    session = _session(call, request)
+    if session.origin == "import":
+        raise Refused("conflict", "Imported recordings cannot be resumed.")
+    ports = session_ports(session)
+    field = call.services.field
+    connections = []
+    if ports:
+        if not call.access.capabilities.get("local"):
+            raise Refused("conflict", "Resume this drive with its selected boards at this computer.")
+        boards = _service(call, "boards")
+        connected = set(boards.connected())
+        devices = {row["port"]: row for row in call.services.boards()}
+        for port in ports:
+            row = devices.get(port)
+            if not row or not row["connected"] or row["gated"] or port not in connected:
+                raise Refused("conflict", "Reconnect all selected boards before resuming.")
+            connections.append((port, row["id"], row["firmware"]))
+    automatic = field.load_settings().get("uploads", {}).get("auto_upload") is True
+    name = _name(session)
+    facts = (name, session.state, session.row_policy, [ref.to_json() for ref in session.sources],
+             connections, drive.preferences(), automatic)
+    revision = sha256(json.dumps(facts, sort_keys=True).encode()).hexdigest()
+    subject = Subject("resume", session.id, (("revision", revision),))
+    if call.subjects and subject.encode() not in call.subjects:
+        raise Refused("stale", CHANGED)
+    sources = ", ".join(_clean(f"{ref.family} ({ref.id})") for ref in session.sources)
+    uploads = "Uploads start automatically." if automatic else "Uploads do not start automatically."
+    review = (f"Resume {name}? Sources: {sources or 'none'}. Ports: {', '.join(ports) or 'none'}. "
+              f"Row policy: {session.row_policy}. {uploads} "
+              "An active scan sends probe requests from this computer or scanner nodes.")
+    return Plan(subject, review)
+
+
+def _resume(call, request):
+    drive = _service(call, "drive")
+    with drive._lock:
+        return _resume_plan(call, request, drive)
+
+
+@panel.action("library.resume", TX, WRITES, label="Resume", menu=("Run", "Capture", "Library"),
+              context=("grid",), classify=lambda call, request: ({TX, WRITES}, set()),
+              subjects=lambda call, request: (_resume(call, request).subject,),
+              review=lambda call, request: _resume(call, request).review)
+def resume(call, request: Selection) -> Resumed:
+    drive = _service(call, "drive")
+    with call.services.field.starting() as ready, drive._lock:
+        if not ready:
+            raise Refused("unavailable", "The app is closing.")
+        _resume_plan(call, request, drive)
+        try:
+            session = drive.resume(request.session)
+        except StartKept as error:
+            raise Refused("conflict", error.said) from error
+        except (RuntimeError, OSError) as error:
+            raise Uncertain from error
+        except ValueError as error:
+            raise Refused("conflict", _clean(str(error))) from error
+    return Resumed(session.state, session.id, " · ".join(_clean(w.text) for w in session.warnings),
+                   "/work/capture/drive?run=" + quote(session.id, safe=""))

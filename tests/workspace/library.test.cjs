@@ -15,7 +15,7 @@ const catalog = {
   pages: ['library'], contexts: ['document'], roles: ['operator', 'viewer'],
   capabilities: ['madeHere', 'localOnly'],
   handlers: [
-    'resume', 'browse', 'open', 'analyze', 'saveKML', 'saveGPX', 'saveGeoJSON',
+    'browse', 'open', 'analyze', 'saveKML', 'saveGPX', 'saveGeoJSON',
     'list', 'snapshot', 'trail', 'saveTrail', 'choose', 'folder', 'import', 'clear', 'connect',
     'unlock', 'preview', 'refresh', 'disconnect'].map(key => 'library.' + key)
 };
@@ -168,15 +168,10 @@ test('offline shell, keyboard, reviews, artifacts and responsive layout', async 
       assert.match(await text(), /Retry needed/);
       assert.match(await text(), /Unknown dropped/);
       assert.match(await text(), /0 dropped/);
-      assert.equal(await host.locator('[data-command="library.resume"]').count(), 2);
+      assert.equal(await host.locator('[data-command="library.resume"]').count(), 0);
       await layout();
       await page.screenshot({ path: process.env.LIBRARY_PROOF });
       assert.equal(await summary.count(), 3);
-      await click('resume');
-      assert.match(await dialog.innerText(), /probe requests/);
-      await key('Control+Shift+F12');
-      assert.equal(await dialog.count(), 0);
-      await page.locator('#hide-results').click();
       await host.getByRole('tab', { name: 'Files' }).focus();
       await key('ArrowRight');
       assert.equal(await active(), 'Wardrive logs');
@@ -239,7 +234,6 @@ test('offline shell, keyboard, reviews, artifacts and responsive layout', async 
         }
       }
       await host.getByRole('tab', { name: 'Files' }).click();
-      await click('resume');
       await page.evaluate(() => view.update({ ...sample, revision: 3, role: 'viewer' }));
       assert.equal(await dialog.count(), 0);
       assert.equal(await host.locator('[data-command="library.resume"]').count(), 0);

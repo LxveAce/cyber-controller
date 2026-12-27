@@ -4,16 +4,6 @@
   "page": "library",
   "commands": [
     {
-      "id": "library.resume", "label": "Resume", "page": "library",
-      "menuPath": ["Run","Capture","Library","Resume"], "shortcut": null,
-      "dangerClass": ["TX","WRITES"], "qualifiers": [],
-      "prerequisites": [],
-      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
-      "context": ["document"], "handler": "library.resume",
-      "requestSchema": {"session":"string"}, "confirmation": "required",
-      "outputs": [{"type":"preview","redact":["path","pin"]}]
-    },
-    {
       "id": "library.browse", "label": "Browse…", "page": "library",
       "menuPath": ["File","Capture","Library","Browse…"], "shortcut": null,
       "dangerClass": ["READ"], "qualifiers": [],

@@ -1,6 +1,7 @@
 import json
 import secrets
 import sys
+import time
 from contextlib import contextmanager
 from dataclasses import replace
 from hashlib import sha256
@@ -17,7 +18,7 @@ from src.core.drive.recorder import DriveRecorder
 from src.core.drive.store import SessionStore
 from src.core.field import files
 from src.core.field.drive import DrivePart
-from src.core.field.source import FileKind
+from src.core.field.source import FileKind, SourceRef
 from src.core.toolkit import survey_files
 from tests.workspace.bench import Bench
 from tests.workspace.test_dispatch import bootstrap, factory, sign_in
@@ -62,6 +63,14 @@ def opened(root):
         app.config.update(WORKSPACE_ENABLED=True, TESTING=True)
         field = app.extensions["cc_field"]
         drive = SimpleNamespace(_lock=RLock(), _active=None)
+
+        def resume(key):
+            running = replace(store.load(key), state="running")
+            drive._active = SimpleNamespace(recorder=SimpleNamespace(session=running))
+            return running
+
+        drive.resume = Mock(side_effect=resume)
+        drive.preferences = Mock(return_value={"drive": {"part_rows": 1000}})
         field._services.update(drive_store=store, drive=drive, uploads=SimpleNamespace(
             outcomes=lambda digest: {"sample": {"state": "done"}}))
         field.audit = Mock()
@@ -113,8 +122,13 @@ def test_recordings_and_files(saved):
         url = answer.result["address"]
         expected = base + "/export?format=" + row["id"].replace(":", "&part=")
         assert url == expected
-        reply = saved.client.get(url)
+        # Both the ZIP members and the enclosed snapshots carry the export time.
+        with patch("time.time", return_value=int(time.time())):
+            reply = saved.client.get(url)
+            original = saved.client.get(expected)
         assert reply.status_code == 200 and reply.headers["Content-Disposition"].startswith("attachment")
+        assert reply.headers["Content-Disposition"] == original.headers["Content-Disposition"]
+        assert reply.data == original.data
 
 
 def test_export_head_for_clean_damaged_and_part(saved):
@@ -124,6 +138,18 @@ def test_export_head_for_clean_damaged_and_part(saved):
     assert "X-Drive-Damaged-Rows" not in head(url + "wigle&part=1").headers
     saved.store.append(saved.key, "track", [{"missing": "point"}])
     assert head(url + "gpx").status_code == 409
+
+
+def test_empty_and_stale_documents(saved):
+    with patch.object(saved.store, "catalogue", return_value=([], {})):
+        assert rows(Bench(saved.client, "library")) == []
+    session = saved.store.load(saved.key)
+    saved.store.save(replace(session, name="Revised"))
+    assert saved.bench.send("library.download", session=saved.key, format="csv").state == "refused"
+    assert saved.bench.send("library.erase", session=saved.key).state == "refused"
+    assert saved.bench.send("library.resume", session=saved.key).state == "refused"
+    saved.drive.resume.assert_not_called()
+    assert saved.store.load(saved.key).name == "Revised"
 
 
 def test_viewer_and_subset(saved):
@@ -167,6 +193,7 @@ def test_unreadable_library_only(saved):
     requests = {
         INSPECT: dict(session=key),
         "library.download": dict(session=key, format="csv"),
+        "library.resume": dict(session=key),
         "library.file": dict(session=key, ref="0" * 64),
         "library.eraseFile": dict(session=key, ref="0" * 64),
         "library.previewRadio": dict(recording=key, selection=1, copies=""),
@@ -410,6 +437,77 @@ def test_change_after_acceptance_refuses_under_lock(saved, change):
     done = erase(saved, file=change == "file")
     assert done.state == "refused" and folder.is_dir()
     assert (folder / "originals" / NAME).exists()
+
+
+def test_resume_once_with_current_choices(saved):
+    entry = next(row for row in rows(saved.bench) if row["id"] == saved.key)
+    pending = saved.bench.send(entry["resume"], confirm=False)
+    saved.drive.resume.assert_not_called()
+    for words in ("River walk", "representative", "Uploads do not start automatically.",
+                  "An active scan sends probe requests from this computer or scanner nodes."):
+        assert words in pending.review
+    done = saved.bench.send(entry["resume"])
+    assert done.result["state"] == "running" and done.result["recording"] == saved.key
+    assert done.result["drive"] == "/work/capture/drive?run=" + saved.key
+    saved.drive.resume.assert_called_once_with(saved.key)
+    assert saved.bench.send(entry["resume"]).reason == "This recording is already running."
+    assert saved.bench.send("library.resume", session=saved.other).reason == "Another drive is running."
+    saved.drive.resume.assert_called_once()
+
+
+@pytest.mark.parametrize("origin,state", [("import", "stopped"), ("live", "discarded")])
+def test_no_resume(saved, origin, state):
+    session = saved.store.load(saved.key)
+    saved.store.save(replace(session, origin=origin, state=state))
+    bench = Bench(saved.client, "library")
+    assert not next(row for row in rows(bench) if row["id"] == saved.key)["resume"]
+    assert bench.send("library.resume", session=saved.key).state == "refused"
+    saved.drive.resume.assert_not_called()
+
+
+@pytest.mark.parametrize("change", ["gone", "reconnected", "remote", "policy", "uploads", "none"])
+def test_resume_rechecks_board_and_settings(saved, change):
+    session = saved.store.load(saved.key)
+    refs = (SourceRef("board", "USB-A", via="boards"), SourceRef("board", "USB-B", via="boards"))
+    saved.store.save(replace(session, sources=refs))
+    field = saved.field
+    field.device_manager._devices["USB-B"].connected = True
+    connected = ["USB-A", "USB-B"]
+    field._services["boards"] = SimpleNamespace(connected=lambda: connected)
+    post = saved.client.post
+    automatic = {"auto_upload": True}
+    load = field.load_settings
+
+    def confirming(path, **kwargs):
+        if "X-Workspace-Decision" in kwargs["headers"]:
+            if change == "gone":
+                connected.pop()
+            elif change == "reconnected":
+                field.device_manager._firmware_generation["USB-B"] = 5
+            elif change == "remote":
+                kwargs["headers"]["X-Forwarded-For"] = "192.0.2.1"
+            elif change == "policy":
+                saved.drive.preferences.return_value = {"drive": {"part_rows": 900}}
+            elif change == "uploads":
+                automatic["auto_upload"] = False
+        return post(path, **kwargs)
+
+    with patch.object(saved.client, "post", confirming), patch.object(
+            field, "load_settings", lambda: {**load(), "uploads": automatic}):
+        answer = saved.bench.send("library.resume", session=saved.key)
+    assert "USB-A, USB-B" in answer.review and "Uploads start automatically." in answer.review
+    if change == "none":
+        assert answer.state == "done", answer
+        saved.drive.resume.assert_called_once_with(saved.key)
+    else:
+        assert answer.state == "refused", answer
+        saved.drive.resume.assert_not_called()
+
+
+def test_resume_start_unconfirmed(saved):
+    saved.drive.resume.side_effect = OSError
+    assert saved.bench.send("library.resume", session=saved.key).state == "unknown"
+    saved.drive.resume.assert_called_once_with(saved.key)
 
 
 
