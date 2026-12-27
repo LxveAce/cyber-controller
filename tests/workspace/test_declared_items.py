@@ -44,11 +44,11 @@ def test_the_production_command_list_is_the_recorded_one_in_order():
 
     names = {key: set(value) for key, value in book.names.items()}
     names["handlers"] |= {item["handler"] for item in RECORD["commands"]}
-    recorded = Registry([{"version": 1, "commands": [applied(i) for i in RECORD["commands"]]}],
+    recorded = Registry([{"version": RECORD["version"], "commands": [applied(i) for i in RECORD["commands"]]}],
                         **names)
     for access in (Access("operator", "browser", {}), Access("viewer", "browser", {}),
                    Access("operator", "qtwebengine", {})):
         tip = book.registry.snapshot(access)
-        assert tip["version"] == 1
+        assert tip["version"] == RECORD["version"] == 2
         assert tip["commands"] == recorded.snapshot(access)["commands"]
     assert list(book.registry._commands) == [item["id"] for item in RECORD["commands"]]

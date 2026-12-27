@@ -22,7 +22,7 @@ WorkspaceRoutes.registerExtension("updates", "wire-versions", (root, initial) =>
   const bar = add(panel, "div", "", "update-bar");
   const button = add(bar, "button", context.registry.commands.find(item => item.id === id).label);
   button.type = "button";
-  add(bar, "span", "Local records only. No network check.", "ws-secondary");
+  add(bar, "span", "Saved records as of the last refresh. This read asks nobody.", "ws-secondary");
   const report = add(panel, "div", "", "update-fields");
   report.setAttribute("role", "region");
   report.setAttribute("aria-label", "Local version evidence");

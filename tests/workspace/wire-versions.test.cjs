@@ -44,15 +44,18 @@ test("installed build and cached checks from the signed-in Updates page", async 
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin !== origin || !(url.pathname.startsWith("/work/assets/") ||
-        [path, "/api/work/commands", "/api/work/invoke"].includes(url.pathname))) {
+        [path, "/api/work/commands", "/api/work/invoke", "/api/work/describe"].includes(url.pathname))) {
       errors.push(url.pathname);
       return route.abort();
     }
     const event = request.postDataJSON();
     if (event && stale) event.revision++;
-    const response = await send({path: url.pathname, method: request.method(),
+    const response = await send({path: url.pathname + url.search, method: request.method(),
       headers: request.headers(), body: event ? JSON.stringify(event) : null});
-    if (event) posts.push({event, status: response.status, reply: JSON.parse(response.body)});
+    if (event?.id === "upkeep.read") {
+      assert.deepEqual(event.request, {operation: null});
+      assert.equal(response.status, 200);
+    } else if (event) posts.push({event, status: response.status, reply: JSON.parse(response.body)});
     await route.fulfill(response);
   });
 

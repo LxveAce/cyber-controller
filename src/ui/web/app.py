@@ -5353,6 +5353,11 @@ def create_app(
         wait=_wait_for_safe_close, stop_now=_stop_for_explicit_close)
     app.extensions["cc_close_hold"] = close_hold
 
+    from src.ui.web.upkeep import Upkeep
+
+    app.extensions["cc_upkeep"] = Upkeep(availability.checker if availability is not None else None,
+                                        close_hold)
+
     def _desktop_close_only():
         if desktop_token is None:
             abort(404)

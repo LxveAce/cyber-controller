@@ -207,6 +207,17 @@ class OperationView:
 
 
 @dataclass(frozen=True)
+class CheckWindow:
+    runtime_id: str
+    active: OperationView | None
+    terminal: OperationView | None
+    answered: OperationView | None
+    selected: OperationView | None
+    retry_seconds: int
+    ready: bool
+
+
+@dataclass(frozen=True)
 class OperationRequest:
     """Atomic admission outcome and its exact view, or no view when admission was rejected."""
 
@@ -715,6 +726,27 @@ class UpdateChecker:
         runtime-wide cooldown floor between checks."""
         return self.request_operation().outcome
 
+    def _retry_seconds_locked(self) -> int:
+        if self._answered_mono is None:
+            return 0
+        elapsed = self._monotonic() - self._answered_mono
+        return max(0, math.ceil(self._cooldown - elapsed))
+
+    def window(self, runtime_id: str | None, operation_id: str | None) -> CheckWindow:
+        """Read the requested operation and the session's latest results at the same instant."""
+        with self._lock:
+            selected = None
+            answered = self._answered_operation
+            if _valid_operation_id(runtime_id) and _valid_operation_id(operation_id):
+                selected = self._operation_view_locked(runtime_id, operation_id)
+                if (selected is None and answered is not None and answered.runtime_id == runtime_id
+                        and answered.operation_id == operation_id):
+                    selected = answered
+            ready = (self._thread_launched and not self._closed
+                     and self._thread is not None and self._thread.is_alive())
+            return CheckWindow(self._runtime_id, self._active_operation, self._terminal_operation,
+                               answered, selected, self._retry_seconds_locked(), ready)
+
     def request_operation(self) -> OperationRequest:
         """Atomically admit/coalesce a manual check and return its identity. Inside the cooldown the
         outcome is ``recent`` and the view is the finished check this runtime already has: it is
@@ -724,16 +756,12 @@ class UpdateChecker:
                 return OperationRequest(RequestOutcome(False, "closed"), None)
             if self._active_operation is not None:
                 return OperationRequest(RequestOutcome(True, "coalesced"), self._active_operation)
-            if self._answered_mono is not None:
-                elapsed = self._monotonic() - self._answered_mono
-                if elapsed < self._cooldown:
-                    recent = self._terminal_operation
-                    if recent is not None and recent.phase == "completed":
-                        # GitHub answered less than a cooldown ago and that answer is here.
-                        # Give it. Asking again would tell the person nothing new.
-                        return OperationRequest(RequestOutcome(True, "recent"), recent)
-                    return OperationRequest(RequestOutcome(
-                        False, "cooldown", int(math.ceil(self._cooldown - elapsed))), None)
+            remaining = self._retry_seconds_locked()
+            if remaining:
+                recent = self._terminal_operation
+                if recent is not None and recent.phase == "completed":
+                    return OperationRequest(RequestOutcome(True, "recent"), recent)
+                return OperationRequest(RequestOutcome(False, "cooldown", remaining), None)
             operation = self._new_operation_locked()
             self._manual_pending = True
         self._wake.set()

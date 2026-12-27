@@ -667,7 +667,7 @@ def test_a_production_view_holds_no_specimen_command():
     with workspace_app(specimen=False) as app:
         bench = signed_in(app, "broadcast")
         snapshot = bench.snapshot()
-        assert snapshot["version"] == 1
+        assert snapshot["version"] == 2
         assert not [c["id"] for c in snapshot["commands"] if c["id"].startswith("specimen.")]
         assert bench.description()["panels"] == []
         refused(bench.send("specimen.echo", **ECHO), "denied")

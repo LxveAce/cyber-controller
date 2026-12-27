@@ -166,7 +166,7 @@ def exchange(desk, message):
         return [view.result.__dict__ for view in (desk.checker.latest_completed(),
                                                   desk.checker.latest_answered())]
     path = message["path"]
-    assert path in (PAGE, COMMANDS, INVOKE) or path.startswith("/work/assets/")
+    assert path in (PAGE, COMMANDS, INVOKE, "/api/work/describe?page=updates") or path.startswith("/work/assets/")
     response = desk.client.open(path, method=message["method"], data=message["body"],
                                 headers=message["headers"])
     return dict(status=response.status_code, contentType=response.content_type,

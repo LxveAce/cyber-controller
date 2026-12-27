@@ -1000,3 +1000,66 @@ def test_classify_rejects_encoded_or_backslash_escapes(bad):
     state, tag, url = uc.classify_releases("2.0.1", [_release("v9.9.9", url=bad)])
     assert state == uc.AVAILABLE
     assert url == uc.updater.RELEASES_PAGE  # Browsers could resolve this outside the repo.
+
+
+@pytest.mark.parametrize("error", [None, "offline", "timeout", "rate_limited", "http_error",
+                                   "too_large", "payload"])
+def test_window_and_admission_share_the_same_deadline(error):
+    clock = _Clock()
+    fetch = _FakeFetch([_release("v3.0.0")], uc._FetchError(error) if error else None)
+    c = uc.UpdateChecker("2.0.1", enabled=False, fetch=fetch, monotonic=clock)
+    assert not c.window(None, None).ready
+    try:
+        c.start()
+        view = c.request_operation().view
+        pair = (view.runtime_id, view.operation_id)
+        done = c.wait_operation(*pair, timeout=3)
+        window = c.window(*pair)
+        assert window.ready and window.active is None and window.runtime_id == c.runtime_id
+        assert window.selected == window.terminal == done
+        assert window.answered == (None if error else done)
+        assert c.window("0" * 32, pair[1]).selected is None
+        if error in ("offline", "timeout"):
+            assert window.retry_seconds == 0
+        else:
+            assert window.retry_seconds == 60
+            clock.advance(59.5)
+            assert c.window(*pair).retry_seconds == 1
+            assert c.request_operation().outcome.reason == "recent"
+            assert fetch.calls == 1
+            clock.advance(0.5)
+            assert c.window(*pair).retry_seconds == 0
+        assert c.request_operation().outcome.reason == "started"
+    finally:
+        c.stop()
+    assert not c.window(*pair).ready
+
+
+def test_window_selects_only_the_requested_check_after_automatic_checks():
+    clock = _Clock()
+    fetch = _FakeFetch([_release("v3.0.0")])
+    c = uc.UpdateChecker("2.0.1", enabled=False, fetch=fetch, monotonic=clock)
+    try:
+        c.start()
+        first = c.request_operation().view
+        pair = (first.runtime_id, first.operation_id)
+        done = c.wait_operation(*pair, timeout=3)
+        fetch.error = uc._FetchError("timeout")
+        fetch.entered.clear()
+        fetch.gate.clear()
+        c.reset_to_defaults()
+        assert fetch.entered.wait(3)
+        window = c.window(*pair)
+        assert window.selected == done and window.active.operation_id != pair[1]
+        fetch.gate.set()
+        _wait_state(c, uc.OFFLINE)
+        window = c.window(*pair)
+        assert window.selected == window.answered == done != window.terminal
+        assert c.window("0" * 32, pair[1]).selected is None
+        fetch.error = None
+        c.reset_to_defaults()
+        _wait_state(c, uc.AVAILABLE)
+        assert c.window(*pair).selected is None
+    finally:
+        fetch.gate.set()
+        c.stop()
