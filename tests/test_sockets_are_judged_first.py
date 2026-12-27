@@ -2,7 +2,9 @@
 
 import ast
 import inspect
+import time
 from pathlib import Path
+from threading import Thread
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -16,6 +18,8 @@ from src.core.flash_engine import FlashEngine
 from src.security import web_auth
 from src.ui.web import app as webapp
 from src.ui.web import crack_file_api, tool_lines
+from src.ui.web import sockets as sockets_module
+from src.ui.web.sockets import STAGED
 
 
 @pytest.fixture(autouse=True)
@@ -113,7 +117,7 @@ def _socket_uses(tree):
     listeners = {child for node in ast.walk(tree)
                  if isinstance(node, ast.FunctionDef) and node.name == "_serve_owned"
                  for child in ast.walk(node)}
-    allowed = {"eio", "handlers", "shutdown", "disconnect", "enter_room", "get_environ",
+    allowed = {"eio", "handlers", "shutdown", "disconnect", "enter_room", "leave_room", "rooms", "get_environ",
                "not_handled", "manager"}
     imports = {"SocketIO", "emit", "join_room", "leave_room"}
     servers, forbidden = [], []
@@ -140,7 +144,7 @@ def _socket_uses(tree):
             if not isinstance(use, ast.Attribute) or use.attr not in allowed:
                 forbidden.append(node.lineno)
             elif use.attr == "manager" and getattr(parents[use], "attr", None) not in {
-                "is_connected", "get_participants",
+                "is_connected", "get_participants", "is_pre_connected", "pending_disconnect",
             }:
                 forbidden.append(node.lineno)
     return servers, forbidden
@@ -266,6 +270,108 @@ def test_handshake_error_refuses_once_and_releases_every_room(
     disconnect.assert_not_called()
 
 
+def test_a_page_in_its_handshake_is_not_gone(web):
+    manager = web.server.manager
+    web.server.environ["synthetic-page"] = {}
+    # Older Socket.IO has no such stage and connects at once.
+    sid = getattr(manager, "pre_connect", manager.connect)("synthetic-page", "/")
+    assert not web.sockets.gone(sid)
+    manager.pre_disconnect(sid, "/")
+    assert web.sockets.gone(sid)
+    manager.disconnect(sid, "/")
+    assert web.sockets.gone(sid)
+
+
+def _cut(web, sid):
+    """End the page's transport, as a closed tab does."""
+    server = web.server
+    server._handle_eio_disconnect(server.manager.eio_sid_from_sid(sid, "/"), "transport close")
+
+
+@pytest.mark.parametrize("stage", ["check", "taken", crack_file_api.HERE])
+def test_a_page_closed_during_its_handshake_leaves_nothing(web, monkeypatch, stage):
+    manager = web.server.manager
+    enter, valid, ended = manager.basic_enter_room, webapp.csrf_valid, []
+
+    def end(sid):
+        ended.append(sid)
+        _cut(web, sid)
+
+    def checking(*args):
+        if stage == "check" and not ended:
+            end(webapp.request.sid)
+        return valid(*args)
+
+    def entering(sid, namespace, room, eio_sid=None):
+        enter(sid, namespace, room, eio_sid=eio_sid)
+        if stage == room:
+            end(sid)
+
+    monkeypatch.setattr(webapp.gate_api, "made_here", lambda proxy: True)
+    monkeypatch.setattr(webapp, "csrf_valid", checking)
+    monkeypatch.setattr(manager, "basic_enter_room", entering)
+    web.connect()
+    sid, = ended
+    assert web.sockets.gone(sid)
+    assert not web.server.rooms(sid)
+    assert not _state(web, "_connected_sids")
+
+
+def test_a_page_closed_as_its_handshake_ends_is_forgotten_by_the_next(web, monkeypatch):
+    if not STAGED:
+        pytest.skip("this Socket.IO connects a page before its handler runs")
+    manager, ended = web.server.manager, []
+    connect = manager.connect
+
+    def connected(sid, namespace):
+        if not ended:
+            ended.append(sid)
+            _cut(web, sid)
+        return connect(sid, namespace)
+
+    monkeypatch.setattr(manager, "connect", connected)
+    web.connect()
+    assert web.sockets.gone(ended[0])
+    page = web.connect()
+    assert page.is_connected()
+    assert ended[0] not in _state(web, "_connected_sids")
+    assert len(_state(web, "_connected_sids")) == 1
+
+
+def test_a_page_that_connects_after_the_wait_hears_and_does_nothing(web, monkeypatch):
+    if not STAGED:
+        pytest.skip("this Socket.IO connects a page before its handler runs")
+    monkeypatch.setattr(sockets_module, "HANDSHAKE_WAIT", 0.0)
+    monkeypatch.setattr(webapp.gate_api, "made_here", lambda proxy: True)
+    manager = web.server.manager
+    connect, sids = manager.connect, []
+
+    def connected(sid, namespace):
+        sids.append(sid)
+        change = Thread(target=_change_password, args=(web,))
+        change.start()
+        change.join(10)
+        return connect(sid, namespace)
+
+    monkeypatch.setattr(manager, "connect", connected)
+    page = web.connect()
+    assert web.server.rooms(sids[0]) == [sids[0]]
+    page.get_received()
+    web.sockets.emit("serial_output", {"line": "private"})
+    web.sockets.emit("serial_output", {"line": "private"}, to=crack_file_api.HERE)
+    assert page.get_received() == []
+    page.emit("host_shell_open")
+    assert not web.shell.called
+
+
+def test_one_wait_serves_every_page_a_password_change_ends(web, monkeypatch):
+    monkeypatch.setattr(sockets_module, "HANDSHAKE_WAIT", 0.2)
+    monkeypatch.setattr(web.sockets, "connecting", lambda sid: True)
+    began = time.monotonic()
+    web.sockets.settle([str(number) for number in range(50)])
+    assert 0.2 <= time.monotonic() - began < 2
+
+
 @pytest.mark.parametrize("stage", ["check", "taken", crack_file_api.HERE, tool_lines.ELSEWHERE])
 def test_disconnect_during_handshake_leaves_no_membership(web, monkeypatch, stage):
     manager = web.server.manager
@@ -275,7 +381,11 @@ def test_disconnect_during_handshake_leaves_no_membership(web, monkeypatch, stag
 
     def end(sid):
         ended.append(sid)
-        web.server.disconnect(sid)
+        if web.sockets.connecting(sid):
+            # Socket.IO only marks a page that leaves while its connect handler runs.
+            manager.pre_disconnect(sid, "/")
+        else:
+            web.server.disconnect(sid)
 
     def checking(*args):
         if stage == "check" and not ended:
@@ -295,6 +405,49 @@ def test_disconnect_during_handshake_leaves_no_membership(web, monkeypatch, stag
     sid, = ended
     assert not page.is_connected()
     assert not web.server.rooms(sid)
+    assert not _state(web, "_connected_sids")
+
+
+@pytest.mark.parametrize("stage, wait", [
+    ("taken", 5.0), ("taken", 0.0), (crack_file_api.HERE, 0.0), ("accepted", 5.0),
+])
+def test_password_change_during_handshake_leaves_no_page(web, monkeypatch, stage, wait):
+    if stage == "accepted" and not STAGED:
+        pytest.skip("this Socket.IO connects a page before its handler runs")
+    manager = web.server.manager
+    changes = []
+    monkeypatch.setattr(sockets_module, "HANDSHAKE_WAIT", wait)
+
+    def change():
+        changes.append(Thread(target=_change_password, args=(web,)))
+        changes[0].start()
+        # The change has reached the sockets when it has taken this one off the list.
+        until = time.monotonic() + 5
+        while _state(web, "_connected_sids") and time.monotonic() < until:
+            time.sleep(0.005)
+        if not wait:
+            changes[0].join(10)
+
+    enter, connect = manager.basic_enter_room, manager.connect
+
+    def entering(sid, namespace, room, eio_sid=None):
+        enter(sid, namespace, room, eio_sid=eio_sid)
+        if stage == room:
+            change()
+
+    def connected(sid, namespace):
+        if stage == "accepted":
+            change()
+        return connect(sid, namespace)
+
+    monkeypatch.setattr(webapp.gate_api, "made_here", lambda proxy: True)
+    monkeypatch.setattr(manager, "basic_enter_room", entering)
+    monkeypatch.setattr(manager, "connect", connected)
+    page = web.connect()
+    changes[0].join(10)
+    assert not changes[0].is_alive()
+    assert not page.is_connected()
+    assert not list(manager.get_participants("/", "taken"))
     assert not _state(web, "_connected_sids")
 
 

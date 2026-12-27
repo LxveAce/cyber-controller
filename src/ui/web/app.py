@@ -387,8 +387,11 @@ def create_app(
                      if not csrf_valid(live_generation, gen)]
             for sid in stale:
                 _connected_sids.pop(sid, None)
+        socketio.settle(stale)
         for sid in stale:
             try:
+                if socketio.connecting(sid):
+                    socketio.shut_out(sid)
                 socketio.server.disconnect(sid, namespace="/")
             except Exception:  # noqa: BLE001 — a sid already gone is fine; keep sweeping the rest
                 log.debug("disconnect of stale socket %s failed (already gone?)", sid)
@@ -4862,6 +4865,9 @@ def create_app(
                                 request_log.where(bool(trusted_proxy_ips)))
                     _audit_counted("ws_reject_stale_gen")
                     return False
+                # No disconnect callback comes for a page that left as its handshake ended.
+                for left in [sid for sid in _connected_sids if socketio.gone(sid)]:
+                    del _connected_sids[left]
                 _connected_sids[request.sid] = sess_gen
             socketio.take(request.sid)
             if gate_api.made_here(bool(trusted_proxy_ips)):
@@ -4872,6 +4878,10 @@ def create_app(
             # Refusal makes Socket.IO remove any membership added after cleanup.
             if socketio.gone(request.sid):
                 return False
+            # A password change since the check above took this socket off the list.
+            with _sids_lock:
+                if request.sid not in _connected_sids:
+                    return False
             log.info("WebSocket client authenticated %s", request_log.where(bool(trusted_proxy_ips)))
             log.debug("WebSocket client authenticated as %s", session.get("user"))
             accepted = True

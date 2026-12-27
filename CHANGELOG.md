@@ -29,6 +29,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 ### Fixed
 
+- Changing the web password now also disconnects a page that is still signing in at that moment.
 - In small windows, Inventory and Health keep a full row of controls in view after a failed read, even at the largest text size.
 - A web page can send commands and receive live updates only after its connection passes the sign-in checks. If those checks fail, the app refuses the connection.
 
