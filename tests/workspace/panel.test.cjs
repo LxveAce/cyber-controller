@@ -9,6 +9,31 @@ const {open} = require("./panel-page.cjs");
 
 const PANEL = "section:has(> h2:text-is('Specimen'))";
 
+test("alternative panel reads retire each other and their descendants", async t => {
+  const check = await fixture(t, () => {
+    CCPanel.arrange("sample", "sample", {parts: [], steps: ["root", ["first", "second"], "next"]});
+    window.respond = id => id === "first"
+      ? new Promise(resolve => window.finish = resolve)
+      : {state: "done", result: id + " response"};
+    mount(["root", "first", "second", "next"].map(id => command(id)));
+  });
+  await check("only the current choice remains after a delayed reply", async page => {
+    const tap = id => page.locator("button[data-command=" + id + "]").tap();
+    const result = id => page.locator("[data-result=" + id + "]").textContent();
+    await tap("second");
+    await tap("next");
+    assert.equal(await result("next"), "next response");
+    await tap("first");
+    await page.waitForFunction(() => typeof window.finish === "function");
+    assert.equal(await result("second"), "");
+    assert.equal(await result("next"), "");
+    await tap("second");
+    await page.evaluate(() => finish({state: "done", result: "late"}));
+    assert.equal(await result("first"), "");
+    assert.equal(await result("second"), "second response");
+  }, {realClock: true});
+});
+
 test("dependent panel reads", async t => {
   const check = await fixture(t, () => {
     CCPanel.arrange("sample", "sample", {parts: [], steps: ["select", "detail"]});

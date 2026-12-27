@@ -57,6 +57,7 @@ Either file with no declared panel to name it stops the start, and so does a
 declared panel with the name of an extension.
 
 Alongside `parts`, optional `steps` lists read families in order. Editing or sending an earlier step clears later results and offers and discards their pending replies.
+An entry may list alternatives, as in `["pick", ["map", "table"], "detail"]`. Choosing one also clears its peers and discards their pending replies.
 Optional `unknown` maps command IDs to messages to show when the outcome is uncertain.
 
 A described control sends `CCPanel.resolve`'s request through the kit, which

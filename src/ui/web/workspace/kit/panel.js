@@ -36,7 +36,8 @@
     if (!spec || !Array.isArray(spec.parts)) throw new TypeError("An arrangement lists its parts.");
     specs.set(key, Object.freeze({
       parts: Object.freeze([...spec.parts]),
-      steps: Object.freeze([...(spec.steps || [])]),
+      steps: Object.freeze((spec.steps || []).map(step =>
+        Object.freeze(Array.isArray(step) ? [...step] : [step]))),
       unknown: Object.freeze({...spec.unknown})
     }));
   }
@@ -745,16 +746,20 @@
     // A later read in a sequence depends on the selection in each earlier one.
     // Retire its pending reply as well as the offers already drawn from it.
     const steps = specs.get(key)?.steps || [];
+    const depth = id => steps.findIndex(group => group.includes(id));
+    const dependent = level => level > 0 || (level === 0 && steps[0].length > 1);
     function resetSteps(id) {
-      const start = steps.indexOf(id);
+      const start = depth(id);
       if (start < 0) return;
       for (const family of families.values()) {
-        const sourced = steps.indexOf(family.carried?.step) >= start;
-        if (sourced) {
+        const level = depth(family.id);
+        const retire = dependent(level) && level >= start;
+        const sourced = depth(family.carried?.step) >= start;
+        if (sourced || (retire && family.id !== id && family.carried)) {
           family.carried = null;
           mark(family);
         }
-        if (!sourced && steps.indexOf(family.id) < Math.max(1, start)) continue;
+        if (!sourced && !retire) continue;
         family.reading = null;
         family.result = null;
         family.outcome.textContent = "";
@@ -932,7 +937,7 @@
       if (!command) return;
       const family = familyOf(command);
       const read = lane(id) === "read";
-      const step = steps.indexOf(command.family) > 0;
+      const step = dependent(depth(command.family));
       if (step && family.reading !== sent) return;
       if (outcome.state === "lost") {
         if (read && sent && family.reading === sent) afterRead(family, command, sent, outcome);
@@ -1876,7 +1881,7 @@
         for (const slot of placements) if (slot.part.choose) drawPlaced(slot);
         showFields();
         if (newer) {
-          if (steps.length) resetSteps(steps[0]);
+          if (steps.length) resetSteps(steps[0][0]);
           openReads();
         }
       },
