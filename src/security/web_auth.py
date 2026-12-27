@@ -25,13 +25,6 @@ from collections.abc import Callable
 from src.core.storage import paths
 from src.security.win_acl import owner_only, secure_dir
 
-_CONFIG_DIR = paths.root()
-_SECRET_KEY_FILE = _CONFIG_DIR / "web_secret.key"
-#: Persisted web password the user set from the UI: username + a salted scrypt hash (NEVER plaintext),
-#: owner-only (0600). Its presence means "the user picked a password here" and it wins over the env var
-#: and the one-time generated password so the in-app change actually takes effect.
-_WEB_AUTH_FILE = _CONFIG_DIR / "web_auth.json"
-
 #: Minimum length for a user-chosen web password. Short enough not to nag, long enough to matter on a
 #: LAN-exposed remote. The generated one-time password is far longer.
 MIN_PASSWORD_LEN = 8
@@ -48,25 +41,26 @@ def load_or_create_secret_key() -> bytes:
     invalidating every session)."""
     # Mode 0600 has no effect on Windows. A local user who
     # can read this key can forge authenticated session cookies for the web remote.
-    secure_dir(_CONFIG_DIR)
-    if _SECRET_KEY_FILE.exists():
+    secret_file = paths.file("web-secret")
+    secure_dir(secret_file.parent)
+    if secret_file.exists():
         try:
-            data = _SECRET_KEY_FILE.read_bytes()
+            data = secret_file.read_bytes()
             if len(data) >= 32:
                 return data
         except OSError:
             pass
     key = os.urandom(32)
-    fd = os.open(str(_SECRET_KEY_FILE), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    fd = os.open(str(secret_file), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
         with os.fdopen(fd, "wb") as fh:
             fh.write(key)
     finally:
         try:
-            os.chmod(_SECRET_KEY_FILE, 0o600)
+            os.chmod(secret_file, 0o600)
         except OSError:
             pass
-    owner_only(_SECRET_KEY_FILE)
+    owner_only(secret_file)
     return key
 
 
@@ -176,13 +170,17 @@ _SALT_LEN = 16
 _HASH_LEN = 32
 
 
+# Persisted web password the user set from the UI: username + a salted scrypt hash (NEVER plaintext),
+# owner-only (0600). Its presence means "the user picked a password here" and it wins over the env var
+# and the one-time generated password so the in-app change actually takes effect.
 def load_stored_credentials() -> tuple[str, bytes, bytes] | None:
     """Load a UI-set password from ``web_auth.json`` as ``(username, salt, hash)``, or None if there is
     no saved password OR the record is structurally invalid (bad JSON, wrong types, empty/short salt or
     hash, or KDF params this build can't reproduce). We never fail OPEN on a bad file — an invalid
     record is ignored and CC falls through to the env / one-time path, never to blank credentials."""
+    auth_file = paths.file("web-auth")
     try:
-        raw = _WEB_AUTH_FILE.read_text("utf-8")
+        raw = auth_file.read_text("utf-8")
     except (OSError, ValueError):
         # ValueError covers UnicodeDecodeError — a binary/garbled file is a corrupt record, not a crash.
         return None
@@ -237,12 +235,13 @@ def _new_generation() -> str:
 def _write_record(username: str, salt: bytes, hashed: bytes) -> None:
     """Atomically persist a pre-derived credential record (temp file → fsync → ``os.replace``), owner-only
     (0600). Raises on any failure, cleaning up the temp file — never leaves a torn/partial file."""
-    secure_dir(_CONFIG_DIR)
+    auth_file = paths.file("web-auth")
+    secure_dir(auth_file.parent)
     payload = json.dumps({
         "v": 1, "username": username, "salt": salt.hex(), "hash": hashed.hex(),
         "n": _SCRYPT_N, "r": _SCRYPT_R, "p": _SCRYPT_P,
     })
-    tmp = _WEB_AUTH_FILE.with_name(_WEB_AUTH_FILE.name + ".tmp-" + os.urandom(4).hex())
+    tmp = auth_file.with_name(auth_file.name + ".tmp-" + os.urandom(4).hex())
     try:
         fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
@@ -254,14 +253,14 @@ def _write_record(username: str, salt: bytes, hashed: bytes) -> None:
         except OSError:
             pass
         owner_only(tmp)
-        os.replace(str(tmp), str(_WEB_AUTH_FILE))  # atomic swap into place
+        os.replace(str(tmp), str(auth_file))  # atomic swap into place
     except BaseException:
         try:
             os.remove(str(tmp))
         except OSError:
             pass
         raise
-    owner_only(_WEB_AUTH_FILE)  # owner-only NTFS ACL on Windows
+    owner_only(auth_file)  # owner-only NTFS ACL on Windows
 
 
 def save_web_password(username: str, password: str) -> None:
@@ -291,8 +290,9 @@ def apply_web_password(creds: "WebCredentials", new_password: str, username: str
 def _unlink_web_auth_file() -> bool:
     """Delete ``web_auth.json``; True if a file was removed, False if none existed (both idempotent
     success). Raises OSError on a real failure (permission/I/O). Caller must hold ``_cred_lock``."""
+    auth_file = paths.file("web-auth")
     try:
-        _WEB_AUTH_FILE.unlink()
+        auth_file.unlink()
         return True
     except FileNotFoundError:
         return False  # already absent — idempotent success, nothing removed
@@ -329,7 +329,8 @@ def clear_and_rotate(creds: "WebCredentials") -> tuple[bool, str]:
 
 
 def has_stored_password() -> bool:
-    return _WEB_AUTH_FILE.exists()
+    auth_file = paths.file("web-auth")
+    return auth_file.exists()
 
 
 def resolve_web_credentials(
@@ -343,8 +344,9 @@ def resolve_web_credentials(
     deployment trivially accessible). The saved-in-app password wins so that changing it from the UI
     actually takes effect without touching environment variables — the thing users found confusing.
     """
+    auth_file = paths.file("web-auth")
     stored = load_stored_credentials()
-    if stored is None and _WEB_AUTH_FILE.exists():
+    if stored is None and auth_file.exists():
         log.warning("Saved web password file is present but invalid (bad schema/KDF) — ignoring it and "
                     "using the env / one-time password. Set a new one in Settings -> Remote Access.")
     if stored is not None:

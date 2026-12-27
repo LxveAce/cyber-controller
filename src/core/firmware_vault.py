@@ -11,13 +11,11 @@ from pathlib import Path
 from src.core import local_paths
 from src.core.storage import paths
 
-_DEFAULT_VAULT_DIR = paths.dir("firmware-vault")
-
 
 def configured_vault_dir() -> Path:
     """Resolve the firmware-cache directory from ``settings['vault']['dir']``.
 
-    A blank/missing setting (or any read error) falls back to :data:`_DEFAULT_VAULT_DIR`.
+    A blank/missing setting (or any read error) falls back to the app's firmware vault.
     The import is lazy to avoid a settings<->vault import cycle.
     """
     raw = None
@@ -28,7 +26,7 @@ def configured_vault_dir() -> Path:
         raw = None
     if raw and str(raw).strip():
         return Path(str(raw).strip()).expanduser()
-    return _DEFAULT_VAULT_DIR
+    return paths.dir("firmware-vault")
 
 
 def vault_dir_problem(raw: str) -> str | None:

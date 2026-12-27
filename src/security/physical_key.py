@@ -51,7 +51,6 @@ KEY_FILENAME = ".cyber-controller-key.json"
 #: The name a new key is written under until it takes the key file's place.
 STAGED_KEY_FILENAME = KEY_FILENAME + ".new"
 _KEY_NOTE = "Cyber Controller physical key — keep this USB safe; do not share."
-_CONFIG_DIR = paths.root()
 
 # scrypt work factors (interactive-unlock grade; matches encrypted_storage).
 _N, _R, _P, _DKLEN = 2 ** 15, 8, 1, 32
@@ -77,7 +76,7 @@ _OPEN_BYTES = 32
 
 
 def _config_path() -> Path:
-    return paths.file("gate", root=_CONFIG_DIR)
+    return paths.file("gate")
 
 
 def _scrypt(data: bytes, salt: bytes) -> bytes:

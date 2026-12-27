@@ -33,8 +33,6 @@ from src.core.storage import paths
 
 log = logging.getLogger(__name__)
 
-_DEFAULT_MACROS_DIR = paths.dir("macros")
-
 _VARIABLE_PATTERN = re.compile(r"\{\{(\w+)\}\}")
 _INPUT = re.compile(r"""(["']?)\{\{\w+\}\}\1\s*""")
 _GENERATED_INPUT = re.compile(r"\{\{(SECRET_\d+)\}\}")
@@ -883,7 +881,7 @@ class MacroRecorder:
     """
 
     def __init__(self, macros_dir: Path | None = None) -> None:
-        self.macros_dir = macros_dir or _DEFAULT_MACROS_DIR
+        self.macros_dir = macros_dir or paths.dir("macros")
         self.macros_dir.mkdir(parents=True, exist_ok=True)
 
         self._lock = threading.Lock()

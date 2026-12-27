@@ -116,20 +116,17 @@ def _row(place: str, kind: str) -> Place:
     return row
 
 
-def resolve[P: PurePath](environ: Mapping[str, str], home: P, *, root: P | None = None
-                         ) -> AppPaths[P]:
+def resolve[P: PurePath](environ: Mapping[str, str], home: P) -> AppPaths[P]:
     """The paths for *environ* and *home*, which are all this reads. Every path is of the home's
-    kind. With *root* given, ``CC_DATA_DIR`` is not read and nothing but the kind is taken from
-    *home*.
+    kind.
 
     Raises:
         RootRefused: ``CC_DATA_DIR`` is not the full path of a folder.
         RootOutside: the root lies outside ``CC_DATA_WITHIN``.
     """
     kind = type(home)
-    if root is None:
-        chosen = _chosen_root(environ, kind)
-        root = home / ROOT_NAME if chosen is None else chosen
+    chosen = _chosen_root(environ, kind)
+    root = home / ROOT_NAME if chosen is None else chosen
     within = _within(environ, kind)
     _require_within(root, within)
     return AppPaths(root, _moved(environ, kind), within)
@@ -166,7 +163,7 @@ def _require_within(root: PurePath, within: tuple[PurePath, ...]) -> None:
                           f"that {WITHIN_VARIABLE} names")
 
 
-def current(*, root: Path | None = None) -> AppPaths[Path]:
+def current() -> AppPaths[Path]:
     """The app's paths as the environment and the home are now.
 
     The home is asked for only when nothing else says where the root is: the system may name none.
@@ -174,8 +171,12 @@ def current(*, root: Path | None = None) -> AppPaths[Path]:
     Raises:
         HomeUnknown: the root is the folder in the home, and there is no home.
     """
-    given = chosen_root() if root is None else root
-    return resolve(os.environ, _home() if given is None else given, root=given)
+    given = chosen_root()
+    if given is None:
+        return resolve(os.environ, _home())
+    within = _within(os.environ, Path)
+    _require_within(given, within)
+    return AppPaths(given, _moved(os.environ, Path), within)
 
 
 def _home() -> Path:
@@ -188,10 +189,10 @@ def _home() -> Path:
             "instead.") from error
 
 
-def _find(place: str, kind: str, root: Path | None) -> Path:
+def _find(place: str, kind: str) -> Path:
     # A place with a path of its own does not need the root, and so not the home either.
     own = _moved(os.environ, Path).get(_row(place, kind).name)
-    return current(root=root)._path(place, kind) if own is None else own
+    return current()._path(place, kind) if own is None else own
 
 
 def root() -> Path:
@@ -204,14 +205,14 @@ def chosen_root() -> Path | None:
     return _chosen_root(os.environ, Path)
 
 
-def dir(place: str, *, root: Path | None = None) -> Path:
+def dir(place: str) -> Path:
     """The folder called *place* in ``PLACES``."""
-    return _find(place, "dir", root)
+    return _find(place, "dir")
 
 
-def file(place: str, *, root: Path | None = None) -> Path:
+def file(place: str) -> Path:
     """The file called *place* in ``PLACES``."""
-    return _find(place, "file", root)
+    return _find(place, "file")
 
 
 def kept(name: str) -> Path:

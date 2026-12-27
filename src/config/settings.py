@@ -171,9 +171,6 @@ DEFAULTS: dict[str, Any] = {
     "_disclaimer_ack": False,
 }
 
-SETTINGS_DIR = paths.root()
-SETTINGS_PATH = SETTINGS_DIR / "settings.json"
-
 # Coordinates reads and writes inside this process. Other processes and callers holding an old
 # full snapshot still need their own conflict handling.
 _WRITE_LOCK = threading.RLock()
@@ -257,20 +254,22 @@ _WRITTEN: set[Path] = set()
 def _not_to_write(refused: OSError) -> None:
     """Note that the system refused the settings file, so nothing is written over it and what is
     set from now on is kept in memory until the app closes."""
-    _NOT_TO_WRITE[SETTINGS_PATH] = refused.strerror or str(refused)
+    settings_file = paths.file("settings")
+    _NOT_TO_WRITE[settings_file] = refused.strerror or str(refused)
     log.warning("settings.json could not be opened (%s). It is not written over, and what is "
                 "set now holds until the app closes.", refused)
 
 
 def _read_saved(*, record_refusal: bool = True) -> Any:
     """The saved settings, None if absent, or a marker for unreadable or refused files."""
+    settings_file = paths.file("settings")
     try:
-        with open(SETTINGS_PATH, "r", encoding="utf-8") as fh:
+        with open(settings_file, "r", encoding="utf-8") as fh:
             saved = json.load(fh)
     except FileNotFoundError:
         return None
     except OSError as exc:
-        if record_refusal and SETTINGS_PATH not in _NOT_TO_WRITE:
+        if record_refusal and settings_file not in _NOT_TO_WRITE:
             _not_to_write(exc)
         return _REFUSED
     except ValueError:
@@ -293,17 +292,18 @@ def saved_serial_port() -> str | None:
 def _set_aside() -> bool:
     """Move the unreadable settings file to ``settings.unreadable-<time>.json`` beside it, under a
     name no file has, and keep it to the person's account. Called with the write lock held."""
+    settings_file = paths.file("settings")
     stamp = time.strftime("%Y%m%d_%H%M%S")
-    kept, count = SETTINGS_PATH.with_name(f"settings.unreadable-{stamp}.json"), 1
+    kept, count = settings_file.with_name(f"settings.unreadable-{stamp}.json"), 1
     while kept.exists():
         count += 1
-        kept = SETTINGS_PATH.with_name(f"settings.unreadable-{stamp}_{count}.json")
+        kept = settings_file.with_name(f"settings.unreadable-{stamp}_{count}.json")
     try:
-        os.rename(SETTINGS_PATH, kept)
+        os.rename(settings_file, kept)
     except FileNotFoundError:
         return True
     except OSError as exc:
-        if SETTINGS_PATH not in _NOT_TO_WRITE:
+        if settings_file not in _NOT_TO_WRITE:
             _not_to_write(exc)
         return False
     try:
@@ -311,8 +311,8 @@ def _set_aside() -> bool:
     except OSError as exc:
         log.debug("chmod 0600 on the kept settings failed: %s", exc)
     owner_only(kept)
-    _KEPT_AS[SETTINGS_PATH] = kept.name
-    _SAVED_AFTER_RECOVERY.discard(SETTINGS_PATH)
+    _KEPT_AS[settings_file] = kept.name
+    _SAVED_AFTER_RECOVERY.discard(settings_file)
     log.warning("settings.json could not be read. It was kept as %s, and the defaults are in use.",
                 kept.name)
     return True
@@ -327,9 +327,10 @@ def load_settings() -> dict[str, Any]:
     cannot write over it, and the defaults are used. An UnconfirmedSettings result cannot
     be used to rebuild a list or map because its saved entries are still unknown.
     """
+    settings_file = paths.file("settings")
     with _WRITE_LOCK:
         saved = _read_saved()
-        previous = _LAST_SETTINGS.get(SETTINGS_PATH)
+        previous = _LAST_SETTINGS.get(settings_file)
         if saved is _REFUSED and (previous is None or isinstance(previous, UnconfirmedSettings)):
             # Release even a caller's recursive acquisition while waiting for the file.
             threading.Condition(_WRITE_LOCK).wait(timeout=0.25)
@@ -340,16 +341,16 @@ def load_settings() -> dict[str, Any]:
             if saved is _UNREADABLE:
                 saved = None if _set_aside() else _REFUSED
         if saved is _REFUSED:
-            if SETTINGS_PATH in _LAST_SETTINGS:
-                return copy.deepcopy(_LAST_SETTINGS[SETTINGS_PATH])
+            if settings_file in _LAST_SETTINGS:
+                return copy.deepcopy(_LAST_SETTINGS[settings_file])
             return UnconfirmedSettings(_defaults_copy())
-        _NOT_TO_WRITE.pop(SETTINGS_PATH, None)
+        _NOT_TO_WRITE.pop(settings_file, None)
         current = _defaults_copy() if saved is None else _deep_merge(DEFAULTS, saved)
-        pending = _PENDING_EDITS.get(SETTINGS_PATH)
+        pending = _PENDING_EDITS.get(settings_file)
         if pending is not None:
             changes, reset = pending
             current = _deep_merge(_defaults_copy() if reset else current, copy.deepcopy(changes))
-        _LAST_SETTINGS[SETTINGS_PATH] = copy.deepcopy(current)
+        _LAST_SETTINGS[settings_file] = copy.deepcopy(current)
         return current
 
 
@@ -360,16 +361,17 @@ _UNSAVED = ("Some settings are still in memory. Save any setting before closing 
 def problem() -> str | None:
     """What a person is told while this run has set the settings file aside, or may not write
     it, else None."""
-    refused = _NOT_TO_WRITE.get(SETTINGS_PATH)
+    settings_file = paths.file("settings")
+    refused = _NOT_TO_WRITE.get(settings_file)
     if refused is not None:
         return ("Your settings could not be opened, so they are not written over. What you set "
                 f"now holds until the app closes. The system said: {refused}.")
-    if SETTINGS_PATH in _PENDING_EDITS:
+    if settings_file in _PENDING_EDITS:
         return _UNSAVED
-    kept = _KEPT_AS.get(SETTINGS_PATH)
+    kept = _KEPT_AS.get(settings_file)
     if kept is None:
         return None
-    if SETTINGS_PATH in _SAVED_AFTER_RECOVERY:
+    if settings_file in _SAVED_AFTER_RECOVERY:
         return (f"Your settings could not be read. They were kept as {kept}, "
                 "and a new settings file has since been saved. Review the current choices below.")
     return (f"Your settings could not be read. They were kept as {kept}, "
@@ -378,14 +380,15 @@ def problem() -> str | None:
 
 def recovery_outcome() -> dict[str, str] | None:
     """Describe a damaged settings file without returning any saved values."""
+    settings_file = paths.file("settings")
     with _WRITE_LOCK:
-        if SETTINGS_PATH in _NOT_TO_WRITE:
+        if settings_file in _NOT_TO_WRITE:
             return {"state": "run_only", "message":
                     "The settings file could not be opened. Changes made here last only until this app closes."}
-        if SETTINGS_PATH in _PENDING_EDITS:
+        if settings_file in _PENDING_EDITS:
             return {"state": "run_only", "message": _UNSAVED}
-        if SETTINGS_PATH in _KEPT_AS:
-            if SETTINGS_PATH in _SAVED_AFTER_RECOVERY:
+        if settings_file in _KEPT_AS:
+            if settings_file in _SAVED_AFTER_RECOVERY:
                 return {"state": "saved", "message":
                         "A new settings file was saved after the damaged file was kept. Review the choices below."}
             return {"state": "defaults", "message":
@@ -396,8 +399,9 @@ def recovery_outcome() -> dict[str, str] | None:
 def last_change_written() -> bool:
     """Whether the last change of the settings was written to the settings file, and does not
     only hold until the app closes."""
-    return (SETTINGS_PATH not in _PENDING_EDITS
-            and (SETTINGS_PATH not in _NOT_TO_WRITE or SETTINGS_PATH in _WRITTEN))
+    settings_file = paths.file("settings")
+    return (settings_file not in _PENDING_EDITS
+            and (settings_file not in _NOT_TO_WRITE or settings_file in _WRITTEN))
 
 
 def save_settings(settings: dict[str, Any]) -> None:
@@ -420,22 +424,23 @@ def patch_settings(changes: dict[str, Any], *, reset: bool = False) -> dict[str,
     save_settings calls aren't transactional. The lock doesn't coordinate other
     processes.
     """
+    settings_file = paths.file("settings")
     with _WRITE_LOCK:
         current = load_settings()
-        if SETTINGS_PATH in _NOT_TO_WRITE and not isinstance(current, UnconfirmedSettings):
+        if settings_file in _NOT_TO_WRITE and not isinstance(current, UnconfirmedSettings):
             current = load_settings()
         committed = _deep_merge(DEFAULTS if reset else current, changes)
-        if SETTINGS_PATH in _NOT_TO_WRITE:
-            previous, previous_reset = _PENDING_EDITS.get(SETTINGS_PATH, ({}, False))
+        if settings_file in _NOT_TO_WRITE:
+            previous, previous_reset = _PENDING_EDITS.get(settings_file, ({}, False))
             held = _deep_merge({} if reset else previous, copy.deepcopy(changes), pending=True)
-            _PENDING_EDITS[SETTINGS_PATH] = (held, reset or previous_reset)
+            _PENDING_EDITS[settings_file] = (held, reset or previous_reset)
         else:
             _save_settings_unlocked(committed)
-            _WRITTEN.add(SETTINGS_PATH)
-            if SETTINGS_PATH in _KEPT_AS:
-                _SAVED_AFTER_RECOVERY.add(SETTINGS_PATH)
-            _PENDING_EDITS.pop(SETTINGS_PATH, None)
-        _LAST_SETTINGS[SETTINGS_PATH] = copy.deepcopy(committed)
+            _WRITTEN.add(settings_file)
+            if settings_file in _KEPT_AS:
+                _SAVED_AFTER_RECOVERY.add(settings_file)
+            _PENDING_EDITS.pop(settings_file, None)
+        _LAST_SETTINGS[settings_file] = copy.deepcopy(committed)
         return dict(committed)
 
 
@@ -466,11 +471,12 @@ def reset_settings() -> tuple[dict[str, Any], list[str], int]:
 
 
 def _save_settings_unlocked(settings: dict[str, Any]) -> None:
+    settings_file = paths.file("settings")
     merged = _deep_merge(DEFAULTS, settings)
     # Windows needs an owner-only ACL because chmod cannot enforce these permissions.
-    secure_dir(SETTINGS_DIR)
+    secure_dir(settings_file.parent)
 
-    tmp_path = SETTINGS_PATH.with_suffix(".json.tmp")
+    tmp_path = settings_file.with_suffix(".json.tmp")
     try:
         with open(tmp_path, "w", encoding="utf-8") as fh:
             json.dump(merged, fh, indent=2)
@@ -483,13 +489,13 @@ def _save_settings_unlocked(settings: dict[str, Any]) -> None:
             os.chmod(tmp_path, stat.S_IRUSR | stat.S_IWUSR)
         except OSError as exc:
             log.debug("chmod 0600 on settings failed: %s", exc)
-        os.replace(tmp_path, SETTINGS_PATH)
+        os.replace(tmp_path, settings_file)
     except BaseException:
         with contextlib.suppress(OSError):
             os.remove(tmp_path)
         raise
     try:
-        os.chmod(SETTINGS_PATH, stat.S_IRUSR | stat.S_IWUSR)
+        os.chmod(settings_file, stat.S_IRUSR | stat.S_IWUSR)
     except OSError as exc:
         log.debug("chmod 0600 on settings failed: %s", exc)
-    owner_only(SETTINGS_PATH)
+    owner_only(settings_file)

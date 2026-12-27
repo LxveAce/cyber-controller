@@ -27,9 +27,6 @@ from src.version import __version__, parse_recorded_version, parse_version
 
 log = logging.getLogger(__name__)
 
-# Overridable for tests.
-_CONFIG_DIR = paths.root()
-
 # Files that mark a *real* existing install (not just an empty/auto-created dir).
 _STATE_MARKERS = (
     "settings.json", "access_gate.json", "vault.hdr.json", "vault.enc",
@@ -80,12 +77,12 @@ def snapshot() -> VersionState:
 
 
 def config_dir() -> Path:
-    return _CONFIG_DIR
+    return paths.root()
 
 
 def _field_dir(place: str) -> Path:
     """The folder *place*, made on first use. A caller gets the path when it cannot be made, too."""
-    path = paths.dir(place, root=config_dir())
+    path = paths.dir(place)
     try:
         path.mkdir(parents=True, exist_ok=True)
     except OSError:
@@ -128,11 +125,11 @@ def qm_import_dir() -> Path:
 
 
 def _version_file() -> Path:
-    return _CONFIG_DIR / ".installed_version"
+    return config_dir() / ".installed_version"
 
 
 def has_existing_state() -> bool:
-    d = _CONFIG_DIR
+    d = config_dir()
     if not d.is_dir():
         return False
     return any((d / m).exists() for m in _STATE_MARKERS)
@@ -219,14 +216,15 @@ def installed_version() -> str | None:
 
 def record_version(v: str = __version__) -> None:
     try:
-        _CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-        _version_file().write_text(v, encoding="utf-8")
+        version_file = _version_file()
+        version_file.parent.mkdir(parents=True, exist_ok=True)
+        version_file.write_text(v, encoding="utf-8")
     except Exception:
         log.debug("could not record installed version", exc_info=True)
 
 
 def _kept_copies_file() -> Path:
-    return _CONFIG_DIR / ".kept_copies"
+    return config_dir() / ".kept_copies"
 
 
 def kept_copies() -> dict[str, str]:
@@ -264,8 +262,9 @@ def record_kept_copy(sha256: str, version: str = __version__) -> None:
     name."""
     older = next((entry for entry in kept_copies().items() if entry[0] != sha256), None)
     record = {sha256: version, **({older[0]: older[1]} if older else {})}
-    _CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    _kept_copies_file().write_text(json.dumps(record), encoding="utf-8")
+    copies_file = _kept_copies_file()
+    copies_file.parent.mkdir(parents=True, exist_ok=True)
+    copies_file.write_text(json.dumps(record), encoding="utf-8")
 
 
 def classify(current: str = __version__, stored: str | object = "__auto__") -> str:
@@ -293,7 +292,7 @@ def backup_config_dir() -> Path | None:
     """Rename the config directory with a timestamp for a fresh start and return the backup
     path. Nothing is destroyed. Move it back to restore the installation.
     """
-    d = _CONFIG_DIR
+    d = config_dir()
     if not d.is_dir():
         return None
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")

@@ -40,9 +40,6 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 _KEY_ENTRY = "secure_container_key"
-_DIR = paths.dir("secure")
-
-_MACRO_DIR = _DIR / "macros"
 _MAX_MACRO_CIPHERTEXT_BYTES = 256 * 1024 + 50
 _MAX_MACRO_SCAN = 512
 _MAX_MACRO_ENTRIES = 64
@@ -74,7 +71,11 @@ def enabled() -> bool:
 
 
 def container_dir() -> Path:
-    return _DIR
+    return paths.dir("secure")
+
+
+def _macro_dir() -> Path:
+    return container_dir() / "macros"
 
 
 def entry_path(category: str, name: str) -> Path:
@@ -121,7 +122,7 @@ def _safe_cat(category: str) -> str:
 
 
 def _path(category: str, name: str) -> Path:
-    return _DIR / _safe_cat(category) / (os.path.basename(name) + ".enc")
+    return container_dir() / _safe_cat(category) / (os.path.basename(name) + ".enc")
 
 
 def is_container_path(path: Any) -> bool:
@@ -133,7 +134,7 @@ def is_container_path(path: Any) -> bool:
     if p.suffix != ".enc":
         return False
     try:
-        p.relative_to(_DIR.resolve())
+        p.relative_to(container_dir().resolve())
         return True
     except ValueError:
         return False
@@ -170,7 +171,7 @@ def _classify_legacy_mutation(path: Path) -> tuple[Path, bool, bool]:
             ):
                 raise ValueError("ambiguous Windows legacy path")
 
-        root = _resolve_legacy_path(_DIR)
+        root = _resolve_legacy_path(container_dir())
         entry = _resolve_legacy_path(path.parent) / path.name
         try:
             info = entry.lstat()
@@ -263,7 +264,7 @@ def list_names(category: str) -> list[str]:
     """Base names of the entries stored in *category* (empty if the container is sealed/absent)."""
     if _container_key() is None:
         return []
-    d = _DIR / _safe_cat(category)
+    d = container_dir() / _safe_cat(category)
     if not d.is_dir():
         return []
     return sorted(p.name[: -len(".enc")] for p in d.glob("*.enc"))
@@ -296,7 +297,7 @@ class _MacroDefinitionStore:
         return self._storage
 
     def entry_id(self, filename: str) -> str:
-        root = os.fsencode(os.path.normcase(os.path.abspath(_MACRO_DIR)))
+        root = os.fsencode(os.path.normcase(os.path.abspath(_macro_dir())))
         return hashlib.sha256(
             b"macro-definition-secure-v1\0" + root + b"\0" + os.fsencode(filename)).hexdigest()
 
@@ -308,17 +309,19 @@ class _MacroDefinitionStore:
                 or os.name == "nt" and (
                     ":" in filename or PureWindowsPath(filename).is_reserved())):
             raise StorageUnavailable("editor entry name unavailable")
-        editor_directory(_MACRO_DIR, missing_ok=True)
-        return _MACRO_DIR / filename
+        folder = _macro_dir()
+        editor_directory(folder, missing_ok=True)
+        return folder / filename
 
     def entries(self, *, creating: bool = False) -> list[tuple[str, str]]:
         from src.security.encrypted_storage import editor_directory
 
         self._require_scope()
-        if not editor_directory(_MACRO_DIR, missing_ok=True):
+        folder = _macro_dir()
+        if not editor_directory(folder, missing_ok=True):
             return []
         names = []
-        with os.scandir(_MACRO_DIR) as entries:
+        with os.scandir(folder) as entries:
             for number, entry in enumerate(entries, 1):
                 if number > _MAX_MACRO_SCAN or (creating and number == _MAX_MACRO_SCAN):
                     raise StorageUnavailable("editor directory scan limit exceeded")

@@ -41,7 +41,6 @@ from src.security.encrypted_storage import (
 from src.security.macro_storage_owner import StorageUnavailable, storage_fence
 from src.security.win_acl import owner_only, secure_dir
 
-_DEFAULT_DIR = paths.root()
 _HDR_NAME = "vault.hdr.json"   # keyslots + salt + check token (no secrets, no DEK in the clear)
 _DATA_NAME = "vault.enc"       # AES-256-GCM(DEK) over the JSON payload
 _CHECK_TOKEN = b"cyber-controller-vault-v1"
@@ -95,7 +94,7 @@ class JoinInDoubt(Exception):
 
 
 def _dir() -> Path:
-    return paths.dir("vault", root=_DEFAULT_DIR)
+    return paths.dir("vault")
 
 
 _MAX_EDITOR_HEADER_BYTES = 64 * 1024

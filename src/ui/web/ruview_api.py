@@ -17,6 +17,7 @@ from flask import jsonify, request
 
 from src.config import settings as app_settings
 from src.core import recording_ledger
+from src.core.storage import paths
 from src.integrations.ruview import client
 from src.integrations.ruview.client import RuViewError, Server
 
@@ -221,7 +222,7 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
     # The server has no recorder status query. We only know what start and stop
     # reported for the current server address.
     recorder: dict = {"active": None}
-    ledger = recording_ledger.Ledger(app_settings.SETTINGS_DIR / "ruview-starts.json")
+    ledger = recording_ledger.Ledger(paths.file("ruview-starts"))
 
     def saved(view) -> tuple[str, str]:
         section = view.get("ruview")
