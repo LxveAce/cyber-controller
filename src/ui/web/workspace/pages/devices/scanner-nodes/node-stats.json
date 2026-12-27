@@ -2,5 +2,5 @@
   "version": 1,
   "extends": "scanner-nodes",
   "name": "node-stats",
-  "title": "Boards · Survey and delivery"
+  "title": "Reading board counts"
 }

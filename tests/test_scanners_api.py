@@ -9,7 +9,6 @@ from src.core.cross_comm_hub import CrossCommHub
 from src.core.qmnode import hub, registry, wire
 from src.ui.web import scanners_api
 
-
 BOARD = "012345abcdef"
 API = "/api/scanners/"
 

@@ -15,10 +15,10 @@ PORT = "fixture"
 MAC = "02:00:00:00:00:01"
 
 
-def test_scanner_page_discovers_the_board_report():
+def test_scanner_page_discovers_the_count_guide():
     page, = (item for item in discover() if item["slug"] == "scanner-nodes")
     assert "pages/devices/scanner-nodes/node-stats.js" in page["extensions"]
-    assert {"name": "node-stats", "title": "Boards · Survey and delivery"} in page["panels"]
+    assert {"name": "node-stats", "title": "Reading board counts"} in page["panels"]
 
 
 def hello(key):

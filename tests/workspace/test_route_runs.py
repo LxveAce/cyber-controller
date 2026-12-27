@@ -58,7 +58,8 @@ def test_read_without_opening_board_editor(tmp_path):
         def post(**changes):
             return desk.client.post(INVOKE, headers=desk.headers, json=event | changes)
 
-        assert desk.client.get("/api/scanners/state").json["loaded"] is False
+        state = desk.client.get("/api/scanners/state").json
+        assert state["loaded"] and {n["id"] for n in state["nodes"]} == {EAST, WEST}
         assert desk.app.test_client().post(INVOKE, json=event).status_code == 401
         assert desk.client.post(INVOKE, json=event).status_code == 403
         assert post(revision=event["revision"] + 1).status_code == 409
