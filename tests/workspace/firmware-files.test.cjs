@@ -25,7 +25,7 @@ test('Firmware owns the files pane and the registry protects every consequential
   const registry = createRegistry(snapshot, catalog);
   const current = { documentId: 'files', revision: 2, context: 'document', role: 'operator',
     host: 'browser', capabilities: {} };
-  assert.equal(manifest.commands.length, 13);
+  assert.equal(manifest.commands.length, 10);
   for (const item of manifest.commands) {
     assert.equal(item.page, 'firmware');
     const event = { documentId: 'files', revision: 2, registryRevision: 'sample', id: item.id,
@@ -92,8 +92,6 @@ async function mountSample({ snapshot, catalog }) {
   const stores = {
     '/api/backups': { backups: [{ name: 'baseline.bin', chip: 'Sample A', label: 'Before update',
       size: 65536, size_detected: false, taken: '2026-01-02', sha256: 'a1'.repeat(32) }] },
-    '/api/downloads': { storage_warning: 'Recovery copy pending. Check storage.',
-      downloads: [{ name: 'display.bin', release: '2.0', label: 'Display', size: 2048 }] },
     '/api/firmware-files': { files: [{ name: 'display-test.bin', kind: 'app', chip: 'Sample A',
       version: '1.2', size: 4096 }, { name: 'map.hex', kind: 'intel hex', size: 120 }] },
   };
@@ -116,12 +114,6 @@ async function mountSample({ snapshot, catalog }) {
       if (window.failRefresh === url) throw Error('Unavailable');
       return structuredClone(stores[url]);
     },
-    async post(url, body) {
-      calls.push([url, body]);
-      if (url === '/api/firmware-updates') return { firmwares: [{ firmware: 'Display',
-        kept: ['2.0'], said: 'New release available', current: false }], unknown: ['other.bin'] };
-      throw Error(url);
-    },
     async compareBackup(request) {
       calls.push(['comparison', request]);
       return { verified: true, target_match: true, issues: [], changed: [{ start: 32, end: 36 }],
@@ -132,10 +124,6 @@ async function mountSample({ snapshot, catalog }) {
       if (window.delay) return new Promise(resolve => { window.finish = resolve; });
       return { name: 'layout.uf2', kind: 'uf2', size: 1024, sha256: 'b2'.repeat(32),
         ranges: [{ start: 0, end: 256 }, { start: 512, end: 768 }] };
-    },
-    async remove(url) {
-      calls.push([url]);
-      return { deleted: url.split('/').at(-1) };
     },
     async boardJob(url, body, channel) {
       calls.push([url, body, channel]);
@@ -276,15 +264,13 @@ test('offline shell exercises selections, all commands, consent, progress, acces
     await panel.getByLabel('Stored firmware files').selectOption('map.hex');
     assert.ok(await action('flash').isDisabled());
     assert.equal(await action('coverage').count(), 0);
-    await confirm('updates');
-    assert.match(await panel.innerText(), /New release available/);
     await page.evaluate(() => { window.cancelPick = false; });
     await action('choose').click();
     await confirm('keep');
     assert.match(await panel.innerText(), /Kept as layout.uf2/);
-    await confirm('forget');
+    for (const id of ['downloads', 'updates', 'forget']) assert.equal(await action(id).count(), 0);
     assert.deepEqual(await page.evaluate(() => calls.map(c => c[0]).filter(url => url.endsWith('.bin') ||
-      url.endsWith('.hex'))), ['/api/downloads/display.bin']);
+      url.endsWith('.hex'))), []);
     assert.doesNotMatch(JSON.stringify(await page.evaluate(() => calls)), /synthetic-private/);
 
     for (const [width, height] of [[1024, 768], [512, 384], [360, 640]]) {

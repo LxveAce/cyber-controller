@@ -76,33 +76,6 @@
       "outputs": [{"type": "firmware-files", "redact": ["path", "ref", "label"]}]
     },
     {
-      "id": "firmware-files.downloads", "label": "Refresh", "page": "firmware",
-      "menuPath": ["Tools", "Devices", "Firmware", "Files", "Kept downloads", "Refresh"], "shortcut": null,
-      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
-      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "firmware-files.downloads",
-      "requestSchema": {}, "confirmation": "none",
-      "outputs": [{"type": "firmware-files", "redact": ["path", "ref", "label"]}]
-    },
-    {
-      "id": "firmware-files.forget", "label": "Remove", "page": "firmware",
-      "menuPath": ["Tools", "Devices", "Firmware", "Files", "Kept downloads", "Remove"], "shortcut": null,
-      "dangerClass": ["ERASES"], "qualifiers": [], "prerequisites": [],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "firmware-files.forget",
-      "requestSchema": {"name": "string"}, "confirmation": "required",
-      "outputs": [{"type": "firmware-files", "redact": ["path", "ref", "label"]}]
-    },
-    {
-      "id": "firmware-files.updates", "label": "Check for updates", "page": "firmware",
-      "menuPath": ["Tools", "Devices", "Firmware", "Files", "Firmware updates", "Check for updates"], "shortcut": null,
-      "dangerClass": ["SHARES"], "qualifiers": [], "prerequisites": [],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "firmware-files.updates",
-      "requestSchema": {}, "confirmation": "required",
-      "outputs": [{"type": "firmware-files", "redact": ["path", "ref", "label"]}]
-    },
-    {
       "id": "firmware-files.erase", "label": "Erase board", "page": "firmware",
       "menuPath": ["Tools", "Devices", "Firmware", "Files", "Board", "Erase board"], "shortcut": null,
       "dangerClass": ["ERASES"], "qualifiers": [], "prerequisites": [],

@@ -23,7 +23,7 @@ test("check and review a saved file from the Files pane with touch", async t => 
         await page.locator("#workspace").evaluate((node, value) => node.dataset.textSize = value, size);
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         if (process.env.BOARDFILES_PROOF) {
-          await page.screenshot({path: process.env.BOARDFILES_PROOF + "/" + width + "-" + size + "-note.png"});
+          await page.screenshot({path: process.env.BOARDFILES_PROOF + "/" + width + "-" + size + "-files.png"});
         }
         for (const control of [action("files"), first.locator("td").first(), action("check"), action("delete")]) {
           const box = await control.boundingBox();
@@ -48,6 +48,38 @@ test("check and review a saved file from the Files pane with touch", async t => 
         else assert.ok(erase.x >= check.x + check.width - 1);
       }
     }
+    await action("forget").waitFor();
+    assert.equal(await action("downloads").innerText(), "Refresh downloads");
+    assert.match(await panel.innerText(), /Offline flashing uses kept downloads\./);
+    assert.ok(invokes.some(e => e.id === "firmware-files.downloads"));
+    assert.ok(!invokes.some(e => e.id === "firmware-files.updates"));
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({width, height: 900});
+      for (const size of ["normal", "largest"]) {
+        await page.locator("#workspace").evaluate((node, value) => node.dataset.textSize = value, size);
+        await panel.locator('[data-result="firmware-files.downloads"]').evaluate(node =>
+          node.scrollIntoView({block: "center", inline: "nearest"}));
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        if (process.env.BOARDFILES_PROOF) {
+          await page.screenshot({path: process.env.BOARDFILES_PROOF + "/" + width + "-" + size + "-downloads.png"});
+        }
+        const name = panel.locator('[data-result="firmware-files.downloads"] tbody td').first();
+        assert.equal(await name.innerText(), "sample.bin");
+        const item = await name.boundingBox();
+        const button = await action("forget").boundingBox();
+        assert.ok(item.x >= 0 && item.x + item.width <= button.x && button.x + button.width <= width + 1);
+      }
+    }
+    await action("updates").tap();
+    assert.match(await dialog.innerText(), /sample.bin.*Ask GitHub/s);
+    await decide("Cancel");
+    await action("updates").tap();
+    await decide("Confirm");
+    await panel.getByText(/latest release, asked/).first().waitFor();
+    await action("forget").tap();
+    assert.match(await dialog.innerText(), /need to download it again/);
+    await decide("Confirm");
+    await panel.getByText("No kept downloads.", {exact: true}).first().waitFor();
     await action("check").tap();
     await panel.getByText("Matches the saved SHA-256.", {exact: true}).waitFor();
     await action("delete").tap();
@@ -76,7 +108,7 @@ test("check and review a saved file from the Files pane with touch", async t => 
     await sent;
     assert.equal(invokes.at(-1).id, "firmware-files.files");
     assert.deepEqual(invokes.filter(e => e.decision).map(e => e.id),
-      ["firmware-files.remove", "firmware-files.delete"]);
+      ["firmware-files.updates", "firmware-files.forget", "firmware-files.remove", "firmware-files.delete"]);
     assert.deepEqual(errors, []);
   } catch (error) {
     console.log(errors, invokes.map(e => [e.id, e.status, e.reply.error]),

@@ -4,7 +4,6 @@
   const stores = {
     backups: ['/api/backups', 'Completed backups'],
     files: ['/api/firmware-files', 'Stored firmware files'],
-    downloads: ['/api/downloads', 'Kept download list'],
   };
   const jobs = {
     backup: ['/api/backup', 'backup_progress', 'backup'],
@@ -16,20 +15,17 @@
   const reviews = {
     backup: ['Make backup', 'Save the entire flash on this computer. The copy can contain private data.'],
     restore: ['Restore backup', 'Overwrite everything on the selected board. Check the chip and backup first. Restore compatibility is unknown.'],
-    forget: ['Remove the kept download', 'You may need to download it again before flashing.'],
     keep: ['Bring in file', 'Save a local copy under a safe name.'],
-    updates: ['Check for updates', 'Ask GitHub for the latest release of each known firmware kept here. This shares which releases you check.'],
     flash: ['Confirm file flash', 'Overwrite firmware. You cannot undo a write in progress.'],
     erase: ['Erase everything on the board', 'Erase the entire flash. This cannot be undone.'],
     detect: ['Detection overwrites the firmware', 'The temporary panel probe replaces the current firmware. Flash working firmware again afterward.'],
   };
   const targets = {
     restore: 'backups',
-    flash: 'files', forget: 'downloads',
+    flash: 'files',
   };
   const providers = {
-    backups: 'get', downloads: 'get', updates: 'post',
-    forget: 'remove',
+    backups: 'get',
   };
   const local = new Set(['backups', 'backup', 'restore',
     'detect', 'choose', 'inspect', 'keep']);
@@ -79,8 +75,6 @@
   }
 
   function details(store, row) {
-    if (store === 'downloads') return join([row.label || row.firmware, row.release, row.build,
-      row.chip, bytes(row.size), row.when || 'Date unknown']);
     if (store === 'backups') return join([row.label, row.chip || unknown, bytes(row.size), row.taken,
       capacity(row), 'SHA-256 ' + (row.sha256 || unknown)]);
     return join([row.kind || unknown, row.chip || unknown, 'Version ' + (row.version || unknown),
@@ -212,16 +206,6 @@
     command(write, 'flash', flashResult);
     const hint = add(files.box, 'p', '', 'ws-secondary');
 
-    const downloads = section('Kept downloads', 'downloads');
-    const storage = add(downloads.box, 'div', '', 'ws-warning');
-    storage.setAttribute('role', 'alert');
-    list(downloads, 'downloads');
-    command(line(downloads.box), 'forget', downloads.output);
-    add(downloads.box, 'p', 'Offline flashing uses kept downloads. The old Firmware Vault setting leaves earlier files in place.', 'ws-secondary');
-    const updates = section('Firmware updates', 'updates');
-    const releases = add(updates.box, 'ul');
-    releases.setAttribute('aria-label', 'Firmware update list');
-
     function selected(store) {
       const list = lists[store];
       return list.rows.get(list.select.value);
@@ -252,7 +236,7 @@
       if (previous && !map.has(previous)) select.selectedIndex = -1;
       else if (previous) select.value = previous;
       output.textContent = rows.length ? stores[store][1] + ' · ' + rows.length :
-        store === 'downloads' ? 'No kept downloads.' : 'No ' + stores[store][1].toLowerCase() + '.';
+        'No ' + stores[store][1].toLowerCase() + '.';
       describe(store);
     }
 
@@ -378,8 +362,7 @@
         request.port && identity.textContent, request.name, request.label,
         request.name && details(targets[action], selected(targets[action])),
         action === 'keep' && join([incoming.name, bytes(incoming.size)]),
-        action === 'flash' && (request.place ? 'As supplied at ' + request.place : 'Automatic placement'),
-        action === 'updates' && [...lists.downloads.rows.keys()].join(', ')]);
+        action === 'flash' && (request.place ? 'As supplied at ' + request.place : 'Automatic placement')]);
       consequence.textContent = reviews[action][1];
       accept.textContent = join([item.label, risk]);
       dialog.showModal();
@@ -403,7 +386,6 @@
         if (snapshot !== current || busy !== ticket || destroyed) return;
         if (!Array.isArray(data[store])) throw Error('Missing file list');
         populate(store, data[store]);
-        if (store === 'downloads') storage.textContent = data.storage_warning || '';
       } catch (error) {
         if (!destroyed && snapshot === current && ticket === busy) failed(store, error, output);
       }
@@ -476,21 +458,6 @@
           chosen.textContent = 'Kept as ' + data.name;
           await load('files', ticket);
         }
-      } else if (action === 'updates') {
-        releases.replaceChildren();
-        const data = await current.post('/api/firmware-updates', {});
-        if (busy !== ticket) return;
-        for (const row of data.firmwares) add(releases, 'li', join([row.firmware, row.kept.join(', '), row.said]));
-        for (const name of data.unknown) add(releases, 'li', name + ' · Firmware unknown');
-        output.textContent = releases.children.length ? data.firmwares.filter(row => row.current === true).length +
-          ' of ' + data.firmwares.length + ' known releases current.' : 'No firmware kept.';
-      } else if (action === 'forget') {
-        const store = targets[action];
-        const data = await current.remove(stores[store][0] + '/' + encodeURIComponent(request.name));
-        if (busy !== ticket) return;
-        if (data.deleted !== request.name) throw Error('Unconfirmed removal');
-        await load(store, ticket);
-        if (busy === ticket) output.textContent = 'Removed ' + request.name + '. ' + output.textContent;
       }
     }
 
@@ -505,7 +472,6 @@
       }
       if (stores[action]) {
         populate(action, []);
-        if (action === 'downloads') storage.textContent = '';
       }
       if (error?.status === 429) output.textContent = 'Request limit reached. Try again later.';
       else if (error?.status === 409) output.textContent = 'Busy or refused. Refresh before retrying.';
@@ -541,7 +507,6 @@
       label.value = address.value = '';
       for (const store of Object.keys(stores)) populate(store, []);
       for (const el of body.querySelectorAll('[role=status], [role=alert]')) el.textContent = '';
-      releases.replaceChildren();
       identity.textContent = '';
     }
 
@@ -579,7 +544,6 @@
       body.hidden = false;
       board.box.hidden = backups.box.hidden = current.role !== 'operator';
       choose.hidden = write.hidden = current.role !== 'operator';
-      updates.box.hidden = current.role !== 'operator';
       render();
       for (const store of Object.keys(stores)) {
         if (next.revision !== current.revision || body.hidden || destroyed) return;

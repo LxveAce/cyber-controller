@@ -11,12 +11,22 @@ from typing import Annotated, NamedTuple
 
 from flask import request as http_request
 
-from src.core import backup, firmware_coverage, firmware_files, kept_files
+from src.core import (
+    backup,
+    downloads,
+    firmware_coverage,
+    firmware_files,
+    flash_core,
+    kept_builds,
+    kept_files,
+    releases,
+)
 from src.core.flash_core import _sha256_file
 from src.core.redaction import Known, redact
 
 from ..kit.commands import (
     ERASES,
+    SHARES,
     Key,
     Need,
     Offer,
@@ -32,6 +42,7 @@ from ..kit.listing import listed
 panel = Panel("firmware", "boardfiles", "Saved files", scope="firmware-files", above="wire-board-fit")
 MENU = ("Tools", "Devices", "Firmware", "Files")
 BACKUPS = (*MENU, "Board backups")
+KEPT = (*MENU, "Kept downloads")
 OWN = (*MENU, "Your firmware files")
 LOCAL = (Need("local", "Use this computer with remote access off."),)
 DOCUMENT = ("document",)
@@ -148,7 +159,7 @@ class Entry:
 
     @property
     def paths(self):
-        return (self.path, self.path + ".meta") if self.store == "Backup" else (self.path,)
+        return (self.path, self.path + ".meta") if self.store != "Firmware" else (self.path,)
 
     def subject(self, *, final_digests=None):
         # Confirmation resolves subjects twice. Only reuse a digest on the same
@@ -186,13 +197,18 @@ def _identity(call, store, name):
 def _entry(call, store, row):
     name = row["name"]
     saved = store == "Backup"
-    path = (backup if saved else firmware_files).path_of(name)
+    if store == "Download":
+        path = os.path.join(downloads.folder(), name)
+    else:
+        path = (backup if saved else firmware_files).path_of(name)
     if path is None:
         return None
     stamp = _stamp(path)
-    if stamp is None:
+    if stamp is None or not S_ISREG(stamp.mode):
         return None
-    stamps = (stamp, _stamp(path + ".meta")) if saved else (stamp,)
+    stamps = (stamp,) if store == "Firmware" else (stamp, _stamp(path + ".meta"))
+    if store == "Download" and (not stamps[1] or not S_ISREG(stamps[1].mode)):
+        return None
     identity = _identity(call, store, name)
     key = identity + "." + _hash([identity, call.revision, row, stamps])
     if saved:
@@ -200,6 +216,8 @@ def _entry(call, store, row):
         when = (f"{taken[:4]}-{taken[4:6]}-{taken[6:8]} {taken[9:11]}:{taken[11:13]}"
                 if re.fullmatch(r"[0-9]{8}_[0-9]{6}", taken) else "Date unknown")
         item = "#" + identity[:9]
+    elif store == "Download":
+        item, when = _clean(name), row["when"] or "Date unknown"
     else:
         item = _clean(name)
         when = datetime.fromtimestamp(row["arrived"], UTC).strftime("%Y-%m-%d %H:%M UTC")
@@ -251,11 +269,15 @@ def files(call, request: Browse) -> Files:
 
 
 def _selected(call, request):
-    saved = call.command["id"] != "firmware-files.remove"
-    store, source = ("Backup", backup) if saved else ("Firmware", firmware_files)
+    store, source = {
+        "firmware-files.check": ("Backup", backup.known),
+        "firmware-files.delete": ("Backup", backup.known),
+        "firmware-files.remove": ("Firmware", firmware_files.known),
+        "firmware-files.forget": ("Download", _downloads),
+    }[call.command["id"]]
     identity = request.key.split(".")[0]
     try:
-        for row in source.known():
+        for row in source():
             if _identity(call, store, row["name"]) == identity:
                 entry = _entry(call, store, row)
                 if entry is None:
@@ -287,12 +309,15 @@ def _subjects(call, request):
 
 def _review(call, request):
     entry = _selected(call, request)
-    warning = ("Delete the backup and its record from this computer. This cannot be undone."
-               if entry.store == "Backup" else "Remove this local copy. This cannot be undone.")
+    warning = {
+        "Backup": "Delete the backup and its record from this computer. This cannot be undone.",
+        "Firmware": "Remove this local copy. This cannot be undone.",
+        "Download": "You may need to download it again before flashing.",
+    }[entry.store]
     return f"{entry.item} ({entry.stamps[0].size} bytes, {entry.when})\n{warning}"
 
 
-def _erase(call, request, source):
+def _erase(call, request, discard):
     entry = _selected(call, request)
     final_digests = {}
 
@@ -301,16 +326,16 @@ def _erase(call, request, source):
             raise Refused("stale", CHANGED)
 
     try:
-        removed = source.delete(entry.name, guard=guard)
+        removed = discard(entry.name, guard=guard)
     except kept_files.NotDeleted as error:
         raise Refused("conflict", _clean(str(error).replace(entry.name, entry.item))) from error
-    except OSError as error:
+    except (OSError, downloads.Refused) as error:
         raise Refused("conflict", UNREADABLE) from error
     if not removed:
         raise Refused("missing", f"{entry.item} is already gone. Refresh the list.")
     if final_digests:
         call.audit("workspace_file_removed", digest=_hash(final_digests))
-    if source is backup:
+    if entry.store != "Firmware":
         try:
             remains = _stamp(entry.path + ".meta") is not None
         except OSError:
@@ -323,13 +348,13 @@ def _erase(call, request, source):
 @panel.action("firmware-files.delete", ERASES, label="Delete", menu_path=(*BACKUPS, "Delete"),
               context=DOCUMENT, needs=LOCAL, subjects=_subjects, review=_review)
 def delete(call, request: Pick) -> Gone:
-    return _erase(call, request, backup)
+    return _erase(call, request, backup.delete)
 
 
 @panel.action("firmware-files.remove", ERASES, label="Remove", menu_path=(*OWN, "Remove"),
               context=DOCUMENT, subjects=_subjects, review=_review)
 def remove(call, request: Pick) -> Gone:
-    return _erase(call, request, firmware_files)
+    return _erase(call, request, firmware_files.delete)
 
 
 @panel.query("firmware-files.coverage", label="Check offline firmware coverage", menu=OWN,
@@ -338,3 +363,141 @@ def coverage(call, request: Browse) -> Coverage:
     rows = [Definition(profile=row["id"], **row) for row in firmware_coverage.offline_coverage()]
     return Coverage(sum(row.status == "Verified offline" for row in rows), len(rows),
                     listed(rows, request.sift))
+
+
+@dataclass(frozen=True)
+class Build:
+    id: str
+    name: str
+    firmware: str
+    release: str
+    build: str
+    chip: str
+    size: Annotated[int, Shown(unit="B")]
+    when: str
+    forget: Annotated[Offer | None, Shown(label="Remove")]
+
+
+@dataclass(frozen=True)
+class Downloads:
+    warning: Annotated[str, Shown(label="", tone="warning")]
+    updates: Offer | None
+    rows: Annotated[Paged[Build], Shown(label="Kept downloads", empty="")]
+    note: Annotated[str, Shown(label="")] = "Offline flashing uses kept downloads."
+
+
+@dataclass(frozen=True)
+class Batch:
+    key: Annotated[Key, re.compile(r"[a-f0-9]{64}"), Shown(hidden=True)]
+
+
+@dataclass(frozen=True)
+class Release:
+    firmware: str
+    kept: list[str]
+    said: str
+    current: bool
+
+
+@dataclass(frozen=True)
+class Updates:
+    current: int
+    total: int
+    results: Annotated[list[Release], Shown(empty="")]
+    unknown: Annotated[list[str], Shown(label="", empty="")]
+
+
+def _downloads():
+    return kept_builds.inventory()["downloads"]
+
+
+def _batch_key(call, rows, profiles):
+    destinations = {}
+    for name, profile in profiles.items():
+        cfg = getattr(profile, "cfg", {})
+        destinations[name] = (getattr(profile, "repo", None), cfg.get("resolver"),
+                              cfg.get("resolver_params", {}))
+    builds = sorted((row["name"], row["firmware"], row["release"]) for row in rows)
+    return _hash([call.document_id, builds, destinations])
+
+
+def _builds(call, rows):
+    for row in rows:
+        entry = _entry(call, "Download", row)
+        if entry:
+            yield entry, row
+
+
+LIST_ERROR = "Cannot list downloads. Check storage and refresh."
+
+
+@panel.query("firmware-files.downloads", label="Refresh downloads", menu=KEPT, context=DOCUMENT, load="open")
+def inventory(call, request: Browse) -> Downloads:
+    operator = call.access.role == "operator"
+    try:
+        data = kept_builds.inventory()
+        builds = list(_builds(call, data["downloads"]))
+    except OSError:
+        return Downloads(LIST_ERROR, None, listed([], request.sift))
+    warning = data.get("storage_warning", "")
+    if not builds:
+        warning = (warning + " No kept downloads.").strip()
+    rows = [row for _, row in builds]
+    offer = None
+    if operator:
+        offer = updates.offer(key=_batch_key(call, rows, kept_builds.profiles_for(rows)))
+    shown = [Build(entry.key.split(".")[0], entry.item, _clean(row["firmware"]),
+                   _clean(row["release"]), _clean(row["build"]), _clean(row["chip"]),
+                   row["size"], entry.when, forget.offer(key=entry.key) if operator else None)
+             for entry, row in builds]
+    return Downloads(warning, offer, listed(shown, request.sift))
+
+
+@panel.action("firmware-files.forget", ERASES, label="Remove", menu_path=(*KEPT, "Remove"),
+              context=DOCUMENT, subjects=_subjects, review=_review)
+def forget(call, request: Pick) -> Gone:
+    return _erase(call, request, flash_core.delete_download)
+
+
+def _batch(call, request):
+    try:
+        rows = [row for _, row in _builds(call, _downloads())]
+    except OSError as error:
+        raise Refused("conflict", LIST_ERROR) from error
+    profiles = kept_builds.profiles_for(rows)
+    if _batch_key(call, rows, profiles) != request.key:
+        raise Refused("stale", "Kept downloads changed. Refresh and review again.")
+    return rows, profiles
+
+
+def _update_subjects(call, request):
+    _batch(call, request)
+    return (Subject("updates", request.key),)
+
+
+def _update_review(call, request):
+    rows, _ = _batch(call, request)
+    names = [f"{_clean(row['name'])} ({_clean(row['firmware']) or 'Firmware unknown.'})"
+             for row in rows]
+    return "\n".join([*names, "Ask GitHub for the latest release of each known firmware kept here. "
+                      "This shares which releases you check."])
+
+
+def _failure(why, firmware):
+    if why.said or why.why in (releases.PROFILE, releases.NO_NETWORK):
+        return "Release unknown. Check the connection and try again."
+    return why.reason(firmware)
+
+
+@panel.action("firmware-files.updates", SHARES, label="Check for updates",
+              menu_path=(*MENU, "Firmware updates", "Check for updates"), context=DOCUMENT,
+              subjects=_update_subjects, review=_update_review)
+def updates(call, request: Batch) -> Updates:
+    rows, profiles = _batch(call, request)
+    answer = kept_builds.compare(rows, profiles=profiles, failure=_failure)
+    results = [Release(_clean(row["firmware"]), list(map(_clean, row["kept"])),
+                       _clean(row["said"]), row["current"]) for row in answer["firmwares"]]
+    unknown = [f"{_clean(name)}. Firmware unknown." for name in answer["unknown"]]
+    if not rows:
+        unknown.append("No firmware kept.")
+    return Updates(sum(result.current for result in results), len(results), results, unknown)
