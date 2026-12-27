@@ -10,6 +10,7 @@ from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from uuid import UUID
 
 import pytest
 
@@ -41,15 +42,12 @@ def _in_folder(job, ending, monkeypatch, tmp_path):
         if (ending == "raises-outside" and type(error) is RuntimeError
                 and str(error) == "Copy interrupted"):
             return
-        if (job.startswith("pi-image") and ending in PI_EXCEPTIONS
-                and isinstance(error, (OSError, ValueError))):
-            return
         pytest.fail(f"{job}/{ending}: unexpected {error!r}")
 
-    monkeypatch.setattr(flash_engine.log, "exception", check_exception)
     # Keep only one image and medium at a time, even during a full record update.
     with TemporaryDirectory(dir=tmp_path) as folder:
         if job == "uf2":
+            monkeypatch.setattr(flash_engine.log, "exception", check_exception)
             return _uf2(ending, monkeypatch, Path(folder))
         return _drive_image(job, ending, monkeypatch, Path(folder))
 
@@ -204,10 +202,11 @@ HOLDS = {
         nothing=("no-permission", "mounts-not-listed", "mounts-refused", "mounts-not-read",
                  "unmount-not-started", "unmount-refused", "unmount-timed-out",
                  "still-mounted", "drive-held",
-                 "not-opened", "not-a-disk", "another-size", "another-id", "first-write-fails"),
+                 "not-opened", "not-a-disk", "another-size", "another-id",
+                 "gpt-id-changed", "first-write-fails"),
         part=("short-write", "later-write-short"),
         full=("flush-fails", "written", "read-back-raises", "read-back-not-started",
-              "read-back-refused")),
+              "read-back-refused", "short-read", "short-read-not-read-back")),
     "pi-image-macos": _images(
         nothing=("unmount-not-started", "unmount-refused", "not-opened", "not-a-disk"),
         part=("short-write",),
@@ -216,30 +215,123 @@ HOLDS = {
         nothing=("volume-not-opened", "volume-not-locked", "not-opened", "id-not-read",
                  "not-rewound", "another-id", "first-write-fails"),
         part=("short-write", "later-write-fails"),
-        full=("flush-fails", "written", "read-back-not-opened", "read-back-cut")),
+        full=("flush-fails", "written", "read-back-not-opened", "read-back-cut",
+              "read-back-differs", "partial-sector", "partial-sector-not-read-back")),
     "os-image": _images(
-        nothing=("not-confirmed", "other-drive", "image-changed", "write-refused",
+        nothing=("not-confirmed", "other-drive", "image-changed", "size-changed", "write-refused",
                  "write-failed-before-open", "not-opened", "another-id", "first-write-fails",
                  "windows-another-id", "windows-first-write-fails", "empty-image"),
         part=("raises-after-open", "write-failed"),
         full=("read-back-raises", "written", "image-changed-later", "read-back-differs")),
     "tails-image": _images(
-        nothing=("write-refused", "signature-refused", "empty-image"),
+        nothing=("not-confirmed", "write-refused", "signature-refused", "empty-image"),
         part=("write-failed",),
         full=("read-back-raises", "read-back-differs", "written", "no-digest",
               "image-changed-later")),
 }
 
-PI_EXCEPTIONS = {
-    "other-drive", "download-failed", "image-gone", "drive-not-listed", "system-drive",
-    "no-identity", "drive-changed", "not-removable", "over-256-gb", "too-large",
-    "no-permission", "mounts-not-listed", "mounts-refused", "mounts-not-read",
-    "unmount-not-started", "unmount-refused", "unmount-timed-out", "still-mounted",
-    "drive-held", "not-opened", "not-a-disk", "another-size", "another-id", "first-write-fails",
-    "short-write", "later-write-short", "flush-fails", "read-back-raises", "id-not-read",
-    "not-rewound",
+# Regeneration must reject a different failure even when the engine would catch it too.
+_ID_MISMATCH = ValueError("app read a different identity for this drive than the one confirmed; "
+                          "the medium signature did not match; nothing was written")
+_CHANGED = ValueError("image changed after verification; prepare it again")
+_SHORT = OSError("short raw write; drive is incomplete")
+_OPEN = OSError(5, "Open failed")
+_WRITE = OSError(5, "Write failed")
+_READ = OSError(5, "Read-back failed")
+_REFUSED = ValueError("refusing to write to non-removable drive: DRIVE")
+_CONFIRM = ValueError("flash requires confirmed=True — the entire target USB will be erased")
+
+LOGGED = {
+    "pi-image": {
+        "other-drive": ValueError("the chosen drive is 'DRIVE', not 'OTHER-DRIVE'"),
+        "download-failed": OSError(5, "Download failed"),
+        "image-gone": FileNotFoundError("image not found: IMAGE"),
+        "drive-not-listed": ValueError("device 'DRIVE' not found once among detected removable "
+                                       "drives — re-scan first"),
+        "system-drive": ValueError("refusing a system or boot drive: DRIVE"),
+        "no-identity": ValueError("drive identity is unavailable"),
+        "drive-changed": ValueError("drive identity changed since selection"),
+        "not-removable": _REFUSED,
+        "over-256-gb": ValueError("refusing to write: drive size 275951648768 "
+                                  "exceeds 256 GB limit"),
+        "too-large": ValueError("refusing to write: image is 4196352 bytes but target card Card is "
+                                "only 1024 bytes — it will not fit. Use a larger card or "
+                                "a smaller image."),
+    },
+    "pi-image-linux": {
+        "no-permission": PermissionError("Writing an OS image needs this app to run with "
+                                         "administrator rights on this system."),
+        "mounts-not-listed": ValueError("could not list the mounts on DRIVE: [Errno 5] Cannot "
+                                        "list mounts; nothing was written"),
+        "mounts-refused": ValueError("could not list the mounts on DRIVE: Listing refused; "
+                                     "nothing was written"),
+        "mounts-not-read": ValueError("could not read the mounts on DRIVE: Expecting value: "
+                                      "line 1 column 1 (char 0); nothing was written"),
+        "unmount-not-started": ValueError("could not unmount PARTITION at MOUNT: [Errno 5] "
+                                          "Cannot start unmount; nothing was written"),
+        "unmount-refused": ValueError("could not unmount PARTITION at MOUNT: Unmount refused; "
+                                      "nothing was written"),
+        "unmount-timed-out": ValueError("could not unmount PARTITION at MOUNT: Command "
+                                        "'['umount', 'MOUNT']' timed out after 10 seconds; "
+                                        "nothing was written"),
+        "still-mounted": ValueError("still mounted after unmounting: PARTITION at MOUNT; "
+                                    "nothing was written"),
+        "drive-held": ValueError("DRIVE is mounted or held by the system; nothing was written"),
+        "not-opened": _OPEN,
+        "not-a-disk": ValueError("DRIVE is not a block device; nothing was written"),
+        "another-size": ValueError("DRIVE holds 8192 bytes as opened, but the chosen drive "
+                                   "held 8388608; nothing was written"),
+        "another-id": _ID_MISMATCH,
+        "gpt-id-changed": _ID_MISMATCH,
+        "first-write-fails": _WRITE,
+        "short-write": _SHORT,
+        "later-write-short": _SHORT,
+        "flush-fails": OSError(5, "Flush failed"),
+        "read-back-raises": _READ,
+    },
+    "pi-image-macos": {
+        "unmount-not-started": ValueError("could not unmount DRIVE: [Errno 5] Cannot start "
+                                          "unmount; nothing was written"),
+        "unmount-refused": ValueError("could not unmount DRIVE: Unmount refused; "
+                                      "nothing was written"),
+        "not-opened": _OPEN,
+        "not-a-disk": ValueError("RAW-DRIVE is not a raw disk device; nothing was written"),
+        "short-write": _SHORT,
+    },
+    "pi-image-windows": {
+        "id-not-read": OSError("could not read the medium signature through its write handle"),
+        "not-rewound": OSError("could not reset the write handle after checking the medium"),
+        "another-id": _ID_MISMATCH,
+    },
 }
 
+RAISED = {
+    "pi-image": {"not-confirmed": ValueError("flash_sd_image requires confirmed=True — "
+                                             "the entire target drive will be erased")},
+    "os-image": {
+        "not-confirmed": _CONFIRM,
+        "other-drive": ValueError("the chosen drive is 'DRIVE', not 'OTHER-DRIVE'; "
+                                  "nothing was written"),
+        "image-changed": _CHANGED,
+        "size-changed": _CHANGED,
+        "write-refused": _REFUSED,
+        "raises-after-open": _SHORT,
+        "read-back-raises": _READ,
+        "not-opened": _OPEN,
+        "another-id": _ID_MISMATCH,
+        "first-write-fails": _WRITE,
+        "windows-another-id": _ID_MISMATCH,
+    },
+    "tails-image": {
+        "not-confirmed": _CONFIRM,
+        "write-refused": _REFUSED,
+        "read-back-raises": _READ,
+        "signature-refused": ValueError("GPG signature is NOT valid for the Tails signing key "
+                                        "— refusing to write."),
+    },
+}
+
+MEDIUM_SIZE = 8 << 20
 WRITE_SIZE = 4 << 20
 # Distinct sectors expose a second write that repeats or overwrites the first one.
 IMAGE = b"".join(i.to_bytes(4, "little") * 128 for i in range(WRITE_SIZE // 512 + 4))
@@ -266,14 +358,21 @@ class FakeDrive:
         self.file = tmp_path / "medium"
         self.image = tmp_path / "image.img"
         self.data = b"" if fails == "empty-image" else IMAGE
-        header = bytearray(b"\xcc" * (8 << 20))
+        if fails in ("partial-sector", "partial-sector-not-read-back"):
+            self.data = IMAGE[:WRITE_SIZE + 1536] + b"\x7f"
+        self.padding = bytes(-len(self.data) % 512) if system == "Windows" else b""
+        header = bytearray(b"\xcc" * 1024)
         header[440:444] = bytes.fromhex("78563412" if fails != "another-id" else "12345678")
         header[510:512] = b"\x55\xaa"
+        disk_id = "12345678"
+        if fails == "gpt-id-changed":
+            disk_id = "01234567-89ab-cdef-8012-3456789abcde"
+            header[512:520] = b"EFI PART"
+            header[568:584] = UUID("fedcba98-7654-4321-8123-456789abcdef").bytes_le
         self.original = bytes(header)
-        self.file.write_bytes(header)
-        size = {"too-large": 1024, "over-256-gb": 257 << 30}.get(fails, len(header))
+        size = {"too-large": 1024, "over-256-gb": 257 << 30}.get(fails, MEDIUM_SIZE)
         card = dict(device=self.device, name="Card", size=size, removable=True,
-                    identity="reader", disk_id="12345678", volume_paths=list(VOLUMES))
+                    identity="reader", disk_id=disk_id, volume_paths=list(VOLUMES))
         self.target = sd.DriveTarget.from_card(card)
         card.update({
             "system-drive": {"system": True},
@@ -305,9 +404,14 @@ class FakeDrive:
                                 raising=False)
             monkeypatch.setattr(sd.os, "fdopen", self._fdopen)
             if fails != "not-a-disk":
-                actual = 8192 if fails == "another-size" else len(header)
+                actual = 8192 if fails == "another-size" else MEDIUM_SIZE
                 monkeypatch.setattr(sd, "_device_size", lambda fd, path: actual)
             monkeypatch.setattr(sd.os, "fsync", self._fsync)
+
+    def _make_medium(self):
+        if not self.file.exists():
+            self.original = self.original.ljust(MEDIUM_SIZE, b"\xcc")
+            self.file.write_bytes(self.original)
 
     def close(self):
         if self.fd is not None:
@@ -320,7 +424,7 @@ class FakeDrive:
     def holds(self) -> str:
         if not self.sent:
             return "nothing"
-        return "all" if self.written == len(self.data) else "part"
+        return "all" if self.written == len(self.data) + len(self.padding) else "part"
 
     def check_contents(self, job, ending):
         assert self.fd is None, "Drive descriptor left open"
@@ -334,6 +438,7 @@ class FakeDrive:
         if expected == "nothing":
             length = 0
         elif expected == "all":
+            data += self.padding
             length = len(data)
         elif ending == "later-write-fails":
             length = WRITE_SIZE
@@ -342,7 +447,10 @@ class FakeDrive:
         else:
             length = WRITE_SIZE // 2
         want = data[:length] + self.original[length:]
-        _check_bytes(f"{job}/{ending}", want, self.file.read_bytes())
+        if self.stream is not None or self.file.exists():
+            _check_bytes(f"{job}/{ending}", want, self.file.read_bytes())
+        else:
+            assert expected == "nothing", f"{job}/{ending}: drive was never opened"
         assert self.holds == expected, f"{job}/{ending}: expected {expected}, got {self.holds}"
         if expected == "all" or self.fails == "empty-image":
             assert self.flushed, f"{job}/{ending}: missing drive flush"
@@ -351,8 +459,9 @@ class FakeDrive:
         if self.system in ("Windows", "Darwin") and (len(data) % 512 or handle.tell() % 512):
             pytest.fail("Raw write must start and end on a sector boundary")
         self.sent += len(data)
-        if self.sent > len(self.data):
-            pytest.fail(f"Sent {self.sent} bytes for a {len(self.data)}-byte image")
+        limit = len(self.data) + len(self.padding)
+        if self.sent > limit:
+            pytest.fail(f"Sent {self.sent} bytes with a limit of {limit}")
         self.flushed = False
         later = handle.tell() > 0
         if self.fails == "short-write" or (later and self.fails == "later-write-short"):
@@ -418,6 +527,7 @@ class FakeDrive:
             raise OSError(errno.EBUSY, "Drive held")
         if self.fails == "not-opened":
             raise OSError(5, "Open failed")
+        self._make_medium()
         self.fd = os.open(self.file, os.O_RDWR | getattr(os, "O_BINARY", 0))
         return self.fd
 
@@ -460,7 +570,18 @@ class FakeDrive:
             pytest.fail("Expected cache eviction for the whole read-back")
         self.dropped = True
 
+    @contextmanager
+    def _short_source(self):
+        with self.image.open("rb") as source:
+            def read(size):
+                return source.read(min(size, 512) if source.tell() == 0 else size)
+
+            yield SimpleNamespace(read=read)
+
     def _read(self, path, *args, **kwargs):
+        if (self.fails in ("short-read", "short-read-not-read-back")
+                and path == str(self.image) and self.stream is not None and not self.stream.closed):
+            return self._short_source()
         if not self._is_device(path):
             return open(path, *args, **kwargs)
         if self.fails in ("read-back-denied", "read-back-refused", "read-back-not-started"):
@@ -504,6 +625,7 @@ class FakeDrive:
             require_locks()
             if self.fails == "not-opened":
                 return invalid
+            self._make_medium()
             self.stream = self.file.open("r+b")
             return self.stream
 
@@ -529,6 +651,9 @@ class FakeDrive:
                     return False
                 length = min(length, len(self.data) * 2 // 3 // 512 * 512)
             data = handle.read(length)
+            if (handle is self.reader and self.fails == "read-back-differs"
+                    and handle.tell() == len(self.data)):
+                data = data[:-1] + bytes([data[-1] ^ 1])
             ctypes.memmove(buf, data, len(data))
             ctypes.cast(count, ctypes.POINTER(ctypes.c_ulong)).contents.value = len(data)
             return True
@@ -616,7 +741,8 @@ def _pi_image(drive, device, ending, monkeypatch, progress) -> bool:
     with engine._port_guard(device) if ending == "drive-busy" else nullcontext():
         ok = engine.flash_sd_image("pi", asset, device, during_write,
                                    confirmed=ending != "not-confirmed",
-                                   verify=ending != "not-read-back", expected_target=drive.target)
+                                   verify=not ending.endswith("not-read-back"),
+                                   expected_target=drive.target)
     if ending == "cannot-stop":
         assert stop_checked
     return ok
@@ -648,7 +774,20 @@ def _record_image(job, ending, monkeypatch, drive):
         return (message.replace(image, "IMAGE").replace("/dev/partition-of-a-test", "PARTITION")
                 .replace(drive.device, "DRIVE").replace(drive.raw, "RAW-DRIVE"))
 
+    def check_error(expected):
+        error = sys.exception()
+        if (expected is None or type(error) is not type(expected)
+                or short(str(error)) != str(expected)):
+            pytest.fail(f"{job}/{ending}: expected {expected!r}, got {error!r}")
+
+    def logged(*args, **kwargs):
+        check_error(LOGGED.get(job, {}).get(ending))
+
+    monkeypatch.setattr(flash_engine.log, "exception", logged)
+
     def progress(percent, message):
+        if message.startswith("[sd] wrote ") and not drive.flushed:
+            pytest.fail(f"{job}/{ending}: announced byte count before flush")
         said.append((percent, short(message)))
 
     def on_open():
@@ -666,8 +805,8 @@ def _record_image(job, ending, monkeypatch, drive):
             entry = os_catalog.OSImage.from_dict(dict(id="test", name="Test OS", resolver="arch"))
             resolved = os_catalog.Resolved(entry.id, "1", "", entry.image_type, entry.verify_model)
             if ending not in ("not-confirmed", "empty-image"):
-                prepared = os_catalog.PreparedImage(entry, resolved, image, digest,
-                                                    len(drive.data), "checked")
+                size = len(drive.data) + (1 if ending == "size-changed" else 0)
+                prepared = os_catalog.PreparedImage(entry, resolved, image, digest, size, "checked")
                 call = partial(os_catalog.write_prepared_image, prepared, device, line,
                                expected_target=drive.target, on_open=on_open)
             else:
@@ -675,17 +814,15 @@ def _record_image(job, ending, monkeypatch, drive):
                                line, confirmed=ending == "empty-image")
         else:
             monkeypatch.setattr(tails, "verify_gpg", lambda *args: False)
-            call = partial(tails.flash_local_image, image, drive.target, line, confirmed=True,
+            call = partial(tails.flash_local_image, image, drive.target, line,
+                           confirmed=ending != "not-confirmed",
                            expected_sha256=None if ending == "no-digest" else digest,
                            sig_path=image + ".sig" if ending == "signature-refused" else None)
 
     try:
         answer = call()
     except (OSError, ValueError) as exc:
-        if ending not in ("not-confirmed", "other-drive", "image-changed", "write-refused",
-                          "raises-after-open", "read-back-raises", "signature-refused", "not-opened",
-                          "another-id", "first-write-fails", "windows-another-id"):
-            raise
+        check_error(RAISED.get(job, {}).get(ending))
         gave = {"raised": type(exc).__name__, "message": short(str(exc))}
     else:
         gave = {"ok" if pi else "code": answer}

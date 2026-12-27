@@ -340,6 +340,16 @@
           ]
         ]
       },
+      "size-changed": {
+        "gave": {
+          "message": "image changed after verification; prepare it again",
+          "opened": false,
+          "raised": "ValueError"
+        },
+        "last_said": null,
+        "run": null,
+        "said": []
+      },
       "windows-another-id": {
         "gave": {
           "message": "app read a different identity for this drive than the one confirmed; the medium signature did not match; nothing was written",
@@ -1485,6 +1495,42 @@
           ]
         ]
       },
+      "gpt-id-changed": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          0,
+          "[sd] flash failed: app read a different identity for this drive than the one confirmed; the medium signature did not match; nothing was written"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            0,
+            "[sd] flash failed: app read a different identity for this drive than the one confirmed; the medium signature did not match; nothing was written"
+          ]
+        ]
+      },
       "later-write-short": {
         "gave": {
           "ok": false
@@ -1950,6 +1996,162 @@
           [
             100,
             "[sd] verification FAILED \u2014 the SD card may be corrupted"
+          ]
+        ]
+      },
+      "short-read": {
+        "gave": {
+          "ok": true
+        },
+        "last_said": [
+          100,
+          "[sd] done \u2014 SD card is ready"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            0,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            99,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            100,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            100,
+            "[sd] wrote 4196352 bytes to DRIVE"
+          ],
+          [
+            100,
+            "[sd] verifying write..."
+          ],
+          [
+            100,
+            "[verify] computing image hash..."
+          ],
+          [
+            100,
+            "[verify] hashing image.img (4196352 bytes)..."
+          ],
+          [
+            100,
+            "[verify] SHA-256: 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea"
+          ],
+          [
+            100,
+            "[verify] reading 4196352 bytes back from DRIVE..."
+          ],
+          [
+            24,
+            "[verify] reading 4196352 bytes back from DRIVE..."
+          ],
+          [
+            49,
+            "[verify] reading 4196352 bytes back from DRIVE..."
+          ],
+          [
+            74,
+            "[verify] reading 4196352 bytes back from DRIVE..."
+          ],
+          [
+            99,
+            "[verify] reading 4196352 bytes back from DRIVE..."
+          ],
+          [
+            100,
+            "[verify] reading 4196352 bytes back from DRIVE..."
+          ],
+          [
+            100,
+            "[verify] device SHA-256: 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea"
+          ],
+          [
+            100,
+            "[verify] MATCH \u2014 write verified successfully"
+          ],
+          [
+            100,
+            "[sd] verification passed"
+          ],
+          [
+            100,
+            "[sd] done \u2014 SD card is ready"
+          ]
+        ]
+      },
+      "short-read-not-read-back": {
+        "gave": {
+          "ok": true
+        },
+        "last_said": [
+          100,
+          "[sd] done \u2014 SD card is ready"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            0,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            99,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            100,
+            "[sd] unmounting partitions on DRIVE..."
+          ],
+          [
+            100,
+            "[sd] wrote 4196352 bytes to DRIVE"
+          ],
+          [
+            100,
+            "[sd] done \u2014 SD card is ready"
           ]
         ]
       },
@@ -3009,6 +3211,142 @@
           ]
         ]
       },
+      "partial-sector": {
+        "gave": {
+          "ok": true
+        },
+        "last_said": [
+          100,
+          "[sd] done \u2014 SD card is ready"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] writing image.img (4195841 bytes) to DRIVE..."
+          ],
+          [
+            99,
+            "[sd] writing image.img (4195841 bytes) to DRIVE..."
+          ],
+          [
+            100,
+            "[sd] writing image.img (4195841 bytes) to DRIVE..."
+          ],
+          [
+            100,
+            "[sd] wrote 4196352 bytes to DRIVE"
+          ],
+          [
+            100,
+            "[sd] verifying write..."
+          ],
+          [
+            100,
+            "[verify] computing image hash..."
+          ],
+          [
+            100,
+            "[verify] hashing image.img (4195841 bytes)..."
+          ],
+          [
+            100,
+            "[verify] SHA-256: 37a485e217ed5c8ef7c968959c5ceca9e37dd16a4b3afd58668a8272a570c921"
+          ],
+          [
+            100,
+            "[verify] reading 4195841 bytes back from DRIVE..."
+          ],
+          [
+            99,
+            "[verify] reading 4195841 bytes back from DRIVE..."
+          ],
+          [
+            100,
+            "[verify] reading 4195841 bytes back from DRIVE..."
+          ],
+          [
+            100,
+            "[verify] device SHA-256: 37a485e217ed5c8ef7c968959c5ceca9e37dd16a4b3afd58668a8272a570c921"
+          ],
+          [
+            100,
+            "[verify] MATCH \u2014 write verified successfully"
+          ],
+          [
+            100,
+            "[sd] verification passed"
+          ],
+          [
+            100,
+            "[sd] done \u2014 SD card is ready"
+          ]
+        ]
+      },
+      "partial-sector-not-read-back": {
+        "gave": {
+          "ok": true
+        },
+        "last_said": [
+          100,
+          "[sd] done \u2014 SD card is ready"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] writing image.img (4195841 bytes) to DRIVE..."
+          ],
+          [
+            99,
+            "[sd] writing image.img (4195841 bytes) to DRIVE..."
+          ],
+          [
+            100,
+            "[sd] writing image.img (4195841 bytes) to DRIVE..."
+          ],
+          [
+            100,
+            "[sd] wrote 4196352 bytes to DRIVE"
+          ],
+          [
+            100,
+            "[sd] done \u2014 SD card is ready"
+          ]
+        ]
+      },
       "read-back-cut": {
         "gave": {
           "ok": false
@@ -3085,6 +3423,90 @@
           ],
           [
             66,
+            "[sd] verification FAILED \u2014 the SD card may be corrupted"
+          ]
+        ]
+      },
+      "read-back-differs": {
+        "gave": {
+          "ok": false
+        },
+        "last_said": [
+          100,
+          "[sd] verification FAILED \u2014 the SD card may be corrupted"
+        ],
+        "run": null,
+        "said": [
+          [
+            0,
+            "[sd] downloading archive.gz..."
+          ],
+          [
+            0,
+            "[sd] decompressing image..."
+          ],
+          [
+            0,
+            "[sd] writing to DRIVE..."
+          ],
+          [
+            0,
+            "[sd] target confirmed: Card (DRIVE)"
+          ],
+          [
+            0,
+            "[sd] writing image.img (4196352 bytes) to DRIVE..."
+          ],
+          [
+            99,
+            "[sd] writing image.img (4196352 bytes) to DRIVE..."
+          ],
+          [
+            100,
+            "[sd] writing image.img (4196352 bytes) to DRIVE..."
+          ],
+          [
+            100,
+            "[sd] wrote 4196352 bytes to DRIVE"
+          ],
+          [
+            100,
+            "[sd] verifying write..."
+          ],
+          [
+            100,
+            "[verify] computing image hash..."
+          ],
+          [
+            100,
+            "[verify] hashing image.img (4196352 bytes)..."
+          ],
+          [
+            100,
+            "[verify] SHA-256: 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea"
+          ],
+          [
+            100,
+            "[verify] reading 4196352 bytes back from DRIVE..."
+          ],
+          [
+            99,
+            "[verify] reading 4196352 bytes back from DRIVE..."
+          ],
+          [
+            100,
+            "[verify] reading 4196352 bytes back from DRIVE..."
+          ],
+          [
+            100,
+            "[verify] device SHA-256: f6dde25bcef5a055e678ec9e3afe6b41a9eb6951d2ce51de93f5376641871fdf"
+          ],
+          [
+            100,
+            "[verify] MISMATCH \u2014 image 9cce2afcf3037b8ce88da499dcb258d18cf892b8501012997f69ab65b2c6aaea != device f6dde25bcef5a055e678ec9e3afe6b41a9eb6951d2ce51de93f5376641871fdf"
+          ],
+          [
+            100,
             "[sd] verification FAILED \u2014 the SD card may be corrupted"
           ]
         ]
@@ -3558,6 +3980,15 @@
             "[tails] done \u2014 Tails USB is ready. Boot the target machine from this USB."
           ]
         ]
+      },
+      "not-confirmed": {
+        "gave": {
+          "message": "flash requires confirmed=True \u2014 the entire target USB will be erased",
+          "raised": "ValueError"
+        },
+        "last_said": null,
+        "run": null,
+        "said": []
       },
       "read-back-differs": {
         "gave": {
