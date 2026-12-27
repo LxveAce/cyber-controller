@@ -124,6 +124,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - Listen now finishes the current WAV before changing frequency. A slow or incomplete save leaves the receiver at the old frequency. Listen reports empty takes, lost audio, the recording limit and unfinished files from an earlier run.
 - A delayed Tune or Stop recording from the older Listen page leaves a newer recording alone. Stop receiver reports when it is still waiting and shows the final file once saving ends.
 - STOP ALL now cancels pending prompts and sends while a page checks what to do next. If a request has already gone out, the page still shows its result.
+- If Access setup creates a recovery code after you press STOP ALL, the page says the code is unconfirmed and explains how to replace it.
 
 ## [2.1.0-beta.3] (2026-12-16)
 
