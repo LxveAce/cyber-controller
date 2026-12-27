@@ -16,12 +16,14 @@ from src.core.drive.store import ManifestNotSaved
 from src.core.redaction import Known, redact
 from src.ui.web.drive_api import _details
 
+from .. import maplogs
 from ..kit.commands import (
     ERASES,
     READ,
     TX,
     WRITES,
     Key,
+    Limit,
     Need,
     Offer,
     Paged,
@@ -34,9 +36,10 @@ from ..kit.commands import (
 )
 from ..kit.listing import listed
 
-panel = Panel("library", "drivefiles", "Saved recordings")
+panel = Panel("library", "drivefiles", "Saved recordings", above="archive")
 MENU = ("File", "Capture", "Library")
-LOCAL = (Need("madeHere", "Open this workspace on the local computer."),
+HERE = "Open this workspace on the local computer."
+LOCAL = (Need("madeHere", HERE),
          Need("localOnly", "Requires local-only access."))
 CLOSED = ("stopped", "incomplete")
 STOP = "Stop the recording first."
@@ -98,6 +101,7 @@ class SavedFile:
     privacy: str
     group: str
     kind: str
+    open: Offer | None
     save: Annotated[Offer | None, Shown(label="Download")]
     erase: Annotated[Offer | None, Shown(label="Delete")]
 
@@ -239,14 +243,19 @@ def inspect(call, request: Inspect) -> Contents:
     for ref, group, name, item in _files(session):
         data = next(metadata)
         state = data.get("state", "imported")
-        save = remove = None
+        preview = save = remove = None
         if operator and state != "active":
+            if maplogs.eligible(item, name):
+                if blocked:
+                    preview = open_log.offer(session=session.id, ref=ref, blocked=blocked)
+                else:
+                    preview = open_log.select(session=session.id, ref=ref)
             save = file.offer(session=session.id, ref=ref, blocked=blocked, label="Download")
             remove = erase_file.offer(session=session.id, ref=ref, blocked=blocked, label="Delete")
         rows.append(SavedFile(id=ref, name=_clean(name), state=state, rows=data.get("rows", data.get("rows_ok")),
                               bytes=item.bytes, sent=_sent(details["outcomes"], name),
                               privacy=data["privacy"].replace("_", " "), group=group, kind=item.kind,
-                              save=save, erase=remove))
+                              open=preview, save=save, erase=remove))
     formats = [Format(key, label, download.offer(session=session.id, format=key, blocked=blocked))
                for key, label in _formats(session)] if operator else []
     return Contents(_name(session), listed(rows, request.sift), formats)
@@ -538,3 +547,47 @@ def resume(call, request: Selection) -> Resumed:
             raise Refused("conflict", _clean(str(error))) from error
     return Resumed(session.state, session.id, " · ".join(_clean(w.text) for w in session.warnings),
                    "/work/capture/drive?run=" + quote(session.id, safe=""))
+
+
+@dataclass(frozen=True)
+class CheckedLog(File):
+    digest: Annotated[Key, re.compile("[a-f0-9]{64}"), Shown(hidden=True)]
+
+
+@dataclass(frozen=True)
+class Analyze(CheckedLog):
+    nodes: Annotated[int | None, Limit(low=1, high=5000), Shown(label="Nodes (default 3)")]
+
+
+@panel.query("library.open", label="Open log", menu=MENU, context=("grid",), roles=("operator",),
+             needs=(Need("madeHere", HERE),), classify=lambda call, request: ({READ}, set()))
+def open_log(call, request: File) -> maplogs.Preview:
+    return maplogs.preview(call, request, analyze_log)
+
+
+@panel.query("library.analyze", label="Analyze WiGLE CSV", menu=("Tools", "Capture", "Library"),
+             context=("grid",), roles=("operator",), needs=LOCAL,
+             classify=lambda call, request: ({READ}, set()))
+def analyze_log(call, request: Analyze) -> maplogs.Report:
+    return maplogs.analyze(call, request, (save_kml, save_gpx, save_geojson))
+
+
+@panel.action("library.saveKML", WRITES, label="Save KML", menu=MENU, context=("grid",),
+              needs=LOCAL, classify=lambda call, request: ({WRITES}, set()),
+              subjects=maplogs.subjects, review=maplogs.question)
+def save_kml(call, request: CheckedLog) -> maplogs.Saved:
+    return maplogs.save(call, request)
+
+
+@panel.action("library.saveGPX", WRITES, label="Save GPX", menu=MENU, context=("grid",),
+              needs=LOCAL, classify=lambda call, request: ({WRITES}, set()),
+              subjects=maplogs.subjects, review=maplogs.question)
+def save_gpx(call, request: CheckedLog) -> maplogs.Saved:
+    return maplogs.save(call, request)
+
+
+@panel.action("library.saveGeoJSON", WRITES, label="Save GeoJSON", menu=MENU, context=("grid",),
+              needs=LOCAL, classify=lambda call, request: ({WRITES}, set()),
+              subjects=maplogs.subjects, review=maplogs.question)
+def save_geojson(call, request: CheckedLog) -> maplogs.Saved:
+    return maplogs.save(call, request)

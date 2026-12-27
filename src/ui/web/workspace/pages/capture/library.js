@@ -264,99 +264,6 @@
       }
     }
 
-    function logsPanel(panel) {
-      add(panel, 'h2', 'Open a wardrive log');
-      note(panel, 'Preview WiGLE CSV, ESP32-DIV CSV, Kismet NetXML or a Kismet database. Nothing is saved or uploaded.');
-      const logs = data.surveys || [];
-      const fields = line(panel);
-      const path = input(fields, 'Full local file path', 'text',
-        registry.reason('library.open', current) ? '' : logs[0]?.path || '');
-      const find = () => logs.find(log => log.path === path.value);
-      const browse = command(fields, 'browse', () => {
-        path.value = logs[(logs.indexOf(find()) + 1) % logs.length]?.path || '';
-        reset();
-      });
-      browse.hidden = current.host === 'browser' || browse.hidden;
-      const open = command(fields, 'open', () => {
-        reset();
-        const log = find();
-        const rejected = log.rejected_rows?.length ? ' · Rejected rows ' + log.rejected_rows.join(', ') : '';
-        survey.textContent = log.ok ? [log.format, count(log.count) + ' unique points',
-          count(log.rejected) + ' rejected rows'].join(' · ') + rejected +
-          (log.skipped_oversize ? ' · ' + count(log.skipped_oversize) + ' over 64 KiB' : '') :
-          log.message || 'Could not open the log. Choose another sample.';
-      }, logRef);
-      const survey = status(panel, 'Survey result');
-      note(panel, 'Use the sample paths only. Text limit 16 MiB, database limit 256 MiB. Logs above 5,000 unique points are refused.');
-      note(panel, 'Row numbers start at 1 after headers and skip blank lines. Close Kismet first. The reader checks up to 100,000 Wi-Fi rows and skips records over 64 KiB.');
-      add(panel, 'h3', 'WiGLE CSV summary and coverage');
-      const controls = line(panel);
-      const nodes = input(controls, 'Nodes to plan for', 'number', '3');
-      nodes.min = 1;
-      nodes.max = 5000;
-      command(controls, 'analyze', request => {
-        reset();
-        const log = find();
-        const report = log.analyses?.[request.nodes];
-        if (!report?.ok) {
-          analysis.textContent = report?.message || 'No analysis for this sample. Choose a WiGLE CSV and a supported node count.';
-          return;
-        }
-        const s = report.summary;
-        analysis.textContent = 'Networks ' + count(s.networks) + ' · With GPS ' + count(s.with_gps) +
-          ' · Mappable points ' + count(report.count);
-        note(output, ['Open ' + count(s.open), 'WPA ' + count(s.wpa), 'WEP ' + count(s.wep),
-          'Other or unknown ' + count(s.other),
-          '2.4 GHz ' + count(s.band_24ghz), '5 GHz ' + count(s.band_5ghz)].join(' · '));
-        if (s.rssi_strongest != null) note(output, 'Signal range ' + s.rssi_weakest + ' to ' + s.rssi_strongest + ' dBm');
-        if (s.top_channels?.length) note(output, 'Busiest channels · ' +
-          s.top_channels.map(([channel, n]) => 'ch' + channel + ' (' + count(n) + ')').join(', '));
-        add(output, 'h3', 'Channel coverage plan');
-        add(output, 'pre', report.plan || 'Unknown');
-        if (!report.count || !report.digest) return note(output, 'Exports require verified data and a point with a location.');
-        const risk = 'Exports include network names, addresses and locations.';
-        note(output, risk);
-        const actions = line(output);
-        const saved = status(output, 'Save result');
-        for (const format of ['KML', 'GPX', 'GeoJSON']) {
-          command(actions, 'save' + format, () => {
-            saved.textContent = 'Simulated local export · ' + format;
-          }, () => ({ log: log.id, digest: report.digest }), () => ({
-            detail: 'Save ' + log.id + ' as ' + format + '? ' + risk
-          }));
-        }
-      }, () => {
-        const log = logRef();
-        if (!log) return;
-        if (!Number.isInteger(nodes.valueAsNumber) || !nodes.checkValidity()) {
-          analysis.textContent = 'Enter a whole number from 1 to 5,000.';
-          nodes.focus();
-          return;
-        }
-        return { ...log, nodes: nodes.valueAsNumber };
-      });
-      const analysis = status(panel, 'File analysis status');
-      const output = add(panel, 'div', '', 'lib-body');
-      function reset() {
-        survey.textContent = analysis.textContent = '';
-        output.replaceChildren();
-      }
-      function logRef() {
-        const log = find();
-        if (log) return { log: log.id };
-        reset();
-        survey.textContent = 'Unknown file. Use a sample path.';
-        path.focus();
-      }
-      path.oninput = nodes.oninput = reset;
-      path.onkeydown = event => {
-        if (event.key === 'Enter' && !event.isComposing && !event.ctrlKey && !event.altKey && !event.metaKey) {
-          event.preventDefault();
-          open.click();
-        }
-      };
-    }
-
     function trailsPanel(panel) {
       add(panel, 'h2', 'Drive trails');
       const trails = new Map((data.trails || []).map(t => [t.name, t.points]));
@@ -609,9 +516,9 @@
           panels.get(name).hidden = name !== key;
         }
       }
-      for (const [key, label] of Object.entries({ files: 'Files', logs: 'Wardrive logs',
+      for (const [key, label] of Object.entries({ files: 'Files',
         trails: 'Drive trails', imports: 'Import' })) {
-        if (current.role !== 'operator' && (key === 'logs' || key === 'imports')) continue;
+        if (current.role !== 'operator' && key === 'imports') continue;
         const tab = add(tabs, 'button', label);
         tab.onclick = () => activate(key);
         tab.setAttribute('role', 'tab');
@@ -634,7 +541,6 @@
         tab.click();
       };
       const refresh = filesPanel(panels.get('files'));
-      if (panels.has('logs')) logsPanel(panels.get('logs'));
       if (panels.has('trails')) trailsPanel(panels.get('trails'));
       if (panels.has('imports')) importsPanel(panels.get('imports'), refresh);
       activate('files');

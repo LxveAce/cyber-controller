@@ -4,9 +4,29 @@
 // through the app's own invoke route. Every assertion reads the page or what reached the app.
 const assert = require("node:assert/strict");
 const test = require("node:test");
+const fixture = require("./panel-dom.cjs");
 const {open} = require("./panel-page.cjs");
 
 const PANEL = "section:has(> h2:text-is('Specimen'))";
+
+test("dependent panel reads", async t => {
+  const check = await fixture(t, () => {
+    CCPanel.arrange("sample", "sample", {parts: [], steps: ["select", "detail"]});
+    window.respond = id => id === "detail"
+      ? new Promise(resolve => window.finish = resolve)
+      : {state: "done", result: "New selection"};
+    mount([command("select"), command("detail")]);
+  });
+  await check("a late reply from a retired step draws nothing", async page => {
+    await page.locator("button[data-command=detail]").tap();
+    await page.waitForFunction(() => typeof window.finish === "function");
+    await page.locator("button[data-command=select]").tap();
+    await page.getByText("New selection", {exact: true}).waitFor();
+    await page.evaluate(() => finish({state: "done", result: "Previous detail"}));
+    assert.equal(await page.locator("[data-result=detail]").textContent(), "");
+    assert.equal(await page.locator("p[data-family=detail]").textContent(), "");
+  }, {realClock: true});
+});
 
 async function confirm(page) {
   const dialog = page.locator("dialog[open]");

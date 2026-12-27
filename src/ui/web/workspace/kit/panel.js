@@ -34,7 +34,11 @@
     const key = page + "/" + panel;
     if (specs.has(key)) throw new TypeError("Duplicate arrangement: " + key);
     if (!spec || !Array.isArray(spec.parts)) throw new TypeError("An arrangement lists its parts.");
-    specs.set(key, Object.freeze({parts: Object.freeze([...spec.parts])}));
+    specs.set(key, Object.freeze({
+      parts: Object.freeze([...spec.parts]),
+      steps: Object.freeze([...(spec.steps || [])]),
+      unknown: Object.freeze({...spec.unknown})
+    }));
   }
 
   /**
@@ -738,7 +742,31 @@
       }
     }
 
+    // A later read in a sequence depends on the selection in each earlier one.
+    // Retire its pending reply as well as the offers already drawn from it.
+    const steps = specs.get(key)?.steps || [];
+    function resetSteps(id) {
+      const start = steps.indexOf(id);
+      if (start < 0) return;
+      for (const family of families.values()) {
+        const sourced = steps.indexOf(family.carried?.step) >= start;
+        if (sourced) {
+          family.carried = null;
+          mark(family);
+        }
+        if (!sourced && steps.indexOf(family.id) < Math.max(1, start)) continue;
+        family.reading = null;
+        family.result = null;
+        family.outcome.textContent = "";
+        reconcile(family.region, () => {});
+        for (const slot of placements) if (slot.family === family) drawPlaced(slot);
+      }
+      showFields();
+      showRaw();
+    }
+
     function edit(family) {
+      resetSteps(family.id);
       edited.set(family.id, tick());
       for (const made of family.inputs.values()) {
         for (const node of [made.node, ...made.node.querySelectorAll("[aria-invalid]")]) {
@@ -787,7 +815,7 @@
 
     async function send(command, request, sources, op, at, auto) {
       const family = familyOf(command);
-      const sent = sending(command, request);
+      const sent = sending(command, request, auto);
       sent.auto = auto;
       if (auto === "open") family.initial = sent;
       if (at != null) sent.at = at;
@@ -813,7 +841,8 @@
 
     // What a reply is judged by when it lands: when it was asked for, the result the command
     // declared then, and the non-sensitive fields that identify the request.
-    function sending(command, request) {
+    function sending(command, request, auto) {
+      if (!auto) resetSteps(command.family);
       const fields = command.request.filter(field => field.type !== "sift");
       const values = {...request};
       for (const field of fields) if (["secret", "line"].includes(field.type)) values[field.name] = "";
@@ -903,6 +932,8 @@
       if (!command) return;
       const family = familyOf(command);
       const read = lane(id) === "read";
+      const step = steps.indexOf(command.family) > 0;
+      if (step && family.reading !== sent) return;
       if (outcome.state === "lost") {
         if (read && sent && family.reading === sent) afterRead(family, command, sent, outcome);
         return;
@@ -939,7 +970,7 @@
       }
       if (outcome.state === "unknown") {
         place.className = "ws-warning";
-        place.textContent = sentence(outcome);
+        place.textContent = specs.get(key)?.unknown[id] || sentence(outcome);
         return;
       }
       if (sent?.declared !== JSON.stringify(command.result)) {
@@ -952,6 +983,16 @@
       }
       const result = family.result = {value: outcome.result, command: command.id, sent, expired: false};
       redraw(family);
+      if (step) {
+        for (const [name, offer] of Object.entries(outcome.result)) {
+          const target = commands.get(offer?.$offer)?.command;
+          if (!target || reasonFor(offer)) continue;
+          const next = familyOf(target);
+          next.carried = {fixed: offer.fixed, path: id + "." + name, revision, step: family.id};
+          mark(next);
+        }
+        if (!doc.querySelector("dialog[open]")) family.region.focus();
+      }
       if (read) repeat(family);
       for (const [node, owner] of revealed) if (owner === sent) family.region.append(node);
       follow(outcome.result, command.result, command.id, command);
@@ -1056,7 +1097,7 @@
       if (!target || target.id !== offer.$offer) return;
       const family = familyOf(target);
       if (offer.select) {
-        family.carried = {fixed: offer.fixed, path, revision};
+        family.carried = {fixed: offer.fixed, path, revision, step: familyOfPath(path)?.id};
         mark(family);
         stale(family);
         if (lane(target.id) === "read") return ask(target, path);
@@ -1696,7 +1737,9 @@
             }
             placed.push(row);
           } else if ("result" in part) {
-            placed.push(familyOf(desc.commands.find(command => command.id === part.result)).region);
+            const owner = familyOf(desc.commands.find(command => command.id === part.result));
+            if (steps.length) placed.push(owner.outcome);
+            placed.push(owner.region);
           } else {
             const slot = {node: add(null, "div"), part};
             const path = part.table || part.facts || part.notes || part.of;
@@ -1832,7 +1875,10 @@
         }
         for (const slot of placements) if (slot.part.choose) drawPlaced(slot);
         showFields();
-        if (newer) openReads();
+        if (newer) {
+          if (steps.length) resetSteps(steps[0]);
+          openReads();
+        }
       },
       unmount() {
         closed = true;

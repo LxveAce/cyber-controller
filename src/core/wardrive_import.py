@@ -11,6 +11,7 @@ Awareness-only: this reads already-captured broadcast metadata and transmits not
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 import math
@@ -26,8 +27,10 @@ from src.core.drive.summary_csv import HEADER as SUMMARY_HEADER
 from src.core.field import codec
 from src.core.field.source import FileKind
 from src.core.wardrive import (
-    WIGLE_HEADER, WIGLE_NUMERIC, csv_line,
     _MAC_RE,
+    WIGLE_HEADER,
+    WIGLE_NUMERIC,
+    csv_line,
 )
 
 TEXT_FILE_LIMIT = 16 * 1024 * 1024
@@ -581,7 +584,15 @@ def _has_wigle_header(text: str) -> bool:
                for row in _csv_rows(text))
 
 
-def import_file(path: str) -> dict:
+def verify_saved_log(path: Path, info, expected: tuple[int, str], digest: str) -> None:
+    after = path.lstat()
+    if (not _same_file(info, after) or not stat.S_ISREG(after.st_mode)
+            or info.st_nlink != 1 or after.st_nlink != 1 or info.st_mtime_ns != after.st_mtime_ns
+            or info.st_size != after.st_size or (info.st_size, digest) != expected):
+        raise ImportFailure("changed", "The log changed. Open it again.")
+
+
+def import_file(path: str, *, expected: tuple[int, str] | None = None) -> dict:
     """Read one held local file and return points for the web map."""
     if not isinstance(path, str) or not path or "\x00" in path:
         return {"ok": False, "code": "invalid_path", "message": "Choose a local file path."}
@@ -617,6 +628,10 @@ def import_file(path: str) -> dict:
                         "capture_open",
                         "The capture is still open in Kismet or was not closed. Close Kismet "
                         "or copy the capture first; nothing was mapped.")
+                if expected:
+                    source.seek(0)
+                    digest = hashlib.file_digest(source, "sha256").hexdigest()
+                    verify_saved_log(chosen, info, expected, digest)
                 points = kismet_db_to_points(
                     path, max_points=POINT_LIMIT, strict=True, stats=stats)
                 if _wal_has_content(chosen):
@@ -629,6 +644,8 @@ def import_file(path: str) -> dict:
                 except FileNotFoundError as error:
                     raise ImportFailure(
                         "changed", "The file changed while it was read; nothing was mapped.") from error
+                if expected:
+                    verify_saved_log(chosen, info, expected, digest)
                 if not _same_file(info, after):
                     raise ImportFailure(
                         "changed", "The file changed while it was read; nothing was mapped.")
@@ -640,6 +657,8 @@ def import_file(path: str) -> dict:
                 if len(body) > TEXT_FILE_LIMIT:
                     return {"ok": False, "code": "too_large",
                             "message": f"Text file exceeds {TEXT_FILE_LIMIT} bytes (16 MiB)."}
+                if expected:
+                    verify_saved_log(chosen, info, expected, hashlib.sha256(body).hexdigest())
                 body = _without_leading_marks_and_blanks(body)
                 try:
                     text = body.decode("utf-8-sig")

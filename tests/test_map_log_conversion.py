@@ -12,7 +12,8 @@ def test_local_conversion_route(tmp_path):
     log = tmp_path / "survey.csv"
     log.write_bytes(CSV.encode())
     url = "/api/maps/convert-file"
-    with opened(tmp_path) as desk, patch.object(paths, "kept", side_effect=lambda name: tmp_path / name):
+    kept = patch.object(paths, "kept", side_effect=lambda name: tmp_path / name)
+    with opened(tmp_path) as desk, kept:
         def convert(**data):
             reply = desk.client.post(url, json=dict(path=str(log), **data), headers=desk.headers)
             assert reply.cache_control.no_store

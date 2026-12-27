@@ -56,6 +56,9 @@ does not have adds `<view>.view.js` calling `CCPanel.view(name, mount)`.
 Either file with no declared panel to name it stops the start, and so does a
 declared panel with the name of an extension.
 
+Alongside `parts`, optional `steps` lists read families in order. Editing or sending an earlier step clears later results and offers and discards their pending replies.
+Optional `unknown` maps command IDs to messages to show when the outcome is uncertain.
+
 A described control sends `CCPanel.resolve`'s request through the kit, which
 takes a read ticket or opens the gate by `CCTickets.laneOf`. A refusal marks
 the field it names. While the panel is mounted it keeps the request of each

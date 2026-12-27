@@ -14,56 +14,6 @@
       "outputs": [{"type":"preview","redact":["path","pin"]}]
     },
     {
-      "id": "library.open", "label": "Open log", "page": "library",
-      "menuPath": ["File","Capture","Library","Open log"], "shortcut": null,
-      "dangerClass": ["READ"], "qualifiers": [],
-      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Open this workspace on the local computer."}],
-      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
-      "context": ["document"], "handler": "library.open",
-      "requestSchema": {"log":"string"}, "confirmation": "none",
-      "outputs": [{"type":"preview","redact":["path","pin"]}]
-    },
-    {
-      "id": "library.analyze", "label": "Analyze WiGLE CSV", "page": "library",
-      "menuPath": ["Tools","Capture","Library","Analyze WiGLE CSV"], "shortcut": null,
-      "dangerClass": ["READ"], "qualifiers": [],
-      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Open this workspace on the local computer."},{"capability":"localOnly","equals":true,"reason":"Requires local-only access."}],
-      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
-      "context": ["document"], "handler": "library.analyze",
-      "requestSchema": {"log":"string","nodes":"integer"}, "confirmation": "none",
-      "outputs": [{"type":"preview","redact":["path","pin"]}]
-    },
-    {
-      "id": "library.saveKML", "label": "Save KML", "page": "library",
-      "menuPath": ["File","Capture","Library","Save KML"], "shortcut": null,
-      "dangerClass": ["WRITES"], "qualifiers": [],
-      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Open this workspace on the local computer."},{"capability":"localOnly","equals":true,"reason":"Requires local-only access."}],
-      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
-      "context": ["document"], "handler": "library.saveKML",
-      "requestSchema": {"log":"string","digest":"string"}, "confirmation": "required",
-      "outputs": [{"type":"preview","redact":["path","pin"]}]
-    },
-    {
-      "id": "library.saveGPX", "label": "Save GPX", "page": "library",
-      "menuPath": ["File","Capture","Library","Save GPX"], "shortcut": null,
-      "dangerClass": ["WRITES"], "qualifiers": [],
-      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Open this workspace on the local computer."},{"capability":"localOnly","equals":true,"reason":"Requires local-only access."}],
-      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
-      "context": ["document"], "handler": "library.saveGPX",
-      "requestSchema": {"log":"string","digest":"string"}, "confirmation": "required",
-      "outputs": [{"type":"preview","redact":["path","pin"]}]
-    },
-    {
-      "id": "library.saveGeoJSON", "label": "Save GeoJSON", "page": "library",
-      "menuPath": ["File","Capture","Library","Save GeoJSON"], "shortcut": null,
-      "dangerClass": ["WRITES"], "qualifiers": [],
-      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Open this workspace on the local computer."},{"capability":"localOnly","equals":true,"reason":"Requires local-only access."}],
-      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
-      "context": ["document"], "handler": "library.saveGeoJSON",
-      "requestSchema": {"log":"string","digest":"string"}, "confirmation": "required",
-      "outputs": [{"type":"preview","redact":["path","pin"]}]
-    },
-    {
       "id": "library.list", "label": "List sessions and saved trails", "page": "library",
       "menuPath": ["Tools","Capture","Library","List sessions and saved trails"], "shortcut": null,
       "dangerClass": ["READ"], "qualifiers": [],

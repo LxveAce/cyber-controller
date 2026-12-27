@@ -15,7 +15,7 @@ const catalog = {
   pages: ['library'], contexts: ['document'], roles: ['operator', 'viewer'],
   capabilities: ['madeHere', 'localOnly'],
   handlers: [
-    'browse', 'open', 'analyze', 'saveKML', 'saveGPX', 'saveGeoJSON',
+    'browse',
     'list', 'snapshot', 'trail', 'saveTrail', 'choose', 'folder', 'import', 'clear', 'connect',
     'unlock', 'preview', 'refresh', 'disconnect'].map(key => 'library.' + key)
 };
@@ -44,10 +44,6 @@ const fixtures = {
   logs: { files: [{ name: 'sample.log', size: 0, current: true, written: 1735689600 }] },
   tracks: [{ session: track.id, points: [{ lat: 1, lon: 2 }, { lat: 3, lon: 4 }], total: 10 }],
   trails: [{ name: 'Loop', points: [[5, 6]] }],
-  surveys: [{ path: 'sample:/north.csv', id: 'north', format: 'WiGLE CSV', ok: true, count: 10,
-    rejected: 1, rejected_rows: [6], analyses: { 3: { ok: true, digest: 'sample', count: 10,
-      summary: { networks: 12, with_gps: 10, open: 0, wpa: 10, wep: 0, other: 2, band_24ghz: 6, band_5ghz: 6 },
-      plan: 'Sample coverage for three nodes' } } }],
   folder: { id: 'sample', path: 'sample:/survey', files: [staged, { ...staged, id: 'file2' },
     { id: 'file3', name: 'other.txt', kind: 'unknown' }], skipped: 1 },
   imports: [staged], peer: { address: '192.0.2.1', port: 8642, logs: [staged] }
@@ -72,11 +68,11 @@ test('registry enforces local, desktop, role, classification and revision constr
   }
   assert.ok(registry.reason('library.browse', current));
   assert.equal(registry.reason('library.browse', { ...current, host: 'webview' }), null);
-  for (const key of ['connect', 'unlock', 'folder', 'analyze']) {
+  for (const key of ['connect', 'unlock', 'folder']) {
     assert.ok(registry.reason('library.' + key, { ...current, capabilities: { madeHere: true } }));
   }
-  const event = { id: 'library.analyze', documentId: 'sample', revision: 1,
-    registryRevision: 'sample', request: { log: 'sample.csv', nodes: 2 } };
+  const event = { id: 'library.preview', documentId: 'sample', revision: 1,
+    registryRevision: 'sample', request: { log: 'sample.csv' } };
   assert.deepEqual(registry.resolve(event, current).dangerClass, ['READ']);
   assert.throws(() => registry.resolve({ ...event, revision: 0 }, current), /stale/);
   assert.throws(() => registry.resolve({ ...event, request: {} }, current), /request/);
@@ -174,25 +170,7 @@ test('offline shell, keyboard, reviews, artifacts and responsive layout', async 
       assert.equal(await summary.count(), 3);
       await host.getByRole('tab', { name: 'Files' }).focus();
       await key('ArrowRight');
-      assert.equal(await active(), 'Wardrive logs');
-      await key('Tab');
-      await key('Enter');
-      assert.match(await text(), /Rejected rows 6/);
-      const nodes = host.getByLabel('Nodes to plan for');
-      await nodes.fill('0');
-      await click('analyze');
-      assert.match(await text(), /whole number/);
-      await nodes.fill('3');
-      await click('analyze');
-      assert.match(await text(), /Other or unknown 2/);
-      await click('saveKML');
-      await dialog.getByRole('button', { name: 'Save KML', exact: true }).click();
-      assert.match(await text(), /Simulated local export/);
-      await host.getByLabel('Full local file path').fill('sample:/unknown');
-      await key('Enter');
-      assert.match(await text(), /Unknown file/);
-      assert.equal(await command('saveKML').count(), 0);
-      await host.getByRole('tab', { name: 'Drive trails' }).click();
+      assert.equal(await active(), 'Drive trails');
       await click('list');
       await click('snapshot');
       assert.match(await text(), /2 of 10 GPS fixes/);
@@ -228,7 +206,7 @@ test('offline shell, keyboard, reviews, artifacts and responsive layout', async 
       await summary.first().click();
       for (const width of [980, 640, 360]) {
         await page.setViewportSize({ width, height: 800 });
-        for (const name of ['Files', 'Wardrive logs', 'Drive trails', 'Import']) {
+        for (const name of ['Files', 'Drive trails', 'Import']) {
           await host.getByRole('tab', { name, exact: true }).click();
           await layout();
         }
