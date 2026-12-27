@@ -25,10 +25,8 @@ from flask import Response, jsonify, request
 
 from src.core import diagnostics, redaction
 from src.ui.web.gate_api import asked_here, refusals, sent
+from src.ui.web.problem_reports import SEND_TO, Reports
 
-#: Keep report data out of the issue URL. Opening a prefilled link would send
-#: the report before the user chose to share it.
-SEND_TO = "https://github.com/LxveAce/cyber-controller/issues/new"
 MESSAGE = ("This is the whole report. The app has not sent it anywhere. Save it, then send it "
            "yourself if you want to.\nIssues there are public.")
 REFUSED = {
@@ -50,15 +48,15 @@ class _Held:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._reports: OrderedDict[str, tuple[float, float, diagnostics.Report]] = OrderedDict()
+        self._reports: OrderedDict[str, tuple[float, float, diagnostics.Report, tuple | None]] = OrderedDict()
 
-    def put(self, report: diagnostics.Report) -> str:
+    def put(self, report: diagnostics.Report, owner: tuple | None = None) -> str:
         """Hold *report* and give its id: random, and never the hash, which the activity log
         keeps."""
         report_id = secrets.token_hex(16)
         with self._lock:
             self._drop_old()
-            self._reports[report_id] = (monotonic(), time(), report)
+            self._reports[report_id] = (monotonic(), time(), report, owner)
             while len(self._reports) > HELD:
                 self._reports.popitem(last=False)
         return report_id
@@ -67,13 +65,19 @@ class _Held:
         with self._lock:
             self._drop_old()
             held = self._reports.get(report_id)
-        return held[2] if held else None
+        return held[2] if held and held[3] is None else None
+
+    def find(self, owner: tuple, digest: str) -> diagnostics.Report | None:
+        with self._lock:
+            self._drop_old()
+            return next((report for _, _, report, key in self._reports.values()
+                         if key is not None and key == owner and report.sha256 == digest), None)
 
     def _drop_old(self) -> None:
         """Drop each report that is too old by either clock: the monotonic one stops while the
         computer sleeps, and the wall's can be set back."""
         awake, wall = monotonic(), time()
-        for report_id, (made_awake, made_wall, _report) in list(self._reports.items()):
+        for report_id, (made_awake, made_wall, _report, _owner) in list(self._reports.items()):
             if awake - made_awake > HELD_FOR or wall - made_wall > HELD_FOR:
                 del self._reports[report_id]
 
@@ -319,7 +323,7 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
              limited: Callable[[], bool], local_only: bool, behind_proxy: bool,
              gather: Callable[[], Gathered]) -> None:
     """See gate_api.asked_here for local_only and behind_proxy."""
-    held = _Held()
+    reports = app.extensions["cc_problem_reports"] = Reports(gather, _Held())
 
     @app.route("/api/diagnostics", methods=["POST"])
     @requires_auth
@@ -331,17 +335,14 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
         if limited():
             return jsonify({"error": "rate limited"}), 429
         data = sent("note", "logs")
-        facts, known, not_listed, passed_over = gather()
         try:
-            report = diagnostics.build_report(
-                data.get("note") or "", facts=facts, logs=data.get("logs", "this_run"),
-                known=known, not_listed=not_listed, passed_over=passed_over)
+            report_id, report = reports.make(data.get("note") or "", data.get("logs", "this_run"))
         except ValueError as refused:
             if str(refused) not in REFUSED:
                 raise
             error, message = REFUSED[str(refused)]
             return jsonify({"error": error, "message": message}), 400
-        return jsonify({"id": held.put(report), "text": report.text, "sha256": report.sha256,
+        return jsonify({"id": report_id, "text": report.text, "sha256": report.sha256,
                         "size": report.size, "made_at": f"{report.made_at:%Y-%m-%dT%H:%M:%SZ}",
                         "logs": report.logs, "removed": report.removed, "send_to": SEND_TO,
                         "message": MESSAGE})
@@ -354,12 +355,12 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
         asked_here(local_only, behind_proxy, "Serial history for reports is changed")
         if limited():
             return jsonify({"error": "rate limited"}), 429
-        if sent("scope").get("scope") != "all_ports":
+        try:
+            reports.exclude(sent("scope").get("scope"))
+        except ValueError:
             return jsonify({"error": "invalid", "message": "Choose all serial ports."}), 400
-        handler = diagnostics.get_ring_handler()
-        if handler is None:
+        except LookupError:
             return jsonify({"error": "unavailable"}), 409
-        handler.exclude_terminal_history()
         return jsonify({"ok": True})
 
     @app.route("/api/diagnostics/<report_id>")
@@ -368,7 +369,7 @@ def register(app, *, requires_auth, requires_csrf, audit: Callable[..., None],
     def diagnostics_give(report_id: str):
         """Serve the preview bytes as a download without rebuilding the report."""
         asked_here(local_only, behind_proxy, "A diagnostics report is made")
-        report = held.get(report_id)
+        report = reports.get(report_id)
         if report is None:
             return jsonify({"error": "gone",
                             "message": "This report is no longer kept. Make it again."}), 404

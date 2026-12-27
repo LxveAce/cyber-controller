@@ -3,11 +3,11 @@
 import re
 from datetime import datetime, timedelta
 
-from flask import abort, current_app, request
+from flask import abort, request
 
 from src.core.toolkit import fleet_drift
 
-from ..kit.dispatch import fixed_view
+from ..kit.web_context import Service
 
 _MAX_AGE = timedelta(hours=24)
 _CHANGED = "The inventory changed. Reopen Diagnostics to refresh it."
@@ -81,18 +81,16 @@ def bind(services):
 
     def summary(call):
         expected, observed = _snapshots(call.request)
-        response = fixed_view(current_app, "diagnostics_make", "/api/diagnostics",
-                              body=b'{"logs":"none","note":""}')
-        if response.status_code != 200:
-            abort(response.status_code, description="Local report unavailable. Try again later.")
-        report = response.get_json()
+        reports = services.get(Service("cc_problem_reports", "diagnostics service"))
+        made = reports.build("", "none")
+        report = dict(text=made.text, size=made.size, sha256=made.sha256,
+                      made_at=made.made_at.strftime("%Y-%m-%dT%H:%M:%SZ"), removed=made.removed)
         rows = fleet_drift.compare_fleet(
-            expected, observed, as_of=datetime.fromisoformat(report["made_at"]), max_age=_MAX_AGE,
+            expected, observed, as_of=made.made_at.replace(microsecond=0), max_age=_MAX_AGE,
         )
         if services.document(call.user, "diagnostics", {}) != call.document:
             abort(409, description=_CHANGED)
-        return dict(report={key: report[key] for key in
-                            ("text", "size", "sha256", "made_at", "removed")},
+        return dict(report=report,
                     fleet=dict(boards=[_board(row) for row in rows]))
 
     summary.classify = classify
