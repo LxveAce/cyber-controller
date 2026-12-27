@@ -69,14 +69,56 @@ def main() -> int:
         ctypes.windll.user32.MessageBoxW(None, "It could not start.", "Stand-in", 0)
         return 0
 
+    pending = {}
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *a) -> None:
             pass
 
+        def live(self):
+            if (self.headers.get("Cookie") != "session=test-cookie"
+                    or self.headers.get("Origin") != "http://" + self.headers["Host"]):
+                self.send_error(403)
+                return
+            if self.path == "/socket.io/?EIO=4&transport=polling":
+                sid = str(len(pending))
+                pending[sid] = ""
+                self.reply(200, b"0" + json.dumps({"sid": sid, "upgrades": []}).encode())
+                return
+            sid = self.path.partition("&sid=")[2]
+            if sid not in pending:
+                self.send_error(400)
+                return
+            if self.command == "GET":
+                self.reply(200, pending[sid].encode())
+                pending[sid] = ""
+                return
+            packet = self.rfile.read(int(self.headers["Content-Length"])).decode()
+            if packet.startswith("40"):
+                accepted = json.loads(packet[2:]) == {"csrf": "test-csrf"} and wrong != "refused"
+                pending[sid] = '40{"sid":"page"}' if accepted else '44{"message":"refused"}'
+            elif packet == '421["watch_workspace_status"]':
+                pending[sid] = {
+                    "dropped": "41",
+                    "wrong-answer": '42["other",{}]\x1e431[]',
+                }.get(wrong, '42["workspace_status",{"revision":1}]\x1e431[]')
+            elif packet not in ("41", "1"):
+                self.send_error(400)
+                return
+            self.reply(200, b"OK")
+
+        do_POST = live
+
         def do_GET(self) -> None:
+            if self.path.startswith("/socket.io/"):
+                self.live()
+                return
             signed_in = self.headers.get("Authorization") == wanted or wrong == "open"
             if not signed_in:
                 status, body = 401, b"sign in"
+            elif self.path == "/reform" and wrong != "no-token":
+                status, body = 200, (b'<script id="workspace-config" type="application/json">'
+                                     b'[{"csrf":"test-csrf"},{}]</script>')
             elif self.path == "/api/version":
                 version = "0.0.0" if wrong == "version" else "2.1.0-beta.1"
                 status, body = 200, json.dumps({"version": version}).encode()
@@ -84,7 +126,12 @@ def main() -> int:
                 status, body = 200, b"content of " + self.path.encode()
             else:
                 status, body = 404, b""
+            self.reply(status, body)
+
+        def reply(self, status, body):
             self.send_response(status)
+            if self.path == "/reform" and status == 200 and wrong != "no-cookie":
+                self.send_header("Set-Cookie", "session=test-cookie; Path=/; HttpOnly")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)

@@ -7,7 +7,8 @@ The app is started with ``--ui web --no-browser --port 0`` and a home directory 
 opens no browser and touches no real settings. The script waits for the app's log to name the
 address, then asks for the workspace page, two static files and the socket script with the
 credentials it set, compares ``/api/version`` with the version it was told to expect, and checks
-that a request without credentials is refused. Then it stops the app and reads its log for errors.
+that a request without credentials is refused. It signs in to Socket.IO and asks for a live
+workspace status before stopping the app and reading its log for errors.
 
 On Windows the app runs on a desktop of its own. A one-file build shows a splash while it unpacks,
 and a build that cannot start shows a message box and waits for a click. Neither reaches a screen
@@ -15,13 +16,16 @@ from there, and the smoke is not held up by a dialog nobody can see. ``--visible
 it on the ordinary desktop instead. The app and every process it starts are in one job: stopping
 the app stops them all, and they are stopped if this script dies first.
 
-Exit 0 only when every probe passed and the log is clean. ``--out`` writes the report as JSON. Only
-the standard library is used, so a release job can run this before anything else is installed.
+Exit 0 only when every probe passed and the log is clean. ``--out`` writes the report as JSON.
+Polling needs only the standard library. With the Windows build dependencies installed, the
+default connection also tries the WebSocket upgrade when the server offers it.
 """
 from __future__ import annotations
 
 import argparse
 import base64
+import http.client
+import http.cookiejar
 import json
 import os
 import re
@@ -33,6 +37,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -350,13 +355,15 @@ def own_home(home: str) -> dict[str, str]:
     return env
 
 
-def _get(url: str, user: str | None = None, password: str = "", timeout: float = 10.0):
+def _get(url: str, user: str | None = None, password: str = "", timeout: float = 10.0,
+         *, cookies=None):
     """(status, body). A refusal is an answer here, not an exception."""
     request = urllib.request.Request(url)
     if user is not None:
         token = base64.b64encode(f"{user}:{password}".encode()).decode()
         request.add_header("Authorization", "Basic " + token)
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
+                                         urllib.request.HTTPCookieProcessor(cookies))
     try:
         with opener.open(request, timeout=timeout) as reply:
             return reply.status, reply.read()
@@ -392,9 +399,108 @@ def wait_for_address(log_file: Path, process, seconds: float) -> str | None:
     return None
 
 
+class LiveFailure(Exception):
+    """A live page failed to sign in or receive its status."""
+
+
+def _workspace_status(send, receive, csrf: str) -> None:
+    """Require an accepted namespace and a status before the event acknowledgement."""
+    deadline = time.monotonic() + 10
+
+    def packets():
+        while time.monotonic() < deadline:
+            batch = receive().split("\x1e")
+            if any(packet.startswith("44") for packet in batch):
+                raise LiveFailure("the app refused the live page")
+            if any(not packet or packet.startswith(("1", "41")) for packet in batch):
+                raise LiveFailure("the app dropped the live page")
+            for packet in batch:
+                if packet == "2":
+                    send("3")
+                elif packet != "6":
+                    yield packet
+        raise LiveFailure("timed out waiting for the live page")
+
+    send("40" + json.dumps({"csrf": csrf}))
+    accepted = next(packets())
+    if not accepted.startswith("40{") or not json.loads(accepted[2:]).get("sid"):
+        raise LiveFailure("the app did not accept the live page")
+    # An acknowledgement alone can also come from a handler that refused the session.
+    send('421["watch_workspace_status"]')
+    answered = False
+    for packet in packets():
+        if packet.startswith("42"):
+            match json.loads(packet[2:]):
+                case ["workspace_status", {"revision": int()}]:
+                    answered = True
+        elif packet == "431[]":
+            if not answered:
+                raise LiveFailure("the live page got no workspace_status")
+            send("41")
+            return
+
+
+def _live(base: str, page: bytes, cookies: http.cookiejar.CookieJar, mode: str) -> str:
+    config = re.search(rb'<script\b[^>]*\bid="workspace-config"[^>]*>(.*?)</script>', page, re.S)
+    if not config:
+        raise LiveFailure("the workspace page has no connection token")
+    boot, _catalog = json.loads(config[1])
+    csrf = boot.get("csrf") if isinstance(boot, dict) else None
+    if not isinstance(csrf, str) or not csrf:
+        raise LiveFailure("the workspace page has no connection token")
+    endpoint = base + "/socket.io/?EIO=4&transport=polling"
+    request = urllib.request.Request(endpoint)
+    cookies.add_cookie_header(request)
+    cookie = request.get_header("Cookie")
+    if not cookie:
+        raise LiveFailure("the workspace page set no session cookie")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+    def poll(packet=None):
+        data = None if packet is None else packet.encode()
+        headers = {"Cookie": cookie, "Origin": base, "Content-Type": "text/plain;charset=UTF-8"}
+        with opener.open(urllib.request.Request(endpoint, data, headers), timeout=10) as reply:
+            return reply.read().decode()
+
+    opening = poll()
+    if not opening.startswith("0{"):
+        raise LiveFailure("the server refused the Engine.IO handshake")
+    hello = json.loads(opening[1:])
+    endpoint += "&sid=" + urllib.parse.quote(hello["sid"], safe="")
+    if mode == "default" and "websocket" in hello["upgrades"]:
+        try:
+            from websockets.exceptions import WebSocketException
+            from websockets.sync.client import connect
+        except ImportError:
+            # The wheel and installer checks run in a bare Python outside the app.
+            connect = None
+        if connect:
+            url = endpoint.replace("http:", "ws:", 1).replace("transport=polling",
+                                                              "transport=websocket", 1)
+            try:
+                with connect(url, origin=base, additional_headers={"Cookie": cookie},
+                             proxy=None, close_timeout=2) as ws:
+                    ws.send("2probe")
+                    if ws.recv(timeout=10) != "3probe":
+                        raise LiveFailure("the server refused the WebSocket upgrade")
+                    ws.send("5")
+                    _workspace_status(ws.send, lambda: ws.recv(timeout=10), csrf)
+                    return "websocket"
+            except WebSocketException as error:
+                raise LiveFailure("the server refused or dropped the WebSocket") from error
+    _workspace_status(poll, poll, csrf)
+    poll("1")
+    return "polling"
+
+
 def _probe(base: str, user: str, password: str, expect_version: str, report: dict) -> None:
+    cookies = http.cookiejar.CookieJar()
+    page = b""
     for path in PAGES:
-        status, body = _get(base + path, user, password)
+        status, body = _get(base + path, user, password,
+                            cookies=cookies if path == "/reform" else None)
+        if path == "/reform":
+            page = body
         report["probes"].append({"path": path, "status": status, "bytes": len(body)})
         if status != 200 or not body:
             report["problems"].append(f"{path} answered {status}, not 200 with a body")
@@ -412,6 +518,17 @@ def _probe(base: str, user: str, password: str, expect_version: str, report: dic
     report["probes"].append({"path": "/reform without credentials", "status": status})
     if status != 401:
         report["problems"].append(f"/reform without credentials answered {status}, not 401")
+    for mode in ("default", "polling"):
+        probe = {"path": f"Socket.IO ({mode})", "status": "failed"}
+        report["probes"].append(probe)
+        try:
+            probe["transport"] = _live(base, page, cookies, mode)
+            probe["status"] = "workspace_status"
+        except LiveFailure as error:
+            report["problems"].append(f"{probe['path']}: {error}")
+        except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError) as error:
+            report["problems"].append(
+                f"{probe['path']}: live page refused, dropped or invalid ({type(error).__name__})")
 
 
 def smoke(command: list[str], expect_version: str, *, wait: float = 90.0,
@@ -426,6 +543,9 @@ def smoke(command: list[str], expect_version: str, *, wait: float = 90.0,
         log_file = Path(home) / "smoke.log"
         user, password = "smoke", secrets.token_urlsafe(18)
         env = dict(own_home(home), CC_WEB_USER=user, CC_WEB_PASS=password)
+        # Final releases hide the workspace and its status event by default.
+        if re.fullmatch(r"\d+\.\d+\.\d+", expect_version):
+            env["CC_WORKSPACE"] = "1"
         full = [*command, "--ui", "web", "--no-browser", "--port", "0",
                 "--log-file", str(log_file)]
         try:

@@ -49,18 +49,49 @@ def logged(report, key):
     return next(match.group(1) for match in found if match)
 
 
-def test_a_build_that_serves_passes_with_all_six_probes(monkeypatch):
+def test_a_build_that_serves_passes_http_and_live_probes(monkeypatch):
     report = run(monkeypatch)
 
     assert report["ok"] is True and report["problems"] == []
     assert [(probe["path"], probe["status"]) for probe in report["probes"]] == [
         ("/reform", 200), ("/static/reform.js", 200), ("/static/reform.css", 200),
         ("/static/vendor/socket.io.min.js", 200), ("/api/version", 200),
-        ("/reform without credentials", 401)]
+        ("/reform without credentials", 401),
+        ("Socket.IO (default)", "workspace_status"),
+        ("Socket.IO (polling)", "workspace_status")]
+    assert report["probes"][-1]["transport"] == "polling"
+    assert "test-cookie" not in json.dumps(report)
+    assert "test-csrf" not in json.dumps(report)
     assert report["probes"][4]["version"] == "2.1.0-beta.1"
     assert report["address"].startswith("http://127.0.0.1:")
     assert report["exit_code"] is not None, "the app was stopped"
     assert report["seconds_to_serve"] is not None
+
+
+@pytest.mark.parametrize("reply, reason", [
+    ('40{"sid":"page"}\x1e41', "dropped"),
+    ('40{"sid":"page"}\x1e42["workspace_status",{"revision":3}]', "no workspace_status"),
+])
+def test_an_answer_before_the_request_cannot_pass_the_live_check(reply, reason):
+    incoming = iter([reply, "431[]"])
+    with pytest.raises(smoke_web.LiveFailure, match=reason):
+        smoke_web._workspace_status(lambda packet: None, incoming.__next__, "test-csrf")
+
+
+def test_a_drop_in_the_batch_with_the_reply_is_still_a_failure():
+    incoming = iter(['40{"sid":"page"}', '42["workspace_status",{"revision":1}]\x1e431[]\x1e1'])
+    with pytest.raises(smoke_web.LiveFailure, match="dropped"):
+        smoke_web._workspace_status(lambda packet: None, incoming.__next__, "test-csrf")
+
+
+def test_final_versions_enable_the_workspace_for_its_status_event(monkeypatch):
+    def launch(command, env, home, **kwargs):
+        assert env["CC_WORKSPACE"] == "1"
+        raise OSError("stand-in")
+
+    monkeypatch.setattr(smoke_web, "start", launch)
+    report = smoke_web.smoke(FAKE, "2.1.0")
+    assert "stand-in" in report["problems"][0]
 
 
 @pytest.mark.parametrize("wrong, said", [
@@ -70,6 +101,11 @@ def test_a_build_that_serves_passes_with_all_six_probes(monkeypatch):
     ("error", "the app's log has 1 error(s)"),
     ("traceback", "the app's log has 1 error(s)"),
     ("dies", "the app ended with exit code 3 before it served"),
+    ("refused", "refused"),
+    ("dropped", "dropped"),
+    ("no-cookie", "cookie"),
+    ("no-token", "token"),
+    ("wrong-answer", "workspace_status"),
 ])
 def test_a_build_that_is_wrong_fails_for_that_reason(monkeypatch, wrong, said):
     report = run(monkeypatch, wrong)
