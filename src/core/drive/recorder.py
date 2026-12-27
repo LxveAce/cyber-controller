@@ -331,7 +331,9 @@ def recover(store: SessionStore, id: str, *, restore_parts=False) -> DriveSessio
     if session.origin == "import" or session.state not in ("waiting", "running", "stopping"):
         return session
     path = _journal(store, id)
+    journal_time = None
     if path.exists():
+        journal_time = path.stat().st_mtime_ns
         try:
             record = json.loads(path.read_bytes())
             saved = DriveSession.from_json(record["session"])
@@ -343,6 +345,10 @@ def recover(store: SessionStore, id: str, *, restore_parts=False) -> DriveSessio
                 streams["observations"] = _journal_observations(store, saved, streams["observations"])
             for stream, rows in streams.items():
                 _append_missing(store, id, stream, integer(record["cursors"][stream]), rows)
+            # A resume publishes its warnings before replacing either snapshot.
+            manifest_time = (path.parent / "session.json").stat().st_mtime_ns
+            if session.state == "running" and manifest_time >= journal_time:
+                saved = replace(saved, warnings=session.warnings)
             session = saved
         except (KeyError, ValueError, TypeError, RecursionError):
             logging.getLogger(__name__).warning("Could not replay the journal for drive %s.", id, exc_info=True)
@@ -354,8 +360,11 @@ def recover(store: SessionStore, id: str, *, restore_parts=False) -> DriveSessio
     warning = DriveWarning("storage", "Recording interrupted. Some rows may be missing.",
                            stopped, False, True)
     warnings = (*session.warnings, warning)
-    # Both snapshots may have been replaced before the journal recorded the backup.
-    if store.kept_snapshots(id) and not any(w.text == _BACKUP for w in warnings):
+    backup = next((w for w in warnings if w.text == _BACKUP), None)
+    if (backup is None or backup.acknowledged) and store.kept_snapshots(
+        id, newer_than=journal_time if backup else None
+    ):
+        warnings = tuple(w for w in warnings if w.text != _BACKUP)
         warnings = (*warnings, DriveWarning("storage", _BACKUP, stopped, False, True))
     session = replace(session, origin="recovered", state="incomplete", parts=parts,
                       stopped_at=stopped, warnings=warnings)
@@ -492,8 +501,9 @@ class DriveRecorder:
             else:
                 self._warnings[_BACKUP] = _Occurrence(backup)
             warnings = (*warnings, self._warnings[_BACKUP].warning)
+        counts = session.counts if held else self._totals()
         self.session = replace(session, state="running", stopped_at=None, row_policy=policy,
-                               warnings=warnings)
+                               warnings=warnings, counts=counts)
         self._held = held
         if not held:
             store.save(self.session)

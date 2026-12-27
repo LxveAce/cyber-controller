@@ -129,6 +129,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - Resuming a drive keeps readable aircraft and mesh rows, reports unreadable or excess rows, and saves the original snapshots as local .bak files before replacing them.
 - Aircraft and mesh ZIPs report skipped rows. Dates past year 3000 no longer stop WiGLE, summary or GPX exports, and incomplete Unicode in a Bluetooth name no longer prevents resume or export.
 - Drive labels the total number of dropped rows without attributing every loss to the recorder.
+- Resume reports how many aircraft and mesh nodes are in use. Recovery keeps the latest damage notice and flags new backups, even when an older backup was acknowledged.
 
 ## [2.1.0-beta.3] (2026-12-16)
 

@@ -1,6 +1,7 @@
 import csv
 import gzip
 import json
+import os
 from dataclasses import replace
 from datetime import datetime
 from io import BytesIO, StringIO
@@ -313,7 +314,7 @@ def test_the_app_can_die_at_any_step(drive, snapshots, stage, replaced, expected
     if replaced:
         assert recovered_text.count(BACKUP) == 1
         assert not next(w for w in recovered.warnings if w.text == BACKUP).acknowledged
-        assert (DOUBLE in recovered_text) == (stage == "journal")
+        assert DOUBLE in recovered_text
     for i, (name, path) in enumerate(snapshots.items()):
         if i < replaced:
             assert rows(path) == good[name]
@@ -327,6 +328,106 @@ def test_the_app_can_die_at_any_step(drive, snapshots, stage, replaced, expected
     for name, path in snapshots.items():
         assert rows(path) == good[name]
         assert [p.read_bytes() for p in drive.folder.glob(f"{name}.*.bak")] == [originals[name]]
+
+
+@pytest.mark.parametrize("bad_rows", [1, 2])
+def test_recovery_keeps_the_newest_damage_and_backup(drive, snapshots, bad_rows):
+    path = snapshots["aircraft"]
+    original = path.read_bytes()
+    path.write_bytes(original + b"bad\n")
+    resume(drive)
+    recorder = DriveRecorder.active(drive.store, drive.id)
+    notice = next(w for w in recorder.warning_snapshot()["warnings"] if w["text"] == BACKUP)
+    assert recorder.acknowledge_warning(notice["occurrence"])
+    assert keep(drive)["warnings"][-1]["acknowledged"]
+    path.write_bytes(original + b"different\n" * bad_rows)
+    write = files.atomic_write
+
+    def interrupt(file, data):
+        if file.name == "journal.json":
+            raise Crash
+        write(file, data)
+
+    with patch.object(files, "atomic_write", interrupt), pytest.raises(Crash):
+        current = DriveRecorder(drive.store, drive.store.load(drive.id), None, {}, None)
+        current.checkpoint()
+    manifest = drive.store.load(drive.id)
+    assert not manifest.warnings[-1].acknowledged
+    recovered = recover(SessionStore(drive.store.root), drive.id, restore_parts=True)
+    assert warnings(recovered.to_json()) == [SINGLE if bad_rows == 1 else DOUBLE]
+    assert [w for w in recovered.warnings if w.text == BACKUP] == [manifest.warnings[-1]]
+    for _ in range(2):
+        assert resume(drive)["warnings"][-1] == manifest.warnings[-1].to_json()
+        keep(drive)
+
+
+def test_newer_stop_journal_keeps_its_acknowledgement(drive, snapshots):
+    broken(snapshots["aircraft"], "json")
+    resume(drive)
+    running = drive.store.load(drive.id)
+    recorder = DriveRecorder.active(drive.store, drive.id)
+    notice = next(w for w in recorder.warning_snapshot()["warnings"] if w["text"] == BACKUP)
+    assert recorder.acknowledge_warning(notice["occurrence"])
+    keep(drive)
+    drive.store.save(running)
+    os.utime(drive.folder / "session.json", (100, 100))
+    recovered = recover(drive.store, drive.id)
+    assert next(w for w in recovered.warnings if w.text == BACKUP).acknowledged
+
+
+def test_copy_newer_than_checkpoint_requires_acknowledgement(drive, snapshots):
+    journal = drive.folder / "journal.json"
+    saved = drive.store.load(drive.id)
+    notice = DriveWarning("storage", BACKUP, saved.started_at, True, True)
+    running = replace(saved, state="running", stopped_at=None, warnings=(notice,))
+    drive.store.save(running)
+    journal.write_bytes(line(dict(json.loads(journal.read_bytes()), session=running.to_json())))
+    os.utime(journal, (100, 100))
+    snapshots["aircraft"].with_suffix(".1.bak").write_bytes(b"new")
+    recovered = recover(drive.store, drive.id)
+    assert not next(w for w in recovered.warnings if w.text == BACKUP).acknowledged
+
+
+@pytest.mark.parametrize("stream", STREAMS)
+@pytest.mark.parametrize("case", ["uppercase", "gap", "equal_length"])
+def test_backup_lookup_checks_all_names_and_bytes(drive, snapshots, stream, case):
+    path = snapshots[stream]
+    data, _ = broken(path, "json")
+    first = path.with_suffix(".1.bak")
+    if case == "uppercase":
+        first.with_name(first.name.upper()).write_bytes(data)
+    else:
+        first.write_bytes(b"x" * len(data))
+        if case == "gap":
+            path.with_suffix(".3.bak").write_bytes(data)
+    assert texts(resume(drive)) == [SINGLE, BACKUP]
+    keep(drive)
+    assert path.with_suffix(".2.bak").exists() == (case == "equal_length")
+    assert sum(p.read_bytes() == data for p in drive.folder.iterdir() if p.is_file()) == 1
+    if case != "uppercase":
+        assert first.read_bytes() == b"x" * len(data)
+
+
+@pytest.mark.parametrize("case", ["unreadable", "repeated", "excess"])
+def test_resume_reports_the_keys_in_use(drive, snapshots, case):
+    for stream, path in snapshots.items():
+        first = rows(path)[0]
+        if case == "unreadable":
+            path.write_bytes(b"bad\n{}\n")
+            count = 0
+        elif case == "repeated":
+            path.write_bytes(line(first) * 2)
+            count = 1
+        else:
+            key, width = ("icao", 6) if stream == "aircraft" else ("node_id", 8)
+            path.write_bytes(b"".join(line(first | {key: f"{i:0{width}X}"}) for i in range(20001)))
+            count = 20000
+    answer = resume(drive)
+    if case == "excess":
+        assert texts(answer) == ["2 extra snapshot rows are only in the local backup.", BACKUP]
+    saved = drive.store.load(drive.id).to_json()
+    for state in (answer, saved, drive.state(), keep(drive)):
+        assert state["counts"]["aircraft"] == state["counts"]["mesh"] == count
 
 
 def test_the_first_twenty_thousand_keys_stay(drive, snapshots):

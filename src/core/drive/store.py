@@ -31,7 +31,7 @@ _SNAPSHOTS = {
     "mesh_nodes": (MeshPeer, lambda peer: (peer.network, peer.node_id.lower())),
 }
 _STREAMS = _APPEND | _SNAPSHOTS.keys()
-_BACKUP = re.compile(r"(?:" + "|".join(_SNAPSHOTS) + r")\.[1-9][0-9]*\.bak")
+_BACKUP = re.compile(r"([a-z_]+)\.([1-9][0-9]*)\.bak", re.IGNORECASE | re.ASCII)
 _RECORDING_FILES = {"journal.json", "evidence.jsonl", *(f"{s}.jsonl" for s in _STREAMS)}
 _PART = re.compile(r"part-([0-9]{5,})\.jsonl")
 _session_id = pattern(r"[0-9]{8}-[0-9]{6}(?:-[0-9]+)?")
@@ -310,25 +310,31 @@ class SessionStore:
     def keep_snapshot(self, id: str, stream: str, data: bytes) -> None:
         with self._io:
             folder = self._stream(id, stream, _SNAPSHOTS).parent
-            taken = set(folder.iterdir())
-            for number in count(1):
-                path = folder / f"{stream}.{number}.bak"
-                if path not in taken:
-                    files.atomic_write(path, data)
-                    return
+            taken = set()
+            for path in folder.iterdir():
+                match = _BACKUP.fullmatch(path.name)
+                if not match or match[1].lower() != stream:
+                    continue
+                taken.add(match[2])
                 try:
                     if not path.is_symlink() and path.is_file() and path.read_bytes() == data:
                         return
                 except OSError:
                     # An unreadable copy still owns its number.
                     continue
+            number = next(n for n in count(1) if str(n) not in taken)
+            files.atomic_write(folder / f"{stream}.{number}.bak", data)
 
-    def kept_snapshots(self, id: str) -> bool:
+    def kept_snapshots(self, id: str, *, newer_than: int | None = None) -> bool:
         with self._io:
-            return any(
-                _BACKUP.fullmatch(path.name) and not path.is_symlink() and path.is_file()
-                for path in self.session_dir(id).iterdir()
-            )
+            for path in self.session_dir(id).iterdir():
+                match = _BACKUP.fullmatch(path.name)
+                if not match or match[1].lower() not in _SNAPSHOTS:
+                    continue
+                if not path.is_symlink() and path.is_file():
+                    if newer_than is None or path.stat().st_mtime_ns > newer_than:
+                        return True
+            return False
 
     def write_snapshot(self, id: str, stream: str, rows: list[dict]) -> int:
         data = "".join(_line(row) + "\n" for row in rows).encode()
