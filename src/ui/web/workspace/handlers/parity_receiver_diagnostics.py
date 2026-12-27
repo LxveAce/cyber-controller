@@ -83,7 +83,10 @@ class Reports:
                 row.measurement = None
 
     def preferences(self):
-        saved = settings.load_settings()["sdr"]["receivers"]
+        view = settings.load_settings()
+        if isinstance(view, settings.UnconfirmedSettings):
+            abort(409, view.message)
+        saved = view["sdr"]["receivers"]
         if not isinstance(saved, dict):
             abort(409, "Receiver settings are unreadable. Check settings and review again.")
         return saved
