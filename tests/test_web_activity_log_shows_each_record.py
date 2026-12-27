@@ -12,6 +12,7 @@ pytest.importorskip("flask")
 from src.config import settings as app_settings
 from src.core import redaction
 from src.core.broadcast import BroadcastVerb
+from src.core.storage import paths
 from src.models.action import ActionCategory, TargetAction
 from src.protocols import get_protocol_module
 from src.security.audit_trail import AuditTrail
@@ -66,12 +67,12 @@ def texts(value, at=()):
 
 
 def test_each_record_of_a_run_a_message_and_a_report_is_shown_as_it_was_written(
-        ws, monkeypatch, tmp_path):  # noqa: F811
+        ws, monkeypatch, data_root, tmp_path):  # noqa: F811
+    data_root.mkdir()
     monkeypatch.setattr(redaction.Known, "here", classmethod(
         lambda cls: redaction.Known(homes=(HOME,), user_names=(USER,))))
-    monkeypatch.setattr(app_settings, "SETTINGS_PATH", tmp_path / "settings.json")
-    app_settings.SETTINGS_PATH.write_text(json.dumps(app_settings._defaults_copy()),
-                                          encoding="utf-8")
+    paths.file("settings").write_text(json.dumps(app_settings._defaults_copy()),
+                                      encoding="utf-8")
     # A target action of three lines: a home folder's path in the second, a password in the
     # third. An intent of three lines whose password begins the last, after its flag.
     with_table(monkeypatch, TargetAction(

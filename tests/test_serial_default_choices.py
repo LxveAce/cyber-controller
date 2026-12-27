@@ -22,13 +22,12 @@ TOKEN = {"X-CSRF-Token": "tok"}
 
 
 @pytest.fixture
-def workspace(monkeypatch, tmp_path):
+def workspace(monkeypatch, data_root, tmp_path):
+    data_root.mkdir()
     monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
     monkeypatch.setenv("CC_WEB_USER", "admin")
     monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
-    path = tmp_path / "settings.json"
-    monkeypatch.setattr(app_settings, "SETTINGS_DIR", tmp_path)
-    monkeypatch.setattr(app_settings, "SETTINGS_PATH", path)
+    path = data_root / "settings.json"
     manager = DeviceManager()
     app, _ = create_app(manager, FlashEngine(), EventBus(), TargetPool())
     client = app.test_client()

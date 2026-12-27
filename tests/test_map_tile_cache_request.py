@@ -26,14 +26,12 @@ PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4
 
 
 @pytest.fixture
-def tiles(monkeypatch, tmp_path):
+def tiles(monkeypatch, data_root, tmp_path):
     GateHome.make(tmp_path, monkeypatch)
     for name in ("HOME", "USERPROFILE"):
         monkeypatch.setenv(name, str(tmp_path))
     monkeypatch.setenv("CC_WEB_USER", "admin")
     monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
-    monkeypatch.setattr(settings, "SETTINGS_DIR", tmp_path)
-    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
     monkeypatch.setattr(socket.socket, "connect", lambda *_: pytest.fail("network access"))
     https = Mock()
     response = https.return_value.getresponse.return_value

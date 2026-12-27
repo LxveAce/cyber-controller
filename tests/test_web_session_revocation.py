@@ -25,16 +25,13 @@ NEWPASS = "new-pass-456"
 
 
 @pytest.fixture(autouse=True)
-def _env(monkeypatch, tmp_path):
+def _env(monkeypatch, data_root, tmp_path):
     # Isolate both physical lockout state and web credentials from the user's files.
     monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
     monkeypatch.setenv("CC_WEB_USER", "admin")
     monkeypatch.setenv("CC_WEB_PASS", PASS)
     monkeypatch.delenv("CC_WEB_HOST_SHELL", raising=False)
     monkeypatch.delenv("CC_WEB_ALLOW_LAN", raising=False)
-    monkeypatch.setattr(web_auth, "_CONFIG_DIR", tmp_path, raising=True)
-    monkeypatch.setattr(web_auth, "_WEB_AUTH_FILE", tmp_path / "web_auth.json", raising=True)
-    monkeypatch.setattr(web_auth, "_SECRET_KEY_FILE", tmp_path / "web_secret.key", raising=True)
 
 
 def _basic(user: str, pw: str) -> dict:

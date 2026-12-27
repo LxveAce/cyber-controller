@@ -1,6 +1,7 @@
 """Offline role reviews through the authenticated workspace and local radio services."""
 
 import json
+import os
 import sys
 from contextlib import contextmanager, redirect_stderr
 from io import StringIO
@@ -15,6 +16,7 @@ from src.config import settings
 from src.core.drive import service as drive
 from src.core.field.observation import Observation
 from src.core.hostradio import service
+from src.core.storage import paths
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap
 from tests.workspace.test_parity_listener_status import HOME, INTERNAL, USB, desktop, record
 from tests.workspace.test_wire_input_state import blocked
@@ -30,8 +32,7 @@ DRAFT = dict(plan="balanced", adapter="auto", samples="", load="")
 @contextmanager
 def local(folder):
     with (
-        patch.object(settings, "SETTINGS_DIR", folder),
-        patch.object(settings, "SETTINGS_PATH", folder / "settings.json"),
+        patch.dict(os.environ, CC_DATA_DIR=str(folder)),
         desktop() as app,
     ):
         app.field._services["drive"] = drive.build(app.field)
@@ -92,7 +93,7 @@ def test_survey(desk):
 ])
 def test_invalid(desk, bad):
     post(desk, DRAFT | bad, status=400)
-    assert not settings.SETTINGS_PATH.exists()
+    assert not paths.file("settings").exists()
 
 
 def test_local_review_only(desk):
@@ -103,13 +104,13 @@ def test_local_review_only(desk):
     post(desk, DRAFT | {"start": True}, status=409)
     desk.event["revision"] += 1
     post(desk, DRAFT, status=409)
-    assert not settings.SETTINGS_PATH.exists()
+    assert not paths.file("settings").exists()
 
 
 def test_lock_and_save(desk):
     draft = choices(review(desk, plan="flock", adapter="wifi1"))
     token = post(desk, draft, SAVE, 428)
-    assert not settings.SETTINGS_PATH.exists()
+    assert not paths.file("settings").exists()
     post(desk, draft | {"plan": "balanced"}, SAVE, 409, token)
     post(desk, draft, SAVE, 403, token)
     token = post(desk, draft, SAVE, 428)
@@ -119,7 +120,7 @@ def test_lock_and_save(desk):
         assert "Drive" in locked["lock"] and locked["draft"]["plan"] == "flock"
         post(desk, draft, SAVE, 409, token)
         assert service._owners.owner_of("phy1") == "drive"
-        assert not settings.SETTINGS_PATH.exists()
+        assert not paths.file("settings").exists()
     finally:
         service._owners.release(claim)
     fresh = choices(review(desk, adapter="wifi2"))
@@ -172,7 +173,7 @@ def test_inventory_and_retry(desk):
     token = post(desk, draft, SAVE, 428)
     record(desk, adapters=[BASE, dict(USB, mac="private-replacement"), SPARE])
     post(desk, draft, SAVE, 409, token)
-    assert not settings.SETTINGS_PATH.exists()
+    assert not paths.file("settings").exists()
     with patch("src.ui.web.workspace.handlers.input_roles.monotonic") as clock:
         clock.return_value = 100
         claim = service._owners.claim("phy1", "sweep")

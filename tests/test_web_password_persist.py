@@ -13,14 +13,12 @@ from src.security import web_auth
 
 
 @pytest.fixture
-def isolated(tmp_path, monkeypatch):
+def isolated(data_root, monkeypatch):
     """Point web_auth's config paths at a temp dir and clear the env credentials."""
-    monkeypatch.setattr(web_auth, "_CONFIG_DIR", tmp_path, raising=True)
-    monkeypatch.setattr(web_auth, "_WEB_AUTH_FILE", tmp_path / "web_auth.json", raising=True)
-    monkeypatch.setattr(web_auth, "_SECRET_KEY_FILE", tmp_path / "web_secret.key", raising=True)
+    data_root.mkdir()
     monkeypatch.delenv("CC_WEB_PASS", raising=False)
     monkeypatch.delenv("CC_WEB_USER", raising=False)
-    return tmp_path
+    return data_root
 
 
 def test_no_config_generates_one_time(isolated):
@@ -145,14 +143,11 @@ def test_clear_removed_returns_true(isolated):
 
 
 def test_clear_raises_on_permission_failure(isolated, monkeypatch):
-    class _FakePath:
-        def unlink(self):
-            raise PermissionError("file is locked")
+    def locked(file):
+        assert file == isolated / "web_auth.json"
+        raise PermissionError("file is locked")
 
-        def exists(self):
-            return True
-
-    monkeypatch.setattr(web_auth, "_WEB_AUTH_FILE", _FakePath())
+    monkeypatch.setattr(type(isolated), "unlink", locked)
     with pytest.raises(OSError):
         web_auth.clear_stored_password()
 

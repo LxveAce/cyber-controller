@@ -23,8 +23,7 @@ class _FakeVault:
 
 
 @pytest.fixture
-def container(tmp_path, monkeypatch):
-    monkeypatch.setattr(ss, "_DIR", tmp_path / "secure")
+def container(data_root, monkeypatch):
     vault = _FakeVault()  # one persistent instance so the container key is stable across save/load
     monkeypatch.setattr(access_gate, "get_current_vault", lambda: vault)
     monkeypatch.setattr(ss, "enabled", lambda: True)
@@ -43,8 +42,7 @@ def test_no_plaintext_on_disk(container):
     assert p.suffix == ".enc"
 
 
-def test_sealed_when_locked(tmp_path, monkeypatch):
-    monkeypatch.setattr(ss, "_DIR", tmp_path / "secure")
+def test_sealed_when_locked(data_root, monkeypatch):
     monkeypatch.setattr(access_gate, "get_current_vault", lambda: None)  # locked / no gate
     monkeypatch.setattr(ss, "enabled", lambda: True)
     assert ss.available() is False

@@ -215,9 +215,8 @@ def test_a_mistyped_code_is_named_and_stays_in_its_field_to_be_corrected(desk, h
 
 
 def test_the_prompt_closes_when_an_attempt_sets_the_wipe_off(desk, home, monkeypatch):
-    from src.security import secure_store
 
-    monkeypatch.setattr(secure_store, "_DIR", home.state / "secure")
+    monkeypatch.setenv("CC_DATA_DIR", str(home.state))
     home.with_password("p0")
     gate_admin.set_duress_wipe(3)
 

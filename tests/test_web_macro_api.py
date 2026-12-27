@@ -32,7 +32,7 @@ def folder(tmp_path):
 
 @pytest.fixture
 def recorder(folder, tmp_path, monkeypatch):
-    monkeypatch.setattr(secure_store, "_DIR", tmp_path / "secure")
+    monkeypatch.setenv("CC_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(access_gate, "get_current_vault", lambda: None)
     return MacroRecorder(macros_dir=folder)
 

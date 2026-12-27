@@ -12,6 +12,7 @@ from src.config import settings
 from src.core.recon import scan_store
 from src.core.recon.model import Host, Scan
 from src.core.recon.service import _Unsaved
+from src.core.storage import paths
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
 
 PAGE = "/work/settings/preferences"
@@ -126,7 +127,7 @@ def test_runtime_change_after_confirmation_opens_no_fence(workspace):
 
 def test_run_only_settings_and_browser_refuse_close(workspace):
     invoke, runtime, _, _, closed = workspace
-    with patch.dict(settings._PENDING_EDITS, {settings.SETTINGS_PATH: ({}, False)}):
+    with patch.dict(settings._PENDING_EDITS, {paths.file("settings"): ({}, False)}):
         plan = invoke().json["result"]
         assert "settings" in str(plan["blocked"]).lower()
         assert invoke(plan["proof"]).status_code == 409

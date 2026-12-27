@@ -15,9 +15,7 @@ PAGE = "/work/settings/help"
 
 
 @pytest.fixture
-def desk(tmp_path, monkeypatch):
-    monkeypatch.setattr(settings, "SETTINGS_DIR", tmp_path)
-    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+def desk(tmp_path, monkeypatch, data_root):
     monkeypatch.setattr(app, "has_display", lambda: True)
     monkeypatch.setattr(app, "can_show_windows", lambda: True)
     monkeypatch.setattr(app, "_desktop_engine_available", lambda: True)

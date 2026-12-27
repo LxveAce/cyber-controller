@@ -313,7 +313,7 @@ SHA = hashlib.sha256(RUNNING).hexdigest()
 @pytest.fixture
 def beside(monkeypatch, tmp_path):
     """A temporary executable beside the app directory."""
-    monkeypatch.setattr(install, "_CONFIG_DIR", tmp_path / "home")
+    monkeypatch.setenv("CC_DATA_DIR", str(tmp_path / "home"))
     folder = tmp_path / "program"
     folder.mkdir()
     exe = folder / "cc.exe"

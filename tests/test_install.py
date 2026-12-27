@@ -8,14 +8,16 @@ from functools import partial
 
 import pytest
 
+from src.core.storage import paths
+
 install = pytest.importorskip("src.core.install")
 
 
 @pytest.fixture
 def cfg(tmp_path, monkeypatch):
-    d = tmp_path / ".cyber-controller"
-    monkeypatch.setattr(install, "_CONFIG_DIR", d)
-    return d
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(tmp_path))
+    return paths.root()
 
 
 def _seed_state(d, version=None):

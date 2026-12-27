@@ -24,10 +24,7 @@ def qapp():
 
 
 @pytest.fixture
-def flash_tab_widget(qapp, tmp_path, monkeypatch):
-    import src.config.settings as S
-    monkeypatch.setattr(S, "SETTINGS_DIR", tmp_path)
-    monkeypatch.setattr(S, "SETTINGS_PATH", tmp_path / "settings.json")
+def flash_tab_widget(qapp, data_root, monkeypatch):
     import src.core.backends.sd_backend as sd
     monkeypatch.setattr(sd, "detect_sd_cards", lambda *a, **k: [])
     # Keep the picker on Auto with the detected key absent. Never start the network loader.

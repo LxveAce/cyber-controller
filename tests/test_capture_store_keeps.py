@@ -535,8 +535,7 @@ def test_a_list_set_aside_is_said_again_once_a_failed_save_is_cleared(tmp_path, 
 
 
 @pytest.mark.parametrize("own", [True, False], ids=["the app's own folder", "a folder named"])
-def test_the_list_is_the_person_s_from_its_first_byte(tmp_path, monkeypatch, own):
-    monkeypatch.setattr(install, "_CONFIG_DIR", tmp_path / ".cyber-controller")
+def test_the_list_is_the_person_s_from_its_first_byte(tmp_path, monkeypatch, data_root, own):
     if own:
         monkeypatch.delenv("CC_CAPTURES_DIR")
     else:

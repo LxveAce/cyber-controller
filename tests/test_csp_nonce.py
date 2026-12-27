@@ -8,18 +8,10 @@ import re
 
 
 def _make_client(monkeypatch, tmp_path):
-    # Redirect all three paths before constructing the app. A failed login can lock the host
-    # gate, a saved password overrides CC_WEB_PASS and Flask persists a session key. The gate
-    # reads CC_GATE_CONFIG. The other two paths come from module constants.
     monkeypatch.setenv("CC_WEB_USER", "admin")
     monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
     monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "access_gate.json"))
-    import src.security.physical_key as physical_key
-    import src.security.web_auth as web_auth
-    monkeypatch.setattr(physical_key, "_CONFIG_DIR", tmp_path)
-    monkeypatch.setattr(web_auth, "_CONFIG_DIR", tmp_path)
-    monkeypatch.setattr(web_auth, "_WEB_AUTH_FILE", tmp_path / "web_auth.json")
-    monkeypatch.setattr(web_auth, "_SECRET_KEY_FILE", tmp_path / "web_secret.key")
+    monkeypatch.setenv("CC_DATA_DIR", str(tmp_path))
 
     # Defer app imports until the paths are isolated.
     from src.core.cross_comm import EventBus, TargetPool

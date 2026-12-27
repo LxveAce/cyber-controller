@@ -117,12 +117,9 @@ def test_shutdown_without_worker_is_safe(qapp):
     tab.shutdown()
 
 
-def test_main_window_closeevent_joins_tab_workers(qapp, tmp_path, monkeypatch):
+def test_main_window_closeevent_joins_tab_workers(qapp, data_root):
     """End-to-end: the real MainWindow.closeEvent must stop-wait the SoftwareTab OS-flash worker and the
     FlockHeatmapTab live-scan worker, so neither unparented QThread is destroyed mid-run on exit."""
-    import src.config.settings as S
-    monkeypatch.setattr(S, "SETTINGS_DIR", tmp_path, raising=False)
-    monkeypatch.setattr(S, "SETTINGS_PATH", tmp_path / "settings.json", raising=False)
 
     from src.core.device_manager import DeviceManager
     from src.core.flash_engine import FlashEngine

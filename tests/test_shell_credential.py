@@ -20,13 +20,10 @@ from src.ui.web import desktop
 
 
 @pytest.fixture(autouse=True)
-def no_login_configured(monkeypatch, tmp_path):
+def no_login_configured(monkeypatch, data_root, tmp_path):
     monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
     monkeypatch.delenv("CC_WEB_USER", raising=False)
     monkeypatch.delenv("CC_WEB_PASS", raising=False)
-    monkeypatch.setattr(web_auth, "_CONFIG_DIR", tmp_path)
-    monkeypatch.setattr(web_auth, "_WEB_AUTH_FILE", tmp_path / "web_auth.json")
-    monkeypatch.setattr(web_auth, "_SECRET_KEY_FILE", tmp_path / "web_secret.key")
 
 
 class StopBeforeTheWindow(Exception):

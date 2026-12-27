@@ -15,7 +15,6 @@ flask_socketio = pytest.importorskip("flask_socketio")
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
-from src.security import web_auth
 from src.ui.web import app as webapp
 from src.ui.web import crack_file_api, tool_lines
 from src.ui.web import sockets as sockets_module
@@ -23,7 +22,7 @@ from src.ui.web.sockets import STAGED
 
 
 @pytest.fixture(autouse=True)
-def isolated(monkeypatch, tmp_path):
+def isolated(monkeypatch, data_root, tmp_path):
     for name in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"):
         monkeypatch.setenv(name, str(tmp_path))
     monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
@@ -31,9 +30,6 @@ def isolated(monkeypatch, tmp_path):
     monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
     monkeypatch.setenv("CC_WEB_HOST_SHELL", "1")
     monkeypatch.setenv("CC_WEB_ALLOW_LAN", "0")
-    monkeypatch.setattr(web_auth, "_CONFIG_DIR", tmp_path)
-    monkeypatch.setattr(web_auth, "_WEB_AUTH_FILE", tmp_path / "web_auth.json")
-    monkeypatch.setattr(web_auth, "_SECRET_KEY_FILE", tmp_path / "web_secret.key")
 
 
 @pytest.fixture

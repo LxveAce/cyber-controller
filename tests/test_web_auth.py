@@ -105,11 +105,7 @@ def test_csrf_valid_rejects_non_ascii_without_raising(provided) -> None:
     assert web_auth.csrf_valid(provided, expected) is False
 
 
-def test_secret_key_at_least_32_bytes(tmp_path, monkeypatch) -> None:
-    # Keep the signing key out of the user's home directory.
-    key_file = tmp_path / "web_secret.key"
-    monkeypatch.setattr(web_auth, "_CONFIG_DIR", tmp_path, raising=True)
-    monkeypatch.setattr(web_auth, "_SECRET_KEY_FILE", key_file, raising=True)
+def test_secret_key_at_least_32_bytes(data_root) -> None:
 
     key = web_auth.load_or_create_secret_key()
     assert isinstance(key, (bytes, bytearray))

@@ -12,6 +12,7 @@ from werkzeug.exceptions import Conflict
 
 from src.config import settings
 from src.core.qmnode import registry
+from src.core.storage import paths
 from src.ui.web import alerts_api
 from src.ui.web.app import create_app
 from src.ui.web.workspace.handlers import (
@@ -23,9 +24,7 @@ from src.ui.web.workspace.handlers import (
 
 
 @pytest.fixture
-def web(tmp_path, monkeypatch):
-    monkeypatch.setattr(settings, "SETTINGS_DIR", tmp_path)
-    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+def web(tmp_path, monkeypatch, data_root):
     monkeypatch.setenv("CC_ALERTS_DIR", str(tmp_path / "alerts"))
     monkeypatch.setenv("CC_WEB_USER", "fixture")
     monkeypatch.setenv("CC_WEB_PASS", "inert-test-password-456")
@@ -56,7 +55,7 @@ def refuse_read(number):
     reads = []
 
     def opened(path, mode, **kwargs):
-        if path == settings.SETTINGS_PATH and mode == "r":
+        if path == paths.file("settings") and mode == "r":
             reads.append(path)
             if len(reads) == number:
                 raise PermissionError("busy")
@@ -67,7 +66,7 @@ def refuse_read(number):
 
 
 def on_disk():
-    return json.loads(settings.SETTINGS_PATH.read_text(encoding="utf-8"))
+    return json.loads(paths.file("settings").read_text(encoding="utf-8"))
 
 
 HOME = {"url": "http://127.0.0.1:1", "token": "home-fixture"}
@@ -186,8 +185,9 @@ SECOND = "aabbccddee02"
 
 @pytest.fixture
 def cold(web, monkeypatch, tmp_path):
-    path = tmp_path / "unseen.json"
-    monkeypatch.setattr(settings, "SETTINGS_PATH", path)
+    path = tmp_path / "unseen" / "settings.json"
+    path.parent.mkdir()
+    monkeypatch.setenv("CC_DATA_DIR", str(path.parent))
     path.write_text(json.dumps({
         "scanners": {"nodes": [BOARD]},
         "alerts": dict(ALERTS, skip=["Home"], sounds={"ring": "my:bell"}),
@@ -280,7 +280,7 @@ def test_editing_one_list_keeps_an_external_change_to_the_other(web, edited, oth
     def external_change():
         saved = on_disk()
         saved["alerts"][other] = ["New"]
-        settings.SETTINGS_PATH.write_text(json.dumps(saved), encoding="utf-8")
+        paths.file("settings").write_text(json.dumps(saved), encoding="utf-8")
 
     if held:
         with patch.object(settings, "open", create=True, side_effect=PermissionError("busy")):

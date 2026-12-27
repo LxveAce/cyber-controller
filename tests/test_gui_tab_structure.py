@@ -44,10 +44,8 @@ def qapp():
 
 
 @pytest.fixture
-def isolated_settings(tmp_path, monkeypatch):
+def isolated_settings(data_root):
     import src.config.settings as S
-    monkeypatch.setattr(S, "SETTINGS_DIR", tmp_path)
-    monkeypatch.setattr(S, "SETTINGS_PATH", tmp_path / "settings.json")
     return S
 
 

@@ -123,10 +123,7 @@ def test_corner_popout_button_has_tooltip(qapp):
     assert corner.toolTip().strip(), "the pop-out corner button needs a non-empty tooltip"
 
 
-def test_real_window_uses_detachable_tabs_and_detach_roundtrips(qapp, tmp_path, monkeypatch):
-    import src.config.settings as S
-    monkeypatch.setattr(S, "SETTINGS_DIR", tmp_path, raising=False)
-    monkeypatch.setattr(S, "SETTINGS_PATH", tmp_path / "settings.json", raising=False)
+def test_real_window_uses_detachable_tabs_and_detach_roundtrips(qapp, data_root):
 
     from src.core.device_manager import DeviceManager
     from src.core.flash_engine import FlashEngine

@@ -17,7 +17,6 @@ import pytest
 
 pytest.importorskip("flask")
 
-from src.config import settings
 from src.core import redaction
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
@@ -65,7 +64,7 @@ def app_for(home, monkeypatch, audit=None, **how):
 
 
 @pytest.fixture
-def home(tmp_path, monkeypatch, web_inputs):
+def home(tmp_path, monkeypatch, web_inputs, data_root):
     return GateHome.make(tmp_path, monkeypatch)
 
 
@@ -277,7 +276,6 @@ SET_PATHS = {
                          ids=SET_PATHS.keys())
 def test_a_set_nmap_path_is_recorded_as_given_and_never_read_as_a_clear(
         home, monkeypatch, tmp_path, path, home_folder, user, shown):
-    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
     monkeypatch.setattr(redaction.Known, "here", classmethod(
         lambda cls: redaction.Known(homes=(home_folder,), user_names=(user,))))
     trail = audit_trail.AuditTrail(tmp_path / "log" / "audit-trail.jsonl")

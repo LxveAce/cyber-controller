@@ -284,12 +284,12 @@ def test_secure_delete_writes_nothing_when_the_name_is_swapped_under_it(tmp_path
 @pytest.fixture
 def wipe_target(temp_gate, tmp_path, monkeypatch):
     """A gate, a vault location and a secure container in a scratch folder."""
-    from src.security import secure_store, vault
+    from src.security import vault
 
     monkeypatch.setattr(vault, "_data_path", lambda: tmp_path / "vault.enc")
     monkeypatch.setattr(vault, "_hdr_path", lambda: tmp_path / "vault.hdr.json")
     container = tmp_path / "secure"
-    monkeypatch.setattr(secure_store, "_DIR", container)
+    monkeypatch.setenv("CC_DATA_DIR", str(container.parent))
     (container / "macros").mkdir(parents=True)
     (container / "macros" / "a.enc").write_bytes(b"ciphertext" * 32)
     pk.set_admin_password("secret")

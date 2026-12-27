@@ -429,17 +429,16 @@ def test_the_app_ended_at_each_step_of_the_change_over_leaves_a_vault_that_opens
     needs_both(home, code)
 
 
-def test_a_vault_written_by_2_0_1_is_changed_over_with_everything_it_held(tmp_path, monkeypatch):
+def test_a_vault_written_by_2_0_1_is_changed_over_with_everything_it_held(
+        tmp_path, monkeypatch, data_root):
     from src.security import audit_trail, win_acl
     from src.security import secure_store as ss
     from tests.test_storage_from_2_0_1 import GOLDEN, NODE_KEYS, PASSWORD
-    data, usb = tmp_path / "data", tmp_path / "usb"
+    data, usb = data_root, tmp_path / "usb"
     shutil.copytree(GOLDEN / "data", data)
     shutil.copytree(GOLDEN / "usb", usb)
     monkeypatch.setenv("CC_GATE_CONFIG", str(data / "access_gate.json"))
     monkeypatch.setenv("CC_VAULT_DIR", str(data))
-    monkeypatch.setattr(ss, "_DIR", data / "secure")
-    monkeypatch.setattr(ss, "_MACRO_DIR", data / "secure" / "macros")
     monkeypatch.setattr(ss, "enabled", lambda: True)
     monkeypatch.setattr(pk, "list_removable_drives", lambda: [usb])
     monkeypatch.setattr(audit_trail, "default_path", lambda: tmp_path / "audit-trail.jsonl")

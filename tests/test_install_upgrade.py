@@ -9,6 +9,7 @@ import pytest
 
 from src.config import settings
 from src.core import install
+from src.core.storage import paths
 
 OLD = "1.3.0"
 NEW = "2.0.1"
@@ -25,11 +26,9 @@ OLDER_PROFILE = {
 
 @pytest.fixture
 def home(tmp_path, monkeypatch):
-    d = tmp_path / ".cyber-controller"
-    monkeypatch.setattr(install, "_CONFIG_DIR", d)
-    monkeypatch.setattr(settings, "SETTINGS_DIR", d)
-    monkeypatch.setattr(settings, "SETTINGS_PATH", d / "settings.json")
-    return d
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(tmp_path))
+    return paths.root()
 
 
 def seed(d, version, profile=OLDER_PROFILE):

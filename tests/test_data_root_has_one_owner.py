@@ -26,14 +26,6 @@ APART = "src/ui/qt/"
 #: The names that are still filled when their module is loaded, by the name they are given to.
 AT_IMPORT = {
     ("src/config/settings.py", "DEFAULTS"),
-    ("src/config/settings.py", "SETTINGS_DIR"),
-    ("src/core/firmware_vault.py", "_DEFAULT_VAULT_DIR"),
-    ("src/core/install.py", "_CONFIG_DIR"),
-    ("src/core/macro_recorder.py", "_DEFAULT_MACROS_DIR"),
-    ("src/security/physical_key.py", "_CONFIG_DIR"),
-    ("src/security/secure_store.py", "_DIR"),
-    ("src/security/vault.py", "_DEFAULT_DIR"),
-    ("src/security/web_auth.py", "_CONFIG_DIR"),
 }
 #: The files that may build a name on ``install.config_dir()``, with the one that defines it.
 ON_CONFIG_DIR = {
@@ -124,7 +116,7 @@ def owner_calls_at_import(name: str, tree: ast.Module) -> list[tuple[str, str, i
 
 
 def fixed_paths(name: str, tree: ast.Module) -> Iterator[str]:
-    """Calls of the owner at import that are not one of the nine, or a second for one of them."""
+    """Calls of the owner at import that are not the schema default, or a second call there."""
     seen = set()
     for file, target, line in owner_calls_at_import(name, tree):
         if (file, target) not in AT_IMPORT or target in seen:
@@ -213,10 +205,59 @@ def test_every_other_file_asks_the_owner(scan):
     assert not found, f"{len(read)} files read, {len(found)} places found:\n" + "\n".join(found)
 
 
+# These former module attributes outlived changes to the data folder in the same process.
+OLD_PATHS = {
+    "SETTINGS_PATH", "SETTINGS_DIR", "_SECRET_KEY_FILE", "_WEB_AUTH_FILE",
+    "_DEFAULT_VAULT_DIR", "_DEFAULT_MACROS_DIR", "_MACRO_DIR",
+}
+LOCAL_PATHS = {
+    "_CONFIG_DIR": {"src/core/install.py", "src/security/physical_key.py",
+                    "src/security/web_auth.py"},
+    "_DEFAULT_DIR": {"src/security/vault.py"},
+    "_DIR": {"src/security/secure_store.py"},
+}
+
+
+def old_paths(name: str, tree: ast.Module) -> Iterator[str]:
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name):
+            word = node.id
+            if word in LOCAL_PATHS and name not in LOCAL_PATHS[word]:
+                continue
+        elif isinstance(node, ast.Attribute):
+            word = node.attr
+        elif isinstance(node, ast.alias):
+            word = node.name
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            word = node.value.rsplit(".", 1)[-1]
+        else:
+            continue
+        if word in OLD_PATHS or word in LOCAL_PATHS:
+            yield f"{name}:{node.lineno}: {word}"
+
+
+def old_path_uses() -> list[str]:
+    found = []
+    for top in ("src", "tests"):
+        for file in sorted((ROOT / top).rglob("*.py")):
+            name = file.relative_to(ROOT).as_posix()
+            if name.startswith(APART) or file == Path(__file__).resolve():
+                continue
+            source = file.read_text(encoding="utf-8")
+            if any(word in source for word in (*OLD_PATHS, *LOCAL_PATHS)):
+                found.extend(old_paths(name, ast.parse(source, name)))
+    return found
+
+
 def test_the_names_filled_at_import_are_the_nine_that_are_listed():
     found = [(file, target) for name, tree in sources().items()
              for file, target, _line in owner_calls_at_import(name, tree)]
     assert sorted(found) == sorted(AT_IMPORT)
+    uses = old_path_uses()
+    assert not uses, "\n".join(uses)
+    for word in OLD_PATHS | LOCAL_PATHS.keys():
+        for code in (f"module.{word}", f"patch.setattr(module, '{word}', folder)"):
+            assert list(old_paths("tests/example.py", ast.parse(code)))
 
 
 def owner_faults(tree: ast.Module) -> list[str]:

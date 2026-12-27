@@ -140,15 +140,12 @@ def cookie_name(form: Form) -> str:
 
 @pytest.fixture(autouse=True)
 def _isolated(monkeypatch, tmp_path, web_inputs):
+    monkeypatch.setenv("CC_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
     monkeypatch.setenv("CC_WEB_USER", "admin")
     monkeypatch.setenv("CC_WEB_PASS", PASS)
     monkeypatch.delenv("CC_WEB_HOST_SHELL", raising=False)
     monkeypatch.delenv("CC_WEB_ALLOW_LAN", raising=False)
-    monkeypatch.setattr(app_settings, "SETTINGS_DIR", tmp_path)
-    monkeypatch.setattr(app_settings, "SETTINGS_PATH", tmp_path / "settings.json")
-    monkeypatch.setattr(web_auth, "_CONFIG_DIR", tmp_path)
-    monkeypatch.setattr(web_auth, "_WEB_AUTH_FILE", tmp_path / "web_auth.json")
 
 
 class Rig:

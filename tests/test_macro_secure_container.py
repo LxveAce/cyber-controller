@@ -25,8 +25,7 @@ class _FakeVault:
         return True
 
 
-def test_macro_saved_into_container(tmp_path, monkeypatch):
-    monkeypatch.setattr(ss, "_DIR", tmp_path / "secure")
+def test_macro_saved_into_container(tmp_path, monkeypatch, data_root):
     vault = _FakeVault()
     monkeypatch.setattr(access_gate, "get_current_vault", lambda: vault)
     monkeypatch.setattr(ss, "enabled", lambda: True)
@@ -50,8 +49,7 @@ def test_macro_saved_into_container(tmp_path, monkeypatch):
     assert not p.exists()
 
 
-def test_macro_tamper_fails_closed(tmp_path, monkeypatch):
-    monkeypatch.setattr(ss, "_DIR", tmp_path / "secure")
+def test_macro_tamper_fails_closed(tmp_path, monkeypatch, data_root):
     vault = _FakeVault()
     monkeypatch.setattr(access_gate, "get_current_vault", lambda: vault)
     monkeypatch.setattr(ss, "enabled", lambda: True)
@@ -65,8 +63,7 @@ def test_macro_tamper_fails_closed(tmp_path, monkeypatch):
         rec.load_macro(p)
 
 
-def test_macro_plaintext_when_container_off(tmp_path, monkeypatch):
-    monkeypatch.setattr(ss, "_DIR", tmp_path / "secure")
+def test_macro_plaintext_when_container_off(tmp_path, monkeypatch, data_root):
     monkeypatch.setattr(ss, "enabled", lambda: False)
     monkeypatch.setattr(access_gate, "get_current_vault", lambda: None)
 
@@ -77,9 +74,8 @@ def test_macro_plaintext_when_container_off(tmp_path, monkeypatch):
     assert all(not x.get("secured") for x in rec.list_saved_macros())
 
 
-def test_macro_refuses_plaintext_when_enabled_but_locked(tmp_path, monkeypatch):
+def test_macro_refuses_plaintext_when_enabled_but_locked(tmp_path, monkeypatch, data_root):
     """A locked container must never cause a plaintext fallback."""
-    monkeypatch.setattr(ss, "_DIR", tmp_path / "secure")
     monkeypatch.setattr(ss, "enabled", lambda: True)
     monkeypatch.setattr(access_gate, "get_current_vault", lambda: None)
 
@@ -90,9 +86,8 @@ def test_macro_refuses_plaintext_when_enabled_but_locked(tmp_path, monkeypatch):
     assert not md.exists() or not any(md.glob("*.json"))
 
 
-def test_list_skips_malformed_plaintext_macros(tmp_path, monkeypatch):
+def test_list_skips_malformed_plaintext_macros(tmp_path, monkeypatch, data_root):
     """One unreadable macro must leave the rest of the catalog available."""
-    monkeypatch.setattr(ss, "_DIR", tmp_path / "secure")
     monkeypatch.setattr(ss, "enabled", lambda: False)
     monkeypatch.setattr(access_gate, "get_current_vault", lambda: None)
 

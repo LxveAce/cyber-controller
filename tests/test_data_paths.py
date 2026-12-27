@@ -26,12 +26,10 @@ from src.config import settings  # noqa: E402
 from src.core import (  # noqa: E402
     downloads,
     firmware_artifact,
-    firmware_vault,
     flash_core,
     install,
     kept_files,
     log_files,
-    macro_recorder,
     map_tiles,
     node_provision,
     os_work,
@@ -47,7 +45,6 @@ from src.security import (  # noqa: E402
     physical_key,
     secure_store,
     vault,
-    web_auth,
     web_lockout,
 )
 from src.ui.web import firmware_files_api, map_files_api  # noqa: E402
@@ -124,7 +121,6 @@ DOORS = {
     "install.uploads_dir": Door(install.uploads_dir, "uploads"),
     "install.qm_import_dir": Door(install.qm_import_dir, "qm-import"),
     "install.config_dir": Door(install.config_dir, ""),
-    "install._CONFIG_DIR": Door(lambda: install._CONFIG_DIR, "", fixed=True),
     "tool_installer.default_tools_dir": Door(
         tool_installer.default_tools_dir, "tools", gives=str),
     "adb_backend.installer_tools_dir": Door(
@@ -139,32 +135,23 @@ DOORS = {
     "vault._dir": Door(vault._dir, "vault"),
     "vault._hdr_path": Door(vault._hdr_path, "vault", "vault.hdr.json"),
     "vault._data_path": Door(vault._data_path, "vault", "vault.enc"),
-    "vault._DEFAULT_DIR": Door(lambda: vault._DEFAULT_DIR, "", fixed=True),
     "node_provision._lock_dir": Door(node_provision._lock_dir, "vault"),
     "physical_key._config_path": Door(physical_key._config_path, "gate"),
-    "physical_key._CONFIG_DIR": Door(lambda: physical_key._CONFIG_DIR, "", fixed=True),
     "web_lockout._path": Door(web_lockout._path, "gate", beside="web_lockout.json"),
     "audit_trail.default_path": Door(audit_trail.default_path, "audit-trail"),
     "log_files.folder": Door(log_files.folder, "logs", gives=str),
     "app._default_log_file": Door(app._default_log_file, "logs", "cyber-controller.log"),
-    "settings.SETTINGS_DIR": Door(lambda: settings.SETTINGS_DIR, "", fixed=True),
-    "settings.SETTINGS_PATH": Door(lambda: settings.SETTINGS_PATH, "settings", fixed=True),
     "settings.DEFAULTS vault dir": Door(
         lambda: settings.DEFAULTS["vault"]["dir"], "firmware-vault", fixed=True, gives=str),
-    "ruview_api ledger": Door(
-        lambda: settings.SETTINGS_DIR / "ruview-starts.json", "ruview-starts", fixed=True),
-    "firmware_vault._DEFAULT_VAULT_DIR": Door(
-        lambda: firmware_vault._DEFAULT_VAULT_DIR, "firmware-vault", fixed=True),
+    "paths.root": Door(paths.root, ""),
+    "paths.settings": Door(lambda: paths.file("settings"), "settings"),
+    "paths.ruview-starts": Door(lambda: paths.file("ruview-starts"), "ruview-starts"),
+    "paths.firmware-vault": Door(lambda: paths.dir("firmware-vault"), "firmware-vault"),
     "registry.your_folder": Door(registry.your_folder, "firmware-profiles"),
-    "macro_recorder._DEFAULT_MACROS_DIR": Door(
-        lambda: macro_recorder._DEFAULT_MACROS_DIR, "macros", fixed=True),
-    "web_auth._CONFIG_DIR": Door(lambda: web_auth._CONFIG_DIR, "", fixed=True),
-    "web_auth._SECRET_KEY_FILE": Door(
-        lambda: web_auth._SECRET_KEY_FILE, "web-secret", fixed=True),
-    "web_auth._WEB_AUTH_FILE": Door(lambda: web_auth._WEB_AUTH_FILE, "web-auth", fixed=True),
-    "secure_store._DIR": Door(lambda: secure_store._DIR, "secure", fixed=True),
-    "secure_store._MACRO_DIR": Door(
-        lambda: secure_store._MACRO_DIR, "secure", "macros", fixed=True),
+    "paths.macros": Door(lambda: paths.dir("macros"), "macros"),
+    "paths.web-secret": Door(lambda: paths.file("web-secret"), "web-secret"),
+    "paths.web-auth": Door(lambda: paths.file("web-auth"), "web-auth"),
+    "secure_store._macro_dir": Door(secure_store._macro_dir, "secure", "macros"),
     "secure_store.container_dir": Door(secure_store.container_dir, "secure"),
     **{f"Kept({name}).folder": _kept(name) for name in RECORD["kept"]},
     "downloads.folder": Door(downloads.folder, "downloads", gives=str),

@@ -17,7 +17,6 @@ from src.core.field.source import SourceRef
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap
 from tests.workspace.test_wire_appearance import workspace
 
-
 PAGE = "/work/settings/notifications"
 FIRST = "C2:00:00:00:00:11"
 SECOND = "C2:00:00:00:00:12"
@@ -35,8 +34,7 @@ def observe(watch, address, when, signal=-65):
 
 @contextmanager
 def opened(root):
-    with (patch.object(settings, "SETTINGS_DIR", root),
-          patch.object(settings, "SETTINGS_PATH", root / "settings.json"),
+    with (patch.dict(os.environ, CC_DATA_DIR=str(root)),
           workspace(root) as (app, client, headers)):
         settings.patch_settings({"alerts": {
             "categories": ["axon"], "mute": ["axon"], "sounds": {"axon": "chirp"},

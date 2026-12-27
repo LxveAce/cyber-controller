@@ -11,13 +11,12 @@ import pytest
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
-from src.security import web_auth
 from src.security.desktop_bootstrap import BootstrapResult, DesktopBootstrap
 from src.ui.web import app as webapp
 
 
 @pytest.fixture(autouse=True)
-def isolated_auth(monkeypatch, tmp_path):
+def isolated_auth(monkeypatch, data_root, tmp_path):
     monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
     monkeypatch.setenv("CC_WEB_USER", "test-desktop")
     monkeypatch.setenv("CC_WEB_PASS", "synthetic-test-credential")
@@ -26,9 +25,6 @@ def isolated_auth(monkeypatch, tmp_path):
     monkeypatch.delenv("CC_WEB_CERT", raising=False)
     monkeypatch.delenv("CC_WEB_KEY", raising=False)
     monkeypatch.delenv("CC_WEB_COOKIE_SECURE", raising=False)
-    monkeypatch.setattr(web_auth, "_CONFIG_DIR", tmp_path)
-    monkeypatch.setattr(web_auth, "_WEB_AUTH_FILE", tmp_path / "web_auth.json")
-    monkeypatch.setattr(web_auth, "_SECRET_KEY_FILE", tmp_path / "web_secret.key")
 
 
 def make_app(token=None):

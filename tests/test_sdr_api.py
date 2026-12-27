@@ -68,10 +68,8 @@ def test_program_path_requires_local_verified_choice(radio, monkeypatch):
     ctx.patch_settings.assert_called_once()
 
 
-def test_changing_or_clearing_a_program_keeps_the_other_paths(radio, monkeypatch, tmp_path):
+def test_changing_or_clearing_a_program_keeps_the_other_paths(radio, monkeypatch, data_root):
     client, ctx, _, _ = radio
-    monkeypatch.setattr(settings, "SETTINGS_DIR", tmp_path)
-    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
     ctx.patch_settings = settings.patch_settings
     ctx.load_settings = settings.load_settings
     monkeypatch.setattr(programs, "verify", lambda path, name: programs.ProgramInfo(name, path, ""))
@@ -83,10 +81,8 @@ def test_changing_or_clearing_a_program_keeps_the_other_paths(radio, monkeypatch
         assert paths[name] == path
 
 
-def test_program_save_keeps_a_path_added_just_before_commit(radio, monkeypatch, tmp_path):
+def test_program_save_keeps_a_path_added_just_before_commit(radio, data_root):
     client, ctx, _, _ = radio
-    monkeypatch.setattr(settings, "SETTINGS_DIR", tmp_path)
-    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
     ctx.load_settings = settings.load_settings
 
     def interleaved(changes):

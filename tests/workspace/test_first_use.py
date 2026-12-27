@@ -2,6 +2,7 @@
 existing pages stay one plain link away. first-use.test.cjs drives the same app in a browser."""
 
 import json
+import os
 import re
 import sys
 import tempfile
@@ -23,8 +24,7 @@ LEGACY = 'href="/reform?workspace=legacy"'
 def unaccepted(folder):
     """A signed-in prerelease, which opens the workspace, whose profile, kept in *folder*, has
     not accepted the notice yet."""
-    with patch.object(app_settings, "SETTINGS_DIR", Path(folder)), \
-            patch.object(app_settings, "SETTINGS_PATH", Path(folder) / "settings.json"), \
+    with patch.dict(os.environ, CC_DATA_DIR=str(Path(folder))), \
             factory() as app:
         app.config[development.BUILD] = development.PRERELEASE
         app.extensions["cc_field"].load_settings = app_settings.load_settings

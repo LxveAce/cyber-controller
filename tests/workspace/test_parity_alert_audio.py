@@ -2,6 +2,7 @@
 
 import base64
 import json
+import os
 import re
 import sys
 from contextlib import ExitStack, contextmanager
@@ -49,8 +50,7 @@ def replay(field, folder, stack):
 
 @contextmanager
 def desktop(folder):
-    with (patch.object(settings, "SETTINGS_DIR", folder),
-          patch.object(settings, "SETTINGS_PATH", folder / "settings.json"),
+    with (patch.dict(os.environ, CC_DATA_DIR=str(folder)),
           patch.object(install, "alerts_dir", return_value=folder),
           workspace(folder) as (app, client, headers), ExitStack() as stack):
         field = app.extensions["cc_field"]
@@ -155,7 +155,7 @@ def test_local_access_and_stale_review(desk):
 def test_unseen_assignments_block_edits_but_not_recording_warnings(desk, tmp_path):
     # The offline fixture normally copies settings into a plain dict to acknowledge the notice.
     desk.field.load_settings = settings.load_settings
-    with (patch.object(settings, "SETTINGS_PATH", tmp_path / "cold.json"),
+    with (patch.dict(os.environ, CC_DATA_DIR=str(tmp_path / "cold")),
           patch.object(settings, "open", create=True, side_effect=PermissionError("busy"))):
         assert desk.send("load").status_code == 409
         cues = desk.send("notices").json["result"]["cues"]

@@ -5,7 +5,8 @@ from __future__ import annotations
 import pytest
 
 import src.app as app
-from src.security import access_gate, duress_wipe, gate_admin, secure_store
+from src.core import install
+from src.security import access_gate, duress_wipe, gate_admin
 from src.security import physical_key as pk
 from tests.support.gate_home import Died, GateHome
 
@@ -15,7 +16,8 @@ WRONG = "not the password"
 @pytest.fixture
 def home(tmp_path, monkeypatch):
     made = GateHome.make(tmp_path, monkeypatch)
-    monkeypatch.setattr(secure_store, "_DIR", made.state / "secure")
+    monkeypatch.setenv("CC_DATA_DIR", str(made.state))
+    install.take_folder(made.state)
     monkeypatch.setattr(app, "_acquire_instance_lock", lambda: True)
     monkeypatch.setattr(app, "_setup_logging", lambda *a: None)
     return made

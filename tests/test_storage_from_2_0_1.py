@@ -27,16 +27,14 @@ NODE_KEYS = {"node-1": "00112233445566778899aabbccddeeff"}
 
 
 @pytest.fixture
-def released(tmp_path, monkeypatch):
+def released(tmp_path, monkeypatch, data_root):
     """A copy of the 2.0.1 data folder and of the USB key, with the modules pointed at them."""
-    data = tmp_path / "data"
+    data = data_root
     usb = tmp_path / "usb"
     shutil.copytree(GOLDEN / "data", data)
     shutil.copytree(GOLDEN / "usb", usb)
     monkeypatch.setenv("CC_GATE_CONFIG", str(data / "access_gate.json"))
     monkeypatch.setenv("CC_VAULT_DIR", str(data))
-    monkeypatch.setattr(ss, "_DIR", data / "secure")
-    monkeypatch.setattr(ss, "_MACRO_DIR", data / "secure" / "macros")
     monkeypatch.setattr(ss, "enabled", lambda: True)
     monkeypatch.setattr(access_gate, "_CURRENT_VAULT", None)
     monkeypatch.setattr(pk, "list_removable_drives", lambda: [])   # no key plugged in

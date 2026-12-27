@@ -442,12 +442,10 @@ def test_a_folder_named_near_a_device_is_taken(folder):
 
 
 @pytest.fixture(autouse=True)
-def _isolated(monkeypatch, tmp_path, web_inputs):
+def _isolated(monkeypatch, data_root, tmp_path, web_inputs):
     monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
     monkeypatch.setenv("CC_WEB_USER", "admin")
     monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
-    monkeypatch.setattr(app_settings, "SETTINGS_DIR", tmp_path)
-    monkeypatch.setattr(app_settings, "SETTINGS_PATH", tmp_path / "settings.json")
 
 
 class _Captures:

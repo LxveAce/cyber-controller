@@ -95,8 +95,7 @@ def desktop(folder):
     clock = SimpleNamespace(monotonic=lambda: next(ticks), sleep=lambda seconds: None)
     program = programs.ProgramInfo("rtl_test", "rtl_test", "offline")
     with (
-        patch.object(settings, "SETTINGS_DIR", folder),
-        patch.object(settings, "SETTINGS_PATH", folder / "settings.json"),
+        patch.dict(os.environ, CC_DATA_DIR=str(folder)),
         patch("socket.socket.connect", forbidden),
         patch("subprocess.Popen", forbidden),
         patch("serial.Serial.open", forbidden),

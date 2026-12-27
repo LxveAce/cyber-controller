@@ -29,8 +29,7 @@ DAY = dict(enabled=True, start="09:00", end="12:00", days=[1, 3])
 
 @contextmanager
 def offline(root):
-    with (patch.object(settings, "SETTINGS_DIR", root),
-          patch.object(settings, "SETTINGS_PATH", root / "settings.json"),
+    with (patch.dict(os.environ, CC_DATA_DIR=str(root)),
           workspace(root) as (app, client, headers),
           patch.object(wire_notifications, "_now", return_value=MONDAY)):
         field = app.extensions["cc_field"]

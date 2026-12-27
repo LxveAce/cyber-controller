@@ -13,10 +13,9 @@ from src.config import settings as S
 
 
 @pytest.fixture
-def folder(tmp_path, monkeypatch):
-    monkeypatch.setattr(S, "SETTINGS_DIR", tmp_path)
-    monkeypatch.setattr(S, "SETTINGS_PATH", tmp_path / "settings.json")
-    return tmp_path
+def folder(data_root):
+    data_root.mkdir()
+    return data_root
 
 
 def broken(error: Exception):

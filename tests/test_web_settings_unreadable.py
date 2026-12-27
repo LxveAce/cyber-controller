@@ -20,13 +20,12 @@ GARBAGE = b'{"serial": {"default_baud": 9600}, \xff\x00 <<'
 
 
 @pytest.fixture(autouse=True)
-def path(monkeypatch, tmp_path):
+def path(monkeypatch, data_root, tmp_path):
+    data_root.mkdir()
     monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
     monkeypatch.setenv("CC_WEB_USER", "admin")
     monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
-    settings_file = tmp_path / "settings.json"
-    monkeypatch.setattr(S, "SETTINGS_DIR", tmp_path)
-    monkeypatch.setattr(S, "SETTINGS_PATH", settings_file)
+    settings_file = data_root / "settings.json"
     return settings_file
 
 
@@ -107,7 +106,7 @@ def test_the_problem_belongs_to_the_file_that_was_set_aside(client, path, monkey
     client.get("/api/settings")
     other = path.parent / "elsewhere" / "settings.json"
     other.parent.mkdir()
-    monkeypatch.setattr(S, "SETTINGS_PATH", other)
+    monkeypatch.setenv("CC_DATA_DIR", str(other.parent))
 
     assert "problem" not in client.get("/api/settings").get_json()
 

@@ -13,13 +13,11 @@ from src.security import web_auth
 
 
 @pytest.fixture
-def isolated(tmp_path, monkeypatch):
-    monkeypatch.setattr(web_auth, "_CONFIG_DIR", tmp_path, raising=True)
-    monkeypatch.setattr(web_auth, "_WEB_AUTH_FILE", tmp_path / "web_auth.json", raising=True)
-    monkeypatch.setattr(web_auth, "_SECRET_KEY_FILE", tmp_path / "web_secret.key", raising=True)
+def isolated(data_root, monkeypatch):
+    data_root.mkdir()
     monkeypatch.delenv("CC_WEB_PASS", raising=False)
     monkeypatch.delenv("CC_WEB_USER", raising=False)
-    return tmp_path
+    return data_root
 
 
 def test_new_instance_has_a_nonempty_generation():

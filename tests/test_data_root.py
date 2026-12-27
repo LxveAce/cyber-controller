@@ -1,8 +1,6 @@
 """``CC_DATA_DIR`` moves the app's data folder, and a test run is kept out of a real one.
 
-The doors are those of ``test_data_paths``. The ones in ``ASKS`` follow the variable at once. The
-ones in ``UNDER_A_NAME`` answer from a name that was filled when its module was loaded, so they
-follow it only when it is set before the app starts.
+The doors of test_data_paths follow the variable except for the settings schema default.
 """
 
 from __future__ import annotations
@@ -45,35 +43,17 @@ ASKS = {
     "Kept(backups).folder", "Kept(downloads).folder", "Kept(firmware-files).folder",
     "Kept(flock).folder", "Kept(map-exports).folder", "Kept(map-tiles).folder",
     "Kept(rayhunter-downloads).folder", "Kept(releases).folder", "Kept(trails).folder",
+    "install.captures_dir", "install.recon_dir", "install.drive_dir", "install.sdr_dir",
+    "install.aircraft_dir", "install.alerts_dir", "install.uploads_dir", "install.qm_import_dir",
+    "install.config_dir", "vault._dir", "vault._hdr_path", "vault._data_path",
+    "physical_key._config_path", "web_lockout._path", "secure_store.container_dir",
+    "secure_store._macro_dir", "paths.root", "paths.settings", "paths.ruview-starts",
+    "paths.firmware-vault", "paths.macros", "paths.web-secret", "paths.web-auth",
 }
 #: So do these, but for root on Linux and macOS, whose images go to root's own home.
 IMAGES = {"private_cache_dir(sd_images)", "private_cache_dir(os_work)",
           "private_cache_dir(tails_images)", "private_cache_dir(os_*)"}
-#: These answer from one of the names that are filled when a module is loaded.
-UNDER_A_NAME = {
-    "install.captures_dir", "install.recon_dir", "install.drive_dir", "install.sdr_dir",
-    "install.aircraft_dir", "install.alerts_dir", "install.uploads_dir", "install.qm_import_dir",
-    "install.config_dir", "install._CONFIG_DIR",
-    "vault._dir", "vault._hdr_path", "vault._data_path", "vault._DEFAULT_DIR",
-    "physical_key._config_path", "physical_key._CONFIG_DIR", "web_lockout._path",
-    "settings.SETTINGS_DIR", "settings.SETTINGS_PATH", "settings.DEFAULTS vault dir",
-    "ruview_api ledger", "firmware_vault._DEFAULT_VAULT_DIR",
-    "macro_recorder._DEFAULT_MACROS_DIR", "web_auth._CONFIG_DIR", "web_auth._SECRET_KEY_FILE",
-    "web_auth._WEB_AUTH_FILE", "secure_store._DIR", "secure_store._MACRO_DIR",
-    "secure_store.container_dir",
-}
-#: The names themselves, as a Python that has just loaded the app gives them.
-NAMES = {
-    "src.config.settings": {"SETTINGS_DIR": "", "SETTINGS_PATH": "settings.json"},
-    "src.core.install": {"_CONFIG_DIR": ""},
-    "src.security.web_auth": {"_CONFIG_DIR": "", "_SECRET_KEY_FILE": "web_secret.key",
-                              "_WEB_AUTH_FILE": "web_auth.json"},
-    "src.security.physical_key": {"_CONFIG_DIR": ""},
-    "src.security.vault": {"_DEFAULT_DIR": ""},
-    "src.security.secure_store": {"_DIR": "secure", "_MACRO_DIR": "secure/macros"},
-    "src.core.firmware_vault": {"_DEFAULT_VAULT_DIR": "firmware_vault"},
-    "src.core.macro_recorder": {"_DEFAULT_MACROS_DIR": "macros"},
-}
+SCHEMA = {"settings.DEFAULTS vault dir"}
 
 
 def doors(names) -> dict:
@@ -119,9 +99,9 @@ def outside(monkeypatch) -> Path:
 
 
 def test_the_lists_hold_every_door_once():
-    assert ASKS | IMAGES | UNDER_A_NAME == set(DOORS)
-    assert len(ASKS) + len(IMAGES) + len(UNDER_A_NAME) == len(DOORS)
-    assert sum(len(names) for names in NAMES.values()) == 12
+    assert ASKS | IMAGES | SCHEMA == set(DOORS)
+    assert len(ASKS) + len(IMAGES) + len(SCHEMA) == len(DOORS)
+    assert {name for name, door in DOORS.items() if door.fixed} == SCHEMA
 
 
 @pytest.mark.parametrize("names", SETTINGS.values(), ids=SETTINGS)
@@ -131,8 +111,35 @@ def test_the_folder_moves_and_a_places_own_variable_still_wins(
 
     assert answers(data_root, chosen, doors(ASKS)) == {}
     assert answers(AT_HOME if as_root() else data_root, chosen, doors(IMAGES)) == {}
-    assert answers(AT_HOME, chosen, doors(UNDER_A_NAME)) == {}
+    assert answers(AT_HOME, chosen, doors(SCHEMA)) == {}
     assert map_tiles.web_cache_available() is ("CC_MAP_TILE_DIR" not in chosen)
+    if not names:
+        check_app_storage(data_root)
+
+
+def check_app_storage(data_root):
+    from src.config import settings
+    from src.core.cross_comm import EventBus, TargetPool
+    from src.core.device_manager import DeviceManager
+    from src.core.flash_engine import FlashEngine
+    from src.security import audit_trail, web_auth
+    from src.ui.web.app import create_app
+
+    before = contents(AT_HOME)
+    trail = audit_trail.AuditTrail(audit_trail.default_path())
+    page, _io = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool(), audit=trail)
+    try:
+        client = page.test_client()
+        assert client.get("/api/health", auth=("nobody", "wrong")).status_code == 401
+        web_auth.save_web_password("operator", "temporary-password")
+        settings.patch_settings({"serial": {"default_baud": 9600}})
+        trail.record("start", {})
+        assert contents(AT_HOME) == before
+        for name in ("settings.json", "web_auth.json", "web_secret.key", "audit-trail.jsonl"):
+            assert (data_root / name).stat().st_size > 0, name
+    finally:
+        page.extensions["cc_begin_close"]()
+        page.extensions["cc_finish_close"]()
 
 
 def test_the_fixture_gives_the_folder_the_owner_answers(data_root):
@@ -141,14 +148,18 @@ def test_the_fixture_gives_the_folder_the_owner_answers(data_root):
 
 
 def test_every_name_follows_a_folder_that_was_chosen_before_the_start(data_root):
-    code = ("import importlib, json, sys\n"
-            "print(json.dumps({module: {name: str(getattr(importlib.import_module(module), name))"
-            " for name in names} for module, names in json.loads(sys.argv[1]).items()}))")
-    done = python("-c", code, json.dumps({module: list(names) for module, names in NAMES.items()}))
+    code = """
+import json
+from src.config import settings
+from src.core import install
+from src.security import physical_key, secure_store, vault
+print(json.dumps([str(install.config_dir()), str(physical_key._config_path()), str(vault._dir()),
+                  str(secure_store.container_dir()), settings.DEFAULTS["vault"]["dir"]]))
+"""
+    done = python("-c", code)
     assert done.returncode == 0, done.stderr
-    assert json.loads(done.stdout) == {
-        module: {name: str(data_root / under) for name, under in names.items()}
-        for module, names in NAMES.items()}
+    assert json.loads(done.stdout) == [
+        str(data_root / tail) for tail in ("", "access_gate.json", "", "secure", "firmware_vault")]
     assert not data_root.exists(), "loading the app makes nothing"
 
 
@@ -162,7 +173,10 @@ def no_home(monkeypatch):
 
 
 def test_a_door_under_a_name_asks_for_no_home(no_home):
-    assert answers(AT_HOME, {}, doors(UNDER_A_NAME)) == {}
+    assert answers(AT_HOME, {}, doors(SCHEMA)) == {}
+    for name in ASKS:
+        with pytest.raises(paths.HomeUnknown):
+            DOORS[name].ask()
 
 
 def test_no_home_is_asked_for_below_a_folder_that_was_chosen(no_home, data_root):
@@ -175,6 +189,13 @@ def test_no_home_is_asked_for_below_a_folder_that_was_chosen(no_home, data_root)
         kept_in = paths.cache_root(system=system, euid=1000)
         assert os.path.realpath(kept_in) == os.path.realpath(data_root), system
     assert answers(data_root, {}, doors(ASKS)) == {}
+
+    # The storage lock is shared with older releases and still needs the account's home.
+    from src.security.macro_storage_owner import storage_fence
+
+    with pytest.raises(RuntimeError, match="Could not determine home directory"):
+        with storage_fence():
+            pytest.fail("the lock still needs a home")
 
 
 @pytest.mark.parametrize("names", SETTINGS.values(), ids=SETTINGS)
@@ -274,8 +295,7 @@ def test_a_folder_that_is_no_full_path_or_the_top_of_a_drive_is_refused(home, va
         paths.resolve({"CC_DATA_DIR": value}, home)
     assert f'CC_DATA_DIR is set to "{value}"' in str(refused.value)
     assert "the full path of a folder" in str(refused.value)
-    # With the root given the variable is not read.
-    assert paths.resolve({"CC_DATA_DIR": value}, home, root=home).root == home
+    assert paths.resolve({}, home).root == home / ROOT_NAME
 
 
 @pytest.mark.parametrize("words", [["--gate-status"], ["--gate-status", "--log-file", "own.log"]],
@@ -306,7 +326,6 @@ def start(monkeypatch):
     def run(*words: str) -> tuple[int, list[str]]:
         said = []
         monkeypatch.setattr(app, "_message_box", said.append)
-        monkeypatch.setattr(install, "_CONFIG_DIR", paths.root())
         return app.main(list(words)), said
 
     monkeypatch.setattr(app, "can_show_windows", lambda: True)
@@ -661,7 +680,8 @@ def test_a_chosen_folder_that_was_set_aside_is_begun_again_as_the_apps(
 def test_the_usual_folder_gets_no_mark_when_it_is_set_aside(tmp_path, monkeypatch):
     usual = tmp_path / ROOT_NAME
     usual.mkdir()
-    monkeypatch.setattr(install, "_CONFIG_DIR", usual)
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(tmp_path))
     assert install.backup_config_dir().is_dir()
     assert not usual.exists()
 
@@ -730,7 +750,7 @@ def test_a_folder_a_test_names_is_held_to_the_run_and_a_places_own_is_not(monkey
     with pytest.raises(paths.RootOutside):
         paths.root()
     with pytest.raises(paths.RootOutside):
-        paths.dir("vault", root=outside)
+        paths.dir("vault")
     monkeypatch.setenv("CC_DATA_DIR", str(AT_HOME))
     monkeypatch.setenv("CC_TOOLS_DIR", str(outside / "tools"))
     assert paths.dir("tools") == outside / "tools"
@@ -741,10 +761,9 @@ def test_the_way_out_of_a_folder_does_not_pass_the_limit():
     for inside in ("/run/own", "/run/own/data"):
         assert str(paths.resolve({**limit, "CC_DATA_DIR": inside},
                                  PurePosixPath("/home/kit")).root) == inside
-    home = PurePosixPath("/home/kit")
     for past in ("/run/own/../other", "/run/owner", "/run"):
         with pytest.raises(paths.RootOutside):
-            paths.resolve(limit, home, root=PurePosixPath(past))
+            paths.resolve(limit, PurePosixPath(past))
 
 
 def test_a_run_as_root_keeps_its_images_in_the_run(monkeypatch, tmp_path, outside):
@@ -795,18 +814,25 @@ def test_a_run_that_is_told_where_to_work_may_keep_data_there(tmp_path):
 
 
 def test_a_test_that_moves_the_folder_fixes_no_name_for_the_run(tmp_path):
-    # The first test of a run that loads none of the eight modules itself.
-    done = run_alone(
-        tmp_path,
-        "import json, sys\nfrom pathlib import Path\n\n"
-        f"NAMES = json.loads({json.dumps(json.dumps({m: list(n) for m, n in NAMES.items()}))})\n\n\n"
-        "def test_first(data_root):\n"
-        "    import importlib\n"
-        "    for module, names in NAMES.items():\n"
-        "        for name in names:\n"
-        "            path = getattr(importlib.import_module(module), name)\n"
-        "            assert path.is_relative_to(Path.home()), (module, name, path)\n")
+    done = run_alone(tmp_path, """
+from src.core.storage import paths
+
+
+def test_first(data_root):
+    from src.core import install
+    from src.security import physical_key, secure_store, vault
+    assert install.config_dir() == vault._dir() == data_root
+    assert physical_key._config_path().parent == secure_store.container_dir().parent == data_root
+
+
+def test_next():
+    from src.core import install
+    from src.security import physical_key, secure_store, vault
+    assert install.config_dir() == vault._dir() == paths.root()
+    assert physical_key._config_path().parent == secure_store.container_dir().parent == paths.root()
+""")
     assert done.returncode == 0, done.stdout + done.stderr
+    assert "2 passed" in done.stdout
 
 
 @pytest.fixture(params=["Linux", "Darwin"])

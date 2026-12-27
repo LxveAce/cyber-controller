@@ -26,14 +26,12 @@ def qapp():
 
 
 @pytest.fixture
-def flash_settings(tmp_path, monkeypatch):
+def flash_settings(data_root):
     """Point settings at a temp file carrying a Flash Baud distinct from the profile default (921600)."""
-    import src.config.settings as S
+    data_root.mkdir()
 
     baud = 115200
-    monkeypatch.setattr(S, "SETTINGS_DIR", tmp_path, raising=False)
-    monkeypatch.setattr(S, "SETTINGS_PATH", tmp_path / "settings.json", raising=False)
-    (tmp_path / "settings.json").write_text(
+    (data_root / "settings.json").write_text(
         json.dumps({"flash": {"flash_baud": baud}}), encoding="utf-8"
     )
     return baud

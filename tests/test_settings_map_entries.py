@@ -11,10 +11,9 @@ from src.core.sdr import calibration
 
 
 @pytest.fixture
-def store(tmp_path, monkeypatch):
-    path = tmp_path / "settings.json"
-    monkeypatch.setattr(settings, "SETTINGS_DIR", tmp_path)
-    monkeypatch.setattr(settings, "SETTINGS_PATH", path)
+def store(data_root):
+    data_root.mkdir()
+    path = data_root / "settings.json"
     return path
 
 

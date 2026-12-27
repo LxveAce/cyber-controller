@@ -23,11 +23,9 @@ def _allowed():
 
 
 @pytest.fixture
-def unlocked(tmp_path, monkeypatch):
+def unlocked(tmp_path, monkeypatch, data_root):
     """An unlocked gate vault and an empty container, all under tmp_path."""
     monkeypatch.setenv("CC_VAULT_DIR", str(tmp_path / "vault"))
-    monkeypatch.setattr(ss, "_DIR", tmp_path / "secure")
-    monkeypatch.setattr(ss, "_MACRO_DIR", tmp_path / "secure" / "macros")
     monkeypatch.setattr(ss, "enabled", lambda: True)
     vault.set_factor("password", b"pw")
     handle = vault.open_vault({"password": b"pw"})
@@ -39,7 +37,7 @@ def unlocked(tmp_path, monkeypatch):
 def keyed(unlocked):
     """The same, after an ordinary save has made the container key."""
     ss.save_text("macros", "seed", "x")
-    (ss._MACRO_DIR / "seed.enc").unlink()
+    (ss._macro_dir() / "seed.enc").unlink()
     return unlocked
 
 
@@ -67,7 +65,7 @@ def test_with_no_container_key_the_store_lists_nothing_and_cannot_save(unlocked)
         with pytest.raises(ss.ContainerKeyUnavailable):
             store.save("one.enc", {"name": "one"}, None, lambda size: None)
     assert unlocked.get(ss._KEY_ENTRY) is None, "the editor's store created the container key"
-    assert not ss._MACRO_DIR.exists()
+    assert not ss._macro_dir().exists()
 
 
 def test_an_entry_is_saved_listed_read_and_updated(keyed):
@@ -77,7 +75,7 @@ def test_an_entry_is_saved_listed_read_and_updated(keyed):
         assert filename == "one.enc" and entry_id == store.entry_id("one.enc")
         payload, revision, charged = store.read("one.enc", LIMIT)
         assert json.loads(payload) == {"name": "one", "steps": 1}
-        assert revision == first and charged == (ss._MACRO_DIR / "one.enc").stat().st_size
+        assert revision == first and charged == (ss._macro_dir() / "one.enc").stat().st_size
 
         second = store.save("one.enc", {"name": "one", "steps": 2}, first, lambda size: None)
         assert second != first
@@ -177,7 +175,7 @@ def test_an_entry_inside_the_container_is_recognised(keyed):
 
 def test_a_plaintext_export_into_the_container_is_refused(keyed):
     with pytest.raises(StorageUnavailable):
-        with ss.legacy_file_mutation(ss._MACRO_DIR / "export.json", plaintext_export=True):
+        with ss.legacy_file_mutation(ss._macro_dir() / "export.json", plaintext_export=True):
             pass
 
 

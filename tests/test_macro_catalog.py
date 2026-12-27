@@ -42,7 +42,7 @@ def macro(name="AP scan", commands=("scanall", "stopscan"), **fields):
 @pytest.fixture
 def stores(tmp_path, monkeypatch):
     """Both stores in a temporary folder. ``stores(encrypt, unlocked)`` sets the mode."""
-    monkeypatch.setattr(secure_store, "_DIR", tmp_path / "secure")
+    monkeypatch.setenv("CC_DATA_DIR", str(tmp_path))
     vault = FakeVault()
     state = {"encrypt": False, "unlocked": False}
     monkeypatch.setattr(secure_store, "enabled", lambda: state["encrypt"])

@@ -1,5 +1,6 @@
 import json
 import multiprocessing
+import os
 from unittest.mock import patch
 
 import pytest
@@ -16,7 +17,7 @@ LOCAL = "/api/ruview/recordings?local=1"
 def _desktop(folder):
     app = Flask(__name__)
     app.testing = True
-    with patch.object(ruview_api.app_settings, "SETTINGS_DIR", folder):
+    with patch.dict(os.environ, CC_DATA_DIR=str(folder)):
         ruview_api.register(
             app, requires_auth=lambda view: view, requires_csrf=lambda view: view,
             audit=lambda *args, **kwargs: None,

@@ -17,13 +17,11 @@ from src.ui.web.app import create_app
 
 
 @pytest.fixture(autouse=True)
-def _isolate(monkeypatch, tmp_path):
+def _isolate(monkeypatch, data_root, tmp_path):
     # Never touch the real machine's gate or settings file.
     monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
     monkeypatch.setenv("CC_WEB_USER", "admin")
     monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
-    monkeypatch.setattr(app_settings, "SETTINGS_DIR", tmp_path)
-    monkeypatch.setattr(app_settings, "SETTINGS_PATH", tmp_path / "settings.json")
 
 
 def _client(authed=True):

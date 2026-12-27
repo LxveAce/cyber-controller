@@ -11,6 +11,7 @@ import pytest
 
 from src import version as app_version
 from src.config import settings as app_settings
+from src.core.storage import paths
 from src.ui.web import activity_words
 from src.ui.web.workspace.kit import development, routes
 from tests.workspace.test_dispatch import COMMANDS, HOME, INVOKE, bootstrap, factory, sign_in
@@ -21,8 +22,7 @@ CHOOSE = "development.choose"
 
 
 @pytest.fixture(autouse=True)
-def isolated(tmp_path, monkeypatch):
-    monkeypatch.setattr(app_settings, "SETTINGS_PATH", tmp_path / "settings.json")
+def isolated(data_root, monkeypatch):
     monkeypatch.delenv(development.SWITCH, raising=False)
 
 
@@ -81,7 +81,7 @@ def choose(client, headers, gui):
 
 
 def kept():
-    return json.loads(app_settings.SETTINGS_PATH.read_text("utf-8"))["interface"].get("gui")
+    return json.loads(paths.file("settings").read_text("utf-8"))["interface"].get("gui")
 
 
 def test_a_development_build_or_a_prerelease_opens_the_workspace_and_a_release_does_not():
@@ -252,12 +252,12 @@ def test_rollback_refuses_unknown_choices_viewers_and_a_switch_that_decides():
                     revision=boot["revision"],
                     registryRevision=client.get(COMMANDS, headers=remote).json["revision"])
         assert client.post(INVOKE, headers=headers | remote, json=body).status_code == 403
-        assert not app_settings.SETTINGS_PATH.exists()
+        assert not paths.file("settings").exists()
     with signed_in("development", WORKSPACE_ENABLED=True) as (_, client, headers):
         refused = choose(client, headers, "existing")
         assert refused.status_code == 409 and "CC_WORKSPACE" in refused.json["error"]
         assert refused.json["refused"] is True
-        assert not app_settings.SETTINGS_PATH.exists()
+        assert not paths.file("settings").exists()
 
 
 def test_a_choice_that_cannot_be_written_lasts_until_the_app_closes(monkeypatch):

@@ -23,14 +23,12 @@ def qapp():
 
 
 @pytest.fixture
-def settings_baud(tmp_path, monkeypatch):
+def settings_baud(data_root):
     """Point settings at a temp file carrying a non-default baud; return the configured value."""
-    import src.config.settings as S
+    data_root.mkdir()
 
     baud = 9600
-    monkeypatch.setattr(S, "SETTINGS_DIR", tmp_path, raising=False)
-    monkeypatch.setattr(S, "SETTINGS_PATH", tmp_path / "settings.json", raising=False)
-    (tmp_path / "settings.json").write_text(
+    (data_root / "settings.json").write_text(
         json.dumps({"serial": {"default_baud": baud}}), encoding="utf-8"
     )
     return baud

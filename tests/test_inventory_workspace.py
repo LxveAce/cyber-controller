@@ -8,6 +8,7 @@ from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
 from src.core.health_monitor import AccessoryHealth
+from src.core.storage import paths
 from src.models.device import Device
 from src.ui.web import app as web
 from src.ui.web.workspace.kit import registry, routes
@@ -55,16 +56,15 @@ def test_unsupported_fields_never_report_healthy(bad):
 
 
 @pytest.fixture
-def desktop(monkeypatch, tmp_path, request):
-    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
-    monkeypatch.setattr(settings, "SETTINGS_DIR", tmp_path)
+def desktop(monkeypatch, data_root, request):
+    data_root.mkdir()
     monkeypatch.setattr(web, "load_or_create_secret_key", lambda: "fixture")
     monkeypatch.setattr(web, "resolve_web_credentials",
                         lambda *_: (SimpleNamespace(generation="sample"), False))
     monkeypatch.setattr(web.web_lockout, "status", lambda _address: {"locked": False})
     monkeypatch.setattr(web.web_lockout, "take_attempt", lambda _address: {"locked": False})
     if hasattr(request, "param"):
-        settings.SETTINGS_PATH.write_bytes(request.param)
+        paths.file("settings").write_bytes(request.param)
         monkeypatch.setattr(settings, "_set_aside", Mock(
             side_effect=AssertionError("Inventory triggered settings recovery")))
     else:
@@ -100,12 +100,12 @@ def sign_in(client):
 @pytest.mark.parametrize("desktop", [b"x"], indirect=True)
 def test_factory_and_inventory_leave_unreadable_settings_in_place(desktop):
     client, dm, _ = desktop
-    assert settings.SETTINGS_PATH.read_bytes() == b"x"
+    assert paths.file("settings").read_bytes() == b"x"
     sign_in(client)
     snapshot = client.get(REPORT).json
     assert snapshot["startup"] is None
     assert snapshot["run_only"] is True
-    assert settings.SETTINGS_PATH.read_bytes() == b"x"
+    assert paths.file("settings").read_bytes() == b"x"
     assert settings.recovery_outcome() is None
     dm.scan_ports.assert_not_called()
 

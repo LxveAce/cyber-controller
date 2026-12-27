@@ -106,8 +106,8 @@ def test_export_writes_csv(qapp, monkeypatch, tmp_path):
 
 def test_export_default_dir_is_the_captures_dir(qapp, monkeypatch, tmp_path):
     # Default to the captures folder so exports stay beside the files they describe.
-    import src.core.install as install
-    monkeypatch.setattr(install, "_CONFIG_DIR", tmp_path / ".cyber-controller")
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(tmp_path))
     monkeypatch.delenv("CC_CAPTURES_DIR", raising=False)
     hub = _hub_with_store()
     hub.captures.add(_rec())

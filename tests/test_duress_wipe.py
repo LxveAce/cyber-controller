@@ -13,7 +13,6 @@ from src.security import (
     duress_wipe,
     gate_admin,
     recovery_code,
-    secure_store,
     vault,
 )
 from src.security import physical_key as pk
@@ -25,7 +24,7 @@ WRONG = "not the password"
 @pytest.fixture
 def home(tmp_path, monkeypatch):
     made = GateHome.make(tmp_path, monkeypatch)
-    monkeypatch.setattr(secure_store, "_DIR", made.state / "secure")
+    monkeypatch.setenv("CC_DATA_DIR", str(made.state))
     return made
 
 

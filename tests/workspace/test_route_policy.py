@@ -1,6 +1,7 @@
 """Exercise category policy through the authenticated workspace command route."""
 
 import json
+import os
 from unittest.mock import patch
 
 import pytest
@@ -10,14 +11,12 @@ from src.ui.web.workspace.kit.routes import discover
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap
 from tests.workspace.test_wire_appearance import workspace
 
-
 PAGE = "/work/settings/notifications"
 
 
 @pytest.fixture
 def desktop(tmp_path):
-    with (patch.object(settings, "SETTINGS_DIR", tmp_path),
-          patch.object(settings, "SETTINGS_PATH", tmp_path / "settings.json"),
+    with (patch.dict(os.environ, CC_DATA_DIR=str(tmp_path)),
           workspace(tmp_path) as (_, client, headers)):
         settings.patch_settings({"alerts": {"categories": ["flock"], "recon_categories": ["drone"],
                                             "recon_display_min": "low", "recon_alert_min": "high"}})
@@ -100,7 +99,6 @@ def test_save_reopen_preview_and_refusals(desktop):
 
 if __name__ == "__main__":
     # Run separately in a fresh isolated home with the browser dependency installed.
-    import os
     import subprocess
     from pathlib import Path
 

@@ -17,11 +17,11 @@ pytest.importorskip("flask")
 from flask import request
 from flask_socketio import Namespace
 
-from src.config import settings
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
-from src.security import audit_trail, physical_key, vault, web_auth, web_lockout
+from src.core.storage import paths
+from src.security import audit_trail, physical_key, vault, web_lockout
 from src.ui.web.app import create_app
 from tests.support.gate_home import GateHome
 from tests.support.web_rows import Seen, recorded, seen
@@ -31,24 +31,19 @@ UPDATE = "If intended, change that line in web_access.tsv in the same commit."
 
 
 def _paths():
-    return (Path.home(), settings.SETTINGS_DIR, settings.SETTINGS_PATH,
-            web_auth._CONFIG_DIR, web_auth._WEB_AUTH_FILE, web_auth._SECRET_KEY_FILE,
+    return (Path.home(), paths.root(), paths.file("settings"),
+            paths.root(), paths.file("web-auth"), paths.file("web-secret"),
             physical_key._config_path(), web_lockout._path(), vault._dir(), audit_trail.default_path())
 
 
 @pytest.fixture(autouse=True)
-def _isolated(tmp_path, monkeypatch):
+def _isolated(tmp_path, monkeypatch, data_root):
     for name in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA"):
         monkeypatch.setenv(name, str(tmp_path))
     home = GateHome.make(tmp_path, monkeypatch)
     monkeypatch.setenv("CC_WEB_USER", "admin")
     monkeypatch.setenv("CC_WEB_PASS", "test-only-password")
     monkeypatch.setenv("CC_WEB_ALLOW_LAN", "0")
-    monkeypatch.setattr(settings, "SETTINGS_DIR", tmp_path)
-    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
-    monkeypatch.setattr(web_auth, "_CONFIG_DIR", tmp_path)
-    monkeypatch.setattr(web_auth, "_WEB_AUTH_FILE", tmp_path / "web_auth.json")
-    monkeypatch.setattr(web_auth, "_SECRET_KEY_FILE", tmp_path / "web_secret.key")
     assert physical_key._config_path() == home.gate_file
     for path in _paths():
         assert path.resolve().is_relative_to(tmp_path.resolve()), path

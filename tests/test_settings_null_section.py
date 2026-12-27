@@ -24,24 +24,20 @@ def test_deep_merge_still_merges_a_real_section():
     assert merged["serial"]["timeout"] == S.DEFAULTS["serial"]["timeout"]
 
 
-def test_load_settings_survives_null_section(tmp_path, monkeypatch):
-    path = tmp_path / "settings.json"
+def test_load_settings_survives_null_section(data_root):
+    data_root.mkdir()
+    path = data_root / "settings.json"
     path.write_text(json.dumps({"serial": None, "ui": None}), encoding="utf-8")
-    monkeypatch.setattr(S, "SETTINGS_PATH", path)
     loaded = S.load_settings()
     assert isinstance(loaded["serial"], dict)
     assert loaded["serial"]["default_baud"] == S.DEFAULTS["serial"]["default_baud"]
 
 
-def test_save_settings_fsyncs_temp_file_before_replace(tmp_path, monkeypatch):
+def test_save_settings_fsyncs_temp_file_before_replace(data_root, monkeypatch):
     """Atomic replacement alone doesn't flush data. A power loss could leave an empty settings
     file and reset every preference unless fsync runs before the rename.
     """
     import os
-
-    path = tmp_path / "settings.json"
-    monkeypatch.setattr(S, "SETTINGS_PATH", path)
-    monkeypatch.setattr(S, "SETTINGS_DIR", tmp_path)
 
     fsynced: list[int] = []
     real_fsync = os.fsync

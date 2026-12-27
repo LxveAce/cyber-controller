@@ -26,8 +26,7 @@ IDLE = ["POST", "/mode", "idle"]
 
 @pytest.fixture(autouse=True)
 def home(tmp_path, monkeypatch):
-    monkeypatch.setattr(settings, "SETTINGS_DIR", tmp_path / "home")
-    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "home" / "settings.json")
+    monkeypatch.setenv("CC_DATA_DIR", str(tmp_path / "home"))
     return tmp_path
 
 

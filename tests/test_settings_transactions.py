@@ -19,13 +19,12 @@ from src.ui.web.update_runtime import UpdateAvailability, WebRuntimeCleanup
 
 
 @pytest.fixture
-def store(monkeypatch, tmp_path):
-    monkeypatch.setattr(settings, "SETTINGS_DIR", tmp_path)
-    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
+def store(monkeypatch, data_root, tmp_path):
+    data_root.mkdir()
     monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
     monkeypatch.setenv("CC_WEB_USER", "fixture")
     monkeypatch.setenv("CC_WEB_PASS", "inert-test-password-456")
-    return tmp_path / "settings.json"
+    return data_root / "settings.json"
 
 
 @pytest.fixture

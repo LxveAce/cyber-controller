@@ -17,7 +17,6 @@ from pathlib import Path
 
 import pytest
 
-from src.config import settings as app_settings
 from src.core.cross_comm import AutoRouter, EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
@@ -70,12 +69,10 @@ class _Elements(HTMLParser):
 
 
 @pytest.fixture
-def workspace(monkeypatch, tmp_path):
+def workspace(monkeypatch, data_root, tmp_path):
     monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
     monkeypatch.setenv("CC_WEB_USER", "admin")
     monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
-    monkeypatch.setattr(app_settings, "SETTINGS_DIR", tmp_path)
-    monkeypatch.setattr(app_settings, "SETTINGS_PATH", tmp_path / "settings.json")
     bus = EventBus()
     pool = TargetPool(bus)
     app, _ = create_app(DeviceManager(), FlashEngine(), bus, pool)

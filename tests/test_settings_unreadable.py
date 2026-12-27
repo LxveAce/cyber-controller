@@ -21,10 +21,9 @@ GARBAGE = b'{"serial": {"default_baud": 9600}, "uploads": {"wigle_token": "secre
 
 
 @pytest.fixture
-def path(tmp_path, monkeypatch):
-    settings_file = tmp_path / "settings.json"
-    monkeypatch.setattr(S, "SETTINGS_DIR", tmp_path)
-    monkeypatch.setattr(S, "SETTINGS_PATH", settings_file)
+def path(data_root):
+    data_root.mkdir()
+    settings_file = data_root / "settings.json"
     return settings_file
 
 
@@ -273,8 +272,6 @@ import sys
 from pathlib import Path
 from src.config import settings as S
 path = Path(sys.argv[1])
-S.SETTINGS_DIR = path.parent
-S.SETTINGS_PATH = path
 with open(path, "rb"):
     print("file open", flush=True)
     sys.stdin.readline()
@@ -557,13 +554,13 @@ def test_a_refusal_for_one_file_is_not_a_refusal_for_another(path, monkeypatch):
     S.load_settings()
     other = path.parent / "other" / "settings.json"
     other.parent.mkdir()
-    monkeypatch.setattr(S, "SETTINGS_PATH", other)
+    monkeypatch.setenv("CC_DATA_DIR", str(other.parent))
 
     S.save_settings({"serial": {"default_baud": 921600}})
 
     assert other.is_file() and S.problem() is None
     assert S.load_settings()["serial"]["default_baud"] == 921600
-    monkeypatch.setattr(S, "SETTINGS_PATH", path)
+    monkeypatch.setenv("CC_DATA_DIR", str(path.parent))
     assert S.load_settings()["serial"]["default_baud"] == 115200
 
 
@@ -584,12 +581,12 @@ def test_two_files_refused_for_different_reasons_each_hold_their_own_settings(
 
     monkeypatch.setattr(S, "open", opening, raising=False)
     S.patch_settings({"serial": {"default_baud": 230400}})
-    monkeypatch.setattr(S, "SETTINGS_PATH", other)
+    monkeypatch.setenv("CC_DATA_DIR", str(other.parent))
     S.patch_settings({"serial": {"default_baud": 460800}})
 
     assert S.load_settings()["serial"]["default_baud"] == 460800
     assert S.problem().endswith("The system said: Input/output error.")
-    monkeypatch.setattr(S, "SETTINGS_PATH", path)
+    monkeypatch.setenv("CC_DATA_DIR", str(path.parent))
     assert S.load_settings()["serial"]["default_baud"] == 230400
     assert S.problem().endswith("The system said: Permission denied.")
 

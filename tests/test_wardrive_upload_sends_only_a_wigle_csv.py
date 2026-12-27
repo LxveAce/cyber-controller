@@ -35,12 +35,10 @@ FROM_ELSEWHERE = [
 
 
 @pytest.fixture(autouse=True)
-def _isolated(monkeypatch, tmp_path):
+def _isolated(monkeypatch, data_root, tmp_path):
     monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
     monkeypatch.setenv("CC_WEB_USER", "admin")
     monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
-    monkeypatch.setattr(app_settings, "SETTINGS_DIR", tmp_path)
-    monkeypatch.setattr(app_settings, "SETTINGS_PATH", tmp_path / "settings.json")
     settings = app_settings.load_settings()
     settings["uploads"]["wigle_token"] = TOKEN
     app_settings.save_settings(settings)

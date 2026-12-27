@@ -21,7 +21,6 @@ from src.core.cross_comm import SEEN_AGAIN, EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine, FlashOutcome
 from src.models.device import Device
-from src.security import web_auth
 from src.security.desktop_bootstrap import DesktopBootstrap
 from src.ui.web import app as webapp
 from src.ui.web import desktop
@@ -29,16 +28,13 @@ from src.ui.web.server_lifecycle import DesktopCleanupError, OwnedWebServer, Wor
 
 
 @pytest.fixture(autouse=True)
-def isolated_auth(monkeypatch, tmp_path):
+def isolated_auth(monkeypatch, data_root, tmp_path):
     monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
     monkeypatch.setenv("CC_WEB_USER", "lifecycle-test")
     monkeypatch.setenv("CC_WEB_PASS", "synthetic-test-credential")
     for name in ("CC_WEB_ALLOW_LAN", "CC_WEB_HOST_SHELL", "CC_WEB_CERT", "CC_WEB_KEY",
                  "CC_WEB_COOKIE_SECURE"):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(web_auth, "_CONFIG_DIR", tmp_path)
-    monkeypatch.setattr(web_auth, "_WEB_AUTH_FILE", tmp_path / "web_auth.json")
-    monkeypatch.setattr(web_auth, "_SECRET_KEY_FILE", tmp_path / "web_secret.key")
     monkeypatch.setattr(werkzeug.serving.WSGIRequestHandler, "log_request", lambda *a, **k: None)
 
 

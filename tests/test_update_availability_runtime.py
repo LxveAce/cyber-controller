@@ -16,7 +16,6 @@ from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
 from src.core.lifecycle import CallbackScope
-from src.security import web_auth
 from src.ui.web import app as webapp
 from src.ui.web import ble_history_runtime as blehr
 from src.ui.web.ble_history_runtime import BleHistoryRuntime
@@ -84,12 +83,7 @@ class Hub:
 
 
 @pytest.fixture
-def isolated(monkeypatch, tmp_path):
-    monkeypatch.setattr(settings, "SETTINGS_DIR", tmp_path)
-    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
-    monkeypatch.setattr(web_auth, "_CONFIG_DIR", tmp_path)
-    monkeypatch.setattr(web_auth, "_WEB_AUTH_FILE", tmp_path / "web_auth.json")
-    monkeypatch.setattr(web_auth, "_SECRET_KEY_FILE", tmp_path / "web_secret.key")
+def isolated(monkeypatch, data_root, tmp_path):
     monkeypatch.setenv("CC_WEB_USER", "fixture")
     monkeypatch.setenv("CC_WEB_PASS", "inert-availability-password")
     monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))

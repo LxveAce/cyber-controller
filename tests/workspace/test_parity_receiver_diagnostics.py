@@ -1,6 +1,7 @@
 """Replay receiver output through the desktop routes and the workspace decision service."""
 
 import json
+import os
 import sys
 from contextlib import contextmanager, redirect_stderr
 from io import StringIO
@@ -15,6 +16,7 @@ from src.core import tool_process
 from src.core.field.sdr import Receiver
 from src.core.sdr import calibration, discovery, programs, runner
 from src.core.sdr.owner import ReceiverOwner
+from src.core.storage import paths
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
 
 PAGE = "/work/devices/receivers"
@@ -34,8 +36,7 @@ def forbidden(*args, **kwargs):
 @contextmanager
 def desktop(folder):
     with (
-        patch.object(settings, "SETTINGS_DIR", folder),
-        patch.object(settings, "SETTINGS_PATH", folder / "settings.json"),
+        patch.dict(os.environ, CC_DATA_DIR=str(folder)),
         patch("socket.socket.connect", forbidden),
         patch("subprocess.Popen", forbidden),
         patch("serial.Serial.open", forbidden),
@@ -133,7 +134,7 @@ def test_review_replace_and_reset_are_per_receiver(desk):
     reset = action(read(send, first), reset=True)
     assert send(RESET, reset, review(send, RESET, reset)).status_code == 200
     assert [calibration.applied_ppm(s.id) for s in STICKS] == [0, 21]
-    stored = json.loads(settings.SETTINGS_PATH.read_text())["sdr"]["receivers"]
+    stored = json.loads(paths.file("settings").read_text())["sdr"]["receivers"]
     assert [stored[s.id]["ppm_applied"] for s in STICKS] == [0, 21]
 
 

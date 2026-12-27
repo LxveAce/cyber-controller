@@ -25,6 +25,7 @@ from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
 from src.core.serial_handler import ConnectionState, SerialConnection
+from src.core.storage import paths
 from src.models.capture import CaptureRecord
 from src.models.device import Device
 from src.models.target import Target, TargetType
@@ -62,8 +63,7 @@ def settings(monkeypatch, tmp_path_factory):
     """The settings the app reads, with no token until a test gives one. They are written to
     the settings file of the test's own before each report is made, as bytes when a test gives
     bytes."""
-    monkeypatch.setattr(app_settings, "SETTINGS_PATH",
-                        tmp_path_factory.mktemp("settings") / "settings.json")
+    monkeypatch.setenv("CC_DATA_DIR", str(tmp_path_factory.mktemp("settings")))
     return app_settings._defaults_copy()
 
 
@@ -88,7 +88,7 @@ class Rig:
 
     def save(self):
         if self.settings is not None:
-            app_settings.SETTINGS_PATH.write_bytes(
+            paths.file("settings").write_bytes(
                 self.settings if isinstance(self.settings, bytes)
                 else json.dumps(self.settings).encode("utf-8"))
 
@@ -326,7 +326,7 @@ def test_the_key_pmkid_and_line_of_each_kind_of_row_held_apart_leave_a_note(sett
     gathered = diagnostics_api.gathered(
         targets=list, captures=list, held_apart=lambda: HELD_APART, devices=list,
         credentials=SimpleNamespace(username="", source="env", generated_password=None),
-        settings_file=app_settings.SETTINGS_PATH, environ={}, ui="web")
+        settings_file=paths.file("settings"), environ={}, ui="web")
     held = [value for row in HELD_APART for name, value in row.items()
             if name in CAPTURE_SECRETS]
     made = diagnostics.build_report(" ".join(held), facts=gathered.facts, logs="none",
@@ -714,7 +714,7 @@ def gathered_from(*, targets=(), captures=(), held_apart=(), devices=()):
         targets=lambda: targets, captures=lambda: captures, held_apart=lambda: held_apart,
         devices=lambda: devices,
         credentials=SimpleNamespace(username="", source="env", generated_password=None),
-        settings_file=app_settings.SETTINGS_PATH, environ={}, ui="web")
+        settings_file=paths.file("settings"), environ={}, ui="web")
 
 
 def test_a_network_name_that_many_targets_and_captures_share_takes_one_place(settings):
@@ -1060,7 +1060,7 @@ def test_the_ports_are_counted_once_each_however_many_devices_name_them(settings
     facts, _known, _not_listed, _passed_over = diagnostics_api.gathered(
         targets=list, captures=list, held_apart=list, devices=lambda: on_one_port,
         credentials=SimpleNamespace(username="", source="env", generated_password=None),
-        settings_file=app_settings.SETTINGS_PATH, environ={}, ui="web")
+        settings_file=paths.file("settings"), environ={}, ui="web")
     assert facts == {"ui": "web", "devices": 2, "connected": 1, "ports": 1}
 
 
@@ -1537,7 +1537,7 @@ def test_settings_that_cannot_be_read_are_said_and_leave_the_secrets_of_the_envi
 def test_no_settings_file_is_settings_with_no_secret(rig):
     made = rig()
     made.settings = None
-    assert not app_settings.SETTINGS_PATH.exists()
+    assert not paths.file("settings").exists()
     _facts, known, not_listed, _passed_over = made.gather()
     assert (known.secrets, not_listed) == (("test-pass-123",), ())
 

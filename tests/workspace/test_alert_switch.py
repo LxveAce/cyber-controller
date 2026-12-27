@@ -92,8 +92,7 @@ class Recording:
 
 @contextmanager
 def opened(root, enabled=True):
-    with (patch.object(settings, "SETTINGS_DIR", root),
-          patch.object(settings, "SETTINGS_PATH", root / "settings.json"),
+    with (patch.dict(os.environ, CC_DATA_DIR=str(root)),
           workspace(root) as (app, client, headers)):
         settings.patch_settings({"alerts": {"enabled": enabled, "categories": ["axon", "eviltwin"]},
                                  "drive": {"row_policy": "full"}})

@@ -40,8 +40,7 @@ def web_inputs(tmp_path_factory):
 
     folder = tmp_path_factory.mktemp("web-key")
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(web_auth, "_CONFIG_DIR", folder)
-        patch.setattr(web_auth, "_SECRET_KEY_FILE", folder / "web_secret.key")
+        patch.setenv("CC_DATA_DIR", str(folder))
         key = webapp.load_or_create_secret_key()
 
     profiles = webapp._load_profiles()

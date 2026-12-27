@@ -7,6 +7,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from src.core import firmware_vault as fv
+from src.core.storage import paths
 
 
 def test_configured_vault_dir_reads_setting(monkeypatch, tmp_path):
@@ -20,9 +21,9 @@ def test_configured_vault_dir_reads_setting(monkeypatch, tmp_path):
 def test_configured_vault_dir_blank_falls_back_to_default(monkeypatch):
     import src.config.settings as st
     monkeypatch.setattr(st, "load_settings", lambda: {"vault": {"dir": "   "}})
-    assert fv.configured_vault_dir() == fv._DEFAULT_VAULT_DIR
+    assert fv.configured_vault_dir() == paths.dir("firmware-vault")
 
 
 def test_default_setting_matches_real_vault_dir(monkeypatch):
     from src.config.settings import DEFAULTS
-    assert Path(DEFAULTS["vault"]["dir"]).expanduser() == fv._DEFAULT_VAULT_DIR
+    assert Path(DEFAULTS["vault"]["dir"]).expanduser() == paths.dir("firmware-vault")

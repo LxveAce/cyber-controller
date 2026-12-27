@@ -19,15 +19,14 @@ class InertDeviceManager:
 
 
 @pytest.mark.parametrize("shape", ["under-a-regular-file", "a folder that can be made"])
-def test_start_up_makes_no_firmware_vault(monkeypatch, tmp_path, shape):
-    default = tmp_path / "default-vault"
+def test_start_up_makes_no_firmware_vault(monkeypatch, data_root, tmp_path, shape):
+    default = data_root / "firmware_vault"
     stored = tmp_path / "chosen" / "firmware"
     if shape == "under-a-regular-file":
         (tmp_path / "afile").write_text("x", encoding="ascii")
         stored = tmp_path / "afile" / "firmware"
     monkeypatch.setattr(device_manager, "DeviceManager", InertDeviceManager)
     monkeypatch.setattr(app.atexit, "register", lambda function: function)
-    monkeypatch.setattr(firmware_vault, "_DEFAULT_VAULT_DIR", default)
     monkeypatch.setattr(firmware_vault, "configured_vault_dir", lambda: stored)
 
     made = app._bootstrap()

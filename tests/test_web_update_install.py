@@ -12,7 +12,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from src.config import settings
 from src.core import flash_core, relaunch_args, update_select, updater
 from src.core import install as installed
 from src.core import self_update as su
@@ -20,7 +19,6 @@ from src.core import update_checker as uc
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
-from src.security import web_auth
 from src.ui.web import app as webapp
 from src.ui.web import update_install_api
 from src.ui.web.server_lifecycle import CloseWork, DesktopCloseHold
@@ -45,14 +43,9 @@ def release(tag):
 
 
 @pytest.fixture
-def home(monkeypatch, tmp_path):
+def home(monkeypatch, data_root, tmp_path):
     """A frozen Windows single-file build in a folder of the test's own, and the guards that
     fail the test before anything reaches the network or a program."""
-    monkeypatch.setattr(settings, "SETTINGS_DIR", tmp_path)
-    monkeypatch.setattr(settings, "SETTINGS_PATH", tmp_path / "settings.json")
-    monkeypatch.setattr(web_auth, "_CONFIG_DIR", tmp_path)
-    monkeypatch.setattr(web_auth, "_WEB_AUTH_FILE", tmp_path / "web_auth.json")
-    monkeypatch.setattr(web_auth, "_SECRET_KEY_FILE", tmp_path / "web_secret.key")
     monkeypatch.setenv("CC_WEB_USER", "fixture")
     monkeypatch.setenv("CC_WEB_PASS", "inert-install-password")
     monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
@@ -1433,7 +1426,7 @@ PROMISE = re.compile(r"\b(back|restor\w*|undo\w*|roll\w*|revert\w*|previous|old 
 @pytest.fixture
 def records(home, monkeypatch):
     """The app's own folder inside the test's folder, and this build as version 2.1.0."""
-    monkeypatch.setattr(installed, "_CONFIG_DIR", home.root / "app-home")
+    monkeypatch.setenv("CC_DATA_DIR", str(home.root / "app-home"))
     monkeypatch.setattr(update_install_api, "__version__", RUNNING)
     return home.root / "app-home"
 

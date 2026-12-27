@@ -19,18 +19,10 @@ _TARGET = _HERE / "test_csp_nonce.py"
 # Synthetic marker only. Never resolve or open it.
 _SENTINEL = Path("__UNREDIRECTED_SEAM__")
 
-# Expected temporary paths for each redirected attribute and environment variable.
-_SEAM_ATTRS = {
-    "physical_key._CONFIG_DIR": ("physical_key", "_CONFIG_DIR"),
-    "web_auth._CONFIG_DIR": ("web_auth", "_CONFIG_DIR"),
-    "web_auth._WEB_AUTH_FILE": ("web_auth", "_WEB_AUTH_FILE"),
-    "web_auth._SECRET_KEY_FILE": ("web_auth", "_SECRET_KEY_FILE"),
-}
 # Snapshot the paths at every construction.
 _EXPECTED_LABELS = ["DeviceManager", "FlashEngine", "EventBus", "TargetPool", "create_app"]
 # Reject any import outside this list.
 _ALLOW = frozenset([
-    "src.security.physical_key", "src.security.web_auth",
     "src.core.cross_comm", "src.core.device_manager", "src.core.flash_engine", "src.ui.web.app",
 ])
 
@@ -38,10 +30,7 @@ _ALLOW = frozenset([
 def _expected(tmp):
     return {
         "CC_GATE_CONFIG": str(tmp / "access_gate.json"),
-        "physical_key._CONFIG_DIR": tmp,
-        "web_auth._CONFIG_DIR": tmp,
-        "web_auth._WEB_AUTH_FILE": tmp / "web_auth.json",
-        "web_auth._SECRET_KEY_FILE": tmp / "web_secret.key",
+        "CC_DATA_DIR": str(tmp),
     }
 
 
@@ -61,31 +50,25 @@ class _FakeMonkeyPatch:
     def setenv(self, key, value):
         self.env[str(key)] = str(value)
 
-    def setattr(self, target, name, value):
-        if not hasattr(target, name):  # mirror pytest raising=True: an unexpected seam fails closed
-            raise AssertionError("setattr target has no attribute %r (unexpected seam)" % name)
-        setattr(target, name, value)
+    def setattr(self, *args, **kwargs):
+        raise AssertionError("the client must redirect storage through the environment")
 
 
 class _Recorder:
-    def __init__(self, mp, modules):
+    def __init__(self, mp):
         self.mp = mp
-        self.modules = modules  # {"physical_key": _NS, "web_auth": _NS}
-        self.snapshots = []  # (label, gate_env, {seam_key: value})
+        self.snapshots = []
 
     def snap(self, label):
-        attrs = {}
-        for seam_key, (mod_name, attr) in _SEAM_ATTRS.items():
-            attrs[seam_key] = getattr(self.modules[mod_name], attr)
-        self.snapshots.append((label, self.mp.env.get("CC_GATE_CONFIG"), attrs))
+        paths = {key: value for key, value in self.mp.env.items()
+                 if key not in ("CC_WEB_USER", "CC_WEB_PASS")}
+        self.snapshots.append((label, paths))
 
 
 def _build_env():
     """Build a fresh fake package tree + fail-closed importer + a recorder. Nothing enters sys.modules."""
-    physical_key = _NS(_CONFIG_DIR=_SENTINEL)
-    web_auth = _NS(_CONFIG_DIR=_SENTINEL, _WEB_AUTH_FILE=_SENTINEL, _SECRET_KEY_FILE=_SENTINEL)
     mp = _FakeMonkeyPatch()
-    recorder = _Recorder(mp, {"physical_key": physical_key, "web_auth": web_auth})
+    recorder = _Recorder(mp)
 
     def dep(label):
         class _Dep:
@@ -110,8 +93,6 @@ def _build_env():
     flash_engine = _NS(FlashEngine=dep("FlashEngine"))
     app_mod = _NS(create_app=create_app)
     leaves = {
-        "src.security.physical_key": physical_key,
-        "src.security.web_auth": web_auth,
         "src.core.cross_comm": cross_comm,
         "src.core.device_manager": device_manager,
         "src.core.flash_engine": flash_engine,
@@ -119,7 +100,6 @@ def _build_env():
     }
     # Dotted imports need a traversable fake package tree.
     src_top = _NS(
-        security=_NS(physical_key=physical_key, web_auth=web_auth),
         core=_NS(cross_comm=cross_comm, device_manager=device_manager, flash_engine=flash_engine),
         ui=_NS(web=_NS(app=app_mod)),
     )
@@ -131,7 +111,7 @@ def _build_env():
             return leaves[name]
         return src_top if name.split(".")[0] == "src" else leaves[name]
 
-    return {"physical_key": physical_key, "web_auth": web_auth, "mp": mp,
+    return {"mp": mp,
             "recorder": recorder, "fake_import": fake_import}
 
 
@@ -158,15 +138,12 @@ def _validate_run(env, tmp):
     recorder = env["recorder"]
     want = _expected(tmp)
     problems = []
-    labels = [label for label, _g, _a in recorder.snapshots]
+    labels = [label for label, _paths in recorder.snapshots]
     if labels != _EXPECTED_LABELS:
         problems.append("construction labels %r != expected %r" % (labels, _EXPECTED_LABELS))
-    for label, gate, attrs in recorder.snapshots:
-        if gate != want["CC_GATE_CONFIG"]:
-            problems.append("[%s] CC_GATE_CONFIG=%r != %r" % (label, gate, want["CC_GATE_CONFIG"]))
-        for seam_key, value in attrs.items():
-            if value != want[seam_key]:
-                problems.append("[%s] %s=%r != %r" % (label, seam_key, value, want[seam_key]))
+    for label, paths in recorder.snapshots:
+        if paths != want:
+            problems.append("[%s] %r != %r" % (label, paths, want))
     return problems
 
 
@@ -206,8 +183,8 @@ def _positive(code, report):
             report.append("control-a top-level-not-executed: OK "
                           "(only _make_client compiled; top-level names absent, sentinel intact)")
         ok = ok and control_a_ok
-        a = runs[0]["recorder"].snapshots[-1][2]
-        b = runs[1]["recorder"].snapshots[-1][2]
+        a = runs[0]["recorder"].snapshots[-1][1]
+        b = runs[1]["recorder"].snapshots[-1][1]
         distinct = all(a[k] != b[k] for k in a) and (
             runs[0]["mp"].env["CC_GATE_CONFIG"] != runs[1]["mp"].env["CC_GATE_CONFIG"])
         report.append("distinct-per-invocation: %s" % ("OK" if distinct else "FAIL"))
@@ -242,19 +219,18 @@ def _control_late_redirection_caught(report):
     tmp = _tmpdir()
     try:
         want = _expected(tmp)
-        good = {k: want[k] for k in _SEAM_ATTRS}
+        good = want.copy()
         reverted = dict(good)
-        reverted["web_auth._SECRET_KEY_FILE"] = _SENTINEL
-        gate = want["CC_GATE_CONFIG"]
+        reverted["CC_DATA_DIR"] = _SENTINEL
 
         class _Fake:
             def __init__(self, snaps):
                 self.snapshots = snaps
 
         # Only the final create_app snapshot uses the wrong path.
-        good_snaps = [(label, gate, good) for label in _EXPECTED_LABELS[:-1]]
+        good_snaps = [(label, good) for label in _EXPECTED_LABELS[:-1]]
         first_only = _Fake(list(good_snaps))
-        all_snaps = _Fake(good_snaps + [("create_app", gate, reverted)])
+        all_snaps = _Fake(good_snaps + [("create_app", reverted)])
 
         env_first = {"recorder": first_only}
         env_all = {"recorder": all_snaps}
@@ -275,14 +251,8 @@ def _control_late_redirection_caught(report):
 def _validate_first_only(env, tmp):
     """Deliberately miss late changes by checking only the first snapshot."""
     want = _expected(tmp)
-    label, gate, attrs = env["recorder"].snapshots[0]
-    problems = []
-    if gate != want["CC_GATE_CONFIG"]:
-        problems.append("[%s] CC_GATE_CONFIG" % label)
-    for seam_key, value in attrs.items():
-        if value != want[seam_key]:
-            problems.append("[%s] %s" % (label, seam_key))
-    return problems
+    label, paths = env["recorder"].snapshots[0]
+    return [] if paths == want else [label]
 
 
 def main():

@@ -12,6 +12,8 @@ from pathlib import Path
 import pytest
 from conftest import TEST_HOME
 
+from src.core.storage import paths
+
 
 def _inside_test_home(path) -> bool:
     return Path(path).resolve().is_relative_to(TEST_HOME.resolve())
@@ -22,19 +24,33 @@ def test_home_directory_is_the_throwaway_one():
     assert _inside_test_home(os.path.expanduser("~"))
 
 
-@pytest.mark.parametrize("module, attribute", [
-    ("src.security.physical_key", "_CONFIG_DIR"),
-    ("src.security.vault", "_DEFAULT_DIR"),
-    ("src.security.secure_store", "_DIR"),
-    ("src.security.web_auth", "_CONFIG_DIR"),
-    ("src.config.settings", "SETTINGS_DIR"),
-    ("src.core.install", "_CONFIG_DIR"),
-    ("src.core.macro_recorder", "_DEFAULT_MACROS_DIR"),
-    ("src.core.firmware_vault", "_DEFAULT_VAULT_DIR"),
+# Keep the collected case IDs stable for callers that select one of these checks.
+@pytest.mark.parametrize("places", [
+    pytest.param(("gate",),
+                 id="src.security.physical_key-_CONFIG_DIR"),
+    pytest.param(("vault",),
+                 id="src.security.vault-_DEFAULT_DIR"),
+    pytest.param(("secure",),
+                 id="src.security.secure_store-_DIR"),
+    pytest.param(("web-secret", "web-auth"),
+                 id="src.security.web_auth-_CONFIG_DIR"),
+    pytest.param(("settings", "ruview-starts"),
+                 id="src.config.settings-SETTINGS_DIR"),
+    pytest.param(("captures", "recon", "drive", "sdr", "aircraft", "alerts", "uploads",
+                  "qm-import"),
+                 id="src.core.install-_CONFIG_DIR"),
+    pytest.param(("macros",),
+                 id="src.core.macro_recorder-_DEFAULT_MACROS_DIR"),
+    pytest.param(("firmware-vault", "firmware-profiles", "logs", "tools", "qflipper", "wordlists",
+                  "tile-cache", "os-writes", "os-images", "audit-trail"),
+                 id="src.core.firmware_vault-_DEFAULT_VAULT_DIR"),
 ])
-def test_user_data_paths_resolve_inside_the_throwaway_home(module, attribute):
-    loaded = pytest.importorskip(module)
-    assert _inside_test_home(getattr(loaded, attribute)), f"{module}.{attribute}"
+def test_user_data_paths_resolve_inside_the_throwaway_home(places, monkeypatch):
+    monkeypatch.delenv("CC_CAPTURES_DIR", raising=False)
+    assert _inside_test_home(paths.root())
+    rows = {place.name: place for place in paths.PLACES}
+    for name in places:
+        assert _inside_test_home(getattr(paths, rows[name].kind)(name)), name
 
 
 @pytest.mark.parametrize("module, getter", [
