@@ -1,5 +1,86 @@
 {
   "answers": {
+    "wrong password": {
+      "status": 401,
+      "type": "text/html; charset=utf-8",
+      "body": "Authentication required.\n",
+      "challenge": "Basic realm=\"Cyber Controller\"",
+      "audit": [
+        {
+          "action": "web_auth_fail",
+          "details": {
+            "ip": "127.0.0.1",
+            "user": "admin",
+            "presented": true
+          },
+          "source": "127.0.0.1"
+        }
+      ]
+    },
+    "unknown name": {
+      "status": 401,
+      "type": "text/html; charset=utf-8",
+      "body": "Authentication required.\n",
+      "challenge": "Basic realm=\"Cyber Controller\"",
+      "audit": [
+        {
+          "action": "web_auth_fail",
+          "details": {
+            "ip": "127.0.0.1",
+            "user": null,
+            "presented": true
+          },
+          "source": "127.0.0.1"
+        }
+      ]
+    },
+    "sign-in limit": {
+      "status": 429,
+      "type": "text/html; charset=utf-8",
+      "body": "Too many attempts. Try again later.\n",
+      "challenge": null,
+      "audit": [
+        {
+          "action": "web_auth_ratelimited",
+          "details": {
+            "ip": "127.0.0.1"
+          },
+          "source": "127.0.0.1"
+        }
+      ]
+    },
+    "local lockout": {
+      "status": 429,
+      "type": "text/html; charset=utf-8",
+      "body": "Locked: too many failed attempts. Try again in 23s.\n",
+      "challenge": null,
+      "audit": [
+        {
+          "action": "web_auth_locked",
+          "details": {
+            "ip": "127.0.0.1",
+            "remaining": 23
+          },
+          "source": "127.0.0.1"
+        }
+      ]
+    },
+    "shared lockout": {
+      "status": 429,
+      "type": "text/html; charset=utf-8",
+      "body": "Locked: too many failed attempts. Try again in 19s. Wrong passwords from addresses that have not signed in here before are counted together. To sign in now, use a device that has signed in here before, or sign in at this computer.\n",
+      "challenge": null,
+      "audit": [
+        {
+          "action": "web_auth_locked",
+          "details": {
+            "ip": "192.0.2.7",
+            "remaining": 19
+          },
+          "source": "192.0.2.7"
+        }
+      ]
+    },
     "behind a trusted proxy": {
       "status": 403,
       "type": "application/json",
@@ -1753,6 +1834,11 @@
     }
   },
   "usual": {
+    "wrong password": "wrong password",
+    "unknown name": "unknown name",
+    "sign-in limit": "sign-in limit",
+    "local lockout": "local lockout",
+    "shared lockout": "shared lockout",
     "limit + field": "limit",
     "token + field": "no token",
     "no session": "no session",

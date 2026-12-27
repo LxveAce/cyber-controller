@@ -34,7 +34,7 @@ from src.core.backends import sd_backend
 from src.core.device_manager import DeviceManager
 from src.core.sdr import discovery, programs
 from src.models.device import Device
-from src.security import access_gate, audit_trail, gate_admin, physical_key, win_acl
+from src.security import access_gate, audit_trail, gate_admin, physical_key, web_lockout, win_acl
 from src.ui.web import app as web
 from src.ui.web import arm_api, gate_api
 from tests.support.web_rows import recorded
@@ -225,10 +225,11 @@ class Desk:
             monkeypatch.setattr(trail, name, _block(name))
         captures = SimpleNamespace(all=list, state=dict, rows_held_apart=list)
         options = {"host_shell_loopback": True, **form.app}
+        self.ticks = itertools.count(0, 1000)
         app, self.sockets = web.create_app(
             self.devices, self.engine, MagicMock(), MagicMock(), audit=trail, field=OfflineField,
             nodes_controller=Mock(spec=[]), capture_store=captures, macro_recorder=self.macros,
-            recon=lambda start: self.scans, clock=itertools.count(0, 1000).__next__, **options)
+            recon=lambda start: self.scans, clock=lambda: next(self.ticks), **options)
         self.app = app
         app.config.update(TESTING=True, WORKSPACE_ENABLED=True)
         sources = app.extensions["cc_workspace_status"]
@@ -266,7 +267,7 @@ class Desk:
             self.closing = True
 
     def ask(self, row, *, client=None, headers=HEADER, body=None, path=None, limited=False,
-            attempts=0, status=None, projection=None):
+            attempts=0, status=None, projection=None, auth=None):
         path = path or _address(row)
         if row.endpoint == "workspace.invoke":
             headers = headers | {"X-Workspace-Request": "test-request"}
@@ -278,8 +279,8 @@ class Desk:
         if attempts:
             physical_key.record_successful_unlock()
         before = physical_key.lockout_status()["failed_attempts"] if row.gate else None
-        with (client or self.client) as page, _protect(self, row, status):
-            reply = page.open(path, method=row.methods, headers=headers, json=body)
+        with (client or self.client) as page, _protect(self, row, status, auth):
+            reply = page.open(path, method=row.methods, headers=headers, json=body, auth=auth)
             assert (request.url_rule.rule, request.endpoint) == (row.rule, row.endpoint), path
         self.limited = False
         key = _label(row)
@@ -315,8 +316,8 @@ def _desk(tmp_path, monkeypatch, form=MADE_HERE):
 
 
 @contextmanager
-def _protect(desk, row, status):
-    if row.who != "signed in" or not (desk.closing or status == 401 or
+def _protect(desk, row, status, auth):
+    if row.who != "signed in" or not (desk.closing or status == 401 or (auth and status == 429) or
                                        not desk.app.config["WORKSPACE_ENABLED"]):
         yield
         return
@@ -369,6 +370,51 @@ def _early(desk, check):
             decision = {"X-Workspace-Decision": "test-decision"}
             check(row, "decision without session", desk.ask(row, client=guest, headers=decision, status=401))
             check(row, "decision without token", desk.ask(row, headers=decision, status=403))
+
+
+def _sign_ins(desk, check):
+    ordinary = BY_NAME["api_host_shell"]
+    routes = (ordinary, BY_NAME["workspace.routes"], BY_NAME["api_command"])
+    here = "127.0.0.1"
+    guest = desk.app.test_client()
+    wrong = ("admin", "incorrect")
+
+    def record(action, details, *, source):
+        desk.audit.append(dict(action=action, details=details, source=source))
+
+    def refused(fault, status, auth=wrong, client=guest):
+        for row in routes:
+            check(row, fault, desk.ask(row, client=client, headers={}, auth=auth, status=status))
+
+    with (patch.object(audit_trail.app_trail(), "record_repeat", record),
+          patch.object(physical_key, "_LOCKOUT_AFTER", 5),
+          patch.object(physical_key, "_now", return_value=100000) as now):
+        refused("wrong password", 401)
+        assert web_lockout.status(here)["failed_attempts"] == 3
+        signed = desk.ask(ordinary, client=desk.app.test_client(), headers={},
+                          auth=("admin", "test-only-password"), status=200)
+        assert signed["audit"] == ["web_auth_ok"]
+        assert web_lockout.status(here)["failed_attempts"] == 0
+
+        # Fill one minute without spending any password attempts.
+        with patch.object(desk, "ticks", itertools.repeat(next(desk.ticks))):
+            for _ in range(8):
+                desk.ask(ordinary, client=guest, headers={}, status=401)
+            refused("sign-in limit", 429)
+            assert web_lockout.status(here)["failed_attempts"] == 0
+
+        refused("unknown name", 401, ("unknown", "incorrect"))
+        assert web_lockout.status(here)["failed_attempts"] == 3
+        for _ in range(2):
+            assert not web_lockout.take_attempt(here)["locked"]
+        now.return_value += 7
+        refused("local lockout", 429)
+
+        peer = client_of(PEER)(desk.app, desk.app.response_class)
+        for _ in range(5):
+            assert not web_lockout.take_attempt(PEER.peer)["locked"]
+        now.return_value += 11
+        refused("shared lockout", 429, client=peer)
 
 
 def _place(desk, form, check):
@@ -752,6 +798,7 @@ def _sweep(tmp_path, monkeypatch, check):
                 _socket_place(desk, form, check)
     with _desk(tmp_path, monkeypatch) as desk:
         _early(desk, check)
+        _sign_ins(desk, check)
         _order(desk, check)
         for form in (FORWARDED, RELAYED, HEADERLESS, PEER):
             _place(desk, form, check)
@@ -769,6 +816,8 @@ def _sweep(tmp_path, monkeypatch, check):
 
 
 COUNTS = {
+    "unknown name": 3, "wrong password": 3, "sign-in limit": 3,
+    "local lockout": 3, "shared lockout": 3,
     "no session": 383, "token alone": 383, "older session": 393, "hidden": 20, "closing": 392,
     "no token": 200, "wrong token": 200, "body only": 200, "session + token": 200,
     "no queue": 5, "decision without session": 1, "decision without token": 1,
