@@ -2,6 +2,7 @@
 
 const assert = require("node:assert/strict");
 const test = require("node:test");
+const { settles } = require("./desk-client.cjs");
 const { mount } = require("./recording-desk.cjs");
 
 for (const action of ["stop-middle", "stop-saving", "all", "lost"]) {
@@ -31,10 +32,9 @@ for (const action of ["stop-middle", "stop-saving", "all", "lost"]) {
     }
     await page.clock.fastForward(1000);
     const result = action === "lost" ? /Partial WAV .*\.wav.*480 frames/ : /Saved .*\.wav.*480 frames/;
-    await status(result);
-    await status(/Receiver released/);
-    await pane.getByRole("status").filter({ hasText: result }).waitFor();
-    assert.doesNotMatch(await pane.innerText(), /\.part\b/);
+    await settles(page, live.getByRole("status").filter({ hasText: result }));
+    await settles(page, live.getByRole("status").filter({ hasText: /Receiver released/ }));
+    await settles(page, pane.filter({ hasNotText: /\.part\b/ }).getByRole("status").filter({ hasText: result }));
     assert.deepEqual(errors, []);
     await page.close();
   });
