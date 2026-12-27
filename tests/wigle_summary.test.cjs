@@ -4,8 +4,6 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const test = require("node:test");
 const vm = require("node:vm");
-const library = require("../src/ui/web/workspace/pages/capture/library.js");
-const { commands } = require("../src/ui/web/workspace/pages/capture/library.json");
 
 const summary = { networks: 10, open: 1, wpa: 2, wep: 3, other: 4, top_channels: [],
   with_gps: 0, band_24ghz: 10, band_5ghz: 0 };
@@ -39,21 +37,4 @@ test("Map includes every WiGLE group after analysis", async () => {
   });
   await elements.find(e => e.textContent === "Analyze WiGLE CSV").onclick();
   assert.match(text(), /Open: 1 .*WPA: 2 .*WEP: 3 .*Other or unknown: 4/);
-});
-
-test("Library includes every WiGLE group after analysis", () => {
-  const { document, elements, text } = fixture();
-  const registry = {
-    commands,
-    reason: () => null,
-    resolve: event => commands.find(c => c.id === event.id)
-  };
-  const analyses = { 3: { ok: true, summary, count: 0 } };
-  library.mount(document.createElement(), {
-    registry, synthetic: true, documentId: "doc", revision: 1, role: "operator", host: "browser",
-    library: { surveys: [{ id: "sample", path: "sample.csv", analyses }] }
-  });
-  elements.find(e => e.textContent === "Wardrive logs").onclick();
-  elements.find(e => e.dataset.command === "library.analyze").onclick();
-  assert.match(text(), /Open 1 .*WPA 2 .*WEP 3 .*Other or unknown 4/);
 });

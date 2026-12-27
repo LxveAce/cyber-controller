@@ -132,6 +132,15 @@ def test_no_fix(tmp_path):
         assert not report["kml"] and "valid location" in report["note"]
 
 
+def test_analysis_counts_every_security_group(tmp_path):
+    kinds = ["[ESS]", *["[WPA2-PSK-CCMP][ESS]"] * 2, *["[WEP][ESS]"] * 3, *["[UNFAMILIAR][ESS]"] * 4]
+    rows = [f"02:00:00:00:01:{i:02X},Sample,{kind},2020,6,-42,47.6,-122.3,1,2,WIFI" for i, kind in enumerate(kinds)]
+    data = "\n".join([*CSV.splitlines()[:2], *rows, ""]).encode()
+    with recordings(tmp_path, data) as desk:
+        report = result(desk.bench, result(desk.bench, desk.part)["analyze"])
+        assert [report["summary"][group] for group in ("open", "wpa", "wep", "other")] == [1, 2, 3, 4]
+
+
 @pytest.mark.parametrize("kind", ["netxml", "div_native", "kismet"])
 def test_open_other_formats(tmp_path, kind):
     if kind == "kismet":
