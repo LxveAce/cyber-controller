@@ -91,8 +91,8 @@ def _local(root, relative):
     return path
 
 
-def _read_manifest(path, slug, page):
-    data = read_manifest(path)
+def _read_manifest(path, slug, page, sources):
+    data = read_manifest(path, sources=sources)
     if not isinstance(data, dict):
         raise ValueError("Invalid workspace manifest")
 
@@ -126,7 +126,7 @@ def _valid_name(name):
             and not PureWindowsPath(name).is_reserved())
 
 
-def _extensions(root, base, slug, page, listed, commands, replacements):
+def _extensions(root, base, slug, page, listed, commands, replacements, sources):
     if (not isinstance(listed, list) or not all(map(_valid_name, listed))
             or len(set(listed)) != len(listed)):
         raise ValueError("Invalid extension list")
@@ -154,7 +154,7 @@ def _extensions(root, base, slug, page, listed, commands, replacements):
                 raise ValueError(f"Invalid extension manifest: {path.name}")
             if name + ".js" not in children:
                 raise ValueError(f"Missing workspace script: {name}.js")
-            data = read_manifest(path)
+            data = read_manifest(path, sources=sources)
             fields = {"version", "extends", "name", "title"}
             if (not isinstance(data, dict) or data.keys() - {"commands", "replaces"} != fields
                     or type(data["version"]) is not int or data["version"] != 1
@@ -185,7 +185,7 @@ def _extensions(root, base, slug, page, listed, commands, replacements):
     return [f"{base}/{name}.js" for name in sorted(names)], panels
 
 
-def module_bundles(root, approved=None, *, replacements=None):
+def module_bundles(root, approved=None, *, replacements=None, sources=None):
     """Pair public module metadata with private command bundles in navigation order."""
     commands = set()
     if replacements is None:
@@ -195,13 +195,14 @@ def module_bundles(root, approved=None, *, replacements=None):
         if approved is not None and base + ".json" not in approved:
             continue
         path = _local(root, base + ".json")
-        if not path.is_file():
+        has_manifest = path.is_file()
+        if not has_manifest:
             if not ((page or slug == "startup") and _local(root, base).is_dir()):
                 continue
             data = {"version": 1, "slug": slug}
         else:
             try:
-                data = _read_manifest(path, slug, page)
+                data = _read_manifest(path, slug, page, sources)
             except ValueError as error:
                 raise ValueError(f"{path.name}: {error}") from error
             allowed = {"slug", "page", "version", "entry", "extensions", "commands"}
@@ -213,7 +214,7 @@ def module_bundles(root, approved=None, *, replacements=None):
             raise ValueError(f"{path.name}: Invalid command list")
         try:
             extensions, panels = _extensions(
-                root, base, slug, page, data.get("extensions", []), declared, replacements
+                root, base, slug, page, data.get("extensions", []), declared, replacements, sources
             )
         except ValueError as error:
             raise ValueError(f"{base}: {error}") from error
@@ -224,7 +225,7 @@ def module_bundles(root, approved=None, *, replacements=None):
             commands.add(key)
 
         script, style = base + ".js", base + ".css"
-        if not path.is_file():
+        if not has_manifest:
             if not panels:
                 continue
             script = None

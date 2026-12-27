@@ -68,10 +68,23 @@ def _unique_keys(pairs):
     return result
 
 
-def read_manifest(path):
+def manifest_text(path, sources):
+    if sources is not None and path in sources:
+        return sources[path]
     try:
-        return json.loads(path.read_text("utf-8"), object_pairs_hook=_unique_keys)
+        text = path.read_text("utf-8")
     except (ValueError, OSError, RecursionError) as error:
+        raise ValueError(f"{path.name}: {error}") from error
+    if sources is not None:
+        sources[path] = text
+    return text
+
+
+def read_manifest(path, *, sources=None):
+    text = manifest_text(path, sources)
+    try:
+        return json.loads(text, object_pairs_hook=_unique_keys)
+    except (ValueError, RecursionError) as error:
         raise ValueError(f"{path.name}: {error}") from error
 
 
@@ -157,7 +170,7 @@ class Registry:
 
     def __init__(self, manifests, *, pages, handlers, roles, contexts, capabilities):
         self._commands = {}
-        paths = set()
+        menu = {}
         shortcuts = {}
         for bundle in manifests:
             _require(isinstance(bundle, dict) and bundle.keys() == {"version", "commands"},
@@ -174,10 +187,13 @@ class Registry:
                 for rule in item["prerequisites"]:
                     _require(rule["capability"] in capabilities, "capability")
                 _require(item["id"] not in self._commands, "duplicate id")
-                path = tuple(" ".join(part.lower().split()) for part in item["menuPath"])
-                _require(not any(path[:len(other)] == other or other[:len(path)] == path
-                                 for other in paths), "duplicate menuPath")
-                paths.add(path)
+                # None marks a command. It cannot also be a submenu in either order.
+                branch = menu
+                for part in item["menuPath"]:
+                    _require(None not in branch, "duplicate menuPath")
+                    branch = branch.setdefault(" ".join(part.lower().split()), {})
+                _require(not branch, "duplicate menuPath")
+                branch[None] = item["id"]
                 if item["shortcut"]:
                     used = shortcuts.setdefault(item["shortcut"], set())
                     focus = set(item["context"])

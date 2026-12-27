@@ -5,13 +5,15 @@ import json
 import keyword
 import re
 import sys
+from copy import deepcopy
 from dataclasses import dataclass, field
 from importlib import import_module
 from importlib.util import find_spec
 from pathlib import PureWindowsPath
+from threading import Lock
 
 from . import commands, envelope
-from .registry import KINDS, TYPES, Registry, read_manifest, validate_command
+from .registry import KINDS, TYPES, Registry, manifest_text, read_manifest, validate_command
 from .routes import PAGES, _local, module_bundles
 
 PACKAGE = "src.ui.web.workspace.handlers"
@@ -116,23 +118,26 @@ def _pairs(root):
         files.add(path.name)
     if not frozen and not _local(folder, "__init__.py").is_file():
         raise ValueError("Missing handlers/__init__.py")
-    declared = _declared_stems()
+    package = import_module(PACKAGE)
+    declared = _declared_stems(package)
     for stem in declared:
         if stem + ".json" in files:
             raise ValueError(f"{stem}: a declared module has no manifest; remove {stem}.json")
         # A frozen build holds no source to list. Its declared modules are imported by name.
         if not frozen and stem + ".py" not in files:
             raise ValueError(f"{stem}: declared in handlers/__init__.py but {stem}.py is missing")
+    paths = []
     for stem in sorted({name.split(".")[0] for name in files} - set(declared)):
         if stem + ".json" not in files or not frozen and stem + ".py" not in files:
             raise ValueError(f"{stem}: missing handler peer")
-        yield folder / (stem + ".json")
+        paths.append(folder / (stem + ".json"))
+    return package, declared, paths
 
 
-def _declared_stems():
+def _declared_stems(package):
     """The handler modules that declare their commands in Python, as handlers/__init__.py
     names them. A folder listing cannot find them in a frozen build."""
-    stems = getattr(import_module(PACKAGE), "DECLARED", ())
+    stems = getattr(package, "DECLARED", ())
     if (not isinstance(stems, tuple) or len(set(stems)) != len(stems)
             or not all(isinstance(stem, str) and re.fullmatch(r"[a-z][a-z0-9_]*", stem)
                        and not keyword.iskeyword(stem) for stem in stems)):
@@ -140,13 +145,11 @@ def _declared_stems():
     return stems
 
 
-def _declared(root):
+def _declared(root, stems):
     """Import each declared module by name and collect its commands."""
-    # The folder's own checks name a missing or doubled file before an import can fail on it.
-    for _ in _pairs(root):
-        pass
+    imported = []
     found = {}
-    for stem in _declared_stems():
+    for stem in stems:
         try:
             module = import_module(f"{PACKAGE}.{stem}")
         except ValueError:
@@ -161,18 +164,19 @@ def _declared(root):
             installed = False
         if not installed:
             raise ValueError(f"{stem}.py: missing installed module")
+        imported.append(module)
         found[stem] = commands.collect(module)
         if not found[stem]:
             raise ValueError(f"{stem}.py: declares no command")
-    return found
+    return imported, found
 
 
-def _declarations(root, commands, owners):
+def _declarations(paths, commands, owners, sources):
     seen = set(RESERVED)
     declarations = {}
     free_text = {}
-    for path in _pairs(root):
-        data = read_manifest(path)
+    for path in paths:
+        data = read_manifest(path, sources=sources)
         if (not isinstance(data, dict) or data.keys() != {"version", "bindings"}
                 or type(data["version"]) is not int or data["version"] != 1
                 or not isinstance(data["bindings"], list) or not data["bindings"]):
@@ -208,6 +212,10 @@ def _declarations(root, commands, owners):
             ids.add(key)
             seen.add(key)
         declarations[path.stem] = ids
+    return declarations, free_text
+
+
+def _check_installed(root, declarations):
     for stem in declarations:
         spec = find_spec(f"{PACKAGE}.{stem}")
         try:
@@ -218,7 +226,6 @@ def _declarations(root, commands, owners):
             installed = False
         if not installed:
             raise ValueError(f"{stem}.py: missing installed module")
-    return declarations, free_text
 
 
 def _check_item(item, slug, page, kinds=TYPES):
@@ -237,11 +244,31 @@ def _check_item(item, slug, page, kinds=TYPES):
         raise ValueError("reserved command")
 
 
+@dataclass(frozen=True)
+class _Checked:
+    inputs: tuple
+    handlers: dict
+    book: Catalogue
+
+
+_last = None
+_lock = Lock()
+
+
 def catalogue(root, *, preview=False, required=()):
+    # Binding factories run outside the lock and only see an app's own copy.
+    with _lock:
+        checked = _catalogue(root, preview, frozenset(required))
+    return deepcopy(checked)
+
+
+def _catalogue(root, preview, required):
+    global _last
+    sources = {}
     modules, owners, all_commands = [], {}, {}
     replacements = {}
     listed = []
-    for module, bundle in module_bundles(root, replacements=replacements):
+    for module, bundle in module_bundles(root, replacements=replacements, sources=sources):
         modules.append(module)
         slug = module["slug"]
         for item in bundle["commands"]:
@@ -253,7 +280,15 @@ def catalogue(root, *, preview=False, required=()):
             owners[item["id"]] = slug if scoped else item["page"]
             all_commands[item["id"]] = item
         listed.append((module, [item["id"] for item in bundle["commands"]]))
-    declared = _declared(root)
+    package, stems, paths = _pairs(root)
+    imported, declared = _declared(root, stems)
+    inputs = (root, preview, required, getattr(sys, "frozen", False), Registry, module_bundles,
+              sources, modules, package, tuple(package.__path__), stems, imported, declared, paths)
+    handlers = {}
+    if (_last is not None and _last.inputs == inputs
+            and all(manifest_text(path, handlers) == _last.handlers[path] for path in paths)):
+        _check_installed(root, _last.book.declarations)
+        return _last.book
     derived, declared_text, origin = {}, {}, {}
     pages = {module["slug"] for module in modules if module["page"] == module["slug"]}
     for stem, found in declared.items():
@@ -274,8 +309,9 @@ def catalogue(root, *, preview=False, required=()):
                 derived.setdefault(page, []).append(key)
                 origin[key] = stem
                 # The core runs a command's classify only for an id in this set.
-                if commands.free_text(command) or command.classify is not None:
-                    declared_text[key] = tuple(sorted(commands.free_text(command)))
+                fields = commands.free_text(command)
+                if fields or command.classify is not None:
+                    declared_text[key] = tuple(sorted(fields))
     names = dict(
         pages=set(PAGES) | {"context", "palette"}, roles=ROLES, contexts=CONTEXTS,
         capabilities=CAPABILITIES, handlers={item["handler"] for item in all_commands.values()},
@@ -316,7 +352,8 @@ def catalogue(root, *, preview=False, required=()):
 
     sample_registry = Registry(bundles(lambda key: key not in replacements), **names)
     registry = Registry(bundles(lambda key: key not in fixtures), **names)
-    declarations, free_text = _declarations(root, production, owners)
+    declarations, free_text = _declarations(paths, production, owners, handlers)
+    _check_installed(root, declarations)
     twice = origin.keys() & set().union(*declarations.values())
     if twice:
         raise ValueError(f"Declared and also bound by a manifest: {sorted(twice)}")
@@ -328,7 +365,9 @@ def catalogue(root, *, preview=False, required=()):
     bound = {key: (all_commands[key]["handler"], stem)
              for stem, ids in declarations.items() for key in ids}
     bound.update({key: (all_commands[key]["handler"], stem) for key, stem in origin.items()})
-    return Catalogue(modules, sample_registry if preview else registry,
+    book = Catalogue(modules, sample_registry if preview else registry,
                      {k: sorted(v) for k, v in names.items()}, declarations, owners, free_text,
                      browser, frozenset(fixture_only) if not preview else frozenset(),
                      declared, bound)
+    _last = _Checked(inputs, handlers, book)
+    return book
