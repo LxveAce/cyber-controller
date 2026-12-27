@@ -11,7 +11,7 @@ from flask import Flask, request
 from src.core.aircraft import files
 from src.core.drive.store import SessionStore
 from src.ui.web import activity_words, qm_import_api
-from src.ui.web.workspace.kit import registry, routes
+from src.ui.web.workspace.kit import bindings, routes
 
 BASE = "/api/qm/import/archive/"
 STEM = files.STEM.partition("[")[0] + "20240101-000000"
@@ -25,11 +25,13 @@ DATA = json.dumps({"name": GZ, "now": NOW, "aircraft": [ROW, [], None]}).encode(
 
 def test_archive_discovered_only_through_library():
     script = "pages/capture/library/archive.js"
-    hosts = [m for m in routes.discover() if script in m["extensions"]]
+    book = bindings.catalogue(routes.ROOT)
+    hosts = [m for m in routes.described(routes.ROOT, book.modules, book.declared) if script in m["extensions"]]
     assert [m["slug"] for m in hosts] == ["library"]
-    assert {"name": "archive", "title": "Aircraft recovery"} in hosts[0]["panels"]
-    bundle, = registry.load_manifests({"pages/capture/library.json"})
-    commands = {item["id"]: item for item in bundle["commands"]}
+    assert [panel["title"] for panel in hosts[0]["panels"] if panel.get("described")
+            and panel["name"] == "archive"] == ["Aircraft recovery"]
+    commands = book.registry._commands
+    assert "library.saveCompanions" not in commands
     assert commands["library.archivePreview"]["dangerClass"] == ["READ"]
     assert commands["library.archiveRecover"]["dangerClass"] == ["WRITES"]
     assert commands["library.archiveRecover"]["confirmation"] == "required"

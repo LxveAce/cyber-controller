@@ -2,8 +2,6 @@
 
 import json
 import re
-from base64 import b64decode
-from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from hashlib import sha256
 from stat import S_ISREG
@@ -12,23 +10,20 @@ from uuid import uuid4
 from flask import abort, g, request
 
 from src.core import kept_files, local_paths
-from src.core.aircraft import files as aircraft
 from src.core.drive import summary_csv
 from src.core.field import files
 from src.core.field.drive import DrivePart, DriveSession
 from src.core.field.observation import Observation
 from src.core.field.source import FileKind, SourceFile
 from src.core.redaction import Known, redact
-from src.ui.web import qm_import_api
 
 LIST = "library.careList"
 PREVIEW = "library.carePreview"
 SUMMARY = "library.saveSummary"
 HOLD = "library.quarantineLog"
 UNDO = "library.restoreLog"
-RECOVER = "library.saveCompanions"
 RISKS = {SUMMARY: {"WRITES"}, HOLD: {"ERASES", "WRITES"}, UNDO: {"WRITES"},
-         RECOVER: {"WRITES"}, PREVIEW: {"READ"}}
+         PREVIEW: {"READ"}}
 DIGEST = re.compile("[a-f0-9]{64}")
 MAX_BYTES = 64 * 1024**2
 RETENTION = "Remote copies and upload history stay unchanged. Upload receipts stay on this computer."
@@ -65,6 +60,11 @@ def _read(path, expected=None, limit=MAX_BYTES):
     if len(data) != info.st_size or (expected and _digest(data) != expected.lower()):
         raise ValueError("File changed")
     return data
+
+
+def verify_original(store, session, file):
+    folder = _child(store.session_dir(session.id), "originals")
+    _read(_child(folder, file.name), file.sha256)
 
 
 def _publish(dest, data):
@@ -260,50 +260,11 @@ def _log_change(store, choice, folder):
     return review, save
 
 
-def _recovery(store, copies):
-    entries = json.loads(copies)
-    if not isinstance(entries, list) or not 1 <= len(entries) <= 16:
-        raise ValueError("Invalid selection")
-    staged = []
-    for item in entries:
-        if (not isinstance(item, list) or len(item) != 2 or not _safe(item[0])
-                or not isinstance(item[1], str)):
-            raise ValueError("Invalid file")
-        staged.append((item[0], b64decode(item[1], validate=True)))
-    if sum(len(data) for _, data in staged) > 45 * 1024:
-        raise ValueError("Selection too large")
-    sessions = store.list()
-    plan = aircraft.preview_recovery(staged, sessions)
-    review = plan.preview()
-    known = {name.casefold() for name in plan.present}
-    for session in sessions:
-        for file in session.files:
-            if file.name.casefold() in known:
-                folder = _child(store.session_dir(session.id), "originals")
-                _read(_child(folder, file.name), file.sha256)
-    review["blocked"] = ("Resolve conflicting names before saving." if plan.conflicts else
-                         "No missing companions to save." if not plan.missing else "")
-    review["notice"] = (f"Save {len(plan.missing)} missing companions in a new recording. "
-                        "The selected copies and completed files stay unchanged. "
-                        + ", ".join(plan.missing))
-    if plan.rejected:
-        review["notice"] += " Some input was rejected. " + " ".join(plan.rejected)
-
-    def save():
-        saved = plan.save(store)
-        return f"Saved {len(saved.files)} missing companions in new recording {saved.id}."
-
-    return review, save
-
-
 def _classify(call):
     fields = call.request
     action = call.command["id"]
     selection = fields["selection"]
-    if selection == "recovery":
-        if action not in (PREVIEW, RECOVER) or not fields.get("copies"):
-            return set(), set()
-    elif not DIGEST.fullmatch(selection) or fields.get("copies") or action == RECOVER:
+    if not DIGEST.fullmatch(selection):
         return set(), set()
     if action != PREVIEW and not DIGEST.fullmatch(fields["proof"]):
         return set(), set()
@@ -319,31 +280,24 @@ def bind(services):
             abort(503, "Drive storage is unavailable.")
         command = call.command["id"]
         selection = call.request.get("selection")
-        recovery = selection == "recovery"
-        # The archive importer shares these names. Acquire its lock before the store lock.
-        lock = qm_import_api._commit_lock if recovery else nullcontext()
         try:
-            with lock, store._io:
+            with store._io:
                 if store.root.is_symlink() or store.root.is_junction():
                     raise ValueError("Linked storage")
-                if recovery:
-                    review, save = _recovery(store, call.request["copies"])
-                    action = RECOVER
+                choices = _choices(store, call.document.objects)
+                if command == LIST:
+                    return dict(kind="careList", choices=[item.describe() for item in choices])
+                choice = next((c for c in choices if c.describe()["selection"] == selection), None)
+                if choice is None:
+                    abort(409, "The selection changed. List saved logs again.")
+                action = choice.action
+                folder = store.session_dir(choice.session.id)
+                if action == SUMMARY:
+                    review, save = _summary(folder, choice.session)
                 else:
-                    choices = _choices(store, call.document.objects)
-                    if command == LIST:
-                        return dict(kind="careList", choices=[item.describe() for item in choices])
-                    choice = next((c for c in choices if c.describe()["selection"] == selection), None)
-                    if choice is None:
-                        abort(409, "The selection changed. List saved logs again.")
-                    action = choice.action
-                    folder = store.session_dir(choice.session.id)
-                    if action == SUMMARY:
-                        review, save = _summary(folder, choice.session)
-                    else:
-                        review, save = _log_change(store, choice, folder)
-                    review["session"] = choice.session.id
-                    review["manifest"] = _digest(_encode(choice.session.to_json()))
+                    review, save = _log_change(store, choice, folder)
+                review["session"] = choice.session.id
+                review["manifest"] = _digest(_encode(choice.session.to_json()))
                 review.update(kind="carePreview", action=action, selection=selection)
                 review["proof"] = _digest(_encode(review))
                 if command == PREVIEW:
@@ -369,4 +323,4 @@ def bind(services):
     run.classify = apply.classify = _classify
     apply.subjects = run
     apply.review = lambda call: g.file_review
-    return {LIST: run, PREVIEW: run, SUMMARY: apply, HOLD: apply, UNDO: apply, RECOVER: apply}
+    return {LIST: run, PREVIEW: run, SUMMARY: apply, HOLD: apply, UNDO: apply}

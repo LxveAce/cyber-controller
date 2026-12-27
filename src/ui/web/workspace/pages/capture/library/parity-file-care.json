@@ -2,7 +2,7 @@
   "version": 1,
   "extends": "library",
   "name": "parity-file-care",
-  "title": "Saved logs and companions",
+  "title": "Saved logs",
   "commands": [
     {
       "id": "library.careList", "label": "List saved logs", "page": "library",
@@ -27,7 +27,7 @@
       ],
       "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
       "context": ["grid"], "handler": "library.carePreview",
-      "requestSchema": {"selection": "string", "copies": "string"}, "confirmation": "none",
+      "requestSchema": {"selection": "string"}, "confirmation": "none",
       "outputs": [{"type": "document", "redact": ["path", "pin", "copies"]}]
     },
     {
@@ -67,19 +67,6 @@
       "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
       "context": ["grid"], "handler": "library.restoreLog",
       "requestSchema": {"selection": "string", "proof": "string"}, "confirmation": "required",
-      "outputs": [{"type": "document", "redact": ["path", "pin", "copies"]}]
-    },
-    {
-      "id": "library.saveCompanions", "label": "Save missing companions", "page": "library",
-      "menuPath": ["File", "Capture", "Library", "Save missing companions"], "shortcut": null,
-      "dangerClass": ["WRITES"], "qualifiers": [],
-      "prerequisites": [
-        {"capability": "madeHere", "equals": true, "reason": "Open Library on this computer."},
-        {"capability": "localOnly", "equals": true, "reason": "Use a local-only workspace."}
-      ],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["grid"], "handler": "library.saveCompanions",
-      "requestSchema": {"selection": "string", "proof": "string", "copies": "string"}, "confirmation": "required",
       "outputs": [{"type": "document", "redact": ["path", "pin", "copies"]}]
     }
   ]

@@ -8,6 +8,7 @@ from hashlib import sha256
 from typing import Annotated
 
 from src.core import log_import
+from src.core.aircraft.files import preview_recovery
 from src.core.field.source import FileKind, SourceFile
 from src.core.redaction import Known, redact
 
@@ -27,6 +28,7 @@ from ..kit.commands import (
     Text,
 )
 from ..kit.web_context import STAGED
+from .parity_file_care import verify_original
 
 panel = Panel("library", "logimport", "Import logs", above="archive")
 MENU = ("File", "Capture", "Library")
@@ -258,3 +260,139 @@ def save(call, request: Save) -> Saved:
     counts = session.counts
     return Saved(session.id, len(session.files), counts["rows"], counts["alerts"],
                  counts["aircraft"], counts["mesh"], f"Imported as {session.id}. Reopen Library to inspect.")
+
+
+archive = Panel("library", "archive", "Aircraft recovery", above="parity-file-care")
+
+
+@dataclass(frozen=True)
+class Journals:
+    files: Annotated[list[Annotated[FileRef, Limit(high=log_import.MAX_BYTES)]],
+                     Limit(low=1, high=32, total_bytes=log_import.MAX_BYTES), Shown(label="Preview recovery")]
+
+
+@dataclass(frozen=True)
+class Recover:
+    ref: Annotated[Key, re.compile("[a-f0-9]{64}"), Shown(hidden=True)]
+
+
+@dataclass(frozen=True)
+class JournalInput:
+    index: int
+    name: str
+    bytes: int
+
+
+@dataclass(frozen=True)
+class Recovery:
+    inputs: Annotated[list[JournalInput], Shown(view="archive-inputs")]
+    accepted: Annotated[int, Shown(label="Valid aircraft rows")]
+    missing: Annotated[list[str], Shown(view="archive-missing")]
+    present: Annotated[list[str], Shown(view="archive-present")]
+    rejected: Annotated[list[str], Shown(view="archive-rejected")]
+    conflicts: Annotated[list[str], Shown(view="archive-conflicts")]
+    note: str
+    save: Offer | None
+
+
+@dataclass(frozen=True)
+class JournalReview:
+    keys: tuple[str, ...]
+    revision: str
+    accepted: int
+    missing: int
+
+
+def _journal_owner(call):
+    return staging.Owner(staging.session_id(), call.user, call.document_id,
+                         "library.archivePreview", "files", call.revision)
+
+
+def _recovery(store, copies):
+    if store.root.is_symlink() or store.root.is_junction():
+        raise Refused("conflict", STORAGE)
+    sessions, unreadable = store.catalogue()
+    if unreadable:
+        raise Refused("conflict", "Cannot check earlier recordings. Refresh Library and try again.")
+    plan = preview_recovery([(item.ref.name, _read(item)) for item in copies], sessions)
+    # A recorded companion only counts if the original is still intact.
+    present = {name.casefold() for name in plan.present}
+    for session in sessions:
+        for file in session.files:
+            if file.name.casefold() in present:
+                verify_original(store, session, file)
+    return plan
+
+
+@archive.query("library.archivePreview", label="Preview recovery", menu=MENU, context=("grid",),
+               roles=("operator",), needs=LOCAL, load="edit", classify=lambda call, request: ({READ}, set()))
+def archive_preview(call, request: Journals) -> Recovery:
+    staged = call.services.get(STAGED)
+    owner = _journal_owner(call)
+    keys = tuple(file.key for file in request.files)
+    try:
+        with ExitStack() as held:
+            copies = [held.enter_context(staged.borrow(owner, key)) for key in keys]
+            plan = _recovery(_store(call), copies)
+            copies[0].preview = (JournalReview(keys, plan.preview()["revision"], plan.accepted, len(plan.missing))
+                                 if plan.missing and not plan.conflicts else None)
+    except (ValueError, OSError, OverflowError) as error:
+        raise Refused("invalid", STORAGE) from error
+    inputs = [JournalInput(index, redact(file.name, Known()).text, file.size)
+              for index, file in enumerate(request.files, 1)]
+    offer = None
+    if plan.conflicts:
+        note = "Resolve the conflicting names and preview again."
+    elif not plan.missing:
+        note = "No missing files to recover."
+    else:
+        note = "Only missing files will be saved in a new recording."
+        offer = recover.offer(ref=keys[0])
+    return Recovery(inputs, plan.accepted, list(plan.missing), plan.present, plan.rejected,
+                    plan.conflicts, note, offer)
+
+
+def _journal_review(call, request):
+    item = call.services.get(STAGED).reviewed(_journal_owner(call), request.ref)
+    if not isinstance(item.preview, JournalReview) or not item.preview.missing:
+        raise Refused("missing", CHANGED)
+    return item.preview
+
+
+def _journal_subjects(call, request):
+    review = _journal_review(call, request)
+    owner = _journal_owner(call)
+    facts = (owner.login.hex(), owner.user, owner.document, owner.revision, review.keys, review.revision)
+    return (Subject("recovery", sha256(json.dumps(facts).encode()).hexdigest()),)
+
+
+def _journal_prompt(call, request):
+    review = _journal_review(call, request)
+    count = "1 missing file" if review.missing == 1 else f"{review.missing} missing files"
+    rows = "1 valid row" if review.accepted == 1 else f"{review.accepted} valid rows"
+    return f"Recover {count} as Recovered aircraft? {rows}. Existing files stay unchanged."
+
+
+@archive.action("library.archiveRecover", WRITES, label="Recover missing files", menu=MENU,
+                context=("grid",), needs=LOCAL, classify=lambda call, request: ({WRITES}, set()),
+                subjects=_journal_subjects, review=_journal_prompt)
+def recover(call, request: Recover) -> Saved:
+    staged = call.services.get(STAGED)
+    owner = _journal_owner(call)
+    store = _store(call)
+    try:
+        with log_import.publication_lock, ExitStack() as held:
+            review = _journal_review(call, request)
+            if _journal_subjects(call, request)[0].encode() not in call.subjects:
+                raise Refused("stale", CHANGED)
+            copies = [held.enter_context(staged.borrow(owner, key, claim=True)) for key in review.keys]
+            plan = _recovery(store, copies)
+            if plan.conflicts or not plan.missing or plan.preview()["revision"] != review.revision:
+                raise Refused("stale", CHANGED)
+            for item in copies:
+                staged.verify(item)
+            session = plan.save(store)
+    except (ValueError, OSError, OverflowError) as error:
+        raise Refused("conflict", STORAGE) from error
+    return Saved(session.id, len(session.files), 0, 0, session.counts["aircraft"], 0,
+                 f"Recovered as {session.id}. Reopen Library to inspect.")

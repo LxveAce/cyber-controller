@@ -55,7 +55,7 @@ async function mount(t) {
   });
   await page.goto(origin + address);
   page.setDefaultTimeout(10000);
-  const panel = page.getByRole("region", {name: "Saved logs and companions"});
+  const panel = page.getByRole("region", {name: "Saved logs"});
   const select = panel.getByRole("combobox");
   const button = name => panel.getByRole("button", {name});
   const status = panel.getByRole("status");
@@ -179,40 +179,11 @@ test("Library controls use reviewed recordings and refuse stale files in the mou
   assert.deepEqual(ui.errors, []);
 });
 
-test("Journal copies show conflicts, keep completed companions and recover only missing files", async t => {
+test("Saved logs no longer offers a second recovery picker", async t => {
   const ui = await mount(t);
-  const recover = "Save missing companions";
-  const upload = ui.panel.getByLabel("Journal and completed companions");
-  for (const i of [1, 2]) {
-    const {name, text} = await ui.send({journal: i});
-    const journal = {name, mimeType: "application/octet-stream", buffer: Buffer.from(text)};
-    const csv = {name: name.slice(1).replace(".json.part", ".csv"), mimeType: "text/csv",
-      buffer: Buffer.from("finished")};
-    await upload.setInputFiles([journal, journal]);
-    await ui.status.filter({hasText: /Ready to preview/}).waitFor();
-    await ui.press("Preview file changes");
-    await ui.panel.getByText(/Resolve conflicting names/).waitFor();
-    assert.ok(ui.last().result.conflicts.length);
-    assert.equal(await ui.button(recover).count(), 0);
-
-    await upload.setInputFiles(i === 1 ? [journal, csv] : [journal]);
-    await ui.status.filter({hasText: /Ready to preview/}).waitFor();
-    const plan = await ui.preview(recover);
-    assert.equal(plan.missing.length, i);
-    if (i === 1) assert.ok((await ui.panel.innerText()).includes("Keep · " + csv.name));
-    await ui.review(recover, true);
-    await ui.review(recover);
-    await ui.confirm(/Saved .* missing companions/);
-    assert.equal(ui.last().result.proof, plan.proof);
-    await ui.page.reload();
-    await upload.waitFor();
-    await upload.setInputFiles(i === 1 ? [journal, csv] : [journal]);
-    await ui.status.filter({hasText: /Ready to preview/}).waitFor();
-    await ui.press("Preview file changes");
-    await ui.panel.getByText(/No missing companions/).waitFor();
-    assert.equal(await ui.button(recover).count(), 0);
-    assert.deepEqual(ui.last().result.missing, []);
-  }
+  await ui.list();
+  assert.equal(await ui.panel.locator('input[type=file]').count(), 0);
+  assert.doesNotMatch(await ui.panel.innerText(), /companions|recovery/i);
   await ui.page.evaluate(() => window.workspace.destroy());
   assert.equal(await ui.panel.count(), 0);
   assert.deepEqual(ui.errors, []);

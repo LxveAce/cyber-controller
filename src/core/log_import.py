@@ -7,9 +7,10 @@ from src.integrations.quartermaster.importer import (
     Importer,
     ReviewRequired,
     inspect_file,
+    publication_lock,
 )
 
-__all__ = ["MAX_BYTES", "ReviewRequired", "inspect_file", "compare", "commit", "reason"]
+__all__ = ["publication_lock", "MAX_BYTES", "ReviewRequired", "inspect_file", "compare", "commit", "reason"]
 
 
 def reason(row):

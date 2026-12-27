@@ -19,6 +19,7 @@ from src.core.aircraft.files import read_aircraft_gz, write_drive_files
 from src.core.drive import summary_csv
 from src.core.lora.files import write_mesh_files
 from src.security import win_acl
+from tests.test_archive_workspace import CSV, DATA, GZ, PART
 from tests.test_qm_import import LOG, NAME, STAMP, STEM, Importer
 from tests.workspace.test_drivefiles import opened, result
 from tests.workspace.test_filefield import STAGE, headers
@@ -228,10 +229,109 @@ def test_changed_at_confirmation(desk, change):
     assert not [s for s in desk.store.list() if s.origin == "import"]
 
 
+ARCHIVE = "library.archivePreview"
+
+
+def test_recover_only_missing_companions(desk):
+    bench = desk.bench
+    before = desk.store.list()
+    files = [(PART, DATA), (CSV, b"complete"), ("wrong.part", b"{")]
+    keys = upload(bench, files, ARCHIVE)
+    view = result(bench, ARCHIVE, files=keys)
+    assert view["missing"] == [GZ] and view["present"] == [CSV] and view["accepted"] == 1
+    assert "2, 3" in view["rejected"][0] and "File 3" in view["rejected"][1]
+    assert [item["index"] for item in view["inputs"]] == [1, 2, 3]
+    assert view["inputs"][0]["bytes"] == len(DATA)
+    cancel = bench.send(view["save"], confirm=False)
+    assert cancel.status == 428 and "1 missing file" in cancel.review
+    assert desk.store.list() == before
+    create = desk.store.create
+
+    def publish(*args):
+        assert Importer(desk.store).state()["running"]
+        return create(*args)
+
+    with patch.object(desk.store, "create", publish):
+        saved = result(bench, view["save"])
+    item = desk.store.load(saved["id"])
+    assert [f.name for f in item.files] == [GZ] and item.state == "stopped"
+    assert read_aircraft_gz(desk.store.read_file(item.id, "originals", GZ))[0].icao == "ABC123"
+    assert bench.send(view["save"]).state == "refused"
+    bench = type(bench)(desk.client, "library")
+    again = result(bench, ARCHIVE, files=upload(bench, files, ARCHIVE))
+    assert not again.get("save") and not again["missing"]
+    (desk.store.session_dir(item.id) / "originals" / GZ).write_bytes(b"changed")
+    assert bench.send(ARCHIVE, files=upload(bench, files, ARCHIVE)).state == "refused"
+    assert all(word not in str(desk.field.audit.call_args_list) for word in [*keys, PART, GZ])
+
+
+def test_recovery_limits_conflicts_and_gates(desk):
+    bench = desk.bench
+    invalid = json.loads(DATA)
+    invalid["aircraft"] += [[]] * 11
+    batch = [(PART, json.dumps(invalid).encode()), (PART, DATA)]
+    keys = upload(bench, batch + [(f"other-{i}", b"?") for i in range(30)], ARCHIVE)
+    values = headers(bench, ARCHIVE, "another") | {"X-Stage-Field": "files", "X-Stage-First": keys[0]}
+    assert bench.client.post(STAGE, headers=values, data=b"?", content_type="application/octet-stream").status_code == 400
+    with patch.object(desk.field, "local_only", False):
+        assert bench.send(ARCHIVE, files=keys).state == "refused"
+    assert bench.send(CHOOSE, files=keys).state == "refused"
+    first = desk.client.application.extensions["cc_staged"].copies[keys[0]]
+    with patch.object(first, "ref", replace(first.ref, size=64 * 1024**2)):
+        assert bench.send(ARCHIVE, files=keys).state == "refused"
+    view = result(bench, ARCHIVE, files=keys)
+    assert view["conflicts"] and not view.get("save") and "3 more" in view["rejected"][0]
+    assert bench.send("library.archiveRecover", ref=keys[0]).state == "refused"
+    bad = headers(bench, ARCHIVE, "CON.json") | {"X-Stage-Field": "files"}
+    assert bench.client.post(STAGE, headers=bad, data=b"?", content_type="application/octet-stream").status_code == 400
+
+
+@pytest.mark.parametrize("change", ["companion", "journal", "failed", "saved", "expired"])
+def test_recovery_rechecks_before_publication(desk, change):
+    bench = desk.bench
+    staged = desk.client.application.extensions["cc_staged"]
+    keys = upload(bench, [(PART, DATA), (CSV, b"complete")], ARCHIVE)
+    offer = result(bench, ARCHIVE, files=keys)["save"]
+    with patch.object(desk.field, "behind_proxy", True):
+        assert bench.send(offer).state == "refused"
+    post = desk.client.post
+
+    def confirm(url, **values):
+        if "X-Workspace-Decision" in values["headers"]:
+            if change == "saved":
+                session = desk.store.load(desk.key)
+                item = desk.store.add_original(session.id, GZ, b"already saved")
+                desk.store.save(replace(session, files=(*session.files, item)))
+            elif change == "expired":
+                staged.clock = lambda: float("inf")
+            elif change == "failed":
+                with patch.object(desk.store, "write_snapshot", side_effect=OSError("private")):
+                    return post(url, **values)
+            else:
+                handle = staged.copies[keys[1 if change == "companion" else 0]].handle
+                handle.seek(0)
+                handle.write(b"x")
+        return post(url, **values)
+
+    with patch.object(desk.client, "post", confirm):
+        reply = bench.send(offer)
+    assert reply.review and reply.state == "refused"
+    assert "private" not in reply.reason
+    assert not [s for s in desk.store.list() if s.origin == "import"]
+    if change == "saved":
+        assert desk.store.read_file(desk.key, "originals", GZ) == b"already saved"
+        bench = type(bench)(desk.client, "library")
+        view = result(bench, ARCHIVE, files=upload(bench, [(PART, DATA)], ARCHIVE))
+        assert view["conflicts"] == [GZ] and not view.get("save")
+
+
 if __name__ == "__main__":
     with TemporaryDirectory() as folder, library(Path(folder)) as state:
         for line in sys.stdin:
             message = json.loads(line)
+            if message.get("tell") == "journal":
+                print(json.dumps(dict(name=PART, text=DATA.decode(), csv=CSV, gz=GZ)), flush=True)
+                continue
             message["data"] = message.pop("body")
             if message["headers"].get("origin") == "https://workspace.invalid":
                 message["headers"]["origin"] = "http://localhost"

@@ -200,7 +200,7 @@ def test_unreadable_library_only(saved):
         **{"library." + name: dict(selection="0" * 64, proof="1" * 64)
            for name in ("saveSummary", "quarantineLog", "restoreLog")},
         "library.careList": {},
-        "library.carePreview": dict(selection="0" * 64, copies=""),
+        "library.carePreview": dict(selection="0" * 64),
     }
     for command, fields in requests.items():
         reply = bench.send(command, **fields)

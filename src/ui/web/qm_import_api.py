@@ -2,7 +2,6 @@
 
 from functools import wraps
 from io import BytesIO
-from threading import Lock
 from urllib.parse import unquote
 
 from flask import request
@@ -10,12 +9,10 @@ from werkzeug.formparser import parse_form_data
 
 from src.core import local_paths
 from src.core.aircraft.files import preview_recovery
+from src.core.log_import import publication_lock
 from src.integrations.quartermaster.importer import MAX_BYTES, Importer, ReviewRequired
 from src.ui.web import gate_api
 from src.ui.web.recon_api import _declared_length, _read_exactly
-
-# Both save routes must recheck existing companions and publish without interleaving.
-_commit_lock = Lock()
 
 
 def register(app, ctx):
@@ -42,9 +39,7 @@ def register(app, ctx):
     @ctx.requires_auth
     @with_importer
     def qm_import_state(importer):
-        state = importer.state()
-        state["running"] = state["running"] or _commit_lock.locked()
-        return state
+        return importer.state()
 
     @with_importer
     def stage_file(importer, name, length):
@@ -95,7 +90,7 @@ def register(app, ctx):
             staged.append((upload.filename, upload.read()))
         if not commit:
             return preview_recovery(staged, importer.store.list()).preview()
-        with _commit_lock:
+        with publication_lock:
             plan = preview_recovery(staged, importer.store.list())
             if (request.headers.get("X-Confirm") != "true" or plan.conflicts or not plan.missing
                     or request.headers.get("X-Review") != plan.preview()["revision"]):
@@ -128,8 +123,7 @@ def register(app, ctx):
         body = request.get_json(silent=True)
         if not isinstance(body, dict):
             return {"error": "Select the files to save together."}, 400
-        with _commit_lock:
-            session = importer.commit(body.get("staged_ids"), body.get("grouping"))
+        session = importer.commit(body.get("staged_ids"), body.get("grouping"))
         ctx.audit("qm_import", files=len(session.files), rows=session.counts["rows"])
         return session.to_json()
 

@@ -3,7 +3,6 @@ import io
 import json
 import secrets
 import sys
-from base64 import b64encode
 from contextlib import contextmanager
 from dataclasses import replace
 from hashlib import sha256
@@ -13,12 +12,11 @@ from unittest.mock import patch
 
 import pytest
 
-from src.core.aircraft.files import read_aircraft_gz
 from src.core.drive.store import SessionStore
 from src.core.field.drive import DrivePart
 from src.core.field.source import FileKind
 from src.core.uploads.ledger import DONE, Ledger
-from tests.test_aircraft_files import START, STEM
+from tests.test_aircraft_files import STEM
 from tests.test_qm_import import HEADER, WIFI, Importer
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
 
@@ -28,18 +26,6 @@ PREVIEW = "library.carePreview"
 SUMMARY = "library.saveSummary"
 HOLD = "library.quarantineLog"
 UNDO = "library.restoreLog"
-RECOVER = "library.saveCompanions"
-
-
-def journal(index):
-    stem = f"{STEM}-{index}"
-    row = ["abc123", "AC", "", "", START, START, -7, -8, 800, None, None]
-    raw = json.dumps({"now": START, "aircraft": [row]}).encode()
-    return "." + stem + ".aircraft.json.part", raw
-
-
-def copies(*items):
-    return json.dumps([[name, b64encode(raw).decode()] for name, raw in items])
 
 
 def seed(root):
@@ -112,13 +98,11 @@ def selection(invoke, action, label):
                 if row["action"] == action and label in row["label"].split(" · "))
 
 
-def preview(invoke, choice, data=""):
-    reply = invoke(PREVIEW, dict(selection=choice, copies=data))
+def preview(invoke, choice):
+    reply = invoke(PREVIEW, dict(selection=choice))
     assert reply.status_code == 200, reply.json
     result = reply.json["result"]
     body = dict(selection=choice, proof=result["proof"])
-    if data:
-        body["copies"] = data
     return result, body
 
 
@@ -236,56 +220,12 @@ def test_interrupted_quarantine_or_restore_reconciles_one_copy(opened):
             assert path.stat().st_mtime_ns == before
 
 
-def test_companions_recovered_on_copy_and_rechecked(opened):
-    invoke, store, saved = opened
-    name, raw = journal(1)
-    complete = f"{STEM}-1.aircraft.csv"
-    data = copies((name, raw), (complete, b"finished"))
-    plan, body = preview(invoke, "recovery", data)
-    assert plan["present"] == [complete] and plan["missing"] == [f"{STEM}-1.aircraft.json.gz"]
-    assert len(store.list()) == 2
-    token = review(invoke, RECOVER, body)
-    changed = dict(body, copies=copies(journal(2)))
-    assert invoke(RECOVER, changed, token).status_code == 409
-    assert len(store.list()) == 2
-    commit(invoke, RECOVER, body)
-    recovered, = [s for s in store.list() if s not in saved]
-    file, = recovered.files
-    assert file.name == plan["missing"][0]
-    blob = store.read_file(recovered.id, "originals", file.name)
-    assert read_aircraft_gz(blob)[0].icao == "ABC123"
-    assert invoke(LIST).status_code == 409
-    invoke.reopen()
-    repeat, again = preview(invoke, "recovery", data)
-    assert repeat["blocked"] and not repeat["missing"]
-    assert invoke(RECOVER, again).status_code == 409
-    assert store.read_file(recovered.id, "originals", file.name) == blob
-
-
-def test_recovery_conflict_never_replaces_completed_file(opened):
-    invoke, store, saved = opened
-    copy = copies(journal(2))
-    _, body = preview(invoke, "recovery", copy)
-    token = review(invoke, RECOVER, body)
-    item = store.add_original(saved[0].id, f"{STEM}-2.aircraft.csv", b"already saved")
-    store.save(replace(saved[0], files=(*saved[0].files, item)))
-    assert invoke(RECOVER, body, token).status_code == 409
-    review_again, new_body = preview(invoke, "recovery", copy)
-    assert review_again["conflicts"] == [item.name]
-    assert invoke(RECOVER, new_body).status_code == 409
-    assert store.read_file(saved[0].id, "originals", item.name) == b"already saved"
-    assert len(store.list()) == 2
-
-
-def test_document_selection_and_device_name_refusals(opened):
+def test_document_selection_and_retired_recovery_refusals(opened):
     invoke, store, saved = opened
     assert invoke(LIST, revision=0).status_code == 409
-    assert invoke(PREVIEW, dict(selection="../file", copies="")).status_code == 403
-    assert invoke(PREVIEW, dict(selection="0" * 64, copies="")).status_code == 409
-    with patch("src.core.kept_files.is_device_name", return_value=True) as device:
-        request = dict(selection="recovery", copies=copies(("CON.json", b"{}")))
-        assert invoke(PREVIEW, request).status_code == 409
-        device.assert_called_once_with("CON.json")
+    assert invoke(PREVIEW, dict(selection="../file")).status_code == 403
+    assert invoke(PREVIEW, dict(selection="0" * 64)).status_code == 409
+    assert invoke(PREVIEW, dict(selection="recovery")).status_code == 403
 
 
 def recorded_session(store, source):
@@ -323,10 +263,7 @@ def serve(root):
     with workspace(root) as (client, _, store, sessions):
         for line in sys.stdin:
             message = json.loads(line)
-            if "journal" in message:
-                name, data = journal(message["journal"])
-                reply = dict(name=name, text=data.decode())
-            elif "change" in message:
+            if "change" in message:
                 session = sessions[message["change"]]
                 path = store.session_dir(session.id) / "originals" / session.files[0].name
                 path.write_bytes(path.read_bytes() + b"changed")

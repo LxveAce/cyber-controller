@@ -1,203 +1,84 @@
-'use strict';
+"use strict";
 
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const root = path.resolve(__dirname, '../src/ui/web/workspace');
-const library = require(path.join(root, 'pages/capture/library.json'));
-const archive = require(path.join(root, 'pages/capture/library/archive.json'));
-const { createRegistry } = require(path.join(root, 'kit/registry.js'));
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const {open} = require("./workspace/panel-page.cjs");
 
-const commands = [...library.commands, ...archive.commands];
-const catalog = {
-  pages: ['library'], contexts: ['document'], roles: ['operator', 'viewer'],
-  handlers: [...library.commands.map(item => item.handler), 'library.archivePreview', 'library.archiveRecover'],
-  capabilities: ['madeHere', 'localOnly']
-};
-const current = {
-  documentId: 'sample', revision: 1, context: 'document', role: 'operator', host: 'browser',
-  capabilities: { madeHere: true, localOnly: true }
-};
-
-test('the extension belongs to Library and requires a local operator and a reviewed write', () => {
-  assert.equal(archive.extends, library.slug);
-  assert.equal(archive.name, 'archive');
-  const registry = createRegistry({ version: 1, revision: 'sample', commands, disabled: {} }, catalog);
-  const [preview, recover] = archive.commands;
-  assert.deepEqual(preview.dangerClass, ['READ']);
-  assert.deepEqual(recover.dangerClass, ['WRITES']);
-  assert.equal(recover.confirmation, 'required');
-  for (const item of [preview, recover]) {
-    assert.equal(item.page, library.slug);
-    assert.equal(registry.reason(item.id, current), null);
-    assert.ok(registry.reason(item.id, { ...current, role: 'viewer' }));
-    for (const key of ['madeHere', 'localOnly']) {
-      assert.ok(registry.reason(item.id, {
-        ...current, capabilities: { ...current.capabilities, [key]: false }
-      }));
+test("Library reviews staged journals once and keeps completed companions", {timeout: 150000}, async t => {
+  const {page, invokes, errors, tell, requests, hold} = await open(t, {path: "/work/capture/library",
+    server: "tests.workspace.test_logimport", hasTouch: true});
+  const panel = page.locator("section:has(> h2:text-is('Aircraft recovery'))");
+  const pick = panel.getByRole("button", {name: "Preview recovery", exact: true});
+  const input = panel.locator("input[type=file]");
+  const save = panel.getByRole("button", {name: /Recover missing files/});
+  const dialog = page.locator("dialog[open]");
+  page.setDefaultTimeout(20000);
+  try {
+    await pick.waitFor();
+    assert.equal(await panel.count(), 1);
+    assert.equal(await input.count(), 1);
+    assert.equal(await page.getByLabel("Journal and completed companions").count(), 0);
+    const data = await tell("journal");
+    const file = (name, text) => ({name, mimeType: "application/octet-stream", buffer: Buffer.from(text)});
+    const journal = file(data.name, data.text);
+    const files = [journal, file(data.csv, "complete"), file("bad.part", "{")];
+    const chooser = page.waitForEvent("filechooser");
+    await pick.press("Enter");
+    await (await chooser).setFiles(Array(33).fill(journal));
+    await panel.getByText(/Split larger groups/).waitFor();
+    await input.setInputFiles([journal, journal]);
+    await panel.getByText(/Resolve the conflicting names/).waitFor();
+    assert.ok(await save.isHidden());
+    await panel.getByRole("button", {name: "Clear selection"}).tap();
+    assert.doesNotMatch(await panel.innerText(), /conflicting names/);
+    const late = hold(event => event.id === "library.archivePreview");
+    await input.setInputFiles([file("old.part", "{")]);
+    await late.arrived;
+    await input.setInputFiles(files);
+    late.release();
+    await save.waitFor();
+    const inputs = panel.getByText("Selected files (3)", {exact: true});
+    await inputs.press("Enter");
+    assert.ok((await panel.innerText()).includes(data.name));
+    await inputs.press("Enter");
+    const text = await panel.innerText();
+    assert.match(text, /Missing files to recover .*\n.*aircraft.json.gz/);
+    assert.match(text, /Already present .*\n.*aircraft.csv/);
+    assert.match(text, /Rejected fragments \(2\)/);
+    assert.ok(text.includes(data.gz) && text.includes(data.csv));
+    assert.match(text, /invalid rows 2, 3/);
+    assert.match(text, /File 3 is not/);
+    assert.doesNotMatch(text, /old.part|No installed handler/);
+    assert.equal(invokes.filter(event => event.id === "library.archivePreview").at(-1).request.files.length, 3);
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({width, height: 900});
+      for (const size of ["normal", "largest"]) {
+        await page.locator("#workspace").evaluate((node, size) => node.dataset.textSize = size, size);
+        await panel.evaluate(node => node.scrollIntoView({block: "start", inline: "nearest"}));
+        assert.ok(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+        if (process.env.ARCHIVE_PROOF)
+          await page.screenshot({path: process.env.ARCHIVE_PROOF + "/" + width + "-" + size + "-recovery.png"});
+      }
     }
+    await save.press("Enter");
+    assert.match(await dialog.innerText(), /1 missing file.*1 valid row/);
+    assert.equal(await page.locator(":focus").textContent(), "Cancel");
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({state: "hidden"});
+    assert.equal(invokes.filter(row => row.decision).length, 0);
+    await save.tap();
+    await dialog.getByRole("button", {name: "Confirm", exact: true}).tap();
+    await panel.getByText(/Recovered as /).waitFor();
+    assert.equal(invokes.filter(row => row.decision).length, 1);
+    await page.reload();
+    await page.getByText("Recovered aircraft", {exact: true}).first().waitFor();
+    await input.setInputFiles(files);
+    await panel.getByText(/No missing files to recover/).waitFor();
+    assert.ok(await save.isHidden());
+    assert.ok(!requests.some(path => path.includes("/import/archive/")));
+    assert.deepEqual(errors, []);
+  } catch (error) {
+    console.error(errors, invokes.map(i => [i.id, i.status]), (await panel.allInnerTexts()).join("").slice(0, 1200));
+    throw error;
   }
-});
-
-test('the script registers the mount named by the sibling manifest', () => {
-  const registrations = [];
-  const script = fs.readFileSync(path.join(root, 'pages/capture/library/archive.js'), 'utf8');
-  require('node:vm').runInNewContext(script, {
-    WorkspaceRoutes: { registerExtension(...args) { registrations.push(args); } }
-  });
-  assert.equal(registrations.length, 1);
-  const [slug, name, mount] = registrations[0];
-  assert.deepEqual([slug, name], [archive.extends, archive.name]);
-  assert.equal(typeof mount, 'function');
-});
-
-const base = 'POST /api/qm/import/archive/';
-const review = {
-  present: ['morning.aircraft.csv'], missing: ['morning.aircraft.json.gz'],
-  rejected: ['File 1 has invalid rows 3, 5.', 'File 3 has an incomplete journal.'],
-  accepted: 8, conflicts: [], revision: 'ab'.repeat(32)
-};
-
-test('offline Library preview, keyboard consent and stale replies', {
-  skip: !process.env.ARCHIVE_PROOF && !process.env.KIT_HEADLESS && 'Requires playwright-core and Chrome'
-}, async t => {
-  const { execFileSync } = require('node:child_process');
-  const [manifest, bundle] = JSON.parse(execFileSync('py', ['-3.12', '-c', `
-import json
-from src.ui.web.workspace.kit.routes import MANIFEST, ROOT, module_bundles
-(module, bundle), = module_bundles(ROOT, {"pages/capture/library.json"})
-print(json.dumps([{**MANIFEST, "modules": [module]}, bundle]))
-`], { encoding: 'utf8' }));
-  const snapshot = { ...bundle, revision: 'sample', disabled: {} };
-  const { chromium } = require('playwright-core');
-  const { withOfflinePage } = require('./workspace/headless.cjs');
-  const browser = await chromium.launch({ channel: 'chrome', headless: true,
-    args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'] });
-  t.after(() => browser.close());
-  const read = name => fs.readFileSync(path.join(root, name), 'utf8');
-  const html = read('shell.html').replace(/<link .*?>|<script defer.*?<\/script>/g, '')
-    .replace('<head>', '<head><base href="https://workspace.invalid/">')
-    .replace('{{ frame | tojson }}', read('kit/frame.json'))
-    .replace('{% if standalone %} data-standalone{% endif %}', '');
-  const routes = {
-    [base + 'preview']: { body: review },
-    [base + 'commit']: { body: { id: 'local-1', files: review.missing } }
-  };
-  await withOfflinePage(browser, { viewport: { width: 1280, height: 980 }, reducedMotion: 'reduce' },
-    { html, fixtures: { routes }, mount() {} }, async (page, harness) => {
-      for (const file of ['kit/tokens', 'kit/frame', 'pages/capture/library']) {
-        await page.addStyleTag({ content: read(file + '.css') });
-      }
-      const asset = 'pages/capture/library/archive.js';
-      await page.route('https://workspace.invalid/work/assets/' + asset, route =>
-        route.fulfill({ contentType: 'text/javascript', body: read(asset) }));
-      for (const file of ['kit/registry', 'kit/routes', 'kit/frame', 'pages/capture/library']) {
-        await page.addScriptTag({ content: read(file + '.js') });
-      }
-      await page.evaluate(async ({ current, snapshot, catalog, harness, manifest }) => {
-        const initial = { ...current, page: 'Library', breadcrumb: 'Capture / Library', devices: [],
-          synthetic: true, library: { sessions: { rows: [] } }, session: 'Synthetic session' };
-        const frame = WorkspaceFrame.mount(document, { initial, fetch: async () => ({
-          status: 200, json: async () => ({ results: [], skipped_boards: [] })
-        }) });
-        document.querySelector('.stage').replaceChildren('Capture ', document.querySelector('#device-count'));
-        window.calls = [];
-        window.sample = { ...initial, stopAll: frame.requestStop, csrf: 'test',
-          registry: CCCommandRegistry.createRegistry(snapshot, catalog),
-          archiveFixture: (url, init) => {
-            calls.push({ url, headers: init.headers, files: init.body.getAll('files').map(f => f.name) });
-            return harness.fetch(url, init);
-          }
-        };
-        const router = WorkspaceRoutes.createRouter(manifest);
-        const { slug } = router.resolve('/work/capture/library');
-        window.view = await router.mountPage(slug, CCLibrary, document.querySelector('#document'), sample);
-      }, { current, snapshot, catalog, harness, manifest });
-      const key = name => page.keyboard.press(name);
-      const focused = () => page.evaluate(() => document.activeElement.textContent);
-      assert.equal(await page.getByRole('heading', { name: archive.title }).count(), 1);
-      const host = page.getByRole('region', { name: 'Aircraft recovery' });
-      const preview = host.getByRole('button', { name: 'Preview recovery' });
-      const recover = host.getByRole('button', { name: /Recover missing files/ });
-      const dialog = host.locator('dialog[open]');
-      const choose = () => host.locator('input[type=file]').setInputFiles(
-        ['.morning.aircraft.json.part', 'morning.aircraft.csv', '.evening.aircraft.json.part']
-          .map(name => ({ name, mimeType: 'application/octet-stream', buffer: Buffer.from('sample') }))
-      );
-      await choose();
-      await preview.focus();
-      await key('Enter');
-      await host.getByText(review.rejected[0], { exact: true }).waitFor();
-      assert.match(await host.innerText(), /morning.aircraft.json.gz/);
-      assert.match(await host.innerText(), /morning.aircraft.csv/);
-      await key('Tab');
-      assert.equal(await focused(), 'Staged files · 3');
-      await key('Enter');
-      assert.match(await host.innerText(), /File 3 · .evening.aircraft.json.part/);
-      await key('Enter');
-      await key('Tab');
-      assert.match(await focused(), /Recover missing files/);
-      if (process.env.ARCHIVE_PROOF) await page.screenshot({ path: process.env.ARCHIVE_PROOF });
-      await key('Enter');
-      assert.equal(await focused(), 'Cancel');
-      assert.match(await dialog.innerText(), /WRITES/);
-      assert.match(await dialog.innerText(), /morning.aircraft.json.gz/);
-      await key('Shift+Tab');
-      assert.equal(await focused(), 'STOP ALL');
-      await key('Escape');
-      assert.match(await focused(), /Recover missing files/);
-      assert.equal(await page.evaluate(() => calls.length), 1);
-      await key('Enter');
-      await key('Control+Shift+F12');
-      assert.equal(await dialog.count(), 0);
-      await page.locator('#hide-results').click();
-      await recover.click();
-      await key('Tab');
-      await key('Enter');
-      await host.getByText(/local-1/).waitFor();
-      const calls = await page.evaluate(() => window.calls);
-      assert.equal(calls.length, 2);
-      assert.deepEqual(calls[0].files, calls[1].files);
-      assert.equal(calls[1].headers['X-Review'], review.revision);
-      assert.equal(calls[1].headers['X-Confirm'], 'true');
-      assert.equal(calls[1].headers['X-CSRF-Token'], 'test');
-      await page.evaluate(() => {
-        document.body.dataset.theme = 'light';
-        for (const node of document.querySelectorAll('[data-workspace]')) node.dataset.theme = 'light';
-      });
-      await page.setViewportSize({ width: 640, height: 490 });
-      assert.equal(await host.evaluate(el => el.scrollWidth <= el.clientWidth), true);
-      await page.emulateMedia({ forcedColors: 'active' });
-      await page.setViewportSize({ width: 360, height: 800 });
-      await choose();
-      await preview.click();
-      await recover.click();
-      assert.equal(await host.evaluate(el => el.scrollWidth <= el.clientWidth), true);
-      await page.evaluate(() => view.update({ ...sample, revision: 2, role: 'viewer' }));
-      assert.equal(await dialog.count(), 0);
-      assert.equal(await preview.count(), 0);
-      await page.evaluate(review => view.update({ ...sample, revision: 3,
-        archiveFixture: async () => Response.json({ ...review, conflicts: ['morning.aircraft.csv'] })
-      }), review);
-      await choose();
-      await preview.click();
-      await host.getByText('Conflicts', { exact: true }).waitFor();
-      assert.equal(await recover.isDisabled(), true);
-      await page.evaluate(() => {
-        window.started = new Promise(start => view.update({ ...sample, revision: 4,
-          archiveFixture: () => new Promise(resolve => { window.reply = resolve; start(); })
-        }));
-      });
-      await choose();
-      await preview.click();
-      await page.evaluate(() => window.started);
-      await page.evaluate(review => {
-        view.update({ ...sample, revision: 5, capabilities: {} });
-        reply(Response.json(review));
-      }, review);
-      assert.doesNotMatch(await host.innerText(), /morning/);
-      await page.evaluate(() => view.destroy());
-      assert.equal(await host.count(), 0);
-    });
 });

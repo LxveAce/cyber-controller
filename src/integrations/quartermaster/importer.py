@@ -25,7 +25,7 @@ from . import files as qm
 
 MAX_BYTES = 64 * 1024 * 1024
 _MAX_FILES = 500
-_commit_lock = Lock()
+publication_lock = Lock()
 
 
 class ReviewRequired(ValueError):
@@ -103,7 +103,7 @@ class Importer:
     def state(self) -> dict:
         history = self.history()
         return dict(available=True, formats=qm.FORMATS, original_only=qm.ORIGINAL_ONLY,
-                    running=_commit_lock.locked(), last_counts=history[0].counts if history else None)
+                    running=publication_lock.locked(), last_counts=history[0].counts if history else None)
 
     def _saved_digests(self):
         return {file.sha256 for session in self.history() for file in session.files}
@@ -161,7 +161,7 @@ class Importer:
         if not isinstance(grouping, dict):
             raise ValueError("select one group")
         name = codec.identifier(grouping.get("name", "Quartermaster import"))
-        with _commit_lock:
+        with publication_lock:
             if reviewed is None:
                 rows = self.preview(staged_ids)["files"]
             else:
