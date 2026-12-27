@@ -296,3 +296,22 @@ def test_disconnect_during_handshake_leaves_no_membership(web, monkeypatch, stag
     assert not page.is_connected()
     assert not web.server.rooms(sid)
     assert not _state(web, "_connected_sids")
+
+
+def test_departure_during_port_lookup_cannot_recreate_an_ask(web, monkeypatch):
+    asks = _state(web, "_serial_asks")
+    scans = []
+
+    def scan():
+        scans.append(webapp.request.sid)
+        web.server.disconnect(webapp.request.sid)
+        return []
+
+    monkeypatch.setattr(web.devices, "scan_ports", scan)
+    for ask in range(3):
+        page = web.connect()
+        assert page.is_connected()
+        page.emit("subscribe_serial", {"port": "unknown", "ask": ask})
+        assert not page.is_connected()
+    assert len(set(scans)) == 3
+    assert not asks

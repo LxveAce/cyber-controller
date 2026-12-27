@@ -4906,6 +4906,8 @@ def create_app(
         ask = data.get("ask")
         if type(ask) is not int:
             return True
+        if socketio.gone(request.sid):
+            return False
         seen = _serial_asks.setdefault(request.sid, {})
         if port in seen and ask <= seen[port]:
             return False
