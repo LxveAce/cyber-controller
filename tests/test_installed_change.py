@@ -1,6 +1,7 @@
 import builtins
 import io
 import os
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -102,5 +103,10 @@ def test_source_compares_bounded_bytes_even_if_metadata_is_restored(tmp_path, mo
 
 
 def test_unknown_layout_never_samples():
-    watch = InstalledChange.capture(kind="unknown", stat=lambda _: pytest.fail("unexpected stat"))
-    assert watch.sample().state == "unsupported"
+    local = datetime(2026, 1, 5, 8, tzinfo=timezone(timedelta(hours=-5)))
+    watch = InstalledChange.capture(kind="unknown", stat=lambda _: pytest.fail("unexpected stat"),
+                                    wall_clock=lambda: local)
+    sample = watch.sample()
+    assert sample.state == "unsupported"
+    assert sample.observed == "2026-01-05T13:00:00+00:00"
+    assert "not watched" in sample.reason

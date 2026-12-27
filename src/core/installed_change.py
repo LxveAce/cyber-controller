@@ -30,6 +30,11 @@ class Observation:
     observed: str
     reason: str
 
+    @classmethod
+    def at(cls, state: str, when: datetime) -> Observation:
+        observed = when.astimezone(timezone.utc).isoformat(timespec="seconds")
+        return cls(state, observed, _REASONS[state])
+
 
 @dataclass(frozen=True)
 class _Facts:
@@ -105,6 +110,4 @@ class InstalledChange:
 
     def sample(self) -> Observation:
         with self._lock:
-            state = self._state()
-            observed = self._wall().astimezone(timezone.utc).isoformat(timespec="seconds")
-            return Observation(state, observed, _REASONS[state])
+            return Observation.at(self._state(), self._wall())
