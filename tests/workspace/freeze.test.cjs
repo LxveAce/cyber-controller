@@ -59,7 +59,7 @@ function exportsOf(api) {
 }
 
 test("kit and proof pages expose the same pinned API in CommonJS and browser scripts", () => {
-  const world = vm.createContext({ document: { body: { hasAttribute: () => false } } });
+  const world = vm.createContext({ document: { body: { hasAttribute: () => false }, getElementById: () => null } });
   const kit = Object.keys(frozen.kit);
   assert.deepEqual(routes.kit.filter(slug => kit.includes(slug)), kit);
 

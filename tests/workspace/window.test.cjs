@@ -294,7 +294,7 @@ test("offline shell handles busy and native close, focus, failure, host changes 
       await page.evaluate(() => { resume(); return late; });
       assert.equal(await dialog.isVisible(), false);
       assert.match(await page.locator(".ws-window-status").textContent(), /Still busy/);
-      await page.evaluate(() => { window.delay = "notice"; window.late = view.invoke("window.send"); });
+      await page.evaluate(() => { window.delay = "notice"; window.late = view.invoke("window.record"); });
       await key("Control+Shift+F12");
       await page.evaluate(() => { resume({notice: {kind: "confirm", text: "Check this command."}}); return late; });
       assert.equal(await dialog.isVisible(), false);

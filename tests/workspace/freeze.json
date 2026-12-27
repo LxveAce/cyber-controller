@@ -97,6 +97,7 @@
       "exports": {
         "lamp": "function(1)",
         "current": "function(2)",
+        "safetyLines": "function(1)",
         "receipt": "function(2)",
         "stopLog": "function(1)",
         "mount": "function(1)"
@@ -267,6 +268,7 @@
         "decision": "function(1)",
         "workText": "function(2)",
         "shortcut": "function(2)",
+        "textChoice": "function(3)",
         "mount": "function(2)"
       }
     }
