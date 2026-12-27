@@ -71,6 +71,7 @@ class Alerts(Reading[tuple[Notice, ...]]):
     scheduled_until: str | None = None
     placement: str = "bottom"
     complete: bool = True
+    temporary_until: float = 0
 
 
 @dataclass(frozen=True)
@@ -208,7 +209,7 @@ def read_notices(services: Sources, read=None) -> Alerts:
     return Alerts(tuple(rows), min(part.at for part in (book, watch) if part.at is not None),
                   unknown_because=reason, current=seen.current, previous=seen.previous,
                   lost=lost, temporary=seen.temporary if watch.value else None,
-                  scheduled_until=seen.scheduled_until, complete=not reason,
+                  scheduled_until=seen.scheduled_until, temporary_until=seen.temporary_until, complete=not reason,
                   placement="top" if saved.get("placement") == "top" else "bottom")
 
 

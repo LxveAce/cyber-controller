@@ -187,9 +187,9 @@ def browser():
         for line in sys.stdin:
             message = json.loads(line)
             path = message["path"]
-            assert path in (COMMANDS, INVOKE) or path.startswith("/api/alerts/sounds/")
+            assert path in (COMMANDS, INVOKE, "/api/work/describe?page=notifications") or path.startswith("/api/alerts/sounds/")
             if path == INVOKE:
-                assert message["json"]["id"].startswith(("alertAudio.", "policy.load"))
+                assert message["json"]["id"].startswith(("alertAudio.", "policy.load", "notices.read"))
             reply = desk.client.open(**message)
             body = dict(json=reply.json) if reply.is_json else dict(wav=base64.b64encode(reply.data).decode())
             print(json.dumps(dict(status=reply.status_code, **body)), flush=True)

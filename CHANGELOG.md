@@ -15,6 +15,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - In Settings > Updates, view release notes on GitHub and dismiss a failed update notice without removing the kept program.
 - In the Windows single-file app, download and check a release in Settings > Updates, restart when work is safe to leave or go back to the kept version.
 - In Settings > Preferences, choose Refresh ports under This computer to list serial ports and their descriptions without opening a connection.
+- In Notifications, open an individual notice, compare drive totals and quiet detection banners for ten minutes across all windows. Recording faults and stop notices stay visible.
 - Set local quiet hours for Drive alerts. Held alerts stay in the feed, and Drive announces each device the next time it is heard after quiet hours end.
 - Evidence, under Analyze, reviews the latest or another saved Drive recording, recent Drive notices, or recent survey notices. It shows how many alert candidates were queued over a second or dropped, how many notices were suppressed and what a recording lost, and lists a saved recording's references. A redacted export saves a fixed set of fields from each row shown as a private JSON file. Names, addresses, locations, source IDs and report text are left out.
 - The workspace's status line counts recordings, running jobs and transmissions as the app reads them. A `+` after a count means it may be higher, and "Unknown" means there is no reliable count.

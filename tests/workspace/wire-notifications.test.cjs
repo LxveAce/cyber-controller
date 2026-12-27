@@ -50,7 +50,7 @@ async function open(t, {refuse, damaged = false} = {}) {
   await require("./workspace-route.cjs")(page, origin, async route => {
     const req = route.request();
     const url = new URL(req.url());
-    const allowed = [path, "/api/work/commands", "/api/work/boards", "/api/work/invoke",
+    const allowed = [path, "/api/work/commands", "/api/work/boards", "/api/work/describe", "/api/work/invoke",
       "/api/alerts/prefs", "/api/alerts/lists", "/api/alerts/state", "/api/alerts/sounds"];
     if (url.origin !== origin || !(allowed.includes(url.pathname) ||
         url.pathname.startsWith("/work/assets/")) ||
@@ -60,7 +60,7 @@ async function open(t, {refuse, damaged = false} = {}) {
     }
     const headers = Object.fromEntries(Object.entries(req.headers()).filter(([name]) =>
       name === "content-type" || name === "x-csrf-token" || name.startsWith("x-workspace-")));
-    const item = {path: url.pathname, headers, method: req.method(), data: req.postData()};
+    const item = {path: url.pathname + url.search, headers, method: req.method(), data: req.postData()};
     if (refuse && item.method === "POST" && JSON.parse(item.data).id === refuse) {
       return route.fulfill({status: 403, json: {refused: true}});
     }
@@ -68,7 +68,7 @@ async function open(t, {refuse, damaged = false} = {}) {
     if (item.method === "POST") {
       const event = JSON.parse(item.data);
       assert.ok(headers["x-csrf-token"] && event.registryRevision && event.documentId);
-      posts.push({event, status: response.status, writes, result: JSON.parse(response.body).result});
+      if (event.id !== "notices.read") posts.push({event, status: response.status, writes, result: JSON.parse(response.body).result});
     }
     await route.fulfill(response);
   });

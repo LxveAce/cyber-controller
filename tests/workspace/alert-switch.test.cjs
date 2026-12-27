@@ -78,6 +78,7 @@ test("Live notices change on the same drive through the Notifications shell", as
     return result.record;
   }
 
+  assert.equal((await replies.next()).value, "ready");
   await page.goto(origin + "/work/settings/notifications");
   await page.getByRole("region", {name: "Drive alert policy", exact: true})
     .getByText("Drive preferences loaded.", {exact: true}).waitFor();
@@ -112,7 +113,10 @@ test("Live notices change on the same drive through the Notifications shell", as
   await confirm.click();
   await hours.getByText("Quiet hours saved.").waitFor();
   const until = /Quiet hours on until 2026-01-06 06:00$/;
-  await page.getByText(until).waitFor();
+  const notices = page.locator("section:has(> h2:text-is('Notices'))");
+  const scheduled = notices.getByText("Quiet hours until 2026-01-06 06:00", {exact: true});
+  await scheduled.waitFor();
+  await notices.getByRole("button", {name: /Quiet detections for 10 minutes/}).waitFor();
   assert.equal(await page.locator('[data-command="notifications.resume"]').count(), 0);
   await check.click();
   await panel.getByText(until).waitFor();
@@ -120,7 +124,8 @@ test("Live notices change on the same drive through the Notifications shell", as
   await page.getByText(/Detection alerts quiet.*Quiet hours on until 2026-01-06 06:00$/).waitFor();
   await page.goto(origin + "/work/settings/notifications");
   await page.getByText("Preferences loaded.", {exact: true}).waitFor();
-  await page.getByText(until).first().waitFor();
+  await scheduled.waitFor();
+  await notices.getByRole("button", {name: /Quiet detections for 10 minutes/}).waitFor();
   assert.equal(await page.locator('[data-command="notifications.resume"]').count(), 0);
   await check.click();
   await shown(record);

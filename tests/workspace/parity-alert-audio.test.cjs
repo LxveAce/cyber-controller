@@ -55,9 +55,10 @@ async function open(t) {
       return route.fulfill({contentType: "audio/wav", body: Buffer.from(reply.wav, "base64")});
     }
     if (path === "/api/work/commands") return route.fulfill(await send({path}));
+    if (path === "/api/work/describe") return route.fulfill(await send({path: path + url.search, headers: request.headers()}));
     if (path !== "/api/work/invoke") return route.abort();
     const json = request.postDataJSON();
-    if (!(json.id.startsWith("alertAudio.") || json.id === "policy.load")) return route.abort();
+    if (!(json.id.startsWith("alertAudio.") || json.id === "policy.load" || json.id === "notices.read")) return route.abort();
     const headers = Object.fromEntries(Object.entries(request.headers())
       .filter(([key]) => key.startsWith("x-workspace-") || key === "x-csrf-token"));
     if (json.id === stale) {
@@ -66,7 +67,7 @@ async function open(t) {
       stale = null;
     }
     const reply = await send({path, method: request.method(), headers, json});
-    calls.push({id: json.id, status: reply.status, result: reply.json.result});
+    if (json.id !== "notices.read") calls.push({id: json.id, status: reply.status, result: reply.json.result});
     if (page.hold === json.id && reply.status === 200) await new Promise(resolve => {
       page.release = resolve;
       page.asked();

@@ -267,6 +267,7 @@ if __name__ == "__main__":
           patch.object(drive_watch, "time", wraps=time) as clock,
           patch("src.ui.web.workspace.handlers.wire_notifications._now", return_value=monday)):
         clock.time.return_value = monday.timestamp()
+        print("ready", flush=True)
         for line in sys.stdin:
             request = json.loads(line)
             if "sample" in request:

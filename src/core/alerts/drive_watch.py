@@ -1,6 +1,7 @@
 """Bounded, receive-only alert processing for a drive."""
 
 import fnmatch
+import math
 import os
 import queue
 import re
@@ -8,7 +9,7 @@ import sys
 import threading
 import time
 from collections import Counter
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import cache
 from pathlib import Path
@@ -117,6 +118,14 @@ def _matches(entry, address, name, *, prefix=False):
         pattern = fnmatch.translate(entry.replace("[", "[[]")) if any(c in entry for c in "*?") else None
         return bool(re.fullmatch(pattern, name, re.I)) if pattern else name.casefold().startswith(entry.casefold())
     return entry.casefold() in (address.casefold(), name.casefold())
+
+
+@dataclass(frozen=True)
+class Quiet:
+    deadline: int
+    seconds: int
+    scheduled_until: str | None
+    unreadable: bool
 
 
 class DriveWatch:
@@ -313,13 +322,28 @@ class DriveWatch:
         with self._lock:
             self._settings = {**self._settings, "quiet_hours": value}
 
+    def _quiet_parts(self, now, settings):
+        schedule, damaged = quiet_hours.saved(settings.get("quiet_hours", quiet_hours.DEFAULT_HOURS))
+        local = datetime.fromtimestamp(now)
+        seconds = max(0, math.ceil(self._quiet_until - now))
+        return seconds, schedule if quiet_hours.active_at(schedule, local) else None, local, damaged
+
+    def quiet_state(self, saved: dict) -> Quiet:
+        with self._lock:
+            settings = self._settings if self._session else saved
+            seconds, active, local, damaged = self._quiet_parts(time.time(), settings)
+            until = None
+            if active:
+                _, change = quiet_hours.timing(active, local)
+                until = quiet_hours.local_label(change, local)
+            return Quiet(int(self._quiet_until * 1000), seconds, until, damaged)
+
     def _quiet_reason(self, now, settings):
-        hours = settings.get("quiet_hours")
-        if hours:
-            schedule, _ = quiet_hours.saved(hours)
-            if quiet_hours.active_at(schedule, datetime.fromtimestamp(now)):
-                return "schedule"
-        return "temporary" if now < self._quiet_until else None
+        # Finding the end of a schedule walks minutes. Only the display needs it.
+        seconds, active, _, _ = self._quiet_parts(now, settings)
+        if active:
+            return "schedule"
+        return "temporary" if seconds else None
 
     def _process(self, channel, item):
         if channel == "observation":
@@ -598,8 +622,9 @@ class DriveWatch:
             rows = ()
             if not tally or tally.phase != "discarded":
                 rows = tuple(self._notice(row) for row in self._history.items())
-            temporary, until = self._quiet_status(self._settings if self._session else saved)
-            return WatchNotices(rows, tally, self._previous, temporary, until)
+            quiet = self.quiet_state(saved)
+            return WatchNotices(rows, tally, self._previous, bool(quiet.seconds), quiet.scheduled_until,
+                                self._quiet_until if quiet.seconds else 0)
 
     def feed(self, cursor=0, limit=100):
         page = self._history.since(cursor)
@@ -630,27 +655,17 @@ class DriveWatch:
             raise ValueError("invalid alert key")
         self._silenced.put(key, {"at": time.monotonic()})
 
-    def _quiet_status(self, settings):
-        now = time.time()
-        reason = self._quiet_reason(now, settings)
-        temporary = now < self._quiet_until
-        until = None
-        if reason == "schedule":
-            local = datetime.fromtimestamp(now)
-            _, change = quiet_hours.timing(settings["quiet_hours"], local)
-            until = quiet_hours.local_label(change, local)
-        return temporary, until
-
     def status(self):
         log = self._evidence
         missed = log.dropped + log.errors if log else 0
         settings = self._settings if self._session else self.load_settings().get("alerts", {})
-        temporary, until = self._quiet_status(settings)
+        quiet = self.quiet_state(settings)
         return {"alerts": self._history.stats()["count"], "dropped": self.dropped,
                 "delayed": self.delayed, "suppressed": self.suppressed,
                 "evidence_saved": log.saved if log else 0, "evidence_missed": missed,
-                "errors": self.errors + missed, "quiet": temporary,
-                "quiet_hours_until": until, "temporary_quiet": temporary}
+                "errors": self.errors + missed, "quiet": bool(quiet.seconds),
+                "quiet_hours_until": quiet.scheduled_until, "temporary_quiet": bool(quiet.seconds),
+                "quiet_seconds": quiet.seconds}
 
 
 def build(ctx):

@@ -415,6 +415,7 @@ test("Alerts explains unavailable readings without offering Quiet", async t => {
     alerts: {value: null, at: null, good_for: 30, unknown_because: "Alerts unavailable."}
   }}));
   await page.goto("/work/devices/inventory");
+  await page.waitForFunction(() => typeof window.workspace?.attempt === "function");
   await page.locator("#warnings").click();
   const alerts = page.locator("#dock-tab-alerts-pane");
   await alerts.getByText("Alerts unavailable.").waitFor();
@@ -488,6 +489,7 @@ test("missing Drive and Preferences support does not suggest signing in again", 
     await page.goto("/work/" + path);
     const panel = page.locator("#document");
     await page.locator("body[data-component=mounted]").waitFor();
+    // A described panel can finish after the page component mounts.
     await panel.filter({hasText: /not connected|No installed handler/}).waitFor();
     assert.match(await panel.innerText(), /not connected|No installed handler/, path);
     assert.doesNotMatch(await panel.innerText(), /Access denied|Sign in/i, path);

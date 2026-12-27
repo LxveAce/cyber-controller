@@ -63,6 +63,7 @@ class WatchNotices:
     previous: Tally | None = None
     temporary: bool = False
     scheduled_until: str | None = None
+    temporary_until: float = 0
 
 
 def tell(book, method, *args, **kwargs) -> None:

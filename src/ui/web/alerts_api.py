@@ -3,11 +3,9 @@
 import hashlib
 import io
 import json
-import math
 import re
 import struct
 import threading
-import time
 import wave
 from pathlib import PureWindowsPath
 
@@ -240,7 +238,6 @@ def _export(rows):
 
 def register(app, ctx):
     changes = threading.Lock()
-    quiet_until = 0.0
 
     def service(name):
         obj = ctx.service(name)
@@ -252,16 +249,11 @@ def register(app, ctx):
         settings = ctx.load_settings().get("alerts", {})
         return {key: settings.get(key, default) for key, default in DEFAULTS.items()}
 
-    def status(watch):
-        state = watch.status()
-        left = math.ceil(quiet_until - time.monotonic()) if state["quiet"] else 0
-        return {**state, "quiet_seconds": max(0, left)}
-
     @app.route("/api/alerts/state")
     @ctx.requires_auth
     def alerts_state():
         watch = ctx.service("alert_watch")
-        return {"available": True, **status(watch)} if watch else {"available": False}
+        return {"available": True, **watch.status()} if watch else {"available": False}
 
     @app.route("/api/alerts/feed")
     @ctx.requires_auth
@@ -276,7 +268,7 @@ def register(app, ctx):
         first = page.next_cursor - len(page.rows)
         start = max(cursor, first)
         rows = page.rows[start - first:start - first + limit]
-        state = status(watch)
+        state = watch.status()
         return {**state, "input_dropped": state["dropped"], "rows": rows,
                 "next_cursor": start + len(rows), "dropped": max(0, first - cursor),
                 "session_id": session, "prefs": prefs()}
@@ -293,15 +285,13 @@ def register(app, ctx):
     @ctx.requires_auth
     @ctx.requires_csrf
     def alerts_quiet():
-        nonlocal quiet_until
         quiet = _body().get("quiet")
         if not isinstance(quiet, bool):
             _fail("Choose quiet on or off.")
         with changes:
             watch = service("alert_watch")
             watch.quiet(10 if quiet else 0)
-            quiet_until = time.monotonic() + (600 if quiet else 0)
-            return status(watch)
+            return watch.status()
 
     @app.route("/api/alerts/prefs")
     @ctx.requires_auth

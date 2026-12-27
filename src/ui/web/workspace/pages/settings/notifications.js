@@ -88,6 +88,8 @@
     let dialog, busy = false, dirty = false;
     let prefs, kinds, personal, clips, quiet, fields, rows;
     const panels = {};
+    const sharedQuiet = registry.commands.some(item =>
+      item.page === "notifications" && item.id.startsWith("notices."));
 
     function add(parent, tag, text = "", className = "") {
       const node = doc.createElement(tag);
@@ -234,7 +236,10 @@
     }
 
     function group(parent, title) {
-      const section = add(parent, "section");
+      return groupFields(add(parent, "section"), title);
+    }
+
+    function groupFields(section, title) {
       add(section, "h3", title);
       return add(section, "div", "", "notice-fields");
     }
@@ -256,6 +261,7 @@
 
     function drawQuiet() {
       const panel = panels.quiet;
+      if (!panel) return;
       panel.replaceChildren();
       if (!quiet || typeof quiet.quiet !== "boolean") {
         add(panel, "span", "Quiet state unknown. Reload preferences to check.", "ws-warning");
@@ -399,7 +405,7 @@
       const entries = personal[key];
       const root = panels[key];
       root.replaceChildren();
-      const panel = group(root, title + " · " + entries.length + "/" + limit);
+      const panel = groupFields(root, title + " · " + entries.length + "/" + limit);
       if (personal.unreadable?.includes(key)) {
         add(panel, "p", title + " could not be read. The next list edit will replace its saved entries.", "ws-warning");
       }
@@ -484,7 +490,7 @@
     async function load() {
       resolve("load");
       const [data, entries, sounds, state] = await Promise.all([
-        api("prefs"), api("lists"), readSounds(), api("state").catch(error => {
+        api("prefs"), api("lists"), readSounds(), sharedQuiet ? null : api("state").catch(error => {
           if (error.message === "Access denied.") throw error;
           return null;
         })
@@ -501,10 +507,13 @@
       const left = add(body, "div", "", "notice-column");
       const right = add(body, "div", "", "notice-column");
       drawPreferences(left);
-      panels.quiet = add(group(right, "Quiet mode"), "div", "", "notice-line");
-      drawQuiet();
+      if (!sharedQuiet) {
+        panels.quiet = add(group(right, "Quiet mode"), "div", "", "notice-line");
+        drawQuiet();
+      }
+      // Quiet hours mount after the first section even when Quiet mode lives in Notices.
       for (const key of Object.keys(lists)) {
-        panels[key] = add(right, "div");
+        panels[key] = add(right, "section");
         drawList(key);
       }
       panels.sounds = add(right, "div");

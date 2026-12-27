@@ -265,7 +265,10 @@
     } else if (alerts.complete && !alerts.value.length) summary.push("No notices");
     if (!alerts.complete) summary.push("Notices unknown");
     if (alerts.scheduled_until) summary.push("Quiet until " + alerts.scheduled_until);
-    else if (alerts.temporary) summary.push("Quiet");
+    if (alerts.temporary_until) {
+      const end = new Date(alerts.temporary_until * 1000);
+      summary.push("Quiet until " + end.toTimeString().slice(0, 5) + " for everyone");
+    } else if (alerts.temporary) summary.push("Quiet");
     return summary.join(" · ");
   }
 
