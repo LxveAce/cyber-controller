@@ -402,11 +402,12 @@
       filter.hidden = !data.rows.length && !filter.value;
     };
     function move(index) {
-      const column = doc.activeElement.closest("td")?.cellIndex;
+      const from = doc.activeElement, column = from.closest("td")?.cellIndex;
       active = displayed[index].id;
       paint(into(index, port.scrollTop));
       const target = drawn.get(active);
-      (target.cells[column]?.querySelector("button:enabled") || target).focus({preventScroll: true});
+      const buttons = target.cells[column]?.querySelectorAll("button:enabled") || [];
+      (Array.from(buttons).find(b => b.dataset.offer === from.dataset.offer) || target).focus({preventScroll: true});
     }
     box.addEventListener("focusin", e => {
       if (heads.includes(e.target)) for (const h of heads) h.tabIndex = h === e.target ? 0 : -1;

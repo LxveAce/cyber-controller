@@ -1154,7 +1154,7 @@
       const controls = new Map(), presses = new Map();
       let latest = [], activating, lastPointer, firstClick, doublePress;
       const changed = "This row changed while you pressed. Nothing was sent. Press again.";
-      const offerKey = offer => offer && [offer.$offer, offer.fixed, offer.select, offer.blocked || ""];
+      const offerKey = offer => offer && [offer.$offer, offer.fixed, offer.select, offer.grade, offer.blocked || ""];
       const identity = row => row && JSON.stringify([row.id, row.board, row.port, jobs.length && row.name,
         ...jobs.map(({name}) => [row[name]?.$run, offerKey(row[name]?.stop)]),
         ...actions.map(({name}) => offerKey(row[name]))]);

@@ -242,3 +242,27 @@ test("focus exposes the entire action when a word is too wide to pin", async t =
     }
   });
 });
+
+test("moving down keeps the same action and a grade change cancels it", async t => {
+  const check = await fixture(t, () => {
+    const of = record(field("name", "string"), field("unlock", "offer"), field("reset", "offer"));
+    const key = {name: "key", type: "key", hidden: true};
+    mount([command("read", [], {type: "list", of}), command("act", [key]), command("actTwo", [key])]);
+    window.draw = grade => show(["A", "B"].map(id => ({id, name: id, unlock: offer("act", {key: id}),
+      reset: {...offer("actTwo", {key: id}), grade}})));
+    draw("");
+  });
+  await check("same action on the next row", async page => {
+    await page.locator("td [data-command=actTwo]").first().focus();
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    assert.deepEqual(await page.evaluate(() => sent), [{id: "actTwo", request: {key: "B"}}]);
+  });
+  await check("only the grade changes", async page => {
+    await page.locator("td [data-command=actTwo]").first().focus();
+    await page.keyboard.down("Enter");
+    await page.evaluate(() => draw("lab-only"));
+    await page.keyboard.up("Enter");
+    assert.deepEqual(await page.evaluate(() => sent), []);
+  });
+});
