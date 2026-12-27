@@ -1,6 +1,5 @@
 """Manage one upload key at a time without exposing saved or proposed values."""
 
-import math
 import re
 from dataclasses import dataclass
 from typing import Annotated
@@ -46,7 +45,7 @@ class Empty:
 @dataclass(frozen=True)
 class Save:
     service: Service
-    key: Annotated[Secret, Shown(label="New key")]
+    key: Annotated[Secret, Shown(label="New key, for the service whose button you press")]
 
 
 @dataclass(frozen=True)
@@ -70,16 +69,13 @@ class UploadKeys:
 
 # Older editors also write these settings. Compare under the store's lock and only
 # let the revision, never a value or a fingerprint, travel with a decision.
-_seen: dict[str, tuple[object, int]] = {}
-_NAN = object()
+Observed = str | tuple[str, bytes]
+_seen: dict[str, tuple[Observed, int]] = {}
 
 
-def _observe(service, value):
-    # JSON accepts NaN. Its unequal-to-itself comparison would expire every repair.
-    if isinstance(value, float) and math.isnan(value):
-        value = _NAN
+def _observe(service: str, value: Observed) -> tuple[str, int]:
     previous, revision = _seen.get(service, (value, 0))
-    if type(previous) is not type(value) or previous != value:
+    if previous != value:
         revision += 1
     _seen[service] = value, revision
     if not isinstance(value, str):
@@ -87,31 +83,19 @@ def _observe(service, value):
     return ("set" if value.strip() else "none"), revision
 
 
-def _uploads():
-    uploads = settings.load_settings()["uploads"]
+def _uploads() -> dict[str, Observed] | None:
+    reading = settings.read_settings()
     if (settings.recovery_outcome() or {}).get("state") == "run_only":
         return None
-    return uploads
-
-
-@panel.query("uploadKeys.read", label="Reload", menu=MENU, load="open",
-             roles=("operator",), context=("document",))
-def read(call, request: Empty) -> UploadKeys:
-    rows = {}
-    with settings._WRITE_LOCK:
-        uploads = _uploads()
-        for service in SERVICES:
-            label = LABELS[service]
-            if uploads is None:
-                rows[service] = KeyStatus(MESSAGES["unknown"], None)
-                continue
-            state, _ = _observe(service, uploads.get(KEY_FIELDS[service], ""))
-            verb = "Save a" if state == "none" else "Replace the"
-            offer = save.offer(service=service, label=f"{verb} {label} key")
-            clear = (forget.offer(service=service, label=f"Forget the {label} key")
-                     if state != "none" else None)
-            rows[service] = KeyStatus(MESSAGES[state], offer, clear)
-    return UploadKeys(**rows)
+    keys: dict[str, Observed] = {}
+    for service, field in KEY_FIELDS.items():
+        # A rejected section and a rejected field can have identical contents.
+        name = "uploads" if "uploads" in reading.rejected else f"uploads.{field}"
+        if name in reading.rejected:
+            keys[service] = (name, reading.digests[name])
+        else:
+            keys[service] = reading.values["uploads"][field]
+    return keys
 
 
 def _subject(request):
@@ -125,7 +109,7 @@ def _subject(request):
     if uploads is None:
         raise Refused("unavailable", "The settings file cannot be opened, so what it holds "
                       "is not known. Nothing was changed.")
-    state, revision = _observe(service, uploads.get(KEY_FIELDS[service], ""))
+    state, revision = _observe(service, uploads[service])
     if isinstance(request, Forget):
         if state == "none":
             raise Refused("conflict", f"There is no {LABELS[service]} key. Nothing was changed.")
@@ -199,3 +183,24 @@ def save(call, request: Save) -> str:
               context=("document",), subjects=_subjects, review=_review)
 def forget(call, request: Forget) -> str:
     return _change(call, request)
+
+
+# The panel draws commands in declaration order. Keep the shared field above its offers.
+@panel.query("uploadKeys.read", label="Reload", menu=MENU, load="open",
+             roles=("operator",), context=("document",))
+def read(call, request: Empty) -> UploadKeys:
+    rows = {}
+    with settings._WRITE_LOCK:
+        uploads = _uploads()
+        for service in SERVICES:
+            label = LABELS[service]
+            if uploads is None:
+                rows[service] = KeyStatus(MESSAGES["unknown"], None)
+                continue
+            state, _ = _observe(service, uploads[service])
+            verb = "Save a" if state == "none" else "Replace the"
+            offer = save.offer(service=service, label=f"{verb} {label} key")
+            clear = (forget.offer(service=service, label=f"Forget the {label} key")
+                     if state != "none" else None)
+            rows[service] = KeyStatus(MESSAGES[state], offer, clear)
+    return UploadKeys(**rows)

@@ -32,9 +32,34 @@ function inspectPanel() {
 
 const section = page => page.locator("section:has(> h2:text-is('Upload keys'))");
 const button = (page, name) => section(page).getByRole("button", {name: new RegExp("^" + name)});
-const box = page => section(page).getByLabel("New key", {exact: true});
+const keyLabel = "New key, for the service whose button you press";
+const box = page => section(page).getByLabel(keyLabel, {exact: true});
 const dialog = page => page.locator("dialog[open]");
 const choose = (page, name) => dialog(page).getByRole("button", {name, exact: true}).click();
+
+test("the shared key field precedes all services, including a damaged key", async t => {
+  const {page, tell, errors} = await open(t, {path, server});
+  const panel = section(page);
+  await panel.locator("input[type=password]").waitFor();
+  assert.equal(await box(page).count(), 1);
+  await tell("damaged");
+  await button(page, "Reload").click();
+  await panel.getByText("The saved key could not be read.", {exact: true}).waitFor();
+  await button(page, "Replace the WDG Wars key").waitFor();
+  await button(page, "Forget the WDG Wars key").waitFor();
+  clean(await panel.innerHTML(), keyLabel);
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({width, height: 844});
+    for (const size of ["normal", "largest"]) {
+      await page.locator("#workspace").evaluate((node, size) => node.dataset.textSize = size, size);
+      const input = await box(page).boundingBox();
+      const title = await panel.locator("h3").first().boundingBox();
+      assert.ok(input.y + input.height <= title.y);
+      assert.ok(input.x >= 0 && input.x + input.width <= width);
+    }
+  }
+  assert.deepEqual(errors, []);
+});
 
 test("save and replace one upload key at a time", {timeout: 120000}, async t => {
   const {page, errors, invokes} = await open(t, {path, server, hasTouch: true, init: inspectPanel});

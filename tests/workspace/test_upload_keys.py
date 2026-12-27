@@ -3,6 +3,7 @@
 import json
 import logging
 import sys
+from base64 import b64encode
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -286,6 +287,51 @@ def clean(surface, control):
         assert marker not in surface and marker[-4:] not in surface
 
 
+@pytest.mark.parametrize("command", [SAVE, FORGET])
+@pytest.mark.parametrize("whole", [False, True], ids=["field", "section"])
+def test_rejected_value_changed_during_review(keys, caplog, monkeypatch, command, whole):
+    bench, field, headers = keys
+    trail = AuditTrail()
+    monkeypatch.setattr(field, "audit", lambda action, **info: trail.record(action, info))
+    path = paths.file("settings")
+
+    def damage(marker):
+        raw = json.loads(path.read_text())
+        raw["uploads"] = [marker] if whole else {"wigle_token": [marker]}
+        path.write_text(json.dumps(raw))
+        reading = settings.read_settings()
+        name = "uploads" if whole else "uploads.wigle_token"
+        assert name in reading.rejected and reading.values["uploads"]["wigle_token"] == ""
+        return reading.digests[name]
+
+    first = damage(OLD)
+    listed = rows(bench)
+    for row in listed if whole else listed[:1]:
+        assert row["now"] == "The saved key could not be read."
+        assert row["save"]["label"].startswith("Replace the ")
+        assert row["forget"]["label"].startswith("Forget the ")
+    fields = {"key": NEW} if command == SAVE else {}
+    data = event(bench, command, service="wigle", **fields)
+    pending = bench.client.post(INVOKE, json=data, headers=headers)
+    assert pending.status_code == 428
+    action = "Replace the saved" if command == SAVE else "Forget the saved"
+    assert action in pending.json["consequences"]
+    second = damage(OTHER)
+    before = path.read_bytes()
+    confirm = headers | {"X-Workspace-Decision": pending.json["decision"],
+                         "X-Workspace-Confirm": "true"}
+    refused = bench.client.post(INVOKE, json=data, headers=confirm)
+    assert refused.json["refused"] and path.read_bytes() == before
+    assert bench.send(command, service="wigle", **fields).state == "done"
+    assert settings.load_settings()["uploads"]["wigle_token"] == fields.get("key", "")
+    surfaces = str((listed, pending.json, pending.headers, refused.json, refused.headers,
+                    trail.entries, caplog.text, bench.unseen()))
+    clean(surfaces, "workspace_started")
+    for digest in (first, second):
+        for form in (str(digest), digest.hex(), b64encode(digest).decode()):
+            assert form not in surfaces
+
+
 @pytest.mark.parametrize("ending", ["before", "after", "success"])
 @pytest.mark.parametrize("command", [SAVE, FORGET])
 def test_private_surfaces(keys, ending, command, monkeypatch, caplog):
@@ -373,7 +419,10 @@ if __name__ == "__main__":
           ExitStack() as stack):
         for line in sys.stdin:
             request = json.loads(line)
-            if request.get("tell") == "fail":
+            if request.get("tell") == "damaged":
+                settings.patch_settings({"uploads": {"wdgwars_token": [OTHER]}})
+                answer = True
+            elif request.get("tell") == "fail":
                 settings.patch_settings({"uploads": {"wigle_token": OLD, "wardrift_key": OTHER}})
                 stack.enter_context(patch.object(settings, "patch_settings", failed_write))
                 answer = True

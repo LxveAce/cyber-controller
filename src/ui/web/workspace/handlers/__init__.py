@@ -2,4 +2,6 @@
 
 # Modules that declare their commands in Python and have no manifest. Both a source tree and a
 # frozen build import them by these names.
-DECLARED = ("calculator", "machine_settings", "specimen", "update_upkeep", "update_install", "upload_keys")
+DECLARED = (
+    "calculator", "machine_settings", "specimen", "update_upkeep", "update_install", "upload_keys",
+)
