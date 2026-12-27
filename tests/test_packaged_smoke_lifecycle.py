@@ -173,7 +173,6 @@ def build_doubles(rec, script):
     servers = []
     views = []
     apps = []
-    real_qtwidgets = sys.modules.get("PyQt5.QtWidgets")
 
     class QTimer:
         @staticmethod
@@ -259,9 +258,7 @@ def build_doubles(rec, script):
 
         @classmethod
         def instance(cls):
-            if real_qtwidgets is None:
-                return None
-            return real_qtwidgets.QApplication.instance()
+            return apps[-1] if apps else None
 
         def setQuitOnLastWindowClosed(self, value):  # noqa: N802
             pass
@@ -344,12 +341,15 @@ def build_doubles(rec, script):
 
 
 @pytest.fixture
-def smoke(monkeypatch):
+def smoke(monkeypatch, request):
     rec = Recorder()
     script = {}
     modules, handles = build_doubles(rec, script)
+    # These go before the shared Qt cleanup, which needs the real application.
+    doubles = pytest.MonkeyPatch()
+    request.addfinalizer(doubles.undo)
     for name, module in modules.items():
-        monkeypatch.setitem(sys.modules, name, module)
+        doubles.setitem(sys.modules, name, module)
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(packaged_smoke, "make_fixture", lambda: (object(), set(REQUIRED)))
     # The report binds the real workspace, which needs the real Werkzeug these doubles replace.
