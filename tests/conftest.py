@@ -293,6 +293,8 @@ _DEVICE_TOOLS = {
     "nmap": ("--version", "-V", "--help", "-h"),
     "tshark": ("--version",), "iw": ("--version",), "nmcli": ("--version",),
     "netsh": (), "timedatectl": ("--version",),
+    # Opening a URL can start a real browser and send a request outside the test.
+    "xdg-open": (),
     "ip": ("neigh", "neighbour", "neighbor"), "arp": ("-a", "-an"),
     # The air: the programs of the aircrack-ng suite that send, listen or serve one that does.
     "aireplay-ng": (), "airbase-ng": (), "airodump-ng": (), "airserv-ng": (), "airtun-ng": (),
