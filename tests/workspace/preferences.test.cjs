@@ -87,9 +87,6 @@ function shell() {
       async fetch(url, init) {
         const body = init.body && JSON.parse(init.body);
         calls.push({ url, method: init.method, csrf: init.headers?.["X-CSRF-Token"], body });
-        if (url === "/api/devices?ports=live") {
-          return Response.json([{ port: "sample-A" }, { port: "sample-B" }]);
-        }
         if (url !== "/api/settings") throw Error("Unexpected endpoint");
         if (window.respond) return window.respond(body);
         return Response.json({ ok: true, settings: sample.settings });
@@ -98,6 +95,7 @@ function shell() {
     window.view = await options.router.mountPage("preferences", CCPreferences,
       document.getElementById("document"), options);
     await view.ready;
+    if (calls.some(call => call.url !== "/api/settings")) throw Error("Unexpected Preferences read");
   } };
 }
 

@@ -2505,12 +2505,13 @@ def create_app(
     _SETTINGS_BAUDS = (9600, 115200, 230400, 460800, 921600)
     _SERIAL_BAUDS = (9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600)
 
+    from src.ui.web.workspace.handlers.machine_settings import Machine
+
+    app.extensions["cc_machine"] = Machine(device_manager, _named_port)
+
     def _live_serial_ports() -> set[str] | None:
-        """Registered ports can outlive their devices. Only a fresh scan confirms presence."""
-        try:
-            return {d.port for d in device_manager.scan_ports() if d.port and d.port == _named_port(d.port)}
-        except Exception:
-            return None
+        listing = app.extensions["cc_machine"].ports()
+        return None if listing.state == "failed" else {row.port for row in listing.rows}
 
     def _settings_public(s: dict) -> dict:
         """A secret-free projection of the settings the reform surface shows."""

@@ -16,7 +16,8 @@ const {createInterface} = require("node:readline");
 const origin = "https://workspace.invalid";
 
 async function open(t, {server = "tests.workspace.panel_shell",
-                        path = "/work/operate/broadcast", init = null, second = false, describe = null} = {}) {
+                        path = "/work/operate/broadcast", init = null, second = false, describe = null,
+                        hasTouch = false} = {}) {
   const {chromium} = require("playwright-core");
   const browser = await chromium.launch({channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
@@ -31,7 +32,7 @@ async function open(t, {server = "tests.workspace.panel_shell",
     child.stdin.end();
     assert.equal((await exit)[0], 0);
   });
-  const page = await browser.newPage({serviceWorkers: "block", viewport: {width: 1280, height: 900}});
+  const page = await browser.newPage({serviceWorkers: "block", hasTouch, viewport: {width: 1280, height: 900}});
   page.setDefaultTimeout(10000);
   page.setDefaultNavigationTimeout(60000);
   const invokes = [];

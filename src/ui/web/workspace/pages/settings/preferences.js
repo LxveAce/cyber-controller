@@ -40,7 +40,7 @@
     return commands.createRegistry({ version, commands: items, revision: "preferences-v1", disabled: {} }, {
       pages: [slug], contexts: ["document", slug], roles: ["operator", "viewer"],
       capabilities: ["localOnly", "madeHere", "picker"],
-      handlers: ["load", "ports", "restore", "discard", "browse", "save", "reset"].map(id => slug + "." + id)
+      handlers: ["load", "restore", "discard", "browse", "save", "reset"].map(id => slug + "." + id)
     });
   }
 
@@ -237,14 +237,6 @@
     const left = add(form, "div", "", "pref-column");
     const right = add(form, "div", "", "pref-column");
     const serial = group(left, "Serial Defaults");
-    const port = field(serial, "port", "Default serial port");
-    const portsRow = add(serial, "div", "", "pref-actions");
-    const refresh = action(portsRow, "ports", refreshPorts);
-    const portStatus = note(portsRow, "");
-    portStatus.id = "pref-port-status";
-    portStatus.setAttribute("role", "status");
-    note(serial, "Saving a port does not connect it. Check the board before connecting.", port);
-    port.setAttribute("aria-describedby", "pref-port-note pref-port-status");
     const baud = field(serial, "baud", "Default baud");
     const flash = field(group(left, "Flash Defaults"), "flash", "Flash baud");
     const display = group(left, "Display");
@@ -332,8 +324,6 @@
     let saved;
     let runOnly = false;
     let phase;
-    let live;
-    let portTicket = 0;
 
     function show(text, warning = false) {
       status.className = warning || runOnly ? "ws-status ws-warning" : "ws-status";
@@ -365,51 +355,8 @@
       if (event.target !== size && event.target !== touch) edited();
     };
 
-    function listPorts(selected) {
-      port.replaceChildren();
-      option(port, "", "No preference");
-      const names = new Set(live);
-      names.add(saved.serial.default_port);
-      names.add(selected);
-      for (const name of names) {
-        if (name) option(port, name, live && !live.has(name) ? name + " (not present)" : name);
-      }
-      port.value = selected;
-      port.disabled = !live;
-    }
-
-    async function refreshPorts() {
-      const ticket = ++portTicket;
-      port.disabled = refresh.disabled = true;
-      portStatus.textContent = reason("ports") || "Checking serial ports…";
-      if (reason("ports")) return;
-      try {
-        resolve("ports");
-        const response = await context.fetch("/api/devices?ports=live", {
-          method: "GET", credentials: "same-origin", cache: "no-store", redirect: "error", signal
-        });
-        if (signal.aborted || ticket !== portTicket) return;
-        if ([401, 403].includes(response.status)) return deny();
-        const rows = await response.json();
-        if (signal.aborted || ticket !== portTicket) return;
-        if (!response.ok || !Array.isArray(rows) ||
-            !rows.every(row => typeof row?.port === "string" && row.port.trim())) throw Error();
-        live = new Set(rows.map(row => row.port));
-        const prior = saved.serial.default_port;
-        portStatus.textContent = prior && !live.has(prior) ? "Saved port " + prior + " is not present." :
-          live.size ? "Available ports · " + live.size : "No serial ports found.";
-      } catch {
-        if (signal.aborted || ticket !== portTicket) return;
-        live = null;
-        portStatus.textContent = "Could not check serial ports. Refresh ports to try again.";
-      }
-      listPorts(port.value);
-      refresh.disabled = false;
-    }
-
     function fill(s) {
       picker++;
-      listPorts(s.serial.default_port);
       function speed(input, value, rates) {
         input.replaceChildren();
         if (input === flash) option(input, "auto", "Auto (firmware default)");
@@ -439,7 +386,6 @@
         (body[section] ||= {})[key] = value;
         lines.push(label + " · " + text);
       }
-      change("serial", "default_port", port.value, "Default serial port", port.value || "No preference");
       change("serial", "default_baud", Number(baud.value), "Default baud");
       change("flash", "flash_baud", flash.value === "auto" ? null : Number(flash.value),
         "Flash baud", flash.selectedOptions[0].text);
@@ -476,9 +422,6 @@
         if (!path.value.trim()) {
           path.focus();
           return show("Enter a vault directory.", true);
-        }
-        if (port.value && port.value !== saved.serial.default_port && (port.disabled || !live?.has(port.value))) {
-          return show("Refresh ports and choose an available port.", true);
         }
       }
       picker++;
@@ -529,7 +472,6 @@
       const resetRequest = key === "reset";
       if (!body) resolve("load");
       lock("busy");
-      ++portTicket;
       ++picker;
       show(!body ? "Loading settings…" : resetRequest ? "Resetting settings…" : "Saving settings…");
       const init = { method: "GET", credentials: "same-origin", cache: "no-store", redirect: "error", signal };
@@ -549,7 +491,7 @@
         if (body && response.status === 400) {
           lock("ready");
           show("Changes refused. Check your choices and try again.", true);
-          return refreshPorts();
+          return;
         }
         const reply = await response.json();
         if (signal.aborted) return;
@@ -557,7 +499,6 @@
         if (key === "save" && !confirmsChanges(reply.settings, JSON.parse(body))) throw Error();
         saved = reply.settings;
         runOnly = reply.run_only === true || reply.recovery?.state === "run_only";
-        live = null;
         fill(saved);
         lock("ready");
         let result = !body ? "Settings loaded." : resetRequest ? "Settings reset." : "Settings saved.";
@@ -572,7 +513,6 @@
           "Check these values before saving. Defaults can replace choices from a damaged file.";
         recovery.className = reply.problem || reply.recovery ? "ws-status ws-warning" : "ws-status ws-secondary";
         show(result, reply.run_only);
-        return refreshPorts();
       } catch {
         if (signal.aborted) return;
         lock(saved ? "uncertain" : "unavailable");

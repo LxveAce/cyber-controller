@@ -16,19 +16,6 @@
       "outputs": [{"type":"settings","redact":["wigle_token","dir"]}]
     },
     {
-      "id": "preferences.ports", "label": "Refresh ports", "page": "preferences",
-      "menuPath": ["Tools", "Preferences", "Refresh ports"], "shortcut": null,
-      "dangerClass": ["READ"], "qualifiers": [],
-      "prerequisites": [
-        {"capability":"localOnly","equals":true,"reason":"Open the app on this computer with remote access off."},
-        {"capability":"madeHere","equals":true,"reason":"Use Preferences on the computer running the app."}
-      ],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document", "preferences"], "handler": "preferences.ports",
-      "requestSchema": {}, "confirmation": "none",
-      "outputs": [{"type":"settings","redact":["wigle_token","dir"]}]
-    },
-    {
       "id": "preferences.restore", "label": "Restore full layout", "page": "preferences",
       "menuPath": ["View", "Preferences", "Restore full layout"], "shortcut": null,
       "dangerClass": ["READ"], "qualifiers": [],
