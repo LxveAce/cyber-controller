@@ -110,6 +110,27 @@ def test_a_weaker_replacement(tmp_path, capsys):
                      "fewer classes, no confirmation, more roles, more hosts"]
 
 
+def test_a_requirement_turned_round_is_weaker(tmp_path, capsys):
+    manifest = f"{BASE}/pages/operate/demo.json"
+    old = item("demo.save", ["WRITES"], "required")
+    old["prerequisites"] = [{"capability": "localOnly", "equals": False, "reason": "Remote only."}]
+    root = build(tmp_path, {
+        manifest: json.dumps({"version": 1, "slug": "demo", "commands": [old]}),
+        f"{BASE}/handlers/demo.py": """\
+            demo = Panel("demo", "demo", "Demo")
+
+
+            @demo.action("demo.save", WRITES, label="Save", hosts=("browser",),
+                         needs=(Need("localOnly", "Local only."),))
+            def save(call, request: Ask) -> Done: ...
+            """,
+    }, declared=("demo",))
+    code, lines = run(root, "--delete", manifest, capsys=capsys)
+    assert code == 1
+    assert lines == [f"weaker {BASE}/handlers/demo.py:6 demo.save replaces demo.save with "
+                     "fewer prerequisites"]
+
+
 def test_the_only_grid_of_a_page(tmp_path, capsys):
     view = f"{BASE}/pages/operate/demo.js"
     root = build(tmp_path, {view: "function mount(root) {\n  return CCGrid.mount(root, {});\n}\n"})
@@ -163,21 +184,23 @@ def test_a_recorded_step_still_finds_a_reference_added_after_it(tmp_path, capsys
 
 
 def test_declared_commands_read_from_source_as_the_app_declares_them():
-    read = {}
-    for stem in move._declared_stems(REPO):
-        read.update(move._declared_items(REPO, f"{move.WORKSPACE.as_posix()}/handlers/{stem}.py"))
-    declared = {id: commands.item_of(row, id)
-                for rows in bindings.catalogue(routes.ROOT).declared.values() for row in rows
-                for id in row.ids}
+    read = {stem: move._declared_items(
+                REPO, f"{move.WORKSPACE.as_posix()}/handlers/{stem}.py")
+            for stem in move._declared_stems(REPO)}
+    declared = {stem: {id: commands.item_of(row, id) for row in rows for id in row.ids}
+                for stem, rows in bindings.catalogue(routes.ROOT).declared.items()}
 
     def facts(item):
         needs = [(need["capability"], need["equals"]) for need in item["prerequisites"]]
         return needs, *(item[key] for key in (
             "page", "dangerClass", "qualifiers", "confirmation", "roles", "hosts", "handler"))
 
-    assert facts(declared["updates.download"])[0] == [("local", True)]
-    assert {id: facts(item) for id, item in read.items()} == {
-        id: facts(item) for id, item in declared.items()}
+    def table(modules):
+        return {stem: {id: facts(item) for id, item in items.items()}
+                for stem, items in modules.items()}
+
+    assert facts(declared["update_install"]["updates.download"])[0] == [("local", True)]
+    assert table(read) == table(declared)
 
 
 def test_deleting_the_broadcast_script_today_is_blocked_by_its_receipts_panel(capsys):

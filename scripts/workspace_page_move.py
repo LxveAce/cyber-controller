@@ -293,8 +293,9 @@ def facts_of(root, page, deleted):
 def _weaker(old, new):
     """The rule bindings.catalogue applies to a fixture replacement, for any replacement."""
     risk = set(old["dangerClass"])
-    needed = {rule["capability"] for rule in old.get("prerequisites", [])} - {"fixture"}
-    given = {rule["capability"] for rule in new.get("prerequisites", [])}
+    needed = {(rule["capability"], rule["equals"]) for rule in old.get("prerequisites", [])
+              if rule["capability"] != "fixture"}
+    given = {(rule["capability"], rule["equals"]) for rule in new.get("prerequisites", [])}
     reasons = []
     if risk != {"READ"} and not risk <= set(new["dangerClass"]):
         reasons.append("fewer classes")
