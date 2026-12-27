@@ -307,6 +307,7 @@ def create_app(
     analyzers = analysis_api.AnalyzerState(now=clock or time.monotonic)
     app.extensions["cc_analyzers"] = analyzers
     accessories = AccessoryHealth(now=clock or time.monotonic)
+    app.extensions["cc_accessory_health"] = accessories
     startup_port = app_settings.saved_serial_port()
     if analyzer_ingestor is not None:
         analyzers.attach(analyzer_ingestor, callbacks)

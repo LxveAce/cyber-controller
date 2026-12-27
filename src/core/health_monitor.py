@@ -135,6 +135,10 @@ class AccessoryHealth:
         values = {}
         if "vbus" in data:
             values["power"] = data["vbus"] if type(data["vbus"]) is bool else None
+        if "usb_mode" in data:
+            mode = data["usb_mode"]
+            mode = mode.upper() if isinstance(mode, str) and mode.isascii() else None
+            values["usb_mode"] = mode if mode in ("HUB", "OTG") else None
         if "batt" in data or "battery" in data:
             level = data.get("batt", data.get("battery"))
             valid = type(level) in (int, float) and 0 <= level <= 100

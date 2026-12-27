@@ -14,7 +14,8 @@ from src.ui.web import sdr_api
 from src.ui.web.workspace.handlers import readiness
 from src.ui.web.workspace.handlers.parity_hardware_changes import _FAILURES
 from src.ui.web.workspace.kit.providers import board_id
-from tests.workspace.bench import signed_in, workspace_app
+from tests.workspace import test_receiver_checks as session_checks
+from tests.workspace.bench import Bench, signed_in, workspace_app
 from tests.workspace.test_dispatch import HOME, INVOKE, bootstrap
 
 NOON = 43200
@@ -273,6 +274,19 @@ def test_report_age(desk):
     assert latest["state"] == "Old" and latest["check"] == "The check failed."
 
 
+def test_session_diagnostics_stay_separate(tmp_path):
+    with session_checks.desktop(tmp_path) as (client, headers, samples, _):
+        send = session_checks.document(client, headers)
+        request = session_checks.request_for(send)
+        assert session_checks.finish(send, request)["health"]["ok"]
+        with passive():
+            result = read(Bench(client, "inventory"))
+        row, = [r for r in result["checks"]["rows"] if r["equipment"] == request["receiver"]]
+        assert row["check"] == "No device check in this cache."
+        assert row["age"] is None and row["state"] == "Incomplete"
+        assert len(samples.started) == 1
+
+
 def test_totals_before_filter(desk):
     adapters(desk, *(dict(interface=f"private-{i}", driver="iwlwifi") for i in range(499)))
     result = read(desk)
@@ -283,3 +297,136 @@ def test_totals_before_filter(desk):
     filtered = read(desk, sift=dict(sort="equipment", down=True, find="adapter 499"))
     assert filtered["checks"]["total"] == 1
     assert filtered["summary"] == result["summary"] == "Incomplete 2 · Reported 499"
+
+
+HATS = "inventory.hats"
+
+
+def test_hat_list(desk):
+    result = desk.send(HATS)
+    assert result.state == "done", result
+    assert result.result["boards"]["rows"] == []
+    assert result.result["clear"] is None and result.result["selected"] is None
+    assert result.again is None and result.expires == 60
+
+
+
+def observe(desk, port="USB-A", **data):
+    monitor = desk.client.application.extensions["cc_accessory_health"]
+    monitor._wall = monitor._now = lambda: desk.now
+    monitor.observe(SimpleNamespace(event_type="accessory", data=data), port)
+    return monitor
+
+
+def test_hat_fields(desk):
+    monitor = observe(desk, batt=0, vbus=False, clock="00:00:00", usb_mode="hub")
+    key = board_id("USB-A", desk.manager.generation("USB-A"))
+    listed = desk.send(HATS)
+    row, = listed.result["boards"]["rows"]
+    assert row["id"] == key and row["current"] == 4 and row["oldest"] == 0
+    assert listed.again is None and listed.expires == 60
+    selected = desk.send(row["inspect"])
+    assert selected.again == 5 and selected.expires == 6
+    assert selected.result["selected"] == "HAT reports on USB-A · model unverified"
+    assert selected.result["boards"]["rows"][0]["inspect"]["current"]
+    assert [r["value"] for r in selected.result["fields"]] == ["0%", "HUB", "Absent", "Reported 00:00:00"]
+    assert desk.send(selected.result["clear"]).again is None
+    desk.now += 59
+    observe(desk, usb_mode="OTG")
+    mixed = desk.send(HATS, hat=key)
+    assert "Mixed report times" in mixed.result["says"]
+    assert mixed.expires == desk.send(HATS).expires == 1
+    desk.now += 0.9
+    assert desk.send(HATS, hat=key).expires == pytest.approx(0.1)
+    desk.now = NOON + 60
+    result = desk.send(HATS, hat=key).result
+    row, = result["boards"]["rows"]
+    assert row["current"] == 1 and row["oldest"] == 60
+    fields = result["fields"]
+    assert [r["id"] for r in fields] == ["battery", "usb_mode", "power", "clock"]
+    assert [r["state"] for r in fields] == ["Old", "Reported", "Old", "Old"]
+    assert [r["age"] for r in fields] == [60, 1, 60, 60]
+    assert [r["value"] for r in fields] == [None, "OTG", None, None]
+    assert fields[0]["observed"] == "1970-01-01T12:00:00Z"
+    observe(desk, present=False)
+    observe(desk, batt=42)
+    fields = desk.send(HATS, hat=key).result["fields"]
+    assert fields[0]["value"] == "42%"
+    assert fields[1]["state"] == "Unavailable" and fields[1]["age"] == 1
+    desk.now += 60
+    expired = desk.send(HATS, hat=key)
+    assert expired.again == 5 and expired.expires == 6
+    assert expired.result["boards"]["rows"][0]["current"] == 0
+    monitor.forget("USB-A")
+    observe(desk, usb_mode="invalid")
+    fields = desk.send(HATS, hat=key).result["fields"]
+    assert [r["state"] for r in fields] == ["Not reported", "Unavailable", "Not reported", "Not reported"]
+
+
+def test_invalid_field_times(desk):
+    monitor = observe(desk, batt=60)
+    key = desk.send(HATS).result["boards"]["rows"][0]["id"]
+    for stamp, age in [(0, 3), (float("nan"), 2), (NOON + 1, 0), (NOON, -1),
+                       (NOON, float("inf")), (NOON, float("nan"))]:
+        with patch.object(monitor, "readings", return_value={
+                "battery": dict(observed_at=stamp, age_s=age, value=60)}):
+            row = desk.send(HATS, hat=key).result["fields"][0]
+        assert row["state"] == "Time unknown" and row["value"] is None and row["age"] is None
+
+
+def test_hat_scope_and_gone(desk):
+    assert desk.send(HATS, hat="USB-A").code == "invalid"
+    desk.manager.get_device("USB-B").connected = True
+    observe(desk, batt=7)
+    observe(desk, "USB-B", batt=8)
+    a, b = desk.send(HATS).result["boards"]["rows"]
+    visit(desk, "?pane=health&device=" + a["id"])
+    missing = desk.send(HATS, hat="a" * 64)
+    assert missing.result == desk.send(b["inspect"]).result
+    assert len(missing.result["boards"]["rows"]) == 1
+    assert missing.again is None and missing.result["selected"] is None
+    assert missing.result["fields"] == [] and missing.result["clear"]["fixed"] == {"hat": None}
+    assert "That board is no longer listed. Choose another." in missing.result["says"]
+    assert "One board selected." in missing.result["says"]
+    assert "USB-B" not in json.dumps(missing.result)
+    assert desk.send(a["inspect"]).again == 5
+    visit(desk, "")
+    desk.manager.get_device("USB-B").connected = False
+    assert desk.send(b["inspect"]).result == desk.send(HATS, hat="a" * 64).result
+
+
+def test_hat_connection_change(desk):
+    callbacks = []
+    link = Mock(is_connected=True)
+    link.on_state_change.side_effect = callbacks.append
+    desk.manager.attach_connection(Device("USB-A"), link)
+    monitor = observe(desk, batt=9)
+    inspect = desk.send(HATS).result["boards"]["rows"][0]["inspect"]
+    assert desk.send(inspect).again == 5
+    link.is_connected = False
+    for changed in callbacks:
+        changed(None)
+    assert monitor.readings("USB-A") == {}
+    gone = desk.send(inspect)
+    assert gone.again is None and gone.result["clear"] and gone.result["boards"]["rows"] == []
+    desk.manager.attach_connection(Device("USB-A"), Mock(is_connected=True))
+    assert desk.send(HATS).result["boards"]["rows"] == []
+    observe(desk, batt=11)
+    assert desk.send(inspect).result["fields"] == []
+    new = desk.send(HATS).result["boards"]["rows"][0]["inspect"]
+    assert desk.send(new).result["fields"][0]["value"] == "11%"
+    read_before_close = monitor.readings
+
+    def closing(port):
+        cached = read_before_close(port)
+        desk.manager.get_device(port).connected = False
+        return cached
+
+    with patch.object(monitor, "readings", side_effect=closing):
+        assert desk.send(new).result["fields"] == []
+
+
+def test_missing_monitor(desk):
+    with patch.dict(desk.client.application.extensions, cc_accessory_health=None):
+        assert desk.send(HATS).reason == "The accessory report is unavailable."
+        assert read(desk)["checks"]["rows"]

@@ -19,7 +19,7 @@ from src.core.device_readiness import (
 from src.core.serial_handler import SerialConnection
 from src.protocols import NON_SERIAL_CLI_FIRMWARE, resolve_protocol_name
 
-from ..kit.commands import Paged, Panel, Reply, Shown, Sift
+from ..kit.commands import Key, Offer, Paged, Panel, Reply, Shown, Sift
 from ..kit.listing import listed
 from ..kit.providers import board_id
 from ..kit.web_context import Service
@@ -326,3 +326,130 @@ def report(call, request: ReportAsk) -> Reply[Report]:
     for row in checks.rows:
         remaining = min(remaining, deadlines[row.id])
     return Reply(Report(_utc(now), summary, sources, checks), expires=remaining)
+
+
+HatKey = Annotated[Key, re.compile(r"[0-9a-f]{64}"), Shown(hidden=True)]
+NO_REPORT = "No HAT report yet. This view reads reports already received."
+_FIELDS = {"battery": "Battery", "usb_mode": "USB mode", "power": "USB supply", "clock": "Clock"}
+
+
+@dataclass(frozen=True)
+class HatAsk:
+    hat: HatKey | None
+
+
+@dataclass(frozen=True)
+class BoardRow:
+    id: str
+    board: str
+    current: Annotated[int, Shown(label="Current, of 4")]
+    oldest: Annotated[int | None, Shown(unit="s", empty="Unknown")]
+    inspect: Offer
+
+
+@dataclass(frozen=True)
+class Metric:
+    id: str
+    field: str
+    value: Annotated[str | None, Shown(empty="Unknown")]
+    observed: Observed
+    age: Age
+    state: Literal["Not reported", "Time unknown", "Old", "Unavailable", "Reported"]
+
+
+@dataclass(frozen=True)
+class Hats:
+    as_of: ReportTime
+    says: Annotated[str, Shown(label="")]
+    boards: Annotated[Paged[BoardRow], Shown(empty="No boards listed.")]
+    selected: Annotated[str | None, Shown(empty="No board selected")]
+    clear: Offer | None
+    fields: Annotated[list[Metric], Shown(empty="")]
+
+
+def _value(key, value):
+    if key == "battery":
+        return f"{value}%"
+    if key == "power":
+        return "Present" if value else "Absent"
+    if key == "clock":
+        return "Reported " + value
+    return value
+
+
+def _metrics(readings, now, limit):
+    fields = []
+    remaining = 60
+    for key, label in _FIELDS.items():
+        reading = readings.get(key)
+        when = _Time()
+        if reading is None:
+            state = "Not reported"
+        else:
+            when = _timing(now, reading["observed_at"], limit, elapsed=reading["age_s"])
+            remaining = min(remaining, when.remaining)
+            if when.age is None:
+                state = "Time unknown"
+            elif when.old:
+                state = "Old"
+            elif reading["value"] is None:
+                state = "Unavailable"
+            else:
+                state = "Reported"
+        value = _value(key, reading["value"]) if state == "Reported" else None
+        fields.append(Metric(key, label, value, when.observed, when.age, state))
+    return fields, remaining
+
+
+def _linked(manager, port, identity):
+    device = manager.get_device(port)
+    connection = manager.get_connection(port)
+    return (device is not None and device.connected
+            and (connection is None or connection.is_connected)
+            and board_id(port, manager.generation(port)) == identity)
+
+
+@PANEL.query("inventory.hats", label="Read HAT reports", menu=MENU, context=CONTEXT, load="press")
+def hats(call, request: HatAsk) -> Reply[Hats]:
+    target = _scope(call)
+    monitor = call.services.get(Service("cc_accessory_health", "accessory report"))
+    manager = call.services.field.device_manager
+    samples = []
+    for row in sorted(_authorized(call, target), key=lambda item: item["port"]):
+        port, identity = row["port"], row["id"]
+        if _linked(manager, port, identity):
+            readings = monitor.readings(port)
+            if readings:
+                samples.append((port, identity, readings))
+
+    now = time()
+    rows, details = [], {}
+    for port, identity, readings in samples:
+        metrics, remaining = _metrics(readings, now, monitor.expires_s)
+        if not _linked(manager, port, identity):
+            continue
+        count = sum(field.state == "Reported" for field in metrics)
+        oldest = max((field.age for field in metrics if field.age is not None), default=None)
+        inspect = hats.select(hat=identity, label="Inspect", current=request.hat == identity)
+        rows.append(BoardRow(identity, f"HAT reports on {port} · model unverified", count, oldest, inspect))
+        details[identity] = metrics, remaining
+
+    boards = listed(rows, None)
+    clear = hats.select(hat=None, label="All boards") if request.hat is not None else None
+    selected, fields = None, []
+    expires = 6 if clear else 60
+    for board in boards.rows:
+        metrics, remaining = details[board.id]
+        expires = min(expires, remaining)
+        if board.id == request.hat:
+            selected, fields = board.board, metrics
+    if selected:
+        says = "Mixed report times." if len({f.observed for f in fields if f.observed}) > 1 else ""
+    elif clear:
+        says = "That board is no longer listed. Choose another."
+    else:
+        says = "Choose Inspect to follow one board every 5 seconds." if rows else NO_REPORT
+    if target is not None:
+        says = f"{SCOPED} {says}".strip()
+    value = Hats(_utc(now), says, boards, selected, clear, fields)
+    return Reply(value, again=5 if selected else None, expires=expires)

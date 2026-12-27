@@ -21,6 +21,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - Every workspace page and popped-out window warns when a radio may still be sending. If the connection or reading fails, the warning stays marked "Last known". Choose Details to see the evidence for each board.
 - In Settings > Preferences, save, replace or forget a WiGLE, WDG Wars or Wardrift key. Upload keys shows which services have a key without displaying it.
 - In Devices > Inventory, Equipment health shows board connections, driver evidence and the age of cached adapter and receiver checks without contacting any device.
+- In Equipment health, inspect one board's HAT reports to follow battery, USB mode, supply and clock readings. Each reading expires a minute after it arrives.
 
 ### Changed
 

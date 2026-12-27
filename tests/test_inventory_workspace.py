@@ -10,6 +10,7 @@ from src.core.flash_engine import FlashEngine
 from src.core.health_monitor import AccessoryHealth
 from src.core.storage import paths
 from src.models.device import Device
+from src.protocols.lxvenode import LxveNodeProtocol
 from src.ui.web import app as web
 from src.ui.web.workspace.kit import registry, routes
 
@@ -42,6 +43,43 @@ def test_each_field_expires_on_its_own_and_cannot_reappear():
     assert fields["battery"]["value"] == 40
     monitor.forget("USB-A")
     assert not monitor.readings("USB-A")
+
+
+def test_link_mode_is_not_usb_mode_and_only_explicit_usb_mode_renews_it(desktop):
+    client, dm, observers = desktop
+    sign_in(client)
+    monitor = client.application.extensions["cc_accessory_health"]
+    now = 0
+    monitor._now = lambda: now
+    monitor._wall = lambda: 1700000000 + now
+
+    def receive(words):
+        parsed = LxveNodeProtocol().parse_line("LXVENODE/1 link " + words)
+        assert parsed.event_type == "link_state"
+        for observer in observers:
+            observer(parsed, "USB-A")
+        return client.get(REPORT).json["ports"][0]["readings"]
+
+    assert receive("mode=HUB") == {}
+    fields = receive("vbus=0 batt=0 clock=00:00:00 usb_mode=hUb")
+    assert fields["power"]["value"] is False
+    assert fields["battery"]["value"] == 0
+    assert fields["clock"]["value"] == "00:00:00"
+    assert fields["usb_mode"]["value"] == "HUB"
+    now = 59
+    assert receive("usb_mode=otg")["battery"]["age_s"] == 59
+    now = 60
+    fields = receive("mode=HUB")
+    assert fields["usb_mode"] == dict(value="OTG", age_s=1, observed_at=1700000059)
+    for name in ("clock", "power", "battery"):
+        assert fields[name] == dict(value=None, age_s=60, observed_at=1700000000)
+    now = 61
+    fields = receive("usb_mode=host")
+    assert fields["usb_mode"] == dict(value=None, age_s=0, observed_at=1700000061)
+    assert fields["battery"]["age_s"] == 61
+    monitor.observe(event(usb_mode=False), "USB-A")
+    assert monitor.readings("USB-A")["usb_mode"]["value"] is None
+    dm.open_connection.assert_not_called()
 
 
 @pytest.mark.parametrize("bad", [True, -1, 101, "98", float("nan"), None])
