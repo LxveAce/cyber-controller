@@ -196,6 +196,7 @@ _WRITE_ERROR = "Cannot save the recording."
 _UNREAD_SUFFIX = " could not be read. The rest are in use."
 _EXTRA_SUFFIX = " only in the local backup."
 _BACKUP = "Original snapshots are saved as .bak files in this drive folder."
+_JOURNAL_COPY = " The original journal is saved as a .bak file in this drive folder."
 _SNAPSHOT_LIMIT = 20_000
 _BATTERY = "Low battery. Recording saved."
 _BATTERY_ERROR = "Low battery. Save failed."
@@ -323,6 +324,32 @@ def _restore_parts(store, session):
                    counts=totals, sources=session.sources or tuple(sources))
 
 
+def _replay_journal(store, id, data, restore_parts):
+    record = json.loads(data)
+    saved = DriveSession.from_json(record["session"])
+    if saved.id != id or saved.origin == "import":
+        raise ValueError("wrong session")
+    cursors = {name: integer(record["cursors"][name]) for name in _STREAMS}
+    damaged = 0
+    for name, kind in _STREAMS.items():
+        rows = record[name]
+        if not isinstance(rows, list):
+            raise ValueError("invalid journal stream")
+        if restore_parts and name == "observations":
+            rows = _journal_observations(store, saved, rows)
+        readable = []
+        for row in rows:
+            try:
+                item = kind.from_json(row).to_json()
+                _encode(item)
+            except (ValueError, RecursionError):
+                damaged += 1
+                continue
+            readable.append(item)
+        _append_missing(store, id, name, cursors[name], readable)
+    return saved, damaged
+
+
 def recover(store: SessionStore, id: str, *, restore_parts=False) -> DriveSession:
     session = store.load(id)
     if restore_parts and session.state == "incomplete" and session.origin == "recovered":
@@ -332,26 +359,27 @@ def recover(store: SessionStore, id: str, *, restore_parts=False) -> DriveSessio
         return session
     path = _journal(store, id)
     journal_time = None
+    journal_notice = None
     if path.exists():
         journal_time = path.stat().st_mtime_ns
+        data = path.read_bytes()
         try:
-            record = json.loads(path.read_bytes())
-            saved = DriveSession.from_json(record["session"])
-            if saved.id != id or saved.origin == "import":
-                raise ValueError("wrong session")
-            streams = {name: [kind.from_json(row).to_json() for row in record[name]]
-                       for name, kind in _STREAMS.items()}
-            if restore_parts:
-                streams["observations"] = _journal_observations(store, saved, streams["observations"])
-            for stream, rows in streams.items():
-                _append_missing(store, id, stream, integer(record["cursors"][stream]), rows)
+            saved, damaged = _replay_journal(store, id, data, restore_parts)
+        except (KeyError, ValueError, TypeError, RecursionError):
+            logging.getLogger(__name__).warning(
+                "Could not replay the journal for drive %s.", id, exc_info=True)
+            journal_notice = "The journal could not be read."
+        else:
+            if damaged:
+                noun = "row" if damaged == 1 else "rows"
+                journal_notice = f"{damaged} journal {noun} could not be read."
             # A resume publishes its warnings before replacing either snapshot.
             manifest_time = (path.parent / "session.json").stat().st_mtime_ns
             if session.state == "running" and manifest_time >= journal_time:
                 saved = replace(saved, warnings=session.warnings)
             session = saved
-        except (KeyError, ValueError, TypeError, RecursionError):
-            logging.getLogger(__name__).warning("Could not replay the journal for drive %s.", id, exc_info=True)
+        if journal_notice:
+            store.keep_snapshot(id, "journal", data)
     if restore_parts:
         session = _restore_parts(store, session)
     parts = tuple(replace(p, state="incomplete") if p.state == "active" else p
@@ -360,6 +388,10 @@ def recover(store: SessionStore, id: str, *, restore_parts=False) -> DriveSessio
     warning = DriveWarning("storage", "Recording interrupted. Some rows may be missing.",
                            stopped, False, True)
     warnings = (*session.warnings, warning)
+    if journal_notice:
+        warnings = tuple(w for w in warnings if not w.text.endswith(_JOURNAL_COPY))
+        notice = DriveWarning("storage", journal_notice + _JOURNAL_COPY, stopped, False, True)
+        warnings = (*warnings, notice)
     backup = next((w for w in warnings if w.text == _BACKUP), None)
     if (backup is None or backup.acknowledged) and store.kept_snapshots(
         id, newer_than=journal_time if backup else None

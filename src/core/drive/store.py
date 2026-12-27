@@ -309,7 +309,10 @@ class SessionStore:
 
     def keep_snapshot(self, id: str, stream: str, data: bytes) -> None:
         with self._io:
-            folder = self._stream(id, stream, _SNAPSHOTS).parent
+            if stream == "journal":
+                folder = self.session_dir(id)
+            else:
+                folder = self._stream(id, stream, _SNAPSHOTS).parent
             taken = set()
             for path in folder.iterdir():
                 match = _BACKUP.fullmatch(path.name)

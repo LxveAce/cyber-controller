@@ -1,3 +1,4 @@
+import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from errno import ENOSPC
@@ -70,6 +71,53 @@ def test_gaps_preserve_unplaced_rows_and_live_cursor(tmp_path):
     assert sum(row["lat"] is None for row in rows) == 200
     assert all(row["accuracy_m"] == 5.0 for row in rows if row["lat"] is not None)
     assert len(store.read(session.id, "track", 0, 1000).rows) == 800
+
+
+@pytest.mark.parametrize("fault", ["packet", "middle", "unwritable", "broken", "structure"])
+def test_recovery_keeps_a_damaged_journal_and_replays_readable_rows(tmp_path, fault, monkeypatch):
+    store = SessionStore(tmp_path)
+    session = replace(store.create("live", "survey"), state="running")
+    store.save(session)
+    folder = store.folder(session.id)
+    path = folder / "journal.json"
+    points = [dict(time_utc=t, lat=1, lon=2) for t in (10, 11, 12)]
+    store.append(session.id, "track", points[:1])
+    data = dict(session=session.to_json(), observations=[], alerts=[], mesh_packets=[],
+                track=points[1:], cursors=dict(observations=0, alerts=0, mesh_packets=0, track=1))
+    if fault == "packet":
+        data["mesh_packets"] = [{}]
+    elif fault == "middle":
+        data["track"].insert(1, {"lat": "north"})
+    elif fault == "unwritable":
+        data["observations"] = [sighting(12, name="\ud800").to_json(), {}]
+    elif fault == "structure":
+        del data["cursors"]
+    raw = b'{"torn":\xff' if fault == "broken" else json.dumps(data).encode()
+    path.write_bytes(raw)
+    with monkeypatch.context() as change:
+        change.setattr(store, "save", Mock(side_effect=OSError))
+        with pytest.raises(OSError):
+            recover(store, session.id, restore_parts=True)
+    saved = recover(store, session.id, restore_parts=True)
+    if fault in ("broken", "structure"):
+        expected = "The journal could not be read."
+        points = points[:1]
+    elif fault == "unwritable":
+        expected = "2 journal rows could not be read."
+    else:
+        expected = "1 journal row could not be read."
+    assert [p["time_utc"] for p in store.read(session.id, "track", 0, 10).rows] == [
+        p["time_utc"] for p in points
+    ]
+    text = expected + " The original journal is saved as a .bak file in this drive folder."
+    notice, = [w for w in saved.warnings if w.text == text]
+    assert notice.lasting and not notice.acknowledged and notice.code == "storage"
+    assert path.read_bytes() == raw
+    monkeypatch.setattr(recorder, "Thread", Mock())
+    resumed = DriveRecorder(store, saved, None, {}, None)
+    assert notice in resumed.finish(True).warnings
+    assert [p.read_bytes() for p in folder.glob("*.bak")] == [raw]
+    assert not store.kept_snapshots(session.id)
 
 
 def test_recovery_preserves_closed_parts_and_latest_aircraft(tmp_path):

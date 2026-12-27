@@ -131,6 +131,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - Drive labels the total number of dropped rows without attributing every loss to the recorder.
 - Resume reports how many aircraft and mesh nodes are in use. Recovery keeps the latest damage notice and flags new backups, even when an older backup was acknowledged.
 - Drive refuses a survey download if every saved row it needs is unreadable. A drive with no rows still exports normally.
+- Recovery reads valid rows from a damaged drive journal, reports unreadable rows and keeps the original journal in a local .bak file.
 
 ## [2.1.0-beta.3] (2026-12-16)
 
