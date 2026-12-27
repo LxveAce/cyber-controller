@@ -22,17 +22,11 @@ test("Help uses the Settings route, the shared guide and one command per action"
       assert.equal(registry.reason(item.id, state), null);
       assert.ok(registry.reason(item.id, { ...state, role: "guest" }));
       assert.ok(registry.reason(item.id, { ...state, host: "unknown" }));
-      const viewer = registry.reason(item.id, { ...state, role: "viewer" });
-      assert.equal(Boolean(viewer), ["help.save", "help.issue"].includes(item.id), item.id);
-      const away = registry.reason(item.id, { ...state, capabilities: {} });
-      assert.equal(Boolean(away), ["help.report", "help.save", "help.copy", "help.issue"].includes(item.id));
+      assert.equal(registry.reason(item.id, { ...state, role: "viewer" }), null);
+      assert.equal(registry.reason(item.id, { ...state, capabilities: {} }), null);
     }
   }
-  for (const [id, risk] of [["help.save", "WRITES"], ["help.issue", "SHARES"]]) {
-    const item = registry.commands.find(row => row.id === id);
-    assert.deepEqual(item.dangerClass, [risk]);
-    assert.equal(item.confirmation, "required");
-  }
+  assert.ok(!registry.commands.some(item => item.id === "help.report"));
 });
 
 test("The comparison needs a complete table in the right guide section", () => {
@@ -71,7 +65,6 @@ function shell() {
       howto: "Sample how-to",
       recon: "Sample guide\n## Recon beside Nmap\nExamples\n| Topic | Status |\n| --- | --- |\n| A | Offline |\nEnd"
     };
-    window.report = { id: "a".repeat(32), logs: "none", text: "Synthetic report\n[removed]" };
     const options = {
       ...initial, registry: CCHelp.createRegistry(sample.manifest, sample.shared),
       role: "operator", host: "webview", capabilities: { local: true }, csrf: "sample",
@@ -79,22 +72,10 @@ function shell() {
       async fetch(url, init) {
         calls.push([url, init.method, init.headers?.["X-CSRF-Token"], init.body]);
         if (init.redirect !== "error" || init.mode !== "same-origin") throw Error();
-        if (url === "/api/diagnostics") return Response.json(report);
-        if (url === "/api/diagnostics/" + report.id) {
-          if (window.hold) await new Promise(resolve => { window.release = resolve; });
-          return new Response(window.download ?? report.text);
-        }
         if (url === "/api/version") return Response.json({ version: "1.2.3" });
         const text = docs[url.slice("/api/help/".length)];
         return typeof text === "string" ? new Response(text) : text;
       },
-      async copy(text) { calls.push(["copy", text]); },
-      async save(name, text) {
-        calls.push(["save", name, text]);
-        if (window.writing) await new Promise(resolve => { window.saved = resolve; });
-        return true;
-      },
-      openExternal(url) { calls.push(["open", url]); return false; }
     };
     const router = WorkspaceRoutes.createRouter(sample.routes);
     window.view = await router.mountPage("help", CCHelp, document.getElementById("document"), options);
@@ -115,7 +96,7 @@ async function bounds(page) {
   }));
 }
 
-test("Offline shell, keyboard, report review and responsive layout", async t => {
+test("Offline shell, keyboard and responsive layout", async t => {
   const { chromium } = require("playwright-core");
   const browser = await chromium.launch({ channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
@@ -179,69 +160,7 @@ test("Offline shell, keyboard, report review and responsive layout", async t => 
     assert.doesNotMatch(await article.innerText(), /Recording|Synthetic|Sample/);
     await bounds(page);
 
-    await button("Report a Bug").click();
-    const note = article.getByRole("textbox");
-    const review = article.getByRole("checkbox");
-    const copy = button("Copy to Clipboard");
-    const save = button("Save to File… · WRITES");
-    const dialog = root.getByRole("dialog");
-    await note.fill("sample details");
-    await button("Preview report").click();
-    await article.getByText(/Synthetic report/).waitFor();
-    assert.deepEqual(await page.evaluate(() => calls.at(-1)), ["/api/diagnostics", "POST", "sample",
-      JSON.stringify({ logs: "none", note: "sample details" })]);
-    assert.ok(await copy.isDisabled());
-    await review.check();
-    await copy.click();
-    await status.filter({ hasText: /Copied/ }).waitFor();
-    assert.deepEqual(await page.evaluate(() => calls.at(-1)), ["copy", "Synthetic report\n[removed]"]);
-    await save.click();
-    assert.ok(await dialog.getByRole("button", { name: "Cancel" }).evaluate(el => el === document.activeElement));
-    await press("Escape");
-    assert.ok(await focus(save));
-    await page.evaluate(() => { window.hold = true; });
-    await save.click();
-    await dialog.getByRole("button", { name: /Save to File/ }).click();
-    await press("Control+Shift+F12");
-    await page.evaluate(() => { window.hold = false; release(); });
-    await save.and(page.locator(":enabled")).waitFor();
-    assert.equal(await page.evaluate(() => calls.some(([op]) => op === "save")), false);
-    assert.equal(await status.innerText(), "Save cancelled.");
-    await page.locator("#hide-results").click();
-    await page.evaluate(() => { window.writing = true; });
-    await save.click();
-    await dialog.getByRole("button", { name: /Save to File/ }).click();
-    await page.waitForFunction(() => window.saved);
-    await press("Control+Shift+F12");
-    await page.evaluate(() => { window.writing = false; saved(); });
-    await status.filter({ hasText: /Saved/ }).waitFor();
-    await page.locator("#hide-results").click();
-    assert.deepEqual(await page.evaluate(() => calls.at(-1)), ["save", "cyber-controller-bugreport.txt",
-      "Synthetic report\n[removed]"]);
-    await button("Open GitHub Issue · SHARES").click();
-    await dialog.getByRole("button", { name: /Open GitHub Issue/ }).click();
-    await status.filter({ hasText: /Could not open browser/ }).waitFor();
-    assert.deepEqual(await page.evaluate(() => calls.at(-1)), ["open", "https://github.com/LxveAce/cyber-controller/issues/new"]);
-    await page.evaluate(() => { window.download = "different"; });
-    await save.click();
-    await dialog.getByRole("button", { name: /Save to File/ }).click();
-    await status.filter({ hasText: /did not match/ }).waitFor();
-    assert.equal(await page.evaluate(() => calls.filter(([op]) => op === "save").length), 1);
-    await note.fill("revised");
-    assert.ok(await copy.isDisabled());
-    assert.doesNotMatch(await article.innerText(), /Synthetic report/);
-    await button("Preview report").click();
-    await review.check();
-    await save.click();
-    await press("Control+Shift+F12");
-    assert.equal(await dialog.count(), 0);
-    assert.deepEqual(await page.evaluate(() => stops), Array(3).fill("/api/broadcast/intent"));
-    await page.locator("#hide-results").click();
-    await save.click();
     await page.evaluate(() => view.update({ documentId: "sample", revision: 2, role: "viewer" }));
-    assert.equal(await dialog.count(), 0);
-    await button("Report a Bug").click();
-    assert.ok(await save.isDisabled());
     await page.evaluate(() => {
       docs.terms = new Promise(resolve => { window.finish = resolve; });
       docs.howto = new Response("private", { status: 403 });
@@ -260,19 +179,10 @@ test("Offline shell, keyboard, report review and responsive layout", async t => 
       view.update({ documentId: "sample", revision: 3, theme: "light", density: "touch" });
     });
     await page.setViewportSize({ width: 512, height: 400 });
-    for (const topic of ["Recon guide", "Keyboard shortcuts", "User Guide", "Launch mode", "Workspace layout", "Report a Bug"]) {
+    for (const topic of ["Recon guide", "Keyboard shortcuts", "User Guide", "Launch mode", "Workspace layout"]) {
       await button(topic).click();
       await bounds(page);
     }
-    await page.evaluate(() => { report.logs = "this_run"; });
-    await button("Preview report").click();
-    await status.filter({ hasText: /Could not verify/ }).waitFor();
-    assert.ok(await copy.isDisabled());
-    assert.doesNotMatch(await article.innerText(), /Synthetic report/);
-    await page.evaluate(() => view.update({ documentId: "sample", revision: 4, capabilities: {} }));
-    await button("Report a Bug").click();
-    assert.match(await article.innerText(), /local-only/);
-    assert.equal(await note.count(), 0);
     await page.evaluate(() => view.destroy());
     assert.equal(await root.count(), 0);
     return proof;

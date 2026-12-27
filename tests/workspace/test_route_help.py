@@ -34,8 +34,9 @@ def test_help_catalogue(tmp_path, role):
         disabled = book["disabled"]
         hidden = {"help.save", "help.issue"} if role == "viewer" else set()
         assert REPORTS - available == hidden
-        for name in REPORTS - hidden:
-            assert disabled[name].endswith("No installed handler.")
+        assert "help.support" not in disabled
+        for name in REPORTS - hidden - {"help.support"}:
+            assert disabled.get(name) == ("Use local-only mode on this computer." if role == "viewer" else None)
         assert not (DOCUMENTS.keys() | LOCAL) - (available - disabled.keys())
 
 

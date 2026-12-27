@@ -223,6 +223,14 @@
     return { sync, receive, clear, read: id => terminals.get(id) };
   }
 
+  function historyLink(tools, clear) {
+    clear.title = "Clear affects only this display.";
+    const link = add(tools, "a", "Exclude earlier serial lines…");
+    link.href = "/work/settings/help#report-history";
+    link.title = "Review serial history for future reports in Help.";
+    return link;
+  }
+
   function terminal(panel, context, current) {
     const terms = createTerminals();
     const tools = add(panel, "div", "", "dock-line");
@@ -235,6 +243,7 @@
       display();
     });
     const follow = button(tools, "Follow", resume);
+    const reports = historyLink(tools, clear);
     const extra = button(tools, "", () => request(extra));
     const notice = add(tools, "span", "", "ws-warning");
     notice.setAttribute("role", "status");
@@ -293,10 +302,8 @@
       const { registry, review } = context;
       const term = terms.read(selected);
       const id = el.dataset.command;
-      let data = { bindingId: selected };
-      if (el === send) {
-        data.line = term.draft;
-      } else if (term.kind === "serial") data = { scope: "all_ports" };
+      const data = { bindingId: selected };
+      if (el === send) data.line = term.draft;
       const event = Object.freeze({ ...identity(current()), id, registryRevision: registry.revision,
         request: Object.freeze(data) });
       const descriptor = registry.resolve(event, {
@@ -304,11 +311,7 @@
       });
       const token = ++generation;
       const valid = () => token === generation && panel.isConnected && !panel.closest("[hidden]");
-      const consequence = id === "terminal.exclude"
-        ? "Exclude all earlier serial lines on every port from future reports. You cannot undo this. " +
-          "Existing reports, logs and displays stay unchanged."
-        : undefined;
-      review(event, descriptor, valid, panel.ownerDocument.activeElement, consequence);
+      review(event, descriptor, valid, panel.ownerDocument.activeElement);
     }
 
     function updateSend(term) {
@@ -328,7 +331,9 @@
       const link = links[term?.link] || "Link unknown";
       status.textContent = term ? link : "Select a connected device";
       status.className = term?.link === "connected" ? "" : "ws-warning";
-      line.hidden = clear.hidden = extra.hidden = view.hidden = !term;
+      line.hidden = clear.hidden = view.hidden = !term;
+      extra.hidden = !host;
+      reports.hidden = term?.kind !== "serial";
       if (input.value !== (term?.draft || "")) input.value = term?.draft || "";
       if (term) {
         const label = host ? "Host command" : "Command for " + term.port;
@@ -337,8 +342,7 @@
         view.setAttribute("aria-label", host ? "Host shell output" : term.port + " serial output");
         disable(input, term.link !== "connected" && link);
         updateSend(term);
-        action(extra, host ? "terminal.reopen" : "terminal.exclude",
-          host && term.link !== "closed" && "Reopen after the shell closes");
+        if (host) action(extra, "terminal.reopen", term.link !== "closed" && "Reopen after the shell closes");
       }
       display();
     }
@@ -515,6 +519,7 @@
       message.textContent = "Cleared.";
       draw();
     });
+    historyLink(tools, clear);
     const stamps = button(tools, "Timestamps", () => {
       const on = stamps.getAttribute("aria-pressed") !== "true";
       stamps.setAttribute("aria-pressed", String(on));

@@ -33,6 +33,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - Delete a saved file or recording from Library after checking what will go. If a file is busy, close the program using it and try again.
 - Resume a saved drive from Library after checking its sources, board connections and automatic uploads.
 - The workspace shows urgent recording faults before other alerts. Dismiss a notice in one tab and bring it back from Alerts, where you can also see this drive’s totals and the previous drive’s results.
+- In Settings > Help, choose what to include in a bug report and read the redacted text before copying or saving it. You can exclude earlier serial lines on every port from future reports.
 
 ### Changed
 

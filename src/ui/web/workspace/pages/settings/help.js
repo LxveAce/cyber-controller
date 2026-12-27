@@ -11,7 +11,7 @@
   const groups = {
     "Offline guides": ["guide", "howto", "recon", "parity", "terms"],
     "Workspace": ["user", "shortcuts", "launch", "layout"],
-    "Support": ["support", "credits", "about"]
+    "Support": ["credits", "about"]
   };
   const chapters = [
     ["Layout", "Choose a stage on the left, then a page. Settings stays below the list. Open documents have their own tabs. The bottom dock holds Log, Tasks, Alerts and Terminal."],
@@ -60,7 +60,7 @@
     if (manifest.slug !== "help") throw Error("Invalid Help page.");
     const guide = shared.commands.find(item => item.id === "help.guide");
     const handlers = [...Object.values(groups).flat().filter(key => key !== "guide"),
-      "open", "report", "save", "copy", "issue"].map(key => "help." + key);
+      "open"].map(key => "help." + key);
     return commands.createRegistry({
       version: manifest.version, revision: "help-v1", commands: [guide, ...manifest.commands], disabled: {}
     }, { pages: ["help"], handlers, roles: ["operator", "viewer"], contexts: ["document", "help"],
@@ -173,7 +173,6 @@
 
   const local = { mode: "same-origin", credentials: "same-origin", redirect: "error", cache: "no-store" };
   const project = "https://github.com/LxveAce/cyber-controller";
-  const issue = project + "/issues/new";
   const type = response => response.headers.get("Content-Type")?.split(";")[0].trim();
 
   async function readDocument(parent, status, key, context, signal) {
@@ -231,211 +230,6 @@
     }
   }
 
-  function support(parent, status, context, signal, action) {
-    const doc = parent.ownerDocument;
-    const preview = action("report");
-    if (preview.reason || !context.csrf) {
-      status.textContent = preview.reason || "Sign in again to prepare a report.";
-      return;
-    }
-    const label = add(parent, "label", "Describe what went wrong. What did you do, what did you expect and what happened?");
-    const note = add(parent, "textarea");
-    label.htmlFor = note.id = "help-note";
-    note.rows = 4;
-    note.placeholder = "Leave out private details.";
-    const make = button(parent, preview.label, prepare);
-    add(parent, "h4", "Included diagnostics");
-    add(parent, "p", "The local app redacts the report and excludes logs. Check the full text for private details before sharing. GitHub issues are public.", "ws-secondary");
-    const output = add(parent, "div", "", "help-text ws-data");
-    output.tabIndex = 0;
-    output.setAttribute("role", "region");
-    output.setAttribute("aria-label", "Included diagnostics");
-    output.hidden = true;
-    const check = add(parent, "label", "", "help-line");
-    const reviewed = add(check, "input");
-    reviewed.type = "checkbox";
-    add(check, "span", "I reviewed this report for private information.");
-    const bar = add(parent, "div", "", "help-line");
-    let report;
-    let ticket = 0;
-    let dialog;
-    const operations = ["save", "copy", "issue"].map(key => {
-      const item = action(key);
-      const control = button(bar, item.label, () => {
-        if (signal.aborted || control.disabled || !report || !reviewed.checked) return;
-        const request = key === "issue" ? {} : { id: report.id };
-        item.resolve(request);
-        if (key === "copy") deliver(key);
-        else confirm(key, item, request, control);
-      });
-      if (item.reason) control.title = item.reason;
-      return { control, reason: item.reason };
-    });
-    if (operations.some(item => item.reason)) {
-      add(parent, "p", "Unavailable actions · " + operations.filter(item => item.reason)
-        .map(item => item.control.textContent + " (" + item.reason + ")").join(", "), "ws-secondary");
-    }
-
-    function lock(busy) {
-      make.disabled = busy;
-      reviewed.disabled = busy || !report;
-      for (const { control, reason } of operations) {
-        control.disabled = Boolean(reason || reviewed.disabled || !reviewed.checked);
-      }
-    }
-    function dismiss() {
-      if (!dialog) return;
-      dialog.close();
-      dialog.remove();
-      dialog = null;
-    }
-    function reset() {
-      ++ticket;
-      dismiss();
-      report = null;
-      output.textContent = "";
-      output.hidden = true;
-      reviewed.checked = false;
-      lock(false);
-      status.textContent = "Preview the report before saving or copying it.";
-    }
-    reset();
-    note.oninput = reset;
-    reviewed.onchange = () => lock(false);
-    signal.addEventListener("abort", () => { ++ticket; dismiss(); }, { once: true });
-    doc.addEventListener("cancelConfirmation", dismiss, { signal });
-
-    async function prepare() {
-      if (signal.aborted) return;
-      reset();
-      const request = { logs: "none", note: note.value };
-      if (Array.from(request.note).length > 4000) {
-        status.textContent = "Shorten the description to 4,000 characters.";
-        return;
-      }
-      preview.resolve(request);
-      const current = ticket;
-      lock(true);
-      status.textContent = "Preparing report…";
-      try {
-        const response = await context.fetch("/api/diagnostics", {
-          ...local, method: "POST", signal, body: JSON.stringify(request),
-          headers: { "Content-Type": "application/json", "X-CSRF-Token": context.csrf }
-        });
-        if (current !== ticket) return;
-        if (!response.ok) {
-          status.textContent = ({ 401: "Sign in again to use diagnostics.",
-            403: "Access denied. Use local-only mode on this computer.",
-            429: "Too many requests. Try again later." })[response.status] || "Diagnostics unavailable. Try again.";
-          return;
-        }
-        if (type(response) !== "application/json") throw Error();
-        const data = await response.json();
-        if (current !== ticket) return;
-        if (data.logs !== "none" || typeof data.id !== "string" || !/^[a-f0-9]{32}$/.test(data.id) ||
-            typeof data.text !== "string" || !data.text.trim()) throw Error();
-        report = { id: data.id, text: data.text };
-        output.textContent = report.text;
-        output.hidden = false;
-        status.textContent = "Review the report below. Nothing has been sent to GitHub.";
-      } catch {
-        if (current === ticket) status.textContent = "Could not verify the report. Try again.";
-      } finally {
-        if (current === ticket) lock(false);
-      }
-    }
-
-    function confirm(key, item, request, opener) {
-      const panel = dialog = add(parent, "dialog");
-      const saving = key === "save";
-      const title = saving ? "Save bug report" : "Open GitHub Issue";
-      panel.setAttribute("aria-label", title);
-      const top = add(panel, "div", "", "help-line");
-      button(top, "STOP ALL", () => {
-        dismiss();
-        context.stopAll();
-      }).className = "emergency";
-      add(top, "h3", title);
-      add(panel, "p", saving ? "WRITES · Save the reviewed report as cyber-controller-bugreport.txt." :
-        "SHARES · Contact GitHub to open a blank public issue form. No report text is included.");
-      if (saving) add(panel, "div", report.text, "help-text ws-data");
-      else add(panel, "p", issue);
-      add(panel, "p", "Document revision " + context.revision, "ws-secondary");
-      const row = add(panel, "div", "", "help-line");
-      const cancel = button(row, "Cancel", () => { dismiss(); opener.focus(); });
-      cancel.autofocus = true;
-      panel.oncancel = event => { event.preventDefault(); cancel.click(); };
-      button(row, item.label, () => {
-        if (dialog !== panel || !panel.open || !reviewed.checked) return;
-        item.resolve(request);
-        dismiss();
-        deliver(key);
-      });
-      panel.showModal();
-      cancel.focus();
-    }
-
-    async function save(snapshot, current) {
-      const confirmation = WorkspaceRoutes.confirmationSignal(doc);
-      const response = await context.fetch("/api/diagnostics/" + snapshot.id, { ...local, method: "GET", signal });
-      if (current !== ticket) return;
-      if (response.status === 404) {
-        reset();
-        status.textContent = "This report expired. Preview a new report.";
-        return;
-      }
-      if (!response.ok || type(response) !== "text/plain") throw Error();
-      const bytes = new Uint8Array(await response.arrayBuffer());
-      if (current !== ticket) return;
-      if (confirmation.aborted) return "Save cancelled.";
-      const expected = new TextEncoder().encode(snapshot.text);
-      if (bytes.length !== expected.length || bytes.some((byte, i) => byte !== expected[i])) {
-        return "Save failed. The download did not match the preview.";
-      }
-      const filename = "cyber-controller-bugreport.txt";
-      if (context.save) {
-        const saved = await context.save(filename, snapshot.text);
-        return saved ? "Saved." : "Save cancelled.";
-      }
-      const link = doc.createElement("a");
-      link.download = filename;
-      link.href = URL.createObjectURL(new Blob([bytes], { type: "text/plain;charset=utf-8" }));
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-      return "Download requested. Check your downloads for the report.";
-    }
-
-    async function deliver(key) {
-      const current = ticket;
-      lock(true);
-      status.textContent = { save: "Checking download…", copy: "Copying…", issue: "Opening GitHub…" }[key];
-      let result;
-      try {
-        if (key === "save") result = await save(report, current);
-        if (key === "copy") {
-          if (context.copy) await context.copy(report.text);
-          else await doc.defaultView.navigator.clipboard.writeText(report.text);
-          result = "Copied to the clipboard.";
-        }
-        if (key === "issue") {
-          if (context.openExternal) {
-            if (!await context.openExternal(issue)) throw Error();
-          } else {
-            doc.defaultView.open(issue, "_blank", "noopener,noreferrer");
-          }
-          result = "Requested a blank issue form. No report was sent.";
-        }
-      } catch {
-        result = { save: "Save failed. Check the destination and try again.",
-          copy: "Clipboard unavailable. Select the report and copy it manually.",
-          issue: "Could not open browser. Visit the project links in About." }[key];
-      }
-      if (current !== ticket) return;
-      status.textContent = result;
-      lock(false);
-    }
-  }
-
   function render(host, context) {
     const { registry, documentId, revision } = context;
     const access = { ...context, context: context.context || "document", capabilities: context.capabilities || {} };
@@ -467,16 +261,14 @@
     function action(key) {
       const id = "help." + key;
       const item = registry.commands.find(command => command.id === id);
-      const label = item?.confirmation === "required" ? item.menuPath.at(-1) : item?.label;
       return {
-        label: label || id,
+        label: item?.label || id,
         reason: registry.reason(id, access),
         resolve(request = {}) {
           const command = registry.resolve({ id, documentId, revision,
             registryRevision: registry.revision, request }, access);
-          const risk = { save: "WRITES", issue: "SHARES" }[key] || "READ";
           if (command.page !== "help" || command.handler !== (key === "guide" ? "help.open" : id) ||
-              command.dangerClass.join() !== risk) {
+              command.dangerClass.join() !== "READ") {
             throw Error("Wrong Help command.");
           }
           return command;
@@ -525,7 +317,6 @@
           add(content, "h3", "Third-party projects");
           add(content, "p", "Firmware, tools and libraries retain their own licences. Their authors do not sponsor or endorse Cyber Controller. See CREDITS.md for acknowledgments and licence details.");
           return;
-        case "support": return support(content, status, context, signal, action);
         default: return readDocument(content, status, key, context, signal);
       }
     }
@@ -544,7 +335,7 @@
       }
     }
     article.onkeydown = event => {
-      if (event.key === "Escape" && selected && !article.querySelector("dialog[open]") &&
+      if (event.key === "Escape" && selected &&
           !event.target.closest("select, textarea")) {
         event.preventDefault();
         close.click();
@@ -555,17 +346,45 @@
 
   function mount(host, context) {
     let destroy = render(host, context);
+    const doc = host.ownerDocument;
+    const win = doc.defaultView;
+    // Consume the in-page address before the tab router restores the document.
+    const fromDock = win.location.hash === "#report-history";
+    if (fromDock) win.history.replaceState(win.history.state, "", win.location.pathname + win.location.search);
+    const focusHistory = () => {
+      const scope = doc.querySelector('[data-family="terminal.exclude"] input');
+      scope?.focus();
+      scope?.scrollIntoView({block: "center"});
+    };
+    const history = () => { if (win.location.hash === "#report-history") focusHistory(); };
+    // The shell mounts the described form after the reference topics.
+    const mounted = new MutationObserver(() => {
+      const first = doc.querySelector('[data-family="help.report"] [value="none"]');
+      if (!first) return;
+      mounted.disconnect();
+      const note = doc.querySelector('[data-family="help.report"] [data-field="note"]');
+      note.spellcheck = false;
+      note.autocomplete = "off";
+      first.checked = true;
+      first.dispatchEvent(new Event("change", {bubbles: true}));
+      if (fromDock) focusHistory();
+    });
+    mounted.observe(host.parentElement, {childList: true, subtree: true});
+    doc.defaultView.addEventListener("hashchange", history);
     return {
       beside: true,
       update(next) {
         if (!destroy || next.documentId !== context.documentId ||
             !Number.isSafeInteger(next.revision) || next.revision <= context.revision) return false;
+        doc.querySelector('[data-family="help.report"] [data-field="note"]')?.dispatchEvent(new Event("input", {bubbles: true}));
         destroy();
         context = { ...context, ...next };
         destroy = render(host, context);
         return true;
       },
       destroy() {
+        mounted.disconnect();
+        doc.defaultView.removeEventListener("hashchange", history);
         destroy?.();
         destroy = null;
       }

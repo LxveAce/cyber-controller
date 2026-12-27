@@ -102,56 +102,6 @@
       "context": ["document", "help"], "handler": "help.about",
       "requestSchema": {}, "confirmation": "none",
       "outputs": [{"type":"document","redact":[]}]
-    },
-    {
-      "id": "help.support", "label": "Report a Bug", "page": "help",
-      "menuPath": ["Help", "Reference", "Report a Bug"], "shortcut": null,
-      "dangerClass": ["READ"], "qualifiers": [],
-      "prerequisites": [],
-      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document", "help"], "handler": "help.support",
-      "requestSchema": {}, "confirmation": "none",
-      "outputs": [{"type":"document","redact":[]}]
-    },
-    {
-      "id": "help.report", "label": "Preview report", "page": "help",
-      "menuPath": ["Help", "Support", "Preview report"], "shortcut": null,
-      "dangerClass": ["READ"], "qualifiers": [],
-      "prerequisites": [{"capability":"local","equals":true,"reason":"Use local-only mode on this computer."}],
-      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document", "help"], "handler": "help.report",
-      "requestSchema": {"logs":"string","note":"string"}, "confirmation": "none",
-      "outputs": [{"type":"report","redact":["id","note","text"]}]
-    },
-    {
-      "id": "help.save", "label": "Save to File…", "page": "help",
-      "menuPath": ["Help", "Support", "Save to File… · WRITES"], "shortcut": null,
-      "dangerClass": ["WRITES"], "qualifiers": [],
-      "prerequisites": [{"capability":"local","equals":true,"reason":"Use local-only mode on this computer."}],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document", "help"], "handler": "help.save",
-      "requestSchema": {"id":"string"}, "confirmation": "required",
-      "outputs": [{"type":"report","redact":["id","note","text"]}]
-    },
-    {
-      "id": "help.copy", "label": "Copy to Clipboard", "page": "help",
-      "menuPath": ["Help", "Support", "Copy to Clipboard"], "shortcut": null,
-      "dangerClass": ["READ"], "qualifiers": [],
-      "prerequisites": [{"capability":"local","equals":true,"reason":"Use local-only mode on this computer."}],
-      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document", "help"], "handler": "help.copy",
-      "requestSchema": {"id":"string"}, "confirmation": "none",
-      "outputs": [{"type":"report","redact":["id","note","text"]}]
-    },
-    {
-      "id": "help.issue", "label": "Open GitHub Issue", "page": "help",
-      "menuPath": ["Help", "Support", "Open GitHub Issue · SHARES"], "shortcut": null,
-      "dangerClass": ["SHARES"], "qualifiers": [],
-      "prerequisites": [{"capability":"local","equals":true,"reason":"Use local-only mode on this computer."}],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document", "help"], "handler": "help.issue",
-      "requestSchema": {}, "confirmation": "required",
-      "outputs": [{"type":"report","redact":["id","note","text"]}]
     }
   ]
 }

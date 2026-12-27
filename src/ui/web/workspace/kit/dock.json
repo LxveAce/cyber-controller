@@ -42,16 +42,6 @@
       "context": ["terminal"], "handler": "terminal.reopen",
       "requestSchema": {"bindingId": "string"},
       "confirmation": "required", "outputs": [{"type": "host_shell_status", "redact": []}]
-    },
-    {
-      "id": "terminal.exclude", "label": "Exclude earlier serial lines", "page": "inventory",
-      "menuPath": ["File", "Exclude earlier serial lines"], "shortcut": null,
-      "dangerClass": ["ERASES"], "qualifiers": [],
-      "prerequisites": [{"capability": "localOnly", "equals": true, "reason": "Requires local-only access."}],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["terminal"], "handler": "terminal.exclude",
-      "requestSchema": {"scope": "string"},
-      "confirmation": "required", "outputs": [{"type": "reportHistory", "redact": []}]
     }
   ]
 }

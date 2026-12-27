@@ -43,7 +43,7 @@
   ],
   "uses": [
     "inventory.terminal", "inventory.scan", "inventory.connect", "inventory.disconnect",
-    "terminal.run", "terminal.reopen", "terminal.exclude"
+    "terminal.run", "terminal.reopen"
   ],
   "inputs": ["route", "device", "devices", "preferred", "bindings", "palette", "access", "registry"],
   "identity": ["documentId", "revision"],

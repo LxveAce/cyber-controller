@@ -60,8 +60,7 @@
   border-block-end: var(--ws-divider-width) solid var(--ws-row-line);
 }
 
-.ws-help .help-content,
-.ws-help dialog[open] {
+.ws-help .help-content {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--ws-gap-md);
@@ -128,25 +127,6 @@
   min-block-size: var(--ws-control-height);
 }
 
-.ws-help textarea {
-  resize: vertical;
-  padding-block: var(--ws-gap-sm);
-}
-
-.ws-help dialog[open] {
-  max-inline-size: min(100%, 640px);
-  padding: var(--ws-dialog-inset);
-  background: var(--ws-chrome);
-  color: var(--ws-text);
-  border: var(--ws-divider-width) solid var(--ws-secondary);
-}
-
-.ws-help dialog > .help-line:first-child {
-  position: sticky;
-  inset-block-start: 0;
-  background: var(--ws-chrome);
-}
-
 @media (max-width: 980px) {
   .ws-help { grid-template-columns: minmax(0, 1fr); }
   .ws-help nav { grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--ws-rail-width)), 1fr)); }
@@ -155,4 +135,54 @@
 
 @media (max-width: 640px) {
   .ws-help :is(th, td) { padding-inline: var(--ws-gap-xs); }
+}
+
+#document[data-page=help] > section:has([data-family="help.report"]) {
+  order: -1;
+  overflow-wrap: anywhere;
+}
+
+#workspace [data-page=help] .ws-fields[data-family="help.report"] > label {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+[data-page=help] [data-field="note"] {
+  flex: 1 1 16em;
+}
+
+[data-page=help] :is(fieldset, .ws-view) {
+  min-inline-size: 0;
+}
+
+[data-page=help] fieldset {
+  border: 0;
+  margin: 0;
+  padding: var(--ws-gap-sm) 0;
+}
+
+[data-page=help] :is(p, .ws-controls, .ws-described-result):empty {
+  display: none;
+}
+
+[data-page=help] .ws-note {
+  margin: 0 0 var(--ws-gap-sm);
+  max-inline-size: 80ch;
+}
+
+[data-page=help] .report-actions:not([hidden]) {
+  display: flex;
+  gap: var(--ws-gap-sm);
+  flex-wrap: wrap;
+}
+
+[data-page=help] :is(.ws-view, .ws-raw) pre {
+  margin: var(--ws-gap-sm) 0;
+  padding: var(--ws-pane-inset);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  max-block-size: 30vh;
+  overflow: auto;
+  background: var(--ws-canvas);
 }

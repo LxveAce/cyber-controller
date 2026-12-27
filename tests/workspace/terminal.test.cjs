@@ -59,10 +59,6 @@ test("the route resolves to a serial device and the shared registry owns each co
     const command = table.commands.find(c => c.id === id);
     assert.ok(command, id);
     const current = { ...access, context: command.context[0] };
-    if (id === "terminal.exclude") {
-      assert.equal(table.reason(id, current), "Requires local-only access.");
-      current.capabilities = { ...access.capabilities, localOnly: true };
-    }
     assert.equal(table.reason(id, current), null);
     if (id !== "inventory.scan") assert.ok(table.reason(id, { ...current, role: "viewer" }));
   }

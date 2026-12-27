@@ -33,7 +33,7 @@ test("four panes, separate output and classified terminal review requests", () =
   assert.equal(dock.version, routes.version);
   assert.equal(dock.raw.version, routes.version);
   const commands = createRegistry(registry, catalog);
-  assert.equal(commands.commands.length, 3);
+  assert.equal(commands.commands.length, 2);
   for (const item of commands.commands) {
     assert.equal(item.confirmation, "required");
     assert.ok(commands.reason(item.id, {
@@ -263,10 +263,8 @@ test("offline dock keyboard, layout and focus return", async t => {
     await page.getByRole("separator").focus();
     await press("ArrowUp");
     assert.equal(await height(), 144);
-    await button("Exclude earlier serial lines · ERASES").click();
-    assert.equal(await page.evaluate(() => review.event.request.scope), "all_ports");
-    assert.match(await page.evaluate(() => review.consequence), /every port/);
-    assert.ok(await page.evaluate(() => review.current() && Object.isFrozen(review.event.request)));
+    const exclude = pane.getByRole("link", {name: /Exclude earlier serial lines/});
+    assert.equal(await exclude.getAttribute("href"), "/work/settings/help#report-history");
     await page.evaluate(() => dock.update({ ...fixture, revision: 3,
       bindings: [{ ...fixture.bindings[0], device: "replacement" },
         { ...fixture.bindings[2], link: "closed" }] }));
