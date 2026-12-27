@@ -127,9 +127,10 @@ test("closing during a press removes pointer listeners even when the engine igno
   host.dispatchEvent(new Event("pointerdown"));
   panel.unmount();
   assert.deepEqual([getEventListeners(host, "pointerdown").length,
+    getEventListeners(win, "pointerdown").length, getEventListeners(host, "click").length,
     getEventListeners(win, "pointerup").length, getEventListeners(win, "pointercancel").length,
     getEventListeners(host, "keydown").length, getEventListeners(win, "keyup").length,
-    getEventListeners(doc, "cancelConfirmation").length], [0, 0, 0, 0, 0, 0]);
+    getEventListeners(doc, "cancelConfirmation").length], [0, 0, 0, 0, 0, 0, 0, 0]);
 });
 
 test("omission and missing commands", () => {

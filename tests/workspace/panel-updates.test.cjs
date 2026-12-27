@@ -226,17 +226,16 @@ test("replies to a described panel", async t => {
     }
   }
 
-  await check("a plain click needs a press but programmatic activation does not", async page => {
+  await check("a stop without a recorded press uses the displayed job for either click count", async page => {
     await page.evaluate(() => show([running()]));
     const button = page.locator(stop);
     await button.evaluate(node => node.dispatchEvent(new MouseEvent("click", {bubbles: true, detail: 1})));
-    assert.deepEqual(await page.evaluate(() => sent), []);
-    assert.equal(await page.locator(".cc-table .ws-warning").innerText(), warning);
+    assert.deepEqual(await page.evaluate(() => sent.splice(0)), [{id: "stop", request: {detail: "Alpha/job1"}}]);
     await button.evaluate(node => node.click());
     assert.deepEqual(await page.evaluate(() => sent), [{id: "stop", request: {detail: "Alpha/job1"}}]);
   });
 
-  await check("only the latest pointer press can supply a missing ID, once", async page => {
+  await check("a missing ID uses the latest press once and a fresh STOP uses the current job", async page => {
     await page.evaluate(() => {
       show([running()]);
       const button = document.querySelector(".ws-run button");
@@ -246,8 +245,9 @@ test("replies to a described panel", async t => {
       button.dispatchEvent(new MouseEvent("click", {bubbles: true, detail: 1}));
       button.dispatchEvent(new MouseEvent("click", {bubbles: true, detail: 1}));
     });
-    assert.deepEqual(await page.evaluate(() => sent), [{id: "stop", request: {detail: "Alpha/job2"}}]);
-    assert.equal(await page.locator(".cc-table .ws-warning").innerText(), warning);
+    assert.deepEqual(await page.evaluate(() => sent), [
+      {id: "stop", request: {detail: "Alpha/job2"}}, {id: "stop", request: {detail: "Alpha/job2"}}
+    ]);
   });
 
   await check("a double click with no press cannot open a row", async page => {
@@ -516,10 +516,9 @@ test("replies to a described panel", async t => {
       head().dispatchEvent(new PointerEvent("pointerdown", {bubbles: true}));
       show([rows[1]]);
       reply({state: "lost"});
-      window.dispatchEvent(new PointerEvent("pointerup"));
     });
     assert.equal(await page.evaluate(() => first()), "Row 0");
-    await page.clock.runFor(1);
+    await page.evaluate(() => window.dispatchEvent(new PointerEvent("pointerup")));
     assert.equal(await page.evaluate(() => first()), "Row 1");
   });
 

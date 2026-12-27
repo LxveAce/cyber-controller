@@ -120,6 +120,11 @@ copy made to the system clipboard remains there until cleared.
 STOP ALL closes a review and leaves any displayed code and unsent draft in place.
 Releasing a pointer or key held across STOP ALL cannot start a command or
 open a row. A stop still goes through if its row and job are unchanged.
+A touch stays active through its click, even when the browser delays that
+click after lift. If no click follows, the next press, cancellation, lift
+outside the panel or one second after lift releases the pending drawing.
+A click without a prior press uses the displayed control and checks its
+row and job against the latest reply.
 
 A different request returns a table to the top only if none of the
 visible row IDs remain. The table scrolls just far enough to show a new

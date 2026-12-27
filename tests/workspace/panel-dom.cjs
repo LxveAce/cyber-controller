@@ -9,19 +9,22 @@ async function fixture(t, setup) {
     args: ["--disable-background-networking"]});
   t.after(() => browser.close());
   const kit = file => path.resolve(__dirname, "../../src/ui/web/workspace/kit", file);
-  return (name, run) => t.test(name, async t => {
-    const page = await browser.newPage({hasTouch: true, viewport: {width: 360, height: 800}});
+  return (name, run, {mobile = false, fitted = false, width = 360, height = 800, realClock = false} = {}) => t.test(name, async t => {
+    const page = await browser.newPage({hasTouch: true, isMobile: mobile, viewport: {width, height}});
     t.after(() => page.close());
     const errors = [];
     page.on("pageerror", error => errors.push(error.message));
     page.setDefaultTimeout(4000);
     await page.route("https://fixture.invalid/", route => route.fulfill({contentType: "text/html", body: ""}));
     await page.goto("https://fixture.invalid/");
-    await page.setContent('<main id="workspace" style="display:block;margin:4px;--ws-row-height:var(--row);--ws-font-data:Consolas,monospace"></main>');
+    const meta = fitted ? '<meta name="viewport" content="width=device-width,initial-scale=1">' : "";
+    await page.setContent(meta + '<main id="workspace" style="display:block;margin:4px;--ws-row-height:var(--row);--ws-font-data:Consolas,monospace"></main>');
     for (const file of ["table.css", "frame.css"]) await page.addStyleTag({path: kit(file)});
     for (const file of ["tickets.js", "panel.js", "table.js", "routes.js"]) await page.addScriptTag({path: kit(file)});
-    await page.clock.install({time: 100000});
-    await page.clock.pauseAt(101000);
+    if (!realClock) {
+      await page.clock.install({time: 100000});
+      await page.clock.pauseAt(101000);
+    }
     await page.evaluate(() => {
       window.host = document.querySelector("main");
       window.sent = [];
