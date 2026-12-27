@@ -328,7 +328,11 @@ def test_remove_only_what_was_reviewed(saved):
 def test_damaged_recording_held_by_starting_recorder(saved):
     saved.store.session_dir(saved.key).joinpath("session.json").write_bytes(b"{")
     saved.bench = Bench(saved.client, "library")
+    row, = (row for row in rows(saved.bench) if row["recording"] == saved.key)
+    assert row["state"] == "unreadable" and not row["erase"]["blocked"]
     with patch.object(DriveRecorder, "active", return_value=object()):
+        row, = (row for row in rows(saved.bench) if row["recording"] == saved.key)
+        assert row["erase"]["blocked"] == "Stop the recording first."
         assert erase(saved).state == "refused"
     assert saved.store.session_dir(saved.key).exists()
 

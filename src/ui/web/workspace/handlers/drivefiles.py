@@ -173,10 +173,12 @@ def _session(call, request, *, closed=True):
 
 
 def _record(call, key):
-    session, problem = _read(_store(call), key)
+    store = _store(call)
+    session, problem = _read(store, key)
     remove = None
     if call.access.role == "operator" and problem != BUSY:
-        blocked = STOP if session and session.state not in CLOSED else ""
+        recording = DriveRecorder.active(store, key) is not None or session and session.state not in CLOSED
+        blocked = STOP if recording else ""
         remove = erase.offer(session=key, blocked=blocked, label="Delete")
     if problem:
         note = "Busy. Close programs and refresh." if problem == BUSY else "Damaged file cannot be read."
