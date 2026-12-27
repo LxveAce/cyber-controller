@@ -1,6 +1,8 @@
 "use strict";
 
 CCPanel.arrange("accessories", "flippercare", {
+  says: Object.fromEntries(["install", "update", "backup", "backups", "restore", "erase", "wipe"]
+    .map(op => ["accessories.flipper." + op, () => ""])),
   unknown: {
     "accessories.flipper.install": "Installation unconfirmed. Check qFlipper before retrying.",
     "accessories.flipper.backup": "Backup unconfirmed. Refresh backups and check the list before retrying.",

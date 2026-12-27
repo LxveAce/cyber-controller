@@ -87,9 +87,13 @@ test("Flipper care on USB, with touch and keyboard", async t => {
     await result.getByText(/USB disconnected/).waitFor();
     assert.match(await result.innerText(), /Device state unknown/);
     assert.doesNotMatch(await result.innerText(), /private/);
-    if (process.env.FLIPPER_PROOF) {
-      await result.evaluate(node => node.scrollIntoView({block: "center"}));
-      await page.screenshot({path: process.env.FLIPPER_PROOF + "/1280-restore.png"});
+    assert.equal(await panel.getByText("Done.", {exact: true}).count(), 0);
+    assert.deepEqual(await result.getByRole("listitem").allTextContents(),
+      ["USB disconnected", "Cannot read <path>"]);
+    const restoreProof = process.env.FLIPPER_RESTORE_PROOF || process.env.FLIPPER_PROOF;
+    if (restoreProof) {
+      await panel.evaluate(node => node.scrollIntoView({block: "start"}));
+      await page.screenshot({path: restoreProof + "/1280-restore.png"});
     }
     const lost = [];
     await page.route("**/api/work/invoke", route => {

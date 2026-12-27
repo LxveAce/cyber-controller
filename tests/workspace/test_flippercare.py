@@ -282,11 +282,13 @@ def test_restore_returns_only_recent_bounded_messages_without_paths(desk):
     desk.code = 2
     desk.lines = ["first", *["progress"] * 16, "long " + "x" * 1000, "USB disconnected",
                   f'Failed to start "{desk.cli}"',
-                  r'Cannot read "C:\private-folder\file.bin"', "See /mnt/private-volume/data"]
+                  r'Cannot read "C:\private-folder\file.bin"', "See /mnt/private-volume/data",
+                  "[error] USB connection lost"]
     result = desk.bench.send(rows(desk)[0]["restore"]).result
     assert result["outcome"] == UNKNOWN
     assert 1 <= len(result["log"]) <= 8
     assert all(len(line) <= 240 for line in result["log"])
+    assert result["log"][-1] == "[error] USB connection lost"
     assert "first" not in result["log"] and "USB disconnected" in result["log"]
     assert any(line.startswith("long ") for line in result["log"])
     assert "private" not in str(result)

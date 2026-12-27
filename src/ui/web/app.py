@@ -1683,6 +1683,8 @@ def create_app(
             return jsonify({"error": str(busy)}), 409
         if answer is None:
             return _closing_answer()
+        if summary := answer.pop("summary", ""):
+            answer["log"].append(f"[error] {summary}")
         return jsonify(answer), 502 if op == "install" and not answer["ok"] else 200
 
     def _run_qflipper(op, channel, prepare, completed=None):
@@ -1733,10 +1735,8 @@ def create_app(
                                             writes_board=writes)
             if outcome.ok and completed:
                 completed()
-        if not outcome.ok:
-            said.append(f"[error] {outcome.message}")
         return {"ok": outcome.ok, "op": op, "rc": run.code, "wrote": outcome.wrote,
-                "log": said}
+                "log": said, "summary": outcome.message}
 
     app.extensions["cc_flipper_run"] = _run_qflipper
 
