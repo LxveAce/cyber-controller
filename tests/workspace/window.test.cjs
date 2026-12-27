@@ -80,15 +80,17 @@ test("desktop aliases leave browser, terminal, composition and modified keys alo
   assert.equal(view.shortcut({ ...key, key: "x" }, "webview", { "window.quit": "Ctrl+X" }), "window.quit");
 });
 
-test("offline shell handles busy and native close, focus, failure, host changes and overflow",
-  { skip: "The offline Run menu has no Quit command for the keyboard check." }, async t => {
+test("offline shell handles busy and native close, focus, failure, host changes and overflow", async t => {
   const { chromium } = require("playwright-core");
   const { withOfflinePage, checkLayout } = require("./headless.cjs");
   const browser = await chromium.launch({ channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
   t.after(() => browser.close());
+  const frame = JSON.parse(read("kit/frame.json"));
+  // The window adds Quit only when the frame opens a File menu.
+  frame.commands.unshift(commands.find(command => command.id === "window.backup"));
   const html = read("shell.html").replace(/<link .*?>|<script defer.*?<\/script>/g, "")
-    .replace("{{ frame | tojson }}", read("kit/frame.json"))
+    .replace("{{ frame | tojson }}", JSON.stringify(frame))
     .replace("{% if standalone %} data-standalone{% endif %}", " data-workspace");
   let proof;
   for (const mode of ["dark", "light", "forced", "zoom"]) {
@@ -200,7 +202,8 @@ test("offline shell handles busy and native close, focus, failure, host changes 
       assert.equal(await button("Go back").count(), 0);
       assert.equal((await calls()).filter(c => c === "stop").length, 1);
       await button("Keep the app open").click();
-      await focus("0 warnings");
+      assert.equal(await page.evaluate(() => document.activeElement.id), "warnings");
+      await focus("Unknown warnings");
       if (zoom) {
         await page.locator("#lamp").focus();
         await key("Escape");
@@ -262,7 +265,7 @@ test("offline shell handles busy and native close, focus, failure, host changes 
       await key("Home");
       await focus("Inventory");
       await key("F5");
-      await page.locator("[role=tab]").first().focus();
+      await page.locator("#document [role=tab]").first().focus();
       await key("ArrowRight");
       await focus("Files");
       assert.deepEqual(await page.evaluate(() => peers), ["window.larger", "window.smaller", "window.setup", "inventory.scan"]);
@@ -277,7 +280,7 @@ test("offline shell handles busy and native close, focus, failure, host changes 
         await key("Escape");
       }
       for (const selector of ["input", "[data-terminal]"]) {
-        await page.locator(selector).focus();
+        await page.locator("#document").locator(selector).focus();
         await key("Control+q");
         assert.equal(await dialog.isVisible(), false);
       }
