@@ -21,7 +21,7 @@
   const owners = new Map();
   const polls = new Set();
 
-  /** A drawing the kit does not have. `mount(host, api)` gives `{update(value, meta), destroy()}`. */
+  /** A drawing the kit does not have. `mount(host, api)` gives `{update(value, meta)}`, and `destroy()` if it holds anything. */
   function view(name, mount) {
     if (typeof name !== "string" || !name || views.has(name) || typeof mount !== "function") {
       throw new TypeError("Invalid or duplicate view: " + name);
@@ -1460,7 +1460,7 @@
       function clean() {
         for (const part of children.values()) dispose(part);
         children.clear();
-        for (const fn of [() => view?.destroy(), ...released]) {
+        for (const fn of [() => view?.destroy?.(), ...released]) {
           try { fn(); }
           catch (error) { win.console.error("View cleanup failed.", error); }
         }

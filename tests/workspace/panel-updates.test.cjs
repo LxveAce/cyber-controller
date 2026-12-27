@@ -95,6 +95,32 @@ test("replies to a described panel", async t => {
 
   const warning = "This row changed while you pressed. Nothing was sent. Press again.";
   const stop = ".ws-run button", details = "td > button[data-offer]";
+  await check("a view with nothing to release closes without an error", async page => {
+    const said = [];
+    page.on("console", message => { if (message.type() === "error") said.push(message.text()); });
+    const shown = await page.evaluate(() => {
+      CCPanel.view("plain", node => ({update(value) { node.textContent = value; }}));
+      const command = {id: "say", family: "say", load: "press", request: [], result: {type: "record",
+        fields: [{name: "words", of: {type: "string", shown: {view: "plain"}}}]}};
+      const host = document.body.appendChild(document.createElement("section"));
+      let answered;
+      const panel = CCPanel.mounter({panels: [{name: "plain", commands: [command]}]}, "example", "plain")(host, {
+        requests: {}, revision: 1, live: {state: () => ({boards: []})},
+        registry: {commands: [{id: "say", confirmation: "none", dangerClass: ["READ"]}]},
+        onOutcome(take, stamp) {
+          answered = () => take({command: "say", stamp: stamp("say", {}),
+            outcome: {state: "done", result: {words: "Ready"}}});
+          return () => {};
+        }
+      });
+      answered();
+      const text = host.textContent;
+      panel.unmount();
+      return text;
+    });
+    assert.match(shown, /Ready/);
+    assert.deepEqual(said, []);
+  });
   await check("a held row action expires on stop, and a held stop still goes", async page => {
     await page.evaluate(() => {
       show([{...running(), open: {$offer: "edit", label: "Edit", fixed: {detail: "Alpha"}}}]);
