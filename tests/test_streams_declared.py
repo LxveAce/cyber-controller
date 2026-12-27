@@ -1,5 +1,7 @@
+import ast
 import json
 from dataclasses import replace
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -12,6 +14,7 @@ from src.core.field.alert import Alert
 from src.core.field.geo import TrackPoint
 from src.core.field.mesh import MeshPacket, MeshPeer
 from src.core.field.observation import Observation
+from src.core.geo import layers
 from tests.test_drive_recorder import Position, sighting
 
 
@@ -142,7 +145,7 @@ def test_store_follows_declarations(drive, monkeypatch):
     _declare(monkeypatch, _EXTRA, replace(streams.AIRCRAFT, name="planes", layers=("planes",)))
     assert store.append(session.id, "extra", [_POINT]) == 1
     assert store.read(session.id, "extra", 0, 1).rows == [_POINT]
-    store.write_snapshot(session.id, "planes", [{}])
+    store.write_snapshot(session.id, "planes", [{"icao": "AB1234"}])
     snapshot = store.read_snapshot(session.id, "planes")
     assert snapshot.damaged == 1
     store.keep_snapshot(session.id, "planes", snapshot.data)
@@ -176,6 +179,7 @@ def test_recovery_uses_only_declared_streams(drive, monkeypatch, declared):
         _declare(monkeypatch, _EXTRA)
     recorder.recover(store, session.id)
     if declared:
+        assert layers.points(store, layers.WORLD, ["extra"], session.id)["total"] == 1
         assert (folder / "extra.jsonl").is_file()
         assert store.read(session.id, "extra", 0, 1).rows == [_POINT]
     else:
@@ -217,3 +221,44 @@ def test_only_streams_with_a_view_hold_pending_rows_by_key(drive, monkeypatch):
     assert "raw" not in journal and "private" not in journal
     with pytest.raises(ValueError, match="invalid session stream"):
         store.read(session.id, "latest", 0, 1)
+
+
+def test_points_follow_declared_layers(drive, monkeypatch):
+    store, session = drive
+    with pytest.raises(ValueError, match="unknown layer"):
+        layers.points(store, layers.WORLD, ["extra"], session.id)
+    _declare(monkeypatch, _EXTRA)
+    store.append(session.id, "extra", [_POINT])
+    for kinds in (["extra"], []):
+        assert layers.points(store, layers.WORLD, kinds, session.id)["points"] == [
+            dict(kind="extra", session=session.id, label="New", lat=1, lon=2, time=10, count=1)
+        ]
+
+
+def test_derived_layer_uses_its_own_key(drive, monkeypatch):
+    store, session = drive
+    view = streams.Table(
+        "by_latitude", TrackPoint, lambda row: str(row["lat"]), of=_EXTRA,
+        at=_EXTRA.at, place=_EXTRA.place, layers=("latest",), layer=lambda row: "latest",
+    )
+    _declare(monkeypatch, _EXTRA, view)
+    store.append(session.id, "extra", [_POINT, dict(_POINT, lat=2), dict(_POINT, lon=3)])
+    result = layers.points(store, layers.WORLD, ["latest"], session.id)
+    assert [(p["lat"], p["lon"]) for p in result["points"]] == [(1, 3), (2, 2)]
+
+
+def test_only_existing_counts_sources_and_legacy_readers_name_files():
+    allowed = {
+        "exports.py": {168, 199},
+        "legacy_folder.py": {32, 36},
+        "recorder.py": {483, 675},
+        "report.py": {260, 290},
+        "service.py": {42, 43, 52, 110, 160, 169, 219, 231, 232, 235, 567},
+    }
+    core = Path(__file__).resolve().parents[1] / "src" / "core"
+    names = {"alerts", "observations", "aircraft", "mesh_nodes"}
+    for path in [*(core / "drive").rglob("*.py"), core / "geo" / "layers.py"]:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        lines = {node.lineno for node in ast.walk(tree)
+                 if isinstance(node, ast.Constant) and node.value in names}
+        assert lines <= allowed.get(path.name, set()), path.name

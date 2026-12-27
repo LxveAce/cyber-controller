@@ -2,12 +2,11 @@
 
 from math import isqrt
 
+from src.core.field import streams
 from src.core.field.codec import epoch, integer, latitude, longitude, pattern
 from src.core.map_tiles import lonlat_to_tile_frac
 
-
-_RADIOS = ("wifi", "ble", "bt")
-KINDS = (*_RADIOS, "aircraft", "mesh", "alert")
+KINDS = streams.layers()
 WORLD = (-90, -180, 90, 180)
 MAX_POINTS = 2000
 _BATCH = 4096
@@ -42,39 +41,38 @@ def _position(row, time):
         return None
 
 
+def _latest(rows, key):
+    latest = {}
+    for index, row in enumerate(rows):
+        if not isinstance(row, dict):
+            row = {}
+        identity = key(row)
+        # Replacing a value keeps its first position. Unidentified rows stand alone.
+        latest[index if identity is None else identity] = row
+    return latest.values()
+
+
 def _markers(store, session, kinds):
-    if kinds.intersection(_RADIOS):
-        for row in _rows(store, session, "observations"):
-            kind = row.get("kind")
-            if kind in _RADIOS and kind in kinds:
-                yield kind, row, row.get("heard_at"), row.get("name") or row.get("address")
-    if "aircraft" in kinds:
-        for row in _rows(store, session, "aircraft"):
-            if row.get("position_valid") is True:
-                yield "aircraft", row, row.get("pos_time"), row.get("callsign") or row.get("icao")
-    if "mesh" in kinds:
-        for row in _rows(store, session, "mesh_nodes"):
-            pos = row.get("reported")
-            if isinstance(pos, dict):
-                yield "mesh", pos, pos.get("time"), row.get("name") or row.get("node_id")
-    if "alert" in kinds:
-        latest = {}
-        for index, row in enumerate(_rows(store, session, "alerts")):
-            if not isinstance(row, dict):
-                row = {}
-            alert_id = row.get("id")
-            key = alert_id if isinstance(alert_id, str) and alert_id else index
-            latest[key] = row
-        for row in latest.values():
-            yield "alert", row.get("receiver"), row.get("time_utc"), row.get("label")
+    for entry in streams.declared():
+        if not kinds.intersection(entry.layers):
+            continue
+        if isinstance(entry, streams.Table) and entry.of is not None:
+            rows = _latest(_rows(store, session, entry.of.name), entry.key)
+        else:
+            rows = _rows(store, session, entry.name)
+        for row in rows:
+            kind = entry.layer(row)
+            if kind in kinds:
+                yield kind, entry.place(row), entry.at(row), entry.label(row)
 
 
 def points(store, bbox, kinds, session, limit=MAX_POINTS) -> dict:
     south, west, north, east = bbox
     if not (latitude(south) < latitude(north) and longitude(west) < longitude(east)):
         raise ValueError("invalid bounds")
-    kinds = set(kinds or KINDS)
-    if kinds.difference(KINDS):
+    allowed = streams.layers()
+    kinds = set(kinds or allowed)
+    if kinds.difference(allowed):
         raise ValueError("unknown layer")
     limit = min(integer(limit, low=1), MAX_POINTS)
     columns = isqrt(limit)
@@ -146,7 +144,7 @@ def _route(store, session):
     stride = 1
     total = 0
     last = None
-    for row in _rows(store, session, "track"):
+    for row in _rows(store, session, streams.TRACK.name):
         point = _position(row, row.get("time_utc"))
         if not point:
             continue
@@ -172,7 +170,7 @@ def tracks(store, session, icao=None) -> dict:
             if route["points"]:
                 result.append(route)
         else:
-            for row in _rows(store, sid, "aircraft"):
+            for row in _rows(store, sid, streams.AIRCRAFT.name):
                 if row.get("icao") == icao:
                     samples = _samples(row)
                     if samples:
