@@ -39,7 +39,6 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - Changing the web password now disconnects a device even if its page reported that it had already left.
 - With safety warnings turned off, an automatic rule could send a dangerous command that a nearby device had put in its own name. The name is now checked whatever your warning settings are. A rule that uses the name skips a device whose name reads as a dangerous command, and that can be an ordinary name with such a word inside it. Your other rules fire as before.
 - Settings > Help opens the workspace guide automatically. You can now read all ten previously disabled topics offline.
-- Drive saves the first readings while an input is still starting. The next start recovers interrupted recordings that have data but no session file.
 - Drive saves the first readings while an input is still starting. The next start recovers saved rows even if the session file or journal was interrupted. Drive skips a locked recording and tries again at the next start.
 - A refused Drive start no longer leaves a blank recording. Drive tells you if it kept a recording or could not confirm that it saved the recording and stopped the inputs.
 - The map shows each Drive alert once, at its latest recorded position.
