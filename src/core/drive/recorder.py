@@ -17,7 +17,7 @@ from threading import Event, Lock, Thread
 from uuid import uuid4
 
 from src.core.alerts.evidence_log import EvidenceLog
-from src.core.field import files
+from src.core.field import files, streams
 from src.core.field.aircraft import Aircraft
 from src.core.field.alert import Alert
 from src.core.field.codec import Page, integer
@@ -191,7 +191,6 @@ class _Part:
         return [dict(obs.to_json(), seq=i) for i, obs in enumerate(rows, offset + 1)]
 
 
-_STREAMS = {"observations": Observation, "alerts": Alert, "mesh_packets": MeshPacket, "track": TrackPoint}
 _WRITE_ERROR = "Cannot save the recording."
 _UNREAD_SUFFIX = " could not be read. The rest are in use."
 _EXTRA_SUFFIX = " only in the local backup."
@@ -200,6 +199,19 @@ _JOURNAL_COPY = " The original journal is saved as a .bak file in this drive fol
 _SNAPSHOT_LIMIT = 20_000
 _BATTERY = "Low battery. Recording saved."
 _BATTERY_ERROR = "Low battery. Save failed."
+
+
+def _journal_streams() -> tuple[streams.Stream, ...]:
+    return tuple(entry for entry in streams.declared()
+                 if isinstance(entry, streams.Stream) and entry.record is not None and not entry.private)
+
+
+def _has_table(stream: streams.Stream) -> bool:
+    return any(isinstance(entry, streams.Table) and entry.of is stream for entry in streams.declared())
+
+
+def _pending_rows():
+    return {entry.name: {} if _has_table(entry) else [] for entry in _journal_streams()}
 
 
 def _journal(store, session_id):
@@ -227,7 +239,7 @@ def _append_missing(store, session_id, stream, cursor, rows):
 
 def drive_evidence(store: SessionStore, session_id: str) -> EvidenceLog:
     """Original sightings live with the drive, independent of display checkpoints."""
-    return EvidenceLog(store.session_dir(session_id) / "evidence.jsonl")
+    return EvidenceLog(store.session_dir(session_id) / f"{streams.EVIDENCE.name}.jsonl")
 
 
 def latest_alerts(store: SessionStore, session_id: str) -> list[Alert]:
@@ -235,7 +247,7 @@ def latest_alerts(store: SessionStore, session_id: str) -> list[Alert]:
     latest = {}
     cursor = 0
     while True:
-        page = store.read(session_id, "alerts", cursor, 10_000)
+        page = store.read(session_id, streams.ALERTS.name, cursor, 10_000)
         for row in page.rows:
             try:
                 alert = Alert.from_json(row)
@@ -291,7 +303,7 @@ def _restore_parts(store, session):
         if rows:
             cursor = (rows[0]["seq"] or offset + 1) - 1
             try:
-                _append_missing(store, session.id, "observations", cursor, rows)
+                _append_missing(store, session.id, streams.OBSERVATIONS.name, cursor, rows)
             except ValueError:
                 logging.getLogger(__name__).warning(
                     "Drive %s has conflicting rows. Kept the original file separately.", session.id, exc_info=True)
@@ -309,7 +321,7 @@ def _restore_parts(store, session):
     sources = {}
     cursor = 0
     while True:
-        page = store.read(session.id, "observations", cursor, 10_000)
+        page = store.read(session.id, streams.OBSERVATIONS.name, cursor, 10_000)
         for row in page.rows:
             try:
                 obs = Observation.from_json(row)
@@ -333,18 +345,20 @@ def _replay_journal(store, id, data, restore_parts):
     saved = DriveSession.from_json(record["session"])
     if saved.id != id or saved.origin == "import":
         raise ValueError("wrong session")
-    if any(not isinstance(record[name], list) for name in _STREAMS):
+    entries = _journal_streams()
+    if any(not isinstance(record[entry.name], list) for entry in entries):
         raise ValueError("invalid journal stream")
     damaged = 0
-    for name, kind in _STREAMS.items():
+    for entry in entries:
+        name = entry.name
         cursor = integer(record["cursors"][name])
         rows = record[name]
-        if restore_parts and name == "observations":
+        if restore_parts and entry.selects:
             rows = _journal_observations(store, saved, rows)
         readable = []
         for row in rows:
             try:
-                item = kind.from_json(row).to_json()
+                item = entry.record.from_json(row).to_json()
                 _encode(item)
             except (ValueError, RecursionError):
                 damaged += 1
@@ -482,26 +496,26 @@ class DriveRecorder:
         self._last_fix = None
         self._dirty = False
         self._settle_at = math.inf
-        self._aircraft = _snapshot(_SNAPSHOT_LIMIT)
-        self._nodes = _snapshot(_SNAPSHOT_LIMIT)
-        self._pending = {key: {} if key == "alerts" else [] for key in _STREAMS}
+        self._snapshots = {name: _snapshot(_SNAPSHOT_LIMIT) for name in streams.snapshots()}
+        self._pending = _pending_rows()
         self._alert_versions: dict[str, tuple[int, float]] = {}
         self._parts = list(session.parts)
         index = max((part.index for part in self._parts), default=0) + 1
         self._part = _Part(index, policy, prefs)
-        self._cursors = dict.fromkeys(_STREAMS, 0)
+        self._cursors = dict.fromkeys(self._pending, 0)
         self._stored = self._counts["rows"]
         self._offset = self._stored
         self._battery_due = False
         self._batch = None
         extra = 0
         if session.state != "waiting" or session.parts:
-            for stream in _STREAMS:
+            for entry in _journal_streams():
+                stream = entry.name
                 cursor = 0
                 while True:
                     page = store.read(session.id, stream, cursor, 10_000)
                     damaged += page.dropped
-                    if stream == "alerts":
+                    if entry.record is Alert:
                         for row in page.rows:
                             try:
                                 alert = Alert.from_json(row)
@@ -513,7 +527,7 @@ class DriveRecorder:
                     if len(page.rows) < 10_000:
                         break
                 self._cursors[stream] = cursor
-            for stream, table in (("aircraft", self._aircraft), ("mesh_nodes", self._nodes)):
+            for stream, table in self._snapshots.items():
                 snapshot = store.read_snapshot(session.id, stream)
                 unique = dict(snapshot.rows)
                 for key, row in islice(unique.items(), _SNAPSHOT_LIMIT):
@@ -545,7 +559,7 @@ class DriveRecorder:
         self._held = held
         if not held:
             store.save(self.session)
-        self.evidence = EvidenceLog(store.folder(session.id) / "evidence.jsonl")
+        self.evidence = EvidenceLog(store.folder(session.id) / f"{streams.EVIDENCE.name}.jsonl")
         with self._active_lock:
             self._active[store, session.id] = self
         try:
@@ -578,13 +592,13 @@ class DriveRecorder:
             else:
                 fix = None
         with self._lock:
-            if self._stop.is_set() or not self._room("observations"):
+            if self._stop.is_set() or not self._room(streams.OBSERVATIONS.name):
                 return
             self._counts[obs.kind] += 1
             self._counts["unplaced" if obs.lat is None else "placed"] += 1
             seq = self._counts["placed"] + self._counts["unplaced"]
             obs = obs.kept_as(session_id=self.session.id, seq=seq)
-            self._pending["observations"].append(obs)
+            self._pending[streams.OBSERVATIONS.name].append(obs)
             self._recent.add(obs.to_json())
             self._track(fix)
             # A delayed observation can be unplaced even while the current fix is good.
@@ -609,28 +623,30 @@ class DriveRecorder:
                     self._track(fix)
 
     def _track(self, fix):
-        if fix is not None and self._last_fix != fix.time_utc and self._room("track"):
+        if fix is not None and self._last_fix != fix.time_utc and self._room(streams.TRACK.name):
             self._last_fix = fix.time_utc
-            self._pending["track"].append(TrackPoint(
+            self._pending[streams.TRACK.name].append(TrackPoint(
                 fix.time_utc, fix.lat, fix.lon, fix.alt_m, fix.speed_mps, fix.accuracy_m
             ).to_json())
 
     def on_aircraft(self, a: Aircraft):
         with self._lock:
             if not self._stop.is_set():
-                self._aircraft.put(a.icao, a.to_json())
+                row = a.to_json()
+                self._snapshots[streams.AIRCRAFT.name].put(streams.AIRCRAFT.key(row), row)
                 self._dirty = True
 
     def on_mesh_node(self, n: MeshPeer):
         with self._lock:
             if not self._stop.is_set():
-                self._nodes.put((n.network, n.node_id.lower()), n.to_json())
+                row = n.to_json()
+                self._snapshots[streams.MESH_NODES.name].put(streams.MESH_NODES.key(row), row)
                 self._dirty = True
 
     def on_mesh_packet(self, p: MeshPacket):
         with self._lock:
-            if not self._stop.is_set() and self._room("mesh_packets"):
-                self._pending["mesh_packets"].append(p.to_json())
+            if not self._stop.is_set() and self._room(streams.MESH_PACKETS.name):
+                self._pending[streams.MESH_PACKETS.name].append(p.to_json())
 
     def on_alert(self, alert: Alert):
         self._queue_alert(alert, update_only=False)
@@ -650,8 +666,8 @@ class DriveRecorder:
                 return False
 
             # Only the pending batch can change. Later revisions append under the same id.
-            rows = self._pending["alerts"]
-            if alert.id not in rows and not self._room("alerts"):
+            rows = self._pending[streams.ALERTS.name]
+            if alert.id not in rows and not self._room(streams.ALERTS.name):
                 return False
             rows[alert.id] = dict(alert.to_json(), session_id=self.session.id)
             self._alert_versions[alert.id] = (alert.count, alert.last_seen)
@@ -684,14 +700,14 @@ class DriveRecorder:
                 self._warn("storage", "Recording may be incomplete.", lasting=True)
 
     def _totals(self):
-        return dict(self._counts, aircraft=self._aircraft.stats()["count"],
-                    mesh=self._nodes.stats()["count"],
-                    dropped=self._counts["dropped"] + self._nodes.retired + self._aircraft.retired)
+        return dict(self._counts, aircraft=self._snapshots[streams.AIRCRAFT.name].stats()["count"],
+                    mesh=self._snapshots[streams.MESH_NODES.name].stats()["count"],
+                    dropped=self._counts["dropped"] + sum(t.retired for t in self._snapshots.values()))
 
     def counters(self) -> dict:
         with self._lock:
             return dict(self._totals(), stored=self._stored,
-                        pending=len(self._pending["observations"]) + self._counts["rows"] - self._stored)
+                        pending=len(self._pending[streams.OBSERVATIONS.name]) + self._counts["rows"] - self._stored)
 
     def recent(self, cursor, limit) -> Page:
         page = self._recent.since(integer(cursor))
@@ -795,14 +811,15 @@ class DriveRecorder:
     def _prepare(self, state):
         with self._lock:
             batch = self._pending
-            self._pending = {key: {} if key == "alerts" else [] for key in _STREAMS}
+            self._pending = _pending_rows()
             self._dirty = False
             counts = self._totals()
-            planes = self._aircraft.rows()
-            nodes = self._nodes.rows()
-        batch["alerts"] = list(batch["alerts"].values())
+            snapshots = {name: table.rows() for name, table in self._snapshots.items()}
+        for name, rows in batch.items():
+            if isinstance(rows, dict):
+                batch[name] = list(rows.values())
         parts = []
-        for obs in batch["observations"]:
+        for obs in batch[streams.OBSERVATIONS.name]:
             self._part.add(obs)
             if self._part.ready():
                 parts.append(self._part)
@@ -816,11 +833,11 @@ class DriveRecorder:
                 self._part.rows.extend(track.settle(now))
                 if track.pending_high or track.pending_low:
                     self._settle_at = min(self._settle_at, track.heard + 120)
-        batch["observations"] = []
-        return batch, parts, counts, planes, nodes, state
+        batch[streams.OBSERVATIONS.name] = []
+        return batch, parts, counts, snapshots, state
 
     def _save(self, retry=False):
-        batch, parts, counts, planes, nodes, state = self._batch
+        batch, parts, counts, snapshots, state = self._batch
         session_id = self.session.id
         journal = _journal(self.store, session_id)
         manifest = list(self._parts)
@@ -843,9 +860,9 @@ class DriveRecorder:
             if not is_live:
                 offset += len(selected)
         counts["rows"] = self._offset + len(rows)
-        batch["observations"] = rows[self._stored - self._offset:]
-        self.store.write_snapshot(session_id, "aircraft", planes)
-        self.store.write_snapshot(session_id, "mesh_nodes", nodes)
+        batch[streams.OBSERVATIONS.name] = rows[self._stored - self._offset:]
+        for name, snapshot in snapshots.items():
+            self.store.write_snapshot(session_id, name, snapshot)
         warnings = [w for w in self.warnings() if w.text not in (_WRITE_ERROR, _BATTERY_ERROR)]
         if self._battery_due:
             saved = DriveWarning("source", _BATTERY, time.time(), False, False)
@@ -855,9 +872,10 @@ class DriveRecorder:
                           warnings=tuple(warnings))
         files.atomic_write(journal, _encode(dict(batch, session=session.to_json(), cursors=self._cursors)))
         cursors = dict(self._cursors)
-        for stream in _STREAMS:
+        for entry in _journal_streams():
+            stream = entry.name
             # Representative endpoints can still change until the part closes.
-            end = len(batch[stream]) - (active if stream == "observations" else 0)
+            end = len(batch[stream]) - (active if entry.selects else 0)
             pending = batch[stream][:end]
             if retry:
                 cursors[stream] = _append_missing(self.store, session_id, stream, cursors[stream], pending)
@@ -880,7 +898,7 @@ class DriveRecorder:
     def _heard(self) -> bool:
         # Position sampling can run before any input has agreed to start.
         return (any(self._totals().values())
-                or any(rows for name, rows in self._pending.items() if name != "track")
+                or any(rows for name, rows in self._pending.items() if name != streams.TRACK.name)
                 or any(item.warning.lasting for item in self._warnings.values())
                 or any((self.evidence.saved, self.evidence.dropped, self.evidence.errors)))
 

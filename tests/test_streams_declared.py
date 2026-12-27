@@ -1,14 +1,18 @@
+import json
 from dataclasses import replace
+from unittest.mock import Mock
 
 import pytest
 
+from src.core.drive import recorder
+from src.core.drive.store import SessionStore
 from src.core.field import streams
 from src.core.field.aircraft import Aircraft
 from src.core.field.alert import Alert
 from src.core.field.geo import TrackPoint
 from src.core.field.mesh import MeshPacket, MeshPeer
 from src.core.field.observation import Observation
-from tests.test_drive_recorder import sighting
+from tests.test_drive_recorder import Position, sighting
 
 
 def test_declared_order_and_layers():
@@ -72,3 +76,144 @@ def test_keys_and_raw_marker_fields():
     assert peer.label({"node_id": "AB123456"}) == "AB123456"
     assert peer.place({"reported": []}) is peer.at({}) is None
     assert peer.at({"reported": {"time": "bad"}}) == "bad"
+
+
+@pytest.fixture
+def drive(tmp_path, monkeypatch):
+    monkeypatch.setattr(recorder, "Thread", Mock())
+    store = SessionStore(tmp_path)
+    return store, store.create("live", "Survey")
+
+
+def test_store_permissions(drive):
+    store, session = drive
+    append = {"observations", "track", "mesh_packets", "alerts"}
+    snapshot = {"aircraft", "mesh_nodes"}
+    for name in append | snapshot | {"evidence", "latest_alerts", "unknown"}:
+        if name in append:
+            assert store.append(session.id, name, [{}]) == 1
+        else:
+            with pytest.raises(ValueError, match="invalid session stream"):
+                store.append(session.id, name, [])
+        if name in snapshot:
+            assert store.write_snapshot(session.id, name, [{}]) == 1
+        else:
+            for method, args in ((store.write_snapshot, ([],)), (store.read_snapshot, ()),
+                                 (store.keep_snapshot, (b"source",))):
+                with pytest.raises(ValueError, match="invalid session stream"):
+                    method(session.id, name, *args)
+        if name in append | snapshot:
+            assert store.read(session.id, name, 0, 1).rows == [{}]
+        else:
+            with pytest.raises(ValueError, match="invalid session stream"):
+                store.read(session.id, name, 0, 1)
+
+
+def test_journal_and_stored_numbers(drive):
+    store, session = drive
+    live = recorder.DriveRecorder(store, session, None, {}, None)
+    for i, signal in enumerate((-60, -55, -40)):
+        live.on_observation(replace(sighting(100 + i, rssi=signal), lat=1, lon=2))
+    assert [row["seq"] for row in live.recent(0, 10).rows] == [1, 2, 3]
+    live.finish(True)
+    journal = json.loads((store.session_dir(session.id) / "journal.json").read_bytes())
+    order = ["observations", "alerts", "mesh_packets", "track"]
+    assert list(journal) == [*order, "session", "cursors"]
+    assert list(journal["cursors"]) == order
+    stored = store.read(session.id, "observations", 0, 10).rows
+    assert [(row["heard_at"], row["seq"]) for row in stored] == [(100, 1), (102, 2)]
+
+
+def _declare(monkeypatch, *extra):
+    entries = streams.declared()
+    monkeypatch.setattr(streams, "declared", lambda: (*entries, *extra))
+    streams.check()
+
+
+_EXTRA = streams.Stream(
+    "extra", TrackPoint, at=lambda row: row["time_utc"], place=lambda row: row,
+    layers=("extra",), layer=lambda row: "extra", label=lambda row: "New",
+)
+_POINT = TrackPoint(10, 1, 2, None, None, None).to_json()
+
+
+def test_store_follows_declarations(drive, monkeypatch):
+    store, session = drive
+    _declare(monkeypatch, _EXTRA, replace(streams.AIRCRAFT, name="planes", layers=("planes",)))
+    assert store.append(session.id, "extra", [_POINT]) == 1
+    assert store.read(session.id, "extra", 0, 1).rows == [_POINT]
+    store.write_snapshot(session.id, "planes", [{}])
+    snapshot = store.read_snapshot(session.id, "planes")
+    assert snapshot.damaged == 1
+    store.keep_snapshot(session.id, "planes", snapshot.data)
+    assert store.kept_snapshots(session.id)
+
+
+def test_recorder_follows_declaration_order(drive, monkeypatch):
+    store, session = drive
+    entries = streams.declared()
+    monkeypatch.setattr(streams, "declared", lambda: (_EXTRA, *reversed(entries)))
+    live = recorder.DriveRecorder(store, session, None, {}, None)
+    live.finish(True)
+    journal = json.loads((store.session_dir(session.id) / "journal.json").read_bytes())
+    order = ["extra", "track", "mesh_packets", "alerts", "observations"]
+    assert list(journal) == [*order, "session", "cursors"]
+    assert list(journal["cursors"]) == order
+
+
+@pytest.mark.parametrize("declared", [False, True])
+def test_recovery_uses_only_declared_streams(drive, monkeypatch, declared):
+    store, session = drive
+    live = recorder.DriveRecorder(store, session, None, {}, None)
+    live.checkpoint()
+    folder = store.session_dir(session.id)
+    journal = folder / "journal.json"
+    data = json.loads(journal.read_bytes())
+    data["extra"] = [_POINT]
+    data["cursors"]["extra"] = 0
+    journal.write_text(json.dumps(data), encoding="utf-8")
+    if declared:
+        _declare(monkeypatch, _EXTRA)
+    recorder.recover(store, session.id)
+    if declared:
+        assert (folder / "extra.jsonl").is_file()
+        assert store.read(session.id, "extra", 0, 1).rows == [_POINT]
+    else:
+        assert not (folder / "extra.jsonl").exists()
+        with pytest.raises(ValueError, match="invalid session stream"):
+            store.append(session.id, "extra", [_POINT])
+        with pytest.raises(ValueError, match="invalid session stream"):
+            store.read(session.id, "extra", 0, 1)
+
+
+@pytest.mark.parametrize("air,accuracy", [(False, 5), (True, 55)])
+def test_placed_row_keeps_altitude_and_air_accuracy(drive, air, accuracy):
+    store, session = drive
+    position = Mock(spec=["nearest"])
+    position.nearest.return_value = replace(Position(0).nearest(100), alt_m=321)
+    live = recorder.DriveRecorder(store, session, position, {}, None)
+    obs = sighting(100)
+    live.on_observation(replace(obs, source=replace(obs.source, air=air)))
+    live.finish(True)
+    row, = store.read(session.id, "observations", 0, 1).rows
+    assert row["alt_m"] == 321
+    assert row["accuracy_m"] == accuracy
+
+
+def test_only_streams_with_a_view_hold_pending_rows_by_key(drive, monkeypatch):
+    store, session = drive
+    view = streams.Table("latest", TrackPoint, lambda row: "one", of=_EXTRA)
+    _declare(monkeypatch, _EXTRA, view, streams.Stream("raw", None),
+             streams.Stream("private", TrackPoint, private=True))
+    live = recorder.DriveRecorder(store, session, None, {}, None)
+    for _ in range(2):
+        assert live._pending["extra"] == {}
+        live._pending["extra"]["one"] = _POINT
+        live.checkpoint()
+    live.finish(True)
+    assert store.read(session.id, "extra", 0, 10).rows == [_POINT, _POINT]
+    assert store.append(session.id, "raw", [{}]) == 1
+    journal = json.loads((store.session_dir(session.id) / "journal.json").read_bytes())
+    assert "raw" not in journal and "private" not in journal
+    with pytest.raises(ValueError, match="invalid session stream"):
+        store.read(session.id, "latest", 0, 1)

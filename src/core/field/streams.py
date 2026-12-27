@@ -125,6 +125,10 @@ def stream(name: str) -> Stream | Table:
     raise KeyError(name)
 
 
+def snapshots() -> dict[str, Table]:
+    return {entry.name: entry for entry in declared() if isinstance(entry, Table) and entry.of is None}
+
+
 def layers() -> tuple[str, ...]:
     return tuple(kind for entry in declared() for kind in entry.layers)
 

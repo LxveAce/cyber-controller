@@ -18,23 +18,24 @@ from threading import RLock
 from typing import NamedTuple
 
 from src.core import install, kept_files
-from src.core.field import files
-from src.core.field.aircraft import Aircraft
+from src.core.field import files, streams
 from src.core.field.codec import Page, filename, integer, pattern
 from src.core.field.drive import DriveSession
-from src.core.field.mesh import MeshPeer
 from src.core.field.source import FileKind, SourceFile
 
-_APPEND = {"observations", "track", "mesh_packets", "alerts"}
-_SNAPSHOTS = {
-    "aircraft": (Aircraft, lambda plane: plane.icao),
-    "mesh_nodes": (MeshPeer, lambda peer: (peer.network, peer.node_id.lower())),
-}
-_STREAMS = _APPEND | _SNAPSHOTS.keys()
 _BACKUP = re.compile(r"([a-z_]+)\.([1-9][0-9]*)\.bak", re.IGNORECASE | re.ASCII)
-_RECORDING_FILES = {"journal.json", "evidence.jsonl", *(f"{s}.jsonl" for s in _STREAMS)}
 _PART = re.compile(r"part-([0-9]{5,})\.jsonl")
 _session_id = pattern(r"[0-9]{8}-[0-9]{6}(?:-[0-9]+)?")
+
+
+def _appendable() -> set[str]:
+    return {entry.name for entry in streams.declared()
+            if isinstance(entry, streams.Stream) and not entry.private}
+
+
+def _recording_files() -> set[str]:
+    names = {entry.name for entry in streams.declared() if isinstance(entry, streams.Stream)}
+    return {"journal.json", *(f"{name}.jsonl" for name in names | streams.snapshots().keys())}
 
 
 def _child(parent: Path, name: str) -> Path:
@@ -200,9 +201,10 @@ class SessionStore:
 
     def _restore_manifest(self, id):
         folder = self.folder(id)
+        recording = _recording_files()
         if not any(
             not p.is_symlink() and p.is_file() and p.stat().st_size
-            for p in folder.iterdir() if p.name in _RECORDING_FILES or _PART.fullmatch(p.name)
+            for p in folder.iterdir() if p.name in recording or _PART.fullmatch(p.name)
         ):
             raise FileNotFoundError("no recording")
         started = datetime.strptime(id[:15], "%Y%m%d-%H%M%S").replace(tzinfo=UTC)
@@ -223,8 +225,9 @@ class SessionStore:
             session = self.load(id)
         except (FileNotFoundError, json.JSONDecodeError, UnicodeDecodeError):
             folder = self.folder(id)
+            recording = _recording_files()
             if not folder.is_dir() or not any(
-                p.name in _RECORDING_FILES or _PART.fullmatch(p.name) for p in folder.iterdir()
+                p.name in recording or _PART.fullmatch(p.name) for p in folder.iterdir()
             ):
                 raise
         else:
@@ -275,7 +278,7 @@ class SessionStore:
     def append(self, id: str, stream: str, rows: list[dict]) -> int:
         lines = [_line(row) for row in rows]
         with self._io:
-            path = self._stream(id, stream, _APPEND)
+            path = self._stream(id, stream, _appendable())
             if not lines:
                 return 0
             if _torn_tail(path):
@@ -284,12 +287,13 @@ class SessionStore:
 
     def read_snapshot(self, id: str, stream: str) -> Snapshot:
         with self._io:
-            path = self._stream(id, stream, _SNAPSHOTS)
+            snapshots = streams.snapshots()
+            path = self._stream(id, stream, snapshots)
             try:
                 data = path.read_bytes()
             except FileNotFoundError:
                 return Snapshot([], 0, b"")
-        record, key = _SNAPSHOTS[stream]
+        table = snapshots[stream]
         rows = []
         damaged = 0
         for line in BytesIO(data):
@@ -298,13 +302,17 @@ class SessionStore:
                 damaged += 1
                 continue
             try:
-                item = record.from_json(row)
+                if table.record is not None:
+                    table.record.from_json(row)
+                key = table.key(row)
+                if key is None:
+                    raise ValueError("missing snapshot key")
                 # A later save must also be able to write fields the reader ignores.
                 _line(row).encode()
             except (ValueError, RecursionError):
                 damaged += 1
                 continue
-            rows.append((key(item), row))
+            rows.append((key, row))
         return Snapshot(rows, damaged, data)
 
     def keep_snapshot(self, id: str, stream: str, data: bytes) -> None:
@@ -312,7 +320,7 @@ class SessionStore:
             if stream == "journal":
                 folder = self.session_dir(id)
             else:
-                folder = self._stream(id, stream, _SNAPSHOTS).parent
+                folder = self._stream(id, stream, streams.snapshots()).parent
             taken = set()
             for path in folder.iterdir():
                 match = _BACKUP.fullmatch(path.name)
@@ -330,9 +338,10 @@ class SessionStore:
 
     def kept_snapshots(self, id: str, *, newer_than: int | None = None) -> bool:
         with self._io:
+            snapshots = streams.snapshots()
             for path in self.session_dir(id).iterdir():
                 match = _BACKUP.fullmatch(path.name)
-                if not match or match[1].lower() not in _SNAPSHOTS:
+                if not match or match[1].lower() not in snapshots:
                     continue
                 if not path.is_symlink() and path.is_file():
                     if newer_than is None or path.stat().st_mtime_ns > newer_than:
@@ -342,14 +351,14 @@ class SessionStore:
     def write_snapshot(self, id: str, stream: str, rows: list[dict]) -> int:
         data = "".join(_line(row) + "\n" for row in rows).encode()
         with self._io:
-            files.atomic_write(self._stream(id, stream, _SNAPSHOTS), data)
+            files.atomic_write(self._stream(id, stream, streams.snapshots()), data)
         return len(rows)
 
     def read(self, id: str, stream: str, cursor: int, limit: int) -> Page:
         integer(cursor)
         integer(limit, low=1)
         with self._io:
-            path = self._stream(id, stream, _STREAMS)
+            path = self._stream(id, stream, _appendable() | streams.snapshots().keys())
             return _read_page(path, cursor, limit)
 
     def add_original(self, id: str, name: str, data: bytes) -> SourceFile:
