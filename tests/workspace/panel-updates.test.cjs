@@ -96,7 +96,7 @@ test("replies to a described panel", async t => {
   for (const mode of ["sideways scroll", "320 pixels", "filter", "sort past viewport", "edit",
                       "failed read", "held order"]) {
     await check("STOP keeps its board and job after " + mode, async page => {
-      await page.setViewportSize({width: mode === "320 pixels" ? 320 : 520, height: 800});
+      await page.setViewportSize({width: mode === "320 pixels" || mode === "sideways scroll" ? 320 : 800, height: 800});
       await page.evaluate(mode => {
         const list = [running("Zulu", "job1"), ...rows.slice(1)];
         reply(answer(list, mode === "failed read" ? 500 : list.length));
@@ -198,6 +198,46 @@ test("replies to a described panel", async t => {
     await page.locator(stop).click();
     assert.deepEqual(await page.evaluate(() => sent), []);
     assert.equal(await page.locator(".cc-table .ws-warning").innerText(), warning);
+  });
+
+  await check("a change at the button before dispatch cancels the press", async page => {
+    await page.evaluate(() => {
+      show([running()]);
+      document.querySelector(".ws-run button").addEventListener("click", () => {
+        show([running("Charlie", "job2")]);
+      }, {capture: true, once: true});
+    });
+    await page.locator(stop).click();
+    assert.deepEqual(await page.evaluate(() => sent), []);
+    assert.equal(await page.locator(".cc-table .ws-warning").innerText(), warning);
+  });
+
+  await check("a returning job cannot revive an earlier press", async page => {
+    await page.evaluate(() => show([running()]));
+    await page.locator(stop).hover();
+    await page.mouse.down();
+    await page.evaluate(() => { show([]); show([running()]); });
+    await page.mouse.up();
+    await page.clock.runFor(1);
+    assert.deepEqual(await page.evaluate(() => sent), []);
+    assert.equal(await page.locator(".cc-table .ws-warning").innerText(), warning);
+  });
+
+  await check("a partial server filter keeps STOP until the board reports the job ended", async page => {
+    await page.evaluate(() => {
+      reply(answer([running(), rows[1]], 800));
+      window.next = answer([rows[1]], 1);
+      window.next.result.items.all = 800;
+    });
+    await page.locator("input[type=search]").fill("Row 1");
+    await page.clock.runFor(301);
+    assert.equal(await page.evaluate(() => first()), "Row 1");
+    assert.equal(await page.locator(stop).count(), 1);
+    await page.locator(stop).click();
+    assert.deepEqual(await page.evaluate(() => sent.at(-1)), {id: "stop", request: {detail: "Alpha/job1"}});
+    await page.clock.runFor(1);
+    await page.evaluate(() => reply(answer([rows[0]], 800)));
+    assert.equal(await page.locator(stop).count(), 0);
   });
 
   await check("a lost poll retries the original read after an edit and caps its delay", async page => {
