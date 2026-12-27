@@ -4,12 +4,18 @@ import json
 from datetime import UTC, datetime
 from itertools import islice
 
+from src.core.field.codec import export_epoch
 from src.core.field.drive import DriveSession
 from src.core.field.geo import TrackPoint
 from src.core.field.observation import Observation
 from src.core.field.source import FileKind
 from src.core.wardrive import (
-    WIGLE_HEADER, WIGLE_NUMERIC, _xml_text, csv_line, to_wigle_row_full, wigle_preamble,
+    WIGLE_HEADER,
+    WIGLE_NUMERIC,
+    _xml_text,
+    csv_line,
+    to_wigle_row_full,
+    wigle_preamble,
 )
 
 from . import summary_csv
@@ -17,7 +23,7 @@ from .board_feed import session_ports
 from .store import SessionStore
 
 
-def _records(store, session_id, stream, record, damaged=None):
+def _records(store, session_id, stream, record, damaged=None, *, date_field: str | None = None):
     cursor = 0
     while True:
         page = store.read(session_id, stream, cursor, 4096)
@@ -26,6 +32,8 @@ def _records(store, session_id, stream, record, damaged=None):
         for row in page.rows:
             try:
                 item = record.from_json(row)
+                if date_field is not None:
+                    export_epoch(getattr(item, date_field))
             except ValueError:
                 if damaged is None:
                     raise
@@ -150,8 +158,10 @@ def export(store: SessionStore, id: str, fmt: str,
 
     session = store.load(id)
     damaged = Counter() if part is None else None
-    observations = _records(store, id, "observations", Observation, damaged)
-    track = _records(store, id, "track", TrackPoint, damaged)
+    observations = _records(store, id, "observations", Observation, damaged,
+                            date_field="heard_at" if fmt in ("wigle", "summary") else None)
+    track = _records(store, id, "track", TrackPoint, damaged,
+                     date_field="time_utc" if fmt == "gpx" else None)
 
     def attachment(name, text, mime):
         return name, text.encode(), mime, damaged.total() if damaged is not None else None

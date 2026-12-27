@@ -1,6 +1,11 @@
+import csv
+import gzip
 import json
 from dataclasses import replace
+from datetime import datetime
+from io import BytesIO, StringIO
 from unittest.mock import Mock, patch
+from zipfile import ZipFile
 
 import pytest
 
@@ -363,3 +368,70 @@ def test_clean_snapshots_still_take_live_updates(drive, snapshots):
         first, last = rows(path)
         assert first["future"] and last["last_seen"] == 30
     assert not list(drive.folder.glob("*.bak"))
+
+
+def download(drive, stream):
+    fmt = "aircraft" if stream == "aircraft" else "mesh"
+    return drive.client.get(drive.path + "/export?format=" + fmt)
+
+
+def contents(response):
+    with ZipFile(BytesIO(response.data)) as archive:
+        table, snapshot = sorted(archive.namelist())
+        data = json.loads(gzip.decompress(archive.read(snapshot)))
+        return list(csv.reader(StringIO(archive.read(table).decode())))[1:], data
+
+
+def folder_bytes(folder):
+    return {p.relative_to(folder): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+
+class LimitedDate(datetime):
+    @classmethod
+    def fromtimestamp(cls, seconds, tz=None):
+        date = super().fromtimestamp(seconds, tz)
+        # Exercise the same refusal on systems that can format this date.
+        if seconds == 170000000000:
+            raise OverflowError
+        return date
+
+
+@pytest.mark.parametrize("stream", STREAMS)
+@pytest.mark.parametrize("defect", ["missing", "json", "name", "date"])
+def test_a_zip_leaves_out_and_counts_a_damaged_row(drive, snapshots, stream, defect, monkeypatch):
+    if defect == "date":
+        module = "aircraft" if stream == "aircraft" else "lora"
+        monkeypatch.setattr(f"src.core.{module}.files.datetime", LimitedDate)
+    raw, good = broken(snapshots[stream], defect)
+    before = folder_bytes(drive.folder)
+    response = download(drive, stream)
+    assert response.status_code == 200, response.json
+    assert response.headers["X-Drive-Damaged-Rows"] == "1"
+    table, data = contents(response)
+    assert len(table) + int(response.headers["X-Drive-Damaged-Rows"]) == raw.count(b"\n")
+    if stream == "aircraft":
+        assert [r[0] for r in table] == [r["hex"] for r in data["aircraft"]] == [
+            r["icao"].lower() for r in good
+        ]
+    else:
+        assert [r[1] for r in table] == [r["node_id"] for r in data["nodes"]] == [
+            r["node_id"] for r in good
+        ]
+    assert folder_bytes(drive.folder) == before
+
+
+@pytest.mark.parametrize("stream", STREAMS)
+def test_zip_keeps_repeats_and_distinguishes_empty_from_unreadable(drive, snapshots, stream):
+    path = snapshots[stream]
+    first = rows(path)[0]
+    path.write_bytes(line(first) * 2)
+    response = download(drive, stream)
+    assert response.headers["X-Drive-Damaged-Rows"] == "0"
+    table, _ = contents(response)
+    assert len(table) == 2 and table[0] == table[1]
+    path.write_bytes(b"not json\n{}\n")
+    refused = download(drive, stream)
+    assert refused.status_code == 409
+    assert refused.json == {"error": "None of the saved rows could be read."}
+    path.write_bytes(b"")
+    assert download(drive, stream).status_code == 404

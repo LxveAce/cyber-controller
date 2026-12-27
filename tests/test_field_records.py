@@ -1,6 +1,7 @@
 import json
 from dataclasses import replace
 from datetime import datetime, timezone
+from hashlib import blake2s
 
 import pytest
 
@@ -14,7 +15,14 @@ from src.core.field.mesh import LoraOperator, MeshMessage, MeshPacket, MeshPeer,
 from src.core.field.node import HubMember, NodeHealth, NodePlan, ScannerNode
 from src.core.field.observation import FrameEvent, Observation
 from src.core.field.radio_units import band_of, channel_to_mhz, mhz_to_channel
-from src.core.field.sdr import DecoderJob, DecoderRecord, Receiver, Recording, SpectrumBin, SpectrumResult
+from src.core.field.sdr import (
+    DecoderJob,
+    DecoderRecord,
+    Receiver,
+    Recording,
+    SpectrumBin,
+    SpectrumResult,
+)
 from src.core.field.source import FileKind, SourceFile, SourceRef
 
 
@@ -103,6 +111,16 @@ def test_label_only_bluetooth_reports_keep_a_stable_key_without_a_mac(kind):
     assert replace(report, label="Sensor β").key != report.key
     assert replace(report, label=None, name=report.label).key == report.key
     assert replace(report, address=ADDRESS).key == ADDRESS
+
+
+def test_bluetooth_keys_keep_unpaired_surrogates_distinct():
+    report = replace(BLE, address=None, label=None, name="\ud800")
+    digest = blake2s(b"\xed\xa0\x80", digest_size=16).hexdigest()
+    assert report.key == f"ble:label:{digest}"
+    assert replace(report, name="\ud801").key != report.key
+    assert replace(report, address=ADDRESS).key == ADDRESS
+    plain = blake2s(b"sensor", digest_size=16).hexdigest()
+    assert replace(report, name="sensor").key == f"ble:label:{plain}"
 
 
 def test_observation_identity_requires_a_mac_or_a_bluetooth_label():

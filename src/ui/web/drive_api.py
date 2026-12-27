@@ -153,33 +153,44 @@ def warning_recorder(ctx):
     return current, state["state"] == "stopping"
 
 
-def _snapshot(store, session_id, stream):
-    cursor = 0
-    while True:
-        page = store.read(session_id, stream, cursor, 4096)
-        yield from page.rows
-        if not page.rows or page.next_cursor <= cursor:
-            return
-        cursor = page.next_cursor
-
-
 def _download(store, session_id, fmt, part):
     if fmt not in ("aircraft", "mesh"):
         return exports.export(store, session_id, fmt, part)
     if part is not None:
         raise ValueError
     stem = "quartermaster_" + session_id
-    if fmt == "aircraft":
-        files = write_drive_files(_snapshot(store, session_id, "aircraft"), stem)
-    else:
-        files = write_mesh_files(_snapshot(store, session_id, "mesh_nodes"), (), stem)
+    stream = "aircraft" if fmt == "aircraft" else "mesh_nodes"
+    snapshot = store.read_snapshot(session_id, stream)
+    rows = [row for _, row in snapshot.rows]
+    damaged = snapshot.damaged
+
+    def write(records):
+        if fmt == "aircraft":
+            return write_drive_files(records, stem)
+        return write_mesh_files(records, (), stem)
+
+    try:
+        files = write(rows)
+    except (ValueError, OSError, OverflowError):
+        # Some valid timestamps are outside the system date formatter's range.
+        readable = []
+        for row in rows:
+            try:
+                write([row])
+            except (ValueError, OSError, OverflowError):
+                damaged += 1
+            else:
+                readable.append(row)
+        files = write(readable)
     if not files:
+        if damaged:
+            return None
         raise FileNotFoundError
     payload = BytesIO()
     with ZipFile(payload, "w") as archive:
         for name, data in files.items():
             archive.writestr(name, data)
-    return f"{session_id}.{fmt}.zip", payload.getvalue(), "application/zip", None
+    return f"{session_id}.{fmt}.zip", payload.getvalue(), "application/zip", damaged
 
 
 def register(app, ctx):
@@ -354,7 +365,10 @@ def register(app, ctx):
         store = service("drive_store")
         if store.load(id).state not in ("stopped", "incomplete"):
             return {"error": "Finish recording before exporting."}, 409
-        name, payload, mime, damaged = _download(store, id, request.args.get("format"), _part())
+        download = _download(store, id, request.args.get("format"), _part())
+        if download is None:
+            return {"error": "None of the saved rows could be read."}, 409
+        name, payload, mime, damaged = download
         response = Response(payload, mimetype=mime)
         if damaged is not None:
             response.headers["X-Drive-Damaged-Rows"] = str(damaged)

@@ -15,6 +15,7 @@ THREE = "02:00:00:00:00:03"
 SUFFIX = " could not be read. The rest are in use."
 SINGLE = "1 saved row" + SUFFIX
 DOUBLE = "2 saved rows" + SUFFIX
+FORMATS = ("wigle", "summary", "csv", "kml", "geojson", "json", "gpx")
 
 
 @pytest.fixture
@@ -124,8 +125,6 @@ def fixed_clock(monkeypatch):
 
 
 def test_an_export_leaves_out_a_damaged_line_and_says_one(drive, survey):
-    formats = ("wigle", "summary", "csv", "kml", "geojson", "json", "gpx")
-
     def check(fmt, count, addresses):
         _, payload, _, damaged = exports.export(drive.store, drive.id, fmt)
         assert damaged == count
@@ -139,7 +138,7 @@ def test_an_export_leaves_out_a_damaged_line_and_says_one(drive, survey):
 
     original = drive.observations.read_bytes()
     damage(drive.observations)
-    for fmt in formats[:-1]:
+    for fmt in FORMATS[:-1]:
         check(fmt, 1, (ONE, THREE))
     check("gpx", 0, ())
 
@@ -147,14 +146,14 @@ def test_an_export_leaves_out_a_damaged_line_and_says_one(drive, survey):
     track = drive.folder / "track.jsonl"
     point = track.read_bytes()
     track.write_bytes(json.dumps(dict(json.loads(point), lat="north")).encode() + b"\n")
-    for fmt in formats:
+    for fmt in FORMATS:
         reads_track = fmt in ("kml", "gpx", "geojson", "json")
         check(fmt, int(reads_track), () if fmt == "gpx" else (ONE, TWO, THREE))
 
     track.write_bytes(point)
     first, _, third = original.splitlines(keepends=True)
     drive.observations.write_bytes(first + b"not json\n" + third)
-    for fmt in formats[:-1]:
+    for fmt in FORMATS[:-1]:
         check(fmt, 1, (ONE, THREE))
 
     folder = survey[0].session_dir(survey[1])
@@ -168,7 +167,7 @@ def test_an_export_leaves_out_a_damaged_line_and_says_one(drive, survey):
 
 
 @pytest.mark.parametrize("query", ["wigle&part=1", "aircraft"])
-def test_part_and_aircraft_exports_omit_the_unread_row_header(field, survey, query):
+def test_only_part_exports_omit_the_unread_row_header(field, survey, query):
     folder, session_id = survey
     session = folder.load(session_id)
     folder.save(replace(session, state="stopped"))
@@ -180,7 +179,56 @@ def test_part_and_aircraft_exports_omit_the_unread_row_header(field, survey, que
 
     response = field.client.get(f"{ROOT}/{session_id}/export?format={query}")
     assert response.status_code == 200
-    assert "X-Drive-Damaged-Rows" not in response.headers
+    assert response.headers.get("X-Drive-Damaged-Rows") == ("0" if query == "aircraft" else None)
+
+
+@pytest.mark.parametrize("when", [32535215999, 32535216000, 170000000000])
+@pytest.mark.parametrize("stream", ["observations", "track"])
+def test_export_date_limit(field, survey, stream, when):
+    db, id = survey
+    path = db.session_dir(id) / f"{stream}.jsonl"
+    rows = [json.loads(line) for line in path.read_bytes().splitlines()]
+    if stream == "observations":
+        rows[0].update(heard_at=when, address=THREE, name="sample")
+    else:
+        rows[0].update(time_utc=when, lat=17.75)
+    path.write_bytes(b"".join(json.dumps(row).encode() + b"\n" for row in rows))
+    db.save(replace(db.load(id), state="stopped", started_at=170000000000))
+    assert id in [session.id for session in db.list()]
+    url = f"{ROOT}/{id}/export?format="
+    for fmt in FORMATS:
+        response = field.client.get(url + fmt)
+        assert response.status_code == 200, (fmt, response.json)
+        formatted = fmt in ("wigle", "summary") if stream == "observations" else fmt == "gpx"
+        omitted = formatted and when >= 32535216000
+        assert response.headers["X-Drive-Damaged-Rows"] == str(int(omitted)), fmt
+        if stream == "observations" and fmt != "gpx":
+            assert (THREE in response.text.upper()) == (not omitted)
+            assert "02:00:00:00:00:AA" in response.text.upper()
+        if stream == "track" and fmt in ("gpx", "kml", "geojson", "json"):
+            assert ("17.75" in response.text) == (not omitted)
+            if fmt == "gpx":
+                assert response.text.count("<trkpt ") == 2 - int(omitted)
+    if stream == "observations" and when == 170000000000:
+        assert field.client.get(url + "wigle&part=1").status_code == 400
+
+
+def test_half_a_surrogate_pair_keeps_its_row(drive):
+    row = json.loads(drive.observations.read_bytes().splitlines()[0])
+    row.update(kind="ble", name="\ud800", address=None, label=None)
+    before = json.dumps(row).encode() + b"\n"
+    drive.observations.write_bytes(before)
+    assert not warnings(resume(drive))
+    keep(drive)
+    assert drive.observations.read_bytes().startswith(before)
+    for fmt in FORMATS:
+        response = drive.client.get(drive.path + "/export?format=" + fmt)
+        assert response.status_code == 200, fmt
+        assert response.headers["X-Drive-Damaged-Rows"] == "0"
+        if fmt == "summary":
+            assert len(response.text.splitlines()) == 2 and ",BLE," in response.text
+        if fmt == "json":
+            assert [obs["name"] for obs in response.json["observations"]] == ["\ud800"]
 
 
 @pytest.mark.usefixtures("fixed_clock")

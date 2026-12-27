@@ -127,6 +127,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - When Qt cannot display the workspace, automatic desktop startup opens your browser and explains how to stop the app. If the browser cannot open, the app shows the local address and how to sign in.
 - If the Qt check fails or hangs, automatic desktop startup uses your browser on a free local port by default. Use `--port` to choose the port. The app explains how to stop it and shows the address when no browser opens.
 - Resuming a drive keeps readable aircraft and mesh rows, reports unreadable or excess rows, and saves the original snapshots as local .bak files before replacing them.
+- Aircraft and mesh ZIPs report skipped rows. Dates past year 3000 no longer stop WiGLE, summary or GPX exports, and incomplete Unicode in a Bluetooth name no longer prevents resume or export.
 
 ## [2.1.0-beta.3] (2026-12-16)
 

@@ -131,7 +131,7 @@ class Observation(Record):
         if self.address:
             return self.address.upper()
         label = self.label or self.name
-        digest = blake2s(label.encode("utf-8"), digest_size=16).hexdigest()
+        digest = blake2s(label.encode("utf-8", "surrogatepass"), digest_size=16).hexdigest()
         return f"{self.kind}:label:{digest}"
 
 

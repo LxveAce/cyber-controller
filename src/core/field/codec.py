@@ -116,6 +116,14 @@ def epoch(value) -> float:
     return seconds
 
 
+def export_epoch(value) -> float:
+    # Windows date formatters cannot cover the full range of stored timestamps.
+    seconds = epoch(value)
+    if seconds >= 32535216000:
+        raise ValueError("invalid export epoch seconds")
+    return seconds
+
+
 def nonnegative(value) -> float:
     return number(value, 0)
 
