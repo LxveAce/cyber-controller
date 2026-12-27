@@ -332,7 +332,8 @@ NAMES_PYINSTALLER = {
 
 def _pinned(name):
     lines = [line.strip().lower() for line in PINNED_LIST.read_text(encoding="utf-8").splitlines()]
-    found = [line.partition("==")[2] for line in lines if line.startswith(name + "==")]
+    found = [version for project, _, version in (line.partition("==") for line in lines)
+             if project.replace("_", "-") == name]
     assert len(found) == 1 and found[0], f"{name} is pinned {len(found)} times in the build list"
     return found[0]
 
@@ -350,18 +351,19 @@ def _pip_installs(run):
     return commands
 
 
+@pytest.mark.parametrize("tool", ["esptool", "esp-idf-nvs-partition-gen"])
 @pytest.mark.parametrize("job", BUILD_JOBS)
-def test_release_installs_only_the_pinned_esptool(job):
-    version = _pinned("esptool")
+def test_release_installs_only_the_pinned_board_writer(job, tool):
+    version = _pinned(tool)
     assert re.fullmatch(r"\d+(\.\d+)+", version)
     installs = [args for run in _run_blocks(job) for args in _pip_installs(run)]
     requested = [word.lower() for args in installs for word in args
-                 if re.match(r"esptool(?![\w.-])", word, re.I)]
+                 if re.match(re.escape(tool) + r"(?![\w.-])", word.replace("_", "-"), re.I)]
     if job == "build-windows":
         assert ["--no-deps", "-r", PINNED_LIST.name] in installs
-        assert not requested, "Windows takes esptool from the pinned list"
+        assert not requested, f"Windows takes {tool} from the pinned list"
     else:
-        assert requested == [f"esptool=={version}"], f"{job} requested {requested}"
+        assert requested == [f"{tool}=={version}"], f"{job} requested {requested}"
 
 
 def test_another_install_after_a_pin_is_visible():

@@ -17,6 +17,9 @@
 # The Linux and macOS jobs install pyinstaller and pyinstaller-hooks-contrib at the versions
 # pinned here, by name. tests/test_release_workflow.py fails when a job and this list differ,
 # so a new version goes into both in one commit.
+#
+# esptool and esp_idf_nvs_partition_gen write to boards. Move them only after a flash with the
+# new version on a real board: 5.7.0 brings a new flasher stub.
 altgraph==0.17.5
 bidict==0.24.1
 bleak==3.0.2
@@ -31,8 +34,8 @@ colorama==0.4.6
 cryptography==51.0.1
 defusedxml==0.7.1
 esp-pylib==1.2.1
-esp_idf_nvs_partition_gen==0.4.0
-esptool==5.7.0
+esp_idf_nvs_partition_gen==0.3.0
+esptool==5.6.0
 Flask==3.1.3
 Flask-SocketIO==5.7.3
 h11==0.16.0
