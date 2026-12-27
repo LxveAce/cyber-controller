@@ -56,7 +56,7 @@ async function workspace(t, conflicts = false) {
       commands.push({id, inputs, status: reply.status});
     }
     await route.fulfill(reply);
-  });
+  }, {live: true});
   await page.addInitScript(() => {
     window.tones = [];
     window.AudioContext = class {
@@ -72,6 +72,8 @@ async function workspace(t, conflicts = false) {
       }
     };
   });
+  // Keep Python startup outside the browser navigation timeout.
+  assert.equal((await replies.next()).value, "ready");
   if (conflicts) await send({step: "conflicts"});
   await page.goto(origin + "/work/capture/drive");
   const panel = page.locator("#document > section").filter({
@@ -97,6 +99,11 @@ async function workspace(t, conflicts = false) {
     await panel.getByText(visible).first().waitFor();
   }
   return {page, panel, commands, step, button, select, send, transport};
+}
+
+async function readFaults(page, count) {
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await page.waitForFunction(n => window.tones.length >= n, count);
 }
 
 test("Keyboard replay keeps both clocks, separates faults and filters only the display", async t => {
@@ -127,6 +134,7 @@ test("Keyboard replay keeps both clocks, separates faults and filters only the d
   await storage.waitFor();
   await position.waitFor();
   const tones = () => page.evaluate(() => window.tones);
+  await readFaults(page, 1);
   assert.deepEqual(await tones(), [880]);
   for (const cue of ["storage", "position"]) {
     await button("Preview " + cue + " silently").press("Enter");
@@ -159,6 +167,7 @@ test("Keyboard replay keeps both clocks, separates faults and filters only the d
   await panel.getByText(/Storage sound Low/).waitFor();
   await step("low", /Fix eligible/);
   await storage.waitFor();
+  await readFaults(page, 2);
   assert.deepEqual(await tones(), [880, 440]);
   await page.getByRole("button", {name: "Stop and save", exact: true}).press("Enter");
   await page.getByText(/3 saved rows/).waitFor();
@@ -223,10 +232,11 @@ test("A silent storage preview cannot consume either new alarm", async t => {
   const faults = panel.locator("fieldset .ws-warning");
   await faults.filter({hasText: /Less than 128 MiB/}).waitFor();
   await faults.filter({hasText: /Position lost/}).waitFor();
-  assert.deepEqual(await page.evaluate(() => window.tones), [880]);
+  await readFaults(page, 2);
+  assert.deepEqual(await page.evaluate(() => window.tones), [440, 880]);
   await select("Radio family").press("ArrowDown");
   await panel.locator("strong").filter({hasText: /^Wi-Fi/}).waitFor();
-  assert.deepEqual(await page.evaluate(() => window.tones), [880, 440]);
+  assert.deepEqual(await page.evaluate(() => window.tones), [440, 880]);
 });
 
 test("Lost and refused reads retain the warning and do not repeat its tone", async t => {
@@ -234,6 +244,7 @@ test("Lost and refused reads retain the warning and do not repeat its tone", asy
   await select("Storage sound").press("End");
   await panel.getByText(/Storage sound High/).waitFor();
   await step("low", /Less than 128 MiB/);
+  await readFaults(page, 1);
   const history = panel.locator("section p");
   const before = await history.allTextContents();
   assert.equal(before.length, 1);
@@ -276,6 +287,7 @@ test("Reload restores both sound choices for the next warning", async t => {
   assert.equal(await select("Position sound").inputValue(), "high");
   await step("fix", /1 placed/);
   await step("loss", /1 unplaced/);
+  await readFaults(page, 2);
   assert.deepEqual(await page.evaluate(() => window.tones), [440, 880]);
 });
 

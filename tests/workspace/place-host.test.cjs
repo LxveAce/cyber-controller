@@ -11,7 +11,7 @@ const {status} = require("./workspace-route.cjs");
 const {boot} = require("../../src/ui/web/workspace/kit/routes.js");
 const {createGrid} = require("../../src/ui/web/workspace/kit/grid.js");
 const catalog = require("../../src/ui/web/workspace/kit/routes.json");
-const {stopLog} = require("../../src/ui/web/workspace/kit/frame.js");
+const {current, stopLog} = require("../../src/ui/web/workspace/kit/frame.js");
 const {createRegistry} = require("../../src/ui/web/workspace/kit/registry.js");
 
 const renderTick = () => new Promise(setImmediate);
@@ -91,7 +91,8 @@ async function desk({local = true, map = false, hasTable = false} = {}) {
     }},
     CCContext: {mount: () => ({destroy() {}})},
     CCWorkspacePalette: {mount: () => ({destroy() {}})},
-    WorkspaceFrame: {mount(doc, adapters) {
+    CCNoticeAudio: {mount: () => ({accept() {}, destroy() {}})},
+    WorkspaceFrame: {current, mount(doc, adapters) {
       log = stopLog(adapters);
       return {setStatus() {}, destroy() {}, compose: () => ({followStart() {}, update() {}, destroy() {}}), requestStop() {
         adapters.emit("cancelConfirmation");

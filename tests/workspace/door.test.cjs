@@ -3,7 +3,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const {status} = require("./workspace-route.cjs");
 const {boot} = require("../../src/ui/web/workspace/kit/routes.js");
-const {stopLog} = require("../../src/ui/web/workspace/kit/frame.js");
+const {current, stopLog} = require("../../src/ui/web/workspace/kit/frame.js");
 const catalog = require("../../src/ui/web/workspace/kit/routes.json");
 
 async function page({menus} = {}) {
@@ -56,7 +56,8 @@ async function page({menus} = {}) {
     CCDock: {mount: () => ({setStatus() {}, find() {}, update() {}, destroy() {}})},
     sessionStorage: {getItem: () => null, setItem() {}},
     // As the real frame does, STOP ALL first drops what is still waiting for a review.
-    WorkspaceFrame: {mount(doc, adapters) {
+    CCNoticeAudio: {mount: () => ({accept() {}, destroy() {}})},
+    WorkspaceFrame: {current, mount(doc, adapters) {
       log = stopLog(adapters);
       return frame = {setStatus() {}, updateOwed() {}, update() {}, destroy() {},
         reads: 0, refreshSafety() {this.reads++;},

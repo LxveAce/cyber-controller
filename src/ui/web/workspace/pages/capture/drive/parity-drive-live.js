@@ -5,7 +5,7 @@ WorkspaceRoutes.registerExtension("drive", "parity-drive-live", (root, context) 
   const host = doc.getElementById("document");
   const life = new AbortController();
   const command = "drive.recent";
-  const soundKey = "workspace.drive.sounds";
+  const player = doc.defaultView.CCNoticeAudio.forDocument(doc);
   const families = {all: "All", wifi: "Wi-Fi", ble: "BLE", bt: "Classic Bluetooth"};
   const tones = {silent: "Silent", low: "Low", high: "High"};
   const labels = {storage: "Storage", position: "Position"};
@@ -21,7 +21,6 @@ WorkspaceRoutes.registerExtension("drive", "parity-drive-live", (root, context) 
   let revision = 0;
   let waitingForPower = false;
   let correction;
-  let audio;
   let warnings = new Map();
   let omitted = 0;
 
@@ -59,7 +58,9 @@ WorkspaceRoutes.registerExtension("drive", "parity-drive-live", (root, context) 
   const settings = add(panel, "fieldset", "", "drive-body");
   add(settings, "legend", "Warning sounds for this tab");
   const cues = {};
-  const saveError = add(settings, "p", "", "ws-warning");
+  const enable = add(settings, "button", "Enable sound");
+  enable.type = "button";
+  enable.onclick = player.enable;
   const soundError = add(settings, "p", "", "ws-warning");
   const preview = add(settings, "p");
   preview.setAttribute("role", "status");
@@ -68,8 +69,7 @@ WorkspaceRoutes.registerExtension("drive", "parity-drive-live", (root, context) 
     const select = choice(line, name + " sound", tones);
     select.onchange = () => {
       preview.textContent = "";
-      saveSounds();
-      if (select.value !== "silent") enableSound();
+      player.set(key, select.value);
       read();
     };
     const button = add(line, "button", "Preview " + key + " silently");
@@ -86,63 +86,14 @@ WorkspaceRoutes.registerExtension("drive", "parity-drive-live", (root, context) 
   const hint = add(panel, "p", "After a failed start, review again to see which inputs are free.",
     "ws-secondary");
 
-  function saveSounds() {
-    const {storage, position} = options();
-    try {
-      doc.defaultView.sessionStorage.setItem(soundKey,
-        JSON.stringify({session: context.receiptKey, storage, position}));
-      saveError.textContent = "";
-    } catch {
-      saveError.textContent = "Sound choices will last only until the page reloads.";
-    }
-  }
-
-  function restoreSounds() {
-    let saved = context.requests[command];
-    if (!saved) {
-      try {
-        const prior = JSON.parse(doc.defaultView.sessionStorage.getItem(soundKey));
-        if (prior?.session === context.receiptKey) saved = prior;
-      } catch {
-        return;
-      }
-    }
+  const unsubscribe = player.subscribe(({choices, message, blocked}) => {
     for (const [key, cue] of Object.entries(cues)) {
-      if (Object.hasOwn(tones, saved?.[key])) cue.select.value = saved[key];
+      cue.select.value = choices[key];
+      cue.status.textContent = labels[key] + " sound " + tones[choices[key]];
     }
-    if (Object.values(cues).some(cue => cue.select.value !== "silent")) {
-      enableSound();
-      if (audio?.state === "suspended") {
-        soundError.textContent = "Select a sound to enable audio in this tab.";
-      }
-    }
-  }
-
-  function unavailable() {
-    soundError.textContent = "Sound unavailable. Warnings remain visible.";
-  }
-
-  function enableSound() {
-    try {
-      audio ??= new doc.defaultView.AudioContext();
-      audio.resume().then(() => { soundError.textContent = ""; }, unavailable);
-    } catch {
-      unavailable();
-    }
-  }
-
-  function play(tone) {
-    if (tone === "silent") return;
-    if (audio?.state !== "running") return unavailable();
-    const oscillator = audio.createOscillator();
-    const gain = audio.createGain();
-    gain.gain.value = 0.05;
-    oscillator.frequency.value = tone === "high" ? 880 : 440;
-    oscillator.connect(gain);
-    gain.connect(audio.destination);
-    oscillator.start();
-    oscillator.stop(audio.currentTime + 0.18);
-  }
+    soundError.textContent = message;
+    enable.hidden = !blocked;
+  });
 
   function remember(since, text) {
     const before = Array.from(past.children).find(item => Number(item.dataset.since) <= since);
@@ -165,14 +116,9 @@ WorkspaceRoutes.registerExtension("drive", "parity-drive-live", (root, context) 
       for (const warning of current) {
         const prior = warnings.get(warning.occurrence);
         if (!prior) remember(warning.since, warning.text);
-        let handled = prior?.handled || warning.acknowledged;
-        if (!handled && data.preview !== key) {
-          play(data[key]);
-          handled = true;
-        }
-        next.set(warning.occurrence, {key, handled});
+        next.set(warning.occurrence, key);
       }
-      if (!current.length && Array.from(warnings.values()).some(old => old.key === key)) {
+      if (!current.length && Array.from(warnings.values()).includes(key)) {
         if (key === "position" && data.recovery) remember(data.recovery.since, "Position restored.");
         else remember(data.observed, labels[key] + " cleared.");
       }
@@ -202,10 +148,6 @@ WorkspaceRoutes.registerExtension("drive", "parity-drive-live", (root, context) 
 
   function render(data) {
     notice.textContent = "";
-    for (const [key, cue] of Object.entries(cues)) {
-      cue.select.value = data[key];
-      cue.status.textContent = labels[key] + " sound " + tones[data[key]];
-    }
     family.value = data.family;
     if (data.preview) {
       preview.textContent = "Silent preview · " + data.preview + " · " +
@@ -326,12 +268,11 @@ WorkspaceRoutes.registerExtension("drive", "parity-drive-live", (root, context) 
     context.requests[command] = options();
   }
 
-  restoreSounds();
   reset("");
   update(context);
   return {update, unmount() {
     life.abort();
-    audio?.close();
+    unsubscribe();
     root.replaceChildren();
   }};
 });

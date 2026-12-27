@@ -9,7 +9,7 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const {status} = require("./workspace-route.cjs");
 const {boot} = require("../../src/ui/web/workspace/kit/routes.js");
-const {stopLog} = require("../../src/ui/web/workspace/kit/frame.js");
+const {current, stopLog} = require("../../src/ui/web/workspace/kit/frame.js");
 const catalog = require("../../src/ui/web/workspace/kit/routes.json");
 
 async function shell({route, capabilities, newer = false, frameStatus = () => {}, dockStatus = () => {}}) {
@@ -63,7 +63,8 @@ async function shell({route, capabilities, newer = false, frameStatus = () => {}
         stored.set(key, value);
       }},
     // The frame's own stop log runs a withdrawal and keeps its drawn text.
-    WorkspaceFrame: {mount(_, adapters) {
+    CCNoticeAudio: {mount: () => ({accept() {}, destroy() {}})},
+    WorkspaceFrame: {current, mount(_, adapters) {
       frame = adapters;
       log = stopLog(adapters);
       return {setStatus: frameStatus, statusFailed: assert.fail,

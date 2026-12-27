@@ -14,14 +14,13 @@ from src.config import settings
 from src.config.settings_schema import rejected_in
 from src.core.alerts.categories import load_categories
 from src.core.alerts.quiet_hours import audio_muted
-from src.core.drive.recorder import _BATTERY, _BATTERY_ERROR, _WRITE_ERROR
 from src.core.field import files
 from src.ui.web import alerts_api
 
 _DEFAULT = {"flock": "caw", "axon": "siren", "glasses": "ping", "adult": "oolala"}
 _VOLUME = {"off": 0, "low": 20, "medium": 45, "kinda": 70, "high": 100}
 _LEVELS = (20, 35, 45, 70, 100)
-_FAULTS = {_BATTERY: "hilo", _BATTERY_ERROR: "siren", _WRITE_ERROR: "siren"}
+_FAILURES = {"save_failed", "battery_failed", "evidence_failed", "start_failed"}
 
 
 def _library():
@@ -106,18 +105,15 @@ def _current(field):
                 continue
             seen.add(key)
             cues.append(_cue(state, rows[key], source, quiet))
-    drive = field.service("drive")
-    active = drive._active if drive else None
-    if active:
-        for warning in active.recorder.warnings():
-            if warning.text not in _FAULTS:
-                continue
-            row = dict(label=warning.text, choice=_FAULTS[warning.text],
-                       muted=warning.acknowledged, level=0)
-            cue = _cue(state, row, "Drive", quiet)
-            if warning.acknowledged:
-                cue["reason"] = "Acknowledged."
-            cues.append(dict(cue, critical=True))
+    for notice in field.notices.rows()[0]:
+        saved = notice.kind == "battery_saved"
+        if notice.state not in ("new", "acknowledged") or not (saved or notice.kind in _FAILURES):
+            continue
+        row = dict(label=notice.message, choice="hilo" if saved else "siren", muted=False, level=0)
+        cue = _cue(state, row, "Drive", quiet and saved)
+        if notice.state == "acknowledged":
+            cue["reason"] = "Acknowledged."
+        cues.append(dict(cue, critical=True))
     return dict(kind="currentAudio", cues=cues)
 
 

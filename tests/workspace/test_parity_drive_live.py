@@ -296,6 +296,7 @@ def test_stale_or_invalid_view_is_refused(workspace):
 
 if __name__ == "__main__":
     with TemporaryDirectory() as folder, offline(Path(folder)) as (client, _, replay):
+        print("ready", flush=True)
         for line in sys.stdin:
             message = json.loads(line)
             if "step" in message:
@@ -304,7 +305,7 @@ if __name__ == "__main__":
             else:
                 path = message["path"]
                 assert path.startswith("/work/assets/") or path in {
-                    PAGE, COMMANDS, INVOKE, "/api/work/query", "/api/drive/warnings",
+                    PAGE, COMMANDS, INVOKE, "/api/work/status", "/api/work/query", "/api/drive/warnings",
                 }
                 reply = client.open(**message)
                 result = dict(status=reply.status_code, contentType=reply.content_type,

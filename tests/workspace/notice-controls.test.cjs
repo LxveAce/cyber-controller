@@ -11,7 +11,19 @@ const confirm = page => page.locator("dialog[open]").getByRole("button", {name: 
 
 async function start(t) {
   const view = await open(t, {server: "tests.workspace.notices_shell", path, live: true, hasTouch: true,
-    init: () => { window.AudioContext = window.webkitAudioContext = undefined; }});
+    init: () => {
+      window.tones = [];
+      window.AudioContext = class {
+        state = "running";
+        currentTime = 0;
+        async resume() {}
+        async close() {}
+        createGain() { return {gain: {}, connect() {}}; }
+        createOscillator() {
+          return {frequency: {}, connect() {}, stop() {}, start() { window.tones.push(this.frequency.value); }};
+        }
+      };
+    }});
   t.after(() => {
     assert.deepEqual(view.errors, []);
     assert.deepEqual(view.requests.filter(url => !url.startsWith("/work/") && !url.startsWith("/api/work/") &&
@@ -20,6 +32,24 @@ async function start(t) {
   await action(view.page, "quiet").waitFor();
   return view;
 }
+
+test("tab sounds follow the feed outside Drive, independently of preview and quiet", async t => {
+  const {page, tell} = await start(t);
+  const group = desk(page).getByRole("group", {name: "Storage"});
+  await group.getByRole("combobox").selectOption("low");
+  await group.getByRole("button", {name: "Preview silently"}).tap();
+  assert.deepEqual(await page.evaluate(() => window.tones), []);
+  await group.getByRole("button", {name: "Test sound"}).tap();
+  await tell({quiet: true, events: ["save_failed"]});
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await page.waitForFunction(() => window.tones.length === 2);
+  assert.deepEqual(await page.evaluate(() => window.tones), [440, 440]);
+  await page.reload();
+  await group.getByRole("combobox").waitFor();
+  assert.equal(await group.getByRole("combobox").inputValue(), "low");
+  await page.getByText(/Quiet until \d\d:\d\d/).first().waitFor();
+  assert.deepEqual(await page.evaluate(() => window.tones), []);
+});
 
 test("same words keep their own details until that notice leaves", async t => {
   const {page, tell, invokes} = await start(t);

@@ -25,6 +25,7 @@ KIT_METADATA = {
         "stages subtabs"
     ),
     "tokens": "breakpoints density layout narrow spacing symbols themes type",
+    "notice-audio": "",
     "frame": "menus receipts",
     "registry": "",
     "tickets": "",

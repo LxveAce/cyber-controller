@@ -79,6 +79,7 @@ class Desk:
     status: str
     quiet: str
     change: Offer | None
+    audio: Annotated[bool, Shown(view="fault-sounds", label="")]
     selected: Annotated[Detail | None, Shown(empty="")]
     history: Annotated[list[Row], Shown(empty="No notices yet.")]
     totals: Annotated[list[Counted], Shown(empty="")]
@@ -177,7 +178,7 @@ def read(call, request: Ask) -> Reply[Desk]:
         status.append("Choose a notice for details.")
     elif selected is None:
         status.append("This notice is no longer in the list." if feed.complete else "This notice is unavailable.")
-    return Reply(Desk(" ".join(status), line, change, selected, history, totals, losses), again=2, expires=6)
+    return Reply(Desk(" ".join(status), line, change, True, selected, history, totals, losses), again=2, expires=6)
 
 
 def _watch(call):

@@ -42,7 +42,8 @@ def replay(field, folder, stack):
             state="new", incident="", session_id=None))
     store = SessionStore(folder / "drive")
     session = store.create("live", "test")
-    recorder = DriveRecorder(store, session, None, {}, {"battery_percent": 3, "disk_free_bytes": 10**9})
+    recorder = DriveRecorder(store, session, None, {}, {"battery_percent": 3, "disk_free_bytes": 10**9},
+                             notices=field.notices)
     drive._active = _Drive(recorder, ExitStack(), {})
     stack.enter_context(patch.object(store, "save", side_effect=OSError("Full")))
     recorder.checkpoint()
@@ -104,10 +105,27 @@ def test_survey_shares_assignments_and_keeps_visual_faults(desk):
     assert all(cue["tone"] == "speech" and cue["reason"] == "Category muted." for cue in cues[:2])
     desk.field.service("alert_watch").quiet(10)
     cues = desk.send("notices").json["result"]["cues"]
-    assert all("Quiet" in cue["reason"] for cue in cues)
+    assert all("Quiet" in cue["reason"] for cue in cues if not cue["critical"])
+    assert all(not cue["reason"] for cue in cues if cue["critical"])
     assert {cue["label"] for cue in cues if cue["critical"]} == {
         "Drive · Low battery. Save failed.", "Drive · Cannot save the recording."}
     assert desk.send("preview", selection(saved, source="Drive")).json["result"]["cues"][0]["reason"]
+
+
+def test_quiet_keeps_failures_audible_but_respects_acknowledgement(desk):
+    desk.field.service("alert_watch").quiet(10)
+    book = desk.field.notices
+    for i, (kind, state) in enumerate([("battery_saved", "new"), ("evidence_failed", "new"),
+                                      ("start_failed", "new"), ("save_failed", "acknowledged"),
+                                      ("save_failed", "ended")]):
+        book.warning(str(i) * 32, kind, f"Example {i}", first=10, at=20, state=state)
+    cues = {cue["label"]: cue for cue in desk.send("notices").json["result"]["cues"]}
+    assert "Quiet" in cues["Drive · Example 0"]["reason"]
+    for index in (1, 2):
+        cue = cues[f"Drive · Example {index}"]
+        assert cue["critical"] and cue["tone"] == "siren" and not cue["reason"]
+    assert cues["Drive · Example 3"]["reason"] == "Acknowledged."
+    assert "Drive · Example 4" not in cues
 
 
 def test_clip_review_rechecks_assignments_and_contents(desk):

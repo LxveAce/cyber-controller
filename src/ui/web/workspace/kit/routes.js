@@ -2127,10 +2127,22 @@
     if (typeof frame.setStatus !== "function" || typeof dock.setStatus !== "function") {
       throw new TypeError("The workspace frame and dock must both implement setStatus.");
     }
+    const sounds = win.CCNoticeAudio.mount(doc, initial.receiptKey);
+    views.push({
+      update(next) {
+        if (!next.connected || next.role !== "operator" || !next.capabilities.local) sounds.accept(null);
+      },
+      destroy: sounds.destroy
+    });
     refreshStatus = statusFeed(win, live, headers, signal, next => {
+      const current = local() && snapshot.connected && next.operator && win.WorkspaceFrame.current(next.alerts, Date.now());
+      sounds.accept(current ? next.alerts : null, next.instance);
       frame.setStatus(next);
       dock.setStatus(next);
-    }, frame.statusFailed);
+    }, (reason, denied) => {
+      sounds.accept(null);
+      frame.statusFailed(reason, denied);
+    });
     let tabs;
     if (win.CCDocuments) {
       tabs = openTabs();
