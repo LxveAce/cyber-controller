@@ -537,10 +537,10 @@ class LaunchReady:
         log.info("Web remote serving at %s", url)
         self.event.set()
         if self.no_display:
-            text = f"No display in this session, so no browser is opened. Open {url} manually.{EXIT_ADVICE}"
-            log.info("%s", text)
+            reason = "No display in this session, so no browser is opened."
+            log.info("%s Open the serving address above manually.%s", reason, EXIT_ADVICE)
             if sys.stderr is not None:
-                print(text, file=sys.stderr)
+                print(f"{reason} Open {url} manually.{EXIT_ADVICE}", file=sys.stderr)
 
     def sign_in_path(self):
         return f"/desktop-auth?token={quote(self.bootstrap.rotate(), safe='')}"

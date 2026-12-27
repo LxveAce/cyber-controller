@@ -152,3 +152,5 @@ def test_without_a_display_no_browser_opens_and_the_address_is_logged(launch, ca
     assert opened is None
     assert given["desktop_token"] is None, "no token is issued when nothing will use it"
     assert "Web remote serving at http://127.0.0.1:5000" in caplog.text
+    assert caplog.text.count("http://127.0.0.1:5000") == 1
+    assert "no browser is opened" in caplog.text and "Ctrl+C" in caplog.text
