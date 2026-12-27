@@ -29,9 +29,10 @@ def answers(cases):
 
 def test_terminal_events_match_public_sentences():
     pipeline = pytest.importorskip("src.core.firmware.pipeline")
-    from src.core.firmware.backend import Stages
     from src.core.firmware.outcome import NOT_KNOWN, Failed, Refused, Unknown, Written
     from src.core.firmware.toolrun import CutShort, Ended, NotSeenGone, StoppedBeforeStart
+
+    from src.core.firmware.backend import Stages
 
     cases = []
 
@@ -110,3 +111,21 @@ def test_script_is_served_once_before_older_controllers():
             assert body.count("/static/firmware_end.js") == 1
             assert re.search(r'<script nonce="[^"]+" src="/static/firmware_end.js"', body)
             assert body.index("/static/firmware_end.js") < body.index(marker)
+
+
+@pytest.mark.parametrize(
+    "slug", ["firmware", "firmware?pane=jobs", "firmware?pane=files", "os-images"]
+)
+def test_workspace_loads_deferred_reader_before_panels(slug):
+    with desktop() as desk:
+        page = desk.client.get("/work/devices/" + slug)
+        assert page.status_code == 200
+        body = page.get_data(as_text=True)
+        assert body.count("/static/firmware_end.js") == 1
+        tag = re.search(r'<script defer nonce="([^"]+)" src="/static/firmware_end.js"', body)
+        assert tag
+        assert body.index("/static/firmware_end.js") < body.index('src="/work/assets/')
+        assert f'nonce="{tag[1]}"' in body[body.index('id="workspace-config"'):tag.start()]
+        response = desk.client.get("/static/firmware_end.js")
+        assert response.status_code == 200
+        assert response.data == READER.read_bytes()

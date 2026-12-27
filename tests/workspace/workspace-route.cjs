@@ -12,6 +12,10 @@ module.exports = function workspaceRoute(target, origin, handle, {socket = false
   return target.route("**/*", route => {
     const request = route.request();
     if (request.method() === "GET") {
+      if (request.url() === origin + "/static/firmware_end.js") {
+        return route.fulfill({path: require("node:path").join(__dirname, "../../src/ui/web/static/firmware_end.js"),
+          contentType: "application/javascript"});
+      }
       if (!socket && request.url() === origin + "/static/vendor/socket.io.min.js") return route.abort();
       if (request.url() === origin + "/api/work/status") return route.fulfill({json: status()});
     }

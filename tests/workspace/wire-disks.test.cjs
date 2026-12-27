@@ -147,6 +147,26 @@ test("the signed-in disk page sends one read per selection and shows the actual 
     await page.setViewportSize({width: 640, height: 600});
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 
+    const end = page.locator("#document [data-end]");
+    const facts = page.locator("#document [data-end-facts]");
+    async function report(fields, generation = work.generation) {
+      await page.locator("#document").evaluate((host, detail) => {
+        host.dispatchEvent(new CustomEvent("result", {detail}));
+      }, {generation, status: {terminal: true, work_id: choices.work[0], message: "[withheld]", ...fields}});
+    }
+    await report({phase: "success"});
+    assert.equal(await end.count(), 1, "one public OS result");
+    assert.equal(await end.textContent(), "Write reported. Contents unverified.");
+    assert.match(await facts.textContent(), /success/);
+    await report({phase: "failure", reason: "The image is unavailable."});
+    assert.equal(await end.textContent(), "The image is unavailable.");
+    await report({phase: "failure", may_be_incomplete: true});
+    assert.equal(await end.textContent(), "Drive state unknown. Check the drive before use.");
+    assert.match(await facts.textContent(), /drive may be incomplete/i);
+    await report({phase: "success"}, work.generation - 1);
+    assert.equal(await end.textContent(), "Drive state unknown. Check the drive before use.");
+    assert.doesNotMatch(await end.innerText(), /withheld|private-/);
+    assert.match(await page.locator("#document").innerText(), /WRITES · ERASES/);
     const changed = {documentId: boot.documentId, revision: boot.revision + 1};
     assert.equal(await page.evaluate(next => workspace.update(next), changed), true);
     assert.equal(await raw.textContent(), "");

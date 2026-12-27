@@ -8,6 +8,9 @@
   {% for style in styles %}<link rel="stylesheet" href="/work/assets/{{ style }}">
   {% endfor %}
   <script id="workspace-config" type="application/json" nonce="{{ csp_nonce }}">{{ [boot, catalog] | tojson }}</script>
+  {% if boot["route"]["slug"] in ["firmware", "os-images"] %}
+  <script defer nonce="{{ csp_nonce }}" src="/static/firmware_end.js"></script>
+  {% endif %}
   {% for script in scripts %}<script defer nonce="{{ csp_nonce }}" src="/work/assets/{{ script }}"></script>
   {% endfor %}
   {% else %}

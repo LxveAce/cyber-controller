@@ -45,6 +45,7 @@ WorkspaceRoutes.registerExtension("os-images", "wire-disks", (root, context) => 
     buttons.set(id, button);
     button.addEventListener("click", async () => {
       const request = context.requests[id];
+      CCFirmwareDisplay.display(notice);
       notice.textContent = "Reading…";
       const result = await context.invoke(id, request);
       if (!result && !signal.aborted && request.generation === generation) {
@@ -131,7 +132,7 @@ WorkspaceRoutes.registerExtension("os-images", "wire-disks", (root, context) => 
   function clear() {
     generation++;
     details.replaceChildren();
-    notice.textContent = "";
+    CCFirmwareDisplay.display(notice);
     notice.className = "";
     rawHeading.hidden = true;
     if (context.document.result?.generation != null) {
@@ -209,11 +210,12 @@ WorkspaceRoutes.registerExtension("os-images", "wire-disks", (root, context) => 
 
   host.addEventListener("result", ({detail: result}) => {
     if (result?.generation == null) return;
-    if (result.generation !== generation) {
+    if (result.generation !== generation || (result.status && result.status.work_id !== work.value)) {
       raw.textContent = "";
       context.document.result = null;
       return;
     }
+    CCFirmwareDisplay.display(notice);
     rawHeading.hidden = false;
     raw.scrollTop = 0;
     details.replaceChildren();
@@ -222,6 +224,16 @@ WorkspaceRoutes.registerExtension("os-images", "wire-disks", (root, context) => 
     if (result.layout) displayLayout(result);
     if (result.status) {
       const job = result.status;
+      if (job.terminal === true) {
+        const ending = CCFirmwareEnd("os-image", job);
+        if (job.may_be_incomplete) notice.className = "warning";
+        CCFirmwareDisplay.display(notice, ending, [
+          "OS work · " + job.phase + ".",
+          job.preview && "Image verification · " + job.preview.verification + ".",
+          job.may_be_incomplete && "The drive may be incomplete."
+        ]);
+        return;
+      }
       notice.textContent = "OS work · " + job.phase + ".";
       if (job.preview) notice.textContent += " Image verification · " + job.preview.verification + ".";
       if (job.reason) notice.textContent += " " + job.reason;

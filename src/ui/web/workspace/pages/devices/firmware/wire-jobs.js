@@ -69,8 +69,12 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
   add(body, "div", "A write or erase in progress continues. Keep the board connected. " +
     "A tool exit alone cannot verify board contents.", "ws-secondary");
 
-  const BOOT = "Check the board before retrying. If it did not enter the bootloader, hold BOOT, " +
-    "tap EN/RST once, then release BOOT when the board connects, or reconnect the cable.";
+  const endings = new WeakMap();
+  const kinds = {
+    flash_progress: "flash", flash_busy: "flash", flash_file_progress: "flash-file",
+    restore_progress: "restore", erase_progress: "erase", backup_progress: "backup",
+    cyd_progress: "cyd-detect"
+  };
   let unsubscribe;
   let pending;
   let receipt;
@@ -78,8 +82,6 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
   let started;
   let dropped = 0;
   let frames = [];
-  const progress = ["flash_progress", "flash_busy", "flash_file_progress", "restore_progress",
-    "erase_progress", "backup_progress", "cyd_progress"];
 
   function phase(job) {
     const command = {"flash-file": "firmware-files.flash", restore: "firmware-files.restore",
@@ -97,12 +99,11 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
     for (const id of ids) add(choices, "option").value = id;
   }
 
-  function controls() {
+  function controls(empty = false) {
     const selected = port.value && /^[0-9a-f]{8}$/.test(work.value);
     const matches = data => data?.port === port.value && (data.flash || data.work) === work.value;
-    const final = frames.find(frame => matches(frame.data) &&
-      (frame.event === "flash_busy" || frame.data.done === true || frame.data.busy === true));
-    const latest = final || frames.findLast(frame => matches(frame.data));
+    const final = selected && frames.find(frame => matches(frame.data) && endings.has(frame));
+    const latest = frames.findLast(frame => matches(frame.data));
     const last = latest?.data;
     const reply = matches(receipt) ? receipt.receipt : null;
     refresh.disabled = !!pending || !context.connected || !!context.registry.reason(refreshId, context);
@@ -112,17 +113,11 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
       if (stop.disabled) delete context.requests[id];
       else context.requests[id] = {port: port.value, work: work.value};
     }
-    if (final?.event === "flash_busy" || last?.busy === true) {
-      state.textContent = "Port busy. This job did not start.";
-    } else if (final) {
-      // "Written" only where the tool confirmed the write. A failure gets the bootloader help
-      // of the existing Firmware card.
-      state.textContent = last.success === true && last.wrote === true &&
-        last.verified === true && !last.stopped ? "Write verified by the tool." :
-        last.stopped === "cancelled" ? "Job cancelled. Board state unknown." :
-          last.success === false && last.wrote === false ? "Nothing was written. " + BOOT :
-            last.success === false ? "Job failed. The board may have been written. " + BOOT :
-              "Job ended. Board state unknown.";
+    CCFirmwareDisplay.display(state);
+    if (final) {
+      state.textContent = endings.get(final);
+    } else if (empty === true) {
+      state.textContent = "No current result. Board state unknown.";
     } else if (reply?.error === "confirm_required") {
       state.textContent = "Stop refused. A write is in progress. Keep the board connected.";
     } else if (reply) {
@@ -141,6 +136,10 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
     const field = event === "flash_progress" || event === "flash_busy" ? "flash" : "work";
     if (typeof data?.[field] !== "string" || !/^[0-9a-f]{8}$/.test(data[field]) ||
         ![...port.options].some(item => item.value && item.value === data.port)) return;
+    const kind = kinds[event];
+    const end = event === "flash_busy" ? {...data, busy: true} : data;
+    const text = event === "flash_busy" || data.done === true ?
+      CCFirmwareEnd(kind, end, "monitor").text : null;
     // Tool messages can include local paths and board identifiers.
     const safe = {};
     for (const [key, value] of Object.entries(data)) {
@@ -150,7 +149,9 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
         (value === null || typeof value === "boolean" || typeof value === "number");
       safe[key] = key === "port" || key === field || reason || scalar ? value : "[withheld]";
     }
-    frames.push({event, data: safe});
+    const frame = {event, data: safe};
+    if (text) endings.set(frame, text);
+    frames.push(frame);
     if (frames.length > 128) {
       frames.shift();
       ++dropped;
@@ -169,7 +170,7 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
       disconnect: lost,
       connect_error: lost
     };
-    for (const name of progress) events[name] = data => receive(name, data);
+    for (const name of Object.keys(kinds)) events[name] = data => receive(name, data);
     unsubscribe = context.live.on(events);
   }
 
@@ -229,8 +230,7 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
     const reply = await context.invoke(id, request);
     if (current !== context || life.signal.aborted) return;
     pending = null;
-    controls();
-    if (!reply) state.textContent = "No current result. Board state unknown.";
+    controls(!reply);
   }
 
   function update(next) {

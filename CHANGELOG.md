@@ -52,6 +52,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - After a program exits and closes its output, the app allows up to 1.6 seconds for its console helper to finish before reporting a stop. Error logs keep fractions, URLs and words like read/write intact.
 - A tool that cannot be started because of a character no program can be given is reported as not started. It used to end the job with an error.
 - On Linux and macOS, where a program that a tool left running still holds the tool's output, the port stays busy until the app is closed. It used to be free at once, though that program could still be using it.
+- Firmware and drive pages keep the final result separate from progress and stop requests. An interrupted erase with an unknown outcome no longer says it never started.
 - The map shows each Drive alert once, at its latest recorded position.
 - After STOP ALL, a Flipper's line that reads like a stop answer no longer removes the lamp's "not seen to stop" note when something that may print other devices' messages, such as a Sub-GHz chat, could be running on its connection, or when the app cannot tell. The note stays until you put it aside or the connection ends. A line printed before the stop went out is no longer taken as its answer.
 - STOP ALL keeps a network scan or a macro from starting when its request was still on its way as you pressed it. Some of these used to start right after the stop.

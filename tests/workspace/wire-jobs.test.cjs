@@ -153,6 +153,57 @@ test("review current work and request one safe stop through the mounted Jobs pan
   assert.equal(kept.length, 128);
   assert.equal(kept[0].data.done, true);
   assert.deepEqual(kept.slice(2).map(frame => frame.data), burst.map(event => event.args[0]));
+  const state = jobs.locator(".fj-notice");
+  assert.equal(await state.textContent(), "Board state unknown. Check the board before retrying.");
+  const words = [
+    "The tool was stopped. No write was observed; whether the board changed is not known.",
+    "The tool was stopped. Whether the board changed is not known.",
+    "The tool ended without a result. No write was observed; whether the board changed is not known.",
+    "The tool ended without a result. Whether the board changed is not known.",
+  ];
+  const unknown = "Board state unknown. Check the board before retrying.";
+  const results = [
+    ...words.map(message => ["erase_progress", {started: null, message}, message]),
+    ["erase_progress", {busy: true}, unknown],
+    ["erase_progress", {started: false}, "Nothing was erased."],
+    ["erase_progress", {started: true, success: true}, "Erase tool finished. Board contents unverified."],
+    ["restore_progress", {wrote: null, message: words[0] + " /private-path"}, unknown],
+    ["flash_file_progress", {wrote: null, message: "private-serial " + words[1]}, unknown],
+    ["flash_progress", {wrote: true, message: "/private-path/abcd1234"}, unknown],
+    ["flash_busy", {}, "Busy. This job did not start."],
+    ["backup_progress", {success: true, message: "private-name"}, "Backup saved."],
+    ["cyd_progress", {message: "Panel identified."}, "Panel identified."],
+  ];
+  const key = i => (0xabc00000 + i).toString(16);
+  for (const [i, [channel, data]] of results.entries()) {
+    const field = channel === "flash_progress" || channel === "flash_busy" ? "flash" : "work";
+    peer.send("42" + JSON.stringify([channel, {port: "USB-B", [field]: key(i),
+      done: channel !== "flash_busy", ...data}]));
+  }
+  await events.filter({hasText: key(results.length - 1)}).waitFor();
+  for (const [i, [, , text]] of results.entries()) {
+    await work.fill(key(i));
+    assert.equal(await state.textContent(), text);
+    assert.equal(await state.getAttribute("data-end"), "");
+    assert.equal(await jobs.locator("[data-end-facts]").count(), 1);
+    assert.equal(await button.isDisabled(), true);
+  }
+  assert.doesNotMatch(await events.textContent(), /private-|The tool|Panel identified/);
+  assert.match(await events.textContent(), /\[withheld\]/);
+  assert.doesNotMatch(await page.locator("#document").innerText(), /private-/);
+  await work.fill(key(0));
+  peer.send("42" + JSON.stringify(["erase_progress", {port: "USB-B", work: key(0), percent: 98}]));
+  await events.filter({hasText: /"percent":98}}$/}).waitFor();
+  assert.equal(await state.textContent(), words[0]);
+  await page.setViewportSize({width: 420, height: 680});
+  assert.ok(await state.evaluate(node => node.scrollWidth <= node.clientWidth &&
+    getComputedStyle(node).textOverflow !== "ellipsis"));
+  await page.setViewportSize({width: 1280, height: 800});
+  for (const event of burst) peer.send("42" + JSON.stringify([event.name, ...event.args]));
+  await events.filter({hasText: /"timestamp":125}}$/}).waitFor();
+  assert.doesNotMatch(await state.textContent(), /The tool/);
+  await work.fill(key(results.length - 1));
+  assert.equal(await state.textContent(), "Panel identified.");
   await peer.close();
   await page.getByText(/Progress lost/).first().waitFor();
   await hint.first().waitFor();
@@ -165,6 +216,7 @@ test("review current work and request one safe stop through the mounted Jobs pan
   assert.equal(await work.inputValue(), "");
   assert.equal(await port.inputValue(), "");
   const remaining = (await events.textContent()).split("\n").map(line => JSON.parse(line));
+  assert.doesNotMatch(await state.textContent(), /Panel identified/);
   assert.deepEqual(remaining.map(frame => frame.data), burst.map(event => event.args[0]));
   assert.equal(await button.isDisabled(), true);
   await button.evaluate(node => {
