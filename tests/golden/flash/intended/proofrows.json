@@ -1,0 +1,96 @@
+{
+  "base": "b387d539be938e110209ad10069cca505a44f1fc",
+  "file": "tests/golden/flash/endings/tools.json",
+  "fields": [
+    "gave.message",
+    "last_said[1]",
+    "said[-1][1]"
+  ],
+  "reason": "The app asked the tool to end but could not confirm it exited. The board contents remain unknown.",
+  "changes": [
+    {
+      "job": "cc2538-bsl",
+      "ending": "output-held-not-gone",
+      "before": "The cc2538-bsl tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known. The app could not see the tool end, and it may still hold the port.",
+      "after": "Something cc2538-bsl started kept its output open. The app could not see the tool end, and it may still hold the port. What is on the board now is not known."
+    },
+    {
+      "job": "cc2538-bsl",
+      "ending": "silent-not-gone",
+      "before": "cc2538-bsl printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known. The app could not see the tool end, and it may still hold the port.",
+      "after": "cc2538-bsl printed nothing for 10 minutes. The app could not see the tool end, and it may still hold the port. What is on the board now is not known."
+    },
+    {
+      "job": "dfu-util",
+      "ending": "output-held-not-gone",
+      "before": "The dfu-util tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known. The app could not see the tool end.",
+      "after": "Something dfu-util started kept its output open. The app could not see the tool end. What is on the board now is not known."
+    },
+    {
+      "job": "dfu-util",
+      "ending": "silent-not-gone",
+      "before": "dfu-util printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known. The app could not see the tool end.",
+      "after": "dfu-util printed nothing for 10 minutes. The app could not see the tool end. What is on the board now is not known."
+    },
+    {
+      "job": "hackrf-spiflash",
+      "ending": "output-held-not-gone",
+      "before": "The hackrf_spiflash tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known. The app could not see the tool end.",
+      "after": "Something hackrf_spiflash started kept its output open. The app could not see the tool end. What is on the board now is not known."
+    },
+    {
+      "job": "hackrf-spiflash",
+      "ending": "silent-not-gone",
+      "before": "hackrf_spiflash printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known. The app could not see the tool end.",
+      "after": "hackrf_spiflash printed nothing for 10 minutes. The app could not see the tool end. What is on the board now is not known."
+    },
+    {
+      "job": "nrfutil",
+      "ending": "output-held-not-gone",
+      "before": "The adafruit-nrfutil tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known. The app could not see the tool end, and it may still hold the port.",
+      "after": "Something adafruit-nrfutil started kept its output open. The app could not see the tool end, and it may still hold the port. What is on the board now is not known."
+    },
+    {
+      "job": "nrfutil",
+      "ending": "silent-not-gone",
+      "before": "adafruit-nrfutil printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known. The app could not see the tool end, and it may still hold the port.",
+      "after": "adafruit-nrfutil printed nothing for 10 minutes. The app could not see the tool end, and it may still hold the port. What is on the board now is not known."
+    },
+    {
+      "job": "qflipper",
+      "ending": "output-held-not-gone",
+      "before": "The qFlipper-cli tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known. The app could not see the tool end, and it may still hold the port.",
+      "after": "Something qFlipper-cli started kept its output open. The app could not see the tool end, and it may still hold the port. What is on the board now is not known."
+    },
+    {
+      "job": "qflipper",
+      "ending": "silent-not-gone",
+      "before": "qFlipper-cli printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known. The app could not see the tool end, and it may still hold the port.",
+      "after": "qFlipper-cli printed nothing for 10 minutes. The app could not see the tool end, and it may still hold the port. What is on the board now is not known."
+    },
+    {
+      "job": "qflipper",
+      "ending": "silent-not-gone-no-port",
+      "before": "qFlipper-cli printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known. The app could not see the tool end, and it may still hold the port.",
+      "after": "qFlipper-cli printed nothing for 10 minutes. The app could not see the tool end, and it may still hold the port. What is on the board now is not known."
+    },
+    {
+      "job": "realtek",
+      "ending": "output-held-not-gone",
+      "before": "The ImageTool.exe tool finished but something it started kept its output open, so the app ended it. What is on the board now is not known. The app could not see the tool end, and it may still hold the port.",
+      "after": "Something ImageTool.exe started kept its output open. The app could not see the tool end, and it may still hold the port. What is on the board now is not known."
+    },
+    {
+      "job": "realtek",
+      "ending": "silent-not-gone",
+      "before": "ImageTool.exe printed nothing for 10 minutes, so the app ended it. What it had written to the board is not known. The app could not see the tool end, and it may still hold the port.",
+      "after": "ImageTool.exe printed nothing for 10 minutes. The app could not see the tool end, and it may still hold the port. What is on the board now is not known."
+    },
+    {
+      "job": "realtek",
+      "ending": "timed-out-not-gone",
+      "before": "The app ended the ImageTool.exe tool after 5 minutes because it timed out. What is on the board now is not known. The app could not see the tool end, and it may still hold the port.",
+      "after": "ImageTool.exe ran longer than 5 minutes. The app could not see the tool end, and it may still hold the port. What is on the board now is not known."
+    }
+  ]
+}

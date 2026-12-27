@@ -611,31 +611,39 @@ def tool_ended(code: int, program: str, *, seen_gone: bool = True,
         return ToolEnd(False, tool_not_started(program), False, "")
     name = os.path.basename(program)
     not_seen = tool_process.NOT_SEEN_GONE if on_port else tool_process.NOT_SEEN_END
-    duration = f" after {tool_process._how_long(whole)}" if whole is not None else ""
     board_unknown = " What is on the board now is not known." if writes_board else ""
-    endings = {
-        tool_process.SILENT: (
-            tool_process.silent_said(name, tool_process.TOOL_SILENCE) + (
-                " What it had written to the board is not known." if writes_board else ""),
-            TOOL_STOPPED_SILENT),
-        tool_process.CANCELLED: (
-            (f"Cancelled while {name} was writing. What it had written to the board is not "
-             "known." if writes_board else f"Cancelled while {name} was running."),
-            TOOL_STOPPED_CANCELLED),
-        tool_process.TIMED_OUT: (
-            f"The app ended the {name} tool{duration} because it "
-            f"{tool_process.END_WORDS[tool_process.TIMED_OUT]}." + board_unknown,
-            TOOL_STOPPED_TIMED_OUT),
-        tool_process.OUTPUT_HELD: (
-            f"The {name} tool {tool_process.END_WORDS[tool_process.OUTPUT_HELD]}, so the "
-            "app ended it." + board_unknown, TOOL_STOPPED_OUTPUT_HELD),
-    }
-    if isinstance(code, tool_process.Cut) and code in endings:
-        message, stopped = endings[code]
-        if not seen_gone:
-            message += " " + not_seen
-            if on_port:
-                stopped = TOOL_STOPPED_NOT_GONE
+    if isinstance(code, tool_process.Cut):
+        unseen = f". {not_seen}{board_unknown}"
+        written = " What it had written to the board is not known." if writes_board else ""
+        if code is tool_process.SILENT:
+            stopped = TOOL_STOPPED_SILENT
+            silence = tool_process._how_long(tool_process.TOOL_SILENCE)
+            reason = f"{name} printed nothing for {silence}"
+            message = reason + (", so the app ended it." + written if seen_gone else unseen)
+        elif code is tool_process.TIMED_OUT:
+            stopped = TOOL_STOPPED_TIMED_OUT
+            limit = tool_process._how_long(whole) if whole is not None else ""
+            if seen_gone:
+                duration = f" after {limit}" if limit else ""
+                message = (f"The app ended the {name} tool{duration} because it "
+                           f"{tool_process.END_WORDS[code]}." + board_unknown)
+            else:
+                reason = f"{name} ran longer than {limit}" if limit else f"{name} ran too long"
+                message = reason + unseen
+        elif code is tool_process.OUTPUT_HELD:
+            stopped = TOOL_STOPPED_OUTPUT_HELD
+            subject = (f"The {name} tool finished but something it" if seen_gone
+                       else f"Something {name}")
+            reason = f"{subject} started kept its output open"
+            message = reason + (", so the app ended it." + board_unknown if seen_gone else unseen)
+        else:
+            stopped = TOOL_STOPPED_CANCELLED
+            action = "writing" if writes_board else "running"
+            message = f"Cancelled while {name} was {action}." + written
+            if not seen_gone:
+                message += " " + not_seen
+        if not seen_gone and on_port:
+            stopped = TOOL_STOPPED_NOT_GONE
         return ToolEnd(False, message, None if writes_board else False, stopped)
     if code == 0 and not seen_gone:
         message = (f"The {name} tool finished, but something it started may still hold the "
