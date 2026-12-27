@@ -36,6 +36,36 @@ test("withdrawing a waiting stop needs confirmation and updates the receipt", as
   assert.deepEqual(replies, [428, 428, 200]);
 });
 
+test("STOP ALL during the command lookup cancels a withdrawal before it asks for confirmation", async t => {
+  const page = await workspace(t, "held");
+  await page.route("**/api/broadcast/intent", route => route.continue());
+  await page.goto("/work/devices/inventory");
+  const stop = page.locator("#stop-all");
+  await stop.click();
+  const owed = page.locator("#owed [data-owed]");
+  await owed.waitFor();
+  let release, asked;
+  const hold = new Promise(resolve => { release = resolve; });
+  const reading = new Promise(resolve => { asked = resolve; });
+  await page.route("**/api/work/commands", async route => {
+    if (route.request().headers()["x-workspace-owed"]) {
+      const response = await route.fetch();
+      asked();
+      await hold;
+      return route.fulfill({response});
+    }
+    return route.continue();
+  });
+  await owed.first().click();
+  await reading;
+  await stop.click();
+  release();
+  await page.waitForFunction(() => document.querySelector("#withdraw").closest("dialog").open ||
+    !document.querySelector("#withdrawal").textContent.includes("pending"));
+  assert.equal(await page.locator("#withdraw").isVisible(), false);
+  assert.match(await page.locator("#withdrawal").textContent(), /Withdrawal cancelled/i);
+});
+
 test("toolbar Save on Appearance submits the theme and density", async t => {
   const page = await workspace(t);
   await page.goto("/work/settings/appearance");

@@ -82,6 +82,7 @@
         "bindHistory": "function(3)",
         "mountComponent": "function(3)",
         "registerExtension": "function(3)",
+        "confirmationSignal": "function(1)",
         "boot": "function(3)"
       }
     },

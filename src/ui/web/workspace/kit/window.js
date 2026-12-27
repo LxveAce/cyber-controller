@@ -273,6 +273,13 @@
       else draw();
     }
 
+    function closeStatus() {
+      if (warning) return warning;
+      if (answer.error) return "Close did not finish. " + answer.error + " The app is still open.";
+      if (answer.waiting) return "The app will close when this work is safe to leave.";
+      return answer.work.length ? "" : "Work has ended. Check the close status.";
+    }
+
     function draw() {
       if (!answer?.requested || answer.may_close) {
         if (!notice) close();
@@ -296,9 +303,7 @@
           element("p", workText(item, review)));
         content.append(row);
       }
-      feedback.textContent = warning || (error ? "Close did not finish. " + error + " The app is still open." :
-        waiting ? "The app will close when this work is safe to leave." :
-        !work.length ? "Work has ended. Check the close status." : "");
+      feedback.textContent = closeStatus();
       actions.replaceChildren();
       if (review) {
         const confirm = button("Yes, end this work and close now · WRITES", () => send("end-now"), true);
@@ -342,6 +347,7 @@
       if (action === "dismiss" && (!answer?.requested || answer.waiting)) return;
       const ending = action === "end-now";
       const event = ending ? resolve("window.end", "close") : resolve("window.quit", "global");
+      const confirmation = WorkspaceRoutes.confirmationSignal(doc);
       const id = ++generation;
       pending = action;
       if (action !== "status") {
@@ -378,6 +384,10 @@
       } finally {
         if (id === generation) pending = undefined;
       }
+      if (confirmation.aborted && !dialog.open && answer?.requested && !answer.may_close) {
+        status.textContent = closeStatus() || "Close requested. Use Quit to check the current work.";
+        return;
+      }
       draw();
     }
 
@@ -411,8 +421,12 @@
     async function invokePeer(event) {
       const source = current;
       try {
+        const confirmation = WorkspaceRoutes.confirmationSignal(doc);
         const result = await source.invoke(event);
-        if (source === current && result?.notice) showNotice(result.notice);
+        if (signal.aborted || source !== current || !result?.notice) return;
+        if (confirmation.aborted) {
+          status.textContent = result.notice.kind === "confirm" ? "Cancelled." : result.notice.text;
+        } else showNotice(result.notice);
       } catch {
         if (!signal.aborted && source === current) status.textContent = "Command failed. Try again.";
       }

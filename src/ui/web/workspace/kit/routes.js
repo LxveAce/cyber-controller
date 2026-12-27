@@ -36,6 +36,17 @@
     throw new LocationError("Location unavailable");
   }
 
+  // STOP ALL cancels a question still waiting for its inputs, but a submitted command keeps its reply.
+  const confirmations = new WeakMap();
+  function confirmationSignal(doc) {
+    const current = confirmations.get(doc);
+    if (current && !current.aborted) return current;
+    const controller = new AbortController();
+    doc.addEventListener("cancelConfirmation", () => controller.abort(), {once: true});
+    confirmations.set(doc, controller.signal);
+    return controller.signal;
+  }
+
   function mountComponent(component, root, context) {
     if (component.version !== 1 || typeof component.mount !== "function" ||
         !context.documentId || !Number.isSafeInteger(context.revision) || context.revision < 0) {
@@ -995,9 +1006,11 @@
     async function requestWithdrawal(data) {
       gate.advance("act");
       const ticket = reads.take("shell", "withdraw");
+      const confirmation = confirmationSignal(doc);
       const refused = {status: 0, body: {error: "Withdrawal unavailable. Check the board and Stop results."}};
       try {
         const {registry, state} = await loadContext({"X-Workspace-Owed": "1"});
+        if (confirmation.aborted) return {status: 0, body: {error: "Withdrawal cancelled."}};
         if (!reads.current(ticket) || signal.aborted || state?.documentId !== snapshot.documentId ||
             state.revision !== wireRevision || state.context !== "owed") return refused;
         const access = {...snapshot, ...state, registry, revision: snapshot.revision,
@@ -2266,5 +2279,5 @@
     };
   }
 
-  return Object.freeze({version: 1, createRouter, bindHistory, mountComponent, registerExtension, boot});
+  return Object.freeze({version: 1, createRouter, bindHistory, mountComponent, registerExtension, confirmationSignal, boot});
 });

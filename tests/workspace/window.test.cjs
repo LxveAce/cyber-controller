@@ -135,7 +135,10 @@ test("offline shell handles busy and native close, focus, failure, host changes 
             const reply = responses[verb];
             return { ok: !!reply, json: async () => reply };
           },
-          invoke: event => peers.push(event.id),
+          invoke: event => {
+            peers.push(event.id);
+            if (window.delay === "notice") return new Promise(resolve => { window.resume = resolve; });
+          },
           subscribeClose: fn => { window.nativeClose = fn; return () => { window.nativeClose = null; }; },
         });
         await view.ready;
@@ -282,7 +285,21 @@ test("offline shell handles busy and native close, focus, failure, host changes 
       assert.equal(await button("Back up").count(), 0);
       await button("Keep & Continue").click();
 
-      await page.evaluate(() => { responses.request = { ...responses.status, may_close: true }; });
+      await page.evaluate(busy => {
+        responses.request = { ...busy, error: "Still busy" };
+        window.delay = "request";
+        window.late = view.invoke("window.quit");
+      }, busy);
+      await key("Control+Shift+F12");
+      await page.evaluate(() => { resume(); return late; });
+      assert.equal(await dialog.isVisible(), false);
+      assert.match(await page.locator(".ws-window-status").textContent(), /Still busy/);
+      await page.evaluate(() => { window.delay = "notice"; window.late = view.invoke("window.send"); });
+      await key("Control+Shift+F12");
+      await page.evaluate(() => { resume({notice: {kind: "confirm", text: "Check this command."}}); return late; });
+      assert.equal(await dialog.isVisible(), false);
+      assert.match(await page.locator(".ws-window-status").textContent(), /Cancel/);
+      await page.evaluate(() => { window.delay = null; responses.request = { ...responses.status, may_close: true }; });
       await page.locator("#warnings").focus();
       await key("Control+q");
       assert.match(await page.locator(".ws-window-status").textContent(), /Closing/);
