@@ -76,6 +76,29 @@ test("a refreshed list keeps a valid choice and skips the empty prompt", async t
   }, {realClock: true});
 });
 
+test("a panel can say what happened instead of Done", async t => {
+  const check = await fixture(t, () => {
+    CCPanel.arrange("sample", "sample", {parts: [],
+      says: {act: result => result.words, read: () => ""}});
+    mount([command("act", [], record(field("words", "string"))), command("read"), command("other")]);
+  });
+  await check("only completed outcomes use the arrangement", async page => {
+    const line = id => page.locator("p[data-family=" + id + "]");
+    await page.evaluate(() => {
+      answer("act", {state: "done", result: {words: "Write uncertain."}});
+      show("Found");
+      answer("other", {state: "done", result: "Saved"});
+    });
+    assert.equal(await line("act").textContent(), "Write uncertain.");
+    assert.equal(await line("read").textContent(), "");
+    assert.equal(await line("other").textContent(), "Done.");
+    await page.evaluate(() => answer("act", {state: "refused", reason: "Busy."}));
+    assert.equal(await line("act").textContent(), "Refused. Busy.");
+    await page.evaluate(() => answer("act", {state: "unknown"}));
+    assert.match(await line("act").textContent(), /State unknown/);
+  }, {realClock: true});
+});
+
 async function confirm(page) {
   const dialog = page.locator("dialog[open]");
   await dialog.waitFor();

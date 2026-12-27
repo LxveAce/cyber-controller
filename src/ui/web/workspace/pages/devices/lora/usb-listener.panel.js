@@ -2,6 +2,7 @@
 
 CCPanel.arrange("lora", "usb-listener", {
   steps: ["lora.radios"],
+  says: {"lora.radios": () => "", "lora.listen": () => "", "lora.stop": () => ""},
   parts: [
     {row: [{press: "lora.stop"}, {press: "lora.radios"}]},
     {result: "lora.radios"},

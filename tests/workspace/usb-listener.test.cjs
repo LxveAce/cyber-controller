@@ -54,6 +54,7 @@ test("a USB listener starts only on confirmation and stops with touch or keys", 
       receipt.release();
     } else await page.locator("body").press("Shift+F5");
     await panel.getByText(/Listener stopped/).waitFor();
+    assert.equal(await panel.getByText("Done.", {exact: true}).count(), 0);
     assert.ok(!(await tell("state")).running);
     await panel.getByText(/Choose a radio and listening plan/).waitFor();
   }

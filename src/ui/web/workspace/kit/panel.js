@@ -40,6 +40,7 @@
         Object.freeze(Array.isArray(step) ? [...step] : [step]))),
       draft: spec.draft,
       privateResults: !!spec.privateResults,
+      says: Object.freeze({...spec.says}),
       unknown: Object.freeze({...spec.unknown})
     }));
   }
@@ -992,10 +993,11 @@
       return closed ? null : commands.get(id)?.command;
     }
 
-    function sentence(outcome) {
+    function sentence(id, outcome) {
       if (outcome.state === "refused") return "Refused. " + outcome.reason;
-      if (outcome.state === "unknown") return "State unknown. Check the log before trying again.";
-      return "Done.";
+      const spec = specs.get(key);
+      if (outcome.state === "unknown") return spec?.unknown[id] || "State unknown. Check the log before trying again.";
+      return spec?.says[id]?.(outcome.result) ?? "Done.";
     }
 
     let generation = 0;
@@ -1099,7 +1101,7 @@
       const place = family.outcome;
       if (outcome.state === "refused") {
         place.className = "ws-warning";
-        place.textContent = sentence(outcome);
+        place.textContent = sentence(id, outcome);
         if (outcome.field) {
           const name = outcome.field.split(".")[0];
           const made = family.inputs.get(name);
@@ -1114,7 +1116,7 @@
       }
       if (outcome.state === "unknown") {
         place.className = "ws-warning";
-        place.textContent = specs.get(key)?.unknown[id] || sentence(outcome);
+        place.textContent = sentence(id, outcome);
         return;
       }
       if (sent?.declared !== JSON.stringify(command.result)) {
@@ -1123,7 +1125,7 @@
       }
       if (sent.auto !== "repeat") {
         place.className = "";
-        place.textContent = sentence(outcome);
+        place.textContent = sentence(id, outcome);
       }
       if (!read && sent.at >= (edited.get(family.id) ?? 0)) {
         for (const made of family.inputs.values()) made.completed?.(outcome.result);
@@ -1303,7 +1305,7 @@
         if (message && message.textContent === before && outcome && outcome.state !== "lost") {
           // The family announces the outcome. This copy is for the person looking at the row.
           message.firstChild.textContent = "";
-          message.lastChild.textContent = sentence(outcome);
+          message.lastChild.textContent = sentence(offer.$offer, outcome);
           message.className = outcome.state === "done" ? "" : "ws-warning";
         }
       }).finally(() => {

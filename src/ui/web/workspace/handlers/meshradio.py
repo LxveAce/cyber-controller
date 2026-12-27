@@ -96,9 +96,9 @@ class Send:
 
 @dataclass(frozen=True)
 class Outcome:
-    id: str
-    state: str
-    words: Annotated[str, Shown(label="Result")]
+    id: Annotated[str, Shown(label="Message ID")]
+    state: Annotated[str, Shown(hidden=True)]
+    words: Annotated[str, Shown(hidden=True)]
 
 
 @dataclass(frozen=True)
@@ -109,8 +109,8 @@ class Erase:
 
 @dataclass(frozen=True)
 class Removed:
-    count: int
-    status: str = "Removed locally."
+    count: Annotated[int, Shown(hidden=True)]
+    status: Annotated[str, Shown(hidden=True)] = "Removed locally."
 
 
 def _desk():

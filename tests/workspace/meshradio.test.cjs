@@ -56,10 +56,13 @@ test("a typed board message stays local until confirmed and survives an uncertai
     const before = (await tell("loss")).writes;
     await command("send").press("Enter");
     await answer("Confirm");
-    await panel.getByText(/cannot tell whether/).waitFor();
+    await panel.locator('p[data-family="mesh.send"]').filter({hasText: /cannot tell whether/}).waitFor();
+    assert.equal(await panel.getByText(/Write uncertain/).count(), 1);
+    assert.equal(await panel.getByText("Done.", {exact: true}).count(), 0);
     assert.equal(await draft.inputValue(), body);
-    await shot("uncertain-" + width);
     await panel.getByText(/Meet at the bridge/).first().waitFor();
+    await panel.locator('p[data-family="mesh.send"]').evaluate(line => line.scrollIntoView({block: "center"}));
+    await shot("uncertain-" + width);
     assert.equal(await draft.inputValue(), body);
     await command("remove").evaluate(button => button.scrollIntoView({block: "center"}));
     await shot("inbox-" + width);
@@ -74,7 +77,7 @@ test("a typed board message stays local until confirmed and survives an uncertai
     assert.equal(await panel.locator('[data-path="mesh.read.full"] output').textContent(), body);
     await command("clear").tap();
     await answer("Confirm");
-    await panel.getByText(/Removed locally/).waitFor();
+    await panel.getByText(/Last clear/).waitFor();
     await command("clear").waitFor({state: "detached"});
     await panel.locator("select[data-offer]").selectOption({label: "Everyone on this channel"});
     await draft.fill("One short broadcast");
