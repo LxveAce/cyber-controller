@@ -90,6 +90,7 @@ def desktop_shells(monkeypatch):
     """_launch_desktop with both shells doubled. Each double reports what it saw."""
     seen = {}
     monkeypatch.setattr(app, "_tell_user", lambda *a: None)
+    monkeypatch.setattr(app, "has_display", lambda: True)
     monkeypatch.delenv("CC_DESKTOP_SHELL", raising=False)
     monkeypatch.setattr(importlib.util, "find_spec", lambda name: object())
     lifecycle = types.ModuleType("src.ui.web.server_lifecycle")

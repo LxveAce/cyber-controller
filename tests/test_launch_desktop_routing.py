@@ -24,6 +24,7 @@ class CleanupError(RuntimeError):
 
 @pytest.fixture
 def routing(monkeypatch):
+    monkeypatch.setattr(app, "has_display", lambda: True)
     script = {"pywebview_installed": True, "pywebview_rc": 0, "pywebview_raises": None,
               "qt_installed": True, "qt_rc": 0, "web_rc": 0}
     calls = []
@@ -98,7 +99,7 @@ def test_qt_receives_every_argument(routing):
     routing.run()
     args, kwargs = routing.captured["qt"]
     assert args == (*ARGS, HEALTH, MACRO, AUDIT)
-    assert callable(kwargs.pop("on_decline")) and not kwargs
+    assert callable(kwargs.pop("on_decline")) and kwargs == {"port": 0}
 
 
 def test_pywebview_success_returns_without_qt(routing):
@@ -106,7 +107,7 @@ def test_pywebview_success_returns_without_qt(routing):
     assert routing.calls == ["probe", "pywebview"]
     args, kwargs = routing.captured["pywebview"]
     assert args == ARGS
-    assert callable(kwargs.pop("on_decline")) and kwargs == {"audit": AUDIT}
+    assert callable(kwargs.pop("on_decline")) and kwargs == {"audit": AUDIT, "port": 0}
 
 
 def test_pywebview_nonzero_falls_through_to_qt(routing):
@@ -154,7 +155,14 @@ def test_qt_failure_falls_back_to_browser_on_loopback_defaults(routing):
     assert routing.calls == ["probe", "qt", "web"]
     args, kwargs = routing.captured["web"]
     assert args == (*ARGS, HEALTH, MACRO)
-    assert kwargs == {"audit": AUDIT, "desktop_fallback": True}
+    assert kwargs == {"audit": AUDIT, "desktop_fallback": True, "port": 0}
+
+
+def test_each_desktop_attempt_and_fallback_uses_the_requested_port(routing):
+    routing.script.update(pywebview_rc=1, qt_rc=1)
+    assert app._launch_desktop(*ARGS, port=4321) == 0
+    for route in ("pywebview", "qt", "web"):
+        assert routing.captured[route][1]["port"] == 4321
 
 
 def test_every_shell_failing_returns_the_browser_code(routing):

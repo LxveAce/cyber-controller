@@ -420,7 +420,7 @@ class OwnedWebServer:
     clean up any partially constructed resources if it raises. No GUI or device access lives here.
     """
 
-    def __init__(self, build: Callable[[int], tuple[Any, WebRuntimeCleanup]]):
+    def __init__(self, build: Callable[[int], tuple[Any, WebRuntimeCleanup]], *, port: int = 0):
         from werkzeug.serving import make_server
 
         self._ready, self._finished = threading.Event(), threading.Event()
@@ -436,7 +436,11 @@ class OwnedWebServer:
         # Whether the build gave no runtime. What it left behind has tried to close once already.
         self._build_failed = False
         self._close_lock = threading.Lock()
-        self._server = make_server("127.0.0.1", 0, lambda environ, start: (), threaded=True)
+        try:
+            self._server = make_server("127.0.0.1", port, lambda environ, start: (), threaded=True)
+        except SystemExit:
+            # Werkzeug exits on a busy port. Return control to the launcher's error handling.
+            raise OSError(f"Could not listen on 127.0.0.1 port {port}. Try --port 0.") from None
         self.port = self._server.server_port
         try:
             app, self._runtime = build(self.port)

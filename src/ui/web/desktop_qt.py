@@ -1,6 +1,6 @@
 """Run the web workspace in a PyQt QMainWindow with a QWebEngineView.
 
-Like desktop.py, bind only to 127.0.0.1 on an ephemeral port and keep web authentication. A
+Like desktop.py, bind only to 127.0.0.1 on a free port by default and keep web authentication. A
 single-use token opens a session without credentials in the URL so relative fetch() and
 WebSocket work. Open external web links in the system browser to keep the app in view, refuse
 other external schemes and use a native Save dialog for downloads.
@@ -162,6 +162,7 @@ def launch_desktop_qt(
     target_pool: TargetPool,
     *,
     audit: Any = None,
+    port: int = 0,
     on_decline: Callable[[str], None] | None = None,
 ) -> int:
     """Run the web UI inside a native PyQt/QtWebEngine window. Returns a process exit code."""
@@ -216,7 +217,7 @@ def launch_desktop_qt(
 
     server = create_desktop_server(
         device_manager, flash_engine, event_bus, target_pool,
-        audit=audit, desktop_token=bootstrap, workspace_host="qtwebengine",
+        audit=audit, port=port, desktop_token=bootstrap, workspace_host="qtwebengine",
     )
     try:
         server.start()

@@ -409,6 +409,7 @@ def test_incomplete_cleanup_does_not_start_another_backend(monkeypatch):
     def fail(*args, **kwargs):
         raise DesktopCleanupError("synthetic incomplete close")
 
+    monkeypatch.setattr(main_app, "has_display", lambda: True)
     monkeypatch.setattr(desktop, "launch_desktop", fail)
     monkeypatch.setattr(main_app, "_launch_desktop_qt", lambda *a, **k: pytest.fail("duplicate Qt runtime"))
     monkeypatch.setattr(main_app, "_launch_web", lambda *a, **k: pytest.fail("duplicate browser runtime"))

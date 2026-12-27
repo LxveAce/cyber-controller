@@ -135,8 +135,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--port",
         type=int,
-        default=5000,
-        help="Web UI port (default: 5000).",
+        help="Port for the desktop or web UI (default: free for desktop, 5000 for web).",
     )
     parser.add_argument(
         "--no-browser",
@@ -372,7 +371,7 @@ def _launch_web(dm, fe, bus, pool, health=None, macro=None,
         if not open_browser:
             log.info("Started with --no-browser, so no browser is opened.")
         elif not has_display():
-            log.info("No display in this session, so no browser is opened.")
+            ready.no_display = True
         else:
             sign_in = ""
             if host in LOOPBACK_HOSTS:
@@ -413,21 +412,30 @@ EXIT_ADVICE = (
     "Terminate (SIGTERM) for Cyber Controller, since closing the tab leaves it running.")
 
 
-def _launch_desktop(dm, fe, bus, pool, health=None, macro=None, audit=None) -> int:
+def _launch_desktop(dm, fe, bus, pool, health=None, macro=None, audit=None, *, port=0) -> int:
     """Try each usable engine once. An explicit shell never hands off to another."""
-    from src.ui.web.desktop_engine import UNSUPPORTED_QT
     from src.ui.web.server_lifecycle import DesktopCleanupError
 
     shell = os.environ.get("CC_DESKTOP_SHELL", "").strip().lower()
+    # Qt can abort in application setup before Python can report a missing display.
+    if sys.platform.startswith("linux") and not has_display() and shell not in ("qtweb", "pywebview"):
+        return _launch_web(dm, fe, bus, pool, health, macro, audit=audit, port=port,
+                           desktop_fallback=True)
     declines = []
     no_engine = False
     rc = 1
-    if shell != "qtweb" and importlib.util.find_spec("webview") is not None:
+    try:
+        from src.ui.web.desktop_engine import UNSUPPORTED_QT
+    except ImportError:
+        UNSUPPORTED_QT = None
+        declines.append("The desktop renderer check is unavailable.")
+    if not declines and shell != "qtweb" and importlib.util.find_spec("webview") is not None:
         log.info("Launching the desktop window (system webview via pywebview) over the reform UI")
         try:
             from src.ui.web.desktop import NO_ENGINE, launch_desktop
             with _ctrl_c_handed_back(), _termination_as_interrupt():
-                rc = launch_desktop(dm, fe, bus, pool, audit=audit, on_decline=declines.append)
+                rc = launch_desktop(dm, fe, bus, pool, audit=audit, port=port,
+                                    on_decline=declines.append)
             if rc == 0:
                 return rc
             no_engine = rc == NO_ENGINE
@@ -438,14 +446,14 @@ def _launch_desktop(dm, fe, bus, pool, health=None, macro=None, audit=None) -> i
             # A backend can put the complete sign-in address in its exception.
             log.warning("The system-webview shell failed (window startup).")
 
-    if shell != "pywebview" and rc != UNSUPPORTED_QT and not declines:
+    if not declines and shell != "pywebview" and rc != UNSUPPORTED_QT:
         if shell != "qtweb" and importlib.util.find_spec("PyQt5") is None:
             log.info("Qt is not installed, so the Qt desktop window is not tried.")
         else:
             try:
                 with _ctrl_c_handed_back():
                     rc = _launch_desktop_qt(dm, fe, bus, pool, health, macro, audit,
-                                            on_decline=declines.append)
+                                            port=port, on_decline=declines.append)
                 if rc == 0:
                     return rc
             except DesktopCleanupError:
@@ -476,19 +484,23 @@ def _launch_desktop(dm, fe, bus, pool, health=None, macro=None, audit=None) -> i
     if declines:
         message = declines[0] + " " + (message if no_engine else "Opening the workspace in your browser.")
     log.warning("No native desktop window shell available; falling back to the browser UI.")
-    _tell_user(message + EXIT_ADVICE)
-    return _launch_web(dm, fe, bus, pool, health, macro, audit=audit, desktop_fallback=True)
+    if has_display():
+        _tell_user(message + EXIT_ADVICE)
+    elif declines:
+        log.warning("%s", declines[0])
+    return _launch_web(dm, fe, bus, pool, health, macro, audit=audit, port=port,
+                       desktop_fallback=True)
 
 
 def _launch_desktop_qt(dm, fe, bus, pool, health=None, macro=None, audit=None, *,
-                       on_decline=None) -> int:
+                       port=0, on_decline=None) -> int:
     """Show the same loopback-only UI in PyQt with bundled Chromium and no LAN listener.
     Used when pywebview is unavailable or CC_DESKTOP_SHELL=qtweb.
     """
     log.info("Launching the desktop window (PyQt/QtWebEngine) over the reform UI")
     try:
         from src.ui.web.desktop_qt import launch_desktop_qt
-        return launch_desktop_qt(dm, fe, bus, pool, audit=audit, on_decline=on_decline)
+        return launch_desktop_qt(dm, fe, bus, pool, audit=audit, port=port, on_decline=on_decline)
     except ImportError as exc:
         log.exception("Qt desktop UI startup import failed (module: %s)",
                       exc.name or "unspecified; see traceback")
@@ -516,6 +528,7 @@ class LaunchReady:
         self.cancelled = False
         self.bootstrap = None
         self.retried = False
+        self.no_display = False
         self.notices = queue.SimpleQueue()
         self.advice = EXIT_ADVICE if desktop_fallback else ""
 
@@ -523,6 +536,11 @@ class LaunchReady:
         self.url = url
         log.info("Web remote serving at %s", url)
         self.event.set()
+        if self.no_display:
+            text = f"No display in this session, so no browser is opened. Open {url} manually.{EXIT_ADVICE}"
+            log.info("%s", text)
+            if sys.stderr is not None:
+                print(text, file=sys.stderr)
 
     def sign_in_path(self):
         return f"/desktop-auth?token={quote(self.bootstrap.rotate(), safe='')}"
@@ -859,7 +877,7 @@ def saved_launch(settings: dict) -> str:
 
 
 def _apply_saved_launch(args: argparse.Namespace) -> None:
-    if args.ui is not None or args.no_browser or args.host != "127.0.0.1" or args.port != 5000:
+    if args.ui is not None or args.no_browser or args.host != "127.0.0.1" or args.port is not None:
         return
     from src.config.settings import load_settings
 
@@ -1288,8 +1306,11 @@ def _start(args: argparse.Namespace, log_file: str | None) -> int:
     try:
         if args.ui == "web":
             code = launcher(dm, fe, bus, pool, health, macro,
-                            host=args.host, port=args.port, audit=audit,
+                            host=args.host, port=5000 if args.port is None else args.port, audit=audit,
                             open_browser=not args.no_browser)
+        elif args.ui == "desktop":
+            code = launcher(dm, fe, bus, pool, health, macro, audit=audit,
+                            port=0 if args.port is None else args.port)
         else:
             code = launcher(dm, fe, bus, pool, health, macro, audit=audit)
     except KeyboardInterrupt:

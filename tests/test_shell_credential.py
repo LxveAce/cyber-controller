@@ -57,7 +57,8 @@ def test_pywebview_shell_passes_its_login_and_leaves_the_environment_alone(monke
                                                                             server_request):
     monkeypatch.setitem(sys.modules, "webview", fake_webview())
     with pytest.raises(StopBeforeTheWindow):
-        desktop.launch_desktop(object(), object(), object(), object())
+        desktop.launch_desktop(object(), object(), object(), object(), port=4321)
+    assert server_request["port"] == 4321
     _assert_shell_login(server_request["desktop_token"])
 
 
@@ -72,7 +73,8 @@ def test_qt_shell_passes_its_login_and_leaves_the_environment_alone(monkeypatch,
     monkeypatch.setattr("src.ui.web.desktop_engine.probe_qt",
                         lambda app: types.SimpleNamespace(reason=None))
     with pytest.raises(StopBeforeTheWindow):
-        desktop_qt.launch_desktop_qt(object(), object(), object(), object())
+        desktop_qt.launch_desktop_qt(object(), object(), object(), object(), port=4321)
+    assert server_request["port"] == 4321
     _assert_shell_login(server_request["desktop_token"])
 
 

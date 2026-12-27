@@ -5504,7 +5504,7 @@ def _build_web_runtime(device_manager, flash_engine, event_bus, target_pool, *,
 
 
 def create_desktop_server(device_manager, flash_engine, event_bus, target_pool, *,
-                          audit=None, desktop_token=None, workspace_host="browser"):
+                          audit=None, port=0, desktop_token=None, workspace_host="browser"):
     """Build a local server. Only the launcher can identify a native window."""
     from src.ui.web.server_lifecycle import OwnedWebServer
 
@@ -5518,7 +5518,7 @@ def create_desktop_server(device_manager, flash_engine, event_bus, target_pool, 
         app.extensions["cc_workspace_host"] = host
         return app, runtime
 
-    return OwnedWebServer(build)
+    return OwnedWebServer(build, port=port)
 
 
 def launch_web(

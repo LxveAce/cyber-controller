@@ -1,6 +1,6 @@
 """Show the Flask and SocketIO workspace in a native pywebview window.
 
-The server runs in this process on an ephemeral port at 127.0.0.1 only. Other local users can
+The server runs in this process on a free port by default at 127.0.0.1 only. Other local users can
 reach it, so web authentication still applies. The shell uses a random one-time credential
 unless CC_WEB_PASS or a saved password is set. A single-use token signs the window in.
 
@@ -36,6 +36,7 @@ def launch_desktop(
     target_pool: TargetPool,
     *,
     audit: Any = None,
+    port: int = 0,
     on_decline: Callable[[str], None] | None = None,
 ) -> int:
     """Run the web UI inside a native desktop window. Returns a process exit code."""
@@ -59,7 +60,7 @@ def launch_desktop(
 
         server = create_desktop_server(
             device_manager, flash_engine, event_bus, target_pool,
-            audit=audit, desktop_token=bootstrap, workspace_host="webview",
+            audit=audit, port=port, desktop_token=bootstrap, workspace_host="webview",
         )
         try:
             server.start()

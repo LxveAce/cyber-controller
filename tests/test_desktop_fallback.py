@@ -26,6 +26,7 @@ def shells(monkeypatch):
     calls = []
     server = types.SimpleNamespace(port=12345, start=lambda: None, wait_ready=lambda: True,
                                    close=lambda: calls.append("server closed"))
+    monkeypatch.setattr(app, "has_display", lambda: True)
     monkeypatch.delenv("CC_DESKTOP_SHELL", raising=False)
     monkeypatch.setattr(importlib.util, "find_spec", lambda name: object())
     monkeypatch.setattr(webapp, "create_desktop_server", lambda *a, **k: server)
