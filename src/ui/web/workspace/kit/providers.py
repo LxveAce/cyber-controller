@@ -291,7 +291,9 @@ class FieldDocuments:
 
 def mount(app, field):
     from ..handlers.wire_frames import Captures
-    from . import development, envelope, routes
+    from . import development, envelope, routes, staging
+
+    app.extensions["cc_staged"] = staging.Store()
 
     captures = Captures()
     documents = FieldDocuments(field, captures)

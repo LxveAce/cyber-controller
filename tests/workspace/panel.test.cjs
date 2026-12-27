@@ -99,11 +99,9 @@ test("the specimen panel draws every kind of field and value from its descriptio
   assert.equal(await field("specimen.echo", "shape").evaluate(node => node.tagName), "FIELDSET");
   assert.equal(await field("specimen.boards", "port").locator("option[value=COM7]").count(), 1);
   assert.equal(await field("specimen.boards", "ports").locator("input[value=COM7]").count(), 1);
-  // The kit has no file control yet, so the field says so and takes nothing.
   const file = field("specimen.file", "file");
-  assert.deepEqual([await file.getAttribute("data-control"), await file.isDisabled(), await file.textContent()],
-    ["file", true, "Choosing a file is not available here yet."]);
-  assert.equal(await family("specimen.file").locator("input").count(), 0);
+  assert.equal(await file.getAttribute("type"), "file");
+  assert.ok(await press("specimen.file").isDisabled());
   assert.equal(await field("specimen.key", "runId").textContent(), "missing");
   assert.equal(await press("specimen.key").getAttribute("data-open"), "runId");
   assert.ok(await press("specimen.key").isDisabled());

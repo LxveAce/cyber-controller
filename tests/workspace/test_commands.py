@@ -6,6 +6,7 @@ import types
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Literal
+from unittest.mock import patch
 
 import pytest
 
@@ -34,6 +35,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from typing import Annotated, Literal
+from unittest.mock import patch
 from src.ui.web.workspace.kit.commands import *
 
 panel = Panel("broadcast", "broken", "Broken")
@@ -472,19 +474,19 @@ def test_boards_resolve_connected_boards_of_the_document(bench):
 
 
 def test_a_file_is_one_this_user_staged_in_this_document(bench):
-    refused(bench.send("specimen.file", file="k1"), "unavailable", "file")
+    refused(bench.send("specimen.file", file="k1"), "missing", "file")
     seen = []
 
     class Staged:
-        def find(self, user, document_id, key):
+        def find(self, user, document_id, key, **scope):
             seen.append((user, document_id, key))
             return commands.FileRef(key, "capture.pcap", 42) if key == "k1" else None
 
-    bench.client.application.extensions["cc_staged"] = Staged()
-    assert bench.send("specimen.file", file="k1").result == {"name": "capture.pcap", "size": 42}
-    assert seen[-1][1:] == (bench.document, "k1")
-    refused(bench.send("specimen.file", file="k2"), "missing", "file")
-    refused(bench.send("specimen.file", file=""), "invalid", "file")
+    with patch.object(bench.client.application.extensions["cc_staged"], "find", Staged().find):
+        assert bench.send("specimen.file", file="k1").result == {"name": "capture.pcap", "size": 42}
+        assert seen[-1][1:] == (bench.document, "k1")
+        refused(bench.send("specimen.file", file="k2"), "missing", "file")
+        refused(bench.send("specimen.file", file=""), "invalid", "file")
 
 
 def test_a_key_is_filled_by_an_offer_and_checked_by_its_pattern(bench):

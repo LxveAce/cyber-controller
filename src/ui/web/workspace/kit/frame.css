@@ -379,6 +379,18 @@ dialog .caption { position: sticky; top: 0; padding: 0 0 8px; }
   margin-inline-end: 8px;
 }
 #workspace .ws-field > :is(input, select) { min-width: 0; }
+#workspace .ws-file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-block: 6px;
+  padding: 6px;
+  border: 1px dashed var(--divider);
+  overflow-wrap: anywhere;
+}
+#workspace .ws-file progress { max-width: 100%; }
+#workspace .ws-file [hidden] { display: none; }
 #workspace .ws-controls, #workspace .ws-run:not(.cc-table *) {
   display: flex;
   flex-wrap: wrap;

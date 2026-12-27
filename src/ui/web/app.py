@@ -387,6 +387,12 @@ def create_app(
     _connected_sids: dict[str, str] = {}
     _sids_lock = threading.Lock()
 
+    def _clear_login():
+        if "csrf" in session and "cc_staged" in app.extensions:
+            from src.ui.web.workspace.kit.staging import session_id
+            app.extensions["cc_staged"].revoke(session_id())
+        session.clear()
+
     def _session_generation_ok() -> bool:
         """True iff the current request's session carries the live credential generation."""
         return csrf_valid(creds.generation, session.get("cred_gen"))
@@ -401,6 +407,8 @@ def create_app(
         The acting tab loses its old socket too. Socket.IO won't reconnect after a server
         disconnect, so recoverSocketAfterAuthChange in reform.js reconnects with the new cookie.
         """
+        if "cc_staged" in app.extensions:
+            app.extensions["cc_staged"].revoke()
         with _sids_lock:
             live_generation = creds.generation
             stale = [sid for sid, gen in _connected_sids.items()
@@ -524,7 +532,7 @@ def create_app(
                     return f(*args, **kwargs)
                 # A stale cookie triggers a new challenge. The cookie alone doesn't count
                 # as a failed password attempt.
-                session.clear()
+                _clear_login()
             ip = _client_ip()
             if not login_limiter.allow(ip):
                 _audit_counted("web_auth_ratelimited")
@@ -546,7 +554,7 @@ def create_app(
             if auth and login_generation is not None:
                 web_lockout.record_success(ip)
                 # Discard any session or CSRF token an attacker could have set before sign-in.
-                session.clear()
+                _clear_login()
                 session["authenticated"] = True
                 session["user"] = auth.username
                 session["csrf"] = new_csrf_token()
@@ -1213,7 +1221,7 @@ def create_app(
         if result is not BootstrapResult.CONSUMED:
             _audit_counted("desktop_auth_fail")
             abort(403)
-        session.clear()
+        _clear_login()
         session["authenticated"] = True
         session["user"] = "cc-desktop"
         session["desktop"] = True
@@ -5304,6 +5312,8 @@ def create_app(
         # A request admitted before the fence may still be on its way to starting work.
         with _start_lock:
             _closing.set()
+        if "cc_staged" in app.extensions:
+            app.extensions["cc_staged"].revoke(stop=True)
         os_work.begin_close()
         _stop_cancellable_work()
 

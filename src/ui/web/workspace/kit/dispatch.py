@@ -79,9 +79,9 @@ class Services:
         from .web_context import board_at
         return board_at(self.boards_of(document), port, field)
 
-    def staged(self, user, document_id, key):
+    def staged(self, user, document_id, key, **scope):
         from .web_context import STAGED, staged
-        return staged(self.get(STAGED), user, document_id, key)
+        return staged(self.get(STAGED), user, document_id, key, **scope)
 
 
 @dataclass(frozen=True)
@@ -261,6 +261,11 @@ def register(app, bp, book, services, requires_auth, authorize):
                         role_error="Access state could not be read." if role is None else "")
         return key, document, scope, access
 
+    store = app.extensions.get("cc_staged")
+    if store is not None:
+        from . import staging
+        staging.register(app, bp, services, current, book, requires_auth)
+
     def open_document(route):
         key = secrets.token_urlsafe(18)
         active = session.get("workspace", {})
@@ -275,6 +280,8 @@ def register(app, bp, book, services, requires_auth, authorize):
         while len(active) >= OPEN:
             doc = oldest(active)
             closed[doc] = active.pop(doc)
+            if store is not None:
+                store.revoke(staging.session_id(), doc)
         while len(closed) > CLOSED:
             closed.pop(oldest(closed))
         active[key] = (user(), route["slug"], route["refs"], sequence)
@@ -404,7 +411,7 @@ def register(app, bp, book, services, requires_auth, authorize):
 
     @bp.errorhandler(HTTPException)
     def refusal(error):
-        if request.endpoint not in {"workspace.invoke", "workspace.commands"}:
+        if request.endpoint not in {"workspace.invoke", "workspace.commands", "workspace.stage", "workspace.clear_stage"}:
             return error
         reopen = {"reopen": True} if isinstance(error, Closed) else {}
         return jsonify(error=error.description or error.name, refused=True, **reopen), error.code

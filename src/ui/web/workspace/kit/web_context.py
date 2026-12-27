@@ -77,8 +77,8 @@ def board_at(boards: tuple[Board, ...], port: str, field: str | None = None) -> 
     return found
 
 
-def staged(store: Any, user: str, document_id: str, key: str) -> FileRef:
-    found = store.find(user, document_id, key)
+def staged(store: Any, user: str, document_id: str, key: str, **scope) -> FileRef:
+    found = store.find(user, document_id, key, **scope)
     if not isinstance(found, FileRef):
         raise Refused("missing", "Choose a file staged on this page.")
     return found

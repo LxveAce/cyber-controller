@@ -137,14 +137,14 @@ def _check(server, rows):
     assert not missing, f"Missing from app: {missing}. {UPDATE}"
 
     # An erased condition or a dropped local route can silently subtract a refusal case.
-    for column, total in (("place", 129), ("gate", 17), ("limiter", 37),
+    for column, total in (("place", 131), ("gate", 17), ("limiter", 39),
                           ("admission", 8), ("while_closing", 15), ("there", 4)):
         count = sum(bool(getattr(row, column)) for row in rows)
         assert count == total, (
             f"{column} has {count} rows, expected {total}. Unrecorded: {additions}. "
             "Check web_access.tsv and update the count in tests/test_web_access.py if intended.")
     places = Counter(r.place.partition(":")[0] for r in rows if r.place)
-    assert places == {"this computer alone": 88, "made here": 7, "asked in the view": 24,
+    assert places == {"this computer alone": 88, "made here": 7, "asked in the view": 26,
                       "words the answer": 10}, (
         f"Check place in web_access.tsv against the counts in tests/test_web_access.py: {places}")
 
@@ -300,9 +300,9 @@ def test_emptied_cells_and_missing_rows(server):
     for column, rule, message in (
         ("who", "/", "GET / now"),
         ("token", "/api/command", "POST /api/command now"),
-        ("place", "/api/gate/drives", "place has 128"),
+        ("place", "/api/gate/drives", "place has 130"),
         ("gate", "/api/activity-log/clear", "gate has 16"),
-        ("limiter", "/api/command", "limiter has 36"),
+        ("limiter", "/api/command", "limiter has 38"),
         ("admission", "/api/macros/run", "admission has 7"),
         ("while_closing", "/api/desktop-close/status", "while closing now 'goes on'"),
         ("there", "host_shell_open", "there has 3"),
@@ -319,7 +319,7 @@ def test_emptied_cells_and_missing_rows(server):
         with pytest.raises(AssertionError, match=message):
             _check(server, [r for r in rows if r.rule != rule])
     with pytest.warns(UserWarning, match="/api/gate/drives"):
-        with pytest.raises(AssertionError, match="place has 128.*test_web_access.py"):
+        with pytest.raises(AssertionError, match="place has 130.*test_web_access.py"):
             _check(server, [r for r in rows if r.rule != "/api/gate/drives"])
     with pytest.warns(UserWarning, match="/api/targets/clear"):
         _check(server, [r for r in rows if r.rule != "/api/targets/clear"])

@@ -457,6 +457,94 @@
       return made;
     }
 
+    function fileInput(field, path, family) {
+      const node = add(null, "div", null, "ws-field ws-file");
+      const picker = add(node, "input");
+      picker.type = "file";
+      picker.dataset.field = path;
+      picker.setAttribute("aria-label", field.label);
+      const choose = add(node, "button", field.label);
+      const cancel = add(node, "button", "Cancel");
+      const clear = add(node, "button", "Clear");
+      for (const button of [choose, cancel, clear]) button.type = "button";
+      picker.hidden = true;
+      const hint = add(node, "span", "Drop one file here, up to " + field.high / 1048576 + " MiB.");
+      const progress = add(node, "progress");
+      progress.setAttribute("aria-label", "Upload progress");
+      const status = add(node, "span");
+      status.setAttribute("role", "status");
+      let current, abort, generation = 0, expiry;
+      function show(message) {
+        const denied = context.registry?.reason?.(family.id, context);
+        choose.disabled = !!abort || !!denied;
+        choose.textContent = current ? "Replace" : field.label;
+        cancel.hidden = progress.hidden = !abort;
+        clear.hidden = !current;
+        hint.hidden = !!abort || !!current;
+        status.textContent = message;
+      }
+      function reset(message, release = true) {
+        const stamp = ++generation;
+        win.clearTimeout(expiry);
+        abort?.();
+        abort = null;
+        const previous = current;
+        current = null;
+        picker.value = "";
+        if (release && previous) previous.clear().then(ok => {
+          if (!ok && stamp === generation) show("Could not clear the copy. It expires within ten minutes.");
+        });
+        family.result = null;
+        family.region.replaceChildren();
+        family.outcome.textContent = "";
+        show(message);
+        if (!closed) edit(family);
+      }
+      function start(files) {
+        if (choose.disabled || !files.length) return;
+        const file = files[0];
+        picker.value = "";
+        if (files.length !== 1) return reset("Choose one file with a simple name.");
+        if (!file.size) return reset("Choose a nonempty file.");
+        if (file.size > field.high) return reset("Choose a file up to " + field.high / 1048576 + " MiB.");
+        reset("");
+        const stamp = generation;
+        progress.max = file.size;
+        progress.value = 0;
+        abort = context.transfer(family.id, path, file, loaded => {
+          if (stamp === generation) progress.value = loaded;
+        }, (reply, clearCopy) => {
+          if (stamp !== generation || closed) return;
+          abort = null;
+          if (reply.error) return reset(reply.error, false);
+          current = {key: reply.key, clear: clearCopy};
+          show(reply.name + " (" + reply.size + " bytes)");
+          edit(family);
+        });
+        show("Uploading…");
+        expiry = win.setTimeout(() => reset("Choose a file staged on this page.", false), 600000);
+      }
+      choose.onclick = () => picker.click();
+      picker.onchange = () => start(Array.from(picker.files));
+      node.ondragover = event => event.preventDefault();
+      node.ondrop = event => {
+        event.preventDefault();
+        start(Array.from(event.dataTransfer.files));
+      };
+      cancel.onclick = () => { reset("Upload cancelled."); choose.focus(); };
+      clear.onclick = () => { reset("Selection cleared."); choose.focus(); };
+      show("");
+      return {node, read: () => current?.key, clear() {}, focus: () => choose.focus(),
+        discard() { ++generation; abort?.(); win.clearTimeout(expiry); },
+        consumed(values) {
+          if (current && Object.values(values).includes(current.key)) reset("", false);
+        },
+        fill() {
+          if (context.registry?.reason?.(family.id, context) && (current || abort)) reset("", false);
+          show(status.textContent);
+        }};
+    }
+
     function makeInput(field, path, family) {
       const changed = () => edit(family);
       const label = field.label || words(field.name);
@@ -523,7 +611,7 @@
             clear() {}, focus: () => select.focus(), boards: true};
         }
         case "file":
-          return unavailable(NO_FILE);
+          return field.high && context.transfer ? fileInput(field, path, family) : unavailable(NO_FILE);
         case "line":
         case "text":
         case "secret": {
@@ -956,6 +1044,11 @@
           ["conflict", "stale"].includes(outcome.code))) {
         if (batch) batch.refresh = true;
         else refreshReads();
+      }
+      if (sent && !read && (outcome.state === "done" || outcome.code === "missing")) {
+        for (const group of families.values()) {
+          for (const made of group.inputs.values()) made.consumed?.(sent.values);
+        }
       }
       const place = family.outcome;
       if (outcome.state === "refused") {
@@ -1678,7 +1771,8 @@
 
     function showRaw() {
       if (!raw?.parentNode.open) return;
-      raw.textContent = JSON.stringify({sent: lastSent, results: lastResults()}, null, 2);
+      raw.textContent = JSON.stringify({sent: lastSent, results: lastResults()},
+        (_, value) => context.staged?.(value) ? "[withheld]" : value, 2);
     }
 
     function build() {
@@ -1693,6 +1787,7 @@
         const button = add(family.controls, "button");
         button.type = "button";
         button.dataset.command = command.id;
+        button.hidden = command.load === "edit" && command.request.some(field => field.type === "file");
         button.addEventListener("click", event => {
           if (!allowClick(event, button)) return;
           const {request, sources, open} = resolved(command);
@@ -1775,6 +1870,7 @@
     function unmountTimers() {
       for (const family of families.values()) {
         stopLoop(family);
+        for (const made of family.inputs.values()) made.discard?.();
         win.clearTimeout(family.debounce);
       }
     }

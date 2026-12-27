@@ -1072,7 +1072,7 @@
       const withheld = new Set(command.outputs.flatMap(output => output.redact));
       for (const name of Array.isArray(secrets) ? secrets : []) withheld.add(name);
       add(dialog, "pre", JSON.stringify(data, (key, value) =>
-        withheld.has(key) ? "[withheld]" : value, 2));
+        withheld.has(key) || stagedKeys.has(value) ? "[withheld]" : value, 2));
       const cancel = add(dialog, "button", "Cancel");
       const accept = add(dialog, "button", "Confirm");
       const stop = add(dialog, "button", "STOP ALL");
@@ -1156,6 +1156,34 @@
     const owned = new Map();
     const hearing = new Map();
 
+    const stagedKeys = new Set();
+
+    function transfer(command, field, file, progress, done) {
+      const xhr = new win.XMLHttpRequest();
+      xhr.open("POST", "/api/work/stage");
+      const values = {...headers, "X-CSRF-Token": csrf, "X-Workspace-Revision": String(wireRevision),
+        "X-Stage-Command": command, "X-Stage-Field": field};
+      for (const [key, value] of Object.entries({...values, "X-Filename": encodeURIComponent(file.name),
+        "Content-Type": "application/octet-stream"})) xhr.setRequestHeader(key, value);
+      xhr.responseType = "json";
+      xhr.upload.onprogress = event => progress(event.loaded);
+      xhr.onloadend = () => {
+        const reply = xhr.response;
+        if (xhr.status === 200 && /^[a-f0-9]{64}$/.test(reply?.key) && reply.size === file.size) {
+          stagedKeys.add(reply.key);
+          return done(reply, () => win.fetch("/api/work/stage/clear", {
+            method: "POST", credentials: "same-origin", headers: {...values, "Content-Type": "application/json"},
+            body: JSON.stringify({key: reply.key})
+          }).then(response => response.ok, () => false));
+        }
+        const reason = {401: "Sign in and reopen this page.", 403: "Sign in and reopen this page.",
+          429: "Rate limited."};
+        done({error: reply?.error || reason[xhr.status] || "The file changed or stopped arriving, so choose it again."});
+      };
+      xhr.send(file);
+      return () => xhr.abort();
+    }
+
     function described(panel, description) {
       const listeners = new Set();
       hearing.set(panel, listeners);
@@ -1165,6 +1193,7 @@
         return event;
       };
       return {
+        transfer, staged: value => stagedKeys.has(value),
         async send(id, request, op) {
           try {
             return await outcome(from(addressed(id, request)), {quiet: true});

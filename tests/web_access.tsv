@@ -369,6 +369,8 @@ GET	/api/work/outcomes	workspace.work_outcomes	signed in
 POST	/api/work/outcomes/seen	workspace.work_outcomes_seen	signed in	header						
 POST	/api/work/query	workspace.work_query	signed in	header	asked in the view: a private capture table					
 GET	/api/work/routes	workspace.routes	signed in							
+POST	/api/work/stage	workspace.stage	signed in	header	asked in the view: local operator and open document		asked in the view: before reading			
+POST	/api/work/stage/clear	workspace.clear_stage	signed in	header	asked in the view: local operator and open document		asked in the view: before reading			
 GET	/api/work/state	workspace.read_workspace	signed in							
 PUT	/api/work/state	workspace.save_workspace	signed in	header						
 GET	/api/work/status	workspace.payload	signed in		words the answer					

@@ -1097,7 +1097,8 @@ def _parse_value(hint, value, call, path):
         if not isinstance(value, str) or not value:
             raise _invalid(path, "Choose a staged file.")
         try:
-            return call.services.staged(call.user, call.document_id, value)
+            return call.services.staged(call.user, call.document_id, value,
+                                        command=call.command["id"], field=path, revision=call.revision)
         except Refused as refusal:
             raise Refused(refusal.why, refusal.description, field=path) from refusal
     if base in (Line, Text, Key, Secret):

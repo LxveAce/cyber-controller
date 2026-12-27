@@ -1,0 +1,305 @@
+"""Temporary copies for the file controls of open documents."""
+
+import os
+import re
+import secrets
+import stat
+import tempfile
+import threading
+from contextlib import contextmanager
+from dataclasses import dataclass
+from hashlib import sha256
+from time import monotonic
+from typing import BinaryIO
+from urllib.parse import unquote
+
+from flask import abort, jsonify, request, session
+
+from src.core import kept_files, local_paths
+from src.core.redaction import Known, redact
+from src.core.storage import paths
+from src.security import win_acl
+from src.ui.web.firmware_files_api import _waits_for_no_piece_without_end, declared_length
+
+from .commands import FileRef, Refused, describe
+
+MIB = 1024 * 1024
+SESSION_BYTES = 128 * MIB
+APP_BYTES = 256 * MIB
+MISSING = "Choose a file staged on this page."
+CHANGED = "The file changed or stopped arriving, so choose it again."
+STORAGE = "Check local storage and choose again."
+EXACT = "Send the file with its exact size."
+
+
+def session_id():
+    # The csrf nonce already rotates on sign-in, including the desktop bootstrap.
+    return sha256(session["csrf"].encode()).digest()
+
+
+@dataclass(frozen=True)
+class Owner:
+    login: bytes
+    user: str
+    document: str
+    command: str
+    field: str
+    revision: int
+
+
+@dataclass
+class Copy:
+    owner: Owner
+    ref: FileRef
+    deadline: float
+    handle: BinaryIO | None = None
+    digest: str = ""
+    busy: bool = True
+    revoked: bool = False
+    previewed: bool = False
+
+
+def _temporary():
+    folder = paths.kept("workspace-stage")
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = folder.lstat()
+    if not stat.S_ISDIR(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        raise PermissionError
+    if os.name == "nt":
+        if not win_acl.secure_dir(folder).applied:
+            raise PermissionError
+    elif info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+        raise PermissionError
+    return tempfile.TemporaryFile(dir=folder)
+
+
+class Store:
+    def __init__(self, clock=monotonic):
+        self.clock = clock
+        self.lock = threading.Lock()
+        self.copies = {}
+        self.timer = None
+        self.closed = False
+
+    def _tick(self):
+        with self.lock:
+            if self.timer is not threading.current_thread():
+                return
+            self.timer = None
+            self._sweep()
+
+    def _sweep(self):
+        now = self.clock()
+        for item in list(self.copies.values()):
+            if item.revoked or item.deadline <= now:
+                item.revoked = True
+                # Readers and writers give back their own handle in finally. Keep
+                # counting those bytes even when the key is no longer usable.
+                if not item.busy:
+                    self.copies.pop(item.ref.key)
+                    if item.handle is not None:
+                        item.handle.close()
+        if self.copies and not self.closed and self.timer is None:
+            self.timer = threading.Timer(60, self._tick)
+            self.timer.daemon = True
+            self.timer.start()
+        if (not self.copies or self.closed) and self.timer:
+            self.timer.cancel()
+            self.timer = None
+
+    def revoke(self, login=None, document=None, *, stop=False):
+        with self.lock:
+            self.closed |= stop
+            for item in self.copies.values():
+                if ((login is None or item.owner.login == login)
+                        and (document is None or item.owner.document == document)):
+                    item.revoked = True
+            self._sweep()
+
+    def clear(self, owner, key):
+        with self.lock:
+            item = self.copies.get(key)
+            if item and item.owner == owner:
+                item.revoked = True
+            self._sweep()
+
+    def _reserve(self, owner, name, size):
+        with self.lock:
+            self._sweep()
+            if self.closed:
+                raise Refused("conflict", "The application is closing.")
+            for item in self.copies.values():
+                who = item.owner
+                if (who.login, who.document, who.command, who.field) == (
+                        owner.login, owner.document, owner.command, owner.field):
+                    item.revoked = True
+            self._sweep()
+            used = sum(c.ref.size for c in self.copies.values())
+            mine = sum(c.ref.size for c in self.copies.values() if c.owner.login == owner.login)
+            if mine + size > SESSION_BYTES or used + size > APP_BYTES:
+                raise Refused("conflict", "Clear another selection and try again.")
+            key = secrets.token_hex(32)
+            item = Copy(owner, FileRef(key, name, size), self.clock() + 600)
+            self.copies[key] = item
+            self._sweep()
+            return item
+
+    def receive(self, owner, name, size, read, check):
+        item = self._reserve(owner, name, size)
+        ready = False
+        try:
+            item.handle = _temporary()
+            digest = sha256()
+            left = size
+            while left:
+                self.verify(item)
+                asked = min(left, 65536)
+                chunk = read(asked)
+                if not chunk or len(chunk) > asked:
+                    raise Refused("invalid", CHANGED)
+                if item.handle.write(chunk) != len(chunk):
+                    raise OSError
+                digest.update(chunk)
+                left -= len(chunk)
+            item.handle.seek(0)
+            check()
+            with self.lock:
+                self._valid(item)
+                item.digest = digest.hexdigest()
+                ready = True
+                return item
+        finally:
+            with self.lock:
+                item.busy = False
+                item.revoked |= not ready
+                self._sweep()
+
+    def _valid(self, item):
+        if item.revoked or item.deadline <= self.clock():
+            raise Refused("missing", MISSING)
+
+    def verify(self, item):
+        with self.lock:
+            self._valid(item)
+
+    def _get(self, owner, key):
+        self._sweep()
+        item = self.copies.get(key)
+        if not item or item.revoked or item.owner != owner or not item.digest:
+            raise Refused("missing", MISSING)
+        if item.busy:
+            raise Refused("conflict", "Wait for the current transfer.")
+        return item
+
+    def find(self, user, document_id, key, *, command, field, revision):
+        owner = Owner(session_id(), user, document_id, command, field, revision)
+        with self.lock:
+            return self._get(owner, key).ref
+
+    def reviewed(self, owner, key):
+        with self.lock:
+            item = self._get(owner, key)
+            if not item.previewed:
+                raise Refused("missing", MISSING)
+            return item
+
+    @contextmanager
+    def borrow(self, owner, key, *, claim=False):
+        with self.lock:
+            item = self._get(owner, key)
+            if claim and not item.previewed:
+                raise Refused("missing", MISSING)
+            item.busy = True
+        try:
+            item.handle.seek(0)
+            yield item
+            if not claim:
+                with self.lock:
+                    self._valid(item)
+                    item.previewed = True
+        finally:
+            with self.lock:
+                item.busy = False
+                item.revoked |= claim
+                self._sweep()
+
+
+def register(app, bp, services, current, book, requires_auth):
+    store = app.extensions["cc_staged"]
+    field = services.field
+    fields = {}
+    for module in book.declared.values():
+        for command in module:
+            for key in command.ids:
+                for spec in describe(command, key)["request"]:
+                    if spec["type"] == "file" and not spec.get("hidden") and spec.get("high"):
+                        fields[key, spec["name"]] = spec["high"]
+
+    def access():
+        doc = request.headers.get("X-Workspace-Document", "")
+        command = request.headers.get("X-Stage-Command")
+        name = request.headers.get("X-Stage-Field")
+        if request.query_string or not doc or (command, name) not in fields:
+            abort(400, "Choose a file on this page.")
+        _, document, _, allowed = current(doc)
+        if request.headers.get("X-Workspace-Revision") != str(document.revision):
+            abort(409, "The document changed.")
+        if not allowed.capabilities["local"]:
+            abort(403, "Use this computer with remote access off.")
+        if allowed.role != "operator":
+            abort(403, "An operator must choose the file.")
+        view = book.registry.snapshot(allowed)
+        if command in view["disabled"] or not any(
+                c["id"] == command and document.context in c["context"] for c in view["commands"]):
+            abort(403, "Command unavailable.")
+        return Owner(session_id(), session["user"], doc, command, name, document.revision)
+
+    def admit():
+        owner = access()
+        if field.limited():
+            abort(429, "Rate limited.")
+        return owner
+
+    @bp.post("/api/work/stage")
+    @app.around(_waits_for_no_piece_without_end)
+    @requires_auth
+    @field.requires_csrf_header
+    def stage():
+        owner = admit()
+        most = fields[owner.command, owner.field]
+        length = declared_length(request.environ.get("CONTENT_LENGTH"), most)
+        if (request.mimetype != "application/octet-stream" or "Transfer-Encoding" in request.headers
+                or "Content-Encoding" in request.headers):
+            abort(415, EXACT)
+        if length is None:
+            abort(411, EXACT)
+        if not length:
+            abort(400, "Choose a nonempty file.")
+        if length > most:
+            abort(413, f"Choose a file up to {most / MIB:g} MiB.")
+        raw = request.headers.get("X-Filename", "")
+        try:
+            name = unquote(raw, errors="strict")
+        except UnicodeError:
+            name = ""
+        if (not raw.isascii() or re.search(r"%(?![a-fA-F0-9]{2})", raw) or len(name.encode()) > 255
+                or not local_paths.is_local_filename(name) or kept_files.is_device_name(name)):
+            abort(400, "Choose one file with a simple name.")
+        try:
+            item = store.receive(owner, name, length, request.environ["wsgi.input"].read, access)
+        except TimeoutError:
+            abort(408, "No data arrived for 30 seconds.")
+        except OSError:
+            abort(503, STORAGE)
+        return jsonify(key=item.ref.key, name=redact(name, Known()).text, size=length, sha256=item.digest)
+
+    @bp.post("/api/work/stage/clear")
+    @requires_auth
+    @field.requires_csrf_header
+    def clear_stage():
+        owner = admit()
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict) or set(data) != {"key"} or not isinstance(data["key"], str):
+            abort(400, MISSING)
+        store.clear(owner, data["key"])
+        return jsonify(cleared=True)

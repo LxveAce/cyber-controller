@@ -131,7 +131,7 @@ def boards(call, request: BoardsAsk) -> Boarded:
 
 @dataclass(frozen=True)
 class FileAsk:
-    file: FileRef
+    file: Annotated[FileRef, Limit(high=1024 * 1024)]
 
 
 @dataclass(frozen=True)

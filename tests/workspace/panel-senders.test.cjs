@@ -120,13 +120,12 @@ test("an act on screen is acknowledged, and one whose reply never came stays lis
   assert.deepEqual(view.errors, []);
 });
 
-test("a command that needs a file says so on its button, in the menu and in the palette", {timeout: 60000}, async t => {
+test("a command that needs a list of files says so on its button, in the menu and in the palette", {timeout: 60000}, async t => {
   const view = await open(t, {second: true});
   const {page} = view;
   const why = "Choosing a file is not available here yet.";
-  // The second one takes a list of files and a name, and the name is still open as well.
+  // The second panel takes a list of files and a name, and the name is still open as well.
   for (const {title, id, label} of [
-    {title: "Specimen", id: "specimen.file", label: "File"},
     {title: "Second", id: "second.send", label: "Send files"}
   ]) {
     const panel = page.locator(`section:has(> h2:text-is('${title}'))`);
