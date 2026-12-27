@@ -45,7 +45,7 @@ function shell(slug, display) {
   return '<!doctype html><style>' + styles + '</style><body id="workspace">' +
     '<script type="application/json" id="workspace-config">' +
     JSON.stringify([{route: {slug}, hasTable: true, display}]) + '</script>' + body +
-    '<script>' + read("kit/tree-split.js") + '</script><script>' + read("kit/layouts.js") + '</script>';
+    '<script>' + read("kit/theme.js") + '</script><script>' + read("kit/tree-split.js") + '</script><script>' + read("kit/layouts.js") + '</script>';
 }
 
 test("saved splits, keyboard tabs, drawer, touch and opt-in gamepad at desktop and 200% zoom", async t => {
@@ -83,6 +83,7 @@ test("saved splits, keyboard tabs, drawer, touch and opt-in gamepad at desktop a
         '<section data-workspace><button id="nested">Sample control</button></section>';
       get("dock").innerHTML = '<section class="ws-dock"><div class="dock-split"></div></section>';
     });
+    await page.evaluate(display => { CCTheme.create(document, display); }, state);
     await page.evaluate(({slug, display}) => CCLayouts.install(document, {route: {slug}, display,
       grid: document.querySelector(".work-results > .cc-grid"), signal: new AbortController().signal}),
     {slug, display: state});

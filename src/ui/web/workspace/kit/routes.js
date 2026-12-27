@@ -857,7 +857,12 @@
     const host = get("document");
     const stage = catalog.stages.find(item => item.id === route.stage);
     const page = stage.pages.find(item => item.slug === route.slug);
-    let snapshot = {...identity, connected: true, page: page.label,
+    const appearance = win.CCTheme.create(doc, initial.display, {signal});
+    const display = () => {
+      const {theme, density} = appearance.read();
+      return {appearance, theme, density};
+    };
+    let snapshot = {...identity, ...display(), connected: true, page: page.label,
       breadcrumb: stage.label + " / " + page.label, prerequisites: identity.capabilities,
       localOnly: identity.capabilities.localOnly, madeHere: identity.capabilities.madeHere,
       router, requests, invoke, attempt, stopOnLeave, emit, get: readReport, document: model, selectedRows,
@@ -991,7 +996,7 @@
       closeMap();
       wireRevision = state.revision;
       state.capabilities = capabilities(state.capabilities);
-      snapshot = {...snapshot, ...state, registry,
+      snapshot = {...snapshot, ...state, ...display(), registry,
         revision: snapshot.revision + 1,
         prerequisites: state.capabilities, localOnly: state.capabilities.localOnly,
         madeHere: state.capabilities.madeHere};
@@ -2005,7 +2010,7 @@
       const ownPanel = "page/" + initial.scope;
       const own = sender(ownPanel);
       const context = {...snapshot, route, refs: route.refs, pane: route.refs.pane, manifest: catalog,
-        theme: doc.body.dataset.theme || "dark", density: doc.body.dataset.density || "default",
+        ...display(),
         local: caps.local === true, csrf, state: initial.display, fetch: readOnlyFetch, post: query,
         table: initial.hasTable ? snapshot.documentId : undefined, detail, emit: pageEvent,
         onEvent: pageEvent, stopAll: () => invoke("stop-all", {}),
@@ -2045,7 +2050,6 @@
 
     // The page draws first. The app's table and its filter show here only when the page draws
     // no table of its own.
-    win.CCLayouts?.appearance(doc, initial.display);
     mountOwnPage();
     if (route.slug === "help" && disconnected.length) {
       const details = add(host, "details");
@@ -2276,7 +2280,7 @@
         gate.advance("document");
         closeMap();
         wireRevision = next.revision;
-        const updated = {...snapshot, ...next};
+        const updated = {...snapshot, ...next, ...display()};
         for (const view of views) view.update(updated);
         snapshot = updated;
         return true;

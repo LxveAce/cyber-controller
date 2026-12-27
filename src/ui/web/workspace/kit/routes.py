@@ -63,6 +63,7 @@ KIT_METADATA = {
     "development": "",
     "detach": "",
     "layouts": "",
+    "theme": "",
 }
 
 

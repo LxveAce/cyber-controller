@@ -41,7 +41,9 @@ async function shell({route, capabilities, newer = false, frameStatus = () => {}
     outputs: id === "probe" ? [{type: "serial-line", redact: []}] : []});
   const registry = {commands: [], reason: () => "", revision: "fresh",
     resolve: event => command(event.id)};
-  const win = {document: doc, navigator: {onLine: true}, location: {},
+  doc.defaultView = new EventTarget();
+  const win = {CCTheme: require("../../src/ui/web/workspace/kit/theme.js"),
+    document: doc, navigator: {onLine: true}, location: {},
     setTimeout() {}, clearTimeout() {},
     addEventListener(type, listener) { (windowListeners[type] ||= []).push(listener); },
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } },

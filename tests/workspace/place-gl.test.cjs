@@ -19,7 +19,10 @@ test("places.load reports a failed map script to every caller and permits a retr
     queueMicrotask(() => node.src.endsWith(failed) ? node.onerror() : node.onload());
   }};
   let places;
-  const win = {document: doc, location: {}, WorkspaceFrame: {mount(_, {initial}) {
+  doc.defaultView = new EventTarget();
+  doc.body = {dataset: {}};
+  const win = {CCTheme: require("../../src/ui/web/workspace/kit/theme.js"),
+    document: doc, location: {}, WorkspaceFrame: {mount(_, {initial}) {
     places = initial.places;
     throw new Error("captured");
   }}};

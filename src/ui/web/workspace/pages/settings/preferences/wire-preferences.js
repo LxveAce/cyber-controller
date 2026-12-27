@@ -70,7 +70,7 @@ WorkspaceRoutes.registerExtension("preferences", "wire-preferences", (root, cont
     saved = detail;
     theme.value = saved.theme;
     density.value = saved.density;
-    doc.defaultView.CCLayouts.appearance(doc, saved);
+    context.appearance.profile(saved, saved.revision);
     draft();
   }
 

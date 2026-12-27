@@ -47,7 +47,7 @@ test("keyboard review persists each change once and restores the signed-in works
   await page.route("**/*", async route => {
     const req = route.request();
     const url = new URL(req.url());
-    if (url.origin !== origin || !(url.pathname === path ||
+    if (url.origin !== origin || !(url.pathname === path || url.pathname === "/work/devices/inventory" ||
         url.pathname.startsWith("/work/assets/") || url.pathname === "/api/work/commands" ||
         url.pathname === "/api/work/invoke")) return route.abort();
     const headers = Object.fromEntries(Object.entries(req.headers()).filter(([name]) =>
@@ -172,6 +172,14 @@ test("keyboard review persists each change once and restores the signed-in works
   assert.deepEqual(posts.slice(beforeConflict).map(p => [p.event.id, p.status]),
     [["appearance.save", 409], ["appearance.reload", 200]]);
   assert.equal(await density.inputValue(), "compact");
+  await picker.selectOption("light");
+  await page.getByRole("button", {name: "Save in this browser"}).click();
+  await page.goto(origin + "/work/devices/inventory");
+  await page.waitForSelector("#navigation a");
+  assert.equal(await page.locator("body").getAttribute("data-theme"), "light");
+  await page.goto(origin + path);
+  await picker.selectOption("workspace");
+  await page.getByRole("button", {name: "Save in this browser"}).click();
   const count = posts.length;
   await page.evaluate(() => {
     const button = document.querySelector("#appearance-theme").closest("section").querySelector("button");

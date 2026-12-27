@@ -38,7 +38,9 @@ async function page({menus} = {}) {
       return kinds[e.id] ? {...command, id: e.id, dangerClass: [kinds[e.id][0]],
         confirmation: kinds[e.id][1]} : {...command, id: e.id};
     }};
-  const win = {document: doc, navigator: {onLine: true}, setTimeout() {}, clearTimeout() {}, addEventListener() {},
+  doc.defaultView = new EventTarget();
+  const win = {CCTheme: require("../../src/ui/web/workspace/kit/theme.js"),
+    document: doc, navigator: {onLine: true}, setTimeout() {}, clearTimeout() {}, addEventListener() {},
     location: {reload() {reloads++;}},
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
     CCMenus: {load: async request => {

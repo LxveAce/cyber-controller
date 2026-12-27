@@ -60,7 +60,7 @@ test("offline windows preserve edits, stop receipts, keyboard focus and tab iden
       for (const name of ["tokens", "frame", "documents", "detach"]) {
         await page.addStyleTag({content: read("kit/" + name + ".css")});
       }
-      for (const name of ["tokens", "frame", "documents", "registry", "routes", "detach"]) {
+      for (const name of ["tokens", "frame", "documents", "registry", "theme", "routes", "detach"]) {
         await page.addScriptTag({content: read("kit/" + name + ".js")});
       }
       await page.evaluate(({routes, snapshot, catalog, narrow}) => {
@@ -73,6 +73,7 @@ test("offline windows preserve edits, stop receipts, keyboard focus and tab iden
           connected: true, devices: [], capabilities: {detach: true},
           state: {theme: narrow ? "light" : "dark", density: narrow ? "touch" : "default"},
           registry: CCCommandRegistry.createRegistry(snapshot, catalog, {serverChecks: true})};
+        initial.appearance = CCTheme.create(document, initial.state);
         WorkspaceFrame.mount(document, {initial, invoke() {}, fetch: async url => {
           if (url !== "/api/broadcast/intent") throw Error("Unexpected request");
           window.presses++;
@@ -145,6 +146,12 @@ test("offline windows preserve edits, stop receipts, keyboard focus and tab iden
       }
       const selected = page.locator('.ws-documents [aria-selected="true"]');
       const child = await open(() => selected.dblclick());
+      const originalTheme = narrow ? "light" : "dark";
+      assert.equal(await child.locator("body").getAttribute("data-theme"), originalTheme);
+      await page.evaluate(() => current.appearance.preview(current.state.theme === "light" ? "dark" : "light"));
+      assert.notEqual(await child.locator("body").getAttribute("data-theme"), originalTheme);
+      await page.evaluate(() => current.appearance.preview(null));
+      assert.equal(await child.locator("body").getAttribute("data-theme"), originalTheme);
       assert.equal(await child.title(), "Cyber Controller – Packets · file 04");
       const stop = child.getByRole("button", {name: "STOP ALL"});
       const back = child.getByRole("button", {name: "Re-dock"});

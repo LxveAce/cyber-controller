@@ -109,7 +109,9 @@ test("desktop sleep follows the reviewed duration and work scope in Receivers", 
   assert.ok(await minutes.isDisabled() && await jobs.isDisabled());
   await page.reload();
   await panel.waitFor();
-  await page.evaluate(() => CCLayouts.appearance(document, {theme: "light"}));
+  await page.evaluate(() => window.localStorage.setItem("cc.appearance.theme", "light"));
+  await page.reload();
+  await panel.waitFor();
   assert.notEqual(await background(), dark);
   const before = calls.length;
   for (const name of ["Tools", "Devices", "Receivers", "Check sleep request"]) {

@@ -53,6 +53,7 @@ async function workspace(t) {
 test("Inventory detaches from the toolbar and View, shares STOP ALL and re-docks", async t => {
   const app = await workspace(t);
   const {page} = app;
+  await page.addInitScript(() => localStorage.setItem("cc.appearance.theme", "light"));
   await page.goto(inventory);
   const toolbar = page.locator("#tools button").filter({hasText: "Detach"});
   await toolbar.waitFor();
@@ -61,6 +62,8 @@ test("Inventory detaches from the toolbar and View, shares STOP ALL and re-docks
   async function detach(button) {
     const [child] = await Promise.all([page.waitForEvent("popup"), button.click()]);
     await child.locator("main #document").waitFor();
+    assert.equal(await child.locator("body").getAttribute("data-theme"), "light");
+    assert.equal(await child.locator("body").evaluate(el => getComputedStyle(el).colorScheme), "light");
     return child;
   }
   const child = await detach(toolbar);
@@ -80,6 +83,7 @@ test("Inventory detaches from the toolbar and View, shares STOP ALL and re-docks
   }
   await child.getByRole("button", {name: "Re-dock"}).click();
   await page.locator("#document").waitFor();
+  assert.equal(await page.locator("body").getAttribute("data-theme"), "light");
   await menu("View").click();
   await detach(menu("Detach"));
   await page.locator(".ws-detach-home button").click();

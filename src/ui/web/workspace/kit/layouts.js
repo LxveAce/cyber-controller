@@ -201,12 +201,6 @@
     paint();
   }
 
-  // The saved theme and density, applied before any view draws so each starts in them.
-  function appearance(doc, display) {
-    if (["default", "compact", "touch"].includes(display?.density)) doc.body.dataset.density = display.density;
-    if (["light", "dark"].includes(display?.theme)) doc.body.dataset.theme = display.theme;
-  }
-
   // The shell calls this once its document, results and dock are in place.
   function install(doc, {route, display, grid, signal}) {
     const surface = doc.body;
@@ -215,7 +209,6 @@
 
     const saved = display ? arrangement(display, route.slug) : {};
     if (display) {
-      appearance(doc, display);
       for (const key of ["details", "fields"]) {
         if (saved[key] !== undefined) surface.style.setProperty("--layout-" + key, saved[key] * 100 + "%");
       }
@@ -245,7 +238,7 @@
     win.addEventListener("resize", fitDock, {signal});
   }
 
-  const api = {arrangement, direction, appearance, install};
+  const api = {arrangement, direction, install};
   if (typeof module === "object" && module.exports) module.exports = api;
   else win.CCLayouts = api;
 })(globalThis);

@@ -74,7 +74,8 @@ async function desk({local = true, map = false, hasTable = false} = {}) {
   const grids = [];
   let snapshot, log;
   const held = new Map();
-  const win = {
+  doc.defaultView = new EventTarget();
+  const win = {CCTheme: require("../../src/ui/web/workspace/kit/theme.js"),
     document: doc, location: {}, addEventListener() {}, navigator: {onLine: true}, setTimeout() {}, clearTimeout() {},
     CustomEvent: class {constructor(type, {detail}) {Object.assign(this, {type, detail});}},
     CCMenus: {load: async () => registry, mount(node, context) {snapshot = context; return {destroy() {}};}},

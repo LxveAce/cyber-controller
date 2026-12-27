@@ -62,12 +62,6 @@
       current.emit?.(Object.freeze({type, documentId, revision: current.revision}));
     }
 
-    function appearance(body) {
-      const state = current.state || doc.body.dataset;
-      body.dataset.theme = state.theme === "light" ? "light" : "dark";
-      body.dataset.density = ["touch", "compact"].includes(state.density) ? state.density : "default";
-    }
-
     function unavailable() {
       const reason = current.registry.reason("detach", current) ||
         current.registry.reason("redock", current);
@@ -94,13 +88,13 @@
       }
       for (const [id, entry] of windows) {
         entry.home.hidden = id !== active();
-        appearance(entry.body);
       }
     }
 
     function redock(id, focus, closing = false) {
       const entry = windows.get(id);
       if (!entry) return false;
+      entry.unsubscribe();
       windows.delete(id);
       const {child, home, page, label} = entry;
       page.hidden = id !== active();
@@ -156,7 +150,10 @@
       body.dataset.workspace = "";
       body.setAttribute("role", "dialog");
       body.setAttribute("aria-labelledby", "detached-title");
-      appearance(body);
+      const unsubscribe = current.appearance.subscribe(({theme, density}) => {
+        body.dataset.theme = theme;
+        body.dataset.density = density;
+      });
       const bar = dest.createElement("div");
       bar.className = "ws-detach-bar";
       bar.setAttribute("role", "toolbar");
@@ -187,7 +184,7 @@
       home.append(label + " · Second window", button(command.label, back));
       page.replaceWith(home);
       main.append(page);
-      windows.set(id, {child, body, page, home, label, receipt, line});
+      windows.set(id, {child, body, page, home, label, receipt, line, unsubscribe});
       child.addEventListener("pagehide", () => {
         if (windows.get(id)?.child === child) redock(id, true, true);
       }, {once: true});
