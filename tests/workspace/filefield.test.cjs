@@ -96,3 +96,36 @@ test("pick, preview, review and save a firmware copy once", async t => {
     throw error;
   }
 });
+
+test("a dropped folder, a lost upload and an expired selection explain what to do", async t => {
+  const {page, errors, requests} = await open(t, {path: "/work/devices/firmware?pane=files",
+    server: "tests.workspace.test_filefield"});
+  const field = page.locator(".ws-file");
+  const status = field.getByRole("status");
+  await field.evaluate(node => node.scrollIntoView({block: "center"}));
+  const box = await field.boundingBox();
+  const client = await page.context().newCDPSession(page);
+  for (const type of ["dragEnter", "dragOver", "drop"]) {
+    await client.send("Input.dispatchDragEvent", {type, x: box.x + 10, y: box.y + 10,
+      data: {items: [], files: [__dirname], dragOperationsMask: 1}});
+  }
+  await client.detach();
+  assert.equal(await status.textContent(), "Choose one file with a simple name.");
+  assert.ok(!requests.includes("/api/work/stage"));
+
+  const file = {name: "sample.bin", mimeType: "application/octet-stream", buffer: Buffer.from("abc")};
+  const input = field.locator("input");
+  await page.route("**/api/work/stage", route => route.abort(), {times: 1});
+  await input.setInputFiles(file);
+  await field.getByText("The file did not arrive. Choose it again.").waitFor();
+
+  await page.clock.install();
+  await input.setInputFiles(file);
+  const preview = page.locator('[data-result="firmware-files.choose"]');
+  await preview.getByRole("button", {name: /Bring in file/}).waitFor();
+  assert.equal(await preview.getByText("not stated", {exact: true}).count(), 3);
+  await page.clock.fastForward(600000);
+  assert.equal(await status.textContent(), "The selection expired after ten minutes. Choose the file again.");
+  assert.equal(await preview.textContent(), "");
+  assert.deepEqual(errors, []);
+});

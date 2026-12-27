@@ -13,7 +13,7 @@ from typing import Any, Generic, TypeVar
 
 from flask import current_app
 
-from .commands import Board, FileRef, Refused, withhold
+from .commands import FILE_GONE, Board, FileRef, Refused, withhold
 
 S = TypeVar("S")
 
@@ -80,7 +80,7 @@ def board_at(boards: tuple[Board, ...], port: str, field: str | None = None) -> 
 def staged(store: Any, user: str, document_id: str, key: str, **scope) -> FileRef:
     found = store.find(user, document_id, key, **scope)
     if not isinstance(found, FileRef):
-        raise Refused("missing", "Choose a file staged on this page.")
+        raise Refused("missing", FILE_GONE)
     return found
 
 

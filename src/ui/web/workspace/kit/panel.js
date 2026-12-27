@@ -527,13 +527,18 @@
           if (returnFocus) choose.focus();
         });
         show("Uploading…");
-        expiry = win.setTimeout(() => reset("Choose a file staged on this page.", false), 600000);
+        expiry = win.setTimeout(() => {
+          reset("The selection expired after ten minutes. Choose the file again.", false);
+        }, 600000);
       }
       choose.onclick = () => picker.click();
       picker.onchange = () => start(Array.from(picker.files));
       node.ondragover = event => event.preventDefault();
       node.ondrop = event => {
         event.preventDefault();
+        if (choose.disabled) return;
+        if (Array.from(event.dataTransfer.items).some(item => item.webkitGetAsEntry?.()?.isDirectory))
+          return reset("Choose one file with a simple name.");
         start(Array.from(event.dataTransfer.files));
       };
       cancel.onclick = () => { reset("Upload cancelled."); choose.focus(); };

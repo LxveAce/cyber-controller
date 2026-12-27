@@ -87,6 +87,9 @@ class Board:
     firmware: str | None
 
 
+FILE_GONE = "Choose the file again."
+
+
 @dataclass(frozen=True)
 class FileRef:
     """A file staged by this user in this document. On the wire: its key, kind `string`."""
@@ -1095,7 +1098,7 @@ def _parse_value(hint, value, call, path):
         return board
     if base is FileRef:
         if not isinstance(value, str) or not value:
-            raise _invalid(path, "Choose a staged file.")
+            raise _invalid(path, FILE_GONE)
         try:
             return call.services.staged(call.user, call.document_id, value,
                                         command=call.command["id"], field=path, revision=call.revision)

@@ -44,7 +44,26 @@ def test_round_trip(bench):
     assert reply.cache_control.no_store
     assert bench.send("specimen.file", file=key).result == dict(name="sample.bin", size=len(DATA))
     assert bench.client.post(STAGE + "/clear", headers=headers(bench), json={"key": key}).status_code == 200
-    assert bench.send("specimen.file", file=key).code == "missing"
+    missing = bench.send("specimen.file", file=key)
+    assert missing.code == "missing" and missing.reason == "Choose the file again."
+    assert bench.send("specimen.file", file="").reason == "Choose the file again."
+
+
+def test_name_limit_counts_utf8_bytes(bench):
+    prefix = "\u00e9" * 125
+    assert upload(bench, name=prefix + "a.bin").status_code == 200
+    reply = upload(bench, name=prefix + "ab.bin")
+    assert reply.status_code == 400 and reply.json["error"] == "Choose one file with a simple name."
+
+
+def test_expired_selection(bench):
+    store = bench.client.application.extensions["cc_staged"]
+    store.clock = lambda: 0
+    key = upload(bench).json["key"]
+    store.clock = lambda: 600
+    reply = bench.send("specimen.file", file=key)
+    assert reply.reason == "The selection expired after ten minutes. Choose the file again."
+    assert not store.copies
 
 
 def test_replace_isolate_evict(bench):
@@ -205,6 +224,7 @@ def test_review_then_save(firmware):
     assert page.send(KEEP, ref=key).code == "missing"
     preview = read(page, CHOOSE, file=key)
     assert preview["sha256"] == sha256(body).hexdigest()
+    assert [preview[field] for field in ("chip", "project", "version")] == ["not stated"] * 3
     assert "zip" in preview["found"] and "authenticity" in preview["found"]
     offer = preview["keep"]
     cancelled = page.send(offer, confirm=False)

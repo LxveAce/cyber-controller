@@ -21,12 +21,12 @@ from src.core.storage import paths
 from src.security import win_acl
 from src.ui.web.firmware_files_api import _waits_for_no_piece_without_end, declared_length
 
-from .commands import FileRef, Refused, describe
+from .commands import FILE_GONE, FileRef, Refused, describe
 
 MIB = 1024 * 1024
 SESSION_BYTES = 128 * MIB
 APP_BYTES = 256 * MIB
-MISSING = "Choose a file staged on this page."
+EXPIRED = "The selection expired after ten minutes. Choose the file again."
 CHANGED = "The file changed or stopped arriving, so choose it again."
 STORAGE = "Check local storage and choose again."
 EXACT = "Send the file with its exact size."
@@ -175,18 +175,22 @@ class Store:
                 self._sweep()
 
     def _valid(self, item):
-        if item.revoked or item.deadline <= self.clock():
-            raise Refused("missing", MISSING)
+        if item.deadline <= self.clock():
+            raise Refused("missing", EXPIRED)
+        if item.revoked:
+            raise Refused("missing", FILE_GONE)
 
     def verify(self, item):
         with self.lock:
             self._valid(item)
 
     def _get(self, owner, key):
-        self._sweep()
+        # Keep the reason for this caller if the sweep closes its expired file.
         item = self.copies.get(key)
-        if not item or item.revoked or item.owner != owner or not item.digest:
-            raise Refused("missing", MISSING)
+        self._sweep()
+        if not item or item.owner != owner or not item.digest:
+            return None
+        self._valid(item)
         if item.busy:
             raise Refused("conflict", "Wait for the current transfer.")
         return item
@@ -194,26 +198,22 @@ class Store:
     def find(self, user, document_id, key, *, command, field, revision):
         owner = Owner(session_id(), user, document_id, command, field, revision)
         with self.lock:
-            try:
-                return self._get(owner, key).ref
-            except Refused as error:
-                if error.why == "missing":
-                    return None
-                raise
+            item = self._get(owner, key)
+            return item.ref if item else None
 
     def reviewed(self, owner, key):
         with self.lock:
             item = self._get(owner, key)
-            if not item.previewed:
-                raise Refused("missing", MISSING)
+            if not item or not item.previewed:
+                raise Refused("missing", FILE_GONE)
             return item
 
     @contextmanager
     def borrow(self, owner, key, *, claim=False):
         with self.lock:
             item = self._get(owner, key)
-            if claim and not item.previewed:
-                raise Refused("missing", MISSING)
+            if not item or (claim and not item.previewed):
+                raise Refused("missing", FILE_GONE)
             item.busy = True
         try:
             item.handle.seek(0)
@@ -309,6 +309,6 @@ def register(app, bp, services, current, book, requires_auth):
         owner = admit()
         data = request.get_json(silent=True)
         if not isinstance(data, dict) or set(data) != {"key"} or not isinstance(data["key"], str):
-            abort(400, MISSING)
+            abort(400, FILE_GONE)
         store.clear(owner, data["key"])
         return jsonify(cleared=True)

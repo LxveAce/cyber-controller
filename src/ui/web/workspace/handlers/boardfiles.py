@@ -406,8 +406,8 @@ def choose(call, request: PickFile) -> Preview:
             warning = "Headers cannot prove authenticity or board compatibility."
             found = f"Found {_clean(header.found).rstrip('.')}. " if header.found else ""
             return Preview(_clean(item.ref.name), item.ref.size, item.digest, _clean(header.kind),
-                           _clean(header.chip), _clean(header.project), _clean(header.version),
-                           found + warning, keep.offer(ref=item.ref.key))
+                           _clean(header.chip) or "not stated", _clean(header.project) or "not stated",
+                           _clean(header.version) or "not stated", found + warning, keep.offer(ref=item.ref.key))
     except OSError as error:
         raise Refused("conflict", staging.STORAGE) from error
 

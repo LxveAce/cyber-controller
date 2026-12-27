@@ -1181,7 +1181,7 @@
         const reason = {401: "Sign in and reopen this page.", 403: "Sign in and reopen this page.",
           429: "Rate limited."};
         done({error: reply?.error || reason[xhr.status] || (xhr.status === 0
-          ? "Check the result before retrying." : "The file changed or stopped arriving, so choose it again.")});
+          ? "The file did not arrive. Choose it again." : "The file changed or stopped arriving, so choose it again.")});
       };
       xhr.send(file);
       return () => xhr.abort();
