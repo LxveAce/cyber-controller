@@ -18,7 +18,9 @@ from src.core.flash_engine import FlashEngine
 from src.ui.web import app as webapp
 from src.ui.web import crack_file_api, tool_lines
 from src.ui.web import sockets as sockets_module
+from src.ui.web.door import SignedIn
 from src.ui.web.sockets import STAGED
+from tests.support.web_app import added
 
 
 @pytest.fixture(autouse=True)
@@ -38,8 +40,16 @@ def web(monkeypatch):
     shell = Mock()
     monkeypatch.setattr(webapp.host_shell, "HostShellSession", shell)
     monkeypatch.setattr(devices, "scan_ports", lambda: [])
-    app, sockets = webapp.create_app(devices, FlashEngine(), bus, TargetPool(bus),
-                                     host_shell_loopback=True, audit=audit)
+
+    def register(app, sockets):
+        @sockets.on("announce", SignedIn())
+        def announce():
+            flask_socketio.emit("notice", {}, broadcast=True)
+            flask_socketio.send("second", broadcast=True)
+
+    with added(register):
+        app, sockets = webapp.create_app(devices, FlashEngine(), bus, TargetPool(bus),
+                                         host_shell_loopback=True, audit=audit)
     http = app.test_client()
     with http.session_transaction() as session:
         session.update(authenticated=True, user="admin", csrf="test-token",
@@ -59,11 +69,6 @@ def web(monkeypatch):
 
 def test_broadcasts_only_reach_the_accepted_room(web):
     sockets = web.sockets
-
-    @sockets.on("announce")
-    def announce():
-        flask_socketio.emit("notice", {}, broadcast=True)
-        flask_socketio.send("second", broadcast=True)
 
     page, outside = web.connect(), web.connect()
     assert page.is_connected() and outside.is_connected()
@@ -113,7 +118,7 @@ def _socket_uses(tree):
     listeners = {child for node in ast.walk(tree)
                  if isinstance(node, ast.FunctionDef) and node.name == "_serve_owned"
                  for child in ast.walk(node)}
-    allowed = {"eio", "handlers", "shutdown", "disconnect", "enter_room", "leave_room", "rooms", "get_environ",
+    allowed = {"eio", "handlers", "namespace_handlers", "shutdown", "disconnect", "enter_room", "leave_room", "rooms", "get_environ",
                "not_handled", "manager"}
     imports = {"SocketIO", "emit", "join_room", "leave_room"}
     servers, forbidden = [], []

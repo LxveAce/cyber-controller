@@ -117,6 +117,7 @@ from src.ui.web import (
     update_install_api,
 )
 from src.ui.web.body_wait import limit_body_wait
+from src.ui.web.door import Ends, Farewell, Handshake, SignedIn, WebApp
 from src.ui.web.json_body import NestedTooDeep
 from src.ui.web.sockets import Sockets
 
@@ -282,7 +283,7 @@ def create_app(
     server the route returns 404.
     """
 
-    app = Flask(
+    app = WebApp(
         __name__,
         template_folder=str(_TEMPLATE_DIR),
         static_folder=str(_STATIC_DIR),
@@ -348,7 +349,8 @@ def create_app(
 
     # Keep the origin list explicit. Never allow a wildcard.
     origins = allowed_origins if allowed_origins is not None else []
-    socketio = Sockets(app, async_mode="threading", cors_allowed_origins=origins)
+    socketio = Sockets(app, signed_in=lambda: _socket_authed(), running=callbacks,
+                       async_mode="threading", cors_allowed_origins=origins)
     profiles = _load_profiles()
     # The workspace judges a flash by the row of the same profiles, for the build it names.
     app.extensions["cc_flash_profiles"] = profiles
@@ -4863,7 +4865,7 @@ def create_app(
 
     workspace_status.register_push(app, socketio, _socket_authed, _closing, callbacks)
 
-    @socketio.on("connect")
+    @socketio.on("connect", Handshake())
     def on_ws_connect(auth=None):
         """Reject any socket that is not from an authenticated session (current generation) with a valid
         CSRF/connection token. Returning False refuses the connection. A socket made at this
@@ -4963,14 +4965,12 @@ def create_app(
         emit("serial_output", {"port": port, "line": line, "app": True})
         return {"port": port, "following": False, "reason": reason}
 
-    @socketio.on("subscribe_serial")
+    @socketio.on("subscribe_serial", SignedIn(), lapsed={"following": False, "reason": "signed-out"})
     def on_subscribe_serial(data: dict) -> dict:
         """Follow a port's serial lines. A client that asks for an acknowledgement learns
         whether it is following the port; the app's lines in brackets come with ``app`` set,
         and a board can print the same words. ``ask``, a number that grows with each request
         of the socket, orders this subscription and the socket's let-go of the port."""
-        if not _socket_authed():
-            return {"following": False, "reason": "signed-out"}
         if not isinstance(data, dict):
             data = {}
         port = str(data.get("port", ""))
@@ -5016,7 +5016,7 @@ def create_app(
         emit("serial_output", {"port": port, "line": f"[Not connected to {port}]", "app": True})
         return {"port": port, "following": False, "reason": "not-connected"}
 
-    @socketio.on("unsubscribe_serial")
+    @socketio.on("unsubscribe_serial", Ends("following a board's lines"))
     def on_unsubscribe_serial(data: dict) -> dict:
         """Stop following a port's lines on this socket, as a page does when it lets the board
         go. Never limited. An older let-go than the socket's last subscription to the port
@@ -5059,11 +5059,8 @@ def create_app(
     callbacks.register(device_manager.on_connection_opened,
                        device_manager.remove_connection_opened_callback, _reconcile_serial_on_open)
 
-    @socketio.on("send_command")
-    def on_send_command(data: dict) -> None:
-        stopped = field_ctx.admit()
-        if not _socket_authed():
-            return
+    @socketio.on("send_command", SignedIn(), admits=lambda: field_ctx.admit())
+    def on_send_command(data: dict, *, stopped: field_wiring.Stopped) -> None:
         if not isinstance(data, dict):
             data = {}
         port = str(data.get("port", ""))
@@ -5136,10 +5133,8 @@ def create_app(
                         del _host_shells[sid]
                         _host_shell_close_requested.discard(sid)
 
-        @socketio.on("host_shell_open")
+        @socketio.on("host_shell_open", SignedIn())
         def on_host_shell_open(_data=None) -> None:
-            if not _socket_authed():
-                return
             if not gate_api.made_here(bool(trusted_proxy_ips)):
                 refused = gate_api.only_here("The host shell opens", bool(trusted_proxy_ips))
                 emit("host_shell_output", {"text": f"[{refused} No shell was started.]\r\n"})
@@ -5180,10 +5175,8 @@ def create_app(
                     _close_host_shell(sid, expected_session=sess)
                 emit("host_shell_status", {"open": not should_close})
 
-        @socketio.on("host_shell_input")
+        @socketio.on("host_shell_input", SignedIn())
         def on_host_shell_input(data=None) -> None:
-            if not _socket_authed():
-                return
             if not cmd_limiter.allow(_client_ip()):
                 emit("host_shell_output", {"text": "[rate limited]\r\n"})
                 return
@@ -5201,10 +5194,8 @@ def create_app(
             _audit_counted("host_shell_input", user=session.get("user"))
             sess.write(text)
 
-        @socketio.on("host_shell_resize")
+        @socketio.on("host_shell_resize", SignedIn())
         def on_host_shell_resize(data=None) -> None:
-            if not _socket_authed():
-                return
             if not isinstance(data, dict):
                 data = {}
             with _host_shells_lock:
@@ -5215,14 +5206,14 @@ def create_app(
                 except (TypeError, ValueError):
                     pass
 
-        @socketio.on("host_shell_close")
+        @socketio.on("host_shell_close", Ends("this socket's own terminal"))
         def on_host_shell_close(_data=None) -> None:
             _close_host_shell(request.sid)
             emit("host_shell_status", {"open": False})
 
     # Flask-SocketIO keeps one handler per event. A separate shell disconnect handler
     # would replace the session cleanup that every bind needs.
-    @socketio.on("disconnect")
+    @socketio.on("disconnect", Farewell())
     def on_ws_disconnect() -> None:
         sid = request.sid
         if not socketio.gone(sid):
@@ -5235,29 +5226,6 @@ def create_app(
         if host_shell_enabled:
             _close_host_shell(sid)
 
-    def _guard_socket_event(event, handler):
-        connecting = event == "connect"
-        guarded = callbacks.guard(handler, closed_result=False if connecting else None)
-
-        @functools.wraps(handler)
-        def dispatch(sid, *args):
-            if connecting:
-                # Only the server supplies the original WSGI environment.
-                environ = socketio.server.get_environ(sid)
-                if environ is None:
-                    return False
-                if not args or args[0] is not environ:
-                    return socketio.server.not_handled
-            elif not socketio.taken(sid):
-                # Even None would acknowledge the event, including during shutdown.
-                return socketio.server.not_handled
-            return guarded(sid, *args)
-
-        return dispatch
-
-    for event, handler in tuple(socketio.server.handlers.get("/", {}).items()):
-        if event != "disconnect":
-            socketio.server.handlers["/"][event] = _guard_socket_event(event, handler)
     engine_connect = socketio.server.eio.handlers.get("connect")
     if engine_connect is not None:
         socketio.server.eio.handlers["connect"] = callbacks.guard(engine_connect, closed_result=False)
@@ -5422,6 +5390,7 @@ def create_app(
 
     app.extensions["cc_begin_close"] = _begin_close
     app.extensions["cc_finish_close"] = _finish_close
+    app.end_setup(socketio)
     return app, socketio
 
 

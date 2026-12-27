@@ -1,9 +1,14 @@
 """The pages whose Socket.IO handshakes the app has accepted."""
 
+import functools
 import time
+from collections.abc import Callable
 
 from flask_socketio import SocketIO
 from socketio import Manager
+
+from src.core.lifecycle import CallbackScope
+from src.ui.web.door import Ends, Farewell, Handshake, SetupOver, SignedIn, Undeclared, describe
 
 TAKEN = "taken"
 # Newer Socket.IO calls a page connected only after its connect handler returns.
@@ -13,6 +18,87 @@ HANDSHAKE_WAIT = 5.0
 
 class Sockets(SocketIO):
     """A broadcast is for accepted pages, even while other handshakes run."""
+
+    def __init__(self, app, *, signed_in: Callable[[], bool], running: CallbackScope, **options):
+        self._signed_in = signed_in
+        self._running = running
+        self._finished = False
+        self.declared: dict[str, SignedIn | Ends | Handshake | Farewell] = {}
+        self._registered = {}
+        super().__init__(app, **options)
+
+    def on(self, message, access=None, namespace=None, *, lapsed=None, admits=None):
+        def register(handler):
+            if self._finished:
+                raise SetupOver(f"event {message}")
+
+            def refuse(reason):
+                raise Undeclared(f"Event {message}: {describe(handler)} {reason}")
+
+            if not isinstance(access, (SignedIn, Ends, Handshake, Farewell)):
+                refuse("needs an access declaration. Use @socketio.on(name, SignedIn()).")
+            if namespace not in (None, "/"):
+                refuse("must use the default namespace.")
+            if message == "*":
+                refuse("cannot be a wildcard. Name the event.")
+            if message in self.declared or message in self.server.handlers.get("/", {}):
+                refuse("is already registered. Use a different name.")
+            if (message == "connect") != isinstance(access, Handshake):
+                refuse("must pair connect with Handshake().")
+            if (message == "disconnect") != isinstance(access, Farewell):
+                refuse("must pair disconnect with Farewell().")
+            if not isinstance(access, SignedIn) and (lapsed is not None or admits is not None):
+                refuse("can use lapsed or admits only with SignedIn().")
+
+            @functools.wraps(handler)
+            def checked(*args):
+                # A stop during the session check must still cancel this start.
+                given = {"stopped": admits()} if admits is not None else {}
+                if not self._signed_in():
+                    return lapsed
+                return handler(*args, **given)
+
+            inner = checked if isinstance(access, SignedIn) else handler
+            super(Sockets, self).on(message, namespace=namespace)(inner)
+            handlers = self.server.handlers["/"]
+            if message != "disconnect":
+                handlers[message] = self._dispatch(message, handlers[message])
+            self._registered[message] = handlers[message]
+            self.declared[message] = access
+            return handler
+
+        return register
+
+    def _dispatch(self, event, handler):
+        connecting = event == "connect"
+        guarded = self._running.guard(handler, closed_result=False if connecting else None)
+
+        @functools.wraps(handler)
+        def dispatch(sid, *args):
+            if connecting:
+                # Only the server supplies the original WSGI environment.
+                environ = self.server.get_environ(sid)
+                if environ is None:
+                    return False
+                if not args or args[0] is not environ:
+                    return self.server.not_handled
+            elif not self.taken(sid):
+                # Even None would acknowledge the event, including during shutdown.
+                return self.server.not_handled
+            return guarded(sid, *args)
+
+        return dispatch
+
+    def end_setup(self) -> None:
+        if self.server.namespace_handlers or set(self.server.handlers) != {"/"}:
+            raise Undeclared("Use only @socketio.on in the default namespace, without namespace handlers.")
+        handlers = self.server.handlers["/"]
+        for name in handlers.keys() | self._registered.keys() | self.declared.keys():
+            if name not in self.declared or name not in handlers or handlers[name] is not self._registered.get(name):
+                function = handlers.get(name, self._registered.get(name))
+                raise Undeclared(f"Event {name}: {describe(function)} differs from its registration. "
+                                 "Use @socketio.on(name, SignedIn()).")
+        self._finished = True
 
     def emit(self, event, *args, **kwargs):
         if not kwargs.get("to") and not kwargs.get("room"):

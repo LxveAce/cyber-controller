@@ -1142,14 +1142,17 @@ def test_json_rows_reach_the_local_check_and_stop_before_work(
     handlers = {**HANDLERS, "example": ("sample.py", "socket")}
 
     def make(request_form):
-        made = rig(request_form)
+        from src.ui.web.door import SignedIn
+        from tests.support.web_app import added
 
-        @made.socketio.on("example")
-        def example(data):
-            gate_api.asked_here(True, False)
-            pytest.fail("the stand-in did not stop the handler")
+        def register(app, sockets):
+            @sockets.on("example", SignedIn())
+            def example(data):
+                gate_api.asked_here(True, False)
+                pytest.fail("the stand-in did not stop the handler")
 
-        return made
+        with added(register):
+            return rig(request_form)
 
     for row in _extra_sweep(loaded, handlers, []):
         with monkeypatch.context() as patch:

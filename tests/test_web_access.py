@@ -4,6 +4,7 @@ import re
 import subprocess
 import warnings
 from collections import Counter
+from contextlib import contextmanager
 from dataclasses import replace
 from functools import partial, wraps
 from inspect import unwrap
@@ -23,7 +24,9 @@ from src.core.flash_engine import FlashEngine
 from src.core.storage import paths
 from src.security import audit_trail, physical_key, vault, web_lockout
 from src.ui.web.app import create_app
+from src.ui.web.door import SignedIn, Undeclared
 from tests.support.gate_home import GateHome
+from tests.support.web_app import added
 from tests.support.web_rows import Seen, recorded, seen
 
 RECORD = Path(__file__).with_name("web_access.tsv")
@@ -61,7 +64,12 @@ def test_app_writes_stay_under_the_test_home(tmp_path):
 
 @pytest.fixture
 def server(_isolated, monkeypatch, request):
-    shell = getattr(request, "param", True)
+    with _server(monkeypatch, getattr(request, "param", True)) as made:
+        yield made
+
+
+@contextmanager
+def _server(monkeypatch, shell):
     monkeypatch.setenv("CC_WEB_HOST_SHELL", str(int(shell)))
     bus = EventBus()
     app, sockets = create_app(DeviceManager(), FlashEngine(), bus, TargetPool(bus),
@@ -221,46 +229,53 @@ def test_network_registration(server, monkeypatch):
     ("public", "GET /extra is public"),
     ("no token", "POST /extra has no token"),
     ("event", "event extra is registered"),
-    ("namespace", r"event /side:\* is registered"),
+    ("namespace", "namespace handlers"),
     ("no view", "GET /extra has no view for extra"),
     ("closing", "POST /api/desktop-close/extra goes on"),
     ("uuid", "POST /api/close-note/<uuid:note> goes on"),
     ("protected", None),
 ])
-def test_new_handlers(server, plant, failure, monkeypatch):
-    app, sockets, _ = server
-    ctx = app.extensions["cc_field"]
-    if plant == "event":
-        sockets.on_event("extra", _unexpected)
-    elif plant == "namespace":
-        class Side(Namespace):
-            on_extra = _unexpected
+def test_new_handlers(plant, failure, monkeypatch):
+    def register(app, sockets):
+        ctx = app.extensions["cc_field"]
+        if plant == "event":
+            sockets.on("extra", SignedIn())(_unexpected)
+        elif plant == "namespace":
+            class Side(Namespace):
+                on_extra = _unexpected
 
-        sockets.on_namespace(Side("/side"))
-    elif plant == "no view":
-        app.add_url_rule("/extra", "extra")
-    elif plant == "public":
-        app.add_url_rule("/extra", "extra", partial(_unexpected))
-    elif plant == "uuid":
-        hooks = app.before_request_funcs[None]
-        original = hooks[0]
+            sockets.on_namespace(Side("/side"))
+        elif plant == "no view":
+            app.add_url_rule("/extra", "extra")
+        elif plant == "public":
+            app.add_url_rule("/extra", "extra", partial(_unexpected))
+        elif plant == "uuid":
+            hooks = app.before_request_funcs[None]
+            original = hooks[0]
 
-        def allow_note():
-            return None if request.endpoint == "extra" else original()
+            def allow_note():
+                return None if request.endpoint == "extra" else original()
 
-        monkeypatch.setitem(app.before_request_funcs, None, [allow_note, *hooks[1:]])
-        app.add_url_rule("/api/close-note/<uuid:note>", "extra",
-                         ctx.requires_auth(ctx.requires_csrf(_unexpected)), methods=["POST"])
-    else:
-        path = "/api/desktop-close/extra" if plant == "closing" else "/extra"
-        view = _unexpected if plant == "no token" else ctx.requires_csrf(partial(_unexpected))
-        app.add_url_rule(path, "extra", ctx.requires_auth(view), methods=["POST"])
-    if failure:
-        with pytest.raises(AssertionError, match=failure):
-            _check(server, recorded(RECORD))
-    else:
-        with pytest.warns(UserWarning, match="New protected route: .*/extra"):
-            _check(server, recorded(RECORD))
+            monkeypatch.setitem(app.before_request_funcs, None, [allow_note, *hooks[1:]])
+            app.add_url_rule("/api/close-note/<uuid:note>", "extra",
+                             ctx.requires_auth(ctx.requires_csrf(_unexpected)), methods=["POST"])
+        else:
+            path = "/api/desktop-close/extra" if plant == "closing" else "/extra"
+            view = _unexpected if plant == "no token" else ctx.requires_csrf(partial(_unexpected))
+            app.add_url_rule(path, "extra", ctx.requires_auth(view), methods=["POST"])
+
+    if plant == "namespace":
+        with pytest.raises(Undeclared, match=failure), added(register), _server(monkeypatch, True):
+            pytest.fail("setup accepted a namespace handler")
+        return
+
+    with added(register), _server(monkeypatch, True) as server:
+        if failure:
+            with pytest.raises(AssertionError, match=failure):
+                _check(server, recorded(RECORD))
+        else:
+            with pytest.warns(UserWarning, match="New protected route: .*/extra"):
+                _check(server, recorded(RECORD))
 
 
 def test_bad_record(tmp_path):

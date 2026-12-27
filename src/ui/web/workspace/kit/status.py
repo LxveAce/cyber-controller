@@ -13,6 +13,7 @@ from flask import copy_current_request_context, request
 
 from src.core import diagnostics, log_files
 from src.core.drive.service import free_bytes
+from src.ui.web.door import SignedIn
 
 logger = logging.getLogger(__name__)
 T = TypeVar("T")
@@ -383,7 +384,7 @@ def register_push(app, socketio, authenticated, closing, callbacks):
     watching = set()
     lock = Lock()
 
-    @socketio.on("watch_workspace_status")
+    @socketio.on("watch_workspace_status", SignedIn())
     def subscribe():
         sid = request.sid
 
