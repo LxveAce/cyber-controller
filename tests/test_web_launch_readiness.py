@@ -105,6 +105,7 @@ def test_a_queued_warning_is_rechecked_when_the_first_response_arrives(env, rout
     from flask import Flask, redirect
 
     site = Flask(__name__)
+    site.after_request(webapp.note_page)
     site.config["cc_runtime_cleanup"] = Runtime()
     site.add_url_rule("/", "home", lambda: "workspace")
     site.add_url_rule("/desktop-auth", "desktop_auth", lambda: redirect("/"))

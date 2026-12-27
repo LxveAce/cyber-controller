@@ -24,7 +24,7 @@ from src.core.flash_engine import FlashEngine
 from src.core.storage import paths
 from src.security import audit_trail, physical_key, vault, web_lockout
 from src.ui.web.app import create_app
-from src.ui.web.door import SignedIn, Undeclared
+from src.ui.web.door import Ends, SignedIn, Undeclared
 from tests.support.gate_home import GateHome
 from tests.support.web_app import added
 from tests.support.web_rows import Seen, recorded, seen
@@ -113,7 +113,8 @@ def _check(server, rows):
             assert row, f"{name} is registered but has no row. {UPDATE}"
             assert shell or not row.there, (
                 f"{name} is registered while the host shell is off, recorded {row.there!r}. {UPDATE}")
-            assert row.who, f"{name} has no session policy. {UPDATE}"
+            who = row.who.partition(":")[0].partition(";")[0].removesuffix(", and again for each push")
+            assert who == found.who, f"{name} now {found.who}, recorded {row.who}. {UPDATE}"
             continue
         closing = _goes_on(app, found)
         if row is None:
@@ -157,36 +158,27 @@ def _unexpected(*args, **kwargs):
     pytest.fail("The access sweep dispatched a handler")
 
 
-def _replace_inner(patch, wrapper, inner):
-    # Keep the function actually called and the one exposed to introspection together.
-    cell = next(c for c in wrapper.__closure__ if c.cell_contents is wrapper.__wrapped__)
-    patch.setattr(cell, "cell_contents", inner)
-    patch.setattr(wrapper, "__wrapped__", inner)
-
-
 def test_lost_guards(server, monkeypatch):
     app, _, _ = server
     views = app.view_functions
     rows = recorded(RECORD)
+    ctx = app.extensions["cc_field"]
     with monkeypatch.context() as patch:
-        auth = views["api_host_shell"]
-        _replace_inner(patch, auth, _unexpected)
-        patch.setitem(views, "api_host_shell", auth.__wrapped__)
-        with pytest.raises(AssertionError, match="GET /api/host-shell now .*public"):
+        patch.setitem(views, "api_host_shell", unwrap(views["api_host_shell"]))
+        with pytest.raises(AssertionError, match="GET /api/host-shell now .*undeclared"):
             _check(server, rows)
     with monkeypatch.context() as patch:
-        auth = views["api_command"]
-        token = auth.__wrapped__
-        _replace_inner(patch, token, _unexpected)
-        _replace_inner(patch, auth, token.__wrapped__)
+        patch.setitem(views, "api_command", ctx.requires_auth(unwrap(views["api_command"])))
         with pytest.raises(AssertionError, match="POST /api/command now .*token=''"):
             _check(server, rows)
-    save = unwrap(views["api_map_trail_save"])
-    cells = dict(zip(save.__code__.co_freevars, save.__closure__))
-    monkeypatch.setattr(cells["save_with_csrf"], "cell_contents", _unexpected)
+    # The original save itself is the function declared with token_inside.
+    @wraps(unwrap(views["api_map_trail_save"]))
+    def save():
+        _unexpected()
+
+    monkeypatch.setitem(views, "api_map_trail_save", ctx.requires_auth(save))
     with pytest.raises(AssertionError, match="POST /api/maps/trails now .*token=''"):
         _check(server, rows)
-    ctx = app.extensions["cc_field"]
     monkeypatch.setitem(views, "api_map_trail_save", ctx.requires_auth(ctx.requires_csrf(save)))
     with pytest.raises(AssertionError, match="POST /api/maps/trails now .*token='header or body'"):
         _check(server, rows)
@@ -204,10 +196,10 @@ def test_sign_in_must_come_first(server, monkeypatch):
 
     with monkeypatch.context() as patch:
         patch.setitem(views, "api_logs", outer)
-        with pytest.raises(AssertionError, match="GET /api/logs now .*public"):
+        with pytest.raises(AssertionError, match="GET /api/logs now .*undeclared"):
             _check(server, rows)
     monkeypatch.setitem(views, "api_command", ctx.requires_csrf(ctx.requires_auth(_unexpected)))
-    with pytest.raises(AssertionError, match="POST /api/command now .*public"):
+    with pytest.raises(AssertionError, match="POST /api/command now .*undeclared"):
         _check(server, rows)
 
 
@@ -217,17 +209,21 @@ def test_network_registration(server, monkeypatch):
     assert not app.extensions["cc_field"].local_only
     rows = recorded(RECORD)
     with monkeypatch.context() as patch:
-        patch.setitem(sockets.server.handlers["/"], "host_shell_close", _unexpected)
+        patch.setitem(sockets.declared, "host_shell_close", Ends("terminal"))
         with pytest.raises(AssertionError, match="host_shell_close is registered while the host shell is off"):
             _check(server, rows)
-    app.add_url_rule("/api/lan-state", "lan_state", _unexpected)
-    with pytest.raises(AssertionError, match="GET /api/lan-state is public"):
-        _check(server, rows)
+
+    def register(app, sockets):
+        app.add_url_rule("/api/lan-state", "lan_state", app.public("network test")(_unexpected))
+
+    with added(register), _server(monkeypatch, False) as planted:
+        with pytest.raises(AssertionError, match="GET /api/lan-state is public"):
+            _check(planted, rows)
 
 
 @pytest.mark.parametrize(("plant", "failure"), [
     ("public", "GET /extra is public"),
-    ("no token", "POST /extra has no token"),
+    ("no token", "POST /extra: .*needs @requires_csrf"),
     ("event", "event extra is registered"),
     ("namespace", "namespace handlers"),
     ("no view", "GET /extra has no view for extra"),
@@ -248,15 +244,8 @@ def test_new_handlers(plant, failure, monkeypatch):
         elif plant == "no view":
             app.add_url_rule("/extra", "extra")
         elif plant == "public":
-            app.add_url_rule("/extra", "extra", partial(_unexpected))
+            app.add_url_rule("/extra", "extra", app.public("test")(partial(_unexpected)))
         elif plant == "uuid":
-            hooks = app.before_request_funcs[None]
-            original = hooks[0]
-
-            def allow_note():
-                return None if request.endpoint == "extra" else original()
-
-            monkeypatch.setitem(app.before_request_funcs, None, [allow_note, *hooks[1:]])
             app.add_url_rule("/api/close-note/<uuid:note>", "extra",
                              ctx.requires_auth(ctx.requires_csrf(_unexpected)), methods=["POST"])
         else:
@@ -264,12 +253,21 @@ def test_new_handlers(plant, failure, monkeypatch):
             view = _unexpected if plant == "no token" else ctx.requires_csrf(partial(_unexpected))
             app.add_url_rule(path, "extra", ctx.requires_auth(view), methods=["POST"])
 
-    if plant == "namespace":
+    if plant in {"namespace", "no view", "no token"}:
         with pytest.raises(Undeclared, match=failure), added(register), _server(monkeypatch, True):
-            pytest.fail("setup accepted a namespace handler")
+            pytest.fail("setup accepted an invalid registration")
         return
 
     with added(register), _server(monkeypatch, True) as server:
+        if plant == "uuid":
+            app = server[0]
+            hooks = app.before_request_funcs[None]
+            original = hooks[0]
+
+            def allow_note():
+                return None if request.endpoint == "extra" else original()
+
+            monkeypatch.setitem(app.before_request_funcs, None, [allow_note, *hooks[1:]])
         if failure:
             with pytest.raises(AssertionError, match=failure):
                 _check(server, recorded(RECORD))

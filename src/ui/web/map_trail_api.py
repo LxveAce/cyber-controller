@@ -48,6 +48,7 @@ def register(app, *, requires_auth, requires_csrf, body, behind_proxy) -> None:
 
     @app.route("/api/maps/trails", methods=["POST"])
     @requires_auth
+    @app.token_inside(save_with_csrf)
     def api_map_trail_save():
         if not gate_api.made_here(behind_proxy):
             return jsonify({"error": HERE_ONLY}), 403

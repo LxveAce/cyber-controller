@@ -169,7 +169,7 @@ def register(app, *, requires_auth, requires_csrf, requires_csrf_header,
         return jsonify({"error": f"There is no firmware file called {name}."}), 404
 
     @app.route("/api/firmware-files", methods=["POST"])
-    @_waits_for_no_piece_without_end
+    @app.around(_waits_for_no_piece_without_end)
     @requires_auth
     @requires_csrf_header
     @refusals

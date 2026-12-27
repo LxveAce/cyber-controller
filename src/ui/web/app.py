@@ -38,6 +38,7 @@ from flask import (
     Flask,
     Response,
     abort,
+    current_app,
     g,
     jsonify,
     redirect,
@@ -117,7 +118,7 @@ from src.ui.web import (
     update_install_api,
 )
 from src.ui.web.body_wait import limit_body_wait
-from src.ui.web.door import Ends, Farewell, Handshake, SignedIn, WebApp
+from src.ui.web.door import Ends, Farewell, Handshake, Made, SignedIn, WebApp
 from src.ui.web.json_body import NestedTooDeep
 from src.ui.web.sockets import Sockets
 
@@ -239,6 +240,18 @@ def _prints_from_air(hub: Any, port: str) -> "tuple[str, ...] | None":
     """
     ingestor = getattr(hub, "ingestor", None)
     return None if ingestor is None else ingestor.prints_from_air(port)
+
+
+def note_page(response):
+    page_served = current_app.extensions.get("cc_page_served")
+    if page_served is None:
+        return response
+    # A late opener failure must not interrupt someone already using the app.
+    page = response.status_code == 200 and response.mimetype == "text/html"
+    signed_in = request.endpoint == "desktop_auth" and response.status_code == 302
+    if request.method == "GET" and (page or signed_in):
+        page_served.set()
+    return response
 
 
 def create_app(
@@ -549,7 +562,7 @@ def create_app(
                 {"WWW-Authenticate": 'Basic realm="Cyber Controller"'},
             )
 
-        return decorated
+        return app.guarded(decorated, Made(SignedIn(), app.token_of(f)))
 
     def requires_csrf(f):
         @functools.wraps(f)
@@ -562,7 +575,7 @@ def create_app(
                 abort(403)
             return f(*args, **kwargs)
 
-        return decorated
+        return app.asks_token(decorated, "header or body")
 
     def requires_csrf_header(f):
         """Check only X-CSRF-Token before reading a raw body. A missing or invalid header must fail
@@ -575,7 +588,7 @@ def create_app(
                 abort(403)
             return f(*args, **kwargs)
 
-        return decorated
+        return app.asks_token(decorated, "header")
 
     # Track scans so shutdown can tell the user which ones are still running.
     def _start_scan_thread(run, label):
@@ -1147,6 +1160,7 @@ def create_app(
         return "  ·  ".join(parts)
 
     @app.route("/desktop-auth")
+    @app.public("The local launcher exchanges a one-time token for a session.")
     def desktop_auth():
         # A forwarded header never turns a remote peer into the local desktop. launch_web also
         # refuses any non-loopback bind carrying a bootstrap holder, including an opted-in LAN bind.
@@ -2967,6 +2981,7 @@ def create_app(
     # so its scope extends beyond /static/.
 
     @app.route("/manifest.webmanifest")
+    @app.public("Browsers read install information before sign-in.")
     def web_manifest():
         resp = send_from_directory(_STATIC_DIR, "manifest.webmanifest")
         resp.headers["Content-Type"] = "application/manifest+json"
@@ -2974,6 +2989,7 @@ def create_app(
         return resp
 
     @app.route("/sw.js")
+    @app.public("Browsers check for service worker updates outside a session.")
     def service_worker():
         resp = send_from_directory(_STATIC_DIR, "sw.js")
         resp.headers["Content-Type"] = "text/javascript"
@@ -5390,6 +5406,7 @@ def create_app(
 
     app.extensions["cc_begin_close"] = _begin_close
     app.extensions["cc_finish_close"] = _finish_close
+    app.after_request(note_page)
     app.end_setup(socketio)
     return app, socketio
 
@@ -5630,14 +5647,7 @@ def _serve_owned(build, host, port, scheme, ssl_args, ready):
             if ready is not None:
                 page_served = getattr(ready, "page_served", None)
                 if page_served is not None and isinstance(app, Flask):
-                    @app.after_request
-                    def note_page(response):
-                        # A late opener failure must not interrupt someone already using the app.
-                        page = response.status_code == 200 and response.mimetype == "text/html"
-                        signed_in = request.endpoint == "desktop_auth" and response.status_code == 302
-                        if request.method == "GET" and (page or signed_in):
-                            page_served.set()
-                        return response
+                    app.extensions["cc_page_served"] = page_served
 
                 original_service_actions = server.service_actions
                 signalled = False

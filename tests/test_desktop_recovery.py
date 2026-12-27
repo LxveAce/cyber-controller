@@ -118,6 +118,7 @@ def test_headless_linux_skips_even_installed_window_backends(start, monkeypatch)
 def test_manual_visit_waits_for_the_message_and_stops_further_notices(monkeypatch):
     ready = app.LaunchReady()
     site = Flask(__name__)
+    site.after_request(webapp.note_page)
     site.config["cc_runtime_cleanup"] = Mock()
     opened, sent, closed = threading.Event(), threading.Event(), threading.Event()
     received, checked = threading.Event(), threading.Event()

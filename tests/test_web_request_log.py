@@ -15,6 +15,7 @@ from src.core.flash_engine import FlashEngine
 from src.security import audit_trail
 from src.ui.web import app as webapp
 from tests.support.gate_home import GateHome
+from tests.support.web_app import added
 
 TILE_RULE = "/api/map-tiles/<provider>/<int:z>/<int:x>/<int:y>.png"
 BOX = ("37.1234", "-122.5678", "37.2", "-122.4")
@@ -176,24 +177,47 @@ def test_any_other_method_is_written_as_other_and_not_as_the_client_sent_it(app,
     assert "\x1b" not in everything(lines) and "forged" not in everything(lines)
 
 
+@pytest.fixture
+def log_app(tmp_path, monkeypatch):
+    def register(app, sockets):
+        ctx = app.extensions["cc_field"]
+
+        @app.route("/answers/<int:code>")
+        @ctx.requires_auth
+        def answers(code):
+            return "", code
+
+        @app.route("/boom/<value>", methods=["POST"])
+        @ctx.requires_auth
+        @ctx.requires_csrf
+        def boom(value):
+            raise RuntimeError("it went wrong")
+
+        @app.route("/brew/<value>", methods=["\x1b[2J"])
+        @ctx.requires_auth
+        @ctx.requires_csrf
+        def brew(value):
+            raise RuntimeError("it went wrong")
+
+    with added(register):
+        app = make_app(tmp_path, monkeypatch)
+    yield app
+    app.extensions["cc_begin_close"]()
+    app.extensions["cc_finish_close"]()
+
+
 @pytest.mark.parametrize("status, level", [(399, logging.DEBUG), (400, logging.INFO),
                                            (500, logging.INFO), (503, logging.INFO)])
-def test_a_status_of_400_or_more_is_written_at_info_and_one_below_at_debug(app, lines, status,
+def test_a_status_of_400_or_more_is_written_at_info_and_one_below_at_debug(log_app, lines, status,
                                                                             level):
-    @app.route("/answers/<int:code>")
-    def answers(code):
-        return "", code
-
+    app = log_app
     assert signed_in(app).get(f"/answers/{status}").status_code == status
     assert request_lines(lines) == [(level, f"GET /answers/<int:code> {status} here")]
 
 
-def test_an_unhandled_exception_names_the_rule_and_not_the_value(app, lines):
-    @app.route("/boom/<value>", methods=["POST"])
-    def boom(value):
-        raise RuntimeError("it went wrong")
-
-    response = signed_in(app).post("/boom/Home-Net-5G")
+def test_an_unhandled_exception_names_the_rule_and_not_the_value(log_app, lines):
+    app = log_app
+    response = signed_in(app).post("/boom/Home-Net-5G", headers={"X-CSRF-Token": "tok"})
 
     assert response.status_code == 500
     (error,) = [r for r in lines.records if r.levelno == logging.ERROR]
@@ -204,12 +228,9 @@ def test_an_unhandled_exception_names_the_rule_and_not_the_value(app, lines):
     assert request_lines(lines) == [(logging.INFO, "POST /boom/<value> 500 here")]
 
 
-def test_an_unhandled_exception_of_another_method_names_it_other(app, lines):
-    @app.route("/brew/<value>", methods=["\x1b[2J"])
-    def brew(value):
-        raise RuntimeError("it went wrong")
-
-    assert signed_in(app).open("/brew/pot", method="\x1b[2J").status_code == 500
+def test_an_unhandled_exception_of_another_method_names_it_other(log_app, lines):
+    app = log_app
+    assert signed_in(app).open("/brew/pot", method="\x1b[2J", headers={"X-CSRF-Token": "tok"}).status_code == 500
     (error,) = [r for r in lines.records if r.levelno == logging.ERROR]
     assert error.getMessage() == "Exception on /brew/<value> [OTHER]"
     assert "\x1b" not in everything(lines)

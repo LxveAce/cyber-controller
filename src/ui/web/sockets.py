@@ -62,7 +62,7 @@ class Sockets(SocketIO):
             super(Sockets, self).on(message, namespace=namespace)(inner)
             handlers = self.server.handlers["/"]
             if message != "disconnect":
-                handlers[message] = self._dispatch(message, handlers[message])
+                self.server.handlers["/"][message] = self._dispatch(message, handlers[message])
             self._registered[message] = handlers[message]
             self.declared[message] = access
             return handler

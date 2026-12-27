@@ -55,7 +55,7 @@ def test_waiting_event(desk, monkeypatch, held, meanwhile):  # noqa: F811
                     with pytest.raises(TimeoutError, match="callbacks did not finish"):
                         scope.close(timeout=0.01)
             elif meanwhile == "password":
-                desk.app.extensions["cc_web_credentials"].rotate_generation()
+                desk.app.extensions["cc_web_credentials"].set_password("replacement-test-password")
             else:
                 sender._stop_all()
                 assert sender.answers[-1].status_code == 200

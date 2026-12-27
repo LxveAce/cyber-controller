@@ -32,6 +32,7 @@ from src.ui.web.server_lifecycle import (
 )
 from src.ui.web.update_runtime import WebRuntimeCleanup
 from tests.ports import identified
+from tests.support.web_app import added
 from tests.test_hub_lifecycle import InertConnection, environment
 
 #: Longer than anything here takes unless it is broken. Nothing waits this long when it works.
@@ -131,14 +132,20 @@ class Rig:
         self.threads = set(threading.enumerate())
         self.dm, self.bus, self.pool, self.board = environment()
         self.asked_by_request = lambda: None
-        self.server = webapp.create_desktop_server(self.dm, FlashEngine(), self.bus, self.pool,
-                                                   desktop_token="synthetic-bootstrap")
+
+        def register(app, sockets):
+            public = app.public("Exercise the lifetime of a request without a login.")
+            app.add_url_rule("/a-test-asks", "a_test_asks", public(self._request))
+            app.add_url_rule("/a-test-looks", "a_test_looks", public(lambda: "here"))
+            app.add_url_rule("/a-test-does", "a_test_does", public(lambda: self.action()))
+
+        with added(register):
+            self.server = webapp.create_desktop_server(self.dm, FlashEngine(), self.bus, self.pool,
+                                                       desktop_token="synthetic-bootstrap")
         app = self.server.app
         self.runtime = app.config["cc_runtime_cleanup"]
         self.hub = app.config["cc_hub"]
         self.ingestor = self.hub.ingestor
-        app.add_url_rule("/a-test-asks", "a_test_asks", self._request)
-        app.add_url_rule("/a-test-looks", "a_test_looks", lambda: "here")
         self.server.start()
         assert self.server.wait_ready()
         self.dm._fire_conn_opened(self.board.port, self.board)
@@ -551,7 +558,7 @@ def test_a_request_keeps_its_lease_to_its_end_and_gives_it_back_once(rig, leases
         finally:
             held.append(scope.in_callback())
 
-    app.add_url_rule("/a-test-does", "a_test_does", asked)
+    rig.action = asked
 
     answer = app.test_client().get("/a-test-does")
     answer.get_data()

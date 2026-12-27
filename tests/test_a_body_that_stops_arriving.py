@@ -18,6 +18,7 @@ from src.core.flash_engine import FlashEngine
 from src.core.lifecycle import CallbackScope
 from src.ui.web import body_wait, firmware_files_api
 from src.ui.web.app import create_app
+from tests.support.web_app import added
 from tests.support.web_inputs import web_inputs as web_inputs
 
 _LIMIT = 1
@@ -34,8 +35,27 @@ def served(tmp_path, monkeypatch, web_inputs):
     monkeypatch.setattr(body_wait, "_SECONDS_FOR_A_PIECE", _LIMIT)
     scope = CallbackScope()
     bus = EventBus()
-    app, sio = create_app(DeviceManager(), FlashEngine(), bus, TargetPool(bus),
-                          lifecycle=scope, host_shell_loopback=True)
+
+    def register(app, sockets):
+        ctx = app.extensions["cc_field"]
+
+        @app.post("/echo")
+        @ctx.requires_auth
+        @ctx.requires_csrf
+        def echo():
+            connection = request.environ["werkzeug.socket"]
+            before = connection.gettimeout()
+            data = request.get_json()
+            assert connection.gettimeout() == before
+            if "delay" in request.args:
+                time.sleep(3 * _LIMIT)
+            if "download" in request.args:
+                return _DOWNLOAD
+            return data
+
+    with added(register):
+        app, sio = create_app(DeviceManager(), FlashEngine(), bus, TargetPool(bus),
+                              lifecycle=scope, host_shell_loopback=True)
     page = app.test_client()
     with page.session_transaction() as session:
         session.update(authenticated=True, user="admin", csrf="token",
@@ -43,21 +63,7 @@ def served(tmp_path, monkeypatch, web_inputs):
     cookie = "session=" + page.get_cookie("session").value
     entered = threading.Event()
 
-    @app.before_request
-    def admitted():
-        entered.set()
-
-    @app.post("/echo")
-    def echo():
-        connection = request.environ["werkzeug.socket"]
-        before = connection.gettimeout()
-        data = request.get_json()
-        assert connection.gettimeout() == before
-        if "delay" in request.args:
-            time.sleep(3 * _LIMIT)
-        if "download" in request.args:
-            return _DOWNLOAD
-        return data
+    app.before_request_funcs[None].append(entered.set)
 
     server = make_server("127.0.0.1", 0, app, threaded=True)
     thread = threading.Thread(target=server.serve_forever, args=(0.05,))
