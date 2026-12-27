@@ -60,7 +60,6 @@ async function openPage(t, simulated) {
 
 test("BLE grids copy and export only the selected report or device", async t => {
   const app = await openPage(t, false);
-  if (!app) return;
   const {page, panel} = app;
   await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
     value: {writeText: async text => { window.copied = text; }}
@@ -84,7 +83,6 @@ test("BLE grids copy and export only the selected report or device", async t => 
 
 test("BLE palette stop follows the selected survey and refreshes reports", async t => {
   const app = await openPage(t, false);
-  if (!app) return;
   const {page, panel, posts} = app;
   await panel.getByLabel("Running survey").selectOption({label: "USB-2"});
   await page.locator(".palette-trigger").click();
@@ -103,7 +101,6 @@ test("BLE palette stop follows the selected survey and refreshes reports", async
 
 test("BLE reads the analyzer and stops only the selected survey", async t => {
   const app = await openPage(t, false);
-  if (!app) return;
   const {page, panel, errors, posts, command} = app;
   const devices = panel.getByRole("grid", {name: "BLE devices"});
   await devices.getByText("<img src=x>", {exact: true}).waitFor();
@@ -138,7 +135,6 @@ test("BLE reads the analyzer and stops only the selected survey", async t => {
 
 test("BLE reviews the chosen board, shows its reports and stops that run", async t => {
   const app = await openPage(t, true);
-  if (!app) return;
   const {page, panel, errors, posts} = app;
   const board = panel.getByLabel("Board", {exact: true});
   const start = panel.getByRole("button", {name: /^Start/});

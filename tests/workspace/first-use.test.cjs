@@ -78,7 +78,6 @@ async function open(t, options = {}) {
 test("the notice holds every part of the workspace until it is accepted, and STOP ALL still works",
   async t => {
     const opened = await open(t);
-    if (!opened) return;
     const {page, seen} = opened;
     await page.goto(origin + home);
     const notice = page.locator("#first-use");
@@ -135,7 +134,6 @@ test("the notice holds every part of the workspace until it is accepted, and STO
 test("without any script, the notice still covers the workspace and the existing pages are a link away",
   async t => {
     const opened = await open(t, {javaScriptEnabled: false});
-    if (!opened) return;
     const {page, send, seen} = opened;
     await page.goto(origin + home);
     const notice = page.locator("#first-use");

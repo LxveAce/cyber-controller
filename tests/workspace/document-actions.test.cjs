@@ -6,7 +6,6 @@ const {workspace} = require("./served.cjs");
 
 test("withdrawing a waiting stop needs confirmation and updates the receipt", async t => {
   const page = await workspace(t, "held");
-  if (!page) return;
   await page.route("**/api/broadcast/intent", route => {
     assert.equal(route.request().postDataJSON().verb, "stop_all");
     return route.continue();
@@ -39,7 +38,6 @@ test("withdrawing a waiting stop needs confirmation and updates the receipt", as
 
 test("toolbar Save on Appearance submits the theme and density", async t => {
   const page = await workspace(t);
-  if (!page) return;
   await page.goto("/work/settings/appearance");
   await page.getByText(/Workspace revision 0/).first().waitFor();
   await page.getByLabel("Theme", {exact: true}).selectOption("light");
@@ -57,7 +55,6 @@ test("toolbar Save on Appearance submits the theme and density", async t => {
 
 test("empty send entries point to the controls that supply their inputs", async t => {
   const page = await workspace(t);
-  if (!page) return;
   const posted = [];
   page.on("request", request => {
     if (request.url().endsWith("/api/work/invoke")) posted.push(request.postDataJSON().id);
@@ -89,7 +86,6 @@ test("empty send entries point to the controls that supply their inputs", async 
 
 test("Broadcast points to the individual receipts after a send result", async t => {
   const page = await workspace(t);
-  if (!page) return;
   await page.goto("/work/operate/broadcast");
   await page.locator("#document").getByText("Receipts", {exact: true}).first().waitFor();
   await page.locator("#document").evaluate(root => {
@@ -105,7 +101,6 @@ test("Broadcast points to the individual receipts after a send result", async t 
 
 test("Hosts gives a next step while a run is active", async t => {
   const page = await workspace(t);
-  if (!page) return;
   await page.goto("/work/scan/hosts");
   await page.locator(".hosts-run-status").waitFor({state: "attached"});
   const states = await page.locator("#document").evaluate(root => {
@@ -121,7 +116,6 @@ test("Hosts gives a next step while a run is active", async t => {
 
 test("STOP ALL keeps the scan request visible when board delivery is unavailable", async t => {
   const page = await workspace(t);
-  if (!page) return;
   await page.route("**/api/broadcast/intent", route => {
     assert.equal(route.request().postDataJSON().verb, "stop_all");
     return route.fulfill({status: 503, json: {
@@ -142,7 +136,6 @@ test("STOP ALL keeps the scan request visible when board delivery is unavailable
 
 test("recording tables say read only in the rail while Inventory has actions", async t => {
   const page = await workspace(t, "limited");
-  if (!page) return;
   await page.goto("/work/settings/help");
   const rail = page.locator("#navigation a");
   await rail.first().waitFor({state: "attached"});
@@ -152,7 +145,6 @@ test("recording tables say read only in the rail while Inventory has actions", a
 
 test("Help lists the same disconnected destinations marked in the rail", async t => {
   const page = await workspace(t, "limited");
-  if (!page) return;
   await page.goto("/work/settings/help");
   await page.locator("#navigation a").first().waitFor({state: "attached"});
   const marked = page.locator("#navigation a").filter({hasText: /not connected/});
@@ -175,7 +167,6 @@ test("Help lists the same disconnected destinations marked in the rail", async t
 
 test("finder opens named pages independently of commands and distinguishes duplicate names", async t => {
   const page = await workspace(t);
-  if (!page) return;
   await page.goto("/work/devices/inventory");
   const input = page.locator(".ws-palette input");
   const selected = page.locator(".palette-option[aria-selected=true]");
@@ -194,7 +185,6 @@ test("finder opens named pages independently of commands and distinguishes dupli
 
 test("live rows and Raw share a resizable view and switch to tabs on small screens", async t => {
   const page = await workspace(t);
-  if (!page) return;
   await page.setViewportSize({width: 1440, height: 960});
   await page.goto("/work/devices/inventory");
   await page.locator(".ws-filter-bar input").fill("connected == true");
@@ -222,7 +212,6 @@ test("live rows and Raw share a resizable view and switch to tabs on small scree
 
 test("an operator sees missing support instead of an access warning on disconnected pages", async t => {
   const page = await workspace(t, "limited");
-  if (!page) return;
   const messages = {};
   for (const path of ["devices/protection", "scan/aircraft"]) {
     await page.goto("/work/" + path);
@@ -261,7 +250,6 @@ async function openCapture(page) {
 
 test("a selected inventory row copies as text and downloads as CSV", async t => {
   const page = await workspace(t);
-  if (!page) return;
   await page.goto("/work/devices/inventory");
   await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {value: {
     async writeText(text) { window.copied = text; }
@@ -285,7 +273,6 @@ test("a selected inventory row copies as text and downloads as CSV", async t => 
 
 test("export includes the selected decoded frame", async t => {
   const page = await workspace(t);
-  if (!page) return;
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   await openCapture(page);
@@ -300,7 +287,6 @@ test("export includes the selected decoded frame", async t => {
 
 test("missing recordings recover only on a document navigation", async t => {
   const page = await workspace(t);
-  if (!page) return;
   await page.goto("/work/capture/drive");
   for (const [path, list] of [
     ["capture/drive?run=missing", "drive"], ["capture/library?run=missing", "library"],
@@ -321,7 +307,6 @@ test("missing recordings recover only on a document navigation", async t => {
 
 test("a full capture viewer explains how to reuse an existing view", async t => {
   const page = await workspace(t);
-  if (!page) return;
   const path = "/work/analyze/packets";
   for (let i = 0; i < 4; i++) {
     await page.goto(path);
@@ -340,7 +325,6 @@ test("a full capture viewer explains how to reuse an existing view", async t => 
 
 test("an expired capture in Files offers a new local selection", async t => {
   const page = await workspace(t);
-  if (!page) return;
   await openCapture(page);
   // Keep this tab's link visible while another tab evicts the capture.
   const other = await page.context().newPage();
@@ -363,7 +347,6 @@ test("an expired capture in Files offers a new local selection", async t => {
 
 test("toolbar Start explains the same missing selection as the page", async t => {
   const page = await workspace(t);
-  if (!page) return;
   for (const [path, label] of [["devices/inventory", "Start passive capture"],
     ["scan/wifi", "Start survey"], ["scan/ble", "Start survey"]]) {
     await page.goto("/work/" + path);
@@ -384,7 +367,6 @@ test("toolbar Start explains the same missing selection as the page", async t =>
 
 test("BLE start receipt explains where reports arrive and how to stop", async t => {
   const page = await workspace(t);
-  if (!page) return;
   await page.goto("/work/scan/ble");
   await page.locator("#document [data-start-command]").waitFor();
   await page.locator("#document").evaluate(node => {
@@ -398,7 +380,6 @@ test("BLE start receipt explains where reports arrive and how to stop", async t 
 
 test("Alerts explains unavailable readings without offering Quiet", async t => {
   const page = await workspace(t);
-  if (!page) return;
   await page.route("**/api/work/status", route => route.fulfill({json: {
     instance: "offline", revision: 1, at: Date.now() / 1000,
     alerts: {value: null, at: null, good_for: 30, unknown_because: "Alerts unavailable."}
@@ -412,7 +393,6 @@ test("Alerts explains unavailable readings without offering Quiet", async t => {
 
 test("Raw explains an empty result and identifies the pane it opens", async t => {
   const page = await workspace(t);
-  if (!page) return;
   // Map reads its saved recordings as it opens; hold that read so the pane has no reply yet.
   await page.route("**/api/work/invoke", () => {});
   await page.goto("/work/analyze/map");
@@ -425,7 +405,6 @@ test("Raw explains an empty result and identifies the pane it opens", async t =>
 
 test("unavailable commands explain missing handlers before focus", async t => {
   const page = await workspace(t, "limited");
-  if (!page) return;
   await page.goto("/work/devices/inventory");
   await page.locator(".palette-trigger").click();
   await page.locator(".ws-palette input").fill("preferences.save");
@@ -438,7 +417,6 @@ test("unavailable commands explain missing handlers before focus", async t => {
 
 test("BLE disk storage requires fresh plaintext consent in Preferences", async t => {
   const page = await workspace(t, "storage");
-  if (!page) return;
   const saves = [];
   page.on("response", response => {
     if (response.url().endsWith("/api/work/invoke") &&
@@ -476,7 +454,6 @@ test("BLE disk storage requires fresh plaintext consent in Preferences", async t
 
 test("missing Drive and Preferences support does not suggest signing in again", async t => {
   const page = await workspace(t, "limited");
-  if (!page) return;
   for (const path of ["capture/drive", "settings/preferences"]) {
     await page.goto("/work/" + path);
     const panel = page.locator("#document");

@@ -9,7 +9,6 @@ const {open} = require("./serial-peer.cjs");
 
 test("A cold page can take longer to arrive than a locator waits", async t => {
   const rig = await open(t, "/terminal/COM7");
-  if (!rig) return;
   const {page} = rig;
   const url = rig.origin + "/terminal/COM7";
   const output = page.locator("#terminal-output");
@@ -49,7 +48,6 @@ async function opened(t) {
 test("After the socket reconnects, the older terminal page shows its board's lines again",
   {timeout: 90000}, async t => {
     const rig = await opened(t);
-    if (!rig) return;
     const {page, errors, shown} = rig;
     await page.evaluate(() => socket.io.engine.close());
     await shown("[Not following COM7: the connection to the app was lost. " +
@@ -64,7 +62,6 @@ test("After the socket reconnects, the older terminal page shows its board's lin
 test("A reconnect the request limit turns away is asked again, and the page says it is not following until then",
   {timeout: 90000}, async t => {
     const rig = await opened(t);
-    if (!rig) return;
     const {page, errors, shown, output} = rig;
     await rig.exhaust();
     await page.evaluate(() => socket.io.engine.close());
@@ -87,7 +84,6 @@ test("A reconnect the request limit turns away is asked again, and the page says
 test("A subscription refused for a port the app does not know says the page is not following it",
   {timeout: 90000}, async t => {
     const rig = await open(t, "/terminal/COM5");
-    if (!rig) return;
     const {page, errors} = rig;
     await page.goto(rig.origin + "/terminal/COM5");
     const output = page.locator("#terminal-output");

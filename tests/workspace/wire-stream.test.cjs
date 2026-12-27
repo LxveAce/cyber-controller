@@ -7,7 +7,6 @@ const {open} = require("./serial-peer.cjs");
 test("A subscription the app turns away is asked again, and the page says it is not following until then",
   {timeout: 90000}, async t => {
     const rig = await open(t, "/work/operate/console");
-    if (!rig) return;
     const {page, errors} = rig;
     await page.goto(rig.origin + "/work/operate/console");
     const panel = page.locator(".wire-console");
@@ -40,7 +39,6 @@ test("A subscription the app turns away is asked again, and the page says it is 
 test("Back on a board after a refused subscription, the page shows none of its lines until the retry is taken",
   {timeout: 90000}, async t => {
     const rig = await open(t, "/work/operate/console");
-    if (!rig) return;
     const {page, errors} = rig;
     await page.goto(rig.origin + "/work/operate/console");
     const panel = page.locator(".wire-console");
@@ -90,7 +88,6 @@ test("Back on a board after a refused subscription, the page shows none of its l
 test("A page opened on one board offers only that board in the picker, whatever this tab chose before",
   {timeout: 90000}, async t => {
     const rig = await open(t, "/work/devices/inventory");
-    if (!rig) return;
     const {page, errors, posts} = rig;
     await page.goto(rig.origin + "/work/devices/inventory");
     const option = port => page.locator("#device option").filter({hasText: port}).getAttribute("value");

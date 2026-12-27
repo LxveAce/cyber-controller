@@ -22,7 +22,6 @@ async function landing(t, clock = false) {
 
 test("Dashboard and Operate resume a wanted link after the socket reconnects", async t => {
   const rig = await landing(t);
-  if (!rig) return;
   const {page, terminals, shown} = rig;
   for (const [i, when] of ["after refusal", "before acknowledgement", "after another link"].entries()) {
     await rig.link("COM7", false);
@@ -48,7 +47,6 @@ test("Dashboard and Operate resume a wanted link after the socket reconnects", a
 
 test("A lost acknowledgement does not silence a reopened link", async t => {
   const rig = await landing(t, true);
-  if (!rig) return;
   const {page, shown} = rig;
   page.loseAck = (name, ack) => name === "subscribe_serial" && ack?.reason === "not-connected";
   for (const [i, when] of ["with refusal", "before timeout", "after timeout"].entries()) {
@@ -70,7 +68,6 @@ test("A lost acknowledgement does not silence a reopened link", async t => {
 
 test("Dashboard and Operate distinguish notices from matching board text", async t => {
   const rig = await landing(t);
-  if (!rig) return;
   const {page, terminals, shown} = rig;
   const subscribed = "[Subscribed to COM7]";
   const refused = "[rule 'log' did not fire: busy]";

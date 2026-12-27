@@ -7,7 +7,6 @@ const {open} = require("./serial-peer.cjs");
 test("Operate / Console lists the board's commands, sends lines through the door and files replies under each",
   {timeout: 90000}, async t => {
     const rig = await open(t, "/work/operate/console");
-    if (!rig) return;
     const {page, errors, posts} = rig;
     await page.goto(rig.origin + "/work/operate/console");
     const panel = page.locator(".wire-console");

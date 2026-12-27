@@ -32,7 +32,6 @@ async function paletteRow(page, words = "Note") {
 
 test("the control, the menu, the palette and the shortcut send the same request", {timeout: 90000}, async t => {
   const view = await open(t);
-  if (!view) return;
   const {page, invokes} = view;
   const panel = page.locator(PANEL);
   const note = panel.locator("[data-family='specimen.note'] [data-field=note]");
@@ -88,7 +87,6 @@ test("the control, the menu, the palette and the shortcut send the same request"
 
 test("an act on screen is acknowledged, and one whose reply never came stays listed", {timeout: 90000}, async t => {
   const view = await open(t);
-  if (!view) return;
   const {page, invokes, origin} = view;
   const panel = page.locator(PANEL);
   const note = panel.locator("[data-family='specimen.note'] [data-field=note]");
@@ -124,7 +122,6 @@ test("an act on screen is acknowledged, and one whose reply never came stays lis
 
 test("a command that needs a file says so on its button, in the menu and in the palette", {timeout: 60000}, async t => {
   const view = await open(t, {second: true});
-  if (!view) return;
   const {page} = view;
   const why = "Choosing a file is not available here yet.";
   // The second one takes a list of files and a name, and the name is still open as well.

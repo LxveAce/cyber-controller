@@ -19,7 +19,6 @@ async function arrived(view, id, from = 0) {
 
 test("the press of row 77 of 120 is reached by turning pages", {timeout: 60000}, async t => {
   const view = await open(t, {second: true});
-  if (!view) return;
   const {page} = view;
   const panel = page.locator(SECOND);
   const rows = panel.locator("[data-path='second.tracks.rows']");
@@ -81,7 +80,6 @@ test("the press of row 77 of 120 is reached by turning pages", {timeout: 60000},
 
 test("a part of a list from the app keeps its presses, its views and its total", {timeout: 60000}, async t => {
   const view = await open(t, {second: true});
-  if (!view) return;
   const panel = view.page.locator(SECOND);
   await panel.locator("[data-family='second.part'] [data-field=start]").fill("0");
   await press(panel, "second.part").click();
@@ -111,7 +109,6 @@ const send = (page, id, request) => page.evaluate(async ([id, request]) =>
 
 test("another part of a list opens at its first page, and the same part stays put", {timeout: 60000}, async t => {
   const view = await open(t, {second: true});
-  if (!view) return;
   const {page} = view;
   const panel = page.locator(SECOND);
   const result = panel.locator("[data-result='second.loose']");
@@ -145,7 +142,6 @@ test("another part of a list opens at its first page, and the same part stays pu
 
 test("a list that shrank to one page opens anew when it grows", {timeout: 60000}, async t => {
   const view = await open(t, {second: true});
-  if (!view) return;
   const {page} = view;
   const rows = page.locator(SECOND).locator("[data-path='second.tracks.rows']");
   const pager = rows.locator(".ws-pager");
@@ -183,7 +179,6 @@ function arranged() {
 
 test("a list placed as a choice and as a table is drawn as both, and both go stale", {timeout: 60000}, async t => {
   const view = await open(t, {second: true, init: arranged});
-  if (!view) return;
   const {page} = view;
   const panel = page.locator(SECOND);
   await press(panel, "second.tracks").click();

@@ -21,7 +21,6 @@ for (const mode of ["fail", "hold"]) {
   test("a secret is withheld from its review while the description is " +
       (mode === "fail" ? "refused" : "held back"), {timeout: 60000}, async t => {
     const view = await open(t, {describe: "fail"});
-    if (!view) return;
     const {page} = view;
     view.describe = mode;
     const asked = view.described;
@@ -56,7 +55,6 @@ function dropNames() {
 
 test("a review reply that names no secret fields withholds none", {timeout: 60000}, async t => {
   const view = await open(t, {init: dropNames});
-  if (!view) return;
   const {page} = view;
   await page.evaluate(() => { window.sent = workspace.attempt("specimen.note", {note: "hello"}); });
   const dialog = page.locator("dialog[open]");
@@ -93,7 +91,6 @@ const ENDS = {
 for (const [name, end] of Object.entries(ENDS)) {
   test(name + " as the review opens leaves no dialog behind", {timeout: 60000}, async t => {
     const view = await open(t, {describe: "fail", init: keepShell});
-    if (!view) return;
     const {page, invokes} = view;
     const dialogs = () => page.locator("dialog[open]").count();
     const attempt = () => page.evaluate(request => {
@@ -117,7 +114,6 @@ for (const [name, end] of Object.entries(ENDS)) {
 
   test(name + " before the review arrives leaves no dialog behind", {timeout: 60000}, async t => {
     const view = await open(t, {init: keepShell});
-    if (!view) return;
     const {page, invokes} = view;
     const held = view.hold(entry => entry.id === "specimen.leak");
     await page.evaluate(request => { window.sent = workspace.attempt("specimen.leak", request); }, LEAK);

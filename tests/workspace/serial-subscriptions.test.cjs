@@ -14,7 +14,6 @@ async function choose(page, port) {
 for (const path of ["/terminal/COM7", consolePath]) {
   test(path + " follows a reopened link even when the socket came back first", async t => {
     const rig = await open(t, path);
-    if (!rig) return;
     const {page, errors} = rig;
     const older = path !== consolePath;
     await page.goto(rig.origin + path);
@@ -66,7 +65,6 @@ for (const path of ["/terminal/COM7", consolePath]) {
 
 test("Console shows the newest 200 waiting lines and the loss for that subscription", async t => {
   const rig = await open(t, consolePath);
-  if (!rig) return;
   const {page} = rig;
   await page.goto(rig.origin + consolePath);
   const log = page.getByRole("log", {name: "Console transcript"});
@@ -95,7 +93,6 @@ test("Console shows the newest 200 waiting lines and the loss for that subscript
 
 test("Console discards waiting lines and their loss count on refusal", async t => {
   const rig = await open(t, consolePath);
-  if (!rig) return;
   const {page} = rig;
   await page.goto(rig.origin + consolePath);
   const log = page.getByRole("log", {name: "Console transcript"});
@@ -120,7 +117,6 @@ test("Console discards waiting lines and their loss count on refusal", async t =
 
 test("The terminal distinguishes app feedback from identical board text", async t => {
   const rig = await open(t, "/terminal/COM7");
-  if (!rig) return;
   const {page} = rig;
   await page.goto(rig.origin + "/terminal/COM7");
   const log = page.locator("#terminal-output");
@@ -138,7 +134,6 @@ test("The terminal distinguishes app feedback from identical board text", async 
 
 test("A rule notice reaches Console while a matching board line waits for the answer", async t => {
   const rig = await open(t, consolePath);
-  if (!rig) return;
   const {page} = rig;
   await page.goto(rig.origin + consolePath);
   const log = page.getByRole("log", {name: "Console transcript"});

@@ -28,7 +28,6 @@ async function arrived(view, id, from = 0, decided = undefined) {
 
 test("the specimen panel draws every kind of field and value from its description", async t => {
   const view = await open(t);
-  if (!view) return;
   const {page} = view;
   const panel = page.locator(PANEL);
   const family = id => panel.locator(`[data-family="${id}"]`);
@@ -217,7 +216,6 @@ function barsView() {
 
 test("tones, meters, grids, hidden values, views, blocked offers and socket runs come from the app", async t => {
   const view = await open(t, {init: barsView});
-  if (!view) return;
   const {page} = view;
   const panel = page.locator(PANEL);
   const shows = panel.locator("[data-result='specimen.shows']");
@@ -255,7 +253,6 @@ test("tones, meters, grids, hidden values, views, blocked offers and socket runs
 
 test("a page that draws its own command keeps its form", {timeout: 120000}, async t => {
   const view = await open(t, {path: "/work/operate/calculator"});
-  if (!view) return;
   const {page} = view;
   const own = page.locator(".op-calculator");
   await own.waitFor({timeout: 60000});

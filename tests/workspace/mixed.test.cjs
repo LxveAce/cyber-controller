@@ -27,7 +27,6 @@ async function until(check, what) {
 
 test("hand-written and described panels share one page and one gate", {timeout: 90000}, async t => {
   const view = await open(t, {init: keepSlots});
-  if (!view) return;
   const {page, invokes} = view;
   const specimen = page.locator("section:has(> h2:text-is('Specimen'))");
   const receipts = page.locator("section:has(> h2:text-is('Availability and stop receipts'))");

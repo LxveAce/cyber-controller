@@ -47,7 +47,6 @@ const slot = (page, id) => page.evaluate(id => window.panels.second.context.requ
 
 test("a result asked for before an edit is drawn as stale however late it lands", {timeout: 60000}, async t => {
   const view = await open(t, {second: true, init: keepPanels});
-  if (!view) return;
   const {page} = view;
   const {field, press, result} = parts(page, "Second");
   const saved = result("second.save");
@@ -95,7 +94,6 @@ test("a result asked for before an edit is drawn as stale however late it lands"
 
 test("a reply that lands after the panel was drawn again goes to the panel as it is now", {timeout: 60000}, async t => {
   const view = await open(t, {second: true, init: keepPanels});
-  if (!view) return;
   const {page} = view;
   const {field, press, result} = parts(page, "Second");
 
@@ -130,7 +128,6 @@ test("a reply that lands after the panel was drawn again goes to the panel as it
 
 test("a reply is not drawn as another result than the one it was asked for as", {timeout: 60000}, async t => {
   const view = await open(t, {second: true, init: keepPanels});
-  if (!view) return;
   const {page, invokes} = view;
   const {panel, field, press, result} = parts(page, "Second");
   const changed = id => panel.locator(`p[data-family="${id}"]`)
@@ -173,7 +170,6 @@ test("a reply is not drawn as another result than the one it was asked for as", 
 
 test("two described panels on one page keep to themselves", {timeout: 60000}, async t => {
   const view = await open(t, {second: true, init: keepPanels});
-  if (!view) return;
   const {page, invokes} = view;
   const one = parts(page, "Specimen");
   const two = parts(page, "Second");

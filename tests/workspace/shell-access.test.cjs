@@ -52,7 +52,6 @@ async function workspace(t) {
 
 test("Inventory detaches from the toolbar and View, shares STOP ALL and re-docks", async t => {
   const app = await workspace(t);
-  if (!app) return;
   const {page} = app;
   await page.goto(inventory);
   const toolbar = page.locator("#tools button").filter({hasText: "Detach"});
@@ -96,7 +95,6 @@ test("Inventory detaches from the toolbar and View, shares STOP ALL and re-docks
 
 test("Targets reads the current pool on each visit and reports a refused read", async t => {
   const app = await workspace(t);
-  if (!app) return;
   const {page, send} = app;
   await page.goto(inventory);
   const targets = page.locator("[data-list=targets]");
@@ -118,7 +116,6 @@ test("Targets reads the current pool on each visit and reports a refused read", 
 
 test("A session list chosen while the page starts stays chosen", async t => {
   const app = await workspace(t);
-  if (!app) return;
   const {page} = app;
   let reached, release;
   const asked = new Promise(resolve => { reached = resolve; });
@@ -142,7 +139,6 @@ test("A session list chosen while the page starts stays chosen", async t => {
 for (const change of ["viewer", "renew"]) {
   test("Files and tabs recheck access after " + change, async t => {
     const app = await workspace(t);
-    if (!app) return;
     const {page, send, capture} = app;
     await page.goto(origin + "/work/analyze/packets");
     const name = "operator-private.pcap";

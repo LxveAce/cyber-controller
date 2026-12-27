@@ -9,7 +9,6 @@ const ours = id => id.startsWith("terminal.") || id.startsWith("inventory.termin
 test("Inventory opens the dock's terminal on a board, which shows its lines and sends through the door",
   {timeout: 90000}, async t => {
     const rig = await open(t, "/work/devices/inventory");
-    if (!rig) return;
     const {page, errors, posts} = rig;
     await page.goto(rig.origin + "/work/devices/inventory");
     const button = name => page.locator(".ws-dock").getByRole("button", {name, exact: true});
