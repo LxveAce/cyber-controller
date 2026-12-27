@@ -54,14 +54,17 @@ def desktop():
 
         def open_audio(receiver, *args):
             audio.claim = owner.claim(receiver, "playing")
+            audio._get.return_value.claim = audio.claim
             return audio.claim.job_id
 
         def stop_audio(job):
             assert job == audio.claim.job_id
+            audio.claim.cancel.set()
             owner.release(audio.claim)
             status.update(progress="Stopped.")
 
         audio.start.side_effect = open_audio
+
         def target(run):
             return TuneTarget(run, RTL.id, "stream", status["freq_hz"], status["mode"],
                               None, None, "idle", 0, None)
@@ -169,8 +172,10 @@ def test_live_audio_uses_local_consent_and_review_then_tunes_and_stops():
         target = {"runId": run, "decoder": False}
         state = desk.send("listen.follow", target).json["result"]
         assert state["freq_hz"] == 99600000
+        assert state["released"] is False
         assert desk.send("listen.halt", target).status_code == 200
         desk.audio.stop.assert_called_once_with(run)
+        assert desk.send("listen.follow", target).json["result"]["released"] is True
 
 
 def test_receiver_change_consent_and_revision_refuse_before_open():
