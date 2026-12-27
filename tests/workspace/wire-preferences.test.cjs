@@ -53,16 +53,20 @@ test("review display changes in the shell and restore only the signed-in profile
       }
       const headers = Object.fromEntries(Object.entries(req.headers()).filter(([name]) =>
         ["content-type", "x-csrf-token"].includes(name) || name.startsWith("x-workspace-")));
+      const sent = {confirmed: headers["x-workspace-confirm"]};
+      if (req.method() === "POST") {
+        const event = sent.event = req.postDataJSON();
+        const log = event.id === "preferences.bleStorage" ? storage :
+          ["machine.read", "uploadKeys.read"].includes(event.id) ? opened : posts;
+        log.push(sent);
+      }
       const reply = await request({profile, path: url.pathname + url.search, method: req.method(),
         environ_overrides: remote ? {REMOTE_ADDR: "192.0.2.1"} : {},
         data: req.postData(), headers});
-      if (req.method() === "POST") {
+      if (sent.event) {
         assert.ok(headers["x-csrf-token"]);
-        const event = req.postDataJSON();
-        const log = event.id === "preferences.bleStorage" ? storage :
-          ["machine.read", "uploadKeys.read"].includes(event.id) ? opened : posts;
-        log.push({event, status: reply.status, body: JSON.parse(reply.body),
-          confirmed: headers["x-workspace-confirm"]});
+        const {event} = sent;
+        Object.assign(sent, {status: reply.status, body: JSON.parse(reply.body)});
         if (profile === 1 && event.id === "preferences.bleStorage") {
           // Deliver the storage read last on the second profile.
           await page.getByRole("status").filter({hasText: "Revision 0."}).first().waitFor();
@@ -75,6 +79,9 @@ test("review display changes in the shell and restore only the signed-in profile
     const theme = panel.getByRole("combobox", {name: "Theme"});
     const density = panel.getByRole("combobox", {name: "Row density"});
     const reload = panel.getByRole("button", {name: "Reload preferences"});
+    const readOnce = (...ids) => assert.deepEqual(
+      opened.map(p => [p.event.id, p.event.request, p.status, p.confirmed]).sort(),
+      ids.map(id => [id, {}, 200, undefined]));
     if (remote) {
       await panel.getByRole("status").filter({hasText: "Command unavailable."}).waitFor();
       assert.ok(await theme.isDisabled() && await density.isDisabled() && await reload.isDisabled());
@@ -82,8 +89,8 @@ test("review display changes in the shell and restore only the signed-in profile
       assert.deepEqual(posts, []);
       assert.deepEqual(storage, []);
       await page.getByText("Settings file", {exact: true}).waitFor();
-      assert.deepEqual(opened.map(p => p.event.id), ["machine.read"]);
-      return;
+      readOnce("machine.read");
+      return {readOnce};
     }
     const save = panel.getByRole("button", {name: /Save Settings.*WRITES.*ADMIN/});
     const dialog = page.getByRole("dialog").filter({hasText: "Save Settings"});
@@ -128,12 +135,11 @@ test("review display changes in the shell and restore only the signed-in profile
     assert.deepEqual(storage.map(p => [p.status, p.confirmed]), [[200, undefined]]);
     await page.getByRole("button", {name: /^Save a WiGLE key/}).waitFor();
     await page.getByText("Settings file", {exact: true}).waitFor();
-    assert.deepEqual(opened.map(p => [p.event.id, p.status, p.confirmed]).sort(),
-      [["machine.read", 200, undefined], ["uploadKeys.read", 200, undefined]]);
+    readOnce("machine.read", "uploadKeys.read");
     await output.getByRole("button", {name: "Raw", exact: true}).click();
     await check(0, "dark", "default");
     assert.deepEqual(posts.map(p => p.event.id), ["preferences.discard"]);
-    return {page, panel, theme, density, reload, review, confirm, dialog, posts, storage, check};
+    return {page, panel, theme, density, reload, review, confirm, dialog, posts, storage, check, readOnce};
   }
 
   const a = await open(0);
@@ -197,6 +203,8 @@ test("review display changes in the shell and restore only the signed-in profile
   assert.equal(a.posts.length, before);
   assert.equal(a.storage.length, 1);
   assert.equal(b.storage.length, 1);
-  await open(0, true);
+  const viewer = await open(0, true);
+  viewer.readOnce("machine.read");
+  for (const page of [a, b]) page.readOnce("machine.read", "uploadKeys.read");
   assert.deepEqual(errors, []);
 });
