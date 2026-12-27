@@ -119,6 +119,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - Drive counts TKIP and CCMP even when they appear in separate brackets. An unfamiliar detail no longer hides a known security mode in brackets. Hunt uses the same open labels as Drive.
 - Linux and macOS now refuse a second start with the same account and data folder. Windows now lets you run separate copies with different `CC_DATA_DIR` folders. If the folder cannot be locked, the app warns you and starts.
 - Listen now finishes the current WAV before changing frequency. A slow or incomplete save leaves the receiver at the old frequency. Listen reports empty takes, lost audio, the recording limit and unfinished files from an earlier run.
+- A delayed Tune or Stop recording from the older Listen page leaves a newer recording alone. Stop receiver reports when it is still waiting and shows the final file once saving ends.
 
 ## [2.1.0-beta.3] (2026-12-16)
 

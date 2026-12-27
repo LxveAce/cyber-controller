@@ -11,7 +11,7 @@ const plan = {
 };
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-function panel(start = () => ({ id: "job" })) {
+function panel(start = () => ({ id: "job" }), reply = () => null) {
   const doc = fakeDocument();
   const root = doc.createElement("div");
   const calls = [], samples = [], timers = new Map();
@@ -34,6 +34,8 @@ function panel(start = () => ({ id: "job" })) {
     clearTimeout: fn => timers.delete(fn),
     async fetch(url, options) {
       calls.push([url, options]);
+      const override = reply(url);
+      if (override) return override;
       if (url.includes("/pcm?")) return new Response(Uint8Array.of(0, 128, 0, 64), {
         headers: { "X-Level": "0.75", "X-Gate": "1", "X-Next-Cursor": "48" },
       });
@@ -111,6 +113,35 @@ test("Record off names the take and Tune names the idle state", async () => {
   button(root, "Stop recording").click();
   await settle();
   assert.deepEqual(body("/record"), { on: false, record: "take" });
+  ui.close();
+});
+
+test("A pending Stop follows release and the final file without starting playback", async () => {
+  let stopping = false, released = false;
+  const { root, ui, timers, audio, calls } = panel(undefined, url => {
+    if (url.endsWith("/stop")) {
+      stopping = true;
+      return Response.json({ progress: "Receiver asked to stop." }, { status: 202 });
+    }
+    if (stopping && url.includes("state?id=")) {
+      return Response.json({ released, finishing: !released, progress: "Receiver asked to stop.",
+        file: released ? { says: "Saved last.wav" } : null });
+    }
+  });
+  await settle();
+  button(root, "I understand · Listen").click();
+  await settle();
+  button(root, "Stop").click();
+  await settle();
+  assert.match(root.textContent, /asked to stop/);
+  assert.equal(audio.state, "closed");
+  assert.ok(button(root, "Stop").disabled);
+  released = true;
+  const poll = [...timers].find(([, ms]) => ms === 2000)[0];
+  await poll();
+  assert.match(root.textContent, /Saved last.wav/);
+  assert.equal(calls.filter(([url]) => url.endsWith("/listen")).length, 1);
+  assert.ok(!button(root, "Play").disabled);
   ui.close();
 });
 
