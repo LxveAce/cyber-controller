@@ -343,8 +343,7 @@ async function walk(page, harness, proof) {
   return png;
 }
 
-test("offline shell, keyboard, revisions and mixed stops",
-  { skip: "At 512 by 384 the open stop receipt and footer block the Broadcast consent checkbox." }, headless);
+test("offline shell, keyboard, revisions and mixed stops", headless);
 
 async function headless(t) {
   const { chromium } = require("playwright-core");

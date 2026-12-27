@@ -419,7 +419,7 @@
           }
         });
         line.append(dismiss);
-        get("receipts").insertBefore(line, get("stop-status"));
+        get("receipts").insertBefore(line, get("owed"));
         get("receipts").hidden = false;
         get("history").hidden = true;
       }
@@ -515,6 +515,7 @@
       get("receipts").hidden = false;
       get("history").hidden = true;
       doc.querySelector("main").scrollTop = 0;
+      get("receipts").scrollTop = 0;
       const sent = log.press(list(picked().devices).filter(device => device.port));
       emit("stopRequested", { press: log.presses[0].number });
       return sent.finally(() => { refreshSafety(); });

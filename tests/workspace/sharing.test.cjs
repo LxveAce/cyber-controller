@@ -310,8 +310,7 @@ async function exercise(page, harness, theme) {
   return png;
 }
 
-test("offline shell reviews uploads, handles stale receipts and supports keyboard and zoom",
-  { skip: "The stop receipt and footer block Queue selected after STOP ALL." }, async t => {
+test("offline shell reviews uploads, handles stale receipts and supports keyboard and zoom", async t => {
   const { chromium } = require("playwright-core");
   const browser = await chromium.launch({ channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });

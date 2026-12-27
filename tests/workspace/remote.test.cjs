@@ -87,8 +87,7 @@ test('only matching, complete writes show sent and retain the server note', () =
   assert.match(remote.receipt(null, request), /unknown/);
 });
 
-test('offline Remote in the shell',
-  { skip: "The stop receipt and footer block Range test at 512 by 384." }, async t => {
+test('offline Remote in the shell', async t => {
   const { chromium } = require('playwright-core');
   const { withOfflinePage } = require('./headless.cjs');
   const browser = await chromium.launch({ channel: 'chrome', headless: true,
@@ -279,6 +278,35 @@ test('offline Remote in the shell',
       await fit();
       await page.evaluate(() => document.dispatchEvent(new CustomEvent('deviceChanged')));
       assert.equal(await area.locator('dialog[open]').count(), 0);
+      const receipt = page.locator('#receipts');
+      const stop = page.locator('#stop-all');
+      await page.locator('#drawer').focus();
+      await key('Tab');
+      assert.ok(await focused(receipt));
+      const pageScroll = await page.locator('#document').evaluate(el => el.scrollTop);
+      await key('End');
+      await page.waitForFunction(() => {
+        const box = document.querySelector('#receipts');
+        return box.scrollTop > 0 && box.scrollTop + box.clientHeight >= box.scrollHeight - 1;
+      });
+      assert.equal(await page.locator('#document').evaluate(el => el.scrollTop), pageScroll);
+      await stop.click();
+      assert.ok(await receipt.evaluate(box => {
+        const latest = box.querySelector('#stop-status').getBoundingClientRect();
+        const warning = box.querySelector('.warning').getBoundingClientRect();
+        const bounds = box.getBoundingClientRect();
+        return bounds.height <= box.parentElement.clientHeight * 0.4 + 1 &&
+          latest.top >= bounds.top && latest.bottom <= bounds.bottom && warning.bottom <= bounds.bottom;
+      }));
+      await page.locator('#drawer').focus();
+      await key('Tab');
+      await key('Tab');
+      assert.ok(await focused(page.locator('#hide-results')));
+      await key('Enter');
+      assert.ok(await focused(page.locator('#history')));
+      assert.ok(await receipt.isHidden());
+      await stop.click();
+      assert.ok(await receipt.isVisible());
       await page.evaluate(() => view.destroy());
       assert.equal(await area.count(), 0);
       return screenshot;

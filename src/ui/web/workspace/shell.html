@@ -67,12 +67,12 @@
         <div id="firmware-announcement"></div>
         <div id="field-banner-root"></div>
       </div>
-      <section id="receipts" aria-labelledby="results-title" hidden>
+      <section id="receipts" aria-labelledby="results-title" tabindex="0" hidden>
         <div class="caption">
           <h2 id="results-title">STOP ALL</h2>
+          <span id="stop-status" role="status"></span>
           <button id="hide-results">Hide</button>
         </div>
-        <p id="stop-status" role="status"></p>
         <p class="warning">Boards may still be transmitting. A write does not confirm a stop.</p>
         <div id="owed"></div>
         <div id="withdrawal" role="status"></div>

@@ -171,9 +171,9 @@ function specimen() {
             document.querySelector('#dock').style.height = 'var(--ws-dock-collapsed)';
             window.events = [];
             const registry = CCCommandRegistry.createRegistry(registrySnapshot, CCPackets.catalog);
-            window.mountPage = overrides => {
+            window.mountPage = (overrides, host = document.querySelector('#document')) => {
                 window.view?.destroy();
-                window.view = WorkspaceRoutes.mountComponent(CCPackets, document.querySelector('#document'), {
+                window.view = WorkspaceRoutes.mountComponent(CCPackets, host, {
                     ...source, registry, emit: event => events.push(event), ...overrides
                 });
                 return view.ready;
@@ -196,8 +196,7 @@ function layout() {
     return { mounted: rows.length, complete: visible.length, overflow };
 }
 
-test('offline shell, keyboard, linked panes and layout',
-  { skip: "At 1440 by 900 the Packets pane leaves space unused and shows only six rows, hiding frame 12." }, async t => {
+test('offline shell, keyboard, linked panes and layout', async t => {
     const { chromium } = require('playwright-core');
     const browser = await chromium.launch({ channel: 'chrome', headless: true,
         args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'] });
@@ -353,7 +352,19 @@ test('offline shell, keyboard, linked panes and layout',
         await page.evaluate(() => mountPage({ role: 'guest' }));
         assert.equal(await grid.count(), 0);
         await page.evaluate(() => mountPage({ fixture: false }));
+        assert.equal(await grid.count(), 1);
+        await page.evaluate(() => mountPage({ fixture: false, table: undefined }));
         assert.equal(await grid.count(), 0);
+        assert.match(await page.locator('.packets').innerText(), /No capture open/);
+        await page.evaluate(() => {
+            const host = document.createElement('section');
+            host.className = 'ws-page';
+            document.querySelector('#document').append(host);
+            return mountPage({ fixture: false }, host);
+        });
+        const wrapped = await page.evaluate(layout);
+        assert.deepEqual(wrapped.overflow, []);
+        assert.ok(wrapped.complete >= 16 && wrapped.mounted <= 128, JSON.stringify(wrapped));
         return proof;
     });
     for (const options of [

@@ -1,21 +1,12 @@
-main:has(> #document > .packets) {
-    display: flex;
-    flex-direction: column;
-}
-
-#document:has(> .packets) {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    overflow: auto;
-}
-
-.packets {
+#workspace #document > .ws-page:has(> .packets),
+#workspace #document .packets {
     display: flex;
     flex: 1 0 auto;
     flex-direction: column;
     min-width: 0;
+}
+
+.packets {
     color: var(--ws-text);
     background: var(--ws-canvas);
     font-size: var(--ws-control-size);
@@ -50,6 +41,7 @@ main:has(> #document > .packets) {
     overflow-wrap: anywhere;
 }
 
+#workspace #document > .packets > .packet-list { padding-block: 0; }
 .packet-list {
     flex: 1 0 var(--ws-pane-min);
     min-height: var(--ws-pane-min);

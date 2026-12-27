@@ -160,11 +160,13 @@ aside h2 {
 main { flex: 1; }
 .caption { background: var(--chrome); justify-content: space-between; }
 .caption h1 { font-size: 13px; color: var(--focus); }
-#announcements div:not(:empty), #receipts { padding: 8px 12px; }
-#receipts { font-size: 13px; }
+#announcements div:not(:empty) { padding: 8px 12px; }
+#receipts { max-height: 40%; overflow: auto; padding: 0 12px 8px; font-size: 13px; }
+#receipts .caption { flex-wrap: nowrap; }
+#results-title { flex: none; }
 #receipts .caption, table caption { background: var(--header); }
-#receipts p, #withdrawal:not(:empty) { margin-top: 4px; }
-#stop-status { color: var(--secondary); }
+#receipts p, #withdrawal:not(:empty) { margin-top: 2px; }
+#stop-status { flex: 1; color: var(--secondary); }
 #owed h3, #presses h3, .table-scroll { margin-top: 12px; }
 .owed-line { flex-wrap: wrap; padding-top: 4px; }
 .table-scroll { overflow: auto; }
@@ -273,6 +275,7 @@ dialog .caption { position: sticky; top: 0; padding: 0 0 8px; }
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
 }
 #workspace #document { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
+#workspace #receipts:not([hidden]) + #document { min-height: var(--control); }
 #workspace #dock { flex: none; }
 #workspace #document > * { flex: none; }
 #workspace .ws-page:empty { display: none; }
