@@ -78,8 +78,7 @@ test('saved devices keep stable keys, missing grades, zero signal and original o
   assert.throws(() => evidence.devices([recon.rows[0], recon.rows[0]], asOf, 'all', 'recent'));
 });
 
-test('offline Evidence in the workspace shell',
-  { skip: "After Escape closes Silence this drive, the focus check misses its button." }, async t => {
+test('offline Evidence in the workspace shell', async t => {
   const { chromium } = require('playwright-core');
   const { withOfflinePage } = require('./headless.cjs');
   const browser = await chromium.launch({ channel: 'chrome', headless: true,
@@ -137,7 +136,7 @@ test('offline Evidence in the workspace shell',
       assert.ok(await focused(dialog.getByText('Cancel', { exact: true })));
       await press('Tab');
       await press('Enter');
-      await dialog.waitFor({ state: 'detached' });
+      await panel.locator('dialog').waitFor({ state: 'detached' });
     };
     const overflow = async () => {
       const bad = await page.evaluate(() => [...document.querySelectorAll(
@@ -163,11 +162,11 @@ test('offline Evidence in the workspace shell',
     await press('n');
     assert.match(await dialog.innerText(), /Silence this drive/);
     await press('Escape');
-    await dialog.waitFor({ state: 'detached' });
+    await panel.locator('dialog').waitFor({ state: 'detached' });
     assert.ok(await focused(button(/Silence this drive/)));
     await button(/Silence this drive/).click();
     await page.evaluate(() => document.dispatchEvent(new CustomEvent('cancelConfirmation')));
-    await dialog.waitFor({ state: 'detached' });
+    await panel.locator('dialog').waitFor({ state: 'detached' });
     assert.doesNotMatch(await panel.innerText(), /Silenced for this drive/);
     await confirm(/Silence this drive/, /WRITES/);
     assert.match(await panel.innerText(), /Silenced for this drive/);

@@ -9,7 +9,6 @@ const test = require("node:test");
 
 const red = [
   ["broadcast.test.cjs", "One Tab from the menu reaches Existing pages before STOP ALL."],
-  ["evidence.test.cjs", "After Escape closes Silence this drive, the focus check misses its button."],
   ["host-adapters.test.cjs", "The light touch layout reports an overflowing div after selecting a capture file."],
   ["missions.test.cjs", "Tab from Reconnect reaches Existing pages before STOP ALL."],
   ["packets.test.cjs", "The Packets grid does not expose cell 12 for the initial click."],
