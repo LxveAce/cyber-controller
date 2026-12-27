@@ -46,7 +46,7 @@
    *   open     nothing gives it, so the control is disabled and says which field
    * A source lower in the order that also had a value is named in `shadowed`.
    */
-  function resolve(command, offer, edits, carried) {
+  function resolve(command, offer, edits, carried, problems = {}) {
     const request = {};
     const sources = {};
     const open = [];
@@ -61,7 +61,10 @@
         }
       };
       if (offer && Object.prototype.hasOwnProperty.call(offer.fixed, name)) from("fixed", offer.fixed[name], offer.path);
-      if (Object.prototype.hasOwnProperty.call(edits, name)) {
+      if (Object.prototype.hasOwnProperty.call(problems, name) && problems[name]) {
+        if (!(name in sources)) open.push(name);
+        from("open", undefined, problems[name]);
+      } else if (Object.prototype.hasOwnProperty.call(edits, name)) {
         if (field.type === "sift") from("table", edits[name], "table");
         else from("edit", edits[name], "field " + name);
       }
@@ -309,6 +312,27 @@
     function input(field, path, family) {
       const made = makeInput(field, path, family);
       if (field.unit) add(made.node, "span", field.unit);
+      const node = made.node.dataset.field ? made.node : made.node.querySelector("[data-field]");
+      const problem = made.problem || (() => "");
+      let message;
+      made.problem = () => {
+        const why = problem();
+        if (node && why) {
+          if (!message) {
+            message = add(made.node, "span", "", "ws-warning");
+            message.id = key + "." + family.id + "." + path + ".problem";
+          }
+          message.textContent = why;
+          node.setAttribute("aria-invalid", "true");
+          node.setAttribute("aria-describedby", message.id);
+        } else if (message) {
+          message.remove();
+          message = null;
+          node.removeAttribute("aria-invalid");
+          node.removeAttribute("aria-describedby");
+        }
+        return why;
+      };
       return made;
     }
 
@@ -380,18 +404,18 @@
         case "file":
           return unavailable(NO_FILE);
         case "line":
-        case "text": {
-          const text = control("input", "text");
-          text.autocomplete = "off";
-          if (field.high != null) text.maxLength = field.high;
-          return {node: wrap, read: () => text.value === "" ? undefined : text.value, clear() {},
-            focus: () => text.focus()};
-        }
+        case "text":
         case "secret": {
-          const text = control("input", "password");
+          const secret = field.type === "secret";
+          const text = control("input", secret ? "password" : "text");
           text.autocomplete = "off";
           return {node: wrap, read: () => text.value === "" ? undefined : text.value,
-            clear() { text.value = ""; }, focus: () => text.focus()};
+            clear() { if (secret) text.value = ""; }, focus: () => text.focus(),
+            problem() {
+              const size = [...text.value].length;
+              if (field.high == null || size <= field.high) return "";
+              return "Use at most " + field.high + " characters." + (secret ? "" : " This has " + size + ".");
+            }};
         }
         case "key": {
           add(wrap, "span", label);
@@ -441,6 +465,7 @@
           if (field.high != null) number.max = String(field.high);
           number.step = field.type === "integer" ? "1" : "any";
           return {node: wrap, focus: () => number.focus(), clear() {},
+            problem: () => number.validity.badInput ? "Enter a number." : "",
             read() {
               if (number.value === "") return undefined;
               const value = Number(number.value);
@@ -456,12 +481,12 @@
           }
           const text = control("input", "text");
           text.placeholder = "Separate with commas";
+          const numeric = ["integer", "number"].includes(of?.type);
+          const parts = () => text.value.trim() ? text.value.split(",").map(part => part.trim()) : [];
           return {node: wrap, focus: () => text.focus(), clear() {},
-            read() {
-              if (text.value.trim() === "") return [];
-              const parts = text.value.split(",").map(part => part.trim());
-              return ["integer", "number"].includes(of?.type) ? parts.map(Number) : parts;
-            }};
+            read: () => numeric ? parts().map(Number) : parts(),
+            problem: () => numeric && parts().some(part => !part || !Number.isFinite(Number(part)))
+              ? "Enter numbers with commas between." : ""};
         }
         case "record": {
           const set = add(null, "fieldset", null, "ws-field");
@@ -470,6 +495,7 @@
           const inner = (Array.isArray(of) ? of : []).map(sub => [sub, input(sub, path + "." + sub.name, family)]);
           for (const [sub, part] of inner) if (!sub.hidden) set.append(part.node);
           return {node: set, inner,
+            problem: () => inner.map(([, part]) => part.problem()).find(Boolean) || "",
             blocked: inner.find(([sub, part]) => part.blocked && !sub.nullable)?.[1].blocked,
             read() {
               const value = {};
@@ -529,7 +555,12 @@
 
     function resolved(command, offer = null) {
       const family = familyOf(command);
-      const found = resolve(command, offer, edits(family), family.carried);
+      const problems = {};
+      for (const [name, made] of family.inputs) {
+        const why = made.problem();
+        if (why) problems[name] = why;
+      }
+      const found = resolve(command, offer, edits(family), family.carried, problems);
       for (const name of found.open) {
         const why = family.inputs.get(name)?.blocked;
         if (why) found.sources[name].why = why;

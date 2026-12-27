@@ -129,3 +129,35 @@ test("who can press", async t => {
     assert.deepEqual(await page.evaluate(() => sent[0].request), {key: "row"});
   });
 });
+
+test("field problems", async t => {
+  const check = await fixture(t, () => {
+    mount([command("read", [{name: "name", type: "text", nullable: true, high: 3},
+      {name: "size", type: "number", nullable: true},
+      {name: "numbers", type: "list", of: {type: "integer"}}]),
+      command("act", [{name: "pin", type: "secret", high: 3}])]);
+  });
+  for (const [name, value, reason] of [
+    ["name", "a😀bc", "Use at most 3 characters. This has 4."],
+    ["pin", "abcdef", "Use at most 3 characters."],
+    ["numbers", "1,,3", "Enter numbers with commas between."],
+    ["size", "1e", "Enter a number."]
+  ]) {
+    await check(name, async page => {
+      const box = page.locator("[data-field=" + name + "]");
+      await box.focus();
+      if (name === "size") await page.keyboard.type(value);
+      else await page.keyboard.insertText(value);
+      if (name !== "size") assert.equal(await box.inputValue(), value);
+      assert.equal(await box.getAttribute("aria-invalid"), "true");
+      assert.equal(await box.evaluate(node => document.getElementById(node.getAttribute("aria-describedby")).textContent), reason);
+      const id = name === "pin" ? "act" : "read";
+      const button = page.locator("[data-command=" + id + "]");
+      assert.ok(await button.isDisabled());
+      assert.equal(await button.getAttribute("title"), reason);
+      await box.fill("1");
+      assert.ok(await button.isEnabled());
+      assert.notEqual(await box.getAttribute("aria-invalid"), "true");
+    });
+  }
+});

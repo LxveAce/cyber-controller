@@ -45,7 +45,7 @@ discovery.
 A command declared in Python on a `Panel` (`kit/commands.py`) needs no page
 script. The kit draws its panel from `GET /api/work/describe?page=<slug>`
 beside the page's hand-written panels: fields by their type, one control per
-command id, the last outcome beside the control, and the result by its type.
+command id by default, the last outcome and the result by its type.
 The loader lists such a panel as `{"name", "title", "described": true}`.
 A `Panel` whose commands the page's own script already draws says `drawn="page"`,
 and the kit adds nothing for it. Without that the kit's plain form takes the
@@ -72,10 +72,33 @@ declaration order. Leave out `above` to append the panel.
 
 A list of records gets a table with a filter and sortable columns. Give
 each row a stable `id: str`. Rows with an offer or a run require it.
+The first visible column and the first column of actions or runs stay in
+sight when the table scrolls sideways. Keep action labels short. The
+caption need not repeat the first column. Use Left and Right on the
+headers to read a wide column before moving to the next one.
+
 The table hides the ID. Use `Shown(hidden=True)` for other values that
 belong in Raw only. A hidden request field must accept null or be a
 `Key` that an offer fills. For sizes, use a number with `Shown(unit="B")`
 so the column sorts by size. Use a view for a record within a row.
+
+Use `Annotated[Literal["wifi", "other"], Words({"wifi": "Wi-Fi"})]` to
+give a choice its spelling. Filters match the displayed spelling. The
+request, Raw and the declared order still use the wire values.
+
+A command that needs a non-null hidden field has no standing button.
+Place `{press: "items.save"}` in a row to add one when a choice fills that
+field. To leave out another standing button, use `{omit: "items.remove"}`
+in the arrangement. Keep STOP available. An offer in a row replaces the
+same offer in a record. An offer for a table row stays in the table.
+A blocked button gives its reason in its title. Put words everyone must
+read in a result field so readers can reach them without a mouse.
+
+The result container keeps `data-result` and carries `data-stale="true"`
+while dimmed. Open and edit queries run again after an action, with the
+last answered request and current filter. An edit does not replace the
+request a loop repeats. The query can return `again` in seconds to
+continue polling. Leave it out to end the loop.
 
 A different request returns a table to the top only if none of the
 visible row IDs remain. The table scrolls just far enough to show a new

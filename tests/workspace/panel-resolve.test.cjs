@@ -138,3 +138,16 @@ test("omission and missing commands", () => {
   for (const omit of ["wifi.unknown", "wifi.stop"])
     assert.equal(check({parts: [{omit}]}, desc, id => id === "wifi.stop" ? "stop" : "read").length, 1);
 });
+
+test("a problem outranks null and a carried value, but a fixed value wins", () => {
+  const target = {request: [field("size", true)]};
+  const problems = {size: "Enter a number."};
+  for (const carried of [null, {fixed: {size: 4}, path: "row", revision: 1}]) {
+    const invalid = resolve(target, null, {}, carried, problems);
+    assert.deepEqual(invalid.open, ["size"]);
+    assert.equal(invalid.request, null);
+    assert.equal(invalid.sources.size.why, problems.size);
+    const fixed = resolve(target, {fixed: {size: 5}, path: "row"}, {}, carried, problems);
+    assert.deepEqual(fixed.request, {size: 5});
+  }
+});
