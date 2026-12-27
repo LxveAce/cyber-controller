@@ -115,6 +115,7 @@ from src.ui.web import (
 )
 from src.ui.web.body_wait import limit_body_wait
 from src.ui.web.json_body import NestedTooDeep
+from src.ui.web.sockets import Sockets
 
 log = logging.getLogger(__name__)
 
@@ -344,7 +345,7 @@ def create_app(
 
     # Keep the origin list explicit. Never allow a wildcard.
     origins = allowed_origins if allowed_origins is not None else []
-    socketio = SocketIO(app, async_mode="threading", cors_allowed_origins=origins)
+    socketio = Sockets(app, async_mode="threading", cors_allowed_origins=origins)
     profiles = _load_profiles()
     # The workspace judges a flash by the row of the same profiles, for the build it names.
     app.extensions["cc_flash_profiles"] = profiles
@@ -4860,6 +4861,7 @@ def create_app(
                 _audit_counted("ws_reject_stale_gen")
                 return False
             _connected_sids[request.sid] = sess_gen
+        socketio.take(request.sid)
         if gate_api.made_here(bool(trusted_proxy_ips)):
             join_room(crack_file_api.HERE)
         else:
@@ -5164,8 +5166,7 @@ def create_app(
     @socketio.on("disconnect")
     def on_ws_disconnect() -> None:
         sid = request.sid
-        # Socket.IO marks a real disconnect pending before calling this handler.
-        if socketio.server.manager.is_connected(sid, "/"):
+        if not socketio.gone(sid):
             return
         with _sids_lock:
             _connected_sids.pop(sid, None)
