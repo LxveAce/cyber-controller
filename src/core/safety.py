@@ -362,7 +362,7 @@ def _ends_in_catalog(words: list[str], entry: CommandInfo) -> bool:
         return False
     forms = _normalized(entry.args)
     if forms.startswith("[") and forms.endswith("]"):
-        forms = forms[1:-1]
+        forms = forms.removeprefix("[").removesuffix("]")
     forms = re.sub(r"<[^>]*>", "<>", forms)
     return any(form.strip().partition(" ")[0] == words[position] for form in forms.split("|"))
 
