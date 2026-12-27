@@ -7,7 +7,7 @@ import pytest
 from src.core import tool_process
 from src.core.diagnostics import LogLineFormatter
 from src.core.firmware import toolrun
-from src.core.firmware.backend import Commit, Stages, by_exit_code
+from src.core.firmware.backend import Commit, Stages, Verdict, by_exit_code
 from src.core.firmware.outcome import Failed, Unknown, Written
 from src.core.firmware.pipeline import _conclude
 from src.core.firmware.toolrun import Ended, NotStarted
@@ -191,3 +191,48 @@ def test_each_waiting_owner_is_told_once():
     tree.once_gone(lambda: done.append("second"))
     assert tree.gone() and tree.gone()
     assert done == ["first", "second"]
+
+
+def test_a_backend_that_saw_a_write_cannot_report_success_by_code_after_a_stop():
+    outcome, _ = _conclude("flash", Ended(0, (), stopped_child=True),
+                           ended=lambda end: Verdict(True, wrote=True),
+                           stages=None, command=("put",))
+    assert isinstance(outcome, Failed)
+
+
+def test_an_exit_seen_while_checking_the_tree_precedes_a_cancel(monkeypatch):
+    tree = tool_process.OwnedTree(child("import time; time.sleep(.3)"), None)
+    gone = tree.gone
+
+    def after_exit():
+        tree.process.wait(timeout=5)
+        return gone()
+
+    try:
+        monkeypatch.setattr(tree, "gone", after_exit)
+        monkeypatch.setattr(tool_process, "stop_asked", lambda: True)
+        assert tool_process._pass_on(tree, pytest.fail, 5) == (None, True)
+    finally:
+        tree.close()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows holds staged files open")
+def test_interrupt_as_input_files_are_released_still_closes_each(tmp_path, monkeypatch):
+    work = Work(tmp_path / "work")
+    release = toolrun._let_go
+    files = []
+
+    def interrupt(held, seen):
+        if not files:
+            files.extend(held)
+            raise KeyboardInterrupt
+        release(held, seen)
+
+    monkeypatch.setattr(toolrun, "_let_go", interrupt)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            work.write(child("pass"))
+        assert len(files) == 2 and all(file.closed for file in files)
+    finally:
+        for file in files:
+            file.close()

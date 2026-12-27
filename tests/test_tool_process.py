@@ -380,10 +380,7 @@ def test_failed_windows_admission_reports_no_tool_output(monkeypatch):
 
 @windows_only
 def test_failed_windows_resume_reaps_the_suspended_tool(monkeypatch):
-    def refused(_process):
-        raise OSError(8, "resume refused")
-
-    monkeypatch.setattr(tool_process, "_resume_process", refused)
+    monkeypatch.setattr(tool_process._ntdll, "NtResumeProcess", lambda handle: 8)
     lines = []
     code = tool_process.run(tool("print('ready')"), lines.append, echo="$ tool",
                             name="tool", silence=10)

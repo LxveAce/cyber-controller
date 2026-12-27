@@ -31,6 +31,17 @@ from src.security.win_acl import Protection
 
 log = logging.getLogger(__name__)
 
+
+def _short_paths(record: logging.LogRecord) -> bool:
+    """Shorten the rendered traceback, including filenames quoted by OSError and its causes."""
+    if record.exc_info:
+        text = logging.Formatter().formatException(record.exc_info)
+        record.exc_text = re.sub(r"(?:[A-Za-z]:)?[\\/][^\r\n]*[\\/]", "", text)
+    return True
+
+
+log.addFilter(_short_paths)
+
 Line = Callable[[str], object]
 CutBy = Literal["silent", "cancelled", "timed out", "output held", "app error"]
 
@@ -73,6 +84,7 @@ class Ended:
     #: Whether a file or the folder could not be looked at after the end.
     unsure: bool = False
     printed: tuple[RawLine, ...] = _printed()
+    stopped_child: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,7 +176,11 @@ def run_write(admitted: admission.Admitted, port: str, on_line: Line, *, name: s
     except _NotAsChecked as refused:
         return NotStarted(str(refused))
     finally:
-        _let_go(held.values(), seen)
+        try:
+            _let_go(held.values(), seen)
+        except BaseException:
+            _let_go(held.values(), seen)
+            raise
 
 
 #: The files of the runs that were not seen gone. What is left of such a tool may still read them,
@@ -181,11 +197,12 @@ def _let_go(files: Iterable[FileIO], seen: tool_process.Seen) -> None:
             file.close()
         _still_held[:] = [file for file in _still_held if not file.closed]
 
-    _still_held.extend(files)
     if seen.gone:
         close()
-    elif seen.left is not None:
-        seen.left.once_gone(close)
+    else:
+        _still_held.extend(file for file in files if file not in _still_held)
+        if seen.left is not None:
+            seen.left.once_gone(close)
 
 
 class _NotAsChecked(Exception):
@@ -378,10 +395,14 @@ def _run(command: tool_process.Command, on_line: Line, seen: tool_process.Seen, 
         return NotStarted(f"The app failed before it started {name}.")
     printed = tuple(RawLine(flash_core._plain(line.text), line.whole) for line in seen.lines)
     lines = {"said": tuple(said), "printed": printed if seen.all_read else (*printed, _UNREAD)}
+    if seen.stopped_child and seen.gone and code is tool_process.OUTPUT_HELD:
+        _tell(on_line, tool_process.RunnerNotice("[note] The app stopped a program the tool started."))
     for cut, by in _CUTS:
         if code is cut:
             return CutShort(by, gone=seen.gone, **lines)
-    return (Ended if seen.gone else NotSeenGone)(code, **lines)
+    if not seen.gone:
+        return NotSeenGone(code, **lines)
+    return Ended(code, stopped_child=seen.stopped_child, **lines)
 
 
 def _tell_exit(on_line: Line, end: ToolEnd) -> None:
@@ -431,6 +452,13 @@ def _fits(line: RawLine, patterns: tuple[str, ...]) -> bool:
     return any(re.fullmatch(pattern, line.text[:_READ_OF_A_LINE]) for pattern in patterns)
 
 
+def completed(end: Ended | CutShort, stages: Mapping[str, Stages] | None,
+              command: Sequence[str]) -> bool:
+    table = _table_of(stages, command)
+    return table is not None and any(_read_whole(line) and _fits(line, table.completed)
+                                     for line in _lines(end))
+
+
 def commit_of(end: ToolEnd, stages: Mapping[str, Stages] | None,
               command: Sequence[str]) -> Commit:
     """Whether the write of *command* had begun when its run ended so. *stages* are the tables of
@@ -453,7 +481,8 @@ def commit_of(end: ToolEnd, stages: Mapping[str, Stages] | None,
     if any(_fits(line, table.writing) for line in lines):
         return Commit.BEGUN
     stop = next((at for at, line in enumerate(lines) if _fits(line, table.stopped_before)), None)
-    if (isinstance(end, Ended) and stop is not None and all(map(_read_whole, lines))
+    if (isinstance(end, Ended) and not end.stopped_child and stop is not None
+            and all(map(_read_whole, lines))
             and all(_fits(line, table.before) for line in lines[:stop])
             and all(_fits(line, table.stopped_before + table.after_stop)
                     for line in lines[stop:])):

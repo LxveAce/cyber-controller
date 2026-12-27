@@ -19,6 +19,8 @@ if TYPE_CHECKING:
 #: All that an ``Unknown`` may say, by how the run of the tool came to an end and by what was
 #: observed of the write.
 NOT_KNOWN: Mapping[tuple[str, str], str] = MappingProxyType({
+    ("child stopped", "nothing_told"): (
+        "The app stopped a program the tool started. Whether the board changed is not known."),
     ("stopped", "no_write_seen"): (
         "The tool was stopped. No write was observed; whether the board changed is not known."),
     ("stopped", "nothing_told"): (

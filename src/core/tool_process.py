@@ -369,10 +369,14 @@ def _job_holding(pid: int) -> int:
     return job
 
 
+class _ResumeRefused(OSError):
+    """Windows confirmed the process never left its suspended state."""
+
+
 def _resume_process(process: subprocess.Popen) -> None:
     status = _ntdll.NtResumeProcess(int(process._handle))
     if status != 0:
-        raise OSError(status, "The tool could not be resumed in its job")
+        raise _ResumeRefused(status, "The tool could not be resumed in its job")
 
 
 class OwnedTree:
@@ -410,7 +414,7 @@ class OwnedTree:
         # First of all, so that whoever started this tree finds it after an interrupt too.
         note, _work.note = getattr(_work, "note", None), None
         if note is not None:
-            note.append(self)
+            note(self)
         mark = _mark_of(command)
         if mark is not None:
             mark._spend()
@@ -428,13 +432,20 @@ class OwnedTree:
             if self.error is not None:
                 os.set_blocking(self.error, False)
             if os.name == "nt":
-                _resume_process(self.process)
                 self._let_on = True
+                try:
+                    _resume_process(self.process)
+                except _ResumeRefused:
+                    self._let_on = False
+                    raise
         except BaseException as error:
             # A tool the app could not hold is not left to run where it cannot be ended, also
             # when an interrupt came between its start and the hold.
-            self.end()
-            self.close()
+            if note is None:
+                try:
+                    self.end()
+                finally:
+                    self.close()
             if self.process is None and isinstance(error, (ValueError, TypeError)):
                 # An argument that no program can be given, such as one with a zero byte.
                 raise OSError(str(error)) from error
@@ -470,7 +481,7 @@ class OwnedTree:
     def left_open(self) -> bool:
         """For a tree that was seen gone and is not closed: whether something holds its output open
         all the same. The tree is then no longer said to be gone. What is in the pipe is dropped."""
-        if not _ALL_COUNTED and not self._closed:
+        if not _ALL_COUNTED and not self._closed and hasattr(self, "output"):
             self.outlived = b"" not in (bytes_from(self.output) for _ in range(_LEFT_READS))
         return self.outlived
 
@@ -518,13 +529,17 @@ class OwnedTree:
 
     def close(self) -> None:
         self._closed = True
-        if self._job is not None:
-            _kernel32.CloseHandle(self._job)
-            self._job = None
-        if self.process is not None:
-            self.process.stdout.close()
-            if self.process.stderr is not None:
-                self.process.stderr.close()
+        try:
+            if self._job is not None:
+                _kernel32.CloseHandle(self._job)
+                self._job = None
+        finally:
+            if self.process is not None:
+                try:
+                    self.process.stdout.close()
+                finally:
+                    if self.process.stderr is not None:
+                        self.process.stderr.close()
 
 
 _Tree = OwnedTree
@@ -555,6 +570,8 @@ class Seen:
 
     #: Whether the tool may have done anything at all.
     started: bool = False
+    #: The parent exited but the app had to stop a program it left behind.
+    stopped_child: bool = False
     #: Whether nothing of the tool is left, as far as was seen.
     gone: bool = True
     #: What the run answers. None when it was over before that was known.
@@ -649,16 +666,21 @@ def _pass_on(tree: _Tree, say: Callable[[str], None], silence: float,
                 cut = OUTPUT_HELD
                 break
             came = False
-        elif stop_asked() or cancelled is not None and cancelled.is_set():
-            cut = CANCELLED
-            break
-        elif whole is not None and now - began >= whole:
-            cut = TIMED_OUT
-            break
         else:
-            came = any([output.read() for output in outputs])
-            if not came and time.monotonic() - heard >= silence:
-                cut = SILENT
+            if stop_asked() or cancelled is not None and cancelled.is_set():
+                cut = CANCELLED
+            elif whole is not None and now - began >= whole:
+                cut = TIMED_OUT
+            else:
+                came = any([output.read() for output in outputs])
+                if not came and time.monotonic() - heard >= silence:
+                    cut = SILENT
+            if cut is not None:
+                # Checking a tree can itself take long enough for its parent to exit.
+                gone = tree.gone()
+                if tree.process.poll() is not None:
+                    cut = None
+                    continue
                 break
         for output in outputs:
             output.pass_on()
@@ -666,7 +688,11 @@ def _pass_on(tree: _Tree, say: Callable[[str], None], silence: float,
             heard = time.monotonic()
         else:
             time.sleep(_TICK)
-    gone = tree.gone() or tree.end()
+    if cut is None or cut is OUTPUT_HELD:
+        gone = tree.gone()
+    if not gone:
+        seen.stopped_child = cut is None or cut is OUTPUT_HELD
+        gone = tree.end()
     seen.all_read = read_what_is_there(ended=gone)
     seen.code = tree.process.poll() if cut is None else cut
     for output in outputs:
@@ -722,37 +748,57 @@ def _own(command: Command, env, follow: "Callable[[_Tree], tuple[Optional[Cut], 
 
     One block holds the tool from its start to its end, so whatever comes in between ends it. What
     it cannot hold is an interrupt inside the call that creates the process. On Windows that
-    process is still suspended. A tree that was not seen gone is put in *held*, where there is one,
-    and *seen* says whether the tool was started and what is left of it, however this ends.
+    process is still suspended. Where the work keeps a list of trees, the tree goes in before
+    launch and comes out only once it was seen gone.
     """
-    made: list = []
-    gone = False
+    tree = None
+    gone = None
+
+    def own(starting: OwnedTree) -> None:
+        nonlocal tree
+        tree = starting
+        seen.left, seen.gone = tree, False
+        if held is not None:
+            held.append(tree)
+
+    def finish() -> None:
+        nonlocal gone
+        _work.note = None
+        if tree is None:
+            return
+        seen.started = seen.started or tree.ran
+        if gone is None:
+            gone = tree.process is None or (tree.end() and not tree.left_open())
+        if gone or held is None:
+            tree.close()
+        else:
+            tree.process.stdout.close()
+        if gone:
+            seen.gone, seen.left = True, None
+            if held is not None and tree in held:
+                held.remove(tree)
+
     try:
-        _work.note = made
+        _work.note = own
         try:
-            tree = _Tree(command, env, **how)
+            started = _Tree(command, env, **how)
         except OSError as error:
-            if made and made[0].ran:
+            if tree is not None and tree.ran:
                 raise
             raise _NotStarted(str(error)) from error
-        # Also a stand-in for the tree, which does not note itself.
-        seen.started, made[:] = True, [tree]
-        cut, gone = follow(tree)
-        gone = gone and (cut is None or not tree.left_open())
+        if tree is None:
+            own(started)
+        seen.started = True
+        cut, ended = follow(tree)
+        gone = ended and (cut is None or not tree.left_open())
         return tree.process.returncode if cut is None else cut, gone
-    except BaseException:
-        for tree in made:
-            gone = tree.end() and not tree.left_open()
-        raise
     finally:
-        for tree in made:
-            seen.started = seen.started or tree.ran
-            seen.gone, seen.left = gone, None if gone else tree
-            if gone or held is None:
-                tree.close()
-            else:
-                tree.process.stdout.close()
-                held.append(tree)
+        try:
+            finish()
+        except BaseException:
+            # An interrupt can arrive while handling a failed callback, even in close().
+            finish()
+            raise
 
 
 def capture(command: Command, *, whole: Optional[float],

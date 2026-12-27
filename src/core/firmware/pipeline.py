@@ -26,6 +26,7 @@ from src.core.firmware.toolrun import (
     StoppedBeforeStart,
     ToolEnd,
     commit_of,
+    completed,
     observed_in,
     tells_of_writes,
 )
@@ -225,9 +226,19 @@ def _of_a_tool(job: JobKind, end: Ended | CutShort | NotSeenGone,
                command: Sequence[str]) -> tuple[Outcome, str]:
     """The outcome, and what was said of the end that has no place in its words."""
     commit, observed = commit_of(end, stages, command), observed_in(end, stages, command)
+    if (isinstance(end, CutShort) and end.by == _OUTPUT_HELD and end.gone
+            and completed(end, stages, command)):
+        return Written(False), ""
     if isinstance(end, Ended):
         verdict = ended(end)
         begun = commit is Commit.BEGUN or verdict.wrote
+        if end.stopped_child:
+            notice = "The app stopped a program the tool started."
+            if completed(end, stages, command):
+                return Written(verdict.verified, verdict.message), notice
+            if begun:
+                return Failed(_with(_FAILED[job], notice)), verdict.message
+            return Unknown(NOT_KNOWN["child stopped", "nothing_told"]), verdict.message
         if commit is Commit.NOT_BEGUN and not begun:
             if verdict.ok:
                 return Refused(_NOT_DONE[job], why=""), verdict.message
