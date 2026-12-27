@@ -176,7 +176,7 @@ async function exerciseFilter(t) {
 import json, sys
 from flask import Flask
 from src.ui.web.workspace.kit import query
-data, body = json.load(sys.stdin)
+data, body = json.load(sys.stdin.buffer)
 assert data["fixture"] == "synthetic"
 table = query.Table(data["schemaVersion"], 1, data["rowKey"], data["fields"], data["rows"])
 app = Flask(__name__)
