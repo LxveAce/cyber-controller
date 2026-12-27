@@ -17,7 +17,8 @@ def installed(tmp_path, monkeypatch):
     folder = tmp_path / "handlers"
     folder.mkdir()
     (folder / "__init__.py").write_text("")
-    monkeypatch.setattr(handlers, "__path__", [str(folder)])
+    # App startup still imports its own handlers lazily.
+    monkeypatch.setattr(handlers, "__path__", [str(folder), *handlers.__path__])
     monkeypatch.setattr(handlers, "DECLARED", ())
     module(tmp_path, "pages/devices/inventory")
     return tmp_path
