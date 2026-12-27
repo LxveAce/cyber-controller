@@ -35,6 +35,9 @@ const endings = [
   "The tool was stopped. Whether the board changed is not known.",
   "The tool ended without a result. No write was observed; whether the board changed is not known.",
   "The tool ended without a result. Whether the board changed is not known.",
+  "The app stopped a program the tool started. Whether the board changed is not known.",
+  "The app could not see the tool end, and it may still hold the port. No write was observed so far; whether the board changed is not known.",
+  "The app could not see the tool end, and it may still hold the port. Whether the board changed is not known.",
 ];
 
 test("uncertainty wins over a stop, busy port, apparent success or verification", () => {
@@ -53,7 +56,7 @@ test("uncertainty wins over a stop, busy port, apparent success or verification"
       assert.deepEqual(firmwareEnd(kind, { ...event, message }, audience),
         { text: unknown, facts: audience === "page" ? [message] : [], good: false });
     }
-    for (const message of ["Erase DID NOT start here.", "Nothing was written.", "Nothing was erased."]) {
+    for (const message of ["Erase DID NOT start here.", "Nothing was written.", "Nothing written.", "Nothing was erased."]) {
       for (const value of [null, undefined, "false", true]) {
         assert.deepEqual(firmwareEnd(kind, { [key]: value, message }, audience),
           { text: unknown, facts: [], good: false });
@@ -201,6 +204,15 @@ test("Flash shows a matching end intact, even before the receipt", async () => {
     assert.ok(!facts.some(line => /Stopped|Retry/.test(line)));
     assert.equal(get("flash-log").children.at(-1).textContent, message);
   }
+});
+
+test("Flash keeps an unseen end distinct from a confirmed stop", async () => {
+  const { get, listeners } = flashPage(() => reply(job));
+  await get("btn-flash").click();
+  const message = "esptool printed nothing for 5 minutes, so the app asked it to end. The app could not see the tool end, and it may still hold the port. Whether anything was written is not known. Press the board's reset button before you use it again.";
+  listeners.flash_progress({ ...job, done: true, success: false, wrote: null, stopped: "silent",
+    not_read: "ended", message });
+  assert.doesNotMatch(checkEnd(get("flash-status"), message).join(" "), /ended|retry/i);
 });
 
 test("Flash preserves portless copy uncertainty, busy identity and missing receipts", async () => {

@@ -206,7 +206,7 @@
         const { canChoose, uncertain } = flashOptions(data);
         finishFlash(ending.text, ending.good, [data.profile, data.port, data.flash,
             data.chip && 'Chip ' + data.chip + '.',
-            data.not_read && 'Board read failed (' + data.not_read + ').',
+            data.not_read && (data.not_read === 'ended' ? 'Board read failed.' : 'Board read failed (' + data.not_read + ').'),
             data.mode && 'Mode ' + data.mode + '.',
             canChoose && data.try_mode && 'Alternative mode ' + data.try_mode + '.',
             data.release && 'Release ' + data.release + '.', data.kept_copy && 'Copy saved ' + data.kept_copy + '.',

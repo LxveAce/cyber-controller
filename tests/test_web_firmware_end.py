@@ -7,6 +7,10 @@ from unittest.mock import patch
 
 import pytest
 
+from src.core.firmware import pipeline
+from src.core.firmware.backend import Commit, Stages, by_exit_code
+from src.core.firmware.outcome import NOT_KNOWN, Failed, Performed, Refused, Unknown, Written
+from src.core.firmware.toolrun import CutShort, Ended, NotSeenGone, StoppedBeforeStart
 from tests.workspace.test_wire_jobs import desktop
 
 WEB = Path(__file__).resolve().parents[1] / "src/ui/web"
@@ -28,12 +32,6 @@ def answers(cases):
 
 
 def test_terminal_events_match_public_sentences():
-    pipeline = pytest.importorskip("src.core.firmware.pipeline")
-    from src.core.firmware.outcome import NOT_KNOWN, Failed, Refused, Unknown, Written
-    from src.core.firmware.toolrun import CutShort, Ended, NotSeenGone, StoppedBeforeStart
-
-    from src.core.firmware.backend import Stages
-
     cases = []
 
     def add(kind, outcome):
@@ -48,7 +46,8 @@ def test_terminal_events_match_public_sentences():
         for verified in (True, False):
             add(kind, Written(verified))
         add(kind, Refused("", "busy"))
-        ends = [StoppedBeforeStart(), Ended(1, ("begun",))]
+        ends = [StoppedBeforeStart(), Ended(1, ("begun",)), Performed(True, Commit.BEGUN),
+                Performed(False, Commit.NOT_BEGUN), Performed(False, Commit.BEGUN)]
         if kind == "backup":
             ends.append(NotSeenGone(0, ()))
             add(kind, Failed("No backup was made."))
@@ -57,13 +56,19 @@ def test_terminal_events_match_public_sentences():
         else:
             for (how, observed), text in NOT_KNOWN.items():
                 add(kind, Unknown(text, "cancelled" if how == "stopped" else "", observed))
-            ends.extend([Ended(1, ("before",)), Ended(0, (), ("file",)),
-                         Ended(1, ("begun",), ("file",)), NotSeenGone(0, ("begun",))])
+            ends.extend([Ended(1, ("before",)), NotSeenGone(0, ("begun",)), NotSeenGone(0, ()),
+                         Ended(0, (), stopped_child=True), Ended(0, ("begun",), stopped_child=True)])
+            for code in (0, 1):
+                ends.extend([Ended(code, ("begun",), ("file",)), Ended(code, ("begun",), unsure=True)])
             for why in ("cancelled", "output held"):
-                ends.extend(CutShort(why, ("begun",), True, changed)
-                            for changed in ((), ("file",)))
+                for gone in (True, False):
+                    ends.extend(CutShort(why, ("begun",), gone, changed)
+                                for changed in ((), ("file",)))
+                    ends.append(CutShort(why, ("begun",), gone, unsure=True))
         for end in ends:
-            add(kind, pipeline._conclude(kind, end, pytest.fail, stages=stages, command=("run",)))
+            outcome, _ = pipeline._conclude(kind, end, ended=by_exit_code, stages=stages,
+                                            command=("run",))
+            add(kind, outcome)
 
     for (kind, event, audience), result in zip(cases, answers(cases), strict=True):
         if event["message"]:
@@ -73,6 +78,36 @@ def test_terminal_events_match_public_sentences():
         assert result["good"] == event["success"]
         if audience == "monitor":
             assert result["facts"] == []
+
+
+def test_recorded_board_endings_keep_the_complete_warning():
+    folder = Path(__file__).parent / "golden/flash/endings"
+    cases = []
+    for filename in ("tools.json", "esptool.json", "doors.json"):
+        jobs = json.loads((folder / filename).read_text(encoding="utf-8"))["jobs"]
+        for job, rows in jobs.items():
+            if filename == "doors.json" and job != "uf2":
+                continue
+            kind = {"erase": "erase", "backup": "backup", "restore": "restore",
+                    "own-file": "flash-file"}.get(job, "flash")
+            for row in rows.values():
+                event = row["gave"]
+                if event.get("message"):
+                    cases.append((kind, {**event, "done": True, "success": event["ok"]}, "page"))
+    assert cases
+    for (kind, event, _), result in zip(cases, answers(cases), strict=True):
+        message = event["message"]
+        if "app ended" in message and "could not see the tool end" in message:
+            assert result["text"] == "Board state unknown. Check the board before retrying."
+            assert result["facts"] == [message]
+        elif kind == "flash" and event["wrote"] is None and not event["stopped"]:
+            assert message in [result["text"], *result["facts"]]
+        else:
+            assert result["text"] == message
+        if "asked it to end" in message:
+            assert "ended" not in result["text"] and "ended" not in " ".join(result["facts"])
+        if not event["success"]:
+            assert not result["good"]
 
 
 def test_broadcast_literals_are_public_only_as_whole_sentences():

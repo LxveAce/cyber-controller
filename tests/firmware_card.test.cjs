@@ -940,6 +940,9 @@ const fixed = [
   "The tool was stopped. Whether the board changed is not known.",
   "The tool ended without a result. No write was observed; whether the board changed is not known.",
   "The tool ended without a result. Whether the board changed is not known.",
+  "The app stopped a program the tool started. Whether the board changed is not known.",
+  "The app could not see the tool end, and it may still hold the port. No write was observed so far; whether the board changed is not known.",
+  "The app could not see the tool end, and it may still hold the port. Whether the board changed is not known.",
 ];
 const startedWrite = "The tool had begun to write and was not seen to finish. The board may hold part of the new firmware.";
 const ticket = { port: 'COM9', profile: 'Marauder', flash: 'ab012345' };
@@ -962,6 +965,19 @@ test('a final before the receipt clears BOOT help and supplies the entire notifi
     assert.equal(p.picker.focused, 0);
     if (fixed.includes(message)) assert.equal(p.byId['fw-bootcallout'].style.display, 'none');
   }
+});
+
+test('a tool that may still be writing leaves no earlier BOOT or reset advice', async () => {
+  const p = page(ticket);
+  p.button.fire('click');
+  await settle();
+  p.handlers.flash_progress({ ...ticket, message: 'Wrong boot mode' });
+  const message = 'The tool had begun to write. The app could not see it end, and it may still be writing. Leave the board connected.';
+  p.handlers.flash_progress({ ...ticket, done: true, success: false, wrote: true, stopped: 'cancelled', message });
+  assert.deepEqual(p.status(), [message, 'var(--red)']);
+  assert.deepEqual(p.notes, [[target, message]]);
+  assert.equal(p.byId['fw-bootcallout'].style.display, 'none');
+  assert.doesNotMatch(p.byId['fw-status'].nextElementSibling.children.map(n => n.textContent).join(' '), /retry/i);
 });
 
 test('a requested stop shows the matching final even if cancellation answers late', async () => {

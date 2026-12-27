@@ -229,6 +229,7 @@ const unknownEnds = [
   "The tool was stopped. Whether the board changed is not known.",
   "The tool ended without a result. No write was observed; whether the board changed is not known.",
   "The tool ended without a result. Whether the board changed is not known.",
+  "The app could not see the tool end, and it may still hold the port. Whether the board changed is not known.",
 ];
 const begun = "The tool had begun to write and was not seen to finish. The board may hold part of the new firmware.";
 const messages = [...unknownEnds, begun, "  <Board> finished.  "];

@@ -4,15 +4,28 @@
   const boardUnknown = "Board state unknown. Check the board before retrying.";
   const driveUnknown = "Drive state unknown. Check the drive before use.";
   const busy = "Busy. This job did not start.";
+  const unseen = "The app could not see the tool end, and it may still hold the port.";
   const unknown = new Set([
     "The tool was stopped. No write was observed; whether the board changed is not known.",
     "The tool was stopped. Whether the board changed is not known.",
     "The tool ended without a result. No write was observed; whether the board changed is not known.",
     "The tool ended without a result. Whether the board changed is not known.",
+    "The app stopped a program the tool started. Whether the board changed is not known.",
+    unseen + " No write was observed so far; whether the board changed is not known.",
+    unseen + " Whether the board changed is not known.",
   ]);
-  const changed = "A file for this write changed while the tool ran. What is on the board may not be what the app checked.";
+  const fileWarnings = [
+    "A file for this write changed while the tool ran. What is on the board may not be what the app checked.",
+    "The app could not confirm that the files for this write stayed the same.",
+  ];
+  const mayContinue = [
+    "The tool had begun to write. The app could not see it end, and it may still be writing. Leave the board connected.",
+    "The tool had begun to erase. The app could not see it end, and it may still be erasing. Leave the board connected.",
+  ];
+  const failed = ["Flash failed.", "Restore failed.", "Erase failed."];
   const failures = [
-    "Flash failed", "Flash failed.", "Restore failed.", "Erase failed.",
+    "Flash failed", ...failed, ...mayContinue,
+    ...failed.map(line => line + " The app stopped a program the tool started."),
     "The tool had begun to write and was not seen to finish. The board may hold part of the new firmware.",
     "The tool had begun to write and was not seen to finish. The board may hold part of the backup.",
     "The tool had begun to erase and was not seen to finish. Part of what was on the board may be gone.",
@@ -26,8 +39,9 @@
     "No backup was made. The tool ended, but something it started kept its output open.",
   ];
   const publicWords = [
-    ...unknown, ...failures, changed, ...failures.map(line => line + " " + changed),
-    ...backups, ...backups.map(line => line + " The app could not see the tool end, and it may still hold the port."),
+    ...unknown, ...failures, ...fileWarnings,
+    ...failures.flatMap(line => fileWarnings.map(warning => line + " " + warning)),
+    ...backups, "Cancelled. No backup was made. " + unseen, "No backup was made. " + unseen,
     "Cancelled. Nothing was written.", "Cancelled. Nothing was erased.", "Flash complete",
     "Backup failed.", "Nothing was written.", "Nothing was erased.", "Panel identified.",
     "Probe reported no CYD display.", "Panel identification is inconclusive. Choose the panel manually.",
@@ -39,7 +53,7 @@
     return typeof value === "string" && value.trim() && value.trim() !== "[withheld]" ? value : "";
   }
 
-  function evidence(kind, end, message = end.message) {
+  function evidence(kind, end, message = usable(end.message)) {
     const write = kind === "erase" ? end.started : end.wrote;
     const occupied = end.busy === true;
     const accepted = end.success === true && !end.stopped && !occupied;
@@ -67,13 +81,18 @@
     }
     const conflict = (write === false && (end.success === true || verified)) ||
       (verified && end.success === false);
-    const uncertain = !!end.observed || typeof write !== "boolean" || unknown.has(message);
+    const unseenEnd = message.includes(unseen) || message.includes("The app could not see the tool end.") ||
+      mayContinue.some(line => message.includes(line));
+    const conflictingEnd = unseenEnd && /app ended/i.test(message);
+    const uncertain = !!end.observed || typeof write !== "boolean" || unknown.has(message) || unseenEnd;
     const unsupported = write !== false || uncertain || conflict;
-    const barred = unsupported && /did not start|nothing was written|nothing was erased/i.test(usable(message));
+    const barred = unsupported && /did not start|nothing (?:was )?(?:written|erased)/i.test(message);
     if (uncertain || conflict || barred) {
-      const legacy = kind === "flash" && !("opened" in end) && !("observed" in end);
+      const legacy = kind === "flash" && !("opened" in end) && !("observed" in end) &&
+        !unseenEnd && !message.endsWith("What it had written to the board is not known.") &&
+        !message.endsWith("What is on the board now is not known.");
       return { good: false, fallback: boardUnknown, uncertain: true, barred,
-        replace: !unknown.has(message) && (conflict || legacy || barred) };
+        replace: !unknown.has(message) && (conflict || conflictingEnd || legacy || barred) };
     }
     if (!write) {
       return { good: false, refused: true, fallback: occupied ? busy :

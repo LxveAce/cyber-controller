@@ -84,7 +84,8 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
   let frames = [];
 
   function phase(job) {
-    const command = {"flash-file": "firmware-files.flash", restore: "firmware-files.restore",
+    const command = {flash: "firmware-jobs.flashBuild", "flash-file": "firmware-jobs.flashFile",
+      restore: "firmware-jobs.restore",
       "cyd-detect": "firmware-jobs.detect"}[job.kind] || "firmware-jobs." + job.kind;
     const descriptor = context.registry.commands.find(item => item.id === command);
     const badges = descriptor ? [...descriptor.dangerClass, ...descriptor.qualifiers] : [];

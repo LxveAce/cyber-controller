@@ -160,6 +160,9 @@ test("review current work and request one safe stop through the mounted Jobs pan
     "The tool was stopped. Whether the board changed is not known.",
     "The tool ended without a result. No write was observed; whether the board changed is not known.",
     "The tool ended without a result. Whether the board changed is not known.",
+    "The app stopped a program the tool started. Whether the board changed is not known.",
+    "The app could not see the tool end, and it may still hold the port. No write was observed so far; whether the board changed is not known.",
+    "The app could not see the tool end, and it may still hold the port. Whether the board changed is not known.",
   ];
   const unknown = "Board state unknown. Check the board before retrying.";
   const results = [
@@ -168,6 +171,8 @@ test("review current work and request one safe stop through the mounted Jobs pan
     ["erase_progress", {started: false}, "Nothing was erased."],
     ["erase_progress", {started: true, success: true}, "Erase tool finished. Board contents unverified."],
     ["restore_progress", {wrote: null, message: words[0] + " /private-path"}, unknown],
+    ["erase_progress", {started: null, message: words.at(-1) + " /private-path"}, unknown],
+    ["flash_progress", {wrote: null, message: "[withheld]", masked: words[0]}, unknown],
     ["flash_file_progress", {wrote: null, message: "private-serial " + words[1]}, unknown],
     ["flash_progress", {wrote: true, message: "/private-path/abcd1234"}, unknown],
     ["flash_busy", {}, "Busy. This job did not start."],
@@ -188,7 +193,7 @@ test("review current work and request one safe stop through the mounted Jobs pan
     assert.equal(await jobs.locator("[data-end-facts]").count(), 1);
     assert.equal(await button.isDisabled(), true);
   }
-  assert.doesNotMatch(await events.textContent(), /private-|The tool|Panel identified/);
+  assert.doesNotMatch(await events.textContent(), /private-|The tool|The app|Panel identified/);
   assert.match(await events.textContent(), /\[withheld\]/);
   assert.doesNotMatch(await page.locator("#document").innerText(), /private-/);
   await work.fill(key(0));
