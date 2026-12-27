@@ -162,13 +162,13 @@ def test_factory_mount_is_private_and_keeps_the_existing_entry(desktop):
     dm.scan_ports.assert_not_called()
 
 
-def test_health_registry_limits_port_changes_to_operators():
+def test_health_registry_reports_ports_without_another_editor():
     path = "pages/devices/health.json"
     host = registry.read_manifest(routes.ROOT / path)
     handlers = {item["handler"] for item in host["commands"]}
     commands = registry.Registry(
         registry.load_manifests({path}), pages={"inventory"},
-        handlers=handlers | {"health.preferPort", "health.refreshInventory"},
+        handlers=handlers | {"health.refreshInventory"},
         roles={"viewer", "operator"}, contexts={"document"}, capabilities=set(),
     )
 
@@ -178,10 +178,8 @@ def test_health_registry_limits_port_changes_to_operators():
 
     assert "health.preferPort" not in visible("viewer")
     assert visible("viewer")["health.refreshInventory"]["dangerClass"] == ["READ"]
-    save = visible("operator")["health.preferPort"]
-    assert save["dangerClass"] == ["WRITES"]
-    assert save["confirmation"] == "required"
-    assert save["requestSchema"] == {"port": "string"}
+    assert "health.preferPort" not in visible("operator")
+    assert visible("operator")["health.refreshInventory"]["dangerClass"] == ["READ"]
 
 
 def test_passive_reports_and_preference_leave_shared_owners_alone(desktop):

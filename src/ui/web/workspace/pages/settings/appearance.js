@@ -10,8 +10,8 @@
 
   const catalog = {
     pages: ["appearance"], contexts: ["appearance"], roles: ["operator", "viewer"],
-    capabilities: ["picker"],
-    handlers: ["reload", "save", "folders", "edit", "browse", "folder"]
+    capabilities: [],
+    handlers: ["reload", "save"]
       .map(name => "appearance." + name)
   };
   const workspaces = { new: "New workspace", legacy: "Previous workspace" };
@@ -62,7 +62,7 @@
     const { documentId, revision, registry, role, storage, stopAll } = context;
     const doc = host.ownerDocument;
     const access = { documentId, revision, role, host: context.host, context: "appearance",
-      capabilities: { picker: typeof context.pickFolder === "function" } };
+      capabilities: {} };
     const reason = name => registry.reason("appearance." + name, access);
     let closed = false;
 
@@ -252,117 +252,7 @@
       }
     };
 
-    function folders() {
-      const vault = section("Firmware Vault");
-      vault.parentElement.className = "appearance-vault";
-      const path = field(vault, "Firmware vault path");
-      path.setAttribute("aria-describedby", "appearance-vault-note");
-      const row = add(vault, "div", "", "appearance-actions");
-      const edit = command(row, "edit", () => {
-        resolve("edit");
-        const editor = openDialog("Edit firmware vault folder");
-        const draft = field(editor, "Folder path on the computer running Cyber Controller");
-        draft.value = path.value;
-        draft.autofocus = true;
-        const controls = add(editor, "div", "", "appearance-actions");
-        browse(controls, draft);
-        const use = button(controls, "Use folder", () => {
-          if (dialog !== editor || !draft.value.trim()) return;
-          path.value = draft.value.trim();
-          dismiss();
-          edited();
-        });
-        draft.oninput = () => { picker++; use.disabled = !draft.value.trim(); };
-        draft.oninput();
-        draft.onkeydown = event => {
-          if (event.key === "Enter" && !event.isComposing && !event.repeat) use.click();
-        };
-        button(controls, "Cancel", dismiss);
-        editor.showModal();
-      });
-      edit.setAttribute("aria-haspopup", "dialog");
-      const pickerButton = browse(row, path);
-      const save = command(row, "folder", () => {
-        picker++;
-        const dir = path.value.trim();
-        review("folder", { path: dir },
-          "Create the folder if needed, check that it is writable and save this path? " + dir,
-          () => transfer(dir));
-      });
-      const reload = command(row, "folders", () => transfer());
-      const note = status(vault);
-      add(vault, "p", "Cyber Controller keeps downloads in .cyber-controller/downloads in your home folder. " +
-        "Find them under Kept downloads in Devices / Firmware. The app no longer stores or flashes firmware " +
-        "from this older folder. Saving its path leaves existing files in place.",
-        "ws-secondary").id = "appearance-vault-note";
-
-      let picker = 0;
-      function browse(parent, input) {
-        if (reason("browse")) return;
-        return command(parent, "browse", () => {
-          resolve("browse");
-          const ticket = ++picker;
-          context.pickFolder("firmware_vault", input.value, folder => {
-            if (closed || ticket !== picker || !input.isConnected || input.disabled ||
-                typeof folder !== "string" || !folder.trim()) return;
-            input.value = folder;
-            input.oninput();
-          });
-        });
-      }
-
-      function edited() {
-        picker++;
-        save.disabled = !path.value.trim() || !!reason("folder");
-        note.textContent = save.disabled ? "Enter a folder path." : "Folder change not saved.";
-      }
-      path.oninput = edited;
-
-      async function transfer(dir) {
-        picker++;
-        for (const control of vault.querySelectorAll("input,button")) control.disabled = true;
-        const init = { method: "GET", credentials: "same-origin", cache: "no-store", redirect: "error" };
-        if (dir) {
-          init.method = "POST";
-          init.headers = { "Content-Type": "application/json", "X-CSRF-Token": context.csrf };
-          init.body = JSON.stringify({ vault: { dir } });
-        } else resolve("folders");
-        note.textContent = dir ? "Saving folder…" : "Loading folder…";
-        try {
-          const response = await context.fetch("/api/settings", init);
-          if (closed) return;
-          if ([401, 403].includes(response.status)) {
-            path.value = "";
-            note.textContent = "Access denied. Check sign-in and reload the folder.";
-            return;
-          }
-          const data = await response.json();
-          if (closed) return;
-          if (response.status === 400 && dir) {
-            note.textContent = "Folder not saved. Check the path and write permissions.";
-          } else {
-            const value = data.settings?.vault?.dir;
-            if (!response.ok || !data.ok || typeof value !== "string") throw Error();
-            path.value = value;
-            note.textContent = data.run_only ? "In use for this session, but not written to disk." :
-              dir ? "Folder saved." : "Folder loaded.";
-            if (data.problem) note.textContent += " Check the settings warning in Preferences.";
-          }
-          path.disabled = false;
-          edit.disabled = !!reason("edit");
-          if (pickerButton) pickerButton.disabled = false;
-          save.disabled = !path.value.trim() || !!reason("folder");
-        } catch {
-          note.textContent = dir ? "Save status unknown. Reload the folder to check." :
-            "Folder unavailable. Reload the folder to try again.";
-        } finally {
-          reload.disabled = false;
-        }
-      }
-      return transfer();
-    }
-
-    const ready = Promise.all([exchange(), reason("folders") ? null : folders()]);
+    const ready = exchange();
     const serial = section("Serial Defaults");
     add(serial, "p", "Choose the default port and speed in Preferences. Saving a port does not connect to it.");
     const preferences = add(serial, "button", "Preferences");
@@ -376,7 +266,6 @@
     add(tips, "summary", "Platform tips and credits");
     add(tips, "p", "Use Tab to move between fields, arrow keys to choose an option and Esc to close a dialog. " +
       "Press Ctrl+K to find a page.");
-    add(tips, "p", "Enter paths on the computer running Cyber Controller. The desktop picker can browse its folders.");
     add(tips, "p", "Thanks to the Socket.IO contributors for the live updates client.");
 
     return {

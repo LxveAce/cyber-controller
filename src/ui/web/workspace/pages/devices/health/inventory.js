@@ -2,7 +2,6 @@
   'use strict';
 
   const refreshId = 'health.refreshInventory';
-  const preferenceId = 'health.preferPort';
   const labels = { power: 'USB power', battery: 'Battery', clock: 'Clock' };
   const time = stamp => new Date(stamp * 1000).toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
 
@@ -27,7 +26,7 @@
     const doc = host.ownerDocument;
     const { documentId } = context;
     let current = { ...context, revision: -1 };
-    let generation = 0, destroyed = false, timer, dialog;
+    let generation = 0, destroyed = false, timer;
 
     function add(parent, tag, text, style) {
       const node = doc.createElement(tag);
@@ -53,23 +52,15 @@
         registryRevision: current.registry.revision, request };
     }
 
-    function dismiss() {
-      if (!dialog) return;
-      dialog.close();
-      dialog.remove();
-      dialog = null;
-    }
-
     function reset(message) {
       generation++;
-      dismiss();
       clearInterval(timer);
       age.textContent = '';
       body.replaceChildren();
       status.textContent = message;
     }
 
-    function render(data, ticket, started) {
+    function render(data, started) {
       const name = port => port || 'No preference';
       const choices = add(body, 'div', '', 'health-line');
       add(choices, 'span', 'At startup · ' + (data.startup === null ? 'Unknown' : name(data.startup)));
@@ -83,6 +74,7 @@
           ' · ' + name(port);
       }
       saved(data.next_start, data.run_only);
+      add(choices, 'span', 'Change it in Settings, Preferences.');
       const ports = add(body, 'div', '', 'health-columns');
       const ownerLabels = new Map();
       const fields = [];
@@ -91,7 +83,7 @@
         add(panel, 'h3', row.port + ' · Accessory and HG HAT reports');
         const owners = row.owners.join(', ') || 'No owner reported';
         const owner = add(panel, 'p', '', 'health-line');
-        ownerLabels.set(row.port, { owner, owners, occupied: row.owners.length > 0 });
+        ownerLabels.set(row.port, { owner, owners });
         for (const [field, label] of Object.entries(labels)) {
           const metric = add(panel, 'div', '', 'health-metric');
           add(metric, 'span', label);
@@ -101,36 +93,8 @@
       }
       if (!data.ports.length) add(body, 'p', 'No ports reported. Refresh after connecting.', 'health-line');
 
-      const controls = add(body, 'div', '', 'health-line');
-      const label = add(controls, 'label', 'Preferred port on next start ');
-      const select = add(label, 'select', '');
-      for (const port of new Set(['', ...ownerLabels.keys(), data.next_start])) {
-        const option = add(select, 'option', name(port));
-        option.value = port;
-        option.disabled = !!port && !ownerLabels.has(port);
-      }
-      select.value = data.next_start;
-      const { registry } = current;
-      const command = registry.commands.find(item => item.id === preferenceId);
-      const save = add(controls, 'button', command?.label || 'Unavailable');
-      save.type = 'button';
-      const reason = registry.reason(preferenceId, current);
-      let previous = data.next_start, saving = false;
       const elapsed = () => Math.max(0, (performance.now() - started) / 1000);
       const stale = () => elapsed() >= data.expires_s;
-      function explain() {
-        const owner = ownerLabels.get(select.value);
-        const why = stale() ? 'Owner report expired. Refresh reports to see current owners.' :
-          reason || (saving ? 'Saving preference…' : '');
-        select.disabled = !!why;
-        save.disabled = !!why || select.value === previous;
-        save.title = why || (save.disabled ? 'Choose a different port first.' : '');
-        save.setAttribute('aria-description', save.title);
-        status.textContent = why || (owner?.occupied ? select.value + ' is in use by ' + owner.owners +
-          '. Saving keeps the current owners connected.' :
-          'This marks the preferred port in Terminal. Connections stay unchanged.');
-      }
-      select.onchange = explain;
       function tick() {
         const seconds = elapsed();
         age.textContent = 'Owners observed ' + Math.floor(seconds) + ' s ago · ' + time(data.observed_at);
@@ -143,67 +107,10 @@
           value.className = 'ws-number ws-data' + (shown.value === 'Unknown' ? ' ws-warning' : '');
           detail.textContent = shown.detail;
         }
-        if (stale() && !select.disabled) {
-          dismiss();
-          explain();
-        }
+        status.textContent = stale() ? 'Owner report expired. Refresh reports to see current owners.' : '';
       }
       timer = setInterval(tick, 1000);
       tick();
-      explain();
-      save.onclick = () => {
-        if (save.disabled || stale() || ticket !== generation) return;
-        const port = select.value;
-        const event = commandEvent(preferenceId, { port });
-        const item = registry.resolve(event, current);
-        if (item.handler !== preferenceId) throw Error('Unexpected preference handler');
-        dialog = add(section, 'dialog', '');
-        dialog.setAttribute('aria-label', item.label);
-        const header = add(dialog, 'div', '', 'caption');
-        add(header, 'h2', 'Review port preference · WRITES');
-        const stop = add(header, 'button', 'STOP ALL', 'emergency');
-        stop.onclick = () => { dismiss(); doc.getElementById('stop-all').click(); };
-        const owners = ownerLabels.get(port)?.owners;
-        add(dialog, 'p', 'Next start · ' + name(port) + (owners ? '. Current owners · ' + owners : '') +
-          '. Terminal will mark this preference. No connection will change.', 'health-line');
-        const actions = add(dialog, 'div', '', 'health-line');
-        const cancel = add(actions, 'button', 'Cancel');
-        cancel.autofocus = true;
-        cancel.onclick = dismiss;
-        dialog.oncancel = e => { e.preventDefault(); dismiss(); };
-        dialog.onkeydown = e => {
-          if (e.key === 'Escape') e.stopPropagation();
-        };
-        const review = dialog;
-        add(actions, 'button', item.label).onclick = async () => {
-          if (review !== dialog || ticket !== generation || port !== select.value || stale()) return;
-          registry.resolve(event, current);
-          dismiss();
-          saving = true;
-          reload.disabled = true;
-          explain();
-          let response;
-          try {
-            response = await current.post('/api/settings', { serial: { default_port: port } });
-          } catch (error) {
-            response = { status: error?.status };
-          }
-          if (ticket !== generation) return;
-          if (denied(response)) return reset('Access denied. Sign in again.');
-          reload.disabled = false;
-          saving = false;
-          if (response?.ok && !response.run_only && response.settings?.serial?.default_port === port) {
-            saved(port);
-            previous = port;
-            explain();
-          } else {
-            saved(null, true);
-            explain();
-            status.textContent = 'Next start unconfirmed. Refresh reports and check the port.';
-          }
-        };
-        dialog.showModal();
-      };
     }
 
     function denied(result) {
@@ -239,7 +146,7 @@
           !Number.isFinite(data.expires_s) || data.expires_s <= 0) {
         return reset('Accessory reports unavailable. Refresh reports to try again.');
       }
-      render(data, ticket, started);
+      render(data, started);
     }
 
     function update(next) {
@@ -249,7 +156,6 @@
       return refresh();
     }
 
-    doc.addEventListener('cancelConfirmation', dismiss);
     update(context);
     return {
       update,
@@ -257,7 +163,6 @@
         destroyed = true;
         reset('');
         reload.onclick = null;
-        doc.removeEventListener('cancelConfirmation', dismiss);
         section.remove();
       },
     };

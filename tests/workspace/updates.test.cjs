@@ -34,12 +34,7 @@ test("the legacy Updates page leaves release and installation commands to the pa
     assert.equal(item.id, item.handler);
     assert.equal(registry.reason(item.id, here), null);
     assert.ok(registry.reason(item.id, { ...here, role: "guest" }));
-    if (item.id === "updates.check") continue;
-    assert.ok(registry.reason(item.id, { ...here, role: "viewer" }));
-    assert.equal(item.confirmation, "required");
-    for (const key of ["localOnly", "madeHere"]) {
-      assert.ok(registry.reason(item.id, { ...here, capabilities: { ...here.capabilities, [key]: false } }));
-    }
+    assert.equal(item.id, "updates.check");
   }
   for (const key of ["release", "download", "restart", "rollback"]) {
     const id = "updates." + key;
@@ -122,12 +117,7 @@ test("offline shell exercises the keyboard, dialogs, revisions and narrow layout
     const dialog = page.getByRole("dialog");
     const confirm = name => dialog.getByRole("button", { name }).click();
     const auto = page.getByRole("checkbox", { name: /Auto-check/ });
-    await page.evaluate(() => {
-      window.reply = (id, request) => ({ ok: true, updates: request });
-    });
-    await auto.press("Space");
-    await confirm("Save setting");
-    assert.equal(await auto.isChecked(), false);
+    assert.equal(await auto.count(), 0);
     await page.evaluate(() => { window.reply = () => data.offline; });
     await click("Check now");
     assert.equal(await dialog.getByRole("checkbox").count(), 0);
@@ -141,7 +131,7 @@ test("offline shell exercises the keyboard, dialogs, revisions and narrow layout
     await click("Check now");
     await confirm("Dismiss");
     assert.deepEqual(await page.evaluate(() => calls.map(c => c.id)), [
-      "updates.auto", "updates.check", "updates.check"
+      "updates.check", "updates.check"
     ]);
     assert.equal(await page.locator(".updates a").count(), 0);
     await page.evaluate(() => { window.reply = () => new Promise(resolve => { window.finish = resolve; }); });
@@ -162,6 +152,7 @@ test("offline shell exercises the keyboard, dialogs, revisions and narrow layout
     assert.match(await body(), /Verified.*v2\.5\.0/);
     assert.match(await body(), /not installed/i);
     await button("Check now").focus();
+    await key("Shift+Tab");
     await key("Tab");
     assert.ok(await page.evaluate(() => document.activeElement.matches(".updates :focus-visible") &&
       getComputedStyle(document.activeElement).outlineStyle !== "none"));
@@ -202,8 +193,7 @@ test("offline shell exercises the keyboard, dialogs, revisions and narrow layout
     assert.equal(await page.locator(".updates img, .updates a").count(), 0);
     assert.match(await page.locator(".updates").innerText(), /Update failed/);
     await fits(page);
-    await page.getByRole("checkbox", { name: /Auto-check/ }).click();
-    await fits(page);
+    assert.equal(await page.getByRole("checkbox", { name: /Auto-check/ }).count(), 0);
     await page.keyboard.press("Control+Shift+F12");
     assert.equal(await page.getByRole("dialog").count(), 0);
     assert.deepEqual(await page.evaluate(() => calls), []);

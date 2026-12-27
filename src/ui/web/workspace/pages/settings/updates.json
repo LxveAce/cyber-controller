@@ -12,19 +12,6 @@
       "context": ["document","updates"], "handler": "updates.check",
       "requestSchema": {}, "confirmation": "none",
       "outputs": [{"type":"updates","redact":["latest_url","release_page","path","last_update_not_applied"]}]
-    },
-    {
-      "id": "updates.auto", "label": "Auto-check for updates", "page": "updates",
-      "menuPath": ["Tools", "Settings", "Updates", "Auto-check for updates · WRITES · ADMIN"], "shortcut": null,
-      "dangerClass": ["WRITES","ADMIN"], "qualifiers": [],
-      "prerequisites": [
-        {"capability":"localOnly","equals":true,"reason":"Turn off remote access to change updates."},
-        {"capability":"madeHere","equals":true,"reason":"Use the computer running the app."}
-      ],
-      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
-      "context": ["document","updates"], "handler": "updates.auto",
-      "requestSchema": {"enabled":"boolean"}, "confirmation": "required",
-      "outputs": [{"type":"updates","redact":["latest_url","release_page","path","last_update_not_applied"]}]
     }
   ]
 }

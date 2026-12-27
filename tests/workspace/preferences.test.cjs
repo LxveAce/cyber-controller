@@ -40,7 +40,7 @@ test("Preferences uses the Settings route and checks the operator, host and loca
       const capabilities = { ...here.capabilities, [key]: false };
       assert.ok(registry.reason("preferences.reset", { ...current, capabilities }));
     }
-    assert.equal(!!registry.reason("preferences.browse", current), host === "browser");
+    assert.ok(!registry.commands.some(command => command.id === "preferences.browse"));
   }
   const reset = registry.commands.find(command => command.id === "preferences.reset");
   assert.ok(reset.dangerClass.includes("ERASES"));
@@ -55,7 +55,7 @@ test("partial replies, unconfirmed resets and invalid removal counts cannot repl
   assert.equal(preferences.validReply(reply, true), false);
   for (const bad of [null, { ...reset, removed_more: -1 }, { ...reset, removed: Array(65).fill("x") },
     { ...reset, settings: { ...settings, security: {} } }, { ...reset, run_only: "false" },
-    { ...reset, settings: { ...settings, interface: { theme: "dark", loadout: {} } } }]) {
+    { ...reset, settings: { ...settings, safety: { ...settings.safety, confirm_dangerous: 0 } } }]) {
     assert.equal(preferences.validReply(bad, true), false);
   }
 });
@@ -83,7 +83,6 @@ function shell() {
       host: "webview", role: "operator", capabilities: { madeHere: true, localOnly: true },
       csrf: "sample", stopAll: frame.requestStop, router: WorkspaceRoutes.createRouter(sample.routes),
       storage: { getItem: key => values.get(key), setItem: (key, value) => values.set(key, value) },
-      pickFolder(kind, draft, done) { window.finishPick = done; },
       async fetch(url, init) {
         const body = init.body && JSON.parse(init.body);
         calls.push({ url, method: init.method, csrf: init.headers?.["X-CSRF-Token"], body });
@@ -176,15 +175,14 @@ test("keyboard, review, access and stale replies in the offline shell", async t 
     const press = key => page.keyboard.press(key);
     const reset = button(/^Reset to Defaults/);
     const save = button(/^Save Settings/);
-    const baud = field("Default baud");
-    const token = field("WiGLE token");
     await bounds(page);
     assert.ok(await root.evaluate(node => {
       const columns = node.querySelector(".pref-columns");
       return columns.children[1].getBoundingClientRect().right === columns.getBoundingClientRect().right;
     }));
-    assert.equal(await token.inputValue(), "");
-    assert.equal(await baud.inputValue(), "115200");
+    for (const name of ["Default baud", "Flash baud", "WiGLE token", "Vault directory", "Terminal"]) {
+      assert.equal(await field(name).count(), 0);
+    }
     await page.locator("main").focus();
     await press("Tab");
     assert.ok(await page.evaluate(() => document.activeElement.matches(".preferences :focus-visible")));
@@ -195,17 +193,9 @@ test("keyboard, review, access and stale replies in the offline shell", async t 
     assert.ok(await arrival.isChecked());
     await press("Space");
     assert.ok(!await arrival.isChecked());
-    await field("Vault directory").focus();
-    await press("ArrowDown");
-    assert.ok(await focused(button(/Browse/)));
-    await press("Enter");
-    await field("Vault directory").fill("sample/new");
-    await page.evaluate(() => finishPick("sample/late"));
-    assert.equal(await field("Vault directory").inputValue(), "sample/new");
-    await button(/Restore full layout/).click();
-    assert.ok(await field("Terminal").isChecked());
+    await arrival.check();
     await button(/Discard Changes/).click();
-    assert.ok(!await field("Terminal").isChecked());
+    assert.ok(!await arrival.isChecked());
     await field("Text size").selectOption("largest");
     await field("Touch-friendly controls").check();
     await page.setViewportSize({ width: 512, height: 384 });
@@ -224,30 +214,28 @@ test("keyboard, review, access and stale replies in the offline shell", async t 
     assert.equal(await dialog.count(), 0);
     assert.deepEqual(await posts(), []);
     await page.setViewportSize({ width: 1280, height: 800 });
-    await baud.selectOption("57600");
-    await token.fill("synthetic-value");
+    await arrival.check();
     await save.click();
-    assert.doesNotMatch(await dialog.innerText(), /synthetic-value/);
-    assert.match(await dialog.innerText(), /57600/);
+    assert.match(await dialog.innerText(), /Connect boards when they arrive/);
     await page.evaluate(() => view.update({ documentId: "choices", revision: 2 }));
     await page.evaluate(() => view.ready);
     assert.equal(await dialog.count(), 0);
     assert.deepEqual(await posts(), []);
-    await baud.selectOption("57600");
+    await arrival.check();
     await page.evaluate(() => {
       window.respond = body => Response.json({ ok: true, run_only: true,
-        settings: { ...sample.settings, serial: { ...sample.settings.serial, ...body.serial } } });
+        settings: { ...sample.settings, safety: { ...sample.settings.safety, ...body.safety } } });
     });
     await save.click();
     await dialog.getByRole("button", { name: /^Save Settings/ }).click();
     await root.getByText(/until the app closes/).first().waitFor();
     assert.deepEqual(await posts(), [{ method: "POST", url: "/api/settings", csrf: "sample",
-      body: { serial: { default_baud: 57600 } } }]);
+      body: { safety: { connect_on_arrival: true } } }]);
     await reset.click();
     await dialog.getByRole("button", { name: /^Reset to Defaults/ }).click();
     assert.deepEqual((await posts())[1].body, { reset: true });
     await root.getByText(/unknown/i).first().waitFor();
-    assert.equal(await baud.inputValue(), "57600");
+    assert.ok(await arrival.isChecked());
     assert.ok(await reset.isDisabled());
     await page.evaluate(() => {
       window.respond = () => Response.json({ ok: true, settings: sample.settings });
@@ -267,11 +255,11 @@ test("keyboard, review, access and stale replies in the offline shell", async t 
     await page.evaluate(() => {
       window.respond = () => Response.json({ ok: true, settings: sample.settings });
     });
-    await baud.selectOption("9600");
+    await arrival.check();
     await save.click();
     await dialog.getByRole("button", { name: /^Save Settings/ }).click();
     await root.getByText(/Write status unknown/).waitFor();
-    assert.equal(await baud.inputValue(), "9600");
+    assert.ok(await arrival.isChecked());
     return proof;
   });
   await withOfflinePage(browser, { viewport: { width: 1024, height: 768 } }, shell(), async page => {
@@ -279,17 +267,18 @@ test("keyboard, review, access and stale replies in the offline shell", async t 
       window.respond = () => new Promise(resolve => { window.finish = resolve; });
       view.update({ documentId: "choices", revision: 2 });
       window.late = view.ready;
+      await Promise.resolve();
       window.respond = null;
       view.update({ documentId: "choices", revision: 3 });
       await view.ready;
     });
-    const baud = page.getByLabel("Default baud", { exact: true });
-    await baud.selectOption("9600");
+    const arrival = page.getByLabel("Connect boards when they arrive", { exact: true });
+    await arrival.check();
     await page.evaluate(async () => {
       finish(Response.json({ ok: true, settings: sample.settings }));
       await late;
     });
-    assert.equal(await baud.inputValue(), "9600");
+    assert.ok(await arrival.isChecked());
     const before = await page.evaluate(() => calls.length);
     await page.evaluate(async () => {
       view.update({ documentId: "choices", revision: 4, role: "viewer" });

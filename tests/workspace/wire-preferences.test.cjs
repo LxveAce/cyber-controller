@@ -41,7 +41,7 @@ test("review display changes in the shell and restore only the signed-in profile
     page.setDefaultTimeout(10000);
     const posts = [];
     const storage = [];
-    const keys = [];
+    const opened = [];
     page.on("pageerror", error => errors.push(error.message));
     await require("./workspace-route.cjs")(page, origin, async route => {
       const req = route.request();
@@ -60,7 +60,7 @@ test("review display changes in the shell and restore only the signed-in profile
         assert.ok(headers["x-csrf-token"]);
         const event = req.postDataJSON();
         const log = event.id === "preferences.bleStorage" ? storage :
-          event.id === "uploadKeys.read" ? keys : posts;
+          ["machine.read", "uploadKeys.read"].includes(event.id) ? opened : posts;
         log.push({event, status: reply.status, body: JSON.parse(reply.body),
           confirmed: headers["x-workspace-confirm"]});
         if (profile === 1 && event.id === "preferences.bleStorage") {
@@ -81,7 +81,8 @@ test("review display changes in the shell and restore only the signed-in profile
       assert.equal(await panel.getByRole("button", {name: /Save Settings/}).count(), 0);
       assert.deepEqual(posts, []);
       assert.deepEqual(storage, []);
-      assert.deepEqual(keys, []);
+      await page.getByText("Settings file", {exact: true}).waitFor();
+      assert.deepEqual(opened.map(p => p.event.id), ["machine.read"]);
       return;
     }
     const save = panel.getByRole("button", {name: /Save Settings.*WRITES.*ADMIN/});
@@ -126,7 +127,9 @@ test("review display changes in the shell and restore only the signed-in profile
     await page.waitForFunction(() => !document.querySelector("#ble-storage-mode").disabled);
     assert.deepEqual(storage.map(p => [p.status, p.confirmed]), [[200, undefined]]);
     await page.getByRole("button", {name: /^Save a WiGLE key/}).waitFor();
-    assert.deepEqual(keys.map(p => [p.status, p.confirmed]), [[200, undefined]]);
+    await page.getByText("Settings file", {exact: true}).waitFor();
+    assert.deepEqual(opened.map(p => [p.event.id, p.status, p.confirmed]).sort(),
+      [["machine.read", 200, undefined], ["uploadKeys.read", 200, undefined]]);
     await output.getByRole("button", {name: "Raw", exact: true}).click();
     await check(0, "dark", "default");
     assert.deepEqual(posts.map(p => p.event.id), ["preferences.discard"]);

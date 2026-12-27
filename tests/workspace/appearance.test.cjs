@@ -10,7 +10,7 @@ const manifest = require("../../src/ui/web/workspace/pages/settings/appearance.j
 const catalog = require("../../src/ui/web/workspace/kit/routes.json");
 const tokens = require("../../src/ui/web/workspace/kit/tokens.json");
 
-test("Appearance belongs to Settings and limits folder changes to operators", () => {
+test("Appearance belongs to Settings and leaves folders out", () => {
   const settings = catalog.stages.find(stage => stage.id === "settings");
   assert.equal(settings.pages.find(page => page.slug === manifest.slug).label, "Appearance");
   const registry = appearance.createRegistry(manifest);
@@ -22,8 +22,7 @@ test("Appearance belongs to Settings and limits folder changes to operators", ()
     if (command.dangerClass.includes("WRITES")) assert.equal(command.confirmation, "required");
   }
   assert.equal(registry.reason("appearance.save", access), null);
-  assert.ok(registry.reason("appearance.folder", access));
-  assert.ok(registry.reason("appearance.browse", { ...access, role: "operator" }));
+  assert.deepEqual(registry.commands.map(command => command.id), ["appearance.reload", "appearance.save"]);
   assert.throws(() => appearance.createRegistry({ ...manifest, slug: "devices" }));
 });
 
@@ -69,7 +68,6 @@ function shell(role = "operator", host = "webview") {
         ...initial, host, role, tokens, catalog, storage, width: innerWidth, height: innerHeight,
         registry: CCAppearance.createRegistry(manifest), router: WorkspaceRoutes.createRouter(catalog),
         stopAll: frame.requestStop, csrf: "sample", navigate: href => { window.destination = href; },
-        pickFolder(kind, draft, done) { window.pick = { kind, draft, done }; },
         async fetch(url, init) {
           const body = init.body && JSON.parse(init.body);
           calls.push({ url, method: init.method, body, csrf: init.headers?.["X-CSRF-Token"] });
@@ -78,9 +76,7 @@ function shell(role = "operator", host = "webview") {
             if (body) snapshot = { ...snapshot, state: body.state, revision: body.revision + 1 };
             return { ok: true, json: async () => structuredClone(snapshot) };
           }
-          if (url !== "/api/settings") throw Error("Unexpected endpoint");
-          const vault = body?.vault ?? { dir: "sample/archive" };
-          return { ok: true, json: async () => ({ ok: true, settings: { vault }, run_only: !!body }) };
+          throw Error("Unexpected endpoint");
         }
       };
       window.reopen = async () => {
@@ -108,7 +104,7 @@ async function bounds(page) {
   }));
 }
 
-test("offline shell restores choices, handles conflicts and keeps folder drafts private", async t => {
+test("offline shell restores choices and handles conflicts", async t => {
   const { chromium } = require("playwright-core");
   const browser = await chromium.launch({ channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
@@ -126,7 +122,7 @@ test("offline shell restores choices, handles conflicts and keeps folder drafts 
     await page.keyboard.press("Tab");
     assert.ok(await theme.evaluate(el => el.matches(":focus-visible")));
     await page.keyboard.press("Control+m");
-    assert.equal(await page.evaluate(() => calls.length), 2);
+    assert.equal(await page.evaluate(() => calls.length), 1);
     await page.keyboard.press("ArrowUp");
     await page.keyboard.press("Tab");
     await page.keyboard.press("Home");
@@ -135,7 +131,7 @@ test("offline shell restores choices, handles conflicts and keeps folder drafts 
     assert.ok(await button("Cancel").evaluate(el => el === document.activeElement));
     await page.keyboard.press("Escape");
     assert.ok(await button("Save appearance · WRITES").evaluate(el => el === document.activeElement));
-    assert.equal(await page.evaluate(() => calls.length), 2);
+    assert.equal(await page.evaluate(() => calls.length), 1);
     await page.keyboard.press("Enter");
     await page.keyboard.press("Tab");
     await page.keyboard.press("Enter");
@@ -161,22 +157,9 @@ test("offline shell restores choices, handles conflicts and keeps folder drafts 
     const png = await page.screenshot();
 
     const folder = page.getByLabel("Firmware vault path");
-    await button("Edit folder").click();
     const dialog = page.getByRole("dialog");
-    await dialog.getByText("Browse…").click();
-    assert.equal(await page.evaluate(() => pick.kind), "firmware_vault");
-    await page.keyboard.press("Escape");
-    await page.evaluate(() => pick.done("late reply"));
-    assert.equal(await folder.inputValue(), "sample/archive");
-    await button("Edit folder").click();
-    await dialog.getByLabel(/Folder path/).fill("sample/new");
-    await button("Use folder").click();
-    assert.equal(await folder.inputValue(), "sample/new");
-    await button("Save folder · WRITES").click();
-    await dialog.getByRole("button", { name: /Save folder/ }).click();
-    assert.deepEqual(await page.evaluate(() => calls.find(c => c.method === "POST").body),
-      { vault: { dir: "sample/new" } });
-    assert.match(await page.locator(".appearance").innerText(), /not written to disk/i);
+    assert.equal(await folder.count(), 0);
+    assert.equal(await page.evaluate(() => calls.some(c => c.url === "/api/settings")), false);
     await page.evaluate(() => { window.conflict = true; });
     await theme.selectOption("light");
     await button("Save appearance · WRITES").click();
@@ -187,10 +170,7 @@ test("offline shell restores choices, handles conflicts and keeps folder drafts 
     assert.equal(await theme.inputValue(), "dark");
     await button("Preferences").click();
     assert.equal(await page.evaluate(() => destination), "/work/settings/preferences");
-    await page.locator(".appearance-vault").getByRole("button", { name: "Browse…" }).click();
-    await page.evaluate(() => pick.done("sample/other"));
-    assert.equal(await folder.inputValue(), "sample/other");
-    await button("Save folder · WRITES").click();
+    await button("Save appearance · WRITES").click();
     const changes = await page.evaluate(async () => {
       const stale = view.update({ documentId: "display", revision: 1 });
       const other = view.update({ documentId: "other", revision: 2 });
@@ -201,7 +181,7 @@ test("offline shell restores choices, handles conflicts and keeps folder drafts 
     assert.deepEqual(changes, [false, false, true]);
     assert.equal(await dialog.count(), 0);
     assert.equal(await folder.count(), 0);
-    assert.equal(await page.evaluate(() => calls.filter(c => c.method === "POST").length), 1);
+    assert.equal(await page.evaluate(() => calls.filter(c => c.method === "POST").length), 0);
     return png;
   });
 

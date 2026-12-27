@@ -188,7 +188,8 @@ async function exercise() {
     const errors = [], calls = [];
     page.on("pageerror", error => errors.push(error.message));
     let queue = Promise.resolve(), deny = false;
-    await page.route("**/*", route => {
+    // A socket long poll would hold the single Flask client while Wi-Fi waits for its reply.
+    await require("./tests/workspace/workspace-route.cjs")(page, "http://localhost", route => {
       const request = route.request(), url = new URL(request.url());
       if (url.origin !== "http://localhost") {
         errors.push(url.origin);

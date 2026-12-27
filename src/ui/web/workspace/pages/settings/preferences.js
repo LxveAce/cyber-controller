@@ -8,23 +8,6 @@
 })(globalThis, function (commands, desktop) {
   "use strict";
 
-  const choices = {
-    tools: {
-      hunt: "Hunt", operate: "Operate", crack: "Crack", recon: "Recon", ruview: "RuView",
-      drive: "Drive", scanners: "Scanner Nodes", radio: "Radio", lora: "LoRa", alerts: "Alerts",
-      map: "Map", "offline-data": "Offline Data", terminal: "Terminal"
-    },
-    hardware: {
-      esp32: "ESP32", bw16: "BW16", flipper: "Flipper", raspberry_pi: "Raspberry Pi",
-      android_adb: "Android (ADB)", gps: "GPS", usb_os: "USB OS"
-    },
-    firmwares: {
-      marauder: "Marauder", ghostesp: "GhostESP", bruce: "Bruce", halehound: "HaleHound",
-      esp32_div: "ESP32 DIV", flipper: "Flipper", meshtastic: "Meshtastic", bw16: "BW16",
-      bluejammer: "BlueJammer"
-    }
-  };
-  const defaults = { tools: Object.keys(choices.tools), hardware: ["esp32"], firmwares: ["marauder"] };
   const warnings = {
     confirm_dangerous: ["Confirm dangerous commands", "Ask before running a dangerous command."],
     suppress_all_warnings: ["Suppress all safety warnings",
@@ -39,25 +22,16 @@
     if (slug !== "preferences") throw Error("Invalid Preferences page.");
     return commands.createRegistry({ version, commands: items, revision: "preferences-v1", disabled: {} }, {
       pages: [slug], contexts: ["document", slug], roles: ["operator", "viewer"],
-      capabilities: ["localOnly", "madeHere", "picker"],
-      handlers: ["load", "restore", "discard", "browse", "save", "reset"].map(id => slug + "." + id)
+      capabilities: ["localOnly", "madeHere"],
+      handlers: ["discard", "save", "reset"].map(id => slug + "." + id)
     });
   }
 
   function validReply(reply, reset) {
     const s = reply?.settings;
     if (reply?.ok !== true || !s || (reply.run_only !== undefined && typeof reply.run_only !== "boolean") ||
-        !Number.isSafeInteger(s.serial?.default_baud) || typeof s.serial.default_port !== "string" ||
-        !(s.flash?.flash_baud === null || Number.isSafeInteger(s.flash?.flash_baud)) ||
-        s.interface?.theme !== "dark" || typeof s.uploads?.wigle_token_set !== "boolean" ||
-        typeof s.security?.secure_container !== "boolean" || typeof s.vault?.dir !== "string" ||
-        !s.vault.dir.trim() || !Object.keys(warnings).every(key => typeof s.safety?.[key] === "boolean")) {
-      return false;
-    }
-    const saved = s.interface.loadout;
-    if (saved !== undefined && (typeof saved?.configured !== "boolean" || typeof saved.full_stack !== "boolean" ||
-        !Object.keys(choices).every(key => Array.isArray(saved[key]) &&
-          saved[key].every(id => typeof id === "string" && Object.hasOwn(choices[key], id))))) return false;
+        typeof s.security?.secure_container !== "boolean" ||
+        !Object.keys(warnings).every(key => typeof s.safety?.[key] === "boolean")) return false;
     if (!reset) return reply.reset !== true;
     return reply.reset === true && Array.isArray(reply.removed) && reply.removed.length <= 64 &&
       reply.removed.every(name => typeof name === "string") &&
@@ -67,16 +41,7 @@
   function confirmsChanges(settings, changes) {
     for (const [section, fields] of Object.entries(changes)) {
       for (const [name, value] of Object.entries(fields)) {
-        if (name === "wigle_token") {
-          if (!settings.uploads.wigle_token_set) return false;
-        } else if (name === "loadout") {
-          const saved = settings.interface.loadout;
-          if (!saved?.configured || saved.full_stack !== value.full_stack) return false;
-          for (const key of Object.keys(choices)) {
-            const expected = key === "tools" && !value.tools.length ? defaults.tools : value[key];
-            if (saved[key].length !== expected.length || !expected.every(id => saved[key].includes(id))) return false;
-          }
-        } else if (settings[section][name] !== value) return false;
+        if (settings[section][name] !== value) return false;
       }
     }
     return true;
@@ -105,8 +70,7 @@
   function render(host, context) {
     const { registry, documentId, revision } = context;
     const doc = host.ownerDocument;
-    const access = { ...context, context: context.context || "document",
-      capabilities: { ...context.capabilities, picker: typeof context.pickFolder === "function" } };
+    const access = { ...context, context: context.context || "document" };
     const reason = key => registry.reason("preferences." + key, access);
     const life = new AbortController();
     const { signal } = life;
@@ -151,9 +115,9 @@
       status.className = "ws-warning";
       status.textContent = "Access denied. Sign in as an operator on this computer and reopen Preferences.";
     }
-    if (reason("load")) {
+    if (reason("discard")) {
       deny();
-      status.textContent = reason("load");
+      status.textContent = reason("discard");
       return { ready: Promise.resolve(), destroy };
     }
     doc.addEventListener("cancelConfirmation", dismiss, { signal });
@@ -229,16 +193,13 @@
     });
     const reset = action(toolbar, "reset", () => confirmChange(true));
     reset.className = "ws-danger";
-    const retry = action(toolbar, "load", () => exchange("load"));
+    const retry = button(toolbar, "Retry loading", () => exchange());
     toolbar.append(status);
     const recovery = note(review, "Check these values before saving. Defaults can replace choices from a damaged file.");
     const form = add(page, "fieldset", "", "pref-columns");
     form.setAttribute("aria-label", "Saved choices");
     const left = add(form, "div", "", "pref-column");
     const right = add(form, "div", "", "pref-column");
-    const serial = group(left, "Serial Defaults");
-    const baud = field(serial, "baud", "Default baud");
-    const flash = field(group(left, "Flash Defaults"), "flash", "Flash baud");
     const display = group(left, "Display");
     const size = field(display, "size", "Text size");
     const touch = check(display, "touch", "Touch-friendly controls");
@@ -262,27 +223,6 @@
       density();
     };
 
-    let picker = 0;
-    const folder = group(left, "Firmware vault");
-    const path = field(folder, "folder", "Vault directory", "text");
-    path.autocomplete = "off";
-    path.spellcheck = false;
-    const browse = action(folder, "browse", () => {
-      resolve("browse");
-      const ticket = ++picker;
-      context.pickFolder("firmware_vault", path.value, value => {
-        if (signal.aborted || ticket !== picker || typeof value !== "string" || !value.trim()) return;
-        path.value = value;
-        edited();
-      });
-    });
-    if (browse.disabled) note(folder, "Type a folder path. Browse needs the desktop picker.", path);
-    folder.onkeydown = event => {
-      if (browse.disabled || !["ArrowDown", "ArrowUp"].includes(event.key)) return;
-      event.preventDefault();
-      (event.target === path ? browse : path).focus();
-    };
-
     const safety = group(right, "Safety & Disclaimers");
     const switches = {};
     for (const [key, [label, help]] of Object.entries(warnings)) {
@@ -294,33 +234,6 @@
     const secure = check(container, "secure", "Encrypt saved macros");
     secure.setAttribute("role", "switch");
     note(container, "Unlock the access gate first. Logs, captures and shared exports stay unencrypted.", secure);
-    const uploads = group(right, "Wardrive Uploads");
-    const token = field(uploads, "token", "WiGLE token", "password");
-    token.autocomplete = "new-password";
-    const tokenState = note(uploads, "", token);
-
-    const layout = group(form, "Startup loadout");
-    action(layout, "restore", () => {
-      resolve("restore");
-      for (const box of boxes.tools) box.checked = true;
-      edited();
-    });
-    note(layout, "Save to change startup tools. An empty selection shows every tool. Device and Settings stay available.");
-    const tools = add(layout, "div", "", "pref-grid");
-    const more = add(layout, "details");
-    add(more, "summary", "Hardware and firmware");
-    const boxes = {};
-    for (const [key, options] of Object.entries(choices)) {
-      if (key !== "tools") add(more, "h3", key === "hardware" ? "Hardware" : "Firmware");
-      const grid = key === "tools" ? tools : add(more, "div", "", "pref-grid");
-      boxes[key] = Object.entries(options).map(([id, label]) => {
-        const box = check(grid, key + "-" + id, label);
-        box.value = id;
-        box.name = key;
-        return box;
-      });
-    }
-
     let saved;
     let rejected = new Set();
     let runOnly = false;
@@ -348,7 +261,6 @@
     }
 
     function edited() {
-      picker++;
       dismiss();
       if (phase === "ready") show("Unsaved changes.");
     }
@@ -357,26 +269,8 @@
     };
 
     function fill(s) {
-      picker++;
-      function speed(input, value, rates) {
-        input.replaceChildren();
-        if (input === flash) option(input, "auto", "Auto (firmware default)");
-        for (const rate of rates) option(input, rate);
-        if (value !== null && !rates.includes(value)) option(input, value, value + " (custom)");
-        input.value = String(value ?? "auto");
-      }
-      speed(baud, s.serial.default_baud, [9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600]);
-      speed(flash, s.flash.flash_baud, [921600, 460800, 230400, 115200]);
       for (const [key, node] of Object.entries(switches)) node.checked = s.safety[key];
       secure.checked = s.security.secure_container;
-      path.value = s.vault.dir;
-      token.value = "";
-      tokenState.textContent = (s.uploads.wigle_token_set ? "Token set." : "Token not set.") +
-        " Leave blank to keep the saved choice.";
-      for (const [key, group] of Object.entries(boxes)) {
-        const selection = (s.interface.loadout || defaults)[key];
-        for (const box of group) box.checked = selection.includes(box.value);
-      }
     }
 
     function draft() {
@@ -388,31 +282,10 @@
         (body[section] ||= {})[key] = value;
         lines.push(label + " · " + text + (repair ? ", the saved value could not be read" : ""));
       }
-      change("serial", "default_baud", Number(baud.value), "Default baud");
-      change("flash", "flash_baud", flash.value === "auto" ? null : Number(flash.value),
-        "Flash baud", flash.selectedOptions[0].text);
-      change("vault", "dir", path.value.trim(), "Vault directory", "Replace folder");
-      change("interface", "theme", theme.value, "Theme", "Dark");
       for (const [key, node] of Object.entries(switches)) {
         change("safety", key, node.checked, warnings[key][0], node.checked ? "On" : "Off");
       }
       change("security", "secure_container", secure.checked, "Encrypt saved macros", secure.checked ? "On" : "Off");
-      if (token.value.trim()) {
-        body.uploads = { wigle_token: token.value.trim() };
-        lines.push("WiGLE token · Replace stored value");
-      }
-      const loadout = { configured: true, full_stack: true };
-      const prior = saved.interface.loadout || defaults;
-      for (const [key, group] of Object.entries(boxes)) {
-        loadout[key] = group.filter(box => box.checked).map(box => box.value);
-        if (loadout[key].length !== group.length) loadout.full_stack = false;
-        if (group.some(box => box.checked !== prior[key].includes(box.value))) {
-          body.interface = { loadout };
-          const labels = loadout[key].map(id => choices[key][id]);
-          lines.push(({ tools: "Tools", hardware: "Hardware", firmwares: "Firmware" })[key] +
-            " · " + (labels.join(", ") || (key === "tools" ? "All" : "None")));
-        }
-      }
       return { changes: JSON.stringify(body), lines };
     }
 
@@ -420,14 +293,7 @@
       if (phase !== "ready" || dialog) return;
       const key = isReset ? "reset" : "save";
       const { changes, lines } = draft();
-      if (!isReset) {
-        if (!lines.length) return show("No changes to save.");
-        if (!path.value.trim()) {
-          path.focus();
-          return show("Enter a vault directory.", true);
-        }
-      }
-      picker++;
+      if (!isReset && !lines.length) return show("No changes to save.");
       const request = isReset ? {} : { changes };
       const item = resolve(key, request);
       const title = isReset ? "Reset settings to defaults?" : "Save Settings?";
@@ -473,9 +339,8 @@
 
     async function exchange(key, body) {
       const resetRequest = key === "reset";
-      if (!body) resolve("load");
+      if (!body && reason("discard")) return deny();
       lock("busy");
-      ++picker;
       show(!body ? "Loading settings…" : resetRequest ? "Resetting settings…" : "Saving settings…");
       const init = { method: "GET", credentials: "same-origin", cache: "no-store", redirect: "error", signal };
       if (body) {
@@ -526,7 +391,11 @@
       }
     }
 
-    return { ready: exchange("load"), destroy };
+    // A panelled route retires the standalone form as soon as it mounts.
+    const ready = Promise.resolve().then(() => {
+      if (!signal.aborted) return exchange();
+    });
+    return { ready, destroy };
   }
 
   return Object.freeze({ version: 1, mount, createRegistry, validReply });

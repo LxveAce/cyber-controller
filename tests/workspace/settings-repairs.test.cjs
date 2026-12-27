@@ -21,14 +21,15 @@ for (const width of [1280, 390]) {
     await press(root.getByRole("button", save));
     const review = root.getByRole("dialog");
     assert.ok((await review.innerText()).includes(encryption));
-    assert.match(await review.innerText(), /Default baud · 115200, the saved value could not be read/);
+    assert.doesNotMatch(await review.innerText(), /Default baud/);
     assert.deepEqual(posts, []);
     await press(review.getByRole("button", save));
     await root.getByText("Settings saved.", {exact: true}).waitFor();
-    assert.deepEqual(posts, [repaired]);
-    assert.deepEqual(await disk(), repaired);
-    assert.equal((await read()).invalid, undefined);
-    assert.doesNotMatch(await root.innerText(), /could not be read|serial.default_baud/);
+    const switches = {safety: repaired.safety, security: repaired.security};
+    assert.deepEqual(posts, [switches]);
+    assert.deepEqual(await disk(), {...switches, serial: damaged.serial});
+    assert.match((await read()).invalid, /serial.default_baud/);
+    assert.doesNotMatch(await root.innerText(), /Encrypt saved macros could not be read/);
     assert.deepEqual(errors, []);
   });
 

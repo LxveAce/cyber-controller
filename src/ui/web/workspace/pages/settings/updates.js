@@ -35,7 +35,7 @@
     return commands.createRegistry({ version, commands: items, revision: "updates-v1", disabled: {} }, {
       pages: [slug], contexts: ["document", slug], roles: ["operator", "viewer"],
       capabilities: ["localOnly", "madeHere"],
-      handlers: ["check", "auto"]
+      handlers: ["check"]
         .map(key => "updates." + key)
     });
   }
@@ -171,7 +171,6 @@
     const id = key => "updates." + key;
     const access = () => ({ ...context, context: context.context || "document" });
     const command = key => context.registry.commands.find(item => item.id === id(key));
-    const risk = item => item.dangerClass.join(" · ");
 
     function reason(key) {
       return context.registry.reason(id(key), access()) ||
@@ -199,20 +198,6 @@
       }
     }
 
-    function review(key, request) {
-      if (reason(key)) return;
-      const item = command(key);
-      if (item.confirmation === "none") return run(key, request);
-      const message = (request.enabled ? "Enable" : "Disable") + " automatic GitHub release checks at launch.";
-      const box = open(item.label);
-      add(box, "p", risk(item) + " · Revision " + context.revision, "ws-danger");
-      add(box, "p", message);
-      const row = add(box, "div", "", "update-actions");
-      const cancel = button(row, "Cancel", close);
-      button(row, "Save setting", () => run(key, request));
-      show(cancel);
-    }
-
     async function run(key, request) {
       if (reason(key)) return;
       const { registry, revision, documentId } = context;
@@ -223,7 +208,7 @@
       try {
         const item = registry.resolve(event, access());
         if (item.page !== "updates" || item.handler !== event.id) throw Error("Unknown command");
-        feedback = key === "check" ? "Checking version…" : "Waiting for a response…";
+        feedback = "Checking version…";
         draw();
         const reply = await context.invoke(event.id, request);
         if (pending !== event) return;
@@ -232,38 +217,18 @@
           deny();
           return;
         }
-        if (key === "check") {
-          snapshot = { ...snapshot, update: reply || {} };
-        } else {
-          const saved = reply?.updates;
-          const matches = Object.entries(request).every(([name, value]) => saved?.[name] === value);
-          if (reply?.ok !== true || !matches) throw Error("Unconfirmed setting");
-          snapshot = { ...snapshot, settings: { ...snapshot.settings, ...saved } };
-          feedback = "Update preference saved.";
-        }
+        snapshot = { ...snapshot, update: reply || {} };
       } catch (error) {
         if (pending !== event) return;
         if (error?.status === 401 || error?.status === 403) return deny();
-        if (key === "check") snapshot = { ...snapshot, update: {} };
-        else feedback = "Preference change unconfirmed. Reopen Updates to check the setting.";
+        snapshot = { ...snapshot, update: {} };
       }
       pending = null;
       draw();
       const opener = page.querySelector('[data-action="' + key + '"]:enabled');
       (opener || page.querySelector('[data-action="check"]'))?.focus();
       if (confirmation.aborted) return;
-      if (key === "check") notice();
-    }
-
-    function checkbox(parent, key, label, checked, change) {
-      const row = add(parent, "label");
-      const input = add(row, "input");
-      input.type = "checkbox";
-      input.checked = checked;
-      input.onchange = change;
-      add(row, "span", label);
-      add(row, "span", risk(command(key)), "ws-danger ws-status");
-      return input;
+      notice();
     }
 
     function notice() {
@@ -307,20 +272,9 @@
       const checks = group("Updates");
       const top = add(checks, "div", "", "update-bar");
       add(top, "strong", "Running version · " + (current || "Unknown"), "ws-data");
-      const checkNow = button(top, command("check").label, () => review("check", {}));
+      const checkNow = button(top, command("check").label, () => run("check", {}));
       bind(checkNow, "check", {});
       add(checks, "p", versionNotice(snapshot.installation, current), "ws-secondary");
-      const enabled = snapshot.settings?.enabled;
-      if (command("auto") && context.role === "operator") {
-        const input = checkbox(checks, "auto", command("auto").label, enabled === true, () => {
-          input.checked = enabled;
-          review("auto", { enabled: !enabled });
-        });
-        input.indeterminate = typeof enabled !== "boolean";
-        bind(input, "auto", { enabled: !enabled }, input.indeterminate ? "Preference unknown." : "");
-        add(checks, "p", "Automatically check for updates on GitHub when the app starts. " +
-          "Packaged builds can verify downloads before restart.", "ws-secondary ws-status");
-      }
       const status = add(checks, "p", pending ? feedback : check.message,
         check.kind === "offline" || check.kind === "invalid" ? "ws-warning" : "");
       status.setAttribute("role", "status");

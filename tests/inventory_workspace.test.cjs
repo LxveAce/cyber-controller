@@ -42,7 +42,7 @@ test('each measurement has its own timestamp and expiry', () => {
   assert.equal(inventory.display('battery', reading(null, 5), 0, 60).value, 'Unknown');
 });
 
-if (process.env.INVENTORY_PROOF) test('Home extension, offline keyboard and preference review', async t => {
+if (process.env.INVENTORY_PROOF) test('Home extension, offline keyboard and port guidance', async t => {
   const { chromium } = require('playwright-core');
   const { withOfflinePage } = require('./workspace/headless.cjs');
   const browser = await chromium.launch({ channel: 'chrome', headless: true,
@@ -95,8 +95,7 @@ if (process.env.INVENTORY_PROOF) test('Home extension, offline keyboard and pref
             if (url === '/api/work/query') return { valid: true, revision: change.revision,
               total: devices.length, matched: devices.length, page: devices.map(CCHealth.row), nextCursor: null };
             writes.push([url, change]);
-            reports.next_start = change.serial.default_port;
-            return { ok: true, settings: change };
+            throw Error("Unexpected write");
           } };
         const host = document.getElementById('document');
         window.router = WorkspaceRoutes.createRouter(routes);
@@ -114,21 +113,9 @@ if (process.env.INVENTORY_PROOF) test('Home extension, offline keyboard and pref
         ['/api/health/inventory']);
       assert.deepEqual(await page.evaluate(() => writes), []);
       const select = panel.getByRole('combobox');
-      await select.focus();
-      await page.keyboard.press('ArrowUp');
-      await page.keyboard.press('Tab');
-      await page.keyboard.press('Enter');
-      const dialog = page.getByRole('dialog');
-      assert.match(await dialog.innerText(), /USB-A.*Web.*Terminal/s);
-      assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Cancel');
-      await page.keyboard.press('Escape');
-      assert.deepEqual(await page.evaluate(() => writes), []);
-      await page.keyboard.press('Enter');
-      await page.keyboard.press('Tab');
-      await page.keyboard.press('Enter');
-      assert.deepEqual(await page.evaluate(() => writes),
-        [['/api/settings', { serial: { default_port: 'USB-A' } }]]);
-      assert.match(await text(), /Pending.*USB-A/);
+      assert.equal(await select.count(), 0);
+      assert.match(await text(), /Change it in Settings, Preferences/);
+      assert.match(await text(), /Next start .*USB-B/);
       assert.match(await text(), /USB-B/);
       assert.match(await text(), /Web.*Terminal/);
       await panel.evaluate(el => el.scrollIntoView({ block: 'end' }));
@@ -155,7 +142,7 @@ if (process.env.INVENTORY_PROOF) test('Home extension, offline keyboard and pref
           return url === '/api/health/inventory'
             ? { ...data, startup: null, next_start: '', run_only: true } : data;
         } }));
-      assert.ok(await select.isDisabled());
+      assert.equal(await select.count(), 0);
       assert.match(await text(), /At startup · Unknown/);
       assert.match(await text(), /Next start unconfirmed/);
       await page.evaluate(async () => {
@@ -182,19 +169,15 @@ if (process.env.INVENTORY_PROOF) test('Home extension, offline keyboard and pref
       const tab = page.getByRole('tab', { name: manifest.title });
       await tab.click();
       assert.match(await text(), /84%/);
-      await select.focus();
-      await page.keyboard.press('ArrowDown');
-      await page.keyboard.press('Tab');
+      const refresh = panel.getByRole('button', { name: 'Refresh reports' });
+      await refresh.focus();
       await page.keyboard.press('Enter');
-      assert.match(await dialog.innerText(), /USB-B.*Drive/s);
-      await page.keyboard.press('Escape');
+      assert.match(await text(), /Change it in Settings, Preferences/);
       assert.equal(await tab.getAttribute('aria-selected'), 'true');
-      assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Save preference · WRITES');
-      await page.keyboard.press('Enter');
       await page.evaluate(() => panel.destroy());
-      assert.equal(await dialog.count(), 0);
+      assert.equal(await panel.getByRole("dialog").count(), 0);
       assert.equal(await tab.count(), 0);
-      assert.equal(await page.evaluate(() => writes.length), 1);
+      assert.equal(await page.evaluate(() => writes.length), 0);
       await page.evaluate(() => dock.destroy());
       return png;
     });

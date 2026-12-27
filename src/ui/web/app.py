@@ -2504,11 +2504,10 @@ def create_app(
     from src.core import safety
 
     _SETTINGS_BAUDS = (9600, 115200, 230400, 460800, 921600)
-    _SERIAL_BAUDS = (9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600)
 
-    from src.ui.web.workspace.handlers.machine_settings import Machine
+    from src.ui.web.workspace.handlers.machine_settings import SERIAL_BAUDS, Machine
 
-    app.extensions["cc_machine"] = Machine(device_manager, _named_port)
+    app.extensions["cc_machine"] = Machine(device_manager, _named_port, availability)
 
     def _live_serial_ports() -> set[str] | None:
         listing = app.extensions["cc_machine"].ports()
@@ -2585,10 +2584,6 @@ def create_app(
         weaken safety.py's command classification (which stays label/warn-only, never blocked)."""
         data = _json_body()
 
-        def _follow_auto_check(committed: dict) -> None:
-            if availability is not None:
-                availability.checker.set_enabled(committed["updates"]["enabled"])
-
         if data.get("reset") is True:
             local_request("Settings are reset")
             try:
@@ -2596,7 +2591,7 @@ def create_app(
             except Exception:
                 log.exception("settings reset failed")
                 return jsonify({"ok": False, "errors": ["write_failed"]}), 500
-            _follow_auto_check(committed)
+            app.extensions["cc_machine"].follow_checks()
             _audit("web_settings_reset")
             return jsonify(_with_problem({"ok": True, "reset": True,
                                           "removed": removed, "removed_more": removed_more},
@@ -2672,7 +2667,7 @@ def create_app(
 
         # Older pages can echo a stored speed that is absent from the current menu.
         stored = app_settings.load_settings()
-        _apply_int("serial", "default_baud", (*_SERIAL_BAUDS, stored["serial"]["default_baud"]))
+        _apply_int("serial", "default_baud", (*SERIAL_BAUDS, stored["serial"]["default_baud"]))
         serial = _sec("serial")
         if "default_port" in serial:
             port = serial["default_port"]
@@ -2742,7 +2737,7 @@ def create_app(
         except Exception:
             log.exception("settings write failed")
             return jsonify({"ok": False, "errors": ["write_failed"]}), 500
-        _follow_auto_check(committed)
+        app.extensions["cc_machine"].follow_checks()
         _audit("web_settings_saved")
         return jsonify(_with_problem({"ok": True}, view=committed, changed=True, recovery=True))
 

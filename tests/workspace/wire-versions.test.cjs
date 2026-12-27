@@ -52,7 +52,7 @@ test("installed build and cached checks from the signed-in Updates page", async 
     if (event && stale) event.revision++;
     const response = await send({path: url.pathname + url.search, method: request.method(),
       headers: request.headers(), body: event ? JSON.stringify(event) : null});
-    if (event?.id === "upkeep.read" || event?.id === "updates.installState") {
+    if (["upkeep.read", "updates.installState", "updateChecks.read"].includes(event?.id)) {
       assert.deepEqual(event.request, event.id === "upkeep.read" ? {operation: null} : {});
       assert.equal(response.status, 200);
     } else if (event) posts.push({event, status: response.status, reply: JSON.parse(response.body)});
