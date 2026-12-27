@@ -173,7 +173,7 @@ if (require.main === module) {
         }
       }
       assert.deepEqual(failures, []);
-      if (role === "operator") assert.equal(grey, host === "browser" ? 164 : 176);
+      if (role === "operator") assert.equal(grey, host === "browser" ? 164 : 174);
     });
   }
 }

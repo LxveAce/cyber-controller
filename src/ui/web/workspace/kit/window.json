@@ -19,19 +19,19 @@
       "confirmation": "required", "outputs": [{"type":"closeDecision", "redact":[]}]
     },
     {
-      "id": "window.larger", "label": "Increase Font Size", "page": "appearance",
-      "menuPath": ["View", "Increase Font Size"], "shortcut": null,
+      "id": "window.larger", "label": "Larger text", "page": "context",
+      "menuPath": ["View", "Larger text"], "shortcut": null,
       "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
-      "roles": ["operator", "viewer"], "hosts": ["webview", "qtwebengine"],
-      "context": ["global"], "handler": "window.larger", "requestSchema": {},
+      "roles": ["operator"], "hosts": ["webview", "qtwebengine"],
+      "context": ["global"], "handler": "browser", "requestSchema": {},
       "confirmation": "none", "outputs": [{"type":"view", "redact":[]}]
     },
     {
-      "id": "window.smaller", "label": "Decrease Font Size", "page": "appearance",
-      "menuPath": ["View", "Decrease Font Size"], "shortcut": null,
+      "id": "window.smaller", "label": "Smaller text", "page": "context",
+      "menuPath": ["View", "Smaller text"], "shortcut": null,
       "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
-      "roles": ["operator", "viewer"], "hosts": ["webview", "qtwebengine"],
-      "context": ["global"], "handler": "window.smaller", "requestSchema": {},
+      "roles": ["operator"], "hosts": ["webview", "qtwebengine"],
+      "context": ["global"], "handler": "browser", "requestSchema": {},
       "confirmation": "none", "outputs": [{"type":"view", "redact":[]}]
     },
     {

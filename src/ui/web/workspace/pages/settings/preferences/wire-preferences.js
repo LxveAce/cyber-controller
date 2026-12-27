@@ -39,6 +39,10 @@ WorkspaceRoutes.registerExtension("preferences", "wire-preferences", (root, cont
 
   const theme = choice("theme", "Theme", ["dark", "light"]);
   const density = choice("density", "Row density", ["default", "compact", "touch"]);
+  const size = choice("size", "Text size", []);
+  const sizeStatus = add(fields, "span", "", "ws-status");
+  sizeStatus.setAttribute("role", "status");
+  const displayChoices = doc.defaultView.CCWindow.textChoice(size, context, sizeStatus);
   const actions = add(panel, "div", "", "pref-actions");
   const apply = add(actions, "button");
   const reload = add(actions, "button", "Reload preferences");
@@ -80,6 +84,9 @@ WorkspaceRoutes.registerExtension("preferences", "wire-preferences", (root, cont
 
   function update(next) {
     context = next;
+    size.disabled = !!context.registry.reason(save, context);
+    sizeStatus.textContent = size.disabled ? "" : "Text size saves immediately in this browser.";
+    displayChoices.load();
     const command = context.registry.commands.find(item => item.id === save);
     apply.hidden = !command;
     apply.textContent = command?.menuPath.at(-1) || "";

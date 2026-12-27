@@ -262,7 +262,7 @@ test("offline shell handles busy and native close, focus, failure, host changes 
       await page.locator("#document [role=tab]").first().focus();
       await key("ArrowRight");
       await focus("Files");
-      assert.deepEqual(await page.evaluate(() => peers), ["window.larger", "window.smaller", "inventory.scan"]);
+      assert.deepEqual(await page.evaluate(() => peers), ["inventory.scan"]);
       await page.evaluate(() => view.invoke("window.record"));
       assert.equal(await page.evaluate(() => peers.at(-1)), "window.record");
       for (const [kind, label] of [["fresh", "Fresh start"], ["authorized", "Authorized Use Only"],

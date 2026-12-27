@@ -52,14 +52,121 @@
     return decision(await response.json());
   }
 
+  const sizes = Object.freeze(["normal", "large", "largest"]);
+  const steps = new Map([["window.larger", 1], ["window.smaller", -1]]);
+
+  function display(doc, storage) {
+    const shell = doc.body;
+    const status = () => doc.querySelector("[data-display-status]") || doc.getElementById("command-announcement");
+    const store = () => storage || doc.defaultView.localStorage;
+    const read = () => JSON.parse(store().getItem("cc.display") || "{}");
+    function show(choice) {
+      const size = sizes.includes(choice?.size) ? choice.size : sizes[0];
+      if (size === sizes[0]) delete shell.dataset.textSize;
+      else shell.dataset.textSize = size;
+      const selector = doc.querySelector("[data-text-choice]");
+      if (selector) selector.value = size;
+    }
+    function load() {
+      try {
+        const choice = read();
+        show(choice);
+        return choice;
+      } catch {
+        status().textContent = "Could not read browser display choices.";
+      }
+    }
+    function save(change) {
+      let next;
+      try {
+        next = {...read(), ...change};
+        store().setItem("cc.display", JSON.stringify(next));
+      } catch {
+        show({size: shell.dataset.textSize});
+        status().textContent = change.size ? "Text size was not saved." : "Display settings were not saved.";
+        return false;
+      }
+      show(next);
+      status().textContent = "Display settings saved in this browser.";
+      return true;
+    }
+    function step(id) {
+      return sizes[Math.max(0, sizes.indexOf(shell.dataset.textSize)) + steps.get(id)];
+    }
+    function reason(id) {
+      if (steps.has(id) && !step(id)) {
+        return steps.get(id) > 0 ? "Text is at its largest." : "Text is at its smallest.";
+      }
+    }
+    function move(id) {
+      const size = step(id);
+      if (size) return save({size});
+    }
+    return {load, save, reason, move};
+  }
+
+  function textChoice(select, context, status) {
+    const doc = select.ownerDocument;
+    const choices = display(doc, context.storage);
+    select.dataset.textChoice = "";
+    status.dataset.displayStatus = "";
+    for (const value of sizes) {
+      const option = doc.createElement("option");
+      option.value = value;
+      option.textContent = value[0].toUpperCase() + value.slice(1);
+      select.append(option);
+    }
+    select.onchange = () => choices.save({size: select.value});
+    return choices;
+  }
+
+  // The live shell mounts the menu and palette independently of the desktop close dialog.
+  function withTextSize(component, keys) {
+    return Object.freeze({...component, mount(root, initial, ...args) {
+      const doc = root.ownerDocument;
+      const choices = display(doc, initial.storage);
+      let current = initial;
+      function adapt(snapshot) {
+        return {...snapshot,
+          inputHint: id => choices.reason(id) || snapshot.inputHint?.(id),
+          emit(name, event, ...rest) {
+            if (name === "invoke" && steps.has(event.id)) return choices.move(event.id);
+            return snapshot.emit(name, event, ...rest);
+          }
+        };
+      }
+      function keydown(event) {
+        if (current.host !== "webview" || doc.querySelector("dialog[open]")) return;
+        const id = shortcut(event, current.host);
+        if (!steps.has(id) || !current.registry || current.registry.reason(id, current)) return;
+        event.preventDefault();
+        if (!event.repeat) choices.move(id);
+      }
+      const view = component.mount(root, adapt(initial), ...args);
+      if (keys) {
+        choices.load();
+        doc.addEventListener("keydown", keydown);
+      }
+      return {...view, update(next) {
+        const result = view.update(adapt(next));
+        if (result !== false) current = next;
+        return result;
+      }, destroy() {
+        if (keys) doc.removeEventListener("keydown", keydown);
+        view.destroy();
+      }};
+    }});
+  }
+
   function shortcut(event, host, bindings = shortcuts) {
     if (!desktop(host) || event.defaultPrevented || event.isComposing || event.metaKey || event.altKey ||
         event.key === "F12" || event.target.isContentEditable ||
         !event.ctrlKey || event.target.closest(
           'input,textarea,select,[contenteditable]:not([contenteditable=false]),[role=textbox],[data-terminal],#terminal'
         )) return;
+    if (host === "webview" && event.key === "+" && bindings["window.larger"] === "Ctrl+=") return "window.larger";
     const key = "Ctrl+" + (event.shiftKey ? "Shift+" : "") + event.key.toUpperCase();
-    return Object.keys(shortcuts).find(id => bindings[id] === key);
+    return Object.keys(shortcuts).find(id => bindings[id] === key && (host === "webview" || !steps.has(id)));
   }
 
   function mount(root, context) {
@@ -67,6 +174,8 @@
     const win = doc.defaultView;
     const listeners = new AbortController();
     const { signal } = listeners;
+    const choices = display(doc, context.storage);
+    choices.load();
     const menus = doc.querySelector("#menus");
     const popup = doc.querySelector("#popup");
     const originalTitle = doc.title;
@@ -120,6 +229,7 @@
     }
 
     function reason(id, area = "global") {
+      if (steps.has(id)) return current.registry.reason(id, access(area)) || choices.reason(id);
       return current.registry.reason(id, access(area)) ||
         (id === "window.quit" || id === "window.end"
           ? !current.post && !(current.fetch && current.csrf) && "Desktop close unavailable."
@@ -327,7 +437,8 @@
         owner?.focus();
         return send("request");
       }
-      return invokePeer(resolve(id, area));
+      const event = resolve(id, area);
+      return steps.has(id) ? choices.move(id) : invokePeer(event);
     }
 
     function extendMenu() {
@@ -350,7 +461,10 @@
         entry.dataset.windowItem = "";
         entry.setAttribute("role", "menuitem");
         entry.tabIndex = -1;
-        if (blocked) entry.setAttribute("aria-disabled", "true");
+        if (blocked) {
+          entry.setAttribute("aria-disabled", "true");
+          entry.setAttribute("aria-description", blocked);
+        }
         const hint = blocked || bindings[item.id];
         if (hint) entry.append(element("span", hint));
         popup.append(entry);
@@ -495,7 +609,13 @@
     };
   }
 
-  const api = Object.freeze({ version: 1, decision, workText, shortcut, mount });
+  const api = Object.freeze({ version: 1, decision, workText, shortcut, mount, textChoice });
   if (typeof module === "object" && module.exports) module.exports = api;
-  else global.CCWindow = api;
+  else {
+    global.CCWindow = api;
+    if (global.document?.getElementById("workspace-config") && global.CCMenus && global.CCWorkspacePalette) {
+      global.CCMenus = withTextSize(global.CCMenus, true);
+      global.CCWorkspacePalette = withTextSize(global.CCWorkspacePalette, false);
+    }
+  }
 })(globalThis);

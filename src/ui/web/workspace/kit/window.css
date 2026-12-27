@@ -107,3 +107,30 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+#workspace[data-text-size="large"] { --text-increase: 2px; }
+#workspace[data-text-size="largest"] { --text-increase: 4px; }
+
+#workspace[data-text-size],
+#workspace[data-text-size] [data-workspace] {
+  --ws-heading-size: calc(15px + var(--text-increase));
+  --ws-body-size: calc(14px + var(--text-increase));
+  --ws-control-size: calc(13px + var(--text-increase));
+  --ws-data-size: var(--ws-control-size);
+  --ws-status-size: calc(12px + var(--text-increase));
+  --ws-caption-size: calc(11px + var(--text-increase));
+  font-size: var(--ws-body-size);
+}
+
+#workspace[data-text-size] :where(header, aside, footer,
+  dialog, button, input, select, textarea, tbody, .ws-rail-link, .ws-filter-bar) {
+  font-size: var(--ws-control-size);
+}
+
+#workspace[data-text-size] :is(h1, h2, h3) {
+  font-size: var(--ws-heading-size);
+}
+
+#workspace[data-text-size] :is(#session, #connection, #live-status > *) {
+  font-size: var(--ws-status-size);
+}

@@ -63,7 +63,7 @@ test("partial replies, unconfirmed resets and invalid removal counts cannot repl
 function shell() {
   const read = file => fs.readFileSync(path.join(__dirname, "../../src/ui/web/workspace", file), "utf8");
   const parts = ["kit/frame", "kit/tokens", "pages/settings/preferences"];
-  const scripts = ["kit/routes", "kit/frame", "kit/registry", "pages/settings/preferences"];
+  const scripts = ["kit/routes", "kit/frame", "kit/registry", "kit/window", "pages/settings/preferences"];
   const html = read("shell.html")
     .replace(/{% if standalone %}.*?{% endif %}/, "")
     .replace("{{ frame | tojson }}", read("kit/frame.json"))

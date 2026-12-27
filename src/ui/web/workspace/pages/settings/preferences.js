@@ -1,11 +1,11 @@
 (function (root, factory) {
   "use strict";
   if (typeof module === "object" && module.exports) {
-    module.exports = factory(require("../../kit/registry.js"));
+    module.exports = factory(require("../../kit/registry.js"), require("../../kit/window.js"));
   } else {
-    root.CCPreferences = factory(root.CCCommandRegistry);
+    root.CCPreferences = factory(root.CCCommandRegistry, root.CCWindow);
   }
-})(globalThis, function (commands) {
+})(globalThis, function (commands, desktop) {
   "use strict";
 
   const choices = {
@@ -249,7 +249,6 @@
     const flash = field(group(left, "Flash Defaults"), "flash", "Flash baud");
     const display = group(left, "Display");
     const size = field(display, "size", "Text size");
-    for (const label of ["Normal", "Large", "Largest"]) option(size, label.toLowerCase(), label);
     const touch = check(display, "touch", "Touch-friendly controls");
     const displayStatus = note(display, "Changes apply immediately and save in this browser.");
     displayStatus.setAttribute("role", "status");
@@ -260,27 +259,15 @@
     const appearance = context.router.resolve("/work/settings/appearance");
     add(themeNote, "a", "Choose the workspace theme in Appearance").href = appearance.fallback || appearance.href;
 
-    function applyDisplay() {
-      page.dataset.size = size.value;
+    const displayChoices = desktop.textChoice(size, context, displayStatus);
+    touch.checked = displayChoices.load()?.touch === true;
+    function density() {
       page.dataset.density = touch.checked ? "touch" : (context.density || shell?.dataset.density || "default");
     }
-    try {
-      const stored = JSON.parse((context.storage || globalThis.localStorage).getItem("cc.display") || "null");
-      if (["large", "largest"].includes(stored?.size)) size.value = stored.size;
-      touch.checked = stored?.touch === true;
-    } catch {
-      displayStatus.textContent = "Could not read browser display choices.";
-    }
-    applyDisplay();
-    size.onchange = touch.onchange = () => {
-      applyDisplay();
-      try {
-        (context.storage || globalThis.localStorage).setItem("cc.display",
-          JSON.stringify({ size: size.value, touch: touch.checked }));
-        displayStatus.textContent = "Display settings saved in this browser.";
-      } catch {
-        displayStatus.textContent = "Display changed for this page only. Browser storage is unavailable.";
-      }
+    density();
+    touch.onchange = () => {
+      if (!displayChoices.save({touch: touch.checked})) touch.checked = !touch.checked;
+      density();
     };
 
     let picker = 0;
