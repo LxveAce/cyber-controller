@@ -56,7 +56,7 @@
     return result;
   }
 
-  function mount(host, {path, title, columns, cell, ask, change, release, caption}) {
+  function mount(host, {path, title, columns, cell, ask, change, release, caption, stop, guard}) {
     const doc = host.ownerDocument, win = doc.defaultView;
     function add(parent, tag, value, cls) {
       const node = doc.createElement(tag);
@@ -67,6 +67,9 @@
     }
     const box = add(host, "div", null, "cc-table");
     box.dataset.path = path;
+    const strip = add(box, "div", null, "ct-stops");
+    const countRuns = add(strip, "div"), runs = add(strip, "div", null, "ct-runs");
+    strip.hidden = true;
     const line = add(box, "div", null, "ct-line");
     add(line, "span", title);
     const filter = add(line, "input");
@@ -74,6 +77,7 @@
     filter.setAttribute("aria-label", "Filter " + title);
     const total = add(line, "span");
     const message = add(box, "div");
+    message.setAttribute("role", "status");
     const empty = add(box, "p", "", "ws-empty");
     const port = add(box, "div", null, "ct-scroll");
     const grid = add(port, "table");
@@ -89,6 +93,129 @@
       message.className = tone ? "ws-" + tone : "";
       message.textContent = words;
     };
+    // A reply can replace a job while the grid is still holding the old drawing.
+    const jobs = fields.filter(field => field.of.type === "run");
+    const actions = fields.filter(field => field.of.type === "offer");
+    const controls = new Map(), presses = new Map();
+    let latest = [], activating, doublePress;
+    const changed = "This row changed while you pressed. Nothing was sent. Press again.";
+    const offerKey = offer => offer && [offer.$offer, offer.fixed, offer.select];
+    const identity = row => row && JSON.stringify([row.id, row.board, row.port, jobs.length && row.name,
+      ...jobs.map(({name}) => [row[name]?.$run, offerKey(row[name]?.stop)]),
+      ...actions.map(({name}) => offerKey(row[name]))]);
+    function check(press) {
+      const row = press.run ? controls.get(press.run)?.row : latest.find(row => row.id === press.id);
+      if (press.cancelled || identity(row) !== press.identity) {
+        press.cancelled = true;
+        press.owner.setAttribute("aria-description", changed);
+        tell(changed, "warning");
+        return false;
+      }
+      return true;
+    }
+    function remember(event) {
+      const key = event.key;
+      if (key && key !== "Enter" && key !== " ") return;
+      const owner = event.target.closest("tr[data-path], .ct-runs .ws-run");
+      if (!owner) return;
+      const button = event.target.closest("button") || owner.querySelector("[data-offer]");
+      if (!button || button.disabled || (key && event.target !== owner && event.target !== button)) return;
+      if (event.target === owner && !button.dataset.openRow) return;
+      if (key) {
+        if (event.target === owner && key !== "Enter") return;
+        event.preventDefault();
+        event.stopPropagation();
+        activity();
+        if (event.repeat) return;
+      }
+      const row = owner.entry?.row || owner.row;
+      const press = {button, target: event.target, owner, key: key || event.pointerId,
+        run: owner.run, id: row.id, identity: identity(row)};
+      presses.set(press.key, press);
+      check(press);
+    }
+    function released(event) {
+      const press = presses.get(event.pointerId);
+      if (!press) return;
+      if (event.type === "pointercancel" || !event.composedPath().includes(box)) {
+        presses.delete(event.pointerId);
+        return;
+      }
+      win.setTimeout(() => {
+        if (presses.get(event.pointerId) === press) presses.delete(event.pointerId);
+      }, 0);
+    }
+    box.addEventListener("pointerdown", remember, true);
+    win.addEventListener("pointercancel", released, true);
+    win.addEventListener("pointerup", released, true);
+    box.addEventListener("keydown", remember, true);
+    box.addEventListener("keyup", event => {
+      const press = presses.get(event.key);
+      if (!press) return;
+      event.preventDefault();
+      if (check(press) && event.target === press.target) {
+        activating = press;
+        press.button.click();
+        activating = null;
+      }
+      presses.delete(event.key);
+    }, true);
+    box.addEventListener("click", event => {
+      const press = activating || presses.get(event.pointerId);
+      if (event.detail === 2) doublePress = press;
+      if (!press) return;
+      if (!check(press) || (event.target.closest("button") && !press.button.contains(event.target))) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      } else guard?.(event, () => {
+        presses.delete(press.key);
+        if (!check(press)) return false;
+        press.owner.removeAttribute("aria-description");
+        if (message.textContent === changed) tell("");
+        return true;
+      });
+    }, true);
+
+    function live(rows, partial) {
+      if (rows === latest) return;
+      latest = rows;
+      if (jobs.length) {
+        const seen = new Set();
+        for (const row of rows) for (const {name} of jobs) {
+          const job = row[name], key = JSON.stringify([row.id, name]);
+          seen.add(key);
+          let control = controls.get(key);
+          if (!job?.stop) {
+            control?.remove();
+            controls.delete(key);
+            continue;
+          }
+          if (!control) {
+            control = add(runs, "div", null, "ws-run");
+            control.run = key;
+            add(control, "span");
+            add(control, "button");
+            controls.set(key, control);
+          }
+          control.row = row;
+          const board = row.board ?? row.port ?? row.name ?? job.stop.fixed.board ?? row.id;
+          const label = [board, job.$run].filter(value => value != null).join(" · ");
+          control.firstChild.textContent = control.firstChild.title = label;
+          const button = control.lastChild;
+          stop(button, job.stop, path + "." + row.id + "." + name + ".stop");
+          button.setAttribute("aria-label", button.textContent + " " + label);
+        }
+        // A server filter says nothing about jobs outside its page.
+        if (!partial) for (const [key, control] of controls) if (!seen.has(key)) {
+          control.remove();
+          controls.delete(key);
+        }
+        strip.hidden = !controls.size;
+        countRuns.textContent = controls.size + (controls.size === 1 ? " live run" : " live runs");
+      }
+      for (const press of presses.values()) check(press);
+    }
+
     const numeric = field => ["integer", "number"].includes(field.of.type);
     const custom = field => !sortable(field) || field.of.shown?.view;
     const label = field => field.of.shown?.label || field.name;
@@ -290,7 +417,6 @@
     }
     function arrange({changed, reset = false}) {
       const ids = new Set(), byRow = new Map();
-      const offers = fields.filter(field => field.of.type === "offer");
       data.rows.forEach((row, i) => {
         let id = row.id == null ? i : "id:" + row.id;
         if (ids.has(id)) {
@@ -299,7 +425,7 @@
         }
         ids.add(id);
         byRow.set(row, {id, place: row.id ?? i, row,
-          choice: offers.map(field => row[field.name]).find(value => value?.select)});
+          choice: actions.map(field => row[field.name]).find(value => value?.select)});
       });
       ordered = order(data.rows, fields, {sort, find: filter.value}).map(row => byRow.get(row));
       if (changed) {
@@ -355,7 +481,12 @@
     }
     body.ondblclick = e => {
       const row = e.target.closest("tr");
-      if (row?.entry && !e.target.closest("button")) open(row);
+      const press = doublePress;
+      doublePress = null;
+      if (!row?.entry || e.target.closest("button") || (press && !check(press))) return;
+      activating = press;
+      open(row);
+      activating = null;
     };
     box.addEventListener("focusin", e => {
       if (heads.includes(e.target)) for (const h of heads) h.tabIndex = h === e.target ? 0 : -1;
@@ -414,16 +545,19 @@
     });
     observer.observe(port);
     observer.observe(head);
-    return {state, tell, update(next) {
+    return {state, tell, live, update(next) {
       const changed = data && data.part !== next.part;
       if (data?.failed) tell("");
       data = {...next, found: next.found ?? next.rows.length};
+      live(next.rows, next.rows.length < (next.all ?? next.found));
       height = density();
       grid.removeAttribute("aria-busy");
       measure();
       arrange({changed});
     }, destroy() {
       data = null;
+      win.removeEventListener("pointercancel", released, true);
+      win.removeEventListener("pointerup", released, true);
       win.clearTimeout(idle);
       observer.disconnect();
       win.cancelAnimationFrame(frame);

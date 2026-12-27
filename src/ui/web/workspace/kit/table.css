@@ -53,7 +53,28 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-#workspace .cc-table .ws-run > span:last-child { flex: none; }
+#workspace .cc-table .ct-stops {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--chrome);
+}
+#workspace .cc-table .ct-runs {
+  max-height: min(25vh, calc(5 * var(--ws-row-height)));
+  overflow: auto;
+}
+#workspace .cc-table .ct-runs .ws-run {
+  height: auto;
+  align-items: center;
+  justify-content: space-between;
+}
+#workspace .cc-table .ct-runs button {
+  flex: none;
+  max-width: 55%;
+  padding: 0 6px;
+  min-height: var(--control);
+}
+#workspace [data-stale] .ct-stops:not([hidden]) ~ .ct-scroll { opacity: 0.5; }
 #workspace .cc-table th button { width: 100%; text-align: inherit; border: 0; }
 #workspace .cc-table .ct-number { text-align: right; }
 #workspace .cc-table [aria-selected=true] { background: var(--selection); }

@@ -449,7 +449,7 @@
           result: null, timer: null, poll: null, debounce: null,
           fields: add(null, "div", null, "ws-fields"), controls: add(null, "div", null, "ws-controls"),
           outcome: add(null, "p"), region: add(null, "div", null, "ws-described-result"),
-          placed: new Set()};
+          placed: new Set(), tables: new Set()};
         family.outcome.setAttribute("aria-live", "polite");
         family.region.dataset.result = command.family;
         family.fields.dataset.family = command.family;
@@ -569,13 +569,13 @@
       for (const node of [family.region, ...family.placed]) {
         if (old) {
           node.dataset.stale = "true";
-          node.style.opacity = "0.5";
+          node.style.opacity = node.querySelector(".ct-stops:not([hidden])") ? "" : "0.5";
         } else {
           delete node.dataset.stale;
           node.style.opacity = "";
         }
         for (const control of node.querySelectorAll("[data-offer]")) {
-          control.disabled = old || !!control.dataset.blocked;
+          control.disabled = !!control.dataset.blocked || (old && lane(control.dataset.command) !== "stop");
         }
       }
     }
@@ -626,10 +626,16 @@
 
     function took(id, outcome, sent) {
       if (!outcome || outcome.state === "lost") return;
-      if (pressing) { waiting.set(id, [id, outcome, sent]); return; }
       const command = declaredNow(id);
       if (!command) return;
       const family = familyOf(command);
+      if (pressing) {
+        if (outcome.state === "done" && sent?.declared === JSON.stringify(command.result)) {
+          for (const observe of family.tables) observe(id, outcome.result);
+        }
+        waiting.set(id, [id, outcome, sent]);
+        return;
+      }
       const place = family.outcome;
       place.className = "";
       if (outcome.state === "refused") {
@@ -757,6 +763,7 @@
 
     const runText = (title, run) => title + ": " + run.state;
 
+    const guards = new WeakMap();
     function updateOffer(button, offer, path) {
       const target = commands.get(offer.$offer)?.command;
       const caption = offerText(offer);
@@ -769,12 +776,14 @@
       if (blocked) button.dataset.blocked = blocked;
       else delete button.dataset.blocked;
       button.title = blocked || caption;
-      button.disabled = !!blocked || !!familyOfPath(path)?.region.dataset.stale;
+      button.disabled = !!blocked || (lane(offer.$offer) !== "stop" && !!familyOfPath(path)?.region.dataset.stale);
       if (offer.select && offer.current) button.setAttribute("aria-pressed", "true");
       else button.removeAttribute("aria-pressed");
       if (offer.select && target && lane(target.id) === "read") button.dataset.openRow = "true";
       else delete button.dataset.openRow;
-      button.onclick = () => takeOffer(offer, path);
+      button.onclick = event => {
+        if (guards.get(event)?.() !== false) takeOffer(offer, path);
+      };
     }
 
     const partsOf = new WeakMap();
@@ -888,17 +897,19 @@
       const sift = type.type === "paged" && command.request.find(field => field.type === "sift");
       const next = add(node, "div");
       delete node.dataset.path;
-      const table = root.CCTable.mount(node, {path, title, columns: type.of.fields,
+      const table = root.CCTable.mount(node, {path, title, columns: type.of.fields, stop: updateOffer,
+        guard: (event, valid) => guards.set(event, valid),
         caption(value, field) {
           if (!value) return "";
           if (field.of.type === "offer") return offerText(value);
-          return runText(field.of.shown?.label || "", value) + (value.stop ? " " + offerText(value.stop) : "");
+          return runText(field.of.shown?.label || "", value);
         },
         cell(row, field, before) {
           const value = row[field.name];
           if (value == null && !field.of.shown?.view) return null;
           const at = field.of.type === "offer" ? path : path + "." + row.id;
-          const entry = render(cells.get(before), value, field.of, at + "." + field.name);
+          const shown = field.of.type === "run" && value?.stop ? {...value, stop: null} : value;
+          const entry = render(cells.get(before), shown, field.of, at + "." + field.name);
           cells.set(entry.node, entry);
           return entry.node;
         },
@@ -912,6 +923,13 @@
           const request = {...sent.values, [sift.name]: value};
           return send(command, request, resolved(command).sources, path, sent.at);
         } : null});
+      const names = split(path, desc.commands).names;
+      function observe(id, result) {
+        const value = id === command.id ? names.reduce((part, name) => part?.[name], result) : null;
+        const list = value?.rows ?? value ?? [];
+        table.live(list, list.length < (value?.all ?? value?.total));
+      }
+      family.tables.add(observe);
       node.append(next);
       return {node, update(value) {
         const list = type.type === "paged" ? value.rows : value;
@@ -920,6 +938,7 @@
         reconcile(next, put => put(value.next, offerType, path + ".next"));
       }, destroy() {
         if (sift) { family.sift = null; mark(family); }
+        family.tables.delete(observe);
         table.destroy();
         reconcile(next, () => {});
       }};
