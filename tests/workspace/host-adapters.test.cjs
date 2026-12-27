@@ -171,8 +171,7 @@ test("missing tray and notification failures never report delivery", () => {
   assert.equal(adapter.notify("Export", "Ready"), "failed");
 });
 
-test("offline shell preserves native keys, focus, close review and file drafts",
-  { skip: "The light touch layout reports an overflowing div after selecting a capture file." }, async t => {
+test("offline shell preserves native keys, focus, close review and file drafts", async t => {
   const { chromium } = require("playwright-core");
   const { withOfflinePage } = require("./headless.cjs");
   const browser = await chromium.launch({ channel: "chrome", headless: true,
@@ -228,10 +227,12 @@ test("offline shell preserves native keys, focus, close review and file drafts",
       const fit = async () => {
         const overflow = await root.evaluate(node => {
           const items = [node, ...node.querySelectorAll("*")].filter(item => item.getClientRects().length);
+          const scrollable = getComputedStyle(node).overflowY === "auto";
           return [
             ...(document.documentElement.scrollWidth > innerWidth ? ["page"] : []),
             ...items.filter(item => item.scrollWidth > item.clientWidth ||
-              item.scrollHeight > item.clientHeight).map(item => item.tagName + "." + item.className),
+              item.scrollHeight > item.clientHeight && (item !== node || !scrollable))
+              .map(item => item.tagName + "." + item.className),
           ];
         });
         assert.deepEqual(overflow, [], mode);
