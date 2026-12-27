@@ -312,7 +312,10 @@ def described(root, modules, declared):
                 raise ValueError(f"{base}: declared panel {panel.name} has an extension's name")
             if not entry["served"] or panel.drawn == "page":
                 continue
-            added.append({"name": panel.name, "title": panel.title, "described": True})
+            descriptor = {"name": panel.name, "title": panel.title, "described": True}
+            if panel.scope is not None:
+                descriptor["scope"] = panel.scope
+            added.append(descriptor)
             for name in [panel.name + ".panel.js", *(view + ".view.js" for view in entry["views"])]:
                 path = f"{base}/{name}"
                 file = _local(root, path)

@@ -294,17 +294,21 @@ def _catalogue(root, preview, required):
     for stem, found in declared.items():
         for command in found:
             page = command.panel.page
+            scope = command.panel.scope
             for key in command.ids:
                 item = commands.item_of(command, key)
                 try:
                     if page not in pages:
                         raise ValueError("the page has no module to hold it")
+                    if scope is not None and (not scope or scope not in
+                                              PAGES[page][1].get("panes", {}).values()):
+                        raise ValueError("scope must name a pane of this page")
                     if key in all_commands:
                         raise ValueError("duplicate id")
                     _check_item(item, page, page, KINDS)
                 except ValueError as error:
                     raise ValueError(f"{stem}.py: {key}: {error}") from error
-                owners[key] = page
+                owners[key] = scope or page
                 all_commands[key] = item
                 derived.setdefault(page, []).append(key)
                 origin[key] = stem

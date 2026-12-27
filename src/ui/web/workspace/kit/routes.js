@@ -182,7 +182,9 @@
     const description = lanes?.description(module.slug) ?? null;
     const desc = name => description?.panels.find(item => item.name === name);
     // A described panel this viewer's description leaves out has no frame at all.
-    const listed = module.panels.filter(panel => !panel.described || !description || desc(panel.name));
+    const listed = module.panels.filter(panel =>
+      (!panel.scope || panel.scope === context.scope) &&
+      (!panel.described || !description || desc(panel.name)));
     const keys = listed.map(({name}) => module.slug + "/" + name);
     const senders = keys.map((key, index) => listed[index].described
       ? {...lanes?.sender(key), ...lanes?.described(key, desc(listed[index].name))}

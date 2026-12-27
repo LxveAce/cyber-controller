@@ -389,8 +389,9 @@ class Panel:
 
     def __init__(self, page: str, name: str, title: str, *, note: str = "",
                  dock: Literal["main", "side"] = "main", drawn: Literal["kit", "page"] = "kit",
-                 above: str | None = None):
+                 above: str | None = None, scope: str | None = None):
         self.page = page
+        self.scope = scope
         self.name = name
         self.title = title
         self.note = note
