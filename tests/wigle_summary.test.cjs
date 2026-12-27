@@ -16,7 +16,7 @@ function fixture() {
     addEventListener() {},
     createElement() {
       const element = {
-        ownerDocument: document, dataset: {}, value: "sample.csv",
+        ownerDocument: document, dataset: {}, value: "sample.csv", options: [],
         closest() {}, hasAttribute() { return false; }, contains() { return true; },
         append() {}, appendChild(child) { return child; }, replaceChildren() {},
         setAttribute() {}, removeAttribute() {}, checkValidity() { return true; },
@@ -45,15 +45,15 @@ test("Library includes every WiGLE group after analysis", () => {
   const { document, elements, text } = fixture();
   const registry = {
     commands,
-    reason: id => ["library.trails", "library.imports"].includes(id),
+    reason: () => null,
     resolve: event => commands.find(c => c.id === event.id)
   };
   const analyses = { 3: { ok: true, summary, count: 0 } };
   library.mount(document.createElement(), {
-    registry, synthetic: true, documentId: "doc", revision: 1, role: "operator",
+    registry, synthetic: true, documentId: "doc", revision: 1, role: "operator", host: "browser",
     library: { surveys: [{ id: "sample", path: "sample.csv", analyses }] }
   });
-  elements.find(e => e.dataset.command === "library.logs").onclick();
+  elements.find(e => e.textContent === "Wardrive logs").onclick();
   elements.find(e => e.dataset.command === "library.analyze").onclick();
   assert.match(text(), /Open 1 .*WPA 2 .*WEP 3 .*Other or unknown 4/);
 });

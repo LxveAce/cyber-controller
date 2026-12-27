@@ -2,7 +2,7 @@
 
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const {openWorkspace} = require("./menu-cleanup.test.cjs");
+const {openWorkspace} = require("./open-workspace.cjs");
 
 function entry(page, name) {
   return page.getByRole("menuitem", {name: new RegExp("^" + name)});

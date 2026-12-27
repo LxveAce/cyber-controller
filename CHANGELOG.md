@@ -31,6 +31,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 ### Fixed
 
+- In small windows, Inventory and Health keep a full row of controls in view after a failed read, even at the largest text size.
 - Settings > Notifications: STOP ALL pressed just after Save preferences now cancels that save. Before, its review could still open after the stop.
 - STOP ALL results scroll separately so you can still use the page in a small window. Packets shows more rows when space allows.
 - You can now select the MeshCore companion build for Station G2 on its ESP32-S3. The app previously listed it for the older ESP32 and refused it on Station G2.

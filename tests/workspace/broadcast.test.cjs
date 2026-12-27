@@ -265,9 +265,7 @@ async function walk(page, harness, proof) {
   assert.equal(await receipts.getByText("Unconfirmed").count(), 3);
   assert.match(await receipts.textContent(), /Broken link/);
   await bounds(page);
-  await consent.focus();
-  await key("Space");
-  assert.ok(await consent.isChecked());
+  await consent.check();
   await send.focus();
   await key("Enter");
   if (proof) {

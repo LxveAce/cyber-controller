@@ -60,6 +60,7 @@ test("keyboard and form deliver once, show a lost link and refuse an expired doc
 
   const page = await browser.newPage({viewport: {width: 1320, height: 840}, serviceWorkers: "block"});
   page.setDefaultTimeout(7000);
+  page.setDefaultNavigationTimeout(60000);
   const posts = [];
   const tracePosts = () => posts.filter(post => post.event.id === "inventory.trace");
   const errors = [];

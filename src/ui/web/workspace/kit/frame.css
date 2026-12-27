@@ -286,9 +286,21 @@ dialog .caption { position: sticky; top: 0; padding: 0 0 8px; }
 #workspace #tabs:not(:empty) ~ #breadcrumb {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
 }
-#workspace #document { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
+#workspace #document {
+  flex: 1;
+  /* Leave a whole row above the horizontal scrollbar when the dock wraps. */
+  min-height: calc(2 * var(--control));
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+}
 #workspace #receipts:not([hidden]) + #document { min-height: var(--control); }
-#workspace #dock { flex: none; }
+#workspace #announcements, #workspace #dock { overflow: auto; }
+#workspace #announcements:has(> :not(:empty)) { min-height: 1lh; max-height: 25%; }
+@media (max-height: 480px) {
+  #announcements div:not(:empty) { padding-block: 0; }
+}
+#workspace #document label > input[type="checkbox"] { flex: none; }
 #workspace #document > * { flex: none; }
 #workspace .ws-page:empty { display: none; }
 #workspace .ws-page > .ws-warning, #workspace .ws-unconnected-notice { padding: 8px 12px; }
