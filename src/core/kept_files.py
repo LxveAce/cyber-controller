@@ -13,7 +13,7 @@ import os
 import re
 import threading
 import time
-from typing import NamedTuple, Optional
+from typing import Callable, NamedTuple, Optional
 
 import psutil
 
@@ -302,7 +302,7 @@ class Kept(NamedTuple):
         path = os.path.join(self.folder(), name)
         return path if os.path.isfile(path) and not os.path.islink(path) else None
 
-    def delete(self, name, *beside: str) -> bool:
+    def delete(self, name, *beside: str, guard: Callable[[], None] | None = None) -> bool:
         """Remove the file called *name*, and with it the files that lie beside it under its
         own name with each of *beside* after it. False when the folder has no such file.
 
@@ -312,7 +312,11 @@ class Kept(NamedTuple):
         it is in use and can be deleted later.
         """
         path = self.path_of(name)
-        if path is None or not remove_file(path, name):
+        if path is None:
+            return False
+        if guard is not None:
+            guard()
+        if not remove_file(path, name):
             return False
         for ending in beside:
             try:

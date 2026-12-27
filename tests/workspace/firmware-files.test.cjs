@@ -25,7 +25,7 @@ test('Firmware owns the files pane and the registry protects every consequential
   const registry = createRegistry(snapshot, catalog);
   const current = { documentId: 'files', revision: 2, context: 'document', role: 'operator',
     host: 'browser', capabilities: {} };
-  assert.equal(manifest.commands.length, 18);
+  assert.equal(manifest.commands.length, 13);
   for (const item of manifest.commands) {
     assert.equal(item.page, 'firmware');
     const event = { documentId: 'files', revision: 2, registryRevision: 'sample', id: item.id,
@@ -96,8 +96,6 @@ async function mountSample({ snapshot, catalog }) {
       downloads: [{ name: 'display.bin', release: '2.0', label: 'Display', size: 2048 }] },
     '/api/firmware-files': { files: [{ name: 'display-test.bin', kind: 'app', chip: 'Sample A',
       version: '1.2', size: 4096 }, { name: 'map.hex', kind: 'intel hex', size: 120 }] },
-    '/api/firmware-files?coverage=1': { coverage: [{ name: 'Display', status: 'Verified offline' },
-      { name: 'Sensor', status: 'Incomplete', reason: 'Missing file' }] },
   };
   const adapters = {
     requestStop: frame.requestStop,
@@ -120,7 +118,6 @@ async function mountSample({ snapshot, catalog }) {
     },
     async post(url, body) {
       calls.push([url, body]);
-      if (url === '/api/backups/check') return { status: 'ok' };
       if (url === '/api/firmware-updates') return { firmwares: [{ firmware: 'Display',
         kept: ['2.0'], said: 'New release available', current: false }], unknown: ['other.bin'] };
       throw Error(url);
@@ -205,18 +202,18 @@ test('offline shell exercises selections, all commands, consent, progress, acces
     assert.deepEqual(await lastCall(), ['/api/firmware-files?inspect=1', 'firmware-approved']);
     assert.match(await panel.innerText(), /0x0 to 0x100.*0x200 to 0x300.*Nothing saved/);
     assert.doesNotMatch(await panel.innerText(), /synthetic-private/);
-    await action('check').click();
+    assert.equal(await action('check').count(), 0);
     await action('restore').focus();
     await press('Enter');
     assert.equal(await focused(), 'Cancel');
-    assert.match(await dialog.innerText(), /Restore backup.*WRITES.*ERASES[\s\S]*USB A.*baseline.bin.*65.?536.*incomplete.*Matches/);
+    assert.match(await dialog.innerText(), /Restore backup.*WRITES.*ERASES[\s\S]*USB A.*baseline.bin.*65.?536.*incomplete/);
     assert.doesNotMatch(await dialog.innerText(), /external.bin/);
     await press('Shift+Tab');
     assert.equal(await focused(), 'STOP ALL');
     await press('Tab');
     await press('Escape');
     assert.ok(await action('restore').evaluate(el => el === document.activeElement && el.matches(':focus-visible')));
-    assert.equal((await lastCall())[0], '/api/backups/check');
+    assert.equal((await lastCall())[0], '/api/firmware-files?inspect=1');
     await layout();
     const png = await page.screenshot();
     await page.evaluate(() => { window.cancelPick = true; });
@@ -278,17 +275,16 @@ test('offline shell exercises selections, all commands, consent, progress, acces
       'flash_file_progress']);
     await panel.getByLabel('Stored firmware files').selectOption('map.hex');
     assert.ok(await action('flash').isDisabled());
-    await action('coverage').click();
-    assert.match(await panel.innerText(), /1 of 2 definitions verified offline/);
+    assert.equal(await action('coverage').count(), 0);
     await confirm('updates');
     assert.match(await panel.innerText(), /New release available/);
     await page.evaluate(() => { window.cancelPick = false; });
     await action('choose').click();
     await confirm('keep');
     assert.match(await panel.innerText(), /Kept as layout.uf2/);
-    for (const key of ['remove', 'delete', 'forget']) await confirm(key);
+    await confirm('forget');
     assert.deepEqual(await page.evaluate(() => calls.map(c => c[0]).filter(url => url.endsWith('.bin') ||
-      url.endsWith('.hex'))), ['/api/firmware-files/map.hex', '/api/backups/baseline.bin', '/api/downloads/display.bin']);
+      url.endsWith('.hex'))), ['/api/downloads/display.bin']);
     assert.doesNotMatch(JSON.stringify(await page.evaluate(() => calls)), /synthetic-private/);
 
     for (const [width, height] of [[1024, 768], [512, 384], [360, 640]]) {
@@ -306,7 +302,7 @@ test('offline shell exercises selections, all commands, consent, progress, acces
     await page.emulateMedia({ forcedColors: 'active' });
     await layout();
     await page.evaluate(() => { window.failRefresh = '/api/backups'; });
-    await confirm('delete');
+    await action('backups').click();
     assert.ok(await action('restore').isDisabled());
     assert.doesNotMatch(await panel.getByLabel('Completed backups').textContent(), /baseline.bin/);
     await page.evaluate(() => { window.failRefresh = null; });

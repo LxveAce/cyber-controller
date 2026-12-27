@@ -53,11 +53,11 @@ def path_of(name) -> Optional[str]:
     return _STORE.path_of(name)
 
 
-def delete(name) -> bool:
+def delete(name, *, guard: Callable[[], None] | None = None) -> bool:
     """Remove the file kept as *name*. False when the store has no such file. Raises
     ``NotDeleted`` when the system does not let the file go, as Windows does while a flash is
     written from it."""
-    return _STORE.delete(name)
+    return _STORE.delete(name, guard=guard)
 
 
 def _read(path: str) -> firmware_file.FirmwareFile:

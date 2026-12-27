@@ -16,32 +16,22 @@
   const reviews = {
     backup: ['Make backup', 'Save the entire flash on this computer. The copy can contain private data.'],
     restore: ['Restore backup', 'Overwrite everything on the selected board. Check the chip and backup first. Restore compatibility is unknown.'],
-    delete: ['Delete backup', 'Delete the backup and its record from this computer. This cannot be undone.'],
     forget: ['Remove the kept download', 'You may need to download it again before flashing.'],
-    remove: ['Remove the stored firmware file', 'Remove this local copy. This cannot be undone.'],
     keep: ['Bring in file', 'Save a local copy under a safe name.'],
     updates: ['Check for updates', 'Ask GitHub for the latest release of each known firmware kept here. This shares which releases you check.'],
     flash: ['Confirm file flash', 'Overwrite firmware. You cannot undo a write in progress.'],
     erase: ['Erase everything on the board', 'Erase the entire flash. This cannot be undone.'],
     detect: ['Detection overwrites the firmware', 'The temporary panel probe replaces the current firmware. Flash working firmware again afterward.'],
   };
-  const checks = {
-    ok: 'Matches the saved SHA-256.',
-    mismatch: 'SHA-256 mismatch. Do not restore this backup.',
-    no_meta: 'Metadata missing or unreadable.',
-    no_sha: 'No saved SHA-256.',
-    unreadable: 'Cannot read the file or its metadata.',
-    missing: 'Backup missing. Refresh the list.',
-  };
   const targets = {
-    delete: 'backups', check: 'backups', restore: 'backups',
-    flash: 'files', remove: 'files', forget: 'downloads',
+    restore: 'backups',
+    flash: 'files', forget: 'downloads',
   };
   const providers = {
-    backups: 'get', files: 'get', downloads: 'get', coverage: 'get', check: 'post', updates: 'post',
-    delete: 'remove', remove: 'remove', forget: 'remove',
+    backups: 'get', downloads: 'get', updates: 'post',
+    forget: 'remove',
   };
-  const local = new Set(['backups', 'backup', 'check', 'delete', 'restore',
+  const local = new Set(['backups', 'backup', 'restore',
     'detect', 'choose', 'inspect', 'keep']);
   const automatic = ['app', 'whole image', 'esp8266 image'];
   const localReason = 'Use this computer with remote access off.';
@@ -205,12 +195,9 @@
     add(backups.box, 'p', 'Backups stay on this computer. Estimated capacity can leave a copy incomplete.', 'ws-secondary');
     list(backups, 'backups');
     const tools = line(backups.box);
-    const checked = status(backups.box, 'Backup result');
-    command(tools, 'check', checked);
     command(tools, 'restore', progress);
-    command(tools, 'delete', backups.output);
 
-    const files = section('Your firmware files', 'files');
+    const files = section('Your firmware files');
     const choose = line(files.box);
     const chosen = status(files.box, 'File selection');
     const inspected = status(files.box, 'Inspection', 'ws-data');
@@ -223,13 +210,7 @@
     const address = field(write, 'Flash address', 18);
     const flashResult = status(files.box, 'Flash result');
     command(write, 'flash', flashResult);
-    command(write, 'remove', files.output);
     const hint = add(files.box, 'p', '', 'ws-secondary');
-    const coverage = status(files.box, 'Offline coverage');
-    command(line(files.box), 'coverage', coverage);
-    const definitions = add(files.box, 'details');
-    add(definitions, 'summary', 'Shipped firmware definitions');
-    const entries = add(definitions, 'ul');
 
     const downloads = section('Kept downloads', 'downloads');
     const storage = add(downloads.box, 'div', '', 'ws-warning');
@@ -249,7 +230,6 @@
     function describe(store) {
       const row = selected(store);
       lists[store].info.textContent = row ? details(store, row) : '';
-      if (store === 'backups') checked.textContent = '';
       if (store === 'files') {
         address.value = '';
         address.placeholder = automatic.includes(row?.kind) ? 'Automatic placement' : 'Address required';
@@ -399,7 +379,6 @@
         request.name && details(targets[action], selected(targets[action])),
         action === 'keep' && join([incoming.name, bytes(incoming.size)]),
         action === 'flash' && (request.place ? 'As supplied at ' + request.place : 'Automatic placement'),
-        action === 'restore' && checked.textContent,
         action === 'updates' && [...lists.downloads.rows.keys()].join(', ')]);
       consequence.textContent = reviews[action][1];
       accept.textContent = join([item.label, risk]);
@@ -416,16 +395,17 @@
     };
 
     async function load(store, ticket) {
+      const snapshot = current;
       const { output } = lists[store];
       output.textContent = 'Loading ' + stores[store][1].toLowerCase() + '…';
       try {
         const data = await current.get(stores[store][0]);
-        if (ticket !== busy) return;
+        if (snapshot !== current || busy !== ticket || destroyed) return;
         if (!Array.isArray(data[store])) throw Error('Missing file list');
         populate(store, data[store]);
         if (store === 'downloads') storage.textContent = data.storage_warning || '';
       } catch (error) {
-        if (ticket === busy) failed(store, error, output);
+        if (!destroyed && snapshot === current && ticket === busy) failed(store, error, output);
       }
     }
 
@@ -481,10 +461,7 @@
       if (jobs[action]) return runBoard(ticket, output);
       if (stores[action]) return load(action, ticket);
       if (action === 'choose') return chooseFile(action, ticket);
-      if (action === 'check') {
-        const data = await current.post('/api/backups/check', request);
-        if (busy === ticket) output.textContent = Object.hasOwn(checks, data.status) ? checks[data.status] : 'Check unconfirmed.';
-      } else if (action === 'inspect' || action === 'keep') {
+      if (action === 'inspect' || action === 'keep') {
         const inspect = action === 'inspect';
         const url = '/api/firmware-files?' + (inspect ? 'inspect=1' : 'name=' + encodeURIComponent(incoming.name));
         const data = await current.firmwareFile(url, request.ref);
@@ -499,16 +476,6 @@
           chosen.textContent = 'Kept as ' + data.name;
           await load('files', ticket);
         }
-      } else if (action === 'coverage') {
-        definitions.hidden = true;
-        entries.replaceChildren();
-        const { coverage } = await current.get('/api/firmware-files?coverage=1');
-        if (busy !== ticket) return;
-        for (const row of coverage) add(entries, 'li', join([row.name, row.id, row.status || unknown, row.reason]));
-        definitions.hidden = !coverage.length;
-        definitions.open = true;
-        output.textContent = coverage.filter(row => row.status === 'Verified offline').length +
-          ' of ' + coverage.length + ' definitions verified offline.';
       } else if (action === 'updates') {
         releases.replaceChildren();
         const data = await current.post('/api/firmware-updates', {});
@@ -517,7 +484,7 @@
         for (const name of data.unknown) add(releases, 'li', name + ' · Firmware unknown');
         output.textContent = releases.children.length ? data.firmwares.filter(row => row.current === true).length +
           ' of ' + data.firmwares.length + ' known releases current.' : 'No firmware kept.';
-      } else if (['delete', 'remove', 'forget'].includes(action)) {
+      } else if (action === 'forget') {
         const store = targets[action];
         const data = await current.remove(stores[store][0] + '/' + encodeURIComponent(request.name));
         if (busy !== ticket) return;
@@ -540,8 +507,7 @@
         populate(action, []);
         if (action === 'downloads') storage.textContent = '';
       }
-      if (action === 'check' && error?.status === 404) output.textContent = checks.missing;
-      else if (error?.status === 429) output.textContent = 'Request limit reached. Try again later.';
+      if (error?.status === 429) output.textContent = 'Request limit reached. Try again later.';
       else if (error?.status === 409) output.textContent = 'Busy or refused. Refresh before retrying.';
       else if (jobs[action] && action !== 'backup') {
         output.textContent = join([device.port, 'Uncertain write. Check the board before retrying.']);
@@ -575,9 +541,7 @@
       label.value = address.value = '';
       for (const store of Object.keys(stores)) populate(store, []);
       for (const el of body.querySelectorAll('[role=status], [role=alert]')) el.textContent = '';
-      entries.replaceChildren();
       releases.replaceChildren();
-      definitions.hidden = true;
       identity.textContent = '';
     }
 
@@ -619,6 +583,10 @@
       render();
       for (const store of Object.keys(stores)) {
         if (next.revision !== current.revision || body.hidden || destroyed) return;
+        if (store === 'files') {
+          if (current.get) await load(store, busy);
+          continue;
+        }
         const reason = draft(store);
         if (typeof reason === 'string') lists[store].output.textContent = reason;
         else await invoke(store);

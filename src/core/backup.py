@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import os
 import time
-from typing import Optional
+from typing import Callable, Optional
 
 from src.core import kept_files
 from src.core.flash_core import _sha256_file
@@ -89,11 +89,24 @@ def path_of(name: str) -> Optional[str]:
     return _STORE.path_of(name)
 
 
-def delete(name: str) -> bool:
+def check(name: str) -> str:
+    """Check one store entry without returning paths or digests."""
+    try:
+        path = path_of(name)
+        if path is None:
+            return "missing"
+        if os.path.islink(path + ".meta"):
+            return "unreadable"
+        return verify_backup_integrity(path)["status"]
+    except (OSError, UnicodeError):
+        return "unreadable"
+
+
+def delete(name: str, *, guard: Callable[[], None] | None = None) -> bool:
     """Remove the backup called *name* from the store, and its sidecar. False when the store has
     no such backup. Raises ``NotDeleted`` when the system does not let the file go, as Windows
     does while it is written back to a board. The sidecar stays with it then."""
-    return _STORE.delete(name, ".meta")
+    return _STORE.delete(name, ".meta", guard=guard)
 
 
 def list_backups(backup_dir: Optional[str] = None):
@@ -105,7 +118,7 @@ def list_backups(backup_dir: Optional[str] = None):
 
     backups = []
     for f in sorted(os.listdir(d)):
-        if not f.endswith(".bin"):
+        if not f.endswith(".bin") or ":" in f or kept_files.is_device_name(f):
             continue
         path = os.path.join(d, f)
         if not os.path.isfile(path) or os.path.islink(path):
@@ -114,8 +127,12 @@ def list_backups(backup_dir: Optional[str] = None):
             size = os.path.getsize(path)
         except OSError:
             continue
-        meta = {"file": f, "path": path, "size": size}
-        meta.update(_read_meta(path))
+        try:
+            meta = _read_meta(path)
+        except UnicodeError:
+            meta = {}
+        # A sidecar cannot change which file this entry names.
+        meta.update(file=f, path=path, size=size)
         backups.append(meta)
     return backups
 
@@ -141,7 +158,7 @@ def _read_meta(backup_path: str) -> dict:
     """
     meta: dict = {}
     meta_path = backup_path + ".meta"
-    if os.path.isfile(meta_path):
+    if not os.path.islink(meta_path) and os.path.isfile(meta_path):
         try:
             with open(meta_path, encoding="utf-8") as mf:
                 for line in mf:

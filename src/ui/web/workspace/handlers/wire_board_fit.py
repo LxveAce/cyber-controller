@@ -5,8 +5,8 @@ from dataclasses import asdict
 
 from flask import abort, current_app, request, session
 
+from src.core import firmware_coverage
 from src.core.toolkit import board_match, skid_release
-from src.ui.web import firmware_files_api
 
 from ..kit.registry import _unique_keys
 from .wire_reports import _report
@@ -78,7 +78,7 @@ def bind(services):
         data = call.request
         source = data["source"]
         if source == "catalogue":
-            return {"catalogue": catalogue(call), "coverage": firmware_files_api._offline_coverage()}
+            return {"catalogue": catalogue(call), "coverage": firmware_coverage.offline_coverage()}
 
         reference = _manifest(data["reference"])
         candidate = _manifest(data["candidate"])

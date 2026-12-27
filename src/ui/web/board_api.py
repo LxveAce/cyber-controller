@@ -21,7 +21,6 @@ named stays open to a signed-in session: the file says what it is, and every che
 """
 from __future__ import annotations
 
-import os
 import secrets
 from dataclasses import dataclass
 from typing import Any, Callable
@@ -398,16 +397,7 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
         name = sent("name").get("name")
         if not name or any(char in name for char in ("/", "\\", ":", "\0")):
             return jsonify({"error": "Choose a saved backup by name."}), 400
-        try:
-            path = flash_backups.path_of(name)
-            if path is None:
-                status = "missing"
-            elif os.path.islink(path + ".meta"):
-                status = "unreadable"
-            else:
-                status = flash_backups.verify_backup_integrity(path)["status"]
-        except (OSError, UnicodeError):
-            status = "unreadable"
+        status = flash_backups.check(name)
         return jsonify({"status": status}), 404 if status == "missing" else 200
 
     @app.route("/api/backups/<name>", methods=["DELETE"])

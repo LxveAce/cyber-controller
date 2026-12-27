@@ -25,6 +25,7 @@ from src import app  # noqa: E402
 from src.core import (  # noqa: E402
     downloads,
     firmware_artifact,
+    firmware_coverage,
     flash_core,
     install,
     kept_files,
@@ -46,7 +47,7 @@ from src.security import (  # noqa: E402
     vault,
     web_lockout,
 )
-from src.ui.web import firmware_files_api, map_files_api  # noqa: E402
+from src.ui.web import map_files_api  # noqa: E402
 
 RECORD = json.loads((Path(__file__).parent / "data_paths.json").read_text(encoding="utf-8"))
 ROOT_NAME = RECORD["root"]
@@ -97,10 +98,10 @@ def _offline_check_folder() -> Path:
         raise firmware_artifact.FirmwareArtifactError
 
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(firmware_files_api.profile_loader, "why_no_file", lambda _profile: None)
-        patch.setattr(firmware_files_api, "_payload_pins", lambda _profile: {"a.bin": "0" * 64})
+        patch.setattr(firmware_coverage.profile_loader, "why_no_file", lambda _profile: None)
+        patch.setattr(firmware_coverage, "_payload_pins", lambda _profile: {"a.bin": "0" * 64})
         patch.setattr(firmware_artifact, "_assert_no_symlink_ancestors", stop)
-        firmware_files_api._payload_status({"resolver": "pinned_release"})
+        firmware_coverage._payload_status({"resolver": "pinned_release"})
     folder, = asked
     return folder
 
