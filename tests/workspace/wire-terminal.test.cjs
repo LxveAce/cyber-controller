@@ -2,7 +2,7 @@
 
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const {open} = require("./serial-peer.cjs");
+const {open, stopWhile} = require("./serial-peer.cjs");
 
 const ours = id => id.startsWith("terminal.") || id.startsWith("inventory.terminal");
 
@@ -49,8 +49,16 @@ test("Inventory opens the dock's terminal on a board, which shows its lines and 
 
     // A labelled line waits for the person, then for the shell's review.
     await input.fill("attack -t deauth");
-    await input.press("Enter");
+    await stopWhile(rig, "terminal.reading", () => input.press("Enter"));
+    await input.and(page.locator(":enabled")).waitFor();
     const proceed = pane.getByRole("button", {name: "Review and send · TX · lab-only"});
+    assert.ok(await proceed.isHidden());
+    await input.press("Enter");
+    await proceed.waitFor();
+    await page.route("**/api/broadcast/intent", route => route.fulfill({json: {}}), {times: 1});
+    await page.keyboard.press("Control+Shift+F12");
+    assert.ok(await proceed.isHidden());
+    await input.press("Enter");
     await proceed.waitFor();
     assert.match(await pane.locator(".dock-review pre").textContent(), /CONTROLLED-LAB-ONLY WARNING/);
     assert.deepEqual(await rig.wire("COM7"), ["scanall\n"]);
@@ -126,7 +134,7 @@ test("Inventory opens the dock's terminal on a board, which shows its lines and 
       ["inventory.terminalPort", {port: "COM7"}],
       ["terminal.reading", {port: "COM7", command: "scanall"}],
       ["terminal.line", {port: "COM7", command: "scanall"}],
-      ["terminal.reading", {port: "COM7", command: "attack -t deauth"}],
+      ...Array(3).fill(["terminal.reading", {port: "COM7", command: "attack -t deauth"}]),
       ["terminal.lineLab", {port: "COM7", command: "attack -t deauth"}],
       ["terminal.reading", {port: "COM7", command: "attack -t deauth"}],
       ["terminal.lineLab", {port: "COM7", command: "attack -t deauth"}],
@@ -137,5 +145,15 @@ test("Inventory opens the dock's terminal on a board, which shows its lines and 
       ["terminal.line", {port: "COM7", command: "scanall"}],
       ["inventory.terminalPort", {port: "COM7"}],
     ]);
+    const sentBeforeStop = await rig.wire("COM7");
+    const start = () => input.press("Enter");
+    await input.fill("stopscan");
+    await stopWhile(rig, "terminal.reading", start);
+    await input.and(page.locator(":enabled")).waitFor();
+    assert.deepEqual(await rig.wire("COM7"), sentBeforeStop);
+    assert.match(await message.textContent(), /Not sent.*Cancelled/);
+    await stopWhile(rig, "terminal.line", start);
+    await message.getByText("Sent to COM7.").waitFor();
+    assert.deepEqual(await rig.wire("COM7"), [...sentBeforeStop, "stopscan\n"]);
     assert.deepEqual(errors, []);
   });

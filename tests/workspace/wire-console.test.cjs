@@ -2,7 +2,7 @@
 
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const {open} = require("./serial-peer.cjs");
+const {open, stopWhile} = require("./serial-peer.cjs");
 
 test("Operate / Console lists the board's commands, sends lines through the door and files replies under each",
   {timeout: 90000}, async t => {
@@ -52,8 +52,16 @@ test("Operate / Console lists the board's commands, sends lines through the door
     // A labelled command shows the route's words and goes only after the review. Until it
     // is sent its entry says so, and a cancelled one is "Not sent".
     await input.fill("attack -t deauth");
-    await input.press("Enter");
+    await stopWhile(rig, "console.reading", () => input.press("Enter"));
+    await input.and(page.locator(":enabled")).waitFor();
     const proceed = panel.getByRole("button", {name: "Review and send · TX · lab-only"});
+    assert.ok(await proceed.isHidden());
+    await input.press("Enter");
+    await proceed.waitFor();
+    await page.route("**/api/broadcast/intent", route => route.fulfill({json: {}}), {times: 1});
+    await page.keyboard.press("Control+Shift+F12");
+    assert.ok(await proceed.isHidden());
+    await input.press("Enter");
     await proceed.waitFor();
     const lab = () => transcript.locator(".console-entry").filter({hasText: "attack -t deauth"}).last();
     assert.equal(await badge(lab()).textContent(), "Typed");
@@ -136,7 +144,7 @@ test("Operate / Console lists the board's commands, sends lines through the door
       ["console.commands", {port: "COM7"}],
       ["console.reading", {port: "COM7", command: "scanall"}],
       ["console.send", {port: "COM7", command: "scanall"}],
-      ["console.reading", {port: "COM7", command: "attack -t deauth"}],
+      ...Array(3).fill(["console.reading", {port: "COM7", command: "attack -t deauth"}]),
       ["console.reading", {port: "COM7", command: "attack -t deauth"}],
       ["console.sendLab", {port: "COM7", command: "attack -t deauth"}],
       ["console.sendLab", {port: "COM7", command: "attack -t deauth"}],
@@ -147,5 +155,15 @@ test("Operate / Console lists the board's commands, sends lines through the door
       ["console.send", {port: "COM7", command: "scanall"}],
       ["console.reading", {port: "COM8", command: "attack -t deauth"}],
     ]);
+    const sentBeforeStop = await rig.wire("COM7");
+    const start = () => input.press("Enter");
+    await input.fill("stopscan");
+    await stopWhile(rig, "console.reading", start);
+    await input.and(page.locator(":enabled")).waitFor();
+    assert.deepEqual(await rig.wire("COM7"), sentBeforeStop);
+    assert.match(await status.textContent(), /Not sent.*Cancelled/);
+    await stopWhile(rig, "console.send", start);
+    await status.getByText("Sent to COM7.").waitFor();
+    assert.deepEqual(await rig.wire("COM7"), [...sentBeforeStop, "stopscan\n"]);
     assert.deepEqual(errors, []);
   });

@@ -556,12 +556,15 @@
     review.hidden = true;
     const words = add(review, "pre", "", "ws-warning");
     const proceed = button(review, "", () => go());
-    const cancel = button(review, "Cancel", () => {
+    function cancelReview() {
+      if (!held) return;
       held = null;
       review.hidden = true;
       message.textContent = "Not sent. Cancelled.";
       draw();
-    });
+    }
+    button(review, "Cancel", cancelReview);
+    doc.addEventListener("cancelConfirmation", cancelReview);
     const history = [];
     let back = 0;
     let board = null;
@@ -624,7 +627,12 @@
       review.hidden = true;
       draw();
       try {
+        const confirmation = WorkspaceRoutes.confirmationSignal(doc);
         const reading = await door.read(context, TERMINAL.read, port, command);
+        if (confirmation.aborted) {
+          message.textContent = "Not sent. Cancelled.";
+          return;
+        }
         if (!reading) {
           message.textContent = door.refusal();
           return;
@@ -698,6 +706,7 @@
         draw();
       },
       destroy() {
+        doc.removeEventListener("cancelConfirmation", cancelReview);
         stop();
         detach?.();
       }

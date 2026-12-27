@@ -87,13 +87,15 @@
     review.hidden = true;
     const words = add(review, "pre", "", "ws-warning");
     const proceed = button(review, "", () => go());
-    button(review, "Cancel", () => {
-      if (held) settle(held.entry, "Not sent", "Not sent. Cancelled.");
+    function cancelReview() {
+      if (!held) return;
+      settle(held.entry, "Not sent", "Not sent. Cancelled.");
       held = null;
       review.hidden = true;
       status.textContent = "Not sent. Cancelled.";
       draw();
-    });
+    }
+    button(review, "Cancel", cancelReview);
 
     function why() {
       return pending ? "Waiting for the reply." : !board ? "Choose a board in the device picker."
@@ -236,8 +238,13 @@
       review.hidden = true;
       draw();
       try {
+        const confirmation = WorkspaceRoutes.confirmationSignal(doc);
         const reading = await door.read(current, READ, port, command);
         if (closed) return;
+        if (confirmation.aborted) {
+          status.textContent = "Not sent. Cancelled.";
+          return;
+        }
         if (!reading) {
           status.textContent = door.refusal();
           return;
@@ -318,6 +325,7 @@
       off(load, status.textContent);
       return {update(next) { context = next; }, unmount() { root.replaceChildren(); }};
     }
+    doc.addEventListener("cancelConfirmation", cancelReview);
     const stop = adapter.watch(adopt);
     return {
       update(next) {
@@ -326,6 +334,7 @@
       },
       unmount() {
         closed = true;
+        doc.removeEventListener("cancelConfirmation", cancelReview);
         stop();
         detach?.();
         root.replaceChildren();

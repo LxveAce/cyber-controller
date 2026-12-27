@@ -165,4 +165,21 @@ async function open(t, start) {
   };
 }
 
-module.exports = {open};
+async function stopWhile(rig, id, press) {
+  const {page} = rig;
+  let asked, release;
+  const started = new Promise(resolve => { asked = resolve; });
+  const held = new Promise(resolve => { release = resolve; });
+  page.hold = event => event.id === id ? (asked(), held) : null;
+  await page.route("**/api/broadcast/intent", route => {
+    assert.equal(route.request().postDataJSON().verb, "stop_all");
+    return route.fulfill({json: {}});
+  }, {times: 1});
+  await press();
+  await started;
+  await page.keyboard.press("Control+Shift+F12");
+  page.hold = null;
+  release();
+}
+
+module.exports = {open, stopWhile};
