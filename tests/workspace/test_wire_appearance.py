@@ -1,15 +1,17 @@
 """Exercise the installed commands and serve the same Flask client to the offline UI test."""
 
 import json
+import sqlite3
 import sys
-from contextlib import contextmanager, redirect_stderr
+from contextlib import closing, contextmanager, redirect_stderr
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
-from src.ui.web.workspace.kit import persistence
+from src.core.device_manager import DeviceManager
+from src.ui.web.workspace.kit import bindings, persistence, routes
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
 
 PAGE = "/work/settings/appearance"
@@ -40,8 +42,31 @@ def desktop(tmp_path):
         yield opened
 
 
-def document(client):
-    _, boot, _ = bootstrap(client, PAGE)
+@contextmanager
+def profiles(root):
+    with (
+        patch.object(DeviceManager, "send_text", side_effect=AssertionError) as text,
+        patch.object(DeviceManager, "send_bytes", side_effect=AssertionError) as binary,
+        patch.object(DeviceManager, "send_interrupt", side_effect=AssertionError) as interrupt,
+        workspace(root) as (app, first, headers),
+    ):
+        second = app.test_client()
+        with first.session_transaction() as source, second.session_transaction() as other:
+            other.update(source)
+            other.update(user="second", csrf="second-session")
+        yield app, [(first, headers), (second, {"X-CSRF-Token": "second-session"})]
+    for boundary in (text, binary, interrupt):
+        boundary.assert_not_called()
+
+
+@pytest.fixture
+def two_profiles(tmp_path):
+    with profiles(tmp_path) as opened:
+        yield opened
+
+
+def document(client, page=PAGE):
+    _, boot, _ = bootstrap(client, page)
     registry = client.get(COMMANDS).json
     assert "fixture" not in boot["capabilities"]
     return dict(documentId=boot["documentId"], registryRevision=registry["revision"],
@@ -61,14 +86,10 @@ def reviewed(client, headers, doc, name, data):
     return send(client, headers, doc, name, data, challenge.json["decision"])
 
 
-def test_two_users_restore_their_own_display_and_layout(desktop):
-    app, first, headers = desktop
-    second = app.test_client()
-    with first.session_transaction() as source, second.session_transaction() as other:
-        other.update(source)
-        other.update(user="reader", csrf="second-session")
-    profiles = [(first, headers, LIGHT, 0.41), (second, {"X-CSRF-Token": "second-session"}, DARK, 0.57)]
-    for client, csrf, display, ratio in profiles:
+def test_two_users_restore_their_own_display_and_layout(two_profiles):
+    _, ((first, headers), (second, other)) = two_profiles
+    users = [(first, headers, LIGHT, 0.41), (second, other, DARK, 0.57)]
+    for client, csrf, display, ratio in users:
         doc = document(client)
         assert send(client, csrf, doc).json["result"]["revision"] == 0
         assert reviewed(client, csrf, doc, "save", display).status_code == 200
@@ -80,7 +101,7 @@ def test_two_users_restore_their_own_display_and_layout(desktop):
             actual = client.get(STATE).json
             assert result == {"revision": actual["revision"],
                               **{k: actual["state"][k] for k in ("theme", "density", "layouts")}}
-    for client, csrf, display, ratio in profiles:
+    for client, csrf, display, ratio in users:
         restored = send(client, csrf, document(client)).json["result"]
         assert restored == dict(revision=3, theme=display["theme"], density=display["density"],
                                 layouts={"inventory": {"ratios": {"details": ratio}},
@@ -206,6 +227,63 @@ def test_hidden_references_are_never_overwritten(desktop):
     assert client.get(STATE).json["state"]["selection"] == {}
     assert reviewed(client, headers, doc, "save", dict(LIGHT, density="touch", revision=1)).status_code == 403
     assert client.get(STATE).json["revision"] == 1
+
+
+def test_old_requests_are_refused_without_opening_workspace_views(two_profiles):
+    app, ((client, headers), _) = two_profiles
+    doc = document(client, "/work/settings/preferences")
+    before = client.get(STATE).json
+    requests = {
+        "preferences.discard": {},
+        "preferences.save": {"changes": json.dumps(LIGHT)},
+    }
+    assert requests.keys().isdisjoint(client.get(COMMANDS).json["disabled"])
+    with patch.dict(app.view_functions, {
+        "workspace.read_workspace": pytest.fail,
+        "workspace.save_workspace": pytest.fail,
+    }):
+        for revision in ("old", doc["registryRevision"]):
+            for command, data in requests.items():
+                event = dict(doc, registryRevision=revision, id=command, request=data)
+                reply = client.post(INVOKE, headers=headers, json=event)
+                assert reply.status_code == 403
+                assert reply.json["refused"] is True and reply.json["code"] == "denied"
+                assert reply.json["error"] == "Command unavailable."
+                assert "decision" not in reply.json and "result" not in reply.json
+    assert client.get(STATE).json == before
+
+
+def test_only_appearance_owns_display_changes():
+    installed = bindings.catalogue(routes.ROOT).bind(None)
+    assert {"preferences.discard", "preferences.save"}.isdisjoint(installed)
+    assert {"appearance.reload", "appearance.save", "appearance.layout"} <= installed.keys()
+
+
+@pytest.mark.parametrize("invalid", [True, False])
+def test_corrupt_or_filtered_settings_are_neither_exposed_nor_replaced(two_profiles, tmp_path, invalid):
+    _, (profile, other) = two_profiles
+    client, _ = profile
+    state = client.get(STATE).json["state"]
+    if invalid:
+        state.update(theme="invalid-import", density=["compact"])
+    else:
+        state.update(page="inventory", selection={"device": "missing-device"})
+    with client.session_transaction() as session:
+        user = session["user"]
+    with closing(sqlite3.connect(tmp_path / "workspace.sqlite3")) as db, db:
+        db.execute("INSERT INTO workspace VALUES (?, 1, 4, ?)", (user, json.dumps(state)))
+        db.commit()
+        doc = document(client)
+        response = send(*profile, doc)
+        assert response.status_code == (503 if invalid else 200)
+        assert "invalid-import" not in response.text and "missing-device" not in response.text
+        display = dict(theme="light", density="compact", revision=4)
+        token = send(*profile, doc, "save", display).json["decision"]
+        answer = send(*profile, doc, "save", display, token)
+        assert answer.status_code == (503 if invalid else 403)
+        assert db.execute("SELECT body FROM workspace WHERE user=?", (user,)).fetchone() == (
+            json.dumps(state),)
+    assert send(*other, document(other[0])).json["result"]["revision"] == 0
 
 
 if __name__ == "__main__":
