@@ -3,12 +3,6 @@
 
   const operations = ['update', 'backup', 'restore', 'erase', 'wipe'];
   const consequences = {
-    'flipper.install': 'Download and verify about 65 MB, then install qFlipper on this computer.',
-    'flipper.update': 'Official firmware replaces any custom firmware on the Flipper.',
-    'flipper.backup': 'Save internal storage in the selected local folder.',
-    'flipper.restore': 'Restoring this backup can overwrite files in internal storage.',
-    'flipper.erase': 'Erase internal storage and keep the firmware. Back up first.',
-    'flipper.wipe': 'Erase all MCU flash. The Flipper will need a firmware reinstall.',
     'orbic.install': 'Install rayhunter on the Orbic? This adds a background service and reboots the hotspot.',
   };
   const caution = 'Analyzer warnings can be false positives. They do not prove an IMSI catcher is present or identify an operator.';
@@ -75,7 +69,7 @@
   }
 
   function mount(host, context) {
-    const { documentId, get, post, pickFolder, openDashboard, saveHtml } = context;
+    const { documentId, get, post, openDashboard, saveHtml } = context;
     const doc = host.ownerDocument;
     let current, registry, data, pending, bar, source, report, denied;
     let destroyed = false;
@@ -121,9 +115,8 @@
 
     const flipper = panel('Flipper Zero');
     const tool = add(flipper.body, 'strong');
-    buttons(flipper.body, ['flipper.status', 'flipper.install']);
+    buttons(flipper.body, ['flipper.status']);
     const hint = add(flipper.body, 'p', '', 'ws-secondary');
-    buttons(flipper.body, operations.map(op => 'flipper.' + op));
     const orbic = panel('Orbic / rayhunter');
     add(orbic.body, 'strong', 'IMSI-catcher detector');
     buttons(orbic.body, ['orbic.status', 'orbic.refresh', 'orbic.dashboard', 'orbic.snapshot']);
@@ -189,12 +182,8 @@
       if (current.connected === false) return 'Reconnect to check the accessory.';
       if (Object.hasOwn(consequences, action)) {
         if (!post || !context.stopAll) return 'Device handler unavailable.';
-        if (action === 'flipper.install') return data.qflipper?.can_provision === true
-          ? '' : 'Automatic installation unavailable. Check qFlipper.';
-        if (action === 'orbic.install') return data.rayhunter?.installer_present === true ||
-          data.rayhunter?.can_provision === true ? '' : 'Installer availability unknown. Check status.';
-        if (['flipper.backup', 'flipper.restore'].includes(action) && !pickFolder) return 'Folder picker unavailable.';
-        return operationReason(data, action.split('.')[1]);
+        return data.rayhunter?.installer_present === true || data.rayhunter?.can_provision === true
+          ? '' : 'Installer availability unknown. Check status.';
       }
       if (action === 'orbic.dashboard' || action === 'orbic.snapshot') {
         if (data.rayhunter?.status?.running !== true) return 'Check that rayhunter is running.';
@@ -242,8 +231,7 @@
       for (const [action, button] of commands) {
         const item = registry.commands.find(entry => entry.id === button.dataset.command);
         button.hidden = !item || !item.roles.includes(current.role) || !item.hosts.includes(current.host)
-          || (action === 'orbic.status' && !!rayhunter) || (action === 'orbic.refresh' && !rayhunter)
-          || (action === 'flipper.install' && !!qflipper?.cli);
+          || (action === 'orbic.status' && !!rayhunter) || (action === 'orbic.refresh' && !rayhunter);
         if (button.hidden) continue;
         const risk = item.confirmation === 'required' ? ' · ' + item.dangerClass.join(' · ') : '';
         button.textContent = item.label + risk;
@@ -267,42 +255,31 @@
       run.replaceChildren();
     }
 
-    function prepare(action, path, log) {
-      const op = action.split('.')[1];
-      const install = op === 'install';
-      const hotspot = action === 'orbic.install';
-      const inputs = hotspot ? { admin_password: '' } : install ? {} : path ? { op, path } : { op };
+    function prepare(action, log) {
+      const inputs = { admin_password: '' };
       const item = resolve(action, inputs);
-      const fields = [];
-      if (!install) fields.push({ id: 'op', label: 'Operation', options: [op] });
-      if (path) fields.push({ id: 'path', label: 'Selected folder', private: true, required: true });
-      if (hotspot) fields.push({ id: 'admin_password', label: 'Orbic admin password', private: true, required: true });
-      const target = hotspot ? 'Orbic RC400L' : install ? 'This computer' : 'Flipper Zero over USB';
+      const fields = [{ id: 'admin_password', label: 'Orbic admin password', private: true, required: true }];
+      const target = 'Orbic RC400L';
       const scope = current.synthetic ? 'Simulation only' : item.label;
-      const consequence = consequences[action] + (hotspot && conflict.textContent ? ' ' + conflict.textContent : '');
+      const consequence = consequences[action] + (conflict.textContent ? ' ' + conflict.textContent : '');
       const title = add(run, 'h2', item.label, 'acc-heading');
       const binding = current;
       let submittedPassword = false;
       const adapter = {
         validate({ inputs }) {
-          return current === binding && !submittedPassword && !reason(action) && resolve(action, inputs) === item &&
-            (!path || inputs.path === path);
+          return current === binding && !submittedPassword && !reason(action) && resolve(action, inputs) === item;
         },
         async submit({ inputs, consent, revision }) {
           if (!consent || current !== binding || resolve(action, inputs) !== item) return;
-          submittedPassword = hotspot;
+          submittedPassword = true;
           const key = { documentId, revision, runId: documentId + '-' + revision + '-' + (++sequence) };
-          const url = hotspot ? '/api/rayhunter/install' : install ? '/api/qflipper/install' : '/api/qflipper/control';
-          const request = !install && op !== 'backup' ? { ...inputs, confirm: true } : inputs;
           const active = bar;
           active.update({ ...key, state: 'running', startedAt: Date.now() });
-          log.textContent = hotspot ? 'Installing rayhunter…' : install ? 'Downloading and verifying qFlipper…'
-            : 'Running ' + op + '… Watch the Flipper screen for prompts.';
+          log.textContent = 'Installing rayhunter…';
           render();
           try {
-            const reply = await post(url, request);
+            const reply = await post('/api/rayhunter/install', inputs);
             if (bar !== active) return;
-            if (!install && reply?.op !== op) throw Error('Unmatched operation');
             if (Array.isArray(reply?.log)) {
               for (const line of reply.log) {
                 const bytes = new TextEncoder().encode(line + '\n');
@@ -341,11 +318,9 @@
         },
       });
       title.scrollIntoView({ block: 'nearest' });
-      if (hotspot) {
-        const password = run.querySelector('input[type="password"]');
-        password.addEventListener('input', () => { submittedPassword = false; }, true);
-        password.focus();
-      } else bar.start();
+      const password = run.querySelector('input[type="password"]');
+      password.addEventListener('input', () => { submittedPassword = false; }, true);
+      password.focus();
     }
 
     function deny() {
@@ -370,21 +345,11 @@
       render();
       try {
         if (Object.hasOwn(consequences, action)) {
-          let path;
-          if (['flipper.backup', 'flipper.restore'].includes(action)) {
-            const confirmation = WorkspaceRoutes.confirmationSignal(doc);
-            path = await pickFolder(action.split('.')[1]);
-            if (pending !== ticket) return;
-            if (confirmation.aborted || !path) {
-              log.textContent = 'Folder selection cancelled.';
-              return;
-            }
-          }
           pending = null;
           render();
           if (returnFocus) opener.focus();
           try {
-            prepare(action, path, log);
+            prepare(action, log);
           } catch {
             clearRun();
             log.textContent = 'Request unavailable. Check the command and access settings.';

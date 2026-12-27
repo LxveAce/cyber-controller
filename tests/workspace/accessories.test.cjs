@@ -10,7 +10,7 @@ const manifest = require(path.join(workspace, 'pages/devices/accessories.json'))
 const { createRegistry } = require(path.join(workspace, 'kit/registry.js'));
 const operations = ['update', 'backup', 'restore', 'erase', 'wipe'];
 const catalog = {
-  handlers: ['flipper.status', 'flipper.install', ...operations.map(op => 'flipper.' + op),
+  handlers: ['flipper.status',
     'orbic.status', 'orbic.refresh', 'orbic.snapshot', 'orbic.dashboard', 'orbic.install',
     'orbic.report', 'orbic.export'].map(key => 'accessories.' + key),
   pages: ['accessories'], roles: ['operator', 'viewer'], contexts: ['document'], capabilities: ['madeHere'],
@@ -33,7 +33,7 @@ const online = { flipperConnected: true, qflipper: tools, localReport,
   rayhunter: { installer_present: true, status: { running: true, reachable: true, version: '0.12.0' },
     conflict: { conflict: true } } };
 
-test('registry classifies every operation and restricts writes, dashboard and local folders', () => {
+test('legacy registry keeps status and restricts the Orbic installer and dashboard', () => {
   assert.equal(manifest.slug, 'accessories');
   const registry = createRegistry(snapshot, catalog);
   const current = { documentId: 'a', revision: 1, context: 'document', host: 'browser',
@@ -44,17 +44,6 @@ test('registry classifies every operation and restricts writes, dashboard and lo
     assert.equal(item.confirmation, item.dangerClass.includes('READ') ? 'none' : 'required');
     assert.equal(!registry.reason(item.id, current),
       item.confirmation === 'none' && !item.id.endsWith('.dashboard'));
-  }
-  for (const op of operations) {
-    const id = 'accessories.flipper.' + op;
-    const folder = ['backup', 'restore'].includes(op);
-    const event = { id, documentId: 'a', registryRevision: 'sample', revision: 1,
-      request: folder ? { op, path: 'synthetic-folder' } : { op } };
-    const operator = { ...current, role: 'operator' };
-    assert.deepEqual(registry.resolve(event, operator).dangerClass,
-      ['erase', 'wipe'].includes(op) ? ['ERASES'] : ['WRITES']);
-    assert.throws(() => registry.resolve({ ...event, revision: 0 }, operator), /stale/);
-    if (folder) assert.match(registry.reason(id, { ...operator, capabilities: {} }), /computer/);
   }
 });
 
@@ -129,7 +118,7 @@ test('offline workspace, keyboard, commands, revocation and layout', async t => 
         } });
         const context = { ...initial, registry: CCCommandRegistry.createRegistry(snapshot, catalog),
           emit: event => events.push(event), stopAll: frame.requestStop,
-          pickFolder: async () => window.folder || 'synthetic-folder', openDashboard: () => calls.push('dashboard'),
+          openDashboard: () => calls.push('dashboard'),
           async saveHtml(name, html) {
             window.exports.push({ name, html });
             if (window.writing) await new Promise(resolve => { window.saved = resolve; });
@@ -169,7 +158,7 @@ test('offline workspace, keyboard, commands, revocation and layout', async t => 
       assert.deepEqual(await page.evaluate(() => calls), []);
       assert.match(await content.innerText(), /Disconnected/);
       assert.match(await content.innerText(), /Capabilities unknown/);
-      assert.ok(await button('flipper.wipe').isDisabled());
+      assert.equal(await button('flipper.wipe').count(), 0);
       await button('flipper.status').focus();
       await press('Tab');
       assert.equal(await focus(), 'Check status');
@@ -212,38 +201,6 @@ test('offline workspace, keyboard, commands, revocation and layout', async t => 
       assert.equal(await page.evaluate(() => window.exports.length), 2);
       await page.locator('#hide-results').click();
       await page.evaluate(() => change(2));
-      await button('flipper.wipe').focus();
-      await press('Enter');
-      assert.equal(await focus(), 'Cancel');
-      await press('Shift+Tab');
-      assert.equal(await focus(), 'STOP ALL');
-      await press('Escape');
-      assert.match(await focus(), /Wipe MCU flash/);
-      await press('Enter');
-      await press('Control+Shift+F12');
-      assert.equal(await content.locator('dialog[open]').count(), 0);
-      assert.deepEqual(await page.evaluate(() => calls.filter(c => c === 'stop' || Array.isArray(c))), ['stop', 'stop', 'stop']);
-      await page.locator('#hide-results').click();
-      for (const op of ['backup', 'restore']) {
-        await page.evaluate(() => {
-          window.folder = new Promise(resolve => { window.choose = resolve; });
-        });
-        await button('flipper.' + op).click();
-        await press('Control+Shift+F12');
-        await page.evaluate(() => { choose('synthetic-folder'); window.folder = null; });
-        assert.equal(await content.locator('dialog[open]').count(), 0);
-        assert.match(await content.innerText(), /Folder selection cancelled/);
-        await page.locator('#hide-results').click();
-      }
-      for (const op of operations) {
-        await button('flipper.' + op).click();
-        assert.equal(await focus(), 'Cancel');
-        await press('Tab');
-        await press('Enter');
-        assert.deepEqual(await page.evaluate(() => calls.at(-1)),
-          ['/api/qflipper/control', op, op !== 'backup']);
-        if (op !== 'backup') assert.match(await content.innerText(), /Uncertain write/);
-      }
       await button('orbic.install').click();
       await page.getByLabel('Orbic admin password').fill('example-only');
       await press('Control+Enter');
@@ -253,15 +210,11 @@ test('offline workspace, keyboard, commands, revocation and layout', async t => 
       await press('Enter');
       assert.equal(await page.evaluate(() => calls.at(-1)[0]), '/api/rayhunter/install');
       assert.doesNotMatch(await page.evaluate(() => JSON.stringify(events) + document.body.innerText),
-        /example-only|synthetic-folder/);
-      await page.evaluate(() => change(3, { qflipper: { gui: true, can_provision: true } }));
-      await button('flipper.install').click();
-      await press('Tab');
-      await press('Enter');
-      assert.equal(await page.evaluate(() => calls.at(-1)[0]), '/api/qflipper/install');
-      assert.match(await content.innerText(), /Synthetic output/);
-      await page.evaluate(() => change(4));
-      await button('flipper.erase').click();
+        /example-only/);
+      await button('orbic.install').click();
+      await page.getByLabel('Orbic admin password').fill('example-only');
+      await press('Control+Enter');
+      assert.equal(await focus(), 'Cancel');
       await page.evaluate(() => change(5));
       assert.equal(await content.locator('dialog[open]').count(), 0);
       await page.evaluate(() => { window.delay = true; view.invoke('orbic.refresh'); });

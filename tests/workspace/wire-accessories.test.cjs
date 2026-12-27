@@ -64,21 +64,22 @@ test("keyboard and page reads reach the signed-in Flask app once per action", {t
   page.on("pageerror", e => errors.push(e.message));
   await require("./workspace-route.cjs")(page, "http://localhost", async route => {
     const request = route.request();
-    const {origin, pathname: path} = new URL(request.url());
+    const {origin, pathname: path, search} = new URL(request.url());
     if (origin !== "http://localhost" || !(path.startsWith("/work/assets/") ||
-        ["/work/devices/accessories", "/api/work/commands", "/api/work/invoke"].includes(path))) {
+        ["/work/devices/accessories", "/api/work/commands", "/api/work/invoke", "/api/work/describe"].includes(path))) {
       errors.push(path);
       return route.abort();
     }
     const headers = Object.fromEntries(Object.entries(request.headers()).filter(([name]) =>
-      ["x-workspace-document", "x-csrf-token", "content-type"].includes(name)));
+      ["x-workspace-document", "x-workspace-request", "x-csrf-token", "content-type"].includes(name)));
     const data = request.postData();
-    if (data) posts.push(JSON.parse(data));
-    child.stdin.write(JSON.stringify({method: request.method(), path, headers, data}) + "\n");
+    const event = data && JSON.parse(data);
+    if (event) posts.push(event);
+    child.stdin.write(JSON.stringify({method: request.method(), path: path + search, headers, data}) + "\n");
     const reply = await replies.next();
     if (reply.done) return route.abort();
     const response = JSON.parse(reply.value);
-    if (data) posts.at(-1).response = response;
+    if (event) event.response = response;
     await route.fulfill(response);
   });
   await page.goto("http://localhost/work/devices/accessories");
@@ -89,7 +90,12 @@ test("keyboard and page reads reach the signed-in Flask app once per action", {t
   assert.equal(await panel.count(), 1);
   assert.equal(await page.getByRole("button", {name: "Review saved reports"}).count(), 1);
   const boot = JSON.parse(await page.locator("#workspace-config").textContent())[0];
-  let deliveries = 0;
+  await page.waitForLoadState("networkidle");
+  assert.deepEqual(errors, []);
+  assert.equal(posts[0]?.response?.status, 200, JSON.stringify(posts.map(e => [e.id, e.response?.body])));
+  assert.match(await page.locator('[data-result="accessories.flipper.backups"]').innerText(), /No backups saved here/);
+  assert.deepEqual(posts.map(e => e.id), ["accessories.flipper.backups"]);
+  let deliveries = 1;
   async function read(id, perform) {
     const changed = page.evaluate(() => new Promise(resolve => {
       document.querySelector("#document").addEventListener("result", e => resolve(e.detail), {once: true});
@@ -184,6 +190,8 @@ test("keyboard and page reads reach the signed-in Flask app once per action", {t
     oldButton.click();
   });
   assert.equal(await panel.count(), 0);
-  assert.equal(posts.length, deliveries + 1);
+  assert.deepEqual(posts.slice(deliveries).map(e => e.id),
+    ["accessories.flipper.backups", "accessories.capabilities"]);
+  assert.equal(posts.length, deliveries + 2);
   assert.deepEqual(errors, []);
 });

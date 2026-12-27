@@ -5,5 +5,5 @@
 DECLARED = (
     "calculator", "machine_settings", "specimen", "update_upkeep", "update_install", "upload_keys",
     "readiness", "drivefiles", "positioning", "scanner_nodes", "notices",
-    "problemreport", "boardfiles", "meshradio", "usb_listener",
+    "problemreport", "boardfiles", "meshradio", "usb_listener", "flippercare",
 )

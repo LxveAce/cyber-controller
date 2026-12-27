@@ -1618,14 +1618,18 @@ def create_app(
         into CC's tools directory. Elsewhere return install instructions. This click authorizes
         the roughly 65 MB download. Fetch nothing before it.
         """
-        from src.core import qflipper_tool
         _audit("qflipper_install", user=session.get("user"))
+        answer = _install_qflipper()
+        return jsonify(answer), 200 if answer["ok"] else 502
+
+    def _install_qflipper():
+        from src.core import qflipper_tool
         log_lines: list[str] = []
         try:
             cli = qflipper_tool.provision_qflipper(on_line=lambda line: log_lines.append(str(line)))
-        except Exception as exc:  # noqa: BLE001 — surface the honest failure, install nothing
-            return jsonify({"ok": False, "error": str(exc), "log": log_lines}), 502
-        return jsonify({"ok": True, "cli": cli, "log": log_lines})
+        except Exception as exc:  # noqa: BLE001 — keep the older page's failure details
+            return {"ok": False, "error": str(exc), "log": log_lines}
+        return {"ok": True, "cli": cli, "log": log_lines}
 
     @app.route("/api/qflipper/control", methods=["POST"])
     @requires_auth
@@ -1637,7 +1641,7 @@ def create_app(
         names a folder of this computer, so it is taken only from a request made at it.
         qFlipper-cli finds the Flipper over USB itself, so no COM port is passed. Never reports
         success on a no-op."""
-        from src.core import flash_core, local_paths, qflipper_tool
+        from src.core import local_paths, qflipper_tool
         data = _json_body()
         op = str(data.get("op", "")).strip()
         meta = qflipper_tool.CONTROL_OPS.get(op)
@@ -1661,23 +1665,23 @@ def create_app(
         if needs_confirm and data.get("confirm") is not True:
             return jsonify({"error": "confirm required", "needs_confirm": True,
                             "warning": meta["help"]}), 428
-        cli = tools.cli
-        if op == "update":
-            argv = qflipper_tool.build_official_update_argv(cli, str(data.get("channel") or "release"))
-        elif op in ("backup", "restore"):
+        path = ""
+        if op in ("backup", "restore"):
             path = str(data.get("path") or "").strip()
             if not path:
                 return jsonify({"error": f"{op} needs a folder path"}), 400
             refused = local_paths.refusal(path, folder=True)
             if refused:
                 return jsonify({"error": refused}), 400
-            argv = (qflipper_tool.build_backup_argv(cli, path) if op == "backup"
-                    else qflipper_tool.build_restore_argv(cli, path))
-        elif op == "erase":
-            argv = qflipper_tool.build_erase_argv(cli)
-        else:  # wipe
-            argv = qflipper_tool.build_wipe_argv(cli)
         _audit("qflipper_control", user=session.get("user"), op=op)
+        try:
+            answer = _run_qflipper(op, str(data.get("channel") or "release"), lambda: (tools.cli, path))
+        except qflipper_tool.FlipperBusy as busy:
+            return jsonify({"error": str(busy)}), 409
+        return _closing_answer() if answer is None else jsonify(answer)
+
+    def _run_qflipper(op, channel, prepare, completed=None):
+        from src.core import flash_core, qflipper_tool
         log_lines: list[str] = []
         said: list[str] = []
 
@@ -1688,17 +1692,17 @@ def create_app(
         # Wait for both reads and writes on close. Interrupting a write can leave the
         # Flipper unbootable, and a partial backup can look complete. Serialize both
         # because qFlipper-cli's behavior with concurrent runs is unknown.
-        writes = op != "backup"
+        writes = op not in ("backup", "install")
         with contextlib.ExitStack() as held:
             with _start_lock:
                 if _closing.is_set():
-                    return _closing_answer()
-                try:
-                    held.enter_context(qflipper_tool.the_flipper(f"qFlipper {op}"))
-                except qflipper_tool.FlipperBusy as busy:
-                    return jsonify({"error": str(busy)}), 409
+                    return None
+                held.enter_context(qflipper_tool.the_flipper(f"qFlipper {op}"))
                 kind = "erase" if op == "erase" else f"qFlipper {op}"
-                if writes:
+                if op == "install":
+                    release = work.reserve("qFlipper install", must_finish=True, kind=kind,
+                                           target="this computer")
+                elif writes:
                     release, touches = work.reserve_write(f"qFlipper {op}", kind=kind,
                                                           target=_FLIPPER_OVER_USB)
                 else:
@@ -1706,14 +1710,34 @@ def create_app(
                                            target=_FLIPPER_OVER_USB)
                     touches = tool_process.Touch.READS_BOARD
                 held.callback(release)
+            # Resolve the reviewed copy only after owning the device and holding close.
+            cli, path = prepare()
+            if op == "install":
+                return _install_qflipper()
+            if op == "update":
+                argv = qflipper_tool.build_official_update_argv(cli, channel)
+            elif op == "backup":
+                argv = qflipper_tool.build_backup_argv(cli, path)
+            elif op == "restore":
+                argv = qflipper_tool.build_restore_argv(cli, path)
+            elif op == "erase":
+                argv = qflipper_tool.build_erase_argv(cli)
+            elif op == "wipe":
+                argv = qflipper_tool.build_wipe_argv(cli)
+            else:
+                raise ValueError("Unknown qFlipper operation")
             run = flash_core.stream_result(flash_core._run_stream(
                 tool_process.Command(argv, touches), capture, result=True), said)
-        outcome = flash_core.tool_ended(run.code, cli, seen_gone=run.seen_gone,
-                                        writes_board=writes)
+            outcome = flash_core.tool_ended(run.code, cli, seen_gone=run.seen_gone,
+                                            writes_board=writes)
+            if outcome.ok and completed:
+                completed()
         if not outcome.ok:
             log_lines.append(f"[error] {outcome.message}")
-        return jsonify({"ok": outcome.ok, "op": op, "rc": run.code, "wrote": outcome.wrote,
-                        "log": log_lines})
+        return {"ok": outcome.ok, "op": op, "rc": run.code, "wrote": outcome.wrote,
+                "log": log_lines}
+
+    app.extensions["cc_flipper_run"] = _run_qflipper
 
     @app.route("/api/rayhunter")
     @requires_auth

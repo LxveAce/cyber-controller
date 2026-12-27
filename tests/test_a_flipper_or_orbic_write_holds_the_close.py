@@ -460,21 +460,21 @@ def a_rayhunter_install(web, monkeypatch, tmp_path):
 #: Each start the web app makes itself, with a request and the work that closing the app should
 #: report.
 WITNESSES = {
-    (WEB, "create_app.api_qflipper_control"): {
+    (WEB, "create_app._run_qflipper"): {
         f"a qFlipper {op}": a_qflipper_op(op)
         for op in ("update", "restore", "erase", "wipe", "backup")},
     (ADB, "_default_installer_runner"): {"a Rayhunter install": a_rayhunter_install},
 }
 #: The runner each place starts its tool with, as RUNNER_AT names it.
 STARTED_WITH = {
-    (WEB, "create_app.api_qflipper_control"): "flash_core._run_stream",
+    (WEB, "create_app._run_qflipper"): "flash_core._run_stream",
     (ADB, "_default_installer_runner"): "tool_process.run",
 }
 EACH_WITNESS = [(file, place, way) for (file, place), ways in WITNESSES.items() for way in ways]
 
 
 def test_every_qflipper_op_has_its_witness():
-    assert sorted(WITNESSES[(WEB, "create_app.api_qflipper_control")]) == sorted(
+    assert sorted(WITNESSES[(WEB, "create_app._run_qflipper")]) == sorted(
         f"a qFlipper {op}" for op in qflipper_tool.CONTROL_OPS)
 
 

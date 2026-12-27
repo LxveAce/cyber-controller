@@ -70,7 +70,7 @@ OLD_DOORS = {
         (LIFECYCLE, "WorkTracker.reserve_write"): 1,
     },
     (LIFECYCLE, "WorkTracker.reserve_write"): {
-        (APP, "create_app.api_qflipper_control"): 1,
+        (APP, "create_app._run_qflipper"): 1,
         (APP, "create_app.api_rayhunter_install"): 1,
     },
     (ENGINE, "FlashEngine._cancelled_at_the_write"): {

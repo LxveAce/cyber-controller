@@ -13,60 +13,6 @@
       "outputs": [{"type": "tools", "redact": []}]
     },
     {
-      "id": "accessories.flipper.install", "label": "Get qFlipper-cli", "page": "accessories",
-      "menuPath": ["Tools", "Devices", "Accessories", "Flipper Zero", "Get qFlipper-cli"], "shortcut": null,
-      "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "accessories.flipper.install",
-      "requestSchema": {}, "confirmation": "required",
-      "outputs": [{"type": "tools", "redact": ["cli"]}]
-    },
-    {
-      "id": "accessories.flipper.update", "label": "Update/Repair (official firmware)", "page": "accessories",
-      "menuPath": ["Tools", "Devices", "Accessories", "Flipper Zero", "Update/Repair (official firmware)"], "shortcut": null,
-      "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "accessories.flipper.update",
-      "requestSchema": {"op":"string"}, "confirmation": "required",
-      "outputs": [{"type": "operation", "redact": []}]
-    },
-    {
-      "id": "accessories.flipper.backup", "label": "Backup internal storage", "page": "accessories",
-      "menuPath": ["Tools", "Devices", "Accessories", "Flipper Zero", "Backup internal storage"], "shortcut": null,
-      "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Choose a folder on this computer."}],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "accessories.flipper.backup",
-      "requestSchema": {"op":"string","path":"string"}, "confirmation": "required",
-      "outputs": [{"type": "operation", "redact": ["path"]}]
-    },
-    {
-      "id": "accessories.flipper.restore", "label": "Restore internal storage", "page": "accessories",
-      "menuPath": ["Tools", "Devices", "Accessories", "Flipper Zero", "Restore internal storage"], "shortcut": null,
-      "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Choose a folder on this computer."}],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "accessories.flipper.restore",
-      "requestSchema": {"op":"string","path":"string"}, "confirmation": "required",
-      "outputs": [{"type": "operation", "redact": ["path"]}]
-    },
-    {
-      "id": "accessories.flipper.erase", "label": "Erase internal storage", "page": "accessories",
-      "menuPath": ["Tools", "Devices", "Accessories", "Flipper Zero", "Erase internal storage"], "shortcut": null,
-      "dangerClass": ["ERASES"], "qualifiers": [], "prerequisites": [],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "accessories.flipper.erase",
-      "requestSchema": {"op":"string"}, "confirmation": "required",
-      "outputs": [{"type": "operation", "redact": []}]
-    },
-    {
-      "id": "accessories.flipper.wipe", "label": "Wipe MCU flash", "page": "accessories",
-      "menuPath": ["Tools", "Devices", "Accessories", "Flipper Zero", "Wipe MCU flash"], "shortcut": null,
-      "dangerClass": ["ERASES"], "qualifiers": [], "prerequisites": [],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "accessories.flipper.wipe",
-      "requestSchema": {"op":"string"}, "confirmation": "required",
-      "outputs": [{"type": "operation", "redact": []}]
-    },
-    {
       "id": "accessories.orbic.status", "label": "Check status", "page": "accessories",
       "menuPath": ["Tools", "Devices", "Accessories", "Orbic / rayhunter", "Check status"], "shortcut": null,
       "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],

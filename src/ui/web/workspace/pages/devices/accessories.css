@@ -98,3 +98,21 @@
   .accessories .acc-panels { grid-template-columns: minmax(0, 1fr); }
   .accessories .acc-panels > section + section { border: 0; }
 }
+
+@media (max-width: 600px) {
+  #workspace [data-result="accessories.flipper.backups"] .ct-fit > span:first-child {
+    max-width: 10.6ch;
+    min-width: 10.6ch;
+  }
+
+  #workspace [data-result="accessories.flipper.backups"] .ct-fit > div {
+    max-width: 8ch;
+    min-height: 3.6em;
+  }
+
+  #workspace [data-result="accessories.flipper.backups"] td:not(.ct-press) {
+    white-space: normal;
+    line-height: 1.15;
+    padding-inline: 2px;
+  }
+}

@@ -609,7 +609,7 @@ def test_a_start_of_the_web_app_handed_a_plain_list_fails():
         before, "                argv, capture, result=True), said)\n"))
 
     assert len(wrong) == 1
-    assert wrong[0].startswith("src/ui/web/app.py, in create_app.api_qflipper_control, line ")
+    assert wrong[0].startswith("src/ui/web/app.py, in create_app._run_qflipper, line ")
     assert wrong[0].endswith(": flash_core._run_stream is not handed a Command. Build one with "
                              "what the tool touches: a Touch, or the mark of the board write "
                              "it is.")

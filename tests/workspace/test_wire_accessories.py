@@ -157,7 +157,7 @@ if __name__ == "__main__":
             request = json.loads(line)
             path = request["path"]
             assert (request["method"] == "GET" and (
-                path in {PAGE, COMMANDS} or path.startswith("/work/assets/")
+                path in {PAGE, COMMANDS, "/api/work/describe?page=accessories"} or path.startswith("/work/assets/")
             )) or (request["method"] == "POST" and path == INVOKE)
             response = client.open(**request)
             print(json.dumps(dict(status=response.status_code, contentType=response.content_type,
