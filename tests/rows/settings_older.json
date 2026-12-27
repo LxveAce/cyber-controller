@@ -1,0 +1,189 @@
+{
+  "v2.0.0": {
+    "serial": {
+      "default_baud": 115200,
+      "timeout": 1.0
+    },
+    "flash": {
+      "flash_baud": 921600,
+      "verify": true,
+      "auto_backup": true,
+      "mode": "dio"
+    },
+    "cross_comm": {
+      "auto_share": true,
+      "dedup_by_mac": true
+    },
+    "vault": {
+      "dir": "ExampleHome\\.cyber-controller\\firmware_vault"
+    },
+    "safety": {
+      "confirm_dangerous": true,
+      "suppress_all_warnings": false
+    },
+    "security": {
+      "secure_container": false
+    },
+    "interface": {
+      "mode": "pro",
+      "touch_mode": "auto"
+    },
+    "updates": {
+      "enabled": true,
+      "suppressed": false,
+      "suppressed_at_behind": 0,
+      "dismissed_version": "",
+      "offline_error_suppressed": false,
+      "last_seen_latest": "",
+      "last_check_iso": ""
+    },
+    "uploads": {
+      "wigle_token": "",
+      "wdgwars_token": ""
+    },
+    "_interface_mode_ack": false,
+    "_disclaimer_ack": false
+  },
+  "f7e4e28f1": {
+    "serial": {
+      "default_port": "",
+      "default_baud": 115200,
+      "timeout": 1.0
+    },
+    "flash": {
+      "flash_baud": null,
+      "verify": true,
+      "auto_backup": true,
+      "mode": "dio"
+    },
+    "cross_comm": {
+      "auto_share": true,
+      "dedup_by_mac": true
+    },
+    "vault": {
+      "dir": "ExampleHome\\.cyber-controller\\firmware_vault"
+    },
+    "safety": {
+      "confirm_dangerous": true,
+      "suppress_all_warnings": false,
+      "identify_on_connect": false,
+      "connect_on_arrival": false
+    },
+    "security": {
+      "secure_container": false
+    },
+    "interface": {
+      "mode": "pro",
+      "theme": "dark",
+      "touch_mode": "auto"
+    },
+    "updates": {
+      "enabled": true,
+      "suppressed": false,
+      "suppressed_at_behind": 0,
+      "dismissed_version": "",
+      "offline_error_suppressed": false,
+      "last_seen_latest": "",
+      "last_check_iso": ""
+    },
+    "drive": {
+      "row_policy": "representative",
+      "ignore": [],
+      "part_rows": 50000
+    },
+    "gps": {
+      "source": "auto",
+      "gpsd_host": "127.0.0.1",
+      "gpsd_port": 2947
+    },
+    "hostradio": {
+      "wifi": true,
+      "ble": false,
+      "deep_scan": false,
+      "deep_scan_plan": "balanced",
+      "deep_scan_adapter": "auto",
+      "tshark_path": ""
+    },
+    "scanners": {
+      "nodes": [],
+      "country": "US",
+      "bands": [
+        "2.4",
+        "5"
+      ],
+      "ble": false
+    },
+    "sdr": {
+      "program_paths": {},
+      "receivers": {},
+      "gain": "auto"
+    },
+    "listen": {
+      "freq_hz": 0,
+      "mode": "fm",
+      "squelch": 0,
+      "volume": 0.6
+    },
+    "aircraft": {
+      "source": "auto",
+      "json_dir": "",
+      "max_range_km": 300
+    },
+    "lora": {
+      "country": "",
+      "networks": [],
+      "sending": false,
+      "tx_dbm": 17,
+      "alias_mt": "",
+      "alias_mc": "",
+      "mt_node_id": 0,
+      "lorawan": false
+    },
+    "alerts": {
+      "enabled": true,
+      "categories": [],
+      "mute": [],
+      "sounds": {},
+      "placement": "bottom",
+      "volume": "medium",
+      "watch": [],
+      "skip": [],
+      "recon_display_min": "low",
+      "recon_alert_min": "medium",
+      "recon_categories": [
+        "flock",
+        "axon",
+        "glasses",
+        "skimmer",
+        "raven",
+        "airtag",
+        "drone",
+        "alpr",
+        "camera",
+        "samsung_tag",
+        "google_tag",
+        "tile",
+        "ring",
+        "hacker",
+        "karr"
+      ]
+    },
+    "quartermaster": {
+      "folder": ""
+    },
+    "uploads": {
+      "wigle_token": "",
+      "wdgwars_token": "",
+      "wardrift_key": "",
+      "wardrift_reporter": "",
+      "wardrift_sequence": 0,
+      "auto_upload": false
+    },
+    "ruview": {
+      "url": "",
+      "token": ""
+    },
+    "_interface_mode_ack": false,
+    "_disclaimer_ack": false
+  }
+}

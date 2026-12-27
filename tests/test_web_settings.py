@@ -417,3 +417,19 @@ def test_a_stored_identify_value_that_is_not_true_reads_as_off(_isolate):
     _isolate.write_text(json.dumps({"safety": {"identify_on_connect": "yes"}}), encoding="utf-8")
     safety = _client().get("/api/settings").get_json()["settings"]["safety"]
     assert safety["identify_on_connect"] is False
+
+
+def test_unusable_choices_name_only_known_fields(_isolate, caplog):
+    marker = "never-show-this-wrong-value"
+    _isolate.write_text(json.dumps({"serial": {"default_baud": marker},
+                                    "security": {"secure_container": [marker]},
+                                    "uploads": {"wigle_token": [marker]}, marker: None}))
+    response = _client().get("/api/settings")
+    assert marker not in response.get_data(as_text=True) + caplog.text
+    body = response.get_json()
+    assert body["settings"]["security"]["secure_container"] is True
+    assert body["settings"]["uploads"]["wigle_token_set"] is False
+    assert body["invalid"] == (
+        "Some saved settings could not be used, so the usual value applies: "
+        "serial.default_baud, uploads.wigle_token. Encrypt saved macros could not be read. "
+        "New macros need the access gate until you choose.")

@@ -4,7 +4,6 @@ Store future fields beside quiet_hours. An unknown key inside it makes the
 schedule unreadable to this build.
 """
 
-import hashlib
 import json
 from contextlib import nullcontext
 from datetime import datetime
@@ -62,17 +61,17 @@ def _entries(key, entries):
         abort(400, str(error))
 
 
-def _lists(field):
-    view = field.load_settings()
-    if isinstance(view, settings.UnconfirmedSettings):
-        abort(409, view.message)
-    alerts = view.get("alerts", {})
-    return {key: alerts.get(key, []) for key in LISTS}
+def _lists():
+    reading = settings.read_settings()
+    if isinstance(reading.values, settings.UnconfirmedSettings):
+        abort(409, reading.values.message)
+    return reading
 
 
-def _subjects(values):
-    digest = hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
-    return ("notification-lists:" + digest,)
+def _subjects(reading):
+    alerts = reading.values["alerts"]
+    values = {key: alerts[key] for key in LISTS}
+    return ("notification-lists:" + alerts_api.review_digest(reading, LISTS, values),)
 
 
 def _type(key, entry):
@@ -152,15 +151,15 @@ def bind(services):
         return ({"WRITES"} if call.command["id"] == "notifications.add" else {"ERASES"}), set()
 
     def subjects(call):
-        return _subjects(_lists(services.field))
+        return _subjects(_lists())
 
     def review(call):
         key = call.request["list"]
         title, limit, _ = LISTS[key]
-        raw = _lists(services.field)
-        if _subjects(raw) != call.subjects:
+        reading = _lists()
+        if _subjects(reading) != call.subjects:
             abort(409, "The lists changed. Reload preferences.")
-        values, unreadable = alerts_api.saved_lists(raw)
+        values, unreadable = alerts_api.saved_lists(reading)
         warning = (f"{title} could not be read and will be replaced starting from an empty list. "
                    if key in unreadable else "")
         _edit(call, values)
@@ -182,7 +181,7 @@ def bind(services):
             abort(503, "Drive alert settings are unavailable.")
         # DriveWatch also takes its lock before reading or patching settings.
         with watch.edit_preferences(), settings._WRITE_LOCK:
-            current = _lists(services.field)
+            current = _lists()
             if _subjects(current) != call.subjects:
                 abort(409, "The lists changed. Reload preferences.")
             values, _ = alerts_api.saved_lists(current)

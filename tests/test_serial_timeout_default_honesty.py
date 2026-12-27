@@ -1,19 +1,9 @@
-"""DeviceManager leaves the timeout to SerialConnection. The settings schema must match the
-constructor default even though it doesn't supply that argument.
-"""
+"""The connection owns its timeout. Only older settings files carry this field."""
 
-from __future__ import annotations
-
-import inspect
-
-from src.config.settings import DEFAULTS
-from src.core.serial_handler import SerialConnection
+from src.config.settings import DEFAULTS, settled
 
 
-def test_defaults_serial_timeout_matches_the_applied_connection_default():
-    applied = inspect.signature(SerialConnection.__init__).parameters["timeout"].default
-    assert DEFAULTS["serial"]["timeout"] == applied, (
-        f"DEFAULTS serial.timeout={DEFAULTS['serial']['timeout']!r} disagrees with the timeout actually used "
-        f"({applied!r}) — device_manager builds SerialConnection without a timeout, so DEFAULTS must match its "
-        f"constructor default (or be wired through to the port)."
-    )
+def test_timeout_is_only_an_old_file_marker():
+    assert "timeout" not in DEFAULTS["serial"]
+    assert settled({"serial": {"timeout": "unknown", "default_baud": 9600}}) == {
+        "serial": {"default_baud": 9600}}

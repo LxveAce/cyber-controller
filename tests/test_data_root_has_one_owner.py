@@ -23,10 +23,6 @@ OWNER = "src/core/storage/paths.py"
 #: The older window has its own spelling of the folder and is not part of the app that starts.
 APART = "src/ui/qt/"
 
-#: The names that are still filled when their module is loaded, by the name they are given to.
-AT_IMPORT = {
-    ("src/config/settings.py", "DEFAULTS"),
-}
 #: The files that may build a name on ``install.config_dir()``, with the one that defines it.
 ON_CONFIG_DIR = {
     "src/core/install.py",
@@ -116,12 +112,8 @@ def owner_calls_at_import(name: str, tree: ast.Module) -> list[tuple[str, str, i
 
 
 def fixed_paths(name: str, tree: ast.Module) -> Iterator[str]:
-    """Calls of the owner at import that are not the schema default, or a second call there."""
-    seen = set()
     for file, target, line in owner_calls_at_import(name, tree):
-        if (file, target) not in AT_IMPORT or target in seen:
-            yield f"{file}:{line}: {target or 'a call'} is filled when the module is loaded"
-        seen.add(target)
+        yield f"{file}:{line}: {target or 'a call'} is filled when the module is loaded"
 
 
 def fixed_homes(name: str, tree: ast.Module) -> Iterator[str]:
@@ -249,10 +241,10 @@ def old_path_uses() -> list[str]:
     return found
 
 
-def test_the_names_filled_at_import_are_the_nine_that_are_listed():
+def test_no_paths_are_filled_at_import():
     found = [(file, target) for name, tree in sources().items()
              for file, target, _line in owner_calls_at_import(name, tree)]
-    assert sorted(found) == sorted(AT_IMPORT)
+    assert not found
     uses = old_path_uses()
     assert not uses, "\n".join(uses)
     for word in OLD_PATHS | LOCAL_PATHS.keys():

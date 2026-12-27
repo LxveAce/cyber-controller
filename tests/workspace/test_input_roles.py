@@ -73,6 +73,13 @@ def choices(report):
     return dict(**report["draft"], snapshot=report["snapshot"])
 
 
+@pytest.mark.parametrize("key", ["deep_scan_plan", "deep_scan_adapter"])
+def test_damaged_saved_choice(desk, key):
+    desk.field.load_settings = settings.load_settings
+    settings.patch_settings({"hostradio": {key: 5}})
+    post(desk, DRAFT, status=400)
+
+
 def test_survey(desk):
     rows = ["beacon 10 1 2412 -55", "response 11.5 2 5180 -81", "other 10 1 2412 -65",
             "beacon nan 1 2412 -40", "response 0 1 1234 -30", "beacon 0 1 2412 3", "bad"]

@@ -14,6 +14,8 @@ from threading import Event, RLock, Thread, current_thread
 
 import psutil
 
+from src.config.settings_schema import rejected_in
+
 from .. import local_paths, tool_process
 from ..field.observation import Observation
 from ..field.radio_units import band_of, channel_to_mhz, mhz_to_channel
@@ -44,6 +46,8 @@ _SUBTYPES = {0x04: 0x40, 0x05: 0x50, 0x08: 0x80, 0x0A: 0xA0,
 
 def _tshark(ctx) -> tuple[str | None, str]:
     loaded = ctx.load_settings()
+    if rejected_in(loaded, "hostradio.tshark_path"):
+        return None, "Configured TShark path is invalid"
     hostradio = loaded.get("hostradio", {}) if isinstance(loaded, dict) else {}
     configured = hostradio.get("tshark_path", "") if isinstance(hostradio, dict) else ""
     if configured != "":

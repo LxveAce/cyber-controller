@@ -8,6 +8,7 @@ from uuid import uuid4
 from flask import abort, request, request_finished, session
 
 from src.config import settings
+from src.config.settings_schema import rejected_in
 from src.core.sdr import calibration
 from src.core.sdr.owner import Busy
 
@@ -87,7 +88,7 @@ class Reports:
         if isinstance(view, settings.UnconfirmedSettings):
             abort(409, view.message)
         saved = view["sdr"]["receivers"]
-        if not isinstance(saved, dict):
+        if rejected_in(view, "sdr.receivers") or not isinstance(saved, dict):
             abort(409, "Receiver settings are unreadable. Check settings and review again.")
         return saved
 

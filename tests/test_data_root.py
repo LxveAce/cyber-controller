@@ -1,6 +1,6 @@
 """``CC_DATA_DIR`` moves the app's data folder, and a test run is kept out of a real one.
 
-The doors of test_data_paths follow the variable except for the settings schema default.
+The doors of test_data_paths follow the variable.
 """
 
 from __future__ import annotations
@@ -53,7 +53,6 @@ ASKS = {
 #: So do these, but for root on Linux and macOS, whose images go to root's own home.
 IMAGES = {"private_cache_dir(sd_images)", "private_cache_dir(os_work)",
           "private_cache_dir(tails_images)", "private_cache_dir(os_*)"}
-SCHEMA = {"settings.DEFAULTS vault dir"}
 
 
 def doors(names) -> dict:
@@ -99,9 +98,8 @@ def outside(monkeypatch) -> Path:
 
 
 def test_the_lists_hold_every_door_once():
-    assert ASKS | IMAGES | SCHEMA == set(DOORS)
-    assert len(ASKS) + len(IMAGES) + len(SCHEMA) == len(DOORS)
-    assert {name for name, door in DOORS.items() if door.fixed} == SCHEMA
+    assert ASKS | IMAGES == set(DOORS)
+    assert len(ASKS) + len(IMAGES) == len(DOORS)
 
 
 @pytest.mark.parametrize("names", SETTINGS.values(), ids=SETTINGS)
@@ -111,7 +109,6 @@ def test_the_folder_moves_and_a_places_own_variable_still_wins(
 
     assert answers(data_root, chosen, doors(ASKS)) == {}
     assert answers(AT_HOME if as_root() else data_root, chosen, doors(IMAGES)) == {}
-    assert answers(AT_HOME, chosen, doors(SCHEMA)) == {}
     assert map_tiles.web_cache_available() is ("CC_MAP_TILE_DIR" not in chosen)
     if not names:
         check_app_storage(data_root)
@@ -150,11 +147,10 @@ def test_the_fixture_gives_the_folder_the_owner_answers(data_root):
 def test_every_name_follows_a_folder_that_was_chosen_before_the_start(data_root):
     code = """
 import json
-from src.config import settings
-from src.core import install
+from src.core import firmware_vault, install
 from src.security import physical_key, secure_store, vault
 print(json.dumps([str(install.config_dir()), str(physical_key._config_path()), str(vault._dir()),
-                  str(secure_store.container_dir()), settings.DEFAULTS["vault"]["dir"]]))
+                  str(secure_store.container_dir()), str(firmware_vault.configured_vault_dir())]))
 """
     done = python("-c", code)
     assert done.returncode == 0, done.stderr
@@ -173,7 +169,6 @@ def no_home(monkeypatch):
 
 
 def test_a_door_under_a_name_asks_for_no_home(no_home):
-    assert answers(AT_HOME, {}, doors(SCHEMA)) == {}
     for name in ASKS:
         with pytest.raises(paths.HomeUnknown):
             DOORS[name].ask()

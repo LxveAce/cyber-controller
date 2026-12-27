@@ -31,6 +31,7 @@ window.CCViews["settings"] = function (ctx) {
     var status = document.getElementById("set-status");
     if (!status) return;
     var problem = reply && typeof reply.problem === "string" ? reply.problem : "";
+    if (reply && typeof reply.invalid === "string") problem = [problem, reply.invalid].filter(Boolean).join(" ");
     var runOnly = !!(reply && reply.run_only);
     status.textContent = runOnly ?
       "In use now, but not written to disk. This change will be lost when the app closes. " + problem :
@@ -440,7 +441,9 @@ window.CCViews["settings"] = function (ctx) {
         if (!confirmed) throw new Error("settings unavailable");
         hydrate(confirmed);
         var recovery = r.recovery && typeof r.recovery.message === "string" ? r.recovery.message : "";
-        setStatus(recovery || (r.problem ? "Settings problem. " + r.problem : ""), !!(recovery || r.problem));
+        var notice = recovery || (r.problem ? "Settings problem. " + r.problem : "");
+        if (typeof r.invalid === "string") notice = [notice, r.invalid].filter(Boolean).join(" ");
+        setStatus(notice, !!notice);
       }).catch(function () {
         lastConfirmed = null;
         setStatus("could not load settings — retry before saving", true);

@@ -15,7 +15,7 @@ from src.core.drive.recorder import IgnoreList
 from src.core.field.hub import FieldHub
 from src.core.field.observation import Observation
 from src.core.field.source import SourceRef
-from src.ui.web.alerts_api import DEFAULTS
+from src.ui.web.alerts_api import DEFAULTS, UNREADABLE_LIST, review_digest
 
 _EXAMPLE = Observation.ble(
     address="C2:00:00:00:00:01", address_type="random", name="Axon example",
@@ -178,10 +178,13 @@ def bind(services):
         data = call.request
         # DriveWatch.start and set_lists take the watch lock before the settings lock.
         with watch._lock if watch else nullcontext(), settings._WRITE_LOCK:
-            local = field.load_settings()
-            if (action == "silence" and data["duration"] == "saved"
-                    and isinstance(local, settings.UnconfirmedSettings)):
-                abort(409, local.message)
+            reading = settings.read_settings()
+            local = reading.values
+            if action == "silence" and data["duration"] == "saved":
+                if isinstance(local, settings.UnconfirmedSettings):
+                    abort(409, local.message)
+                if not reading.rejected.isdisjoint(("alerts", "alerts.skip")):
+                    abort(409, UNREADABLE_LIST)
             prefs = local.get("alerts", {})
             drive = local.get("drive", {})
             running = watch is not None and watch.running()
@@ -195,6 +198,8 @@ def bind(services):
             if action != "load" and version() != data["versionKey"]:
                 abort(409, "Drive preferences changed. Reload drive alerts.")
             if action == "preview":
+                if "drive.ignore" in reading.rejected:
+                    abort(409, "Saved Drive exclusions could not be read. Check settings and try again.")
                 return _preview(prefs, drive, data, rows)
             current = None
             changes = {}
@@ -205,7 +210,7 @@ def bind(services):
             elif action == "silence":
                 current, changes = _change(watch, prefs, rows, data)
             if action != "load":
-                subjects = ("drive-alerts:" + _digest([version(), data, current]),)
+                subjects = ("drive-alerts:" + review_digest(reading, prefs, [version(), data, current]),)
                 if review:
                     return subjects
                 if call.subjects != subjects:

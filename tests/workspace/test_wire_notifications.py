@@ -424,6 +424,53 @@ def test_repair_bad_list_preserves_other_list(desktop, bad):
     assert client.get("/api/alerts/lists").json == {"watch": ["New"], "skip": ["Other"]}
 
 
+@pytest.mark.parametrize("key", ["watch", "skip"])
+def test_changed_damage_requires_another_review(desktop, key, caplog):
+    client, headers, changes = desktop
+    first = "private-damaged-value"
+    settings.patch_settings({"alerts": {key: first}})
+    legacy = client.post("/api/alerts/lists", json={"watch": ["New"]}, headers=headers)
+    assert legacy.status_code == 409
+    assert "Notifications in the workspace" in legacy.json["error"]
+    event = command(client, "notifications.add", dict(list=key, entry="New"))
+    review = client.post(INVOKE, headers=headers, json=event)
+    before = settings.read_settings()
+    settings.patch_settings({"alerts": {key: {"other": first}}})
+    reply = confirm(client, headers, event, review)
+    assert reply.status_code in (403, 409)
+    changes.assert_not_called()
+    after = settings.read_settings()
+    assert before.values == after.values
+    assert before.digests.keys() == after.digests.keys() == {"alerts." + key}
+    assert before.digests != after.digests
+    visible = [repr(before), repr(after), caplog.text, settings.rejected_words(),
+               *(r.get_data(as_text=True) for r in (legacy, review, reply, client.get("/api/alerts/lists")))]
+    for output in visible:
+        assert first not in output
+        for digest in [*before.digests.values(), *after.digests.values()]:
+            assert digest.hex() not in output and repr(digest) not in output
+
+
+def test_unreadable_assignments_keep_the_clip(desktop):
+    client, headers, _ = desktop
+    client.application.extensions["cc_field"].load_settings = settings.load_settings
+    settings.patch_settings({"alerts": {"sounds": 3}})
+    api = parity_alert_audio.alerts_api
+    with patch.object(api, "_clips", return_value=["bell"]), patch.object(api, "remove_clip") as remove:
+        assert client.delete("/api/alerts/sounds/bell", headers=headers).status_code == 409
+        remove.assert_not_called()
+
+
+def test_unrelated_damage_does_not_expire_a_list_review(desktop):
+    client, headers, changes = desktop
+    settings.patch_settings({"alerts": {"sounds": 3}})
+    event = command(client, "notifications.add", dict(list="watch", entry="New"))
+    review = client.post(INVOKE, headers=headers, json=event)
+    settings.patch_settings({"alerts": {"sounds": 4}})
+    assert confirm(client, headers, event, review).status_code == 200
+    changes.assert_called_once()
+
+
 def test_reviewed_changes_apply_to_the_open_watch(desktop, tmp_path):
     client, headers, _ = desktop
     watch = _watch(tmp_path, None)

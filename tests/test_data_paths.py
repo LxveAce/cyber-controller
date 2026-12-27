@@ -22,7 +22,6 @@ from conftest import TEST_HOME
 pytest.importorskip("flask")
 
 from src import app  # noqa: E402
-from src.config import settings  # noqa: E402
 from src.core import (  # noqa: E402
     downloads,
     firmware_artifact,
@@ -64,14 +63,12 @@ class Door(NamedTuple):
     place: str           # a name of the record, or "" for the app's own folder itself
     tail: str = ""
     beside: str = ""     # the name of a neighbour, for a door that answers with one
-    fixed: bool = False  # a name that is filled when its module is loaded
     gives: type = Path
 
     def expected(self, root: Path, chosen: dict[str, Path]) -> Path:
         row = PLACES.get(self.place, {"under": self.place, "variable": ""})
         path = root / row["under"]
-        if not self.fixed:
-            path = chosen.get(row["variable"], path)
+        path = chosen.get(row["variable"], path)
         if self.beside:
             path = path.with_name(self.beside)
         return path / self.tail
@@ -141,8 +138,6 @@ DOORS = {
     "audit_trail.default_path": Door(audit_trail.default_path, "audit-trail"),
     "log_files.folder": Door(log_files.folder, "logs", gives=str),
     "app._default_log_file": Door(app._default_log_file, "logs", "cyber-controller.log"),
-    "settings.DEFAULTS vault dir": Door(
-        lambda: settings.DEFAULTS["vault"]["dir"], "firmware-vault", fixed=True, gives=str),
     "paths.root": Door(paths.root, ""),
     "paths.settings": Door(lambda: paths.file("settings"), "settings"),
     "paths.ruview-starts": Door(lambda: paths.file("ruview-starts"), "ruview-starts"),

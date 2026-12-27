@@ -9,6 +9,7 @@ from time import monotonic, time
 from flask import abort, current_app, session
 
 from src.config import settings
+from src.config.settings_schema import rejected_in
 from src.core.field import codec
 from src.core.field.observation import Observation
 from src.core.field.radio_units import band_of, mhz_to_channel
@@ -207,9 +208,12 @@ def bind(services):
         nonlocal retry_at
         field = services.field
         state = _state("hostradio_state", "/api/hostradio/state")
-        prefs = field.load_settings().get("hostradio")
+        view = field.load_settings()
+        prefs = view.get("hostradio")
         if not isinstance(prefs, dict):
             abort(409, "Check the saved radio settings.")
+        if rejected_in(view, "hostradio.deep_scan_plan", "hostradio.deep_scan_adapter"):
+            abort(400, "Choose a supported plan and adapter.")
         saved = _choice(prefs.get("deep_scan_plan"), prefs.get("deep_scan_adapter"))
         plan, adapter = call.request["plan"], call.request["adapter"]
         draft = _choice(saved["plan"] if plan == "saved" else plan,

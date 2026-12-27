@@ -2513,8 +2513,14 @@ def create_app(
         listing = app.extensions["cc_machine"].ports()
         return None if listing.state == "failed" else {row.port for row in listing.rows}
 
+    def _vault_folder(s: dict, default: str) -> str:
+        vault = s.get("vault")
+        folder = vault.get("dir") if isinstance(vault, dict) else None
+        return folder if isinstance(folder, str) and folder.strip() else default
+
     def _settings_public(s: dict) -> dict:
         """A secret-free projection of the settings the reform surface shows."""
+        default_dir = str(paths.dir("firmware-vault"))
         interface = s["interface"]
         display = {"mode": interface["mode"], "theme": interface["theme"]}
         if "loadout" in interface:
@@ -2532,13 +2538,16 @@ def create_app(
                 "connect_on_arrival": s["safety"].get("connect_on_arrival") is True,
             },
             "security": {"secure_container": s["security"]["secure_container"]},
-            "vault": {"dir": s["vault"]["dir"],
-                      "default_dir": app_settings.DEFAULTS["vault"]["dir"]},
+            "vault": {"dir": _vault_folder(s, default_dir), "default_dir": default_dir},
             "uploads": {"wigle_token_set": bool(s["uploads"]["wigle_token"])},
         }
 
     def _with_problem(body: dict, *, changed: bool = False, recovery: bool = False) -> dict:
         """*body*, with what a person is told when the settings could not be read or opened."""
+        if "settings" in body:
+            invalid = app_settings.rejected_words()
+            if invalid:
+                body["invalid"] = invalid
         problem = app_settings.problem()
         if problem:
             body["problem"] = problem
@@ -2700,7 +2709,7 @@ def create_app(
         vdir = _sec("vault").get("dir")
         if isinstance(vdir, str):
             # An unusable folder stops the next start, so a new one is checked before it is stored.
-            if vdir.strip() != stored["vault"]["dir"]:
+            if vdir.strip() != _vault_folder(stored, str(paths.dir("firmware-vault"))):
                 vault_problem = vault_dir_problem(vdir)
             if vault_problem is None:
                 _put("vault", "dir", vdir.strip())

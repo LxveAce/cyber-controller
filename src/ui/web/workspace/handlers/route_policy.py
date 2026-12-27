@@ -12,7 +12,6 @@ from src.core.alerts.classify import GRADES
 from src.core.alerts.recon import _DEFAULT_CATEGORIES, _RECON_CATEGORIES, replay_policy
 from src.ui.web import alerts_api
 
-
 SAMPLE = (
     {"category": "flock", "confidence": "low", "label": "Camera hint"},
     {"category": "axon", "confidence": "medium", "label": "Body camera hint"},
@@ -49,8 +48,7 @@ def _options(request):
     return drive, recon, display, notice
 
 
-def _current(field):
-    alerts = field.load_settings().get("alerts", {})
+def _current(alerts):
     kinds = load_categories()
     drive = alerts.get("categories") or [row["key"] for row in kinds if row["default"]]
     recon = alerts.get("recon_categories", sorted(_DEFAULT_CATEGORIES))
@@ -68,8 +66,7 @@ def _view(options):
             "recon_display": result["recon_display"], "recon_notice": result["recon_notice"]}
 
 
-def _preferences(field):
-    alerts = field.load_settings().get("alerts", {})
+def _preferences(alerts):
     return {key: alerts.get(key, default) for key, default in alerts_api.DEFAULTS.items()}
 
 
@@ -103,10 +100,13 @@ def _write(field, call, changes, subjects):
 
 def bind(services):
     def preferences(call):
-        return {"prefs": _preferences(services.field), "kinds": load_categories()}
+        alerts = services.field.load_settings().get("alerts", {})
+        return {"prefs": _preferences(alerts), "kinds": load_categories()}
 
     def preference_subjects(call):
-        return _revision(_preferences(services.field))
+        reading = app_settings.read_settings()
+        prefs = _preferences(reading.values["alerts"])
+        return ("alerts:" + alerts_api.review_digest(reading, prefs, prefs),)
 
     def classify_preferences(call):
         _changes(call.request)
@@ -122,7 +122,7 @@ def bind(services):
 
     def load(call):
         field = services.field
-        settings = _current(field)
+        settings = _current(field.load_settings().get("alerts", {}))
         options = settings["drive"], settings["recon"], settings["display"], settings["notice"]
         return {"kind": "policyLoaded", "settings": settings, "categories": [
             {"key": row["key"], "label": row["label"], "recon": row["key"] in _RECON_CATEGORIES}
@@ -132,7 +132,9 @@ def bind(services):
         return {"kind": "policyPreview", "preview": _view(_options(call.request))}
 
     def subjects(call):
-        return _revision(_current(services.field))
+        reading = app_settings.read_settings()
+        keys = ("categories", "recon_categories", "recon_display_min", "recon_alert_min")
+        return ("alerts:" + alerts_api.review_digest(reading, keys, _current(reading.values["alerts"])),)
 
     def review(call):
         drive, recon, display, notice = _options(call.request)
@@ -147,7 +149,8 @@ def bind(services):
         written = _write(field, call, changes, subjects)
         if written:
             field.audit("policy_saved")
-        return {"kind": "policySaved", "settings": _current(field), "written": written,
+        current = _current(field.load_settings().get("alerts", {}))
+        return {"kind": "policySaved", "settings": current, "written": written,
                 "preview": _view((drive, recon, display, notice))}
 
     def classify_preview(call):

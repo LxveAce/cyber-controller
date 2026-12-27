@@ -4,9 +4,10 @@ import threading
 import time
 from datetime import datetime, timezone
 
+from src.config.settings_schema import rejected_in
 from src.core.field.geo import Fix, FixHistory, freshness
-from . import gpsd
 
+from . import gpsd
 
 _MIN_UTC = datetime(2024, 1, 1, tzinfo=timezone.utc).timestamp()
 
@@ -81,6 +82,8 @@ class PositionService:
 
     def _configure(self, settings, pref=None) -> bool:
         gps = settings.get("gps", {})
+        if pref is None and rejected_in(settings, "gps.source"):
+            raise ValueError("invalid GPS source")
         source = _preference(gps.get("source", "auto") if pref is None else pref)
         address = gps.get("gpsd_host", "127.0.0.1"), gps.get("gpsd_port", 2947)
         limit = gps.get("max_hdop", gps.get("gps_max_hdop", settings.get("gps_max_hdop")))

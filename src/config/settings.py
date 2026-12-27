@@ -1,182 +1,34 @@
-"""Store settings in ~/.cyber-controller/settings.json. Merge each saved section over
-DEFAULTS to fill missing keys and sections in older files. Use mode 0600 to keep local
-paths and operational preferences private.
-"""
+"""Read settings with defaults and keep the JSON private to the current account."""
 
 from __future__ import annotations
 
 import contextlib
 import copy
+import hashlib
 import json
 import logging
 import os
 import stat
 import threading
 import time
+from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from pathlib import Path
 from typing import Any
 
+from src.config.settings_schema import DEFAULTS, SETTINGS, SettingsView, older, settled
 from src.core.storage import paths
 from src.security.win_acl import owner_only, secure_dir
 
 log = logging.getLogger(__name__)
 
 
-
-# Top-level flags such as _disclaimer_ack share this dict with the settings sections.
-DEFAULTS: dict[str, Any] = {
-    "serial": {
-        "default_port": "",
-        "default_baud": 115200,
-        # Keep the on-disk field in sync with SerialConnection's default. The UI never sets it
-        # and device_manager omits the timeout argument.
-        "timeout": 1.0,
-    },
-    "flash": {
-        # None keeps each profile's baud rate. Some loaders need a lower speed. An explicit
-        # override applies to every flash and backup read.
-        "flash_baud": None,
-        "verify": True,
-        "auto_backup": True,
-        "mode": "dio",
-    },
-    "cross_comm": {
-        "auto_share": True,
-        "dedup_by_mac": True,
-    },
-    "vault": {
-        "dir": str(paths.dir("firmware-vault")),
-    },
-    # Warnings let the user proceed. suppress_all_warnings disables them without changing which
-    # commands are available.
-    "safety": {
-        "confirm_dangerous": True,       # show a confirm before a dangerous send
-        "suppress_all_warnings": False,  # master off-switch for per-command warnings
-        # Probe a board as soon as it connects. Off: the probe types commands, and on a board
-        # waiting at a Dead Man's Switch prompt those can count as failed password attempts.
-        "identify_on_connect": False,
-        "connect_on_arrival": False,
-    },
-    # The optional secure store encrypts internal saves with the gate key. Locked gates leave
-    # those saves unreadable. Exports such as WiGLE CSVs stay in plain text for sharing.
-    "security": {
-        "secure_container": False,
-    },
-    # Default to Pro so upgrades keep every control visible. Simple hides the advanced groups
-    # chosen by each tab's set_ui_mode().
-    "interface": {
-        "mode": "pro",
-        "theme": "dark",
-        # Auto uses QTouchDevice and remains unverified on touch hardware. The manual override
-        # forces touch sizing and stacking.
-        "touch_mode": "auto",
-    },
-    # Suppression controls the prompt. Enabled startup checks still run, and manual checks
-    # ignore enabled. A larger release gap than suppressed_at_behind allows a new prompt.
-    # Offline errors have their own suppression flag.
-    "updates": {
-        "enabled": True,
-        "suppressed": False,
-        "suppressed_at_behind": 0,
-        "dismissed_version": "",
-        "offline_error_suppressed": False,
-        "last_seen_latest": "",
-        "last_check_iso": "",
-    },
-    "drive": {
-        "row_policy": "representative",
-        "ignore": [],
-        "part_rows": 50000,
-    },
-    "gps": {
-        "source": "auto",
-        "gpsd_host": "127.0.0.1",
-        "gpsd_port": 2947,
-    },
-    "hostradio": {
-        "wifi": True,
-        "ble": False,
-        "deep_scan": False,
-        "deep_scan_plan": "balanced",
-        "deep_scan_adapter": "auto",
-        "tshark_path": "",
-    },
-    "scanners": {
-        "nodes": [],
-        "country": "US",
-        "bands": ["2.4", "5"],
-        "ble": False,
-    },
-    "sdr": {
-        "program_paths": {},
-        "receivers": {},
-        "gain": "auto",
-    },
-    "listen": {
-        "freq_hz": 0,
-        "mode": "fm",
-        "squelch": 0,
-        "volume": 0.6,
-    },
-    "aircraft": {
-        "source": "auto",
-        "json_dir": "",
-        "max_range_km": 300,
-    },
-    "lora": {
-        "country": "",
-        "networks": [],
-        "sending": False,
-        "tx_dbm": 17,
-        "alias_mt": "",
-        "alias_mc": "",
-        "mt_node_id": 0,
-        "lorawan": False,
-    },
-    "alerts": {
-        "enabled": True,
-        "categories": [],
-        "mute": [],
-        "sounds": {},
-        "placement": "bottom",
-        "volume": "medium",
-        "watch": [],
-        "skip": [],
-        "recon_display_min": "low",
-        "recon_alert_min": "medium",
-        "recon_categories": ["flock", "axon", "glasses", "skimmer", "raven", "airtag", "drone", "alpr", "camera", "samsung_tag", "google_tag", "tile", "ring", "hacker", "karr"],
-    },
-    "quartermaster": {
-        "folder": "",
-    },
-    # WiGLE uses "Encoded for use" (base64 apiName:apiToken). WDG Wars uses the
-    # 64-hex API key from the wdgwars.pl profile.
-    "uploads": {
-        "wigle_token": "",
-        "wdgwars_token": "",
-        "wardrift_key": "",
-        "wardrift_reporter": "",
-        "wardrift_sequence": 0,
-        "auto_upload": False,
-    },
-    # The user's own RuView sensing server (src/integrations/ruview). An empty url means none is
-    # set up. The token is the one the server was started with, if it wants one.
-    "ruview": {
-        "url": "",
-        "token": "",
-    },
-    "_interface_mode_ack": False,
-    # One-time legal/authorized-use disclaimer acknowledgement (top-level scalar,
-    # round-trips through _deep_merge). Shown once regardless of suppress_all_warnings.
-    "_disclaimer_ack": False,
-}
-
 # Coordinates reads and writes inside this process. Other processes and callers holding an old
 # full snapshot still need their own conflict handling.
 _WRITE_LOCK = threading.RLock()
 
 
-class UnconfirmedSettings(dict[str, Any]):
+class UnconfirmedSettings(SettingsView):
     """Defaults and temporary changes before the first successful read of this file."""
 
     message = "Your settings could not be read just now. Nothing was changed. Try again."
@@ -241,7 +93,7 @@ _SAVED_AFTER_RECOVERY: set[Path] = set()
 #: For each settings file that this run may not write, what the system said.
 _NOT_TO_WRITE: dict[Path, str] = {}
 
-#: The last view read or committed for each file, including any edits still held in memory.
+#: The last raw object read or committed. Never save a view padded with defaults.
 _LAST_SETTINGS: dict[Path, dict[str, Any]] = {}
 
 #: Edits made while a file was refused, and whether they replace its saved values.
@@ -251,18 +103,16 @@ _PENDING_EDITS: dict[Path, tuple[dict[str, Any], bool]] = {}
 _WRITTEN: set[Path] = set()
 
 
-def _not_to_write(refused: OSError) -> None:
+def _not_to_write(settings_file: Path, refused: OSError) -> None:
     """Note that the system refused the settings file, so nothing is written over it and what is
     set from now on is kept in memory until the app closes."""
-    settings_file = paths.file("settings")
     _NOT_TO_WRITE[settings_file] = refused.strerror or str(refused)
     log.warning("settings.json could not be opened (%s). It is not written over, and what is "
                 "set now holds until the app closes.", refused)
 
 
-def _read_saved(*, record_refusal: bool = True) -> Any:
+def _read_saved(settings_file: Path, *, record_refusal: bool = True) -> Any:
     """The saved settings, None if absent, or a marker for unreadable or refused files."""
-    settings_file = paths.file("settings")
     try:
         with open(settings_file, "r", encoding="utf-8") as fh:
             saved = json.load(fh)
@@ -270,7 +120,7 @@ def _read_saved(*, record_refusal: bool = True) -> Any:
         return None
     except OSError as exc:
         if record_refusal and settings_file not in _NOT_TO_WRITE:
-            _not_to_write(exc)
+            _not_to_write(settings_file, exc)
         return _REFUSED
     except ValueError:
         return _UNREADABLE
@@ -282,7 +132,7 @@ def saved_serial_port() -> str | None:
     with _WRITE_LOCK:
         if not last_change_written():
             return None
-        saved = _read_saved(record_refusal=False)
+        saved = _read_saved(paths.file("settings"), record_refusal=False)
         if saved is _UNREADABLE or saved is _REFUSED:
             return None
         port = _deep_merge(DEFAULTS, saved or {})["serial"]["default_port"]
@@ -304,7 +154,7 @@ def _set_aside() -> bool:
         return True
     except OSError as exc:
         if settings_file not in _NOT_TO_WRITE:
-            _not_to_write(exc)
+            _not_to_write(settings_file, exc)
         return False
     try:
         os.chmod(kept, stat.S_IRUSR | stat.S_IWUSR)
@@ -318,40 +168,103 @@ def _set_aside() -> bool:
     return True
 
 
+@dataclass(frozen=True)
+class Reading:
+    values: dict[str, Any]
+    saved: frozenset[str]
+    rejected: frozenset[str]
+    older: bool
+    digests: dict[str, bytes] = dataclass_field(default_factory=dict, repr=False)
 
-def load_settings() -> dict[str, Any]:
-    """Load settings from disk, deep-merged onto :data:`DEFAULTS`.
 
-    Returns a complete settings dict even if the file is absent or partial. A file that is not
-    a JSON object is moved to ``settings.unreadable-<time>.json`` beside it, so the next save
-    cannot write over it, and the defaults are used. An UnconfirmedSettings result cannot
-    be used to rebuild a list or map because its saved entries are still unknown.
-    """
+def _digest(value: Any) -> bytes:
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).digest()
+
+
+def _with_edits(settings_file: Path) -> dict[str, Any]:
+    raw = settled(_LAST_SETTINGS.get(settings_file, {}))
+    if settings_file not in _PENDING_EDITS:
+        return raw
+    changes, reset = _PENDING_EDITS[settings_file]
+    return _deep_merge({} if reset else raw, changes)
+
+
+def _reading(settings_file: Path) -> Reading:
+    raw = _with_edits(settings_file)
+    values = _deep_merge(DEFAULTS, copy.deepcopy(raw))
+    saved = set()
+    digests = {}
+    refused = settings_file in _NOT_TO_WRITE
+    known = _PENDING_EDITS.get(settings_file, ({}, False))[0] if refused else raw
+    for row in SETTINGS:
+        fields = raw.get(row.section, {}) if row.section else raw
+        if not isinstance(fields, dict):
+            if row.section in known:
+                saved.add(row.section)
+            if row.section not in digests:
+                digests[row.section] = _digest(fields)
+            continue
+        if row.key not in fields:
+            continue
+        edits = known.get(row.section, {}) if row.section else known
+        if row.key in edits:
+            saved.add(row.name)
+        target = values[row.section] if row.section else values
+        try:
+            target[row.key] = row.parse(target[row.key])
+        except (ValueError, OverflowError):
+            digests[row.name] = _digest(fields[row.key])
+            defaults = DEFAULTS[row.section] if row.section else DEFAULTS
+            target[row.key] = (True if row.name == "security.secure_container"
+                               else copy.deepcopy(defaults[row.key]))
+    rejected = frozenset(digests)
+    if refused and settings_file not in _LAST_SETTINGS:
+        values = UnconfirmedSettings(values)
+    elif rejected:
+        values = SettingsView(values)
+    if isinstance(values, SettingsView):
+        values.rejected = rejected
+    return Reading(values, frozenset(saved), rejected,
+                   older(_LAST_SETTINGS.get(settings_file, {})), digests)
+
+
+def read_settings() -> Reading:
+    """Recover damaged files once. Never write defaults back over an unreadable file."""
     settings_file = paths.file("settings")
     with _WRITE_LOCK:
-        saved = _read_saved()
-        previous = _LAST_SETTINGS.get(settings_file)
-        if saved is _REFUSED and (previous is None or isinstance(previous, UnconfirmedSettings)):
+        saved = _read_saved(settings_file)
+        if saved is _REFUSED and settings_file not in _LAST_SETTINGS:
             # Release even a caller's recursive acquisition while waiting for the file.
             threading.Condition(_WRITE_LOCK).wait(timeout=0.25)
-            saved = _read_saved()
+            saved = _read_saved(settings_file)
         if saved is _UNREADABLE:
             # A program outside this lock may have replaced the file since the first read.
-            saved = _read_saved()
+            saved = _read_saved(settings_file)
             if saved is _UNREADABLE:
                 saved = None if _set_aside() else _REFUSED
-        if saved is _REFUSED:
-            if settings_file in _LAST_SETTINGS:
-                return copy.deepcopy(_LAST_SETTINGS[settings_file])
-            return UnconfirmedSettings(_defaults_copy())
-        _NOT_TO_WRITE.pop(settings_file, None)
-        current = _defaults_copy() if saved is None else _deep_merge(DEFAULTS, saved)
-        pending = _PENDING_EDITS.get(settings_file)
-        if pending is not None:
-            changes, reset = pending
-            current = _deep_merge(_defaults_copy() if reset else current, copy.deepcopy(changes))
-        _LAST_SETTINGS[settings_file] = copy.deepcopy(current)
-        return current
+        if saved is not _REFUSED:
+            _NOT_TO_WRITE.pop(settings_file, None)
+            _LAST_SETTINGS[settings_file] = saved or {}
+        return _reading(settings_file)
+
+
+def load_settings() -> dict[str, Any]:
+    """Return an independent view. UnconfirmedSettings cannot be used to rebuild lists."""
+    return read_settings().values
+
+
+def rejected_words() -> str | None:
+    """Only schema names may reach the warning, never user input."""
+    rejected = read_settings().rejected
+    names = sorted(rejected - {"security.secure_container"})
+    words = []
+    if names:
+        words.append("Some saved settings could not be used, so the usual value applies: "
+                     + ", ".join(names) + ".")
+    if "security.secure_container" in rejected:
+        words.append("Encrypt saved macros could not be read. "
+                     "New macros need the access gate until you choose.")
+    return " ".join(words) or None
 
 
 _UNSAVED = ("Some settings are still in memory. Save any setting before closing the app "
@@ -429,7 +342,7 @@ def patch_settings(changes: dict[str, Any], *, reset: bool = False) -> dict[str,
         current = load_settings()
         if settings_file in _NOT_TO_WRITE and not isinstance(current, UnconfirmedSettings):
             current = load_settings()
-        committed = _deep_merge(DEFAULTS if reset else current, changes)
+        committed = _deep_merge({} if reset else _with_edits(settings_file), changes)
         if settings_file in _NOT_TO_WRITE:
             previous, previous_reset = _PENDING_EDITS.get(settings_file, ({}, False))
             held = _deep_merge({} if reset else previous, copy.deepcopy(changes), pending=True)
@@ -440,8 +353,8 @@ def patch_settings(changes: dict[str, Any], *, reset: bool = False) -> dict[str,
             if settings_file in _KEPT_AS:
                 _SAVED_AFTER_RECOVERY.add(settings_file)
             _PENDING_EDITS.pop(settings_file, None)
-        _LAST_SETTINGS[settings_file] = copy.deepcopy(committed)
-        return dict(committed)
+            _LAST_SETTINGS[settings_file] = copy.deepcopy(committed)
+        return dict(_reading(settings_file).values)
 
 
 def patch_map_entry(section: str, field: str, key: str, value: Any, *, patch=patch_settings):

@@ -322,3 +322,10 @@ test("retry label resets to 'Retry loading' when reloading after an unconfirmabl
   f.el("set-retry").fire("click"); await flush();      // reset the label when reload starts
   assert.equal(f.el("set-retry").textContent, "Retry loading");
 });
+
+test("a damaged setting is named after the recovery message", async () => {
+  const f = setup(block);
+  f.calls[0].res({ ...VALID, recovery: {message: "File kept."}, invalid: "Check serial.default_baud." });
+  await flush();
+  assert.equal(f.status(), "File kept. Check serial.default_baud.");
+});

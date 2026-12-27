@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath, PureWindowsPath
 from typing import Any, Mapping, Optional
 
+from src.config.settings_schema import rejected_in
+
 MODE_DISABLED = "disabled"
 MODE_MEMORY = "memory"
 MODE_PERSISTENT = "persistent"
@@ -122,7 +124,7 @@ def decide_ble_history_policy(
     # Read security.secure_container from the same snapshot. Only a bool counts, regardless of
     # whether the store is unlocked.
     security = settings.get("security", {})
-    if not isinstance(security, Mapping):
+    if not isinstance(security, Mapping) or rejected_in(settings, "security.secure_container"):
         return BleHistoryPolicy(
             requested=requested, selected=None, reason=REASON_MALFORMED_SECURITY)
     secure = security.get("secure_container", False)   # missing nested field uses the False default

@@ -42,7 +42,7 @@ def seed(d, version, profile=OLDER_PROFILE):
 def assert_profile_carried_forward(loaded):
     assert loaded["flash"]["mode"] == "qio"
     assert loaded["flash"]["verify"] is False
-    assert loaded["flash"]["auto_backup"] is True, "a key the old profile lacked gets its default"
+    assert loaded["serial"]["default_baud"] == 115200, "a key the old profile lacked gets its default"
     assert loaded["interface"]["mode"] == "simple"
     assert loaded["interface"]["touch_mode"] == "auto"
     assert loaded["uploads"]["wigle_token"] == "synthetic-not-a-real-token"

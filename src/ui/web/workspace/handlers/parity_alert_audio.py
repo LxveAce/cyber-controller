@@ -11,6 +11,7 @@ from flask import abort
 from werkzeug.exceptions import HTTPException
 
 from src.config import settings
+from src.config.settings_schema import rejected_in
 from src.core.alerts.categories import load_categories
 from src.core.alerts.quiet_hours import audio_muted
 from src.core.drive.recorder import _BATTERY, _BATTERY_ERROR, _WRITE_ERROR
@@ -52,11 +53,17 @@ def _choices(view):
                 survey=prefs.get("survey_audio", False), volume=prefs.get("volume", "medium"))
 
 
-def _state(field):
+def _assignments(field):
     view = field.load_settings()
     if isinstance(view, settings.UnconfirmedSettings):
         abort(409, view.message)
-    state = _choices(view)
+    if rejected_in(view, "alerts.sounds", "alerts.mute"):
+        abort(409, alerts_api.UNREADABLE_SOUNDS)
+    return view
+
+
+def _state(field):
+    state = _choices(_assignments(field))
     clips = _library()
     state.update(levels=_LEVELS, tones=alerts_api.TONES, volumes=_VOLUME,
                  clips=[dict(clip=name, used=[row["label"] for row in state["categories"]
@@ -208,10 +215,7 @@ def bind(services):
         with settings._WRITE_LOCK:
             if subjects(call) != call.subjects:
                 abort(409, "The sound library changed. Review again.")
-            view = field.load_settings()
-            if isinstance(view, settings.UnconfirmedSettings):
-                abort(409, view.message)
-            prefs = view.get("alerts", {})
+            prefs = _assignments(field).get("alerts", {})
             sounds = dict(prefs.get("sounds", {}))
             if "filename" in data:
                 _publish(*_upload(data))

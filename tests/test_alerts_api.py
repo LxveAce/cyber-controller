@@ -19,6 +19,8 @@ def web(tmp_path, monkeypatch):
     ctx = app.extensions["cc_field"]
     settings = {"alerts": {}}
     ctx.load_settings = lambda: settings
+    monkeypatch.setattr(alerts_api.app_settings, "read_settings", lambda:
+                        alerts_api.app_settings.Reading(settings, frozenset(), frozenset(), False))
     ctx.patch_settings = lambda patch: settings["alerts"].update(patch["alerts"])
     client = app.test_client()
     try:

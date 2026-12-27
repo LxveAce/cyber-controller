@@ -152,6 +152,15 @@ def test_local_access_and_stale_review(desk):
     assert desk.send("load").status_code == 403
 
 
+@pytest.mark.parametrize("key", ["sounds", "mute"])
+def test_damaged_assignments_cannot_be_replaced_by_editing_one_category(desk, key):
+    desk.field.load_settings = settings.load_settings
+    data = selection(desk.send("load").json["result"])
+    settings.patch_settings({"alerts": {key: 5}})
+    assert desk.send("save", data).status_code == 409
+    assert "alerts." + key in settings.read_settings().rejected
+
+
 def test_unseen_assignments_block_edits_but_not_recording_warnings(desk, tmp_path):
     # The offline fixture normally copies settings into a plain dict to acknowledge the notice.
     desk.field.load_settings = settings.load_settings

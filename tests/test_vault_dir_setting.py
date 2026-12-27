@@ -4,8 +4,6 @@ resolve to a validated path.
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from src.core import firmware_vault as fv
 from src.core.storage import paths
 
@@ -24,6 +22,5 @@ def test_configured_vault_dir_blank_falls_back_to_default(monkeypatch):
     assert fv.configured_vault_dir() == paths.dir("firmware-vault")
 
 
-def test_default_setting_matches_real_vault_dir(monkeypatch):
-    from src.config.settings import DEFAULTS
-    assert Path(DEFAULTS["vault"]["dir"]).expanduser() == paths.dir("firmware-vault")
+def test_default_follows_the_folder_chosen_after_import(data_root):
+    assert fv.configured_vault_dir() == data_root / "firmware_vault"

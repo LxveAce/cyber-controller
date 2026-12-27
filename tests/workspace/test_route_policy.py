@@ -35,6 +35,23 @@ def confirm(client, headers, event, review):
         "X-Workspace-Decision": review.json["decision"], "X-Workspace-Confirm": "true"})
 
 
+@pytest.mark.parametrize("key", ["sounds", "recon_categories"])
+def test_review_cannot_replace_new_damage(desktop, key):
+    client, headers = desktop
+    settings.patch_settings({"alerts": {key: "before"}})
+    if key == "sounds":
+        loaded = client.post(INVOKE, headers=headers, json=command(client, "notifications.load", {}))
+        data = dict(loaded.json["result"]["prefs"], categories='["axon"]', mute="[]", sounds="{}")
+        event = command(client, "notifications.save", data)
+    else:
+        data = dict(drive='["axon"]', recon='["drone"]', display="low", notice="high")
+        event = command(client, "policy.save", data)
+    review = client.post(INVOKE, headers=headers, json=event)
+    settings.patch_settings({"alerts": {key: "after"}})
+    assert confirm(client, headers, event, review).status_code in (403, 409)
+    assert "alerts." + key in settings.read_settings().rejected
+
+
 def test_preferences_review_preserves_recon_selection(desktop):
     client, headers = desktop
     loaded = client.post(INVOKE, headers=headers, json=command(client, "notifications.load", {}))

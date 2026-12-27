@@ -641,7 +641,7 @@ def test_a_network_share_named_as_the_vault_folder_is_never_asked(client, asked,
     assert answer.status_code == 400
     assert answer.get_json()["error"] == (
         f"The firmware vault folder {share} cannot be used. {SHARE_FOLDER}")
-    assert app_settings.load_settings()["vault"]["dir"] != share
+    assert app_settings.load_settings().get("vault", {}).get("dir") != share
 
 
 def test_a_device_named_as_the_vault_folder_is_never_asked(client, asked, tmp_path):

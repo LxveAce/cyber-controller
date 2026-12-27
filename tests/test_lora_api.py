@@ -7,6 +7,7 @@ from unittest.mock import Mock
 import pytest
 from flask import Flask, request
 
+from src.config import settings as app_settings
 from src.core.field.codec import Page
 from src.core.field.mesh import LoraOperator, MeshMessage
 from src.ui.web import lora_api
@@ -42,6 +43,7 @@ def web():
         service={"lora": radio, "lora_sender": sender}.get,
     )
     lora_api.register(app, ctx)
+    app.extensions["cc_field"] = ctx
     client = app.test_client()
     with client.session_transaction() as signed_in:
         signed_in["user"] = "operator"
@@ -51,6 +53,16 @@ def web():
                            headers={"X-CSRF-Token": "test"}, **kwargs)
 
     return client, post, radio, sender
+
+
+def test_saved_plan_is_unreadable(web, data_root):
+    client, post, radio, _ = web
+    client.application.extensions["cc_field"].load_settings = app_settings.load_settings
+    app_settings.patch_settings({"lora": {"country": "US", "networks": "broken"}})
+    response = post("listen")
+    assert response.status_code == 400
+    assert response.json["error"] == "Choose a listening plan."
+    radio.start.assert_not_called()
 
 
 def test_listener_uses_local_radio_and_leaves_drive_in_control(web, monkeypatch):

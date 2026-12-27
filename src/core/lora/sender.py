@@ -7,6 +7,8 @@ from dataclasses import replace
 from hashlib import sha256
 from threading import Event, RLock
 
+from src.config.settings_schema import rejected_in
+
 from .. import safety, tool_process
 from ..field.files import BoundedTable, LiveRing
 from ..field.mesh import MeshMessage
@@ -184,8 +186,10 @@ class Sender:
             body = identity.clean_message(text)
             if not body or len(body) > 240:
                 raise ValueError("message length")
-            opts = self._ctx.load_settings().get("lora", {})
-            profile, renamed = self._identity(opts)
+            view = self._ctx.load_settings()
+            if rejected_in(view, "lora.alias_mc", "lora.alias_mt"):
+                return {"ok": False, "error": "identity or text"}
+            profile, renamed = self._identity(view.get("lora", {}))
         except (ValueError, OSError, UnicodeError):
             return {"ok": False, "error": "identity or text"}
         with self._lock:
@@ -295,8 +299,9 @@ class Sender:
         reason = ""
         attempted = 0
         try:
-            power = self._ctx.load_settings().get("lora", {}).get("tx_dbm", 17)
-            if type(power) is not int or power not in (10, 17, 22):
+            view = self._ctx.load_settings()
+            power = view.get("lora", {}).get("tx_dbm", 17)
+            if rejected_in(view, "lora.tx_dbm") or type(power) is not int or power not in (10, 17, 22):
                 power = 10
             power = min(power, getattr(radio, "_max_dbm", 10))
             for frame, duration in zip(frames, durations):

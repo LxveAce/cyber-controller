@@ -1,5 +1,6 @@
 """Authenticated alert history, notification preferences and local sounds."""
 
+import hashlib
 import io
 import json
 import math
@@ -13,6 +14,7 @@ from pathlib import PureWindowsPath
 from flask import Response, abort, jsonify, request
 
 from src.config import settings as app_settings
+from src.config.settings_schema import rejected_in
 from src.core import install
 from src.core.alerts.categories import load_categories
 from src.core.alerts.evidence_log import export_redacted
@@ -23,6 +25,8 @@ from src.ui.web import gate_api, incident_workspace_api
 
 MAX_WAV = 2 * 1024 * 1024
 PERSONAL_LISTS = {"watch": ("My alerts", 8, 32), "skip": ("Silenced", 32, 64)}
+UNREADABLE_LIST = "A saved list could not be read. Review it on Notifications in the workspace."
+UNREADABLE_SOUNDS = "Saved sound assignments could not be read. Check settings and review again."
 TONES = ("siren yelp chirp caw shutter ping blip scream hilo sonar laser owl horn "
          "whistle oolala powerup arcade sprinter boost beacon wrist").split()
 CHOICES = {
@@ -150,15 +154,27 @@ def _entries(values, size, width):
         _fail(str(error))
 
 
-def saved_lists(raw):
+def review_digest(reading, keys, values):
+    """Different damage can have the same fallback. Bind only the choices under review."""
+    digest = hashlib.sha256(json.dumps(values, sort_keys=True).encode())
+    names = {"alerts", *("alerts." + key for key in keys)}
+    for name in sorted(names & reading.rejected):
+        digest.update(name.encode())
+        digest.update(reading.digests[name])
+    return digest.hexdigest()
+
+
+def saved_lists(reading):
+    raw = reading.values.get("alerts", {})
     values = {}
     unreadable = []
     for key, (_, size, width) in PERSONAL_LISTS.items():
         try:
-            rows = checked_entries(raw[key], size, width)
+            rows = checked_entries(raw.get(key, []), size, width)
         except ValueError:
             rows = None
-        if rows is None or rows != raw[key]:
+        if ("alerts" in reading.rejected or "alerts." + key in reading.rejected
+                or rows is None or rows != raw.get(key, [])):
             unreadable.append(key)
             rows = []
         values[key] = rows
@@ -303,11 +319,10 @@ def register(app, ctx):
             return {"ok": True}
 
     def personal_lists(*, editing=False):
-        view = ctx.load_settings()
-        if editing and isinstance(view, app_settings.UnconfirmedSettings):
-            _fail(view.message, 409)
-        settings = view.get("alerts", {})
-        return {key: settings.get(key, []) for key in ("watch", "skip")}
+        reading = app_settings.read_settings()
+        if editing and isinstance(reading.values, app_settings.UnconfirmedSettings):
+            _fail(reading.values.message, 409)
+        return reading
 
     @app.route("/api/alerts/lists")
     @ctx.requires_auth
@@ -335,7 +350,7 @@ def register(app, ctx):
             with watch.edit_preferences(), app_settings._WRITE_LOCK:
                 values, unreadable = saved_lists(personal_lists(editing=True))
                 if unreadable:
-                    _fail("A saved list could not be read. Review it on Notifications in the workspace.", 409)
+                    _fail(UNREADABLE_LIST, 409)
                 edits = {key: _entries(rows, *PERSONAL_LISTS[key][1:]) for key, rows in data.items()}
                 watch.set_lists(**edits)
             return {**values, **edits}
@@ -395,6 +410,8 @@ def register(app, ctx):
             view = ctx.load_settings()
             if isinstance(view, app_settings.UnconfirmedSettings):
                 _fail(view.message, 409)
+            if rejected_in(view, "alerts.sounds"):
+                _fail(UNREADABLE_SOUNDS, 409)
             try:
                 remove_clip(ctx, name, view.get("alerts", {}).get("sounds", {}))
             except OSError:

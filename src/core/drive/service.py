@@ -11,6 +11,7 @@ from dataclasses import dataclass, field, replace
 from hashlib import sha256
 from threading import RLock
 
+from src.config.settings_schema import rejected_in
 from src.core.aircraft.files import write_drive_files
 from src.core.field import drive_sources, streams
 from src.core.field.codec import (
@@ -395,19 +396,31 @@ class DriveService:
         self._active: _Drive | None = None
         self._uploads: _DriveUploads | None = None
 
-    def preferences(self) -> dict:
-        settings = self._ctx.load_settings()
+    @staticmethod
+    def _preferences(settings) -> dict:
         sections = dict(_PREFS)
         sections.update((spec.name, spec.prefs) for spec in drive_sources.DRIVE_SOURCES if spec.prefs)
         return {name: {k: v for k, v in settings.get(name, {}).items() if k in keys}
                 for name, keys in sections.items()}
 
+    def preferences(self) -> dict:
+        return self._preferences(self._ctx.load_settings())
+
     def _recording(self, request, selected):
-        settings = self.preferences()
+        view = self._ctx.load_settings()
+        settings = self._preferences(view)
+        # Let an explicit choice repair a rejected preference before validation.
+        for key in _PREFS["drive"]:
+            if rejected_in(view, "drive." + key):
+                settings["drive"][key] = None
         for spec in _settings_sources(selected):
             options = request.get(spec.name, {})
             if spec.chosen:
-                chosen = spec.chosen(options, settings.get(spec.name, {}))
+                saved = settings.get(spec.name, {})
+                for key in spec.inputs:
+                    if rejected_in(view, f"{spec.name}.{key}"):
+                        saved[key] = None
+                chosen = spec.chosen(options, saved)
                 if chosen is not None:
                     settings[spec.name] = chosen
             elif spec.prefs:

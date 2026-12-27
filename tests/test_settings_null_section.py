@@ -21,7 +21,7 @@ def test_deep_merge_coerces_null_section_to_default(junk):
 def test_deep_merge_still_merges_a_real_section():
     merged = S._deep_merge(S.DEFAULTS, {"serial": {"default_baud": 9600}})
     assert merged["serial"]["default_baud"] == 9600
-    assert merged["serial"]["timeout"] == S.DEFAULTS["serial"]["timeout"]
+    assert merged["serial"]["default_port"] == S.DEFAULTS["serial"]["default_port"]
 
 
 def test_load_settings_survives_null_section(data_root):

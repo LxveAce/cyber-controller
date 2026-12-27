@@ -4,6 +4,7 @@ import re
 
 from flask import request, session
 
+from src.config.settings_schema import rejected_in
 from src.core.field.codec import Page
 from src.core.lora import identity, plans, radios
 from src.ui.web import gate_api
@@ -109,7 +110,11 @@ def register(app, ctx):
             if state.get("session_id") is not None or state.get("running"):
                 return {"error": "The radio is already in use."}, 409
             try:
-                options = _listen_options({**_preferences(settings()), **data})
+                view = ctx.load_settings()
+                saved = _preferences(view.get("lora", {}))
+                if rejected_in(view, "lora.networks"):
+                    saved["networks"] = None
+                options = _listen_options({**saved, **data})
             except ValueError as exc:
                 return {"error": str(exc)}, 400
             result = service.start(None, {**options, "radio_id": radio_id})

@@ -29,7 +29,8 @@ QUESTION_WORDS = {
     "vault.dir": "vault location",
     "bluejammer.control_map_path": "BlueJammer control-map path",
 }
-EXTRA_READ_FIELDS = {"interface.reduced_motion", "ble_history.mode", "ble_history.plaintext_ack"}
+EXTRA_READ_FIELDS = {"interface.reduced_motion", "ble_history.mode", "ble_history.plaintext_ack",
+                     "quartermaster.folder", "vault.dir"}
 
 
 def _call_name(node):

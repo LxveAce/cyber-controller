@@ -4,13 +4,13 @@ import threading
 import time
 from dataclasses import dataclass, field
 
+from src.config.settings_schema import rejected_in
 from src.core.field import codec
 from src.core.field.files import LiveRing
 
-from .feed import Feed, SOURCES
+from .feed import SOURCES, Feed
 from .files import stem_time
 from .tracker import AircraftTracker, range_bearing
-
 
 _DETAIL = {
     "off": "Aircraft reception is off.",
@@ -91,8 +91,11 @@ class AircraftService:
                 return {"ok": False, "reason": "Aircraft reception is closing."}
             if (viewer and self._viewer) or (not viewer and self._drive is not None):
                 return self.status()
-            settings = self._ctx.load_settings().get("aircraft", {})
+            view = self._ctx.load_settings()
+            settings = view.get("aircraft", {})
             if source is None:
+                if rejected_in(view, "aircraft.source"):
+                    return {"ok": False, "reason": "Unknown aircraft source."}
                 source = settings.get("source", "auto")
             if source not in SOURCES:
                 reason = _DETAIL["off"] if source == "off" else "Unknown aircraft source."

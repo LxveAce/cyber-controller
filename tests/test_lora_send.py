@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from src.config import settings as app_settings
 from src.core.field.hub import FieldHub
 from src.core.field.mesh import MeshPacket
 from src.core.lora import identity, meshcore, meshtastic_air, sender
@@ -82,6 +83,23 @@ def test_public_text_requires_confirmation_and_announces_first(tmp_path, monkeyp
     service.offer()
     assert len(service.device.frames) == 5
     assert meshtastic_air.decode(service.device.frames[3])["name"] == "Field Radio"
+
+
+def test_bad_saved_power_keeps_the_lower_limit(tmp_path, monkeypatch, data_root):
+    outgoing, service, choices, _ = setup(tmp_path, monkeypatch)
+    choices["lora"]["tx_dbm"] = "broken"
+    app_settings.patch_settings(choices)
+    outgoing._ctx.load_settings = app_settings.load_settings
+    powers = []
+
+    def record(frame, power, timeout, *, cancel=None):
+        powers.append(power)
+        return {"sent": True}
+
+    service.device.transmit = record
+    outgoing.submit("meshtastic", "hello", user="person", confirmed=True)
+    service.offer()
+    assert powers and set(powers) == {10}
 
 
 def test_disabled_and_drive_radio_refuse(tmp_path, monkeypatch):

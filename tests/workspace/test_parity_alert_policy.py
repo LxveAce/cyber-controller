@@ -113,6 +113,12 @@ def test_listening_clock(desktop):
         assert desktop.post("preview", desktop.version | HISTORY | invalid).status_code == 400
 
 
+def test_damaged_ignore_list_cannot_preview_admission(desktop):
+    settings.patch_settings({"drive": {"ignore": "bad"}})
+    desktop.load()
+    assert desktop.post("preview", desktop.version | HISTORY).status_code == 409
+
+
 def test_exclusion_scope(desktop):
     cases = desktop.preview(pause=0)["cases"]
     assert [(item["admitted"], item["evidence"], item["notices"]) for item in
@@ -124,6 +130,14 @@ def test_exclusion_scope(desktop):
     assert watch.status()["evidence_saved"] == 2
     assert len(watch.feed().rows) == 2
     assert desktop.state["excluded"] == 1
+
+
+def test_saving_one_exception_cannot_replace_a_damaged_list(desktop):
+    settings.patch_settings({"alerts": {"skip": 5}})
+    first = desktop.load()["notices"][1]["notice"]
+    data = dict(duration="saved", notice=first, undo=False)
+    assert desktop.post("silence", desktop.version | data).status_code == 409
+    assert "alerts.skip" in settings.read_settings().rejected
 
 
 def test_notice_duration(desktop):
@@ -175,6 +189,15 @@ def test_thresholds(desktop):
     for when in (200, 1100, 2300):
         observe(watch, FIRST, when, -70)
     assert [row["time_utc"] for row in watch.feed().rows] == [200, 2300]
+
+
+def test_damaged_sound_changed_after_reset_review(desktop):
+    settings.patch_settings({"alerts": {"sounds": 2}})
+    desktop.load()
+    review = desktop.post("reset", desktop.version)
+    settings.patch_settings({"alerts": {"sounds": 3}})
+    assert desktop.post("reset", desktop.version, review.json["decision"]).status_code in (403, 409)
+    assert "alerts.sounds" in settings.read_settings().rejected
 
 
 def test_reset_and_cancel(desktop):
