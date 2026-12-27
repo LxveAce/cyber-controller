@@ -198,54 +198,6 @@
           }
         },
         {
-          "pattern": "Probably it is unsupported by this version of esptool\\.",
-          "example": "Probably it is unsupported by this version of esptool.",
-          "on": [
-            "write-flash",
-            "erase-flash"
-          ],
-          "source": {
-            "excerpt": "sources/esptool/5.6.0/unsupported.json",
-            "fixed": "Probably it is unsupported",
-            "reading": {
-              "write-flash": "Auto selection at cmds.py:325-345 calls detect_chip before the operation. This is the second line of the fatal error for an unknown ID or magic value.",
-              "erase-flash": "Auto selection at cmds.py:325-345 calls detect_chip before the operation. This is the second line of the fatal error for an unknown ID or magic value."
-            }
-          }
-        },
-        {
-          "pattern": "Note: Please set a higher baud rate if ESP32-C2 doesn't connect \\(at least 115200 Bd is recommended\\)\\.",
-          "example": "Note: Please set a higher baud rate if ESP32-C2 doesn't connect (at least 115200 Bd is recommended).",
-          "on": [
-            "write-flash",
-            "erase-flash"
-          ],
-          "source": {
-            "excerpt": "sources/esptool/5.6.0/slow-c2.json",
-            "fixed": "Please set a higher baud rate",
-            "reading": {
-              "write-flash": "Initial sync at cmds.py:325-336 adds a baud note for a slow ESP32-C2 on failure before write dispatch. A retry after a send at cmds.py:1874-1883 first prints 'Lost connection, retrying...', which must remain unknown to the stop and setup patterns.",
-              "erase-flash": "Initial sync at cmds.py:325-345 fails before the standalone erase. The failure includes this note only for ESP32-C2 below 115200 baud."
-            }
-          }
-        },
-        {
-          "pattern": "For troubleshooting steps visit: https://docs\\.espressif\\.com/projects/esptool/en/latest/troubleshooting\\.html",
-          "example": "For troubleshooting steps visit: https://docs.espressif.com/projects/esptool/en/latest/troubleshooting.html",
-          "on": [
-            "write-flash",
-            "erase-flash"
-          ],
-          "source": {
-            "excerpt": "sources/esptool/5.6.0/guide.json",
-            "fixed": "For troubleshooting steps visit: ",
-            "reading": {
-              "write-flash": "The guide follows a failed sync at cmds.py:325-336. A serial exception also prints it, but its exception and driver note prevent a clean stop. A retry after a send at cmds.py:1874-1883 first prints 'Lost connection, retrying...', which must remain unknown to the stop and setup patterns.",
-              "erase-flash": "Initial sync at cmds.py:325-345 fails before the standalone erase. The exact guide also follows a serial exception at __init__.py:1375-1383. Its exception and driver note stay unknown, so that run cannot clear the erase. The URL is defined at loader.py:129-131."
-            }
-          }
-        },
-        {
           "pattern": "\\(\\[Errno [0-9]+\\] Could not exclusively lock port /[^:\\r\\n]+: \\[Errno [0-9]+\\] [^\\r\\n]+\\)",
           "example": "([Errno 11] Could not exclusively lock port /dev/ttyUSB0: [Errno 11] Resource temporarily unavailable)",
           "on": [
@@ -480,6 +432,152 @@
             "reading": {
               "write-flash": "Initial sync at cmds.py:325-336 rejects a named chip mismatch before write dispatch. A retry after a send at cmds.py:1874-1883 first prints 'Lost connection, retrying...', which must remain unknown to the stop and setup patterns. __init__.py:1372-1374 calls die. In esp-pylib 1.2.1, esp_pylib/logger.py:310-313 calls err at 797-803, which prints ERROR: before the message. Seen with esp-pylib 1.0.0, 1.1.0, 1.1.3, 1.1.5, 1.2.0 and 1.2.1.",
               "erase-flash": "A named chip at cmds.py:325-345 must pass the identity check in connect before dispatch. A known mismatch raises the fatal error printed at __init__.py:1372-1374. __init__.py:1372-1374 calls die. In esp-pylib 1.2.1, esp_pylib/logger.py:310-313 calls err at 797-803, which prints ERROR: before the message. Seen with esp-pylib 1.0.0, 1.1.0, 1.1.3, 1.1.5, 1.2.0 and 1.2.1."
+            }
+          }
+        }
+      ],
+      "after_stop": [
+        {
+          "pattern": "\\((?:\\[Errno [0-9]+\\] )?could not open port [^:\\r\\n]+: [^\\r\\n]+\\)",
+          "example": "(could not open port 'COM7': PermissionError(13, 'Access is denied.', None, 5))",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.6.0/port-error.json",
+            "fixed": "(",
+            "reading": {
+              "write-flash": "The initial open at loader.py:465 fails before sync. The write retry at cmds.py:1869-1888 reopens the port directly. The loader puts the serial exception in parentheses. Only the port-open diagnostic is recognized.",
+              "erase-flash": "The initial open at loader.py:465 fails before sync. The write retry at cmds.py:1869-1888 reopens the port directly. The loader puts the serial exception in parentheses. Only the port-open diagnostic is recognized."
+            }
+          }
+        },
+        {
+          "pattern": "Hint: Check if the port is correct and ESP connected",
+          "example": "Hint: Check if the port is correct and ESP connected",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.6.0/hint-missing.json",
+            "fixed": "Check if the port is correct and ESP connected",
+            "reading": {
+              "write-flash": "The initial open at loader.py:465 fails before sync. The write retry at cmds.py:1869-1888 reopens the port directly. The loader appends this hint for Errno 2 or FileNotFoundError.",
+              "erase-flash": "The initial open at loader.py:465 fails before sync. The write retry at cmds.py:1869-1888 reopens the port directly. The loader appends this hint for Errno 2 or FileNotFoundError."
+            }
+          }
+        },
+        {
+          "pattern": "Hint: Check if the port is not used by another task",
+          "example": "Hint: Check if the port is not used by another task",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.6.0/hint-busy.json",
+            "fixed": "Check if the port is not used by another task",
+            "reading": {
+              "write-flash": "The initial open at loader.py:465 fails before sync. The write retry at cmds.py:1869-1888 reopens the port directly. The loader appends this hint for access denied.",
+              "erase-flash": "The initial open at loader.py:465 fails before sync. The write retry at cmds.py:1869-1888 reopens the port directly. The loader appends this hint for access denied."
+            }
+          }
+        },
+        {
+          "pattern": "Hint: Try to add user into dialout or uucp group\\.",
+          "example": "Hint: Try to add user into dialout or uucp group.",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.6.0/hint-permission.json",
+            "fixed": "Try to add user into dialout or uucp group.",
+            "reading": {
+              "write-flash": "The initial open at loader.py:465 fails before sync. The write retry at cmds.py:1869-1888 reopens the port directly. The loader appends this hint for permission denied on Linux.",
+              "erase-flash": "The initial open at loader.py:465 fails before sync. The write retry at cmds.py:1869-1888 reopens the port directly. The loader appends this hint for permission denied on Linux."
+            }
+          }
+        },
+        {
+          "pattern": "Probably it is unsupported by this version of esptool\\.",
+          "example": "Probably it is unsupported by this version of esptool.",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.6.0/unsupported.json",
+            "fixed": "Probably it is unsupported",
+            "reading": {
+              "write-flash": "Auto selection at cmds.py:325-345 calls detect_chip before the operation. This is the second line of the fatal error for an unknown ID or magic value.",
+              "erase-flash": "Auto selection at cmds.py:325-345 calls detect_chip before the operation. This is the second line of the fatal error for an unknown ID or magic value."
+            }
+          }
+        },
+        {
+          "pattern": "Note: Please set a higher baud rate if ESP32-C2 doesn't connect \\(at least 115200 Bd is recommended\\)\\.",
+          "example": "Note: Please set a higher baud rate if ESP32-C2 doesn't connect (at least 115200 Bd is recommended).",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.6.0/slow-c2.json",
+            "fixed": "Please set a higher baud rate",
+            "reading": {
+              "write-flash": "Initial sync at cmds.py:325-336 adds a baud note for a slow ESP32-C2 on failure before write dispatch. A retry after a send at cmds.py:1874-1883 first prints 'Lost connection, retrying...', which must remain unknown to the stop and setup patterns.",
+              "erase-flash": "Initial sync at cmds.py:325-345 fails before the standalone erase. The failure includes this note only for ESP32-C2 below 115200 baud."
+            }
+          }
+        },
+        {
+          "pattern": "For troubleshooting steps visit: https://docs\\.espressif\\.com/projects/esptool/en/latest/troubleshooting\\.html",
+          "example": "For troubleshooting steps visit: https://docs.espressif.com/projects/esptool/en/latest/troubleshooting.html",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.6.0/guide.json",
+            "fixed": "For troubleshooting steps visit: ",
+            "reading": {
+              "write-flash": "The guide follows a failed sync at cmds.py:325-336. A serial exception also prints it, but its exception and driver note prevent a clean stop. A retry after a send at cmds.py:1874-1883 first prints 'Lost connection, retrying...', which must remain unknown to the stop and setup patterns.",
+              "erase-flash": "Initial sync at cmds.py:325-345 fails before the standalone erase. The exact guide also follows a serial exception at __init__.py:1375-1383. Its exception and driver note stay unknown, so that run cannot clear the erase. The URL is defined at loader.py:129-131."
+            }
+          }
+        },
+        {
+          "pattern": "\\(\\[Errno [0-9]+\\] Could not exclusively lock port /[^:\\r\\n]+: \\[Errno [0-9]+\\] [^\\r\\n]+\\)",
+          "example": "([Errno 11] Could not exclusively lock port /dev/ttyUSB0: [Errno 11] Resource temporarily unavailable)",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.6.0/port-error.json",
+            "fixed": "(",
+            "reading": {
+              "write-flash": "loader.py:455-466 requests exclusive access. pySerial 3.5 serial/serialposix.py:332,381-387 fails to lock during open. Only the initial loader wraps the exception in parentheses.",
+              "erase-flash": "loader.py:455-466 requests exclusive access. pySerial 3.5 serial/serialposix.py:332,381-387 fails to lock during open. Only the initial loader wraps the exception in parentheses."
+            }
+          }
+        },
+        {
+          "pattern": "\\(Cannot configure port, something went wrong\\. Original message: [A-Za-z]+Error\\([^\\r\\n]+\\)\\)",
+          "example": "(Cannot configure port, something went wrong. Original message: PermissionError(13, 'A device attached to the system is not functioning.', None, 31))",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.6.0/port-error.json",
+            "fixed": "(",
+            "reading": {
+              "write-flash": "pySerial 3.5 serial/serialwin32.py:80,221-224 reports a settings failure during open. Only the initial loader at loader.py:465-495 wraps the exception this way, before sync.",
+              "erase-flash": "pySerial 3.5 serial/serialwin32.py:80,221-224 reports a settings failure during open. Only the initial loader at loader.py:465-495 wraps the exception this way, before sync."
             }
           }
         }
@@ -746,54 +844,6 @@
           }
         },
         {
-          "pattern": "Probably it is unsupported by this version of esptool\\.",
-          "example": "Probably it is unsupported by this version of esptool.",
-          "on": [
-            "write-flash",
-            "erase-flash"
-          ],
-          "source": {
-            "excerpt": "sources/esptool/5.3.0/unsupported.json",
-            "fixed": "Probably it is unsupported",
-            "reading": {
-              "write-flash": "Auto selection at __init__.py:1336-1356 calls detect_chip before the operation. This is the second line of the fatal error for an unknown ID or magic value.",
-              "erase-flash": "Auto selection at __init__.py:1336-1356 calls detect_chip before the operation. This is the second line of the fatal error for an unknown ID or magic value."
-            }
-          }
-        },
-        {
-          "pattern": "Note: Please set a higher baud rate if ESP32-C2 doesn't connect \\(at least 115200 Bd is recommended\\)\\.",
-          "example": "Note: Please set a higher baud rate if ESP32-C2 doesn't connect (at least 115200 Bd is recommended).",
-          "on": [
-            "write-flash",
-            "erase-flash"
-          ],
-          "source": {
-            "excerpt": "sources/esptool/5.3.0/slow-c2.json",
-            "fixed": "Please set a higher baud rate",
-            "reading": {
-              "write-flash": "Initial sync at __init__.py:1336-1347 adds a baud note for a slow ESP32-C2 on failure before write dispatch. A retry after a send at cmds.py:1488-1497 first prints 'Lost connection, retrying...', which must remain unknown to the stop and setup patterns.",
-              "erase-flash": "Initial sync at __init__.py:1336-1356 fails before the standalone erase. The failure includes this note only for ESP32-C2 below 115200 baud."
-            }
-          }
-        },
-        {
-          "pattern": "For troubleshooting steps visit: https://docs\\.espressif\\.com/projects/esptool/en/latest/troubleshooting\\.html",
-          "example": "For troubleshooting steps visit: https://docs.espressif.com/projects/esptool/en/latest/troubleshooting.html",
-          "on": [
-            "write-flash",
-            "erase-flash"
-          ],
-          "source": {
-            "excerpt": "sources/esptool/5.3.0/guide.json",
-            "fixed": "For troubleshooting steps visit: ",
-            "reading": {
-              "write-flash": "The guide follows a failed sync at __init__.py:1336-1347. A serial exception also prints it, but its exception and driver note prevent a clean stop. A retry after a send at cmds.py:1488-1497 first prints 'Lost connection, retrying...', which must remain unknown to the stop and setup patterns.",
-              "erase-flash": "Initial sync at __init__.py:1336-1356 fails before the standalone erase. The exact guide also follows a serial exception at __init__.py:1366-1377. Its exception and driver note stay unknown, so that run cannot clear the erase."
-            }
-          }
-        },
-        {
           "pattern": "\\(\\[Errno [0-9]+\\] Could not exclusively lock port /[^:\\r\\n]+: \\[Errno [0-9]+\\] [^\\r\\n]+\\)",
           "example": "([Errno 11] Could not exclusively lock port /dev/ttyUSB0: [Errno 11] Resource temporarily unavailable)",
           "on": [
@@ -1032,6 +1082,152 @@
           }
         }
       ],
+      "after_stop": [
+        {
+          "pattern": "\\((?:\\[Errno [0-9]+\\] )?could not open port [^:\\r\\n]+: [^\\r\\n]+\\)",
+          "example": "(could not open port 'COM7': PermissionError(13, 'Access is denied.', None, 5))",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.3.0/port-error.json",
+            "fixed": "(",
+            "reading": {
+              "write-flash": "The initial open at loader.py:435 fails before sync. The write retry at cmds.py:1483-1502 reopens the port directly. The loader puts the serial exception in parentheses. Only the port-open diagnostic is recognized.",
+              "erase-flash": "The initial open at loader.py:435 fails before sync. The write retry at cmds.py:1483-1502 reopens the port directly. The loader puts the serial exception in parentheses. Only the port-open diagnostic is recognized."
+            }
+          }
+        },
+        {
+          "pattern": "Hint: Check if the port is correct and ESP connected",
+          "example": "Hint: Check if the port is correct and ESP connected",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.3.0/hint-missing.json",
+            "fixed": "Check if the port is correct and ESP connected",
+            "reading": {
+              "write-flash": "The initial open at loader.py:435 fails before sync. The write retry at cmds.py:1483-1502 reopens the port directly. The loader appends this hint for Errno 2 or FileNotFoundError.",
+              "erase-flash": "The initial open at loader.py:435 fails before sync. The write retry at cmds.py:1483-1502 reopens the port directly. The loader appends this hint for Errno 2 or FileNotFoundError."
+            }
+          }
+        },
+        {
+          "pattern": "Hint: Check if the port is not used by another task",
+          "example": "Hint: Check if the port is not used by another task",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.3.0/hint-busy.json",
+            "fixed": "Check if the port is not used by another task",
+            "reading": {
+              "write-flash": "The initial open at loader.py:435 fails before sync. The write retry at cmds.py:1483-1502 reopens the port directly. The loader appends this hint for access denied.",
+              "erase-flash": "The initial open at loader.py:435 fails before sync. The write retry at cmds.py:1483-1502 reopens the port directly. The loader appends this hint for access denied."
+            }
+          }
+        },
+        {
+          "pattern": "Hint: Try to add user into dialout or uucp group\\.",
+          "example": "Hint: Try to add user into dialout or uucp group.",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.3.0/hint-permission.json",
+            "fixed": "Try to add user into dialout or uucp group.",
+            "reading": {
+              "write-flash": "The initial open at loader.py:435 fails before sync. The write retry at cmds.py:1483-1502 reopens the port directly. The loader appends this hint for permission denied on Linux.",
+              "erase-flash": "The initial open at loader.py:435 fails before sync. The write retry at cmds.py:1483-1502 reopens the port directly. The loader appends this hint for permission denied on Linux."
+            }
+          }
+        },
+        {
+          "pattern": "Probably it is unsupported by this version of esptool\\.",
+          "example": "Probably it is unsupported by this version of esptool.",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.3.0/unsupported.json",
+            "fixed": "Probably it is unsupported",
+            "reading": {
+              "write-flash": "Auto selection at __init__.py:1336-1356 calls detect_chip before the operation. This is the second line of the fatal error for an unknown ID or magic value.",
+              "erase-flash": "Auto selection at __init__.py:1336-1356 calls detect_chip before the operation. This is the second line of the fatal error for an unknown ID or magic value."
+            }
+          }
+        },
+        {
+          "pattern": "Note: Please set a higher baud rate if ESP32-C2 doesn't connect \\(at least 115200 Bd is recommended\\)\\.",
+          "example": "Note: Please set a higher baud rate if ESP32-C2 doesn't connect (at least 115200 Bd is recommended).",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.3.0/slow-c2.json",
+            "fixed": "Please set a higher baud rate",
+            "reading": {
+              "write-flash": "Initial sync at __init__.py:1336-1347 adds a baud note for a slow ESP32-C2 on failure before write dispatch. A retry after a send at cmds.py:1488-1497 first prints 'Lost connection, retrying...', which must remain unknown to the stop and setup patterns.",
+              "erase-flash": "Initial sync at __init__.py:1336-1356 fails before the standalone erase. The failure includes this note only for ESP32-C2 below 115200 baud."
+            }
+          }
+        },
+        {
+          "pattern": "For troubleshooting steps visit: https://docs\\.espressif\\.com/projects/esptool/en/latest/troubleshooting\\.html",
+          "example": "For troubleshooting steps visit: https://docs.espressif.com/projects/esptool/en/latest/troubleshooting.html",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.3.0/guide.json",
+            "fixed": "For troubleshooting steps visit: ",
+            "reading": {
+              "write-flash": "The guide follows a failed sync at __init__.py:1336-1347. A serial exception also prints it, but its exception and driver note prevent a clean stop. A retry after a send at cmds.py:1488-1497 first prints 'Lost connection, retrying...', which must remain unknown to the stop and setup patterns.",
+              "erase-flash": "Initial sync at __init__.py:1336-1356 fails before the standalone erase. The exact guide also follows a serial exception at __init__.py:1366-1377. Its exception and driver note stay unknown, so that run cannot clear the erase."
+            }
+          }
+        },
+        {
+          "pattern": "\\(\\[Errno [0-9]+\\] Could not exclusively lock port /[^:\\r\\n]+: \\[Errno [0-9]+\\] [^\\r\\n]+\\)",
+          "example": "([Errno 11] Could not exclusively lock port /dev/ttyUSB0: [Errno 11] Resource temporarily unavailable)",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.3.0/port-error.json",
+            "fixed": "(",
+            "reading": {
+              "write-flash": "loader.py:425-436 requests exclusive access. pySerial 3.5 serial/serialposix.py:332,381-387 fails to lock during open. Only the initial loader wraps the exception in parentheses.",
+              "erase-flash": "loader.py:425-436 requests exclusive access. pySerial 3.5 serial/serialposix.py:332,381-387 fails to lock during open. Only the initial loader wraps the exception in parentheses."
+            }
+          }
+        },
+        {
+          "pattern": "\\(Cannot configure port, something went wrong\\. Original message: [A-Za-z]+Error\\([^\\r\\n]+\\)\\)",
+          "example": "(Cannot configure port, something went wrong. Original message: PermissionError(13, 'A device attached to the system is not functioning.', None, 31))",
+          "on": [
+            "write-flash",
+            "erase-flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/5.3.0/port-error.json",
+            "fixed": "(",
+            "reading": {
+              "write-flash": "pySerial 3.5 serial/serialwin32.py:80,221-224 reports a settings failure during open. Only the initial loader at loader.py:435-465 wraps the exception this way, before sync.",
+              "erase-flash": "pySerial 3.5 serial/serialwin32.py:80,221-224 reports a settings failure during open. Only the initial loader at loader.py:435-465 wraps the exception this way, before sync."
+            }
+          }
+        }
+      ],
       "proves_nothing": [
         "",
         "Enabling default SPI flash mode...",
@@ -1168,70 +1364,6 @@
           }
         },
         {
-          "pattern": "\\((?:\\[Errno [0-9]+\\] )?could not open port [^:\\r\\n]+: [^\\r\\n]+\\)",
-          "example": "(could not open port 'COM7': PermissionError(13, 'Access is denied.', None, 5))",
-          "on": [
-            "write_flash",
-            "erase_flash"
-          ],
-          "source": {
-            "excerpt": "sources/esptool/4.7.0/port-error.json",
-            "fixed": "(",
-            "reading": {
-              "write_flash": "The initial open at loader.py:303 fails before sync. The loader puts the serial exception in parentheses. Only the port-open diagnostic is recognized.",
-              "erase_flash": "The initial open at loader.py:303 fails before sync. The loader puts the serial exception in parentheses. Only the port-open diagnostic is recognized."
-            }
-          }
-        },
-        {
-          "pattern": "Hint: Check if the port is correct and ESP connected",
-          "example": "Hint: Check if the port is correct and ESP connected",
-          "on": [
-            "write_flash",
-            "erase_flash"
-          ],
-          "source": {
-            "excerpt": "sources/esptool/4.7.0/hint-missing.json",
-            "fixed": "Check if the port is correct and ESP connected",
-            "reading": {
-              "write_flash": "The initial open at loader.py:303 fails before sync. The loader appends this hint for Errno 2 or FileNotFoundError.",
-              "erase_flash": "The initial open at loader.py:303 fails before sync. The loader appends this hint for Errno 2 or FileNotFoundError."
-            }
-          }
-        },
-        {
-          "pattern": "Hint: Check if the port is not used by another task",
-          "example": "Hint: Check if the port is not used by another task",
-          "on": [
-            "write_flash",
-            "erase_flash"
-          ],
-          "source": {
-            "excerpt": "sources/esptool/4.7.0/hint-busy.json",
-            "fixed": "Check if the port is not used by another task",
-            "reading": {
-              "write_flash": "The initial open at loader.py:303 fails before sync. The loader appends this hint for access denied.",
-              "erase_flash": "The initial open at loader.py:303 fails before sync. The loader appends this hint for access denied."
-            }
-          }
-        },
-        {
-          "pattern": "Hint: Try to add user into dialout group: sudo usermod -a -G dialout \\$USER",
-          "example": "Hint: Try to add user into dialout group: sudo usermod -a -G dialout $USER",
-          "on": [
-            "write_flash",
-            "erase_flash"
-          ],
-          "source": {
-            "excerpt": "sources/esptool/4.7.0/hint-permission.json",
-            "fixed": "Try to add user into dialout group",
-            "reading": {
-              "write_flash": "The initial open at loader.py:303 fails before sync. The loader appends this hint for permission denied on Linux.",
-              "erase_flash": "The initial open at loader.py:303 fails before sync. The loader appends this hint for permission denied on Linux."
-            }
-          }
-        },
-        {
           "pattern": "Detecting chip type\\.\\.\\.",
           "example": "Detecting chip type...",
           "on": [
@@ -1260,70 +1392,6 @@
             "reading": {
               "write_flash": "Auto selection at __init__.py:1013-1033 calls detect_chip before the operation. The first probe at cmds.py:99 leaves the line open. This suffix precedes the fallback probe.",
               "erase_flash": "Auto selection at __init__.py:1013-1033 calls detect_chip before the operation. The first probe at cmds.py:99 leaves the line open. This suffix precedes the fallback probe."
-            }
-          }
-        },
-        {
-          "pattern": "Probably it is unsupported by this version of esptool\\.",
-          "example": "Probably it is unsupported by this version of esptool.",
-          "on": [
-            "write_flash",
-            "erase_flash"
-          ],
-          "source": {
-            "excerpt": "sources/esptool/4.7.0/unsupported.json",
-            "fixed": "Probably it is unsupported",
-            "reading": {
-              "write_flash": "Auto selection at __init__.py:1013-1033 calls detect_chip before the operation. This is the second line of the fatal error for an unknown ID or magic value.",
-              "erase_flash": "Auto selection at __init__.py:1013-1033 calls detect_chip before the operation. This is the second line of the fatal error for an unknown ID or magic value."
-            }
-          }
-        },
-        {
-          "pattern": "Note: Please set a higher baud rate \\(--baud\\) if ESP32-C2 doesn't connect \\(at least 115200 Bd is recommended\\)\\.",
-          "example": "Note: Please set a higher baud rate (--baud) if ESP32-C2 doesn't connect (at least 115200 Bd is recommended).",
-          "on": [
-            "write_flash",
-            "erase_flash"
-          ],
-          "source": {
-            "excerpt": "sources/esptool/4.7.0/slow-c2.json",
-            "fixed": "Please set a higher baud rate",
-            "reading": {
-              "write_flash": "Initial sync at __init__.py:1013-1024 adds a baud note for a slow ESP32-C2 on failure before write dispatch.",
-              "erase_flash": "Initial sync at __init__.py:1013-1033 fails before the standalone erase. The failure includes this note only for ESP32-C2 below 115200 baud."
-            }
-          }
-        },
-        {
-          "pattern": "For troubleshooting steps visit: https://docs\\.espressif\\.com/projects/esptool/en/latest/troubleshooting\\.html",
-          "example": "For troubleshooting steps visit: https://docs.espressif.com/projects/esptool/en/latest/troubleshooting.html",
-          "on": [
-            "write_flash",
-            "erase_flash"
-          ],
-          "source": {
-            "excerpt": "sources/esptool/4.7.0/guide.json",
-            "fixed": "For troubleshooting steps visit: ",
-            "reading": {
-              "write_flash": "The guide follows a failed sync at __init__.py:1013-1024. A serial exception also prints it, but its exception and driver note prevent a clean stop.",
-              "erase_flash": "Initial sync at __init__.py:1013-1033 fails before the standalone erase. The exact guide also follows a serial exception at __init__.py:1143-1154. Its exception and driver note stay unknown, so that run cannot clear the erase."
-            }
-          }
-        },
-        {
-          "pattern": "\\(Cannot configure port, something went wrong\\. Original message: [A-Za-z]+Error\\([^\\r\\n]+\\)\\)",
-          "example": "(Cannot configure port, something went wrong. Original message: PermissionError(13, 'A device attached to the system is not functioning.', None, 31))",
-          "on": [
-            "write_flash",
-            "erase_flash"
-          ],
-          "source": {
-            "excerpt": "sources/esptool/4.7.0/port-error.json",
-            "fixed": "(",
-            "reading": {
-              "write_flash": "pySerial 3.5 serial/serialwin32.py:80,221-224 reports a settings failure during open. Only the initial loader at loader.py:303-336 wraps the exception this way, before sync.",
-              "erase_flash": "pySerial 3.5 serial/serialwin32.py:80,221-224 reports a settings failure during open. Only the initial loader at loader.py:303-336 wraps the exception this way, before sync."
             }
           }
         },
@@ -1515,6 +1583,136 @@
             "reading": {
               "write_flash": "A named chip at __init__.py:1013-1033 must pass the identity check in connect before dispatch. A known mismatch raises the fatal error printed at __init__.py:1140-1142.",
               "erase_flash": "A named chip at __init__.py:1013-1033 must pass the identity check in connect before dispatch. A known mismatch raises the fatal error printed at __init__.py:1140-1142."
+            }
+          }
+        }
+      ],
+      "after_stop": [
+        {
+          "pattern": "\\((?:\\[Errno [0-9]+\\] )?could not open port [^:\\r\\n]+: [^\\r\\n]+\\)",
+          "example": "(could not open port 'COM7': PermissionError(13, 'Access is denied.', None, 5))",
+          "on": [
+            "write_flash",
+            "erase_flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/4.7.0/port-error.json",
+            "fixed": "(",
+            "reading": {
+              "write_flash": "The initial open at loader.py:303 fails before sync. The loader puts the serial exception in parentheses. Only the port-open diagnostic is recognized.",
+              "erase_flash": "The initial open at loader.py:303 fails before sync. The loader puts the serial exception in parentheses. Only the port-open diagnostic is recognized."
+            }
+          }
+        },
+        {
+          "pattern": "Hint: Check if the port is correct and ESP connected",
+          "example": "Hint: Check if the port is correct and ESP connected",
+          "on": [
+            "write_flash",
+            "erase_flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/4.7.0/hint-missing.json",
+            "fixed": "Check if the port is correct and ESP connected",
+            "reading": {
+              "write_flash": "The initial open at loader.py:303 fails before sync. The loader appends this hint for Errno 2 or FileNotFoundError.",
+              "erase_flash": "The initial open at loader.py:303 fails before sync. The loader appends this hint for Errno 2 or FileNotFoundError."
+            }
+          }
+        },
+        {
+          "pattern": "Hint: Check if the port is not used by another task",
+          "example": "Hint: Check if the port is not used by another task",
+          "on": [
+            "write_flash",
+            "erase_flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/4.7.0/hint-busy.json",
+            "fixed": "Check if the port is not used by another task",
+            "reading": {
+              "write_flash": "The initial open at loader.py:303 fails before sync. The loader appends this hint for access denied.",
+              "erase_flash": "The initial open at loader.py:303 fails before sync. The loader appends this hint for access denied."
+            }
+          }
+        },
+        {
+          "pattern": "Hint: Try to add user into dialout group: sudo usermod -a -G dialout \\$USER",
+          "example": "Hint: Try to add user into dialout group: sudo usermod -a -G dialout $USER",
+          "on": [
+            "write_flash",
+            "erase_flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/4.7.0/hint-permission.json",
+            "fixed": "Try to add user into dialout group",
+            "reading": {
+              "write_flash": "The initial open at loader.py:303 fails before sync. The loader appends this hint for permission denied on Linux.",
+              "erase_flash": "The initial open at loader.py:303 fails before sync. The loader appends this hint for permission denied on Linux."
+            }
+          }
+        },
+        {
+          "pattern": "Probably it is unsupported by this version of esptool\\.",
+          "example": "Probably it is unsupported by this version of esptool.",
+          "on": [
+            "write_flash",
+            "erase_flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/4.7.0/unsupported.json",
+            "fixed": "Probably it is unsupported",
+            "reading": {
+              "write_flash": "Auto selection at __init__.py:1013-1033 calls detect_chip before the operation. This is the second line of the fatal error for an unknown ID or magic value.",
+              "erase_flash": "Auto selection at __init__.py:1013-1033 calls detect_chip before the operation. This is the second line of the fatal error for an unknown ID or magic value."
+            }
+          }
+        },
+        {
+          "pattern": "Note: Please set a higher baud rate \\(--baud\\) if ESP32-C2 doesn't connect \\(at least 115200 Bd is recommended\\)\\.",
+          "example": "Note: Please set a higher baud rate (--baud) if ESP32-C2 doesn't connect (at least 115200 Bd is recommended).",
+          "on": [
+            "write_flash",
+            "erase_flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/4.7.0/slow-c2.json",
+            "fixed": "Please set a higher baud rate",
+            "reading": {
+              "write_flash": "Initial sync at __init__.py:1013-1024 adds a baud note for a slow ESP32-C2 on failure before write dispatch.",
+              "erase_flash": "Initial sync at __init__.py:1013-1033 fails before the standalone erase. The failure includes this note only for ESP32-C2 below 115200 baud."
+            }
+          }
+        },
+        {
+          "pattern": "For troubleshooting steps visit: https://docs\\.espressif\\.com/projects/esptool/en/latest/troubleshooting\\.html",
+          "example": "For troubleshooting steps visit: https://docs.espressif.com/projects/esptool/en/latest/troubleshooting.html",
+          "on": [
+            "write_flash",
+            "erase_flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/4.7.0/guide.json",
+            "fixed": "For troubleshooting steps visit: ",
+            "reading": {
+              "write_flash": "The guide follows a failed sync at __init__.py:1013-1024. A serial exception also prints it, but its exception and driver note prevent a clean stop.",
+              "erase_flash": "Initial sync at __init__.py:1013-1033 fails before the standalone erase. The exact guide also follows a serial exception at __init__.py:1143-1154. Its exception and driver note stay unknown, so that run cannot clear the erase."
+            }
+          }
+        },
+        {
+          "pattern": "\\(Cannot configure port, something went wrong\\. Original message: [A-Za-z]+Error\\([^\\r\\n]+\\)\\)",
+          "example": "(Cannot configure port, something went wrong. Original message: PermissionError(13, 'A device attached to the system is not functioning.', None, 31))",
+          "on": [
+            "write_flash",
+            "erase_flash"
+          ],
+          "source": {
+            "excerpt": "sources/esptool/4.7.0/port-error.json",
+            "fixed": "(",
+            "reading": {
+              "write_flash": "pySerial 3.5 serial/serialwin32.py:80,221-224 reports a settings failure during open. Only the initial loader at loader.py:303-336 wraps the exception this way, before sync.",
+              "erase_flash": "pySerial 3.5 serial/serialwin32.py:80,221-224 reports a settings failure during open. Only the initial loader at loader.py:303-336 wraps the exception this way, before sync."
             }
           }
         }

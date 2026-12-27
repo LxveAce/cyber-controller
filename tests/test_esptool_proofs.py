@@ -1,10 +1,11 @@
 """Check every line from esptool on simulated boards against its release table."""
 
-import json
 import re
 
 import pytest
 
+from src.core.firmware.backends.esptool import BACKEND
+from src.core.flash_core import _plain
 from tests.golden.flash.proofs import table
 
 RELEASES = ("5.6.0", "5.3.0", "4.7.0")
@@ -43,8 +44,23 @@ def test_port_details_only_support_a_stop(release):
         "Hint: Check if the port is not used by another task",
         OLD_LINUX if old else LINUX,
     ):
-        assert commands(version.before, text) == set(version.commands), text
+        assert commands(version.before, text) == (set() if old else set(version.commands)), text
+        assert commands(version.after_stop, text) == set(version.commands), text
         assert not commands(version.stopped_before, text), text
+
+
+def test_lock_and_driver_details_follow_the_port_open_error(release):
+    version, old = release
+    lock = ("([Errno 11] Could not exclusively lock port /dev/ttyUSB0: "
+            "[Errno 11] Resource temporarily unavailable)")
+    driver = ("(Cannot configure port, something went wrong. Original message: "
+              "PermissionError(13, 'A device attached to the system is not functioning.', "
+              "None, 31))")
+    both = set(version.commands)
+    assert commands(version.after_stop, driver) == both
+    assert commands(version.after_stop, lock) == (set() if old else both)
+    for text in (driver, lock):
+        assert commands(version.before, text) == (set() if old else both)
 
 
 def test_explanations_alone_do_not_establish_a_stop(release):
@@ -53,7 +69,8 @@ def test_explanations_alone_do_not_establish_a_stop(release):
         GUIDE, RATE.format(" (--baud)" if old else ""),
         "Probably it is unsupported by this version of esptool.",
     ):
-        assert commands(version.before, text) == set(version.commands), text
+        assert not commands(version.before, text), text
+        assert commands(version.after_stop, text) == set(version.commands), text
         assert not commands(version.stopped_before, text), text
 
 
@@ -67,7 +84,7 @@ def test_detection_including_the_second_attempt(release):
 def test_reconnect_cannot_be_mistaken_for_initial_sync(release):
     version, _ = release
     for text in ("Lost connection, retrying...", "Waiting for the chip to reconnect...."):
-        assert not commands(version.before + version.stopped_before, text)
+        assert not commands(version.before + version.stopped_before + version.after_stop, text)
 
 
 def test_fatal_prefix_depends_on_the_logger(versions):
@@ -112,45 +129,49 @@ def test_unfamiliar_output_or_another_versions_words_keep_the_result_open(releas
         LINUX if old else OLD_LINUX, RETRY if old else OLD_RETRY,
         RATE.format("" if old else " (--baud)"), WRONG if old else OLD_WRONG,
     ):
-        assert not commands(version.before + version.stopped_before, text), text
+        rows = version.before + version.stopped_before + version.after_stop
+        assert not commands(rows, text), text
 
 
-def simulated_runs(number):
-    path = table.ROOT / "simulated" / "esptool" / f"{number}.json"
-    data = json.loads(path.read_text(encoding="utf-8"))
-    assert data["version"] == number and data["tool"] == "esptool"
-    return data["runs"]
+RUNS = [run for run in table.simulations() if run.tool == "esptool"]
+
+
+def test_published_patterns_match_the_evidence(versions):
+    if not BACKEND.stages:
+        pytest.skip("No esptool version has published patterns yet")
+    for number, published in BACKEND.stages.items():
+        expected = versions[number].stages()
+        assert published.keys() == expected.keys()
+        for command, stages in published.items():
+            for group in table.GROUPS:
+                assert getattr(stages, group) == getattr(expected[command], group)
 
 
 @pytest.mark.parametrize("number", RELEASES)
 def test_runs_cover_each_answer_and_stop(versions, number):
-    runs = simulated_runs(number)
-    assert {run["answer"] for run in runs} == {"begun", "not begun", "not told"}
+    runs = [run for run in RUNS if run.version == number]
+    assert versions[number].commands == (("write_flash", "erase_flash") if number == "4.7.0"
+                                         else ("write-flash", "erase-flash"))
+    assert {run.answer for run in runs} == {"begun", "not begun", "not told"}
+    totals = len(runs), sum(len(run.lines) for run in runs)
+    assert totals == {"5.6.0": (21, 289), "5.3.0": (21, 304), "4.7.0": (18, 211)}[number]
     for row in versions[number].stopped_before:
-        covered = {run["command"] for run in runs if run["answer"] == "not begun"
-                   for group, text in run["lines"]
-                   if group == "stopped_before" and re.fullmatch(row.pattern, text)}
+        covered = {run.command for run in runs if run.answer == "not begun"
+                   for group, text in run.lines
+                   if group == "stopped_before" and re.fullmatch(row.pattern, _plain(text))}
         assert covered == set(row.on), row.example
 
 
-def cases():
-    for number in RELEASES:
-        for run in simulated_runs(number):
-            name = f"{number}-{run['command']}-{run['case']}"
-            yield pytest.param(number, run, id=name)
-
-
-@pytest.mark.parametrize("number,run", cases())
-def test_each_line_of_the_run(versions, number, run):
-    version = versions[number]
-    command = run["command"]
-    assert command in version.commands
-    assert run["lines"]
-    if run["answer"] != "not told":
-        assert run["touched"] == (run["answer"] == "begun")
-    for index, (expected, text) in enumerate(run["lines"], 1):
-        groups = [group for group in ("before", "writing", "stopped_before")
-                  if command in commands(getattr(version, group), text)]
+@pytest.mark.parametrize("run", RUNS, ids=lambda r: f"{r.version}-{r.command}-{r.case}")
+def test_each_line_of_the_run(versions, run):
+    version = versions[run.version]
+    position = "before"
+    for index, (expected, raw) in enumerate(run.lines, 1):
+        text = _plain(raw)
+        groups = [group for group in (position, "writing", "stopped_before")
+                  if run.command in commands(getattr(version, group), text)]
         if text in version.proves_nothing:
             groups.append("proves_nothing")
         assert (groups or ["none"]) == [expected], (index, text)
+        if "stopped_before" in groups:
+            position = "after_stop"

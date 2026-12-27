@@ -32,7 +32,6 @@ from src.core.firmware.toolrun import (
     run_tool,
     run_write,
 )
-from src.core.flash_core import _plain
 from src.core.tool_process import (
     Command,
     CommandEcho,
@@ -348,37 +347,69 @@ def test_a_code_of_0_alone_shows_no_write():
     assert by_exit_code(Ended(0, ("Done",))) == Verdict(ok=True, wrote=False)
 
 
-def replayed(root: Path) -> list[tuple[str, Commit, str]]:
-    """What ``commit_of`` gives for each recording under *root* by the tables beside it, and what
-    the recording shows."""
-    versions = {
-        (tool.tool, number): {
-            command: Stages(**{
-                group: tuple(line.pattern for line in getattr(version, group)
-                             if command in line.on)
-                for group in ("before", "writing", "stopped_before")})
-            for command in version.commands}
-        for tool in table.tables(root).values() for number, version in tool.versions.items()}
-    found = []
-    for run in table.recordings(root):
-        lines = run.lines[1:] if run.lines and run.lines[0].startswith("$ ") else run.lines
-        said = tuple(map(_plain, lines))
-        if isinstance(run.end, str):
-            end = CutShort(run.end, gone=run.gone, **whole(said))
+def replayed(root: Path, *, simulated=False):
+    tables = table.tables(root)
+    runs = table.simulations(root) if simulated else table.recordings(root)
+    for run in runs:
+        version = tables[run.tool].versions[run.version]
+        if isinstance(run, table.Simulation):
+            argv = run.command.split()
+            end = table.ending(run.exit, True, (text for _, text in run.lines))
+            name, expected = run.case, run.answer
         else:
-            end = (Ended if run.gone else NotSeenGone)(run.end, **whole(said))
-        found.append((run.made_by, commit_of(end, versions[run.tool, run.version], run.argv),
-                      run.shows))
-    return found
+            argv = run.argv
+            end = table.ending(run.end, run.gone, run.lines)
+            name, expected = run.made_by, run.shows
+        args = end, version.stages(), argv
+        observation = "nothing_told" if expected == "begun" else "no_write_seen"
+        key = run.tool, run.version, run.command, name
+        assert commit_of(*args) is Commit(expected), key
+        assert observed_in(*args) == observation, key
+        yield key
 
 
-def test_the_recordings_of_the_real_tools_read_as_they_show():
-    assert [row for row in replayed(table.ROOT) if row[1] is not Commit(row[2])] == []
+def test_each_recording_and_simulation_reads_as_it_shows():
+    list(replayed(table.ROOT))
+    assert list(replayed(table.ROOT, simulated=True))
+
+
+@pytest.mark.parametrize("number", ["5.6.0", "5.3.0", "4.7.0"])
+def test_a_proven_stop_depends_on_order_and_complete_output(number):
+    version = table.load(table.ROOT / "proofs/esptool.json").versions[number]
+    write, erase = version.commands
+    stages = version.stages()
+    first = version.before[0].example
+    stop = version.stopped_before[0].example
+    tail = version.after_stop[0].example
+    writing = next(row.example for row in version.writing if row.on == (write,))
+    proven = table.ending(1, True, [first, stop, tail])
+
+    def check(end, expected, observation, patterns=stages, command=write):
+        args = end, patterns, command.split()
+        assert commit_of(*args) is expected
+        assert observed_in(*args) == observation
+
+    check(proven, Commit.NOT_BEGUN, "no_write_seen")
+    missing = replace(stages[write], after_stop=stages[write].after_stop[1:])
+    check(proven, Commit.NOT_TOLD, "no_write_seen", {write: missing})
+    check(proven, Commit.NOT_TOLD, "nothing_told", command=write.swapcase())
+    check(proven, Commit.NOT_TOLD, "nothing_told", patterns=None)
+    check(replace(proven, stopped_child=True), Commit.NOT_TOLD, "no_write_seen")
+    cut = (*proven.printed[:-1], RawLine(tail, False))
+    check(replace(proven, printed=cut), Commit.NOT_TOLD, "nothing_told")
+    for lines in ([tail, stop, first], [first, stop, first], [first, "?", stop, tail],
+                  ["$ unexpected", stop], ["[ended] unexpected", stop], [first, tail]):
+        check(table.ending(1, True, lines), Commit.NOT_TOLD, "no_write_seen")
+    for lines in ([first, stop, tail, writing], [writing, stop]):
+        end = table.ending(1, True, lines)
+        check(end, Commit.BEGUN, "nothing_told")
+        check(end, Commit.NOT_TOLD, "no_write_seen", command=erase)
 
 
 def test_the_recordings_of_a_made_up_tool_read_as_they_show(tmp_path, monkeypatch):
     run = "src/core/tool_process.py:run"
-    monkeypatch.setitem(table.WRAPPERS, "demo", (run,))
+    plain = "src/core/flash_core.py:_plain"
+    monkeypatch.setitem(table.WRAPPERS, "demo", (run, plain))
 
     def save(path, value):
         file = tmp_path / path
@@ -396,16 +427,23 @@ def test_the_recordings_of_a_made_up_tool_read_as_they_show(tmp_path, monkeypatc
 
     both = ["send", "wipe"]
     save("proofs/demo.json", {"versions": {"1.2.0": {
-        "commands": both, "wrappers": {run: "It puts names in place of paths."},
+        "commands": both, "wrappers": {run: "It puts names in place of paths.",
+                                       plain: "It removes terminal codes."},
         "before": [line(r"Connecting\.+", "Connecting...", both, "connects")],
         "writing": [line(r"Block \d+ sent", "Block 1 sent", ["send"], "sends"),
                     line("Wiping", "Wiping", ["wipe"], "wipes")],
-        "stopped_before": [line("No port .+", "No port P1", both, "no-port")]}}})
+        "stopped_before": [line("No port .+", "No port P1", both, "no-port")],
+        "after_stop": [line("Check cable", "Check cable", both, "cable")]}}})
     recordings = {
-        "sent": ("send", 0, True, "begun", ["$ demo send", "Connecting...", "Block 1 sent"]),
+        "sent": ("send", 0, True, "begun", [CommandEcho("$ demo send"), "Connecting...",
+                                            "Block 1 sent"]),
         "cut in the write": ("send", "cancelled", False, "begun", ["Block 1 sent"]),
         "not seen gone": ("wipe", 0, False, "begun", ["Wiping"]),
-        "no port": ("send", 1, True, "not begun", ["$ demo send", "Connecting...", "No port P1"]),
+        "no port": ("send", 1, True, "not begun", [CommandEcho("$ demo send"), "Connecting...",
+                                                   "No port P1", "Check cable",
+                                                   tool_process.RunnerNotice("[exit 1]")]),
+        "looks like an echo": ("send", 1, True, "not told", ["$ demo send", "No port P1"]),
+        "other command": ("wipe", 0, True, "not told", ["Block 1 sent"]),
         "in colour": ("wipe", 1, True, "not begun", ["\x1b[31mNo port P1\x1b[0m"]),
         "cut before the write": ("send", "silent", True, "not told", ["Connecting..."]),
         "a line of its own": ("send", 1, True, "not told", ["What is this?", "No port P1"]),
@@ -415,12 +453,10 @@ def test_the_recordings_of_a_made_up_tool_read_as_they_show(tmp_path, monkeypatc
         save(f"said/demo/1.2.0/{name.replace(' ', '-')}.json", {
             "version": "1.2.0", "platform": "test", "made_by": name, "command": command,
             "argv": ["demo", command, "P1"], "board": "none", "end": end, "gone": gone,
-            "shows": shows, "lines": lines})
+            "shows": shows, "lines": [line for line in lines if not isinstance(
+                line, (CommandEcho, tool_process.RunnerNotice))]})
 
-    found = replayed(tmp_path)
-
-    assert {name for name, _, _ in found} == set(recordings)
-    assert [row for row in found if row[1] is not Commit(row[2])] == []
+    assert {key[-1] for key in replayed(tmp_path)} == set(recordings)
 
 
 def child(script: str, *args) -> list[str]:

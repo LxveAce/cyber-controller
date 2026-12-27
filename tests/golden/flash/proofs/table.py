@@ -8,9 +8,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass, fields
 from pathlib import Path, PureWindowsPath
 
+from src.core.firmware import toolrun
+from src.core.firmware.backend import Commit, Stages
 from src.core.flash_core import _plain
+from src.core.tool_process import RawLine
 
 ROOT = Path(__file__).resolve().parents[1]
+GROUPS = ("before", "writing", "stopped_before", "after_stop")
 _PROJECT = ROOT.parents[2]
 _PLAIN = "src/core/flash_core.py:_plain"
 _PROCESS = (
@@ -68,7 +72,16 @@ class Version:
     before: tuple[Line, ...]
     writing: tuple[Line, ...]
     stopped_before: tuple[Line, ...]
+    after_stop: tuple[Line, ...]
     proves_nothing: tuple[str, ...] = ()
+
+    def stages(self) -> dict[str, Stages]:
+        return {
+            command: Stages(**{
+                group: tuple(row.pattern for row in getattr(self, group) if command in row.on)
+                for group in GROUPS
+            }) for command in self.commands
+        }
 
 
 @dataclass(frozen=True)
@@ -91,6 +104,18 @@ class Recording:
     gone: bool
     shows: str
     lines: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Simulation:
+    tool: str
+    version: str
+    case: str
+    command: str
+    exit: int
+    touched: bool
+    answer: str
+    lines: tuple[tuple[str, str], ...]
 
 
 class _Object(dict):
@@ -256,6 +281,8 @@ def _line(data, commands, root, tool, number, where, hear):
     for ref in said:
         path = _evidence(root, ref, "said", tool, number, where)
         recording = _recording(path, tool, number, commands, where)
+        if recording.command not in on:
+            raise BadTable(f"{where} rule 4 unrelated command in {ref}")
         if example not in map(hear, recording.lines):
             raise BadTable(f"{where} rule 4 example absent from {ref}. "
                            "If numbers differ, use separate rows with one example per command")
@@ -287,7 +314,7 @@ def _line(data, commands, root, tool, number, where, hear):
 
 def _check_patterns(lines, proves_nothing, where):
     for group, rows in lines.items():
-        others = [(f"{key}[{i}]", row.example) for key in lines if key != group
+        others = [(key, i, row) for key in lines if key != group
                   for i, row in enumerate(lines[key])]
         for index, line in enumerate(rows):
             at = f"{where} {group}[{index}]"
@@ -299,39 +326,52 @@ def _check_patterns(lines, proves_nothing, where):
                 raise BadTable(f"{at} rule 9 misses its own example {line.example!r}")
             if matches(""):
                 raise BadTable(f"{at} rule 9 matches the empty line")
-            for other, text in others:
-                if matches(text):
-                    raise BadTable(f"{at} rule 9 matches {other} example {text!r}")
+            for key, i, other in others:
+                if ({group, key} == {"before", "after_stop"}
+                        and line.pattern == other.pattern and line.example == other.example
+                        and set(line.on) == set(other.on)):
+                    continue
+                if matches(other.example):
+                    raise BadTable(f"{at} rule 9 matches {key}[{i}] example {other.example!r}")
             for position, text in enumerate(proves_nothing):
                 if matches(text):
                     raise BadTable(f"{at} rule 9 matches proves_nothing[{position}]")
 
 
-def _check_run(run, lines, where, hear):
-    heard_lines = tuple(map(hear, run.lines))
+def ending(code, gone, lines, hear=_plain):
+    """Only tool output is recorded. Echoes and notices lose their types in JSON."""
+    printed = tuple(RawLine(hear(text), True) for text in lines)
+    if isinstance(code, str):
+        return toolrun.CutShort(code, (), gone=gone, printed=printed)
+    return (toolrun.Ended if gone else toolrun.NotSeenGone)(code, (), printed=printed)
 
-    def heard(group):
-        return any(re.fullmatch(line.pattern, text)
-                   for line in lines[group] for text in heard_lines)
 
-    if run.shows == "not begun" and (not run.gone or type(run.end) is not int):
-        raise BadTable(f"{where} rule 13 not begun requires a completed run and an exit code")
-    if run.shows == "begun" and heard("stopped_before"):
-        raise BadTable(f"{where} rule 13 stopped_before contradicts begun")
-    if run.shows != "not told" and heard("writing") != (run.shows == "begun"):
-        raise BadTable(f"{where} rule 13 writing contradicts {run.shows}")
+def _check_run(run, version, ref, where, hear):
+    stages = version.stages()
+    command = stages[run.command]
+    if toolrun._table_of(stages, run.argv) is not command:
+        raise BadTable(f"{where} rule 13 argv does not select {run.command}")
+    end = ending(run.end, run.gone, run.lines, hear)
+    stop = next((i for i, line in enumerate(end.printed)
+                 if toolrun._fits(line, command.stopped_before)), len(end.printed))
+    for group, lines in (("before", end.printed[:stop]), ("after_stop", end.printed[stop + 1:])):
+        for index, row in enumerate(getattr(version, group)):
+            if ref in row.said and not any(line.text == row.example for line in lines):
+                raise BadTable(f"{where} rule 4 no example in position {group}[{index}]")
+    answer = toolrun.commit_of(end, stages, run.argv)
+    if answer.value != run.shows:
+        raise BadTable(f"{where} rule 13 {answer.value} contradicts {run.shows}")
 
 
 def _version(data, root, tool, number, required, where):
-    groups = ("before", "writing", "stopped_before")
-    _object(data, where, ("commands", "wrappers", *groups), ("proves_nothing",))
+    _object(data, where, ("commands", "wrappers", *GROUPS), ("proves_nothing",))
     commands = _strings(data["commands"], where)
     if not commands:
         raise BadTable(f"{where} rule 11 expected commands")
     wrappers = _object(data["wrappers"], where)
     hear = _plain if _PLAIN in required else str
     lines = {}
-    for group in groups:
+    for group in GROUPS:
         if not isinstance(data[group], list):
             raise BadTable(f"{where} rule 11 expected a list for {group}")
         lines[group] = tuple(
@@ -353,12 +393,13 @@ def _version(data, root, tool, number, required, where):
     if uncovered:
         raise BadTable(f"{where} commands rule 10 no writing line for {sorted(uncovered)}")
 
+    version = Version(commands, dict(wrappers), **lines, proves_nothing=neutral)
     folder = _under(root, ("said", tool, number), where)
     for path in sorted(folder.glob("*.json")):
         _under(folder, (path.name,), where)
         run = _recording(path, tool, number, commands, where)
-        _check_run(run, lines, f"{where} {path}", hear)
-    return Version(commands, dict(wrappers), **lines, proves_nothing=neutral)
+        _check_run(run, version, path.relative_to(root).as_posix(), f"{where} {path}", hear)
+    return version
 
 
 def load(path: Path, *, root: Path = ROOT, wrappers=WRAPPERS) -> Table:
@@ -386,7 +427,7 @@ def _files(root, folder):
     base = _under(root, (folder,), where)
     if not base.exists():
         return
-    depth = 1 if folder == "proofs" else 3
+    depth = {"proofs": 1, "simulated": 2}.get(folder, 3)
 
     def walk(directory):
         for path in sorted(directory.iterdir()):
@@ -405,17 +446,57 @@ def _files(root, folder):
     yield from walk(base)
 
 
+def _simulated(path, tool, number, version):
+    where = f"{path} version {number!r} line simulation"
+    data = _object(_read(path, where), where, ("tool", "version", "provenance", "runs"),
+                   ("paths", "esp-pylib"))
+    if data["tool"] != tool or data["version"] != number:
+        raise BadTable(f"{where} rule 4 simulation belongs to another tool or version")
+    for key in ("provenance", "paths", "esp-pylib"):
+        if key in data and not _text(data[key]):
+            raise BadTable(f"{where} rule 11 expected nonempty {key}")
+    if not isinstance(data["runs"], list):
+        raise BadTable(f"{where} rule 11 expected a list of runs")
+    answers = {commit.value for commit in Commit}
+    cases = set()
+    for index, raw in enumerate(data["runs"]):
+        at = f"{where} runs[{index}]"
+        run = _object(raw, at, ("case", "command", "exit", "touched", "answer", "lines"))
+        if run["command"] not in version.commands:
+            raise BadTable(f"{at} rule 4 unknown command")
+        key = run["case"], run["command"]
+        if not _text(run["case"]) or key in cases:
+            raise BadTable(f"{at} rule 11 missing or repeated case {key}")
+        cases.add(key)
+        if (type(run["exit"]) is not int or type(run["touched"]) is not bool
+                or not _text(run["answer"]) or run["answer"] not in answers):
+            raise BadTable(f"{at} rule 11 invalid exit, touched or answer")
+        if run["answer"] != "not told" and run["touched"] != (run["answer"] == "begun"):
+            raise BadTable(f"{at} rule 13 touch contradicts answer")
+        if not isinstance(run["lines"], list) or not run["lines"]:
+            raise BadTable(f"{at} rule 11 expected lines")
+        lines = []
+        for i, pair in enumerate(run["lines"]):
+            if (not isinstance(pair, list) or len(pair) != 2 or not isinstance(pair[1], str)
+                    or pair[0] not in (*GROUPS, "none", "proves_nothing")):
+                raise BadTable(f"{at} rule 11 invalid lines[{i}]")
+            _delivered(pair[1], f"{at} lines[{i}]")
+            lines.append(tuple(pair))
+        yield Simulation(tool, number, **(run | {"lines": tuple(lines)}))
+    missing = answers - {run["answer"] for run in data["runs"]}
+    if missing:
+        raise BadTable(f"{where} rule 13 missing answers {sorted(missing)}")
+
+
 def _catalog(root):
     result = {}
     for path in _files(root, "proofs"):
         table = load(path, root=root)
         result[table.tool] = table
-    # Even an excerpt no pattern cites yet must contain no program text.
-    for path in _files(root, "sources"):
-        number = path.parent.name
-        where = f"{path} version {number!r} line evidence"
-        _exact(number, where)
-        _excerpt(path, path.parent.parent.name, number, where)
+    versions = {(tool, number): version for tool, table in result.items()
+                for number, version in table.versions.items()}
+    cited = {row.source.excerpt for version in versions.values() for group in GROUPS
+             for row in getattr(version, group) if row.source}
     runs = []
     for path in _files(root, "said"):
         tool, number = path.parent.parent.name, path.parent.name
@@ -425,7 +506,21 @@ def _catalog(root):
             raise BadTable(f"{where} rule 4 no table for {tool} has version {number}")
         commands = result[tool].versions[number].commands
         runs.append(_recording(path, tool, number, commands, where))
-    return result, runs
+    for path in _files(root, "sources"):
+        number = path.parent.name
+        where = f"{path} version {number!r} line evidence"
+        _exact(number, where)
+        _excerpt(path, path.parent.parent.name, number, where)
+        if path.relative_to(root).as_posix() not in cited:
+            raise BadTable(f"{where} rule 4 uncited source")
+    simulated = []
+    for path in _files(root, "simulated"):
+        key = path.parent.name, path.stem
+        _exact(path.stem, str(path))
+        if key not in versions:
+            raise BadTable(f"{path} rule 4 no table for simulation {key}")
+        simulated.extend(_simulated(path, *key, versions[key]))
+    return result, runs, simulated
 
 
 def tables(root: Path = ROOT) -> dict[str, Table]:
@@ -434,3 +529,12 @@ def tables(root: Path = ROOT) -> dict[str, Table]:
 
 def recordings(root: Path = ROOT) -> list[Recording]:
     return _catalog(root)[1]
+
+
+def simulations(root: Path = ROOT) -> list[Simulation]:
+    tables, _, runs = _catalog(root)
+    expected = {(tool, number) for tool, table in tables.items() for number in table.versions}
+    missing = expected - {(run.tool, run.version) for run in runs}
+    if missing or not runs:
+        raise BadTable(f"{root} rule 13 missing simulations for {sorted(missing)}")
+    return runs

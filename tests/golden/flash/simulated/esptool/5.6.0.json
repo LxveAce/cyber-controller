@@ -16,9 +16,9 @@
         ["before", "Serial port COM7:"],
         ["proves_nothing", ""],
         ["stopped_before", "ERROR: A fatal error occurred: Could not open COM7, the port is busy or doesn't exist."],
-        ["before", "(could not open port 'COM7': PermissionError(13, 'Access is denied.', None, 5))"],
+        ["after_stop", "(could not open port 'COM7': PermissionError(13, 'Access is denied.', None, 5))"],
         ["proves_nothing", ""],
-        ["before", "Hint: Check if the port is not used by another task"],
+        ["after_stop", "Hint: Check if the port is not used by another task"],
         ["proves_nothing", ""]
       ]
     },
@@ -33,9 +33,9 @@
         ["before", "Serial port COM7:"],
         ["proves_nothing", ""],
         ["stopped_before", "ERROR: A fatal error occurred: Could not open COM7, the port is busy or doesn't exist."],
-        ["before", "(could not open port 'COM7': PermissionError(13, 'Access is denied.', None, 5))"],
+        ["after_stop", "(could not open port 'COM7': PermissionError(13, 'Access is denied.', None, 5))"],
         ["proves_nothing", ""],
-        ["before", "Hint: Check if the port is not used by another task"],
+        ["after_stop", "Hint: Check if the port is not used by another task"],
         ["proves_nothing", ""]
       ]
     },
@@ -50,9 +50,9 @@
         ["before", "Serial port COM7:"],
         ["proves_nothing", ""],
         ["stopped_before", "ERROR: A fatal error occurred: Could not open COM7, the port is busy or doesn't exist."],
-        ["before", "(could not open port 'COM7': FileNotFoundError(2, 'The system cannot find the file specified.', None, 2))"],
+        ["after_stop", "(could not open port 'COM7': FileNotFoundError(2, 'The system cannot find the file specified.', None, 2))"],
         ["proves_nothing", ""],
-        ["before", "Hint: Check if the port is correct and ESP connected"],
+        ["after_stop", "Hint: Check if the port is correct and ESP connected"],
         ["proves_nothing", ""]
       ]
     },
@@ -67,7 +67,7 @@
         ["before", "Serial port COM7:"],
         ["proves_nothing", ""],
         ["stopped_before", "ERROR: A fatal error occurred: Could not open COM7, the port is busy or doesn't exist."],
-        ["before", "([Errno 11] Could not exclusively lock port /dev/ttyUSB0: [Errno 11] Resource temporarily unavailable)"],
+        ["after_stop", "([Errno 11] Could not exclusively lock port /dev/ttyUSB0: [Errno 11] Resource temporarily unavailable)"],
         ["proves_nothing", ""]
       ]
     },
@@ -82,7 +82,7 @@
         ["before", "Serial port COM7:"],
         ["proves_nothing", ""],
         ["stopped_before", "ERROR: A fatal error occurred: Could not open COM7, the port is busy or doesn't exist."],
-        ["before", "(Cannot configure port, something went wrong. Original message: PermissionError(13, 'A device attached to the system is not functioning.', None, 31))"],
+        ["after_stop", "(Cannot configure port, something went wrong. Original message: PermissionError(13, 'A device attached to the system is not functioning.', None, 31))"],
         ["proves_nothing", ""]
       ]
     },
@@ -102,9 +102,9 @@
         ["proves_nothing", ""],
         ["before", "Retrying failed connection"],
         ["stopped_before", "ERROR: A fatal error occurred: Could not open COM7, the port is busy or doesn't exist."],
-        ["before", "(could not open port 'COM7': PermissionError(13, 'Access is denied.', None, 5))"],
+        ["after_stop", "(could not open port 'COM7': PermissionError(13, 'Access is denied.', None, 5))"],
         ["proves_nothing", ""],
-        ["before", "Hint: Check if the port is not used by another task"],
+        ["after_stop", "Hint: Check if the port is not used by another task"],
         ["proves_nothing", ""]
       ]
     },
@@ -120,7 +120,7 @@
         ["before", "Connecting......................................"],
         ["proves_nothing", ""],
         ["stopped_before", "ERROR: A fatal error occurred: Failed to connect to ESP32: No serial data received."],
-        ["before", "For troubleshooting steps visit: https://docs.espressif.com/projects/esptool/en/latest/troubleshooting.html"]
+        ["after_stop", "For troubleshooting steps visit: https://docs.espressif.com/projects/esptool/en/latest/troubleshooting.html"]
       ]
     },
     {
@@ -135,7 +135,7 @@
         ["before", "Connecting......................................"],
         ["proves_nothing", ""],
         ["stopped_before", "ERROR: A fatal error occurred: Failed to connect to ESP32: No serial data received."],
-        ["before", "For troubleshooting steps visit: https://docs.espressif.com/projects/esptool/en/latest/troubleshooting.html"]
+        ["after_stop", "For troubleshooting steps visit: https://docs.espressif.com/projects/esptool/en/latest/troubleshooting.html"]
       ]
     },
     {
@@ -151,7 +151,7 @@
         ["before", "..................................."],
         ["proves_nothing", ""],
         ["stopped_before", "ERROR: A fatal error occurred: Failed to connect to ESP32: No serial data received."],
-        ["before", "For troubleshooting steps visit: https://docs.espressif.com/projects/esptool/en/latest/troubleshooting.html"]
+        ["after_stop", "For troubleshooting steps visit: https://docs.espressif.com/projects/esptool/en/latest/troubleshooting.html"]
       ]
     },
     {
@@ -194,7 +194,7 @@
         ["before", "Connecting..."],
         ["before", "Detecting chip type..."],
         ["stopped_before", "ERROR: A fatal error occurred: Unexpected chip magic value 0x12345678. Failed to autodetect chip type."],
-        ["before", "Probably it is unsupported by this version of esptool."]
+        ["after_stop", "Probably it is unsupported by this version of esptool."]
       ]
     },
     {
@@ -209,7 +209,7 @@
         ["before", "Connecting..."],
         ["before", "Detecting chip type..."],
         ["stopped_before", "ERROR: A fatal error occurred: Unexpected chip magic value 0x12345678. Failed to autodetect chip type."],
-        ["before", "Probably it is unsupported by this version of esptool."]
+        ["after_stop", "Probably it is unsupported by this version of esptool."]
       ]
     },
     {
@@ -250,7 +250,7 @@
         ["proves_nothing", ""],
         ["none", "ERROR: A serial exception error occurred: could not open port 'COM7': FileNotFoundError(2, 'The system cannot find the file specified.', None, 2)"],
         ["none", "Note: This error originates from pySerial. It is likely not a problem with esptool, but with the hardware connection or drivers."],
-        ["before", "For troubleshooting steps visit: https://docs.espressif.com/projects/esptool/en/latest/troubleshooting.html"]
+        ["none", "For troubleshooting steps visit: https://docs.espressif.com/projects/esptool/en/latest/troubleshooting.html"]
       ]
     },
     {
@@ -305,7 +305,7 @@
         ["proves_nothing", ""],
         ["none", "ERROR: A serial exception error occurred: WriteFile failed (PermissionError(13, 'The device does not recognize the command.', None, 22))"],
         ["none", "Note: This error originates from pySerial. It is likely not a problem with esptool, but with the hardware connection or drivers."],
-        ["before", "For troubleshooting steps visit: https://docs.espressif.com/projects/esptool/en/latest/troubleshooting.html"]
+        ["none", "For troubleshooting steps visit: https://docs.espressif.com/projects/esptool/en/latest/troubleshooting.html"]
       ]
     },
     {
@@ -441,7 +441,7 @@
         ["none", "Hard resetting via RTS pin..."],
         ["proves_nothing", ""],
         ["stopped_before", "ERROR: A fatal error occurred: Failed to connect to ESP32: No serial data received."],
-        ["before", "For troubleshooting steps visit: https://docs.espressif.com/projects/esptool/en/latest/troubleshooting.html"]
+        ["after_stop", "For troubleshooting steps visit: https://docs.espressif.com/projects/esptool/en/latest/troubleshooting.html"]
       ]
     },
     {
