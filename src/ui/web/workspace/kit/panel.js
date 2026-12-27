@@ -476,7 +476,7 @@
     function familyOf(command) {
       if (!families.has(command.family)) {
         const family = {id: command.family, commands: [], inputs: new Map(), carried: null,
-          result: null, timer: null, poll: null, debounce: null,
+          result: null, loop: null, debounce: null, notice: add(null, "p", "", "ws-warning"),
           fields: add(null, "div", null, "ws-fields"), controls: add(null, "div", null, "ws-controls"),
           outcome: add(null, "p"), region: add(null, "div", null, "ws-described-result"),
           placed: new Set(), tables: new Set()};
@@ -582,7 +582,7 @@
       for (const command of family.commands) {
         if (command.load !== "edit" || lane(command.id) !== "read") continue;
         win.clearTimeout(family.debounce);
-        family.debounce = win.setTimeout(() => ask(command, command.id), EDIT_DELAY_MS);
+        family.debounce = win.setTimeout(() => ask(command, command.id, "edit"), EDIT_DELAY_MS);
       }
     }
 
@@ -608,18 +608,21 @@
     }
 
     // A read asks with what resolve gives now. An act goes only from a press.
-    async function ask(command, op, offer = null) {
+    async function ask(command, op, auto) {
       if (closed) return;
-      const {request, sources, open} = resolved(command, offer);
+      if (auto && hidden(command)) return;
+      const {request, sources, open} = resolved(command);
       if (open.length) return;
-      await send(command, request, sources, op);
+      await send(command, request, sources, op, null, auto);
     }
 
-    async function send(command, request, sources, op, at) {
+    async function send(command, request, sources, op, at, auto) {
       const family = familyOf(command);
       const sent = sending(command, request);
+      sent.auto = auto;
+      if (auto === "open") family.initial = sent;
       if (at != null) sent.at = at;
-      lastSent = {command: command.id, op, request: maskRequest(command, request), sources};
+      if (!auto || !lastSent) lastSent = {command: command.id, op, request: maskRequest(command, request), sources};
       showRaw();
       const button = commands.get(command.id)?.button;
       button?.setAttribute("aria-busy", "true");
@@ -640,9 +643,11 @@
     // declared then, and the request. The request may hold a secret, so it is never drawn.
     function sending(command, request) {
       const fields = command.request.filter(field => field.type !== "sift");
-      return {at: tick(), declared: JSON.stringify(command.result),
+      const sent = {at: tick(), declared: JSON.stringify(command.result),
         values: hidden(command) ? null : request,
         request: JSON.stringify(fields.map(field => request?.[field.name] ?? null))};
+      if (lane(command.id) === "read") familyOf(command).reading = sent;
+      return sent;
     }
 
     // A reply can land after the panel was closed, or drawn again from a description that has
@@ -652,10 +657,15 @@
     }
 
     function took(id, outcome, sent) {
-      if (!outcome || outcome.state === "lost") return;
+      if (!outcome) return;
       const command = declaredNow(id);
       if (!command) return;
       const family = familyOf(command);
+      const read = lane(id) === "read";
+      if (outcome.state === "lost") {
+        if (read && sent && family.reading === sent) afterRead(family, command, sent, outcome);
+        return;
+      }
       if (pressing) {
         if (outcome.state === "done" && sent?.declared === JSON.stringify(command.result)) {
           for (const observe of family.tables) observe(id, outcome.result);
@@ -663,10 +673,12 @@
         waiting.set(id, [id, outcome, sent]);
         return;
       }
+      if (read && sent?.declared === JSON.stringify(command.result)) {
+        if (afterRead(family, command, sent, outcome)) return;
+      } else if (!read && (["done", "unknown"].includes(outcome.state) ||
+          ["conflict", "stale"].includes(outcome.code))) refreshReads();
       const place = family.outcome;
-      place.className = "";
       if (outcome.state === "refused") {
-        stopPoll(family);
         place.className = "ws-warning";
         place.textContent = "Refused. " + outcome.reason;
         if (outcome.field) {
@@ -676,7 +688,7 @@
             made.node.querySelector("[data-field]") || made.node);
           if (node) {
             node.setAttribute("aria-invalid", "true");
-            (node.focus ? node : made).focus();
+            if (!sent?.auto) (node.focus ? node : made).focus();
           }
         }
         return;
@@ -690,18 +702,13 @@
         place.textContent = CHANGED;
         return;
       }
-      place.textContent = "Done.";
+      if (sent.auto !== "repeat") {
+        place.className = "";
+        place.textContent = "Done.";
+      }
       const result = family.result = {value: outcome.result, command: command.id, sent, expired: false};
       redraw(family);
       follow(outcome.result, command.result, command.id, command);
-      if (lane(command.id) === "read") {
-        stopPoll(family);
-        if (typeof outcome.again === "number" && sent.values) {
-          family.poll = {seconds: Math.max(MIN_AGAIN_S, outcome.again), command, sent, wait: 0};
-          polls.add(family.poll);
-          schedule(family);
-        }
-      }
       if (typeof outcome.expires === "number") {
         win.setTimeout(() => {
           result.expired = true;
@@ -720,8 +727,9 @@
         const family = familyOf(target);
         family.carried = {fixed: value.follow.fixed, path: path + ".follow", revision};
         mark(family);
-        if (value.how === "poll" && lane(target.id) === "read" && !family.poll &&
-            target.family !== from.family) ask(target, path + ".follow");
+        if (value.how === "poll" && lane(target.id) === "read" && target.family !== from.family &&
+            JSON.stringify(family.loop?.sent.values) !== JSON.stringify(resolved(target).request))
+          ask(target, path + ".follow", "follow");
         return;
       }
       if (type.type === "record") {
@@ -729,30 +737,71 @@
       }
     }
 
-    function stopPoll(family) {
-      win.clearTimeout(family.timer);
-      family.timer = null;
-      if (family.poll) polls.delete(family.poll);
-      family.poll = null;
+    function stopLoop(family) {
+      const loop = family.loop;
+      if (!loop) return;
+      win.clearTimeout(loop.timer);
+      polls.delete(loop);
+      family.loop = null;
+      family.notice.textContent = "";
     }
 
-    function schedule(family) {
-      const current = family.poll;
-      if (!current || current.pending || closed || doc.visibilityState === "hidden") return;
-      const {command, sent, seconds, wait} = current;
-      family.timer = win.setTimeout(async () => {
-        family.timer = null;
-        if (family.poll !== current) return;
-        current.pending = true;
-        const request = {...sent.values};
-        if (family.filter) request[family.filter] = family.sift;
-        const outcome = await send(command, request, resolved(command).sources, command.id, sent.at);
-        current.pending = false;
-        if (family.poll === current && outcome?.state === "lost") {
-          current.wait = Math.min(10, 2 * (wait || seconds));
-          schedule(family);
-        }
+    function schedule(family, command, sent, seconds, wait = 0) {
+      stopLoop(family);
+      const loop = family.loop = {command, sent, seconds, wait, due: false};
+      polls.add(loop);
+      loop.timer = win.setTimeout(() => {
+        loop.due = true;
+        repeat(family);
       }, (wait || seconds * stretch()) * 1000);
+    }
+
+    function repeat(family) {
+      const loop = family.loop;
+      if (closed || family.reading || doc.visibilityState === "hidden") return;
+      if (!family.refresh && !loop?.due) return;
+      const command = family.refresh || loop.command;
+      family.refresh = null;
+      const sent = loop?.sent || family.result?.sent || family.initial;
+      if (!sent?.values) return;
+      if (loop) {
+        loop.due = false;
+        win.clearTimeout(loop.timer);
+      }
+      const request = {...sent.values};
+      if (family.filter) request[family.filter] = family.sift;
+      send(command, request, resolved(command).sources, command.id, sent.at, "repeat");
+    }
+
+    function afterRead(family, command, sent, outcome) {
+      if (family.reading === sent) family.reading = null;
+      const loop = family.loop;
+      const retry = outcome.state === "unknown" || ["rate", "offline", "unavailable"].includes(outcome.code);
+      const automatic = sent.auto === "repeat" || (!loop && sent.auto === "open");
+      const lost = outcome.state === "lost";
+      if (outcome.state === "done") {
+        stopLoop(family);
+        if (typeof outcome.again === "number" && sent.values)
+          schedule(family, command, sent, Math.max(MIN_AGAIN_S, outcome.again));
+      } else if (automatic) {
+        if (lost || retry) {
+          const seconds = loop?.seconds || 2;
+          const wait = loop && retry ? Math.max(seconds, Math.min(30, 2 * (loop.wait || seconds))) : seconds;
+          schedule(family, command, sent, seconds, wait);
+          if (retry) family.notice.textContent = (outcome.reason || "State unknown.") + " Asked again in " + wait + " s.";
+        } else stopLoop(family);
+      }
+      repeat(family);
+      return retry && automatic;
+    }
+
+    function refreshReads() {
+      for (const command of desc.commands) {
+        if (command.load === "press" || hidden(command) || lane(command.id) !== "read") continue;
+        const family = familyOf(command);
+        family.refresh = command;
+        repeat(family);
+      }
     }
 
     function takeOffer(offer, path) {
@@ -1331,7 +1380,7 @@
       if (note) parts.push(note);
       for (const family of families.values()) {
         parts.push(...family.fields.childNodes.length ? [family.fields] : [], family.controls,
-          family.outcome, family.region);
+          family.outcome, family.notice, family.region);
       }
       const spec = specs.get(key);
       const problems = spec ? check(spec, desc) : [];
@@ -1383,13 +1432,13 @@
 
     function openReads() {
       for (const command of desc.commands) {
-        if (command.load !== "press" && lane(command.id) === "read") ask(command, command.id);
+        if (command.load !== "press" && lane(command.id) === "read") ask(command, command.id, "open");
       }
     }
 
     function unmountTimers() {
       for (const family of families.values()) {
-        stopPoll(family);
+        stopLoop(family);
         win.clearTimeout(family.debounce);
       }
     }
@@ -1456,14 +1505,10 @@
         mark(family);
       }
     }) || (() => {});
-    doc.addEventListener("visibilitychange", () => {
-      for (const family of families.values()) {
-        if (doc.visibilityState === "hidden") {
-          win.clearTimeout(family.timer);
-          family.timer = null;
-        } else if (family.poll && !family.timer) schedule(family);
-      }
-    }, {signal: listeners.signal});
+    function visible() {
+      for (const family of families.values()) repeat(family);
+    }
+    doc.addEventListener("visibilitychange", visible);
     openReads();
 
     return {
@@ -1496,6 +1541,7 @@
       unmount() {
         closed = true;
         listeners.abort();
+        doc.removeEventListener("visibilitychange", visible);
         host.removeEventListener("pointerdown", press, {capture: true});
         host.removeEventListener("keydown", remember, {capture: true});
         for (const event of ends) win.removeEventListener(event, release, {capture: true});

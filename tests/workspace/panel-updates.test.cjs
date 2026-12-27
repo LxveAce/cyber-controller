@@ -391,7 +391,7 @@ test("replies to a described panel", async t => {
     assert.equal(await page.locator(".cc-table .ws-warning").count(), 0);
   });
 
-  await check("a lost poll retries the original read after an edit and caps its delay", async page => {
+  await check("a lost poll retries the original read after an edit at its own interval", async page => {
     await page.evaluate(() => {
       reply({...answer([rows[0]]), again: 1});
       window.next = new Promise(resolve => window.finish = resolve);
@@ -403,7 +403,7 @@ test("replies to a described panel", async t => {
       window.next = {state: "lost"};
     });
     let count = 1;
-    for (const delay of [2, 4, 8, 10, 10]) {
+    for (const delay of [1, 1, 1, 1, 1]) {
       await page.clock.runFor(delay * 1000 - 1);
       assert.equal(await page.evaluate(() => sent.length), count);
       if (count === 5) await page.evaluate(() => { window.next = answer([rows[1]]); });
