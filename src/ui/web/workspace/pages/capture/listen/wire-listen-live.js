@@ -384,9 +384,9 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
         tuneNote = "";
         latest.tuned = false;
       }
-      latest = { ...latest, ...report };
-      state.show([latest]);
       const released = !run.decoder && (report.halted || report.released);
+      latest = { ...latest, ...report, released };
+      state.show([latest]);
       showStatus();
       if (released || ["Stopped.", "ended", "failed"].includes(report.progress)) {
         run = null;
