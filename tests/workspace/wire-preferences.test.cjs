@@ -77,9 +77,11 @@ test("Preferences links to Appearance and keeps local text size without a second
     assert.equal(await panel.getByRole("button").count(), 0);
     assert.equal(await panel.getByLabel("Theme", {exact: true}).count(), 0);
     assert.deepEqual(posts, []);
-    const readOnce = (...ids) => assert.deepEqual(
-      opened.map(p => [p.event.id, p.event.request, p.status, p.confirmed]).sort(),
-      ids.map(id => [id, {}, 200, undefined]));
+    const readOnce = () => {
+      assert.deepEqual(opened.map(p => [p.event.id, p.event.request, p.status, p.confirmed]).sort(),
+        (remote ? ["machine.read"] : ["machine.read", "uploadKeys.read"]).map(id => [id, {}, 200, undefined]));
+      assert.deepEqual(storage.map(p => [p.status, p.confirmed]), remote ? [] : [[200, undefined]]);
+    };
     if (!equipment) {
       const size = panel.getByLabel("Text size");
       assert.equal(await size.isDisabled(), remote);
@@ -88,21 +90,17 @@ test("Preferences links to Appearance and keeps local text size without a second
         assert.equal(await page.locator("body").getAttribute("data-text-size"), "largest");
         assert.equal(JSON.parse((await request({profile, path: state})).body).revision, 0);
         await page.waitForFunction(() => !document.querySelector("#ble-storage-mode").disabled);
-        assert.deepEqual(storage.map(p => [p.status, p.confirmed]), [[200, undefined]]);
         await page.getByRole("button", {name: /^Save a WiGLE key/}).waitFor();
-        await page.getByText("Settings file", {exact: true}).waitFor();
-        readOnce("machine.read", "uploadKeys.read");
-      } else {
-        await page.getByText("Settings file", {exact: true}).waitFor();
-        readOnce("machine.read");
-        assert.deepEqual(storage, []);
       }
+      await page.getByText("Settings file", {exact: true}).waitFor();
+      readOnce();
     }
     await link.press("Enter");
     await page.locator("#appearance-theme").waitFor();
     assert.equal(await page.locator("#appearance-theme").count(), 1);
     assert.equal(await page.locator("#appearance-density").count(), 1);
     assert.ok(posts.every(item => item.event.id === "appearance.reload"));
+    if (!equipment) readOnce();
     await page.close();
   }
 
