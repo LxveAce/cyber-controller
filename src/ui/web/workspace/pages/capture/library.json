@@ -14,46 +14,6 @@
       "outputs": [{"type":"preview","redact":["path","pin"]}]
     },
     {
-      "id": "library.list", "label": "List sessions and saved trails", "page": "library",
-      "menuPath": ["Tools","Capture","Library","List sessions and saved trails"], "shortcut": null,
-      "dangerClass": ["READ"], "qualifiers": [],
-      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Open this workspace on the local computer."}],
-      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
-      "context": ["document"], "handler": "library.list",
-      "requestSchema": {}, "confirmation": "none",
-      "outputs": [{"type":"preview","redact":["path","pin"]}]
-    },
-    {
-      "id": "library.snapshot", "label": "Load map snapshot", "page": "library",
-      "menuPath": ["Tools","Capture","Library","Load map snapshot"], "shortcut": null,
-      "dangerClass": ["READ"], "qualifiers": [],
-      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Open this workspace on the local computer."}],
-      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
-      "context": ["document"], "handler": "library.snapshot",
-      "requestSchema": {"session":"string"}, "confirmation": "none",
-      "outputs": [{"type":"preview","redact":["path","pin"]}]
-    },
-    {
-      "id": "library.trail", "label": "Open trail", "page": "library",
-      "menuPath": ["File","Capture","Library","Open trail"], "shortcut": null,
-      "dangerClass": ["READ"], "qualifiers": [],
-      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Open this workspace on the local computer."}],
-      "roles": ["operator","viewer"], "hosts": ["browser","webview","qtwebengine"],
-      "context": ["document"], "handler": "library.trail",
-      "requestSchema": {"name":"string"}, "confirmation": "none",
-      "outputs": [{"type":"preview","redact":["path","pin"]}]
-    },
-    {
-      "id": "library.saveTrail", "label": "Save trail", "page": "library",
-      "menuPath": ["File","Capture","Library","Save trail"], "shortcut": null,
-      "dangerClass": ["WRITES"], "qualifiers": [],
-      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Open this workspace on the local computer."}],
-      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
-      "context": ["document"], "handler": "library.saveTrail",
-      "requestSchema": {"name":"string","source":"string","replace":"boolean"}, "confirmation": "required",
-      "outputs": [{"type":"preview","redact":["path","pin"]}]
-    },
-    {
       "id": "library.choose", "label": "Choose files", "page": "library",
       "menuPath": ["File","Capture","Library","Choose files"], "shortcut": null,
       "dangerClass": ["READ"], "qualifiers": [],

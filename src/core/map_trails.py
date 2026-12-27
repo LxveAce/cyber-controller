@@ -5,8 +5,13 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import stat
+from contextlib import contextmanager
+from hashlib import sha256
+from pathlib import Path
 
 from src.core import kept_files
+from src.core.storage import paths
 
 _STORE = kept_files.Kept("trails", ".geojson")
 MOST_BYTES = 1024 * 1024
@@ -40,11 +45,17 @@ class NotWritten(Exception):
     """The system refused a write. The words are for the person."""
 
 
-def to_geojson(points) -> dict:
+class Changed(Exception):
+    """A source or destination changed after selection."""
+
+
+def to_geojson(points, *, breaks=()) -> dict:
     coords = [[lon, lat] for lat, lon in points]
+    edges = [0, *breaks, len(coords)]
     return {"type": "FeatureCollection", "features": [
         {"type": "Feature", "properties": {"kind": "drive-trail"},
-         "geometry": {"type": "LineString", "coordinates": coords}}]}
+         "geometry": {"type": "LineString", "coordinates": coords[start:end]}}
+        for start, end in zip(edges, edges[1:])]}
 
 
 def _in_range(lat, lon) -> bool:
@@ -54,6 +65,11 @@ def _in_range(lat, lon) -> bool:
 
 def read(data: bytes) -> list[tuple[float, float]]:
     """Read a whole trail file or refuse it, skipping invalid coordinates as Qt does."""
+    return read_segments(data)[0]
+
+
+def read_segments(data: bytes):
+    """Keep the first index after each break so invalid vertices never create a line."""
     if len(data) > MOST_BYTES:
         raise NotATrail("The file is larger than 1 MB, more than a drive trail is read from, "
                        "so it was not opened.")
@@ -63,6 +79,8 @@ def read(data: bytes) -> list[tuple[float, float]]:
         raise NotATrail("The file is not GeoJSON that can be read, so it was not opened.") from None
 
     points = []
+    breaks = []
+    skipped = 0
     features = document.get("features", []) if isinstance(document, dict) else []
     for feature in features if isinstance(features, list) else []:
         if not isinstance(feature, dict):
@@ -71,19 +89,24 @@ def read(data: bytes) -> list[tuple[float, float]]:
         if not isinstance(geometry, dict) or geometry.get("type") != "LineString":
             continue
         coordinates = geometry.get("coordinates")
+        start = True
         for coordinate in coordinates if isinstance(coordinates, list) else []:
-            if not isinstance(coordinate, list) or len(coordinate) < 2:
+            if (not isinstance(coordinate, list) or len(coordinate) < 2
+                    or not _in_range(coordinate[1], coordinate[0])):
+                start = True
+                skipped += 1
                 continue
             lon, lat = coordinate[:2]
-            if not _in_range(lat, lon):
-                continue
+            if start and points:
+                breaks.append(len(points))
+            start = False
             points.append((float(lat), float(lon)))
             if len(points) > MOST_POINTS:
                 raise NotATrail("The file has more than 5000 points. A trail holds at most "
                                  "5000, so it was not opened.")
     if not points:
         raise NotATrail("The file holds no drive trail: no line of points on the map.")
-    return points
+    return points, breaks, skipped
 
 
 
@@ -131,12 +154,65 @@ def _kept_spelling(folder: str, typed_name: str) -> str | None:
     return None
 
 
-def save(name, points, *, replace_name: str = "") -> str:
+@contextmanager
+def held_source(path: Path, *, growing=False):
+    before = path.lstat()
+    if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
+        raise Changed
+    with path.open("rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not os.path.samestat(before, info) or info.st_nlink != 1:
+            raise Changed
+        yield stream, info.st_size
+        after = path.lstat()
+        if (not os.path.samestat(info, after) or after.st_nlink != 1
+                or after.st_size < info.st_size
+                or not growing and (info.st_size, info.st_mtime_ns) != (after.st_size, after.st_mtime_ns)):
+            raise Changed
+
+
+def contents(name: str) -> bytes:
+    path = _STORE.path_of(name)
+    if path is None:
+        raise FileNotFoundError
+    with held_source(Path(path)) as (stream, size):
+        data = stream.read(MOST_BYTES + 1)
+        if len(data) != min(size, MOST_BYTES + 1):
+            raise Changed
+        return data
+
+
+def _digest(name):
+    data = contents(name)
+    if len(data) > MOST_BYTES:
+        raise Changed
+    return sha256(data).hexdigest()
+
+
+def destination(name: str, replace: bool) -> tuple[str, str]:
+    """Find the spelling and bytes the person is about to review, without creating a folder."""
+    typed = _stem(name) + ".geojson"
+    folder = paths.kept(_STORE.name)
+    if folder.is_symlink() or folder.is_junction():
+        raise Changed
+    existing = _kept_spelling(str(folder), typed)
+    if replace:
+        if existing is None:
+            raise Changed
+        return existing, _digest(existing)
+    if existing or os.path.lexists(folder / typed):
+        raise NameTaken(typed)
+    return typed, ""
+
+
+def save(name, points, *, replace_name: str = "", expected_digest=None, breaks=()) -> str:
     """Write a whole part, then, holding the folder's names, decide what it may replace and
     move it onto its name."""
     stem = _stem(name)
     checked = _validated(points)
-    content = json.dumps(to_geojson(checked), separators=(",", ":")).encode("utf-8")
+    content = json.dumps(to_geojson(checked, breaks=breaks), separators=(",", ":")).encode("utf-8")
+    if len(content) > MOST_BYTES:
+        raise NotATrail("The trail is larger than 1 MB, so it was not saved.")
     file_name = stem + ".geojson"
     part = None
     try:
@@ -160,6 +236,9 @@ def save(name, points, *, replace_name: str = "") -> str:
         try:
             with kept_files.names_locked(folder):
                 kept_name = _kept_spelling(folder, file_name)
+                if (replace_name and expected_digest is not None
+                        and (kept_name != replace_name or _digest(kept_name) != expected_digest)):
+                    raise Changed
                 if kept_name is not None and replace_name != kept_name:
                     raise NameTaken(kept_name)
                 if (kept_name is None and os.path.lexists(typed)

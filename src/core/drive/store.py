@@ -297,6 +297,10 @@ class SessionStore:
             raise ValueError("invalid session stream")
         return _child(self.session_dir(id), f"{stream}.jsonl")
 
+    def track_path(self, id: str) -> Path:
+        """Resolve the append-only stream for a reader taking its own bounded prefix."""
+        return self._stream(id, "track", _appendable())
+
     def append(self, id: str, stream: str, rows: list[dict]) -> int:
         lines = [_line(row) for row in rows]
         with self._io:

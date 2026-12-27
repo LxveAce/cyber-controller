@@ -16,7 +16,7 @@ const catalog = {
   capabilities: ['madeHere', 'localOnly'],
   handlers: [
     'browse',
-    'list', 'snapshot', 'trail', 'saveTrail', 'choose', 'folder', 'import', 'clear', 'connect',
+    'choose', 'folder', 'import', 'clear', 'connect',
     'unlock', 'preview', 'refresh', 'disconnect'].map(key => 'library.' + key)
 };
 const snapshot = { version, revision: 'sample', commands, disabled: {} };
@@ -42,8 +42,6 @@ const staged = { name: 'ridge.csv', kind: 'wigle', id: 'file1', rows_ok: 90, row
 const fixtures = {
   sessions: { rows: [track, interrupted, imported] },
   logs: { files: [{ name: 'sample.log', size: 0, current: true, written: 1735689600 }] },
-  tracks: [{ session: track.id, points: [{ lat: 1, lon: 2 }, { lat: 3, lon: 4 }], total: 10 }],
-  trails: [{ name: 'Loop', points: [[5, 6]] }],
   folder: { id: 'sample', path: 'sample:/survey', files: [staged, { ...staged, id: 'file2' },
     { id: 'file3', name: 'other.txt', kind: 'unknown' }], skipped: 1 },
   imports: [staged], peer: { address: '192.0.2.1', port: 8642, logs: [staged] }
@@ -170,17 +168,7 @@ test('offline shell, keyboard, reviews, artifacts and responsive layout', async 
       assert.equal(await summary.count(), 3);
       await host.getByRole('tab', { name: 'Files' }).focus();
       await key('ArrowRight');
-      assert.equal(await active(), 'Drive trails');
-      await click('list');
-      await click('snapshot');
-      assert.match(await text(), /2 of 10 GPS fixes/);
-      await host.getByLabel('Trail name').fill('Loop');
-      await click('saveTrail');
-      assert.match(await dialog.innerText(), /Replace the saved trail/);
-      await dialog.getByRole('button', { name: 'Replace trail', exact: true }).click();
-      await click('trail');
-      assert.equal(await host.getByLabel('Latitude, longitude').inputValue(), '1, 2\n3, 4');
-      await host.getByRole('tab', { name: 'Import' }).click();
+      assert.equal(await active(), 'Import');
       await click('folder');
       assert.match(await text(), /Duplicate. Skipped/);
       assert.match(await text(), /Unsupported. Skipped/);
@@ -206,7 +194,7 @@ test('offline shell, keyboard, reviews, artifacts and responsive layout', async 
       await summary.first().click();
       for (const width of [980, 640, 360]) {
         await page.setViewportSize({ width, height: 800 });
-        for (const name of ['Files', 'Drive trails', 'Import']) {
+        for (const name of ['Files', 'Import']) {
           await host.getByRole('tab', { name, exact: true }).click();
           await layout();
         }

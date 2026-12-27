@@ -264,77 +264,6 @@
       }
     }
 
-    function trailsPanel(panel) {
-      add(panel, 'h2', 'Drive trails');
-      const trails = new Map((data.trails || []).map(t => [t.name, t.points]));
-      let loaded;
-      command(panel, 'list', () => {
-        choices(session, Object.fromEntries((data.sessions?.rows || []).map(s => [s.id, s.id + ' · ' + sessionInfo(s).state])), 'No sessions');
-        choices(saved, Object.fromEntries([...trails.keys()].map(name => [name, name])), 'No saved trails');
-        disable(load, session.disabled && 'No sessions.');
-        disable(open, saved.disabled && 'No saved trails.');
-        result.textContent = 'Sample lists updated.';
-      });
-      const first = line(panel);
-      const session = select(first, 'Drive session', {}, 'List sessions first');
-      const load = command(first, 'snapshot', ({ session }) => {
-        const track = data.tracks?.find(track => track.session === session);
-        display(session, track?.points.map(p => [p.lat, p.lon]), track?.total, '');
-      }, () => ({ session: session.value }));
-      const second = line(panel);
-      const saved = select(second, 'Saved trail', {}, 'List trails first');
-      const open = command(second, 'trail', ({ name }) => {
-        display(name, trails.get(name), trails.get(name)?.length, name);
-      }, () => ({ name: saved.value }));
-      const summary = status(panel, 'Trail summary', 'No trail loaded.');
-      const preview = add(panel, 'details');
-      add(preview, 'summary', 'View coordinates');
-      const coordinates = add(add(preview, 'label', 'Latitude, longitude'), 'textarea');
-      coordinates.readOnly = true;
-      coordinates.rows = 6;
-      const tools = line(panel);
-      const name = input(tools, 'Trail name');
-      name.maxLength = 80;
-      const save = command(tools, 'saveTrail', request => {
-        trails.set(request.name, loaded.points);
-        choices(saved, Object.fromEntries([...trails.keys()].map(value => [value, value])), 'No saved trails');
-        saved.value = request.name;
-        disable(open);
-        result.textContent = 'Saved in preview · ' + request.name + ' · ' + loaded.points.length + ' points.';
-      }, () => {
-        const value = name.value.trim();
-        if (!value || value.length > 80) {
-          result.textContent = 'Enter a trail name up to 80 characters long.';
-          return;
-        }
-        return { source: loaded.source, name: value, replace: trails.has(value) };
-      }, request => ({
-        title: request.replace ? 'Replace the saved trail' : 'Save trail',
-        verb: request.replace ? 'Replace trail' : 'Save trail',
-        detail: (request.replace ? 'Replace ' : 'Save ') + request.name + ' with ' + loaded.points.length +
-          ' GPS points from ' + request.source + '?'
-      }));
-      tools.hidden = save.hidden;
-      note(panel, 'Trails stay on this computer. Use up to 80 characters and 5,000 points. Files over 1 MiB cannot open.');
-      const result = status(panel, 'Trail result');
-      preview.hidden = name.disabled = true;
-      disable(load, 'List sessions first.');
-      disable(open, 'List trails first.');
-      disable(save, 'Load a trail first.');
-      function display(source, points, total, title) {
-        const valid = points?.length > 0 && points.length <= 5000;
-        loaded = valid ? { source, points } : null;
-        name.disabled = preview.hidden = !valid;
-        disable(save, !valid && 'Load a trail first.');
-        name.value = valid ? title : '';
-        coordinates.value = valid ? points.map(pair => pair.join(', ')).join('\n') : '';
-        summary.textContent = !valid ? 'No trail loaded.' : source + ' · ' +
-          (total > points.length ? 'Sampled track · ' + points.length + ' of ' + total + ' GPS fixes' :
-            points.length + ' points');
-        result.textContent = valid ? 'Sample trail loaded.' : 'No usable GPS track. Choose another session or trail.';
-      }
-    }
-
     function importsPanel(panel, refreshFiles) {
       add(panel, 'h2', 'Import files');
       note(panel, 'Select sample files to preview. Saving groups them in one local session. No data is shared.');
@@ -517,7 +446,7 @@
         }
       }
       for (const [key, label] of Object.entries({ files: 'Files',
-        trails: 'Drive trails', imports: 'Import' })) {
+        imports: 'Import' })) {
         if (current.role !== 'operator' && key === 'imports') continue;
         const tab = add(tabs, 'button', label);
         tab.onclick = () => activate(key);
@@ -541,7 +470,6 @@
         tab.click();
       };
       const refresh = filesPanel(panels.get('files'));
-      if (panels.has('trails')) trailsPanel(panels.get('trails'));
       if (panels.has('imports')) importsPanel(panels.get('imports'), refresh);
       activate('files');
     }

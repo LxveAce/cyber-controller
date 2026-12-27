@@ -16,6 +16,11 @@ CCPanel.view("log-map", (host, api) => {
   repeat.setAttribute("href", "#" + coast.id);
   repeat.setAttribute("x", "720");
   layer.append(coast, repeat);
+  const line = svg("path");
+  line.setAttribute("fill", "none");
+  line.setAttribute("stroke", "var(--valid)");
+  line.setAttribute("stroke-width", "2");
+  line.setAttribute("stroke-linejoin", "round");
   const dots = svg("path");
   dots.setAttribute("stroke", "var(--valid)");
   dots.setAttribute("stroke-linecap", "round");
@@ -115,10 +120,19 @@ CCPanel.view("log-map", (host, api) => {
         renderer.area(bounds);
       }
       dots.setAttribute("stroke-width", points.length > 500 ? "1.8" : "6");
-      dots.setAttribute("d", points.map(({lat}, i) => {
+      const route = [];
+      dots.setAttribute("d", points.map(({lat, segment}, i) => {
         const [x, y] = outline.project(lat, span[i], bounds, 720, 320);
-        return "M" + x.toFixed(2) + " " + y.toFixed(2) + "h0";
+        const pair = x.toFixed(2) + " " + y.toFixed(2);
+        if (segment != null) {
+          const join = points[i - 1]?.segment === segment && Math.abs(span[i] - span[i - 1]) <= 180;
+          route.push((join ? "L" : "M") + pair);
+        }
+        return "M" + pair + "h0";
       }).join(""));
+      line.setAttribute("d", route.join(""));
+      if (route.length) map.insertBefore(line, dots);
+      else line.remove();
     } catch {
       if (!stop.signal.aborted && ticket === sequence) {
         status.textContent = "Drawing unavailable. Use the table.";

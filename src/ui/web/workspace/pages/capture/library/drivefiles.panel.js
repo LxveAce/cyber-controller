@@ -1,12 +1,22 @@
 "use strict";
 
 CCPanel.arrange("library", "drivefiles", {
-  steps: ["library.recording", "library.open", "library.analyze"],
-  unknown: Object.fromEntries(["library.saveKML", "library.saveGPX", "library.saveGeoJSON"]
-    .map(id => [id, "Save unconfirmed. Check map-exports before trying again."])),
+  steps: ["library.recording", ["library.open", "library.snapshot", "library.trail"], "library.analyze"],
+  unknown: {
+    ...Object.fromEntries(["library.saveKML", "library.saveGPX", "library.saveGeoJSON"]
+      .map(id => [id, "Save unconfirmed. Check map-exports before trying again."])),
+    "library.saveTrail": "Save unconfirmed. Check saved trails before trying again."
+  },
   parts: [
-    {row: [{press: "library.recordings"}]},
+    {row: [{press: "library.recordings"}, {press: "library.list"}]},
     {result: "library.recordings"},
+    {text: results => results["library.list"]?.total === 0 ? "No saved trails." : ""},
+    {result: "library.list"},
+    {result: "library.snapshot"},
+    {result: "library.trail"},
+    {row: [{field: "library.saveTrail.name"}, {field: "library.saveTrail.replace"},
+      {offer: "library.snapshot.save"}, {offer: "library.trail.save"}]},
+    {result: "library.saveTrail"},
     {result: "library.recording"},
     {result: "library.open"},
     {row: [{field: "library.analyze.nodes"}, {offer: "library.open.analyze"}]},

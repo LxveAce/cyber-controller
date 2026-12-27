@@ -140,12 +140,18 @@ def _samples(row):
 
 
 def _route(store, session):
+    rows = _rows(store, session, streams.TRACK.name)
+    points, total = sample_route(_position(row, row.get("time_utc")) for row in rows)
+    return dict(session=session, points=points, total=total)
+
+
+def sample_route(fixes):
+    """Thin a stream in order while retaining the first and last valid fixes."""
     points = []
     stride = 1
     total = 0
     last = None
-    for row in _rows(store, session, streams.TRACK.name):
-        point = _position(row, row.get("time_utc"))
+    for point in fixes:
         if not point:
             continue
         if total % stride == 0:
@@ -157,7 +163,7 @@ def _route(store, session):
         last = point
     if points and last is not points[-1]:
         points.append(last)
-    return dict(session=session, points=points, total=total)
+    return points, total
 
 
 def tracks(store, session, icao=None) -> dict:

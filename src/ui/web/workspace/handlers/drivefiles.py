@@ -16,7 +16,7 @@ from src.core.drive.store import ManifestNotSaved
 from src.core.redaction import Known, redact
 from src.ui.web.drive_api import _details
 
-from .. import maplogs
+from .. import maplogs, trails
 from ..kit.commands import (
     ERASES,
     READ,
@@ -86,6 +86,7 @@ class Recording:
     origin: str
     recording: Annotated[str, Shown(label="ID")]
     inspect: Offer | None
+    snapshot: Annotated[Offer | None, Shown(label="Trail")]
     resume: Offer | None
     erase: Annotated[Offer | None, Shown(label="Delete")]
 
@@ -187,20 +188,24 @@ def _record(call, key):
     if problem:
         note = "Busy. Close programs and refresh." if problem == BUSY else "Damaged file cannot be read."
         return Recording(id=key, name=key, state="unreadable", warnings=note, rows=None, started="",
-                         origin="unknown", recording=key, inspect=None, resume=None, erase=remove)
+                         origin="unknown", recording=key, inspect=None, snapshot=None,
+                         resume=None, erase=remove)
     start = None
     if call.access.role == "operator" and session.state in CLOSED and session.origin != "import":
         start = resume.offer(session=key)
     warnings = [_clean(w.text) for w in session.warnings]
     if session.counts.get("dropped"):
         warnings.append(f"{session.counts['dropped']} dropped")
-    if session.state not in CLOSED:
-        warnings.append(STOP)
+    if session.state not in CLOSED and call.access.role == "operator":
+        warnings.append("Stop before downloading or deleting.")
+    # Keep room for the recording's status and any read error beside the row buttons.
+    trail = snapshot.select(session=key, label="Map") if call.access.capabilities.get("madeHere") else None
     started = datetime(1970, 1, 1, tzinfo=UTC) + timedelta(seconds=session.started_at)
     return Recording(id=key, name=_clean(session.name) or key, state=session.state,
                      warnings=" · ".join(warnings), rows=session.counts.get("rows"),
                      started=started.isoformat(timespec="seconds"), origin=session.origin,
-                     recording=key, inspect=inspect.offer(session=key), resume=start, erase=remove)
+                     recording=key, inspect=inspect.offer(session=key), resume=start, erase=remove,
+                     snapshot=trail)
 
 
 @panel.query("library.recordings", label="Refresh", menu=MENU, context=("grid",), load="open")
@@ -591,3 +596,30 @@ def save_gpx(call, request: CheckedLog) -> maplogs.Saved:
               subjects=maplogs.subjects, review=maplogs.question)
 def save_geojson(call, request: CheckedLog) -> maplogs.Saved:
     return maplogs.save(call, request)
+
+
+@panel.query("library.list", label="List saved trails", menu=("Tools", "Capture", "Library"),
+             context=("grid",), needs=(Need("madeHere", HERE),),
+             classify=lambda call, request: ({READ}, set()))
+def saved_trails(call, request: Browse) -> Paged[trails.Trail]:
+    return trails.listing(request, open_trail)
+
+
+@panel.query("library.snapshot", label="Load map snapshot", menu=("Tools", "Capture", "Library"),
+             context=("grid",), needs=(Need("madeHere", HERE),),
+             classify=lambda call, request: ({READ}, set()))
+def snapshot(call, request: Selection) -> trails.View:
+    return trails.view(call, save_trail, session=request.session)
+
+
+@panel.query("library.trail", label="Open trail", menu=MENU, context=("grid",),
+             needs=(Need("madeHere", HERE),), classify=lambda call, request: ({READ}, set()))
+def open_trail(call, request: trails.Open) -> trails.View:
+    return trails.view(call, save_trail, ref=request.ref)
+
+
+@panel.action("library.saveTrail", WRITES, label="Save trail", menu=MENU, context=("grid",),
+              needs=(Need("madeHere", HERE),), classify=lambda call, request: ({WRITES}, set()),
+              subjects=trails.subjects, review=trails.question)
+def save_trail(call, request: trails.Save) -> trails.Saved:
+    return trails.save(call, request, saved_trails)
