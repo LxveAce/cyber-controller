@@ -90,6 +90,39 @@ def test_duplicate_stops_before_bootstrap_and_kill_releases_the_lock(launch_env)
     assert fresh.stdout.splitlines() == ["bootstrap", "listener"]
 
 
+def test_private_qt_probe_runs_beside_the_owner_without_taking_a_lock(launch_env):
+    probe = """
+import sys
+from types import SimpleNamespace
+from src import app
+from src.ui.web import desktop_engine
+
+def unexpected_lock():
+    raise AssertionError("the renderer worker tried to take the app lock")
+
+app._acquire_instance_lock = unexpected_lock
+package = "PyQt5" if sys.argv[-1] == "pyqt5" else "qtpy"
+sys.modules[package] = SimpleNamespace(
+    QtWebEngineWidgets=SimpleNamespace(QWebEnginePage=object),
+    QtWidgets=SimpleNamespace(QApplication=object))
+desktop_engine.application = lambda cls: object()
+facts = desktop_engine.EngineFacts(120, True, True, True, True)
+desktop_engine._probe_page = lambda application: desktop_engine.ProbeResult(facts, None)
+sys.exit(app.main())
+"""
+    with _running(launch_env) as owner:
+        for binding in ("pyqt5", "qtpy"):
+            result = subprocess.run(
+                [sys.executable, "-c", probe, "--_probe-qt", binding], env=launch_env,
+                capture_output=True, text=True, timeout=10,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            assert result.returncode == 0 and result.stdout == "qt:120"
+            assert owner.poll() is None
+        duplicate = _start(launch_env)
+        assert duplicate.returncode == 1
+        assert duplicate.stdout.splitlines() == ["Cyber Controller is already running."]
+
+
 def test_two_data_folders_run_independently(launch_env, tmp_path):
     with _running(launch_env) as proc:
         other = _start(dict(launch_env, CC_DATA_DIR=str(tmp_path / "other")))
