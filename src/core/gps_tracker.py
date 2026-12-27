@@ -74,10 +74,11 @@ class _Sentence:
     second: int
     utc: float | None
     fix: Fix | None
+    air: AirNames = None
 
     def paired(self, other: _Sentence | None) -> _Sentence:
         if (not other or self.kind == other.kind or self.at - other.at > 1.5
-                or not self.fix or not other.fix or self.fix.sure != other.fix.sure):
+                or not self.fix or not other.fix or self.air != other.air):
             return self
         delta = (self.second - other.second + 43200) % 86400 - 43200
         if abs(delta) > 1:
@@ -157,7 +158,38 @@ class GpsTracker:
         self._sentences: dict[str, _Sentence] = {}
         self._listeners: set[Callable[[], None]] = set()
 
-    def update(self, line: str, port: str) -> None:
+        self._links: dict[str, int] = {}
+        self._next_link = 0
+
+    def begin_link(self, port: str) -> int:
+        with self._lock:
+            self._next_link += 1
+            token = self._next_link
+            self._links[port] = token
+            listeners = self._drop(port)
+        for listener in listeners:
+            listener()
+        return token
+
+    def _drop(self, port):
+        self._fixes.pop(port, None)
+        self._sentences.pop(port, None)
+        return tuple(self._listeners)
+
+    def forget(self, port: str, *, token=None) -> None:
+        with self._lock:
+            if token is not None and self._links.get(port) != token:
+                return
+            self._links.pop(port, None)
+            listeners = self._drop(port)
+        for listener in listeners:
+            listener()
+
+    def links(self):
+        with self._lock:
+            return self._links.copy()
+
+    def update(self, line: str, port: str, *, token=None) -> None:
         """Feed one serial line of *port*. Keep receiver health separate from map fixes.
 
         Fast-rejects anything that isn't a GGA/RMC sentence before the parser runs, so this stays
@@ -171,8 +203,10 @@ class GpsTracker:
             return
         if fix is None:
             return
-        air = self._prints_from_air(port) if fix.has_fix else None
+        air = self._prints_from_air(port)
         with self._lock:
+            if token is not None and self._links.get(port) != token:
+                return
             at = self._clock()
             if fix.has_fix:
                 self._fixes.pop(port, None)
@@ -183,7 +217,7 @@ class GpsTracker:
                 return
             if sentence is None:
                 return
-            self._sentences[port] = sentence.paired(self._sentences.get(port))
+            self._sentences[port] = replace(sentence, air=air).paired(self._sentences.get(port))
             listeners = tuple(self._listeners)
         for listener in listeners:
             listener()
@@ -206,7 +240,8 @@ class GpsTracker:
             for port, s in self._sentences.items():
                 age = clock - s.at
                 fix = replace(s.fix, time_utc=now - age) if s.fix else None
-                readings[port] = fix, {"at": s.at, "age": age, "utc": s.utc}
+                readings[port] = fix, {"at": s.at, "age": age, "utc": s.utc, "air": s.air,
+                                       "link": self._links.get(port), "received": now - age}
             return readings
 
     def fix_of(self, port: str) -> Fix | None:

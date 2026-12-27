@@ -21,7 +21,7 @@ def _optional(value, parse=nonnegative):
         return None
 
 
-def _utc(value) -> float:
+def _utc(value) -> float | None:
     if isinstance(value, str):
         try:
             stamp = datetime.fromisoformat(value)
@@ -30,7 +30,7 @@ def _utc(value) -> float:
             return stamp.timestamp()
         except (ValueError, OverflowError, OSError):
             pass
-    return time.time()
+    return None
 
 
 def _position(row: dict, details: dict) -> Fix | None:
@@ -42,7 +42,7 @@ def _position(row: dict, details: dict) -> Fix | None:
         alt = _optional(row.get("altHAE", row.get("alt")), number)
     try:
         return Fix.from_json({
-            "time_utc": _utc(row.get("time")),
+            "time_utc": details["stamp"],
             "lat": number(row.get("lat")), "lon": number(row.get("lon")),
             "alt_m": alt, "speed_mps": _optional(row.get("speed")),
             "track_deg": _optional(row.get("track"), heading),
@@ -96,7 +96,15 @@ class _Receiver:
         mode = row.get("mode")
         if type(mode) is int and mode in (2, 3) and ("lat" not in row or "lon" not in row):
             return False
-        self.fix = _position(row, self.details)
+        received, at = time.time(), time.monotonic()
+        utc = _utc(row.get("time"))
+        self.fix = _position(row, dict(self.details, stamp=received if utc is None else utc))
+        if self.fix:
+            self.details.update(received=received, at=at, utc=utc,
+                                invalid_time=row.get("time") is not None and utc is None)
+        else:
+            for key in ("received", "at", "utc", "invalid_time"):
+                self.details.pop(key, None)
         self.details["mode"] = mode if type(mode) is int and 0 <= mode <= 3 else 0
         for key in ("altHAE", "altMSL", "epx", "epy", "epv"):
             parse = number if key.startswith("alt") else nonnegative

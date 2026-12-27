@@ -11,7 +11,6 @@ from src.core.field.hub import FieldHub
 from src.core.geo import gpsd, position
 from src.core.gps_tracker import GpsTracker
 
-
 GGA = "GNGGA,000000,4807.038,N,01131.000,E,2,08,0.9,545.4,M,,M,,"
 
 
@@ -192,3 +191,89 @@ def test_gpsd_rejects_invalid_reports_and_ends_an_overlong_watch(monkeypatch):
     gpsd.Watch().run(("localhost", 2947), lambda fix, info: reports.append(fix))
     assert reports == [None, None]
     stream.close.assert_called_once()
+
+
+def test_automatic_holds_the_board_in_use(monkeypatch):
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now)
+    monkeypatch.setattr(gpsd.socket, "create_connection", Mock(side_effect=ConnectionRefusedError))
+    tracker = GpsTracker(lambda port: (), clock=lambda: now)
+    service = position.PositionService(tracker, lambda: {}, FieldHub())
+    try:
+        service.start()
+        first = now
+        for port in "BABABABA":
+            tracker.update(sentence(GGA), port)
+            assert service.current().source == "nmea:B"
+            assert service.status()["source"] == "nmea:B"
+            now += 0.5
+        assert service.nearest(first).source == "nmea:B"
+    finally:
+        service.close()
+
+
+def test_link_numbers_split_pairs_and_ignore_late_lines_and_closes():
+    tracker = GpsTracker(lambda port: ())
+    old = tracker.begin_link("A")
+    tracker.update(sentence("BDRMC,235959,A,4807.038,N,01131.000,E,10,84,311225,,"), "A", token=old)
+    new = tracker.begin_link("A")
+    assert tracker.readings() == {} and not tracker.snapshot()["has_fix"]
+    tracker.update(sentence(GGA), "A", token=old)
+    assert tracker.readings() == {} and not tracker.snapshot()["has_fix"]
+    tracker.update(sentence(GGA), "A", token=new)
+    tracker.forget("A", token=old)
+    fix, details = tracker.readings()["A"]
+    assert fix.speed_mps is None and details["link"] == new and details["air"] == ()
+    tracker.forget("A", token=new)
+    assert tracker.readings() == {} and not tracker.snapshot()["has_fix"]
+
+
+def test_gpsd_receipt_and_device_clocks(monkeypatch):
+    now = time.time()
+    clock = 123.0
+    monkeypatch.setattr(time, "monotonic", lambda: clock)
+    monkeypatch.setattr(time, "time", lambda: now)
+    receiver = gpsd._Receiver()
+    row = dict(mode=2, lat=12, lon=34, device="private")
+    row["class"] = "TPV"
+    receiver.update(row)
+    assert receiver.details["utc"] is None
+    clock += 6
+    receiver.update({"class": "SKY", "hdop": 1})
+    receiver.update({"class": "DEVICE", "path": "private"})
+    assert receiver.details["at"] == 123
+    assert receiver.details["received"] == now
+    reading = position._reading(None, (receiver.fix, receiver.details), now, 0)
+    assert not reading.source.usable and reading.source.reason == "stale"
+    receiver.update(dict(row, time="bad date"))
+    assert position._health(receiver.fix, receiver.details, now, 0)["reason"] == "invalid_time"
+    receiver.update(dict(row, mode=1))
+    assert "at" not in receiver.details
+    receiver.update(row)
+    receiver.update({"class": "DEVICE", "path": "different"})
+    assert "received" not in receiver.details and receiver.fix is None
+
+
+def test_inspection_never_applies_a_loss_or_recovery(monkeypatch):
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now)
+    tracker = GpsTracker(lambda port: (), clock=lambda: now)
+    settings = Mock(return_value={"gps": {"source": "A"}})
+    service = position.PositionService(tracker, settings, FieldHub())
+    tracker.update(sentence(GGA), "A")
+    assert service.inspect().mode == "idle"
+    assert not service.status()["usable"] and not tracker._listeners
+    assert service._first is None
+    settings.assert_not_called()
+    first = service.current()
+    start = service.inspect().changed
+    now += 5
+    assert service.inspect().expires == 0 and service.inspect().active
+    now += 0.001
+    assert not service.inspect().active and not service.status()["usable"]
+    assert service.inspect().changed == start
+    assert service.current() is None and service.inspect().changed == now
+    now += 1
+    tracker.update(sentence(GGA), "A")
+    assert service.nearest(first.time_utc) == first
+    service.close()

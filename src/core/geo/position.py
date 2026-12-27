@@ -1,13 +1,17 @@
 """Choose one live receiver for both current and delayed positions."""
 
+import math
 import threading
 import time
+from dataclasses import dataclass
 from datetime import datetime, timezone
+from typing import Literal, get_args
 
 from src.config.settings_schema import rejected_in
 from src.core.field.geo import Fix, FixHistory, freshness
 
 from . import gpsd
+from .receiver_inventory import Port, identity, ports
 
 _MIN_UTC = datetime(2024, 1, 1, tzinfo=timezone.utc).timestamp()
 
@@ -34,12 +38,16 @@ def _health(fix: Fix | None, details: dict, now: float, max_hdop: float) -> dict
         utc = details.get("utc")
         if not fix.sure:
             state, reason = "rejected", "untrusted"
-        elif (utc if utc is not None else fix.time_utc) < _MIN_UTC:
+        elif details.get("invalid_time") or (utc if utc is not None else fix.time_utc) < _MIN_UTC:
             state, reason = "rejected", "invalid_time"
         elif abs(fix.lat) < 0.000001 and abs(fix.lon) < 0.000001:
             state, reason = "rejected", "invalid_location"
         elif max_hdop and fix.hdop is not None and fix.hdop > max_hdop:
             state, reason = "rejected", "hdop"
+        elif not math.isfinite(details.get("age", 0)) or details.get("age", 0) < 0:
+            state, reason = "missing", "missing"
+        elif details.get("age", 0) > 5:
+            state, reason = "stale", "silent" if details["age"] > 15 else "stale"
         elif state == "fresh":
             reason = "ready"
         elif reason != "silent":
@@ -68,8 +76,138 @@ def _snapshot(fix, details, selected):
     return status
 
 
+Kind = Literal["GPS service", "Dedicated candidate", "Board stream", "Handheld fallback",
+               "Possible handheld"]
+Availability = Literal["Ambiguous", "Reserved", "Reservation unknown", "Gone",
+                       "Waiting for a stream", "Receiving"]
+
+
+@dataclass(frozen=True)
+class Source:
+    key: str
+    label: str
+    kind: Kind
+    availability: Availability
+    reason: str
+    received: float | None
+    fix_time: float | None
+    age: float | None
+    usable: bool
+    can_name: bool
+    trust: Literal["Proved", "Vouched", "Choose", "Refused"] | None
+    link: int | None = None
+    port: Port | None = None
+
+
+@dataclass(frozen=True)
+class Selection:
+    version: int
+    mode: str
+    pin: str | None
+    handheld: str | None
+    active: str | None
+    reason: str
+    previous: str | None
+    changed: float | None
+    sources: tuple[Source, ...]
+    others: int
+    at: float
+    expires: float
+
+
+@dataclass(frozen=True)
+class _Reading:
+    source: Source
+    name: str
+    fix: Fix | None
+    details: dict
+    health: dict
+
+
+@dataclass(frozen=True)
+class _Decision:
+    selection: Selection
+    selected: _Reading
+    status: dict
+
+    @property
+    def fix(self):
+        return self.selected.fix if self.selection.active else None
+
+
+def _reading(port, pair, now, limit, *, watching=True, link=None):
+    fix, details = pair
+    if port is None:
+        key = name = "gpsd"
+        label = kind = "GPS service"
+        trust = "Proved"
+        if "at" in details:
+            details = dict(details, age=time.monotonic() - details["at"])
+        availability = "Receiving" if details else "Waiting for a stream"
+    else:
+        name = "nmea:" + port.port
+        key = port.key
+        label = port.port if port.canonical else "Invalid port"
+        kind = ("Dedicated candidate" if port.hint == "dedicated" else
+                "Board stream" if details or port.hint is None else "Possible handheld")
+        trust = None if not details else "Proved" if details.get("air") == () else "Refused"
+        availability = port.blocked or ("Gone" if not port.connected else
+                                        "Receiving" if details else "Waiting for a stream")
+    health = _health(fix, details, now, limit)
+    if port and availability not in ("Receiving", "Waiting for a stream"):
+        health.update(state="missing", reason="missing", usable=False)
+        fix = None
+    elif not port and not watching:
+        health.update(state="missing", reason="idle", usable=False)
+    age = details.get("age")
+    if age is not None and (not math.isfinite(age) or age < 0):
+        age = None
+    source = Source(key, label, kind, availability, health["reason"],
+                    details.get("received") if age is not None else None, details.get("utc"),
+                    age, health["usable"], bool(port and port.bridge and port.unique),
+                    trust, link, port)
+    return _Reading(source, name, fix, details, health)
+
+
+def _select(rows, pref, active):
+    if pref and pref not in ("off", "auto"):
+        return next((r for r in rows if r.name == pref), None)
+    usable = [r for r in rows if r.source.usable]
+    if usable:
+        return min(usable, key=lambda r: (get_args(Kind).index(r.source.kind),
+                                          r.source.key != active))
+    # Preserve the legacy diagnostic source even when no fix can be used.
+    return max(rows, key=lambda r: (r.health["detected"], r.source.reason != "silent",
+                                    r.name == "gpsd", -(r.health["age_seconds"] or 0)))
+
+
+def _reason(mode, active, rows):
+    if mode == "off":
+        return "Shared positioning off."
+    if mode == "idle":
+        return "No GPS consumer yet."
+    if not active:
+        if mode == "gpsd":
+            return "Pinned GPS service unavailable. Automatic can use another receiver."
+        return "No usable fix."
+    if mode != "auto" or active.key == "gpsd":
+        return f"Using {active.label}."
+    failed = [r.source for r in rows
+              if get_args(Kind).index(r.source.kind) < get_args(Kind).index(active.kind)]
+    why = ", ".join(f"{s.label} ({s.availability if s.port and s.port.blocked else s.reason.replace('_', ' ')})"
+                    for s in failed[:3])
+    return f"{why}. Using {active.label}."
+
+
 class PositionService:
-    def __init__(self, tracker, load_settings, hub):
+    def __init__(self, tracker, load_settings, hub, manager=None):
+        self._manager = manager
+        self._active = self._previous = self._changed_at = None
+        self._version = 1
+        self._floor = 0.0
+        self._max_hdop = 0
+        self._gpsd = None, {}
+        self._clear_history()
         self._tracker = tracker
         self._load_settings = load_settings
         self._hub = hub
@@ -93,69 +231,123 @@ class PositionService:
             return False
         self._pref, self._address, self._max_hdop = source, address, max_hdop
         self._gpsd = None, {}
-        self._history = FixHistory()
-        self._first = self._last = None
+        self._clear_history()
         return True
 
-    def _select(self, *, snapshot=False):
-        pref = "off" if self._closed else self._pref
-        if self._unsubscribe is None or pref == "off":
-            off = pref == "off"
-            return None, {"source": "off" if off else None, "preference": self._pref,
-                          "state": "off" if off else "missing", "reason": "off" if off else "idle",
-                          "usable": False, "valid": False, "sources": {}, "status": "no_fix"}
+    def _capture(self):
+        devices = ports(self._manager) if self._manager is not None else None
+        readings = self._tracker.readings() if self._tracker is not None else {}
+        links = self._tracker.links() if self._tracker is not None else {}
+        if devices is None:
+            devices = tuple(Port(identity(name, 0), name, 0, None, True, None, None,
+                                 name, False, False, False) for name in sorted(readings))
+        return devices, readings, links
 
-        readings = {"gpsd": self._gpsd}
-        if self._tracker is not None:
-            readings.update({f"nmea:{port}": reading
-                             for port, reading in self._tracker.readings().items()})
-        if pref != "auto":
-            readings.setdefault(pref, (None, {}))
+    def _decide(self, devices, readings, links):
         now = time.time()
-        health = {name: _health(fix, details, now, self._max_hdop)
-                  for name, (fix, details) in readings.items()}
+        pref = "off" if self._closed else self._pref
+        running = self._unsubscribe is not None and pref != "off"
+        mode = "pin" if pref and pref.startswith("nmea:") else pref or "idle"
+        rows = [_reading(None, self._gpsd, now, self._max_hdop, watching=self._watch is not None)]
+        others = 0
+        for port in devices:
+            pair = readings.get(port.port, (None, {}))
+            link = links.get(port.port)
+            if pair[1].get("link") != link:
+                pair = None, {}
+            if not (port.hint or pair[1] or pref == "nmea:" + port.port):
+                others += 1
+                continue
+            rows.append(_reading(port, pair, now, self._max_hdop, link=link))
+        rows.sort(key=lambda r: get_args(Kind).index(r.source.kind))
+        chosen = _select(rows, pref, self._active)
+        if chosen is None:
+            name = pref[5:]
+            missing = Port(identity(name, 0), name, 0, None, False, None, None,
+                           name, False, False, False)
+            chosen = _reading(missing, (None, {}), now, self._max_hdop)
+            rows.append(chosen)
+        active = chosen.source if running and chosen.source.usable else None
+        expires = 6.0
+        if active:
+            expires = max(0, 5.0 - max(active.age or 0, abs(now - chosen.fix.time_utc)))
+        selection = Selection(self._version, mode, chosen.source.key if mode == "pin" else None,
+                              None, active.key if active else None, _reason(mode, active, rows),
+                              self._previous, self._changed_at, tuple(r.source for r in rows),
+                              others, now, expires)
+        if running:
+            status = dict(chosen.health, preference=pref, source=chosen.name,
+                          sources={r.name: r.health for r in rows})
+        else:
+            off = pref == "off"
+            status = dict(source="off" if off else None, preference=self._pref,
+                          state="off" if off else "missing", reason="off" if off else "idle",
+                          usable=False, valid=False, sources={}, status="no_fix")
+        return _Decision(selection, chosen, status)
 
-        def rank(name):
-            h = health[name]
-            return (h["usable"], h["detected"], h["reason"] != "silent", name == "gpsd",
-                    -(h["age_seconds"] if h["age_seconds"] is not None else float("inf")))
+    def _clear_history(self):
+        self._history = FixHistory()
+        self._first = self._last = self._history_source = None
 
-        source = max(readings, key=rank) if pref == "auto" else pref
-        fix, details = readings[source]
-        selected = health[source]
-        usable = selected["usable"]
-        if usable:
-            key = source, details.get("at", fix.time_utc)
+    def _apply(self, decision):
+        state = decision.selection
+        if self._active != state.active:
+            self._previous, self._active, self._changed_at = self._active, state.active, state.at
+        if self._history_source:
+            key, link = self._history_source
+            old = next((s for s in state.sources if s.key == key), None)
+            if (old is None or old.link != link or (old.port and (old.port.blocked or not old.port.connected))
+                    or state.active and state.active != key):
+                self._clear_history()
+                self._floor = state.at
+        fix = decision.fix
+        if fix:
+            row = decision.selected
+            self._history_source = state.active, row.source.link
+            key = state.active, row.details.get("at", fix.time_utc)
             if key != self._last:
                 self._history.add(fix)
                 self._last = key
                 if self._first is None:
-                    self._first = fix.time_utc
+                    self._first = max(self._floor, fix.time_utc)
 
-        status = dict(selected, preference=pref, source=source, sources=health)
-        if snapshot:
-            status = _snapshot(fix, details, status)
-        return fix if usable else None, status
+    def inspect(self) -> Selection:
+        captured = self._capture()
+        with self._lock:
+            return self._decide(*captured).selection
 
     def current(self) -> Fix | None:
         self.start()
+        captured = self._capture()
         with self._lock:
-            return self._select()[0]
+            decision = self._decide(*captured)
+            self._apply(decision)
+            return decision.fix
 
     def nearest(self, time_utc: float) -> Fix | None:
         self.start()
+        captured = self._capture()
         with self._lock:
-            if self._select()[0] is None or time_utc < self._first:
+            decision = self._decide(*captured)
+            self._apply(decision)
+            if decision.fix is None or time_utc < self._first:
                 return None
             return self._history.nearest(time_utc)
 
     def status(self) -> dict:
+        captured = self._capture()
         with self._lock:
-            return self._select(snapshot=True)[1]
+            decision = self._decide(*captured)
+            if "valid" in decision.status:
+                return decision.status
+            return _snapshot(decision.selected.fix, decision.selected.details, decision.status)
 
     def _changed(self):
+        captured = self._capture()
         with self._lock:
-            _, status = self._select()
+            decision = self._decide(*captured)
+            self._apply(decision)
+            status = decision.status
             change = {key: status[key] for key in ("source", "state", "reason")}
             if self._last_status == change:
                 return
@@ -225,4 +417,4 @@ class PositionService:
 
 
 def build(ctx):
-    return PositionService(ctx.gps_tracker, ctx.load_settings, ctx.hub)
+    return PositionService(ctx.gps_tracker, ctx.load_settings, ctx.hub, getattr(ctx, "device_manager", None))

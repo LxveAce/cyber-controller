@@ -212,7 +212,7 @@ def test_a_line_said_after_the_app_began_to_close_reaches_no_tracker(monkeypatch
     fed = []
 
     class Spy(gps_tracker.GpsTracker):
-        def update(self, line, port):
+        def update(self, line, port, *, token=None):
             fed.append((line, port))
 
     monkeypatch.setattr(gps_tracker, "GpsTracker", Spy)

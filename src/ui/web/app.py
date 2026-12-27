@@ -807,9 +807,42 @@ def create_app(
             lamp_told["boards"] = boards
         socketio.emit("safety_changed")
 
+    from src.core.gps_tracker import GpsTracker
+
+    _gps_tracker = GpsTracker(lambda port: _prints_from_air(app.config.get("cc_hub"), port))
+    _gps_connections: dict[int, tuple[Any, Callable[[str], None]]] = {}
+    _gps_connections_lock = threading.RLock()
+    _gps_links = {}
+
+    def _link_number(port, conn):
+        previous = _gps_links.get(port)
+        if previous is None or previous[0] is not conn:
+            _gps_links[port] = conn, _gps_tracker.begin_link(port)
+        return _gps_links[port][1]
+
+    def _feed_gps(port):
+        with _gps_connections_lock:
+            conn = device_manager.get_connection(port)
+            if conn is None or not hasattr(conn, "on_line"):
+                return
+            token = _link_number(port, conn)
+            earlier = _gps_connections.pop(id(conn), None)
+            if earlier is not None:
+                conn.remove_line_callback(earlier[1])
+            feed = callbacks.guard(functools.partial(_gps_tracker.update, port=port, token=token))
+            _gps_connections[id(conn)] = (conn, feed)
+            conn.on_line(feed)
+
     def _watch_link(_port: str, conn) -> None:
+        with _gps_connections_lock:
+            token = _link_number(_port, conn)
+
         # The board's last report stays valid until the link reports it has closed.
         def changed(_state):
+            with _gps_connections_lock:
+                if _gps_links.get(_port) == (conn, token):
+                    _gps_links.pop(_port)
+                _gps_tracker.forget(_port, token=token)
             accessories.forget(_port)
             socketio.emit("safety_changed")
 
@@ -1047,15 +1080,7 @@ def create_app(
                     log.error("connection activity record failed")
             log.warning("connection on arrival failed")
             return
-        conn = device_manager.get_connection(port)
-        if conn is not None and hasattr(conn, "on_line"):
-            with _gps_connections_lock:
-                earlier = _gps_connections.pop(id(conn), None)
-                if earlier is not None:
-                    conn.remove_line_callback(earlier[1])
-                feed = callbacks.guard(functools.partial(_gps_tracker.update, port=port))
-                _gps_connections[id(conn)] = (conn, feed)
-                conn.on_line(feed)
+        _feed_gps(port)
         state = device_manager.listen(port)
         if state is PortState.UNKNOWN:
             try:
@@ -1075,6 +1100,11 @@ def create_app(
         from src.core.alerts.notices import tell
 
         tell(getattr(app.extensions.get("cc_field"), "notices", None), "board", device.port, here=False)
+        with _gps_connections_lock:
+            current = device_manager.get_device(device.port)
+            if current is None or current is device:
+                _gps_links.pop(device.port, None)
+                _gps_tracker.forget(device.port)
         accessories.forget(device.port)
         socketio.emit("device_disconnected", device.to_dict())
 
@@ -3234,13 +3264,7 @@ def create_app(
             reply["note"] = f"Showing the newest build for each board. {hidden} older {noun} hidden."
         return jsonify(reply)
 
-    # One tracker combines serial updates by port so the map can follow live GPS.
-    from src.core.gps_tracker import GpsTracker
     from src.version import __version__
-
-    _gps_tracker = GpsTracker(lambda port: _prints_from_air(app.config.get("cc_hub"), port))
-    _gps_connections: dict[int, tuple[Any, Callable[[str], None]]] = {}
-    _gps_connections_lock = threading.Lock()
 
     def _field_health():
         try:
@@ -3320,15 +3344,7 @@ def create_app(
             log.exception("web connect failed on %s", port)
             return jsonify({"error": f"Could not open a connection on {port}"}), 400
         # The map needs GPS updates even when no terminal is open.
-        conn = device_manager.get_connection(port)
-        if conn is not None and hasattr(conn, "on_line"):
-            with _gps_connections_lock:
-                earlier = _gps_connections.pop(id(conn), None)
-                if earlier is not None:
-                    conn.remove_line_callback(earlier[1])  # remove only this app's registration
-                feed = callbacks.guard(functools.partial(_gps_tracker.update, port=port))
-                _gps_connections[id(conn)] = (conn, feed)
-                conn.on_line(feed)
+        _feed_gps(port)
         # Listen first. A silent board may have printed its Dead Man's Switch prompt
         # before the port opened, and any line could count as a wrong password.
         # The device manager refuses automatic identification unless the user opted in.

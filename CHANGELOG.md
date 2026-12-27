@@ -6,6 +6,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 ### Added
 
+- In Devices > Inventory, read Positioning to see which GPS receiver is in use and why a fix was lost.
 - In Settings > Preferences, review and change this computer's preferred port, serial speed and flash speed. In Updates, turn automatic release checks on or off.
 - In Settings > Updates, check GitHub for releases, retry a failed check and see the last successful answer. The local build notice reports changes to the program file or, for source copies, the version file.
 - In Settings > Updates, view release notes on GitHub and dismiss a failed update notice without removing the kept program.
