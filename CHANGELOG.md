@@ -8,6 +8,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 - In Capture > Library, view a recording's GPS trail while it grows. Save the displayed points privately on this computer and reopen them with gaps preserved.
 - In Capture > Library, inspect a saved recording to map a log offline. Analyze WiGLE CSV files and save a local KML, GPX or GeoJSON copy.
+- In Devices > Firmware > Files, choose or drop one file up to 64 MiB. Check its header and SHA-256 before saving a local copy. The selection expires after ten minutes.
 - In Devices > Inventory, read Positioning to see which GPS receiver is in use and why a fix was lost. Review a receiver choice for this run or stop shared positioning.
 - Choose the workspace theme and row density in Settings > Appearance. A theme saved in this browser applies to every workspace page and detached tab.
 - Name a scanner board, set its light, choose Bluetooth and undo the last removal in Devices > Scanner nodes.
