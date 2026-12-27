@@ -275,6 +275,7 @@ test("offline shell retains notification choices, list reviews and sound assignm
     await page.evaluate(() => { document.querySelector("main").style.zoom = "200%"; });
     await bounds(page);
     await action("save").click();
+    await dialog.waitFor();
     await bounds(page);
     await press("Escape");
     await dialog.waitFor({ state: "hidden" });
@@ -289,10 +290,22 @@ test("offline shell retains notification choices, list reviews and sound assignm
     assert.equal(await field("Sounds").isChecked(), false);
     assert.equal(await field("Drive alerts").isChecked(), false);
     await action("save").click();
+    await dialog.waitFor();
     const requests = await page.evaluate(() => calls.length);
     await press("Control+Shift+F12");
     await dialog.waitFor({ state: "hidden" });
     assert.equal(await page.evaluate(() => calls.length), requests);
+    await page.evaluate(() => { window.reply = () => new Promise(resolve => { window.complete = resolve; }); });
+    await action("save").click();
+    await page.waitForFunction(() => window.complete);
+    await press("Control+Shift+F12");
+    await page.evaluate(() => {
+      window.reply = null;
+      complete(Response.json({ prefs: db.prefs, kinds: sample.kinds }));
+    });
+    await root.getByText("Cancelled. Nothing was saved. Save again to review.").waitFor();
+    assert.equal(await dialog.count(), 0);
+    assert.equal(await page.evaluate(() => calls.length), requests + 1);
     await action("save").click();
     await update({ revision: 2, role: "viewer" });
     assert.equal(await dialog.count(), 0);

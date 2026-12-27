@@ -86,7 +86,7 @@
     const life = new AbortController();
     const { signal } = life;
     const banner = context.banner || globalThis.CCAlertBanner;
-    let dialog, busy = false, dirty = false;
+    let dialog, busy = false, dirty = false, stops = 0;
     let prefs, kinds, personal, clips, quiet, fields, rows;
     const panels = {};
 
@@ -161,7 +161,7 @@
       dialog.remove();
       dialog = null;
     }
-    doc.addEventListener("cancelConfirmation", cancel, { signal });
+    doc.addEventListener("cancelConfirmation", () => { stops += 1; cancel(); }, { signal });
 
     async function api(path, method = "GET", data) {
       signal.throwIfAborted();
@@ -361,7 +361,10 @@
     }
 
     async function save() {
+      const before = stops;
       const latest = await api("prefs");
+      // STOP ALL can arrive during this read, when there is no dialog to close yet.
+      if (before !== stops) return report("Cancelled. Nothing was saved. Save again to review.", true);
       if (!validPreferences(latest)) throw Error();
       const saved = latest.prefs;
       const scalar = {};

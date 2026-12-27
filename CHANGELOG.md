@@ -27,6 +27,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 ### Fixed
 
+- Settings > Notifications: STOP ALL pressed just after Save preferences now cancels that save. Before, its review could still open after the stop.
 - You can now select the MeshCore companion build for Station G2 on its ESP32-S3. The app previously listed it for the older ESP32 and refused it on Station G2.
 - You can now select these Bruce builds on their own boards: Freenove FNK0104AB, Lilka, LilyGo T-Watch Ultra, M5Stack AtomS3, StackChan and Tab5, and the S3 Super Mini (madara). The app previously listed them for the older ESP32 and refused them on the board they were made for.
 - GhostESP: the builds for the CrowPanel Advance 2.4 to 7 inch, the CrowPanel 1.28 inch rotary, the 4.2 and 5.79 inch e-paper CrowPanels and both halves of the GhostLink P1 can now be selected on their own boards. The builds for ESP32-S2 and ESP32-C3 boards, which were missing from the list, now appear in it. The three CrowPanel Advanced P4 archives are no longer offered for the older ESP32. The app cannot write them, because they hold no whole image.
