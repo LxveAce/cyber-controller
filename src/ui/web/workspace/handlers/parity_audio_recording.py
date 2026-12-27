@@ -153,7 +153,8 @@ class RecordingIndex:
 
 
 def recording_index(services):
-    if services is None:
+    # A build binds the command catalogue without opening a field context.
+    if services is None or services.field is None:
         return RecordingIndex()
     return vars(services.field).setdefault("_recording_index", RecordingIndex())
 
