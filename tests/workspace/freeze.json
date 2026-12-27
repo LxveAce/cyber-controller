@@ -99,6 +99,7 @@
         "current": "function(2)",
         "safetyLines": "function(1)",
         "receipt": "function(2)",
+        "safetyLines": "function(1)",
         "stopLog": "function(1)",
         "mount": "function(1)"
       }
