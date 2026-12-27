@@ -614,7 +614,7 @@
     function sending(command, request) {
       const fields = command.request.filter(field => field.type !== "sift");
       return {at: tick(), declared: JSON.stringify(command.result),
-        values: familyOf(command).filter ? request : null,
+        values: hidden(command) ? null : request,
         request: JSON.stringify(fields.map(field => request?.[field.name] ?? null))};
     }
 
@@ -661,7 +661,14 @@
       const result = family.result = {value: outcome.result, command: command.id, sent, expired: false};
       redraw(family);
       follow(outcome.result, command.result, command.id, command);
-      if (typeof outcome.again === "number" && lane(command.id) === "read") poll(family, command, outcome.again);
+      if (lane(command.id) === "read") {
+        stopPoll(family);
+        if (typeof outcome.again === "number" && sent.values) {
+          family.poll = {seconds: Math.max(MIN_AGAIN_S, outcome.again), command, sent, wait: 0};
+          polls.add(family.poll);
+          schedule(family);
+        }
+      }
       if (typeof outcome.expires === "number") {
         win.setTimeout(() => {
           result.expired = true;
@@ -696,20 +703,23 @@
       family.poll = null;
     }
 
-    function poll(family, command, seconds) {
-      stopPoll(family);
-      family.poll = {seconds: Math.max(MIN_AGAIN_S, seconds), command};
-      polls.add(family.poll);
-      schedule(family);
-    }
-
     function schedule(family) {
       const current = family.poll;
-      if (!current || closed || doc.visibilityState === "hidden") return;
-      family.timer = win.setTimeout(() => {
+      if (!current || current.pending || closed || doc.visibilityState === "hidden") return;
+      const {command, sent, seconds, wait} = current;
+      family.timer = win.setTimeout(async () => {
         family.timer = null;
-        if (family.poll === current) ask(current.command, current.command.id);
-      }, current.seconds * stretch() * 1000);
+        if (family.poll !== current) return;
+        current.pending = true;
+        const request = {...sent.values};
+        if (family.filter) request[family.filter] = family.sift;
+        const outcome = await send(command, request, resolved(command).sources, command.id, sent.at);
+        current.pending = false;
+        if (family.poll === current && outcome?.state === "lost") {
+          current.wait = Math.min(10, 2 * (wait || seconds));
+          schedule(family);
+        }
+      }, (wait || seconds * stretch()) * 1000);
     }
 
     function takeOffer(offer, path) {
