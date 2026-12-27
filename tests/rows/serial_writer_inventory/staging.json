@@ -1,0 +1,10 @@
+[
+  {
+    "table": "ALLOWED",
+    "file": "ui/web/workspace/kit/staging.py",
+    "function": "Store.receive",
+    "receiver": "item.handle",
+    "writer": "write",
+    "why": "Each chunk of the chosen file goes to a local temporary file opened by tempfile.TemporaryFile."
+  }
+]
