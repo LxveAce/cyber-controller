@@ -123,6 +123,13 @@ def desk(tmp_path):
         yield session
 
 
+@pytest.fixture
+def patcher(desk):
+    # The shared monkeypatch ends after desk and would put desk's own stand-ins back for good.
+    with pytest.MonkeyPatch.context() as patch_first:
+        yield patch_first
+
+
 def test_operator_can_review_release_and_dismiss_only_the_notice(desk):
     page = desk.page
     disabled = page.snapshot()["disabled"]
@@ -157,7 +164,7 @@ def test_no_offer_uses_release_list_and_takes_no_address(desk):
     assert desk.calls == 2 and desk.posts == []
 
 
-def test_read_masks_local_errors_and_withholds_them_elsewhere(desk, monkeypatch):
+def test_read_masks_local_errors_and_withholds_them_elsewhere(desk, patcher):
     desk.receipt.phase = "failed"
     desk.receipt.tag = TAG
     desk.receipt.error = f"No space left on device: {desk.file}"
@@ -166,8 +173,8 @@ def test_read_masks_local_errors_and_withholds_them_elsewhere(desk, monkeypatch)
     assert "No space left on device" in response.result["said"]
     assert str(desk.file.parent) not in response.result["said"]
     for name, value in [("local_only", False), ("behind_proxy", True)]:
-        with monkeypatch.context() as patcher:
-            patcher.setattr(desk.app.extensions["cc_field"], name, value)
+        with patcher.context() as briefly:
+            briefly.setattr(desk.app.extensions["cc_field"], name, value)
             result = desk.page.send(READ).result
             assert result["phase"] == "failed"
             assert result["said"] == "Open Updates on the computer running the app for the reason."
@@ -341,7 +348,7 @@ def test_desktop_only_actions(desk, host):
     ("wrong", "checksum mismatch"), ("read", "could not read"), ("header", "executable"),
     ("cpu", "executable"), ("rename", "could not stage"),
 ])
-def test_cut_during_download_leaves_both_programs_and_a_way_back(desk, cut, reason, monkeypatch):
+def test_cut_during_download_leaves_both_programs_and_a_way_back(desk, cut, reason, patcher):
     source = desk.published
     sums = "SHA256SUMS.txt"
     if cut == "list":
@@ -362,7 +369,7 @@ def test_cut_during_download_leaves_both_programs_and_a_way_back(desk, cut, reas
         def redirect(req, timeout):
             return flash_core._AllowlistRedirectHandler().redirect_request(
                 req, None, 302, "", {}, "https://example.invalid/sums")
-        monkeypatch.setattr(flash_core._OPENER, "open", redirect)
+        patcher.setattr(flash_core._OPENER, "open", redirect)
     elif cut == "no sums":
         source.row["assets"] = [source.binary]
     elif cut == "two sums":
@@ -386,7 +393,7 @@ def test_cut_during_download_leaves_both_programs_and_a_way_back(desk, cut, reas
         source.content[ASSET] = data
         source.content[sums] = source.manifest(data)
     else:
-        fail_partial(monkeypatch, su if cut == "read" else os, "sha256_file" if cut == "read" else "replace")
+        fail_partial(patcher, su if cut == "read" else os, "sha256_file" if cut == "read" else "replace")
 
     state = stage(desk)
     assert state["phase"] == "failed", state
@@ -406,14 +413,14 @@ def test_cut_during_download_leaves_both_programs_and_a_way_back(desk, cut, reas
     desk.apply.assert_not_called()
 
 
-def fail_partial(monkeypatch, module, name):
+def fail_partial(patcher, module, name):
     real = getattr(module, name)
 
     def interrupted(path, *args, **kwargs):
         if str(path).endswith(".part"):
             raise OSError(f"interrupted: {path}")
         return real(path, *args, **kwargs)
-    monkeypatch.setattr(module, name, interrupted)
+    patcher.setattr(module, name, interrupted)
 
 
 @pytest.mark.parametrize("which", ["restart", "rollback"])
@@ -432,19 +439,19 @@ def test_same_size_and_time_do_not_bypass_readback(desk, which):
 
 
 @pytest.mark.parametrize("cut", ["read", "copy", "verify", "rename", "record", "helper", "go back"])
-def test_cut_before_close_preserves_the_stage_and_kept_copy(desk, cut, monkeypatch):
+def test_cut_before_close_preserves_the_stage_and_kept_copy(desk, cut, patcher):
     state = staged(desk)
     failure = OSError(f"interrupted: {desk.file}")
     if cut == "read":
-        monkeypatch.setattr(su, "sha256_file", Mock(side_effect=failure))
+        patcher.setattr(su, "sha256_file", Mock(side_effect=failure))
     elif cut == "copy":
-        monkeypatch.setattr(su, "_copy_hashed", Mock(side_effect=failure))
+        patcher.setattr(su, "_copy_hashed", Mock(side_effect=failure))
     elif cut == "verify":
-        fail_partial(monkeypatch, su, "sha256_file")
+        fail_partial(patcher, su, "sha256_file")
     elif cut == "rename":
-        fail_partial(monkeypatch, os, "replace")
+        fail_partial(patcher, os, "replace")
     elif cut == "record":
-        monkeypatch.setattr(install, "record_kept_copy", Mock(side_effect=failure))
+        patcher.setattr(install, "record_kept_copy", Mock(side_effect=failure))
     else:
         helper = desk.go_back if cut == "go back" else desk.apply
         helper.side_effect = su.SelfUpdateError(str(failure))
@@ -457,7 +464,7 @@ def test_cut_before_close_preserves_the_stage_and_kept_copy(desk, cut, monkeypat
     desk.hold.close_when_safe.assert_not_called()
 
 
-def test_pre_post_comparison_catches_a_change_after_admission(desk, monkeypatch):
+def test_pre_post_comparison_catches_a_change_after_admission(desk, patcher):
     state = staged(desk)
     subject = panel.Snapshot.subject
 
@@ -471,7 +478,7 @@ def test_pre_post_comparison_catches_a_change_after_admission(desk, monkeypatch)
         return reviewed
 
     confirmed = []
-    monkeypatch.setattr(panel.Snapshot, "subject", compare)
+    patcher.setattr(panel.Snapshot, "subject", compare)
     answer = desk.page.send(state["restart"])
     assert answer.state == "refused" and answer.reason == panel.CHANGED, answer
     assert len(desk.posts) == 1
@@ -479,7 +486,7 @@ def test_pre_post_comparison_catches_a_change_after_admission(desk, monkeypatch)
 
 
 @pytest.mark.parametrize("change", ["tag", "missing", "close", "lost"])
-def test_restart_answer_names_actual_version_or_reports_unknown_once(desk, monkeypatch, change):
+def test_restart_answer_names_actual_version_or_reports_unknown_once(desk, patcher, change):
     state = staged(desk)
     routes = desk.app.view_functions
     original = routes["update_install_restart"]
@@ -496,7 +503,7 @@ def test_restart_answer_names_actual_version_or_reports_unknown_once(desk, monke
             data["close"]["work"] = [None]
         return data
 
-    monkeypatch.setitem(routes, "update_install_restart", answer)
+    patcher.setitem(routes, "update_install_restart", answer)
     result = desk.page.send(state["restart"])
     if change == "tag":
         assert "v9.2.0 was handed over instead of the reviewed " + TAG in result.result["message"]
@@ -523,7 +530,7 @@ def test_restart_answer_names_actual_version_or_reports_unknown_once(desk, monke
     ("rollback", "read", "could not be read"),
     ("dismiss", "source", api.NO_NOTICE),
 ])
-def test_route_refuses_a_change_at_the_call(desk, action, change, words, monkeypatch):
+def test_route_refuses_a_change_at_the_call(desk, action, change, words, patcher):
     state = staged(desk) if action == "restart" else desk.page.send(READ).result
     fixed = panel.fixed_view
     before = list(desk.published.requests)
@@ -531,13 +538,13 @@ def test_route_refuses_a_change_at_the_call(desk, action, change, words, monkeyp
     def changed(app, endpoint, path, **kwargs):
         if kwargs.get("body"):
             if change == "window":
-                monkeypatch.setattr(type(desk.hold), "has_window", False)
+                patcher.setattr(type(desk.hold), "has_window", False)
             elif change == "here":
                 request.environ["HTTP_FORWARDED"] = "for=192.0.2.1"
             elif change == "build":
-                monkeypatch.setattr(su, "installed_kind", lambda: "onedir")
+                patcher.setattr(su, "installed_kind", lambda: "onedir")
             elif change == "source":
-                monkeypatch.setattr(su, "is_frozen", lambda: False)
+                patcher.setattr(su, "is_frozen", lambda: False)
             elif change in ("answer", "withdrawn"):
                 desk.release["tag_name"] = RUNNING
                 complete(desk)
@@ -548,16 +555,16 @@ def test_route_refuses_a_change_at_the_call(desk, action, change, words, monkeyp
             elif change == "missing":
                 missing = desk.kept if action == "rollback" else Path(desk.receipt.staged)
                 real = os.path.isfile
-                monkeypatch.setattr(os.path, "isfile", lambda path: Path(path) != missing and real(path))
+                patcher.setattr(os.path, "isfile", lambda path: Path(path) != missing and real(path))
             elif change == "unknown":
-                monkeypatch.setattr(install, "kept_copy_version", lambda digest: None)
+                patcher.setattr(install, "kept_copy_version", lambda digest: None)
             elif change == "changed":
                 install.record_kept_copy(su.sha256_file(desk.kept), "1.8.0")
             elif change == "read":
-                monkeypatch.setattr(su, "sha256_file", Mock(side_effect=OSError("interrupted")))
+                patcher.setattr(su, "sha256_file", Mock(side_effect=OSError("interrupted")))
         return fixed(app, endpoint, path, **kwargs)
 
-    monkeypatch.setattr(panel, "fixed_view", changed)
+    patcher.setattr(panel, "fixed_view", changed)
     answer = desk.page.send(state[action])
     assert answer.state == "refused" and words in answer.reason, answer
     assert desk.published.requests == before and not desk.pending
@@ -571,9 +578,9 @@ def test_route_refuses_a_change_at_the_call(desk, action, change, words, monkeyp
     {"behind": True}, {"behind": 2**53}, {"ok": False}, {"status": "UP_TO_DATE"},
     {"status": "OFFLINE", "ok": False},
 ])
-def test_malformed_check_never_supplies_a_target_or_stops_recovery(desk, monkeypatch, bad):
+def test_malformed_check_never_supplies_a_target_or_stops_recovery(desk, patcher, bad):
     answer = dict(ok=True, status="NEWER", latest_tag=TAG, current=RUNNING, behind=1)
-    monkeypatch.setitem(desk.app.view_functions, "api_version",
+    patcher.setitem(desk.app.view_functions, "api_version",
                         lambda: {"version": RUNNING, "update": answer | bad})
     state = desk.page.send(READ).result
     assert state["offered"].startswith("Unrecognized") and state["download"]["blocked"]
