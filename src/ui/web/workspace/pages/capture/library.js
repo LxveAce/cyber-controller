@@ -239,8 +239,8 @@
             'Classic BT ' + count(board.bt), 'First sightings ' + count(board.firsts), time(board.first_at)].join(' · '));
         }
       }
-      for (const file of session.parts || []) showFile(body, session, 'parts', file, info.closed);
-      for (const file of session.files || []) showFile(body, session, 'originals', file, info.closed);
+      for (const file of session.parts || []) showFile(body, session, file);
+      for (const file of session.files || []) showFile(body, session, file);
       if (!info.closed) return note(body, 'File actions require a closed or interrupted session.');
       if (current.role !== 'operator') return;
       const tools = line(body);
@@ -257,13 +257,9 @@
         }
         note(body, scanNote);
       }
-      command(tools, 'erase', () => {
-        result.textContent = 'Simulated deletion · ' + session.id + ' and all files retained.';
-      }, ref, () => ({ title: 'Permanently delete local drive', verb: 'Delete drive',
-        detail: 'Delete ' + session.id + ' and all its files? ' + copies }));
     }
 
-    function showFile(parent, session, group, file, closed) {
+    function showFile(parent, session, file) {
       const name = file.filename || file.name;
       const box = add(parent, 'div', '', 'lib-file');
       const row = line(box);
@@ -283,14 +279,6 @@
         add(box, 'p', [service, label(outcomes, result.state), result.detail,
           result.ref && 'Receipt ' + result.ref, time(result.time)].filter(Boolean).join(' · '));
       }
-      if (!closed || file.state === 'active' || current.role !== 'operator') return;
-      const message = status(box, 'File result');
-      const ref = () => ({ session: session.id, group, file: name });
-      const target = session.id + ' / ' + group + ' / ' + name;
-      command(row, 'eraseFile', () => {
-        message.textContent = 'Simulated deletion · ' + name + ' retained.';
-      }, ref, () => ({ title: 'Permanently delete local file', verb: 'Delete file',
-        detail: 'Delete ' + target + '? ' + copies }));
     }
 
     function logsPanel(panel) {

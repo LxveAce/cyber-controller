@@ -4,32 +4,12 @@
   "page": "library",
   "commands": [
     {
-      "id": "library.eraseFile", "label": "Delete file…", "page": "library",
-      "menuPath": ["File","Capture","Library","Delete file…"], "shortcut": null,
-      "dangerClass": ["ERASES"], "qualifiers": [],
-      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Open this workspace on the local computer."},{"capability":"localOnly","equals":true,"reason":"Requires local-only access."}],
-      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
-      "context": ["document"], "handler": "library.eraseFile",
-      "requestSchema": {"session":"string","group":"string","file":"string"}, "confirmation": "required",
-      "outputs": [{"type":"preview","redact":["path","pin"]}]
-    },
-    {
       "id": "library.resume", "label": "Resume", "page": "library",
       "menuPath": ["Run","Capture","Library","Resume"], "shortcut": null,
       "dangerClass": ["TX","WRITES"], "qualifiers": [],
       "prerequisites": [],
       "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
       "context": ["document"], "handler": "library.resume",
-      "requestSchema": {"session":"string"}, "confirmation": "required",
-      "outputs": [{"type":"preview","redact":["path","pin"]}]
-    },
-    {
-      "id": "library.erase", "label": "Delete…", "page": "library",
-      "menuPath": ["File","Capture","Library","Delete…"], "shortcut": null,
-      "dangerClass": ["ERASES"], "qualifiers": [],
-      "prerequisites": [],
-      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
-      "context": ["document"], "handler": "library.erase",
       "requestSchema": {"session":"string"}, "confirmation": "required",
       "outputs": [{"type":"preview","redact":["path","pin"]}]
     },

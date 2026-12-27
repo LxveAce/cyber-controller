@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import time
 from collections.abc import Collection
@@ -100,6 +101,10 @@ def _read_page(path: Path, cursor: int, limit: int) -> Page:
             if len(rows) == limit:
                 break
     return Page(rows, cursor, dropped)
+
+
+class ManifestNotSaved(OSError):
+    """The saved file is gone but the recording still names it."""
 
 
 class SessionStore:
@@ -421,15 +426,36 @@ class SessionStore:
                 updated = replace(session, parts=tuple(part for part in session.parts if part.filename != name))
             else:
                 updated = replace(session, files=tuple(source for source in session.files if source.name != name))
-            files.remove_file(path, reason="confirmed removal of saved drive file")
-            self.save(updated)
+            try:
+                files.remove_file(path, reason="confirmed removal of saved drive file")
+            except FileNotFoundError:
+                # A previous attempt may have removed the file before a failed save.
+                pass
+            try:
+                self.save(updated)
+            except OSError as error:
+                raise ManifestNotSaved from error
 
     def delete(self, id: str, *, confirm: bool = False) -> None:
         if confirm is not True:
             raise ValueError("session removal needs confirmation")
         with self._io:
-            self.load(id)
-            files.remove_tree(self.session_dir(id), reason="confirmed session removal")
+            folder = self.session_dir(id)
+            reason = "confirmed session removal"
+            # Leave the manifest visible until every other entry is gone, even on retry.
+            with os.scandir(folder) as contents:
+                entries = sorted(contents, key=lambda entry: entry.name)
+            for entry in entries:
+                child = folder / entry.name
+                if entry.name == "session.json":
+                    continue
+                if child.is_junction():
+                    child.rmdir()
+                elif entry.is_dir(follow_symlinks=False):
+                    files.remove_tree(child, reason=reason)
+                else:
+                    files.remove_file(child, reason=reason)
+            files.remove_tree(folder, reason=reason)
 
     def cancel_all(self) -> None:
         pass

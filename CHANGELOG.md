@@ -23,6 +23,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - In Devices > Inventory, Equipment health shows board connections, driver evidence and the age of cached adapter and receiver checks without contacting any device.
 - In Equipment health, inspect one board's HAT reports to follow battery, USB mode, supply and clock readings. Each reading expires a minute after it arrives.
 - In Capture > Library, inspect saved recordings, see which could not be read and download a file or export after checking what it contains.
+- Delete a saved file or recording from Library after checking what will go. If a file is busy, close the program using it and try again.
 
 ### Changed
 

@@ -1,5 +1,10 @@
 {
   "src/core/drive/store.py": {
+    "SessionStore.delete": {
+      "reason": "A_PERSONS_ACT",
+      "counts": {"rmdir": 1},
+      "why": "A confirmed recording removal removes a directory junction itself and leaves its target alone."
+    },
     "SessionStore.release": {
       "reason": "NEVER_FINISHED",
       "counts": {"rmdir": 1},

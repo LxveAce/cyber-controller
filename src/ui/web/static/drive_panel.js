@@ -503,7 +503,10 @@
           win.location.assign("/api/drive/" + path);
         }));
         const remove = button("Delete file…", () => {
-          if (!win.confirm("Permanently delete local file " + name + "? Copies already sent to a service will remain there.")) return;
+          const rows = group === "parts" ?
+            " Its rows stay in this drive's records and in every export. Deleting the whole drive removes them." : "";
+          if (!win.confirm("Permanently delete local file " + name +
+              "? Copies already sent to a service will remain there." + rows)) return;
           action(remove, message, async () => {
             await change(path, { confirm: true }, "DELETE");
             loadFiles(offset);

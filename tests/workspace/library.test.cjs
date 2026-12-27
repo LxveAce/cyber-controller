@@ -14,8 +14,8 @@ const { createRouter } = require(path.join(root, 'kit/routes.js'));
 const catalog = {
   pages: ['library'], contexts: ['document'], roles: ['operator', 'viewer'],
   capabilities: ['madeHere', 'localOnly'],
-  handlers: ['eraseFile',
-    'resume', 'erase', 'browse', 'open', 'analyze', 'saveKML', 'saveGPX', 'saveGeoJSON',
+  handlers: [
+    'resume', 'browse', 'open', 'analyze', 'saveKML', 'saveGPX', 'saveGeoJSON',
     'list', 'snapshot', 'trail', 'saveTrail', 'choose', 'folder', 'import', 'clear', 'connect',
     'unlock', 'preview', 'refresh', 'disconnect'].map(key => 'library.' + key)
 };
@@ -72,12 +72,12 @@ test('registry enforces local, desktop, role, classification and revision constr
   }
   assert.ok(registry.reason('library.browse', current));
   assert.equal(registry.reason('library.browse', { ...current, host: 'webview' }), null);
-  for (const key of ['connect', 'unlock', 'folder', 'analyze', 'eraseFile']) {
+  for (const key of ['connect', 'unlock', 'folder', 'analyze']) {
     assert.ok(registry.reason('library.' + key, { ...current, capabilities: { madeHere: true } }));
   }
-  const event = { id: 'library.eraseFile', documentId: 'sample', revision: 1,
-    registryRevision: 'sample', request: { session: track.id, group: 'parts', file: 'north-01.csv' } };
-  assert.deepEqual(registry.resolve(event, current).dangerClass, ['ERASES']);
+  const event = { id: 'library.analyze', documentId: 'sample', revision: 1,
+    registryRevision: 'sample', request: { log: 'sample.csv', nodes: 2 } };
+  assert.deepEqual(registry.resolve(event, current).dangerClass, ['READ']);
   assert.throws(() => registry.resolve({ ...event, revision: 0 }, current), /stale/);
   assert.throws(() => registry.resolve({ ...event, request: {} }, current), /request/);
 });
@@ -159,7 +159,7 @@ test('offline shell, keyboard, reviews, artifacts and responsive layout', async 
       await summary.nth(1).click();
       await summary.nth(2).click();
       await key('Tab');
-      assert.match(await active(), /Delete file/);
+      assert.match(await active(), /Application logs/);
       assert.equal(await page.evaluate(() => {
         const el = document.activeElement;
         return el.matches(':focus-visible') && getComputedStyle(el).outlineStyle !== 'none';
@@ -171,15 +171,6 @@ test('offline shell, keyboard, reviews, artifacts and responsive layout', async 
       assert.equal(await host.locator('[data-command="library.resume"]').count(), 2);
       await layout();
       await page.screenshot({ path: process.env.LIBRARY_PROOF });
-      await click('eraseFile');
-      assert.equal(await active(), 'Cancel');
-      assert.match(await dialog.innerText(), /north-01.csv/);
-      await key('Escape');
-      assert.match(await active(), /Delete file/);
-      await click('erase');
-      assert.match(await dialog.innerText(), /Permanently delete local drive/);
-      await dialog.getByRole('button', { name: 'Delete drive', exact: true }).click();
-      assert.match(await text(), /all files retained/);
       assert.equal(await summary.count(), 3);
       await click('resume');
       assert.match(await dialog.innerText(), /probe requests/);
@@ -248,10 +239,10 @@ test('offline shell, keyboard, reviews, artifacts and responsive layout', async 
         }
       }
       await host.getByRole('tab', { name: 'Files' }).click();
-      await click('erase');
+      await click('resume');
       await page.evaluate(() => view.update({ ...sample, revision: 3, role: 'viewer' }));
       assert.equal(await dialog.count(), 0);
-      assert.equal(await host.locator('[data-command="library.erase"]').count(), 0);
+      assert.equal(await host.locator('[data-command="library.resume"]').count(), 0);
       await page.evaluate(() => view.update(sample));
       assert.equal(await host.getByRole('tab', { name: 'Import' }).count(), 0);
       await page.evaluate(() => view.update({ ...sample, revision: 4, synthetic: false }));
@@ -268,7 +259,7 @@ test('offline shell, keyboard, reviews, artifacts and responsive layout', async 
       assert.match(await active(), /Sample 20/);
       await host.getByRole('button', { name: 'Previous', exact: true }).click();
       await key('Enter');
-      assert.equal(await command('eraseFile').isDisabled(), true);
+      assert.equal(await command('eraseFile').count(), 0);
       await page.evaluate(() => view.update({ ...sample, revision: 6, role: 'unrecognized' }));
       assert.match(await text(), /Access denied/);
       assert.equal(await summary.count(), 0);

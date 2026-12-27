@@ -92,8 +92,8 @@ def test_interrupted_session_and_confirmed_removal(tmp_path, monkeypatch):
         store.delete(session.id)
     remove.assert_not_called()
     store.delete(session.id, confirm=True)
-    remove.assert_called_once()
-    assert remove.call_args.args == (tmp_path / "sessions" / session.id,)
+    folder = tmp_path / "sessions" / session.id
+    assert [call.args[0] for call in remove.call_args_list] == [folder / "exports", folder / "originals", folder]
 
 
 def test_a_held_folder_is_no_drive_until_it_is_published(tmp_path, monkeypatch, caplog):

@@ -1,16 +1,21 @@
 """Inspect and manage saved recordings in the current Library grid."""
 
+import json
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+from stat import S_ISDIR, S_ISLNK, S_ISREG
 from typing import Annotated
 from urllib.parse import quote, urlencode
 
+from src.core.drive.recorder import DriveRecorder
+from src.core.drive.store import ManifestNotSaved
 from src.core.redaction import Known, redact
 from src.ui.web.drive_api import _details
 
 from ..kit.commands import (
+    ERASES,
     READ,
     WRITES,
     Key,
@@ -74,6 +79,7 @@ class Recording:
     rows: int | None
     warnings: str
     inspect: Offer | None
+    erase: Offer | None
 
 
 @dataclass(frozen=True)
@@ -88,6 +94,7 @@ class SavedFile:
     privacy: str
     sent: str
     save: Offer | None
+    erase: Offer | None
 
 
 @dataclass(frozen=True)
@@ -162,8 +169,12 @@ def _session(call, request, *, closed=True):
 
 def _record(call, key):
     session, problem = _read(_store(call), key)
+    remove = None
+    if call.access.role == "operator" and problem != BUSY:
+        blocked = STOP if session and session.state not in CLOSED else ""
+        remove = erase.offer(session=key, blocked=blocked)
     if problem:
-        return Recording(key, key, key, "unknown", "unreadable", "", None, problem, None)
+        return Recording(key, key, key, "unknown", "unreadable", "", None, problem, None, remove)
     warnings = [_clean(w.text) for w in session.warnings]
     if session.counts.get("dropped"):
         warnings.append(f"{session.counts['dropped']} dropped")
@@ -171,7 +182,7 @@ def _record(call, key):
         warnings.append(STOP)
     started = (datetime(1970, 1, 1, tzinfo=UTC) + timedelta(seconds=session.started_at)).isoformat(timespec="seconds")
     return Recording(key, _clean(session.name) or key, key, session.origin, session.state, started,
-                     session.counts.get("rows"), " · ".join(warnings), inspect.offer(session=key))
+                     session.counts.get("rows"), " · ".join(warnings), inspect.offer(session=key), remove)
 
 
 @panel.query("library.recordings", label="Refresh", menu=MENU, context=("grid",), load="open")
@@ -214,12 +225,13 @@ def inspect(call, request: Inspect) -> Contents:
     for ref, group, name, item in _files(session):
         data = next(metadata)
         state = data.get("state", "imported")
-        save = None
+        save = remove = None
         if operator and state != "active":
             save = file.offer(session=session.id, ref=ref, blocked=blocked)
+            remove = erase_file.offer(session=session.id, ref=ref, blocked=blocked)
         rows.append(SavedFile(ref, _clean(name), group, item.kind, state,
                               data.get("rows", data.get("rows_ok")), item.bytes,
-                              data["privacy"].replace("_", " "), _sent(details["outcomes"], name), save))
+                              data["privacy"].replace("_", " "), _sent(details["outcomes"], name), save, remove))
     formats = [Format(key, label, download.offer(session=session.id, format=key, blocked=blocked))
                for key, label in _formats(session)] if operator else []
     return Contents(_name(session), listed(rows, request.sift), formats)
@@ -281,3 +293,157 @@ def download(call, request: Export) -> Download:
               classify=lambda call, request: ({WRITES}, set()), subjects=_targets, review=_review)
 def file(call, request: File) -> Download:
     return _checked(call, request)
+
+
+@dataclass(frozen=True)
+class Removal:
+    message: str
+
+
+@dataclass(frozen=True)
+class Plan:
+    subject: Subject
+    review: str
+    group: str = ""
+    name: str = ""
+
+
+def _inventory(folder):
+    entries = []
+    pending = [folder]
+    while pending:
+        parent = pending.pop()
+        try:
+            children = list(parent.iterdir())
+        except OSError:
+            entries.append((parent.relative_to(folder).as_posix(), "unknown", 0, 0))
+            continue
+        for child in children:
+            relative = child.relative_to(folder).as_posix()
+            try:
+                info = child.lstat()
+                linked = S_ISLNK(info.st_mode) or child.is_junction()
+            except OSError:
+                entries.append((relative, "unknown", 0, 0))
+                continue
+            if linked:
+                kind = "link"
+            elif S_ISDIR(info.st_mode):
+                kind = "folder"
+                pending.append(child)
+            elif S_ISREG(info.st_mode):
+                kind = "file"
+            else:
+                kind = "unknown"
+            entries.append((relative, kind, info.st_size, info.st_mtime_ns))
+    return sorted(entries)
+
+
+def _identity(key, facts):
+    return Subject("removal", key, (("revision", sha256(json.dumps(facts).encode()).hexdigest()),))
+
+
+def _folder_plan(store, key, session, problem):
+    entries = _inventory(store.session_dir(key))
+    known = [(name, size) for name, kind, size, _ in entries if kind == "file"]
+    unknown = sum(kind in ("unknown", "link") for _, kind, _, _ in entries)
+    label = _name(session) if session else key
+    total = sum(size for _, size in known)
+    lines = [problem] if problem else []
+    lines.append(f"Permanently delete {label} and its files? The whole folder goes: "
+                 f"{len(known)} files, {total} bytes. It cannot be resumed, and this cannot be undone. "
+                 "Copies already sent to a service or saved elsewhere remain.")
+    lines.extend(f"{name} ({size} bytes)" for name, size in known[:200])
+    if len(known) > 200:
+        lines.append(f"and {len(known) - 200} more")
+    if unknown:
+        lines.append(f"{unknown} entries could not be read. They go too.")
+    return Plan(_identity(key, (entries, label, session and session.state)), "\n".join(lines))
+
+
+def _file_plan(store, session, request):
+    group, name, item = _file(session, request)
+    path = store._saved_file(session, group, name)
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        size, modified = 0, None
+    else:
+        size, modified = info.st_size, info.st_mtime_ns
+    label = _name(session)
+    rows = ("Its rows stay in this drive's records and in every export. Deleting the whole drive removes them."
+            if group == "parts" else "Rows imported from it stay.")
+    review = (f"Permanently delete {name} ({size} bytes) from {label}? This cannot be undone. "
+              f"Copies already sent to a service will remain there. {rows} "
+              "To take it out of the way and keep it, use Quarantine.")
+    if modified is None:
+        review = "The file is gone. Delete its entry. " + review
+    facts = (label, session.state, item.sha256, size, modified)
+    return Plan(_identity(request.ref, facts), review, group, name)
+
+
+def _plan(call, request, drive, store):
+    active = drive._active
+    if ((active and active.recorder.session.id == request.session)
+            or DriveRecorder.active(store, request.session) is not None):
+        raise Refused("conflict", STOP)
+    session, problem = _selected(call, request)
+    if problem == BUSY or (problem and isinstance(request, File)):
+        raise Refused("conflict", problem)
+    if session and session.state not in CLOSED:
+        raise Refused("stale", CHANGED if call.subjects else STOP)
+    try:
+        if isinstance(request, File):
+            plan = _file_plan(store, session, request)
+        else:
+            plan = _folder_plan(store, request.session, session, problem)
+    except (OSError, ValueError) as error:
+        raise Refused("conflict", BUSY) from error
+    if call.subjects and plan.subject.encode() not in call.subjects:
+        raise Refused("stale", CHANGED)
+    return plan
+
+
+def _removal(call, request):
+    drive, store = _service(call, "drive"), _store(call)
+    with drive._lock, store._io:
+        return _plan(call, request, drive, store)
+
+
+def _bound(call, request):
+    return (_removal(call, request).subject,)
+
+
+def _question(call, request):
+    return _removal(call, request).review
+
+
+@panel.action("library.eraseFile", ERASES, label="Delete file", menu=MENU, context=("grid",), needs=LOCAL,
+              classify=lambda call, request: ({ERASES}, set()), subjects=_bound, review=_question)
+def erase_file(call, request: File) -> Removal:
+    drive, store = _service(call, "drive"), _store(call)
+    with drive._lock, store._io:
+        plan = _plan(call, request, drive, store)
+        try:
+            store.delete_file(request.session, plan.group, plan.name, confirm=True)
+        except ManifestNotSaved:
+            return Removal("The file is gone. Its entry could not be removed. Press Delete again.")
+        except (OSError, ValueError) as error:
+            raise Refused("conflict", "Close programs that use this file and delete again.") from error
+    return Removal("File removed.")
+
+
+@panel.action("library.erase", ERASES, label="Delete recording", menu=MENU, context=("grid",),
+              classify=lambda call, request: ({ERASES}, set()), subjects=_bound, review=_question)
+def erase(call, request: Selection) -> Removal:
+    drive, store = _service(call, "drive"), _store(call)
+    with drive._lock, store._io:
+        _plan(call, request, drive, store)
+        try:
+            store.delete(request.session, confirm=True)
+        except OSError:
+            left = _inventory(store.folder(request.session))
+            count = sum(kind != "folder" for _, kind, _, _ in left)
+            return Removal(f"Not everything could be removed. {count} files are left. "
+                           "Close programs that use them and delete again.")
+    return Removal("Recording removed.")
