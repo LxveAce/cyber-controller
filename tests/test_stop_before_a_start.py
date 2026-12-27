@@ -317,6 +317,20 @@ def test_checked_boards_and_shutdown_leave_the_count_alone(desk):  # noqa: F811
     assert before()
 
 
+def test_checked_stop_after_global_stop(desk):  # noqa: F811
+    checked = desk.board(PORT, "flipper")
+    other = desk.board("COM8")
+    desk.start(page="/work/operate/broadcast")
+    post = Sender(desk.app, desk.client)
+    fields = event(desk, "broadcast.stop", ports='["COM7"]')
+    reply = post(INVOKE, fields, stopped=True)
+    assert post.answers[0].status_code == 200
+    assert reply.status_code == 200, reply.json
+    assert reply.json["result"]["checkedStop"] is True
+    assert checked.wire == [(CTRL_C * MOST_PRESSES).encode()] * 2
+    assert other.wire == ["stopscan\n"]
+
+
 def test_lora_stop_and_macro_stop_still_work(radios):
     post = radios.send
     for path in [CHAT + "/stop", "/api/macros/stop"]:
