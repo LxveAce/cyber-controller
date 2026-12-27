@@ -25,6 +25,7 @@ from src.core.flash_engine import FlashEngine
 from src.core.target_ingest import TargetIngestor
 from src.protocols.base import ParsedEvent
 from src.ui.web.app import create_app
+from tests.support.node import require_node
 from tests.support.web_inputs import web_inputs as web_inputs
 
 HOST = "no-such-host.invalid"
@@ -358,14 +359,9 @@ process.stdout.write(shown.textContent);
 
 
 def test_the_page_says_a_capture_has_nothing_to_crack_from_and_where_a_board_s_file_is():
-    import shutil
     from pathlib import Path
 
-    node = shutil.which("node") or next(
-        (p for p in (r"C:\nvm4w\nodejs\node.exe", "/c/nvm4w/nodejs/node.exe")
-         if os.path.exists(p)), None)
-    if not node:
-        pytest.skip("node is not available to run the page's script")
+    node = require_node()
     page = Path(__file__).with_name("reform_views.cjs").resolve()
     capture = {"key": "eapol:" + BSSID.lower(), "ssid": "LabNet", "bssid": BSSID,
                "type": "eapol", "crackable": False}

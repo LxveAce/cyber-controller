@@ -23,7 +23,6 @@ import json
 import logging
 import os
 import re
-import shutil
 import subprocess
 from functools import cache
 from pathlib import Path
@@ -59,6 +58,7 @@ from src.ui.web import activity_api, board_api, diagnostics_api, gate_api  # noq
 from src.ui.web import app as webapp  # noqa: E402
 from tests.rows_loader import Rows  # noqa: E402
 from tests.support.gate_home import GateHome  # noqa: E402
+from tests.support.node import require_node  # noqa: E402
 from tests.support.web_inputs import web_inputs as web_inputs  # noqa: E402
 
 PASS = "test-pass-123"
@@ -1470,11 +1470,7 @@ HARNESS = Path(__file__).with_name("_refusal_words_harness.cjs")
 
 
 def page_shows(view: str, answer):
-    node = shutil.which("node") or next(
-        (p for p in (r"C:\nvm4w\nodejs\node.exe", "/c/nvm4w/nodejs/node.exe") if os.path.exists(p)),
-        None)
-    if not node:
-        pytest.skip("node is not available to run the page's script")
+    node = require_node()
     done = subprocess.run(
         [node, str(HARNESS), view, str(answer.status_code), json.dumps(answer.get_json())],
         capture_output=True, encoding="utf-8", timeout=60)

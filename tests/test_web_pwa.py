@@ -3,9 +3,7 @@ API responses or the live Socket.IO stream."""
 from __future__ import annotations
 
 import json
-import os
 import re
-import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -19,6 +17,7 @@ from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
 from src.security.web_auth import new_csrf_token
 from src.ui.web.app import create_app
+from tests.support.node import require_node
 
 _SW = Path(__file__).resolve().parents[1] / "src" / "ui" / "web" / "static" / "sw.js"
 _MANIFEST = _SW.parent / "manifest.webmanifest"
@@ -146,11 +145,6 @@ def test_manifest_file_matches_route_and_is_valid():
     assert data["background_color"] and data["theme_color"]
 
 
-def _node_bin():
-    return shutil.which("node") or next(
-        (p for p in (r"C:\nvm4w\nodejs\node.exe", "/c/nvm4w/nodejs/node.exe") if os.path.exists(p)), None)
-
-
 _DIAG_MAX_STDERR_LINES = 15
 _DIAG_MAX_LINE_CHARS = 200
 _DIAG_MAX_STDERR_CHARS = 2000
@@ -218,9 +212,7 @@ def _run_sw_gate_harness(node, harness, timeout=30):
 def test_sw_gate_behavioral():
     """An inverted return can pass the source checks. Run isShellAsset with Node's URL
     parser."""
-    node = _node_bin()
-    if not node:
-        pytest.skip("node not available for the behavioral SW-gate harness")
+    node = require_node()
     harness = Path(__file__).parent / "_sw_gate_harness.js"
     out = _run_sw_gate_harness(node, str(harness))
     try:

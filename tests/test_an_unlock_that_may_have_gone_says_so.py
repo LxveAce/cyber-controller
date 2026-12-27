@@ -7,9 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import random
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -28,6 +26,7 @@ from src.core.serial_handler import (
     nothing_written,
 )
 from src.models.device import Device
+from tests.support.node import require_node
 from tests.test_gate_lines_from_a_name import ERASE, HOME, named
 from tests.test_gate_lines_from_a_name import PROMPT as PROMPT_IN_A_NAME
 from tests.test_identify_flipper import Recorder
@@ -167,15 +166,6 @@ def _words(value):
     return [str(value)]
 
 
-def _node():
-    node = shutil.which("node") or next(
-        (p for p in (r"C:\nvm4w\nodejs\node.exe", "/c/nvm4w/nodejs/node.exe")
-         if os.path.exists(p)), None)
-    if not node:
-        pytest.skip("node is not available to run the activity log's script")
-    return node
-
-
 _CARD = Path(__file__).resolve().parents[1] / "src" / "ui" / "web" / "static" / "activity_log.js"
 _SAY = ("const card = require(process.argv[1]); let given = '';"
         "process.stdin.on('data', part => { given += part; }).on('end', () => "
@@ -185,7 +175,7 @@ _SAY = ("const card = require(process.argv[1]); let given = '';"
 def _card_says(records):
     """What the activity log card says of each record, by the card's own script."""
     given = json.dumps([{"action": action, "details": details} for action, details in records])
-    done = subprocess.run([_node(), "-e", _SAY, str(_CARD)], input=given, capture_output=True,
+    done = subprocess.run([require_node(), "-e", _SAY, str(_CARD)], input=given, capture_output=True,
                           text=True, encoding="utf-8", timeout=60)
     assert done.returncode == 0, done.stderr[-2000:]
     return json.loads(done.stdout)

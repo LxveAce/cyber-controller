@@ -7,8 +7,6 @@ server with ``socket`` and ``subprocess`` refusing to work.
 from __future__ import annotations
 
 import json
-import os
-import shutil
 import socket
 import subprocess
 from pathlib import Path
@@ -21,6 +19,7 @@ from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
 from src.ui.web.app import create_app
+from tests.support.node import require_node
 
 _HARNESS = Path(__file__).parent / "_reform_load_harness.js"
 
@@ -58,10 +57,7 @@ def host_work(monkeypatch):
 
 
 def _script_load_requests():
-    node = shutil.which("node") or next(
-        (p for p in (r"C:\nvm4w\nodejs\node.exe", "/c/nvm4w/nodejs/node.exe") if os.path.exists(p)), None)
-    if not node:
-        pytest.skip("node is not available to run the workspace script")
+    node = require_node()
     done = subprocess.run([node, str(_HARNESS)], capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr[-2000:]
     return json.loads(done.stdout)
