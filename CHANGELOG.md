@@ -35,6 +35,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - The workspace shows urgent recording faults before other alerts. Dismiss a notice in one tab and bring it back from Alerts, where you can also see this drive’s totals and the previous drive’s results.
 - In Settings > Help, choose what to include in a bug report and read the redacted text before copying or saving it. You can exclude earlier serial lines on every port from future reports.
 - In Devices > Firmware > Files, check a backup against its saved SHA-256, see which firmware is available offline and review a backup or firmware file before removing it.
+- See kept downloads in Firmware > Files, remove a build or check for updates. You can see which firmware will be checked before the app asks GitHub.
 
 ### Changed
 
