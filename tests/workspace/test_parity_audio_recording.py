@@ -19,7 +19,7 @@ from src.core.field import files
 from src.core.sdr import calibration, discovery, programs, recordings, runner
 from src.core.sdr.audio import ListenService
 from src.core.sdr.owner import ReceiverOwner
-from tests.workspace.recording import wait_for_writer
+from tests.workspace.recording import save_wait, wait_for_writer
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
 from tests.workspace.test_wire_listen_live import HOME, RTL, acknowledged, start
 
@@ -50,9 +50,10 @@ class Stream:
 
 
 @contextmanager
-def desktop(folder):
+def desktop(folder, *, held=False):
     stream = Stream()
     with (
+        save_wait(held=held),
         patch.object(install, "sdr_dir", return_value=folder),
         patch.object(discovery, "list_receivers", return_value=[RTL]),
         patch.object(calibration, "applied_ppm", return_value=0),
@@ -210,7 +211,7 @@ def test_stale_session_and_access_refuse_before_start(tmp_path):
 
 
 def browser():
-    with TemporaryDirectory() as folder, desktop(Path(folder)) as desk:
+    with TemporaryDirectory() as folder, desktop(Path(folder), held=True) as desk:
         assets = {path: desk.client.get(path).get_data(as_text=True)
                   for path in re.findall(r'"(/work/assets/[^"]+)"', desk.html)}
         print(json.dumps(dict(html=desk.html, assets=assets)), flush=True)

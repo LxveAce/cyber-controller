@@ -13,7 +13,7 @@ from src.core.field import files
 from src.core.sdr import calibration, recordings, runner
 from tests.workspace import test_audio_files as gaps
 from tests.workspace import test_parity_audio_recording as takes
-from tests.workspace.recording import wait_for_writer
+from tests.workspace.recording import save_wait, wait_for_writer
 from tests.workspace.test_parity_audio_recording import PCM, approved, desktop
 from tests.workspace.test_wire_listen_live import RTL, acknowledged, start
 
@@ -51,7 +51,7 @@ def hold(step):
             assert release.wait(30)
         return original(path, *args, **kwargs)
 
-    with patch.object(files, name, delayed):
+    with save_wait(held=True), patch.object(files, name, delayed):
         try:
             yield entered, release
         finally:

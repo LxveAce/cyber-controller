@@ -186,7 +186,7 @@ def ready(call, session):
 
 def finish_writer(session, record, kind=None):
     try:
-        writer = session.finish_recording(timeout=0.3, record=record, kind=kind)
+        writer = session.finish_recording(timeout=recordings.SAVE_WAIT, record=record, kind=kind)
     except ValueError as error:
         abort(409, description=str(error))
     return writer.result.wire() if writer.done.is_set() else None

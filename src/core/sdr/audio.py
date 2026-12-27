@@ -407,7 +407,7 @@ class ListenService:
             writer = session.seal()
             session.reserved = target
         try:
-            completed = not writer or writer.done.wait(0.3)
+            completed = not writer or writer.done.wait(recordings.SAVE_WAIT)
             with session.lock:
                 session.collect()
                 stream = session.stream
@@ -459,7 +459,7 @@ class ListenService:
         codec.boolean(on)
         session = self._get(id)
         if not on:
-            session.finish_recording(timeout=0.3, record=record)
+            session.finish_recording(timeout=recordings.SAVE_WAIT, record=record)
             return
         with session.lock:
             session.collect()

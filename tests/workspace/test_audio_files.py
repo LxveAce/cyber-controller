@@ -162,7 +162,7 @@ def test_full_queue_does_not_block_receiver_or_count_drops_as_storage_loss(tmp_p
             assert release.wait(10)
         return real(path, mode, *args, **kwargs)
 
-    with desktop(tmp_path) as desk, patch.object(Path, "open", disk):
+    with desktop(tmp_path, held=True) as desk, patch.object(Path, "open", disk):
         run = start(desk)
         request = begin(desk, run)
         try:

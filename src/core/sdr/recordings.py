@@ -21,6 +21,7 @@ from src.core.field.sdr import Recording
 logger = logging.getLogger(__name__)
 _PARTS = set()
 RATE = 24000
+SAVE_WAIT = 0.3
 _MIB = 1024 * 1024
 _MIN_TIME = 1704067200
 _LIMIT = min(1800 * RATE * 2, 64 * _MIB)
