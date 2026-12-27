@@ -112,13 +112,8 @@ function specimen() {
   window.current = { ...data, registry: table };
   window.entry = WorkspaceRoutes.mountComponent(CCTerminal, document.querySelector("#dock"), {
     ...current, opener: document.querySelector("#device"),
-    inspect: event => ({
-      masked: "sample [hidden]", danger: event.request.line.startsWith("sample") ? "lab-only" : "",
-      warning: "Synthetic review only.",
-    }),
-    invoke: (event, item, decision) => {
-      // The workspace asks for confirmation on port changes. Serial commands
-      // have their own review in the dock.
+    invoke: (event, item) => {
+      let decision;
       if (["inventory.connect", "inventory.disconnect"].includes(event.id)) {
         if (item.confirmation !== "required" || !window.confirm(item.label + " " + event.request.port)) {
           return { status: "denied" };
@@ -128,7 +123,7 @@ function specimen() {
       if (item.confirmation === "required" && !(decision?.confirmed && decision.event === event &&
           Object.isFrozen(event.request) && Object.isFrozen(decision))) return { status: "denied" };
       calls.push(event);
-      return { status: event.id === "terminal.send" ? "uncertain" : "requested" };
+      return { status: "requested" };
     },
     review: (event, descriptor, valid) => reviews.push({ event, valid }),
   });
@@ -205,8 +200,8 @@ test(
         await bounds();
         const proof = await page.locator("body").screenshot();
         await press("Enter");
-        assert.equal(await page.evaluate(() => document.activeElement.textContent), "Cancel");
-        await press("Escape");
+        assert.equal(await page.getByRole("dialog").count(), 0);
+        assert.match(await status.innerText(), /live Terminal/);
         assert.equal(await active(), "Command for demo-B");
         const target = page.getByLabel("Target", { exact: true });
         await target.selectOption({ label: "Computer" });
@@ -228,37 +223,17 @@ test(
         await input.focus();
         await press("Enter");
         const dialog = page.getByRole("dialog");
-        assert.match(await dialog.innerText(), /Confirm dangerous command/);
-        assert.doesNotMatch(await dialog.innerText(), /sample 12/);
-        const yes = dialog.getByRole("textbox");
-        const send = dialog.getByRole("button", { name: /^Send/ });
-        assert.ok(await send.isDisabled());
-        await yes.fill("yes");
-        await send.click();
-        assert.match(await status.innerText(), /uncertain/);
-        assert.deepEqual(await ids(), ["inventory.scan", "inventory.connect", "terminal.send"]);
-        await submit("sample 14");
+        assert.equal(await dialog.count(), 0);
+        assert.match(await status.innerText(), /live Terminal/);
+        assert.deepEqual(await ids(), ["inventory.scan", "inventory.connect"]);
         await page.evaluate(() => update({}));
         assert.equal(await dialog.count(), 0);
         assert.equal(await page.evaluate(() => entry.update(fixture)), false);
-        await submit("sample 15");
+        await page.getByLabel("Command palette").selectOption({ index: 1 });
         await press("Control+Shift+F12");
         assert.equal(await page.evaluate(() => stops), 1);
         assert.equal(await dialog.count(), 0);
-        assert.deepEqual(await ids(), ["inventory.scan", "inventory.connect", "terminal.send"]);
-        await target.selectOption({ label: "Device(s)" });
-        await page.getByLabel("Select All").check();
-        await submit("sample 16");
-        assert.match(await status.innerText(), /demo-C/);
-        assert.equal(await dialog.count(), 0);
-        await page.getByRole("checkbox", { name: /demo-C/ }).uncheck();
-        await submit("sample 16");
-        assert.match(await dialog.innerText(), /demo-A/);
-        assert.match(await dialog.innerText(), /demo-B/);
-        await yes.fill("yes");
-        await send.click();
-        assert.deepEqual(await page.evaluate(() => calls.slice(-2).map(c => c.request.bindingId)), ["a", "b"]);
-        await target.selectOption({ label: "Auto" });
+        assert.deepEqual(await ids(), ["inventory.scan", "inventory.connect"]);
         page.once("dialog", dialog => dialog.accept());
         await submit("/disconnect");
         assert.equal(await page.evaluate(() => calls.at(-1).id), "inventory.disconnect");

@@ -175,13 +175,15 @@
       add(header, 'h2', 'Session library');
       const range = status(header, 'Session range');
       let offset = 0;
-      function move({ cursor }) {
+      function move(cursor) {
         offset = cursor;
         render();
         list.querySelector('summary')?.focus();
       }
-      const prev = command(header, 'previous', move, () => ({ cursor: offset - pageSize }));
-      const next = command(header, 'next', move, () => ({ cursor: offset + pageSize }));
+      const prev = add(header, 'button', 'Previous');
+      const next = add(header, 'button', 'Next');
+      prev.onclick = () => move(offset - pageSize);
+      next.onclick = () => move(offset + pageSize);
       note(panel, 'Files stay local until you choose a transfer. ' + copies);
       const list = add(panel, 'div', '', 'lib-sessions');
       function render() {
@@ -621,11 +623,12 @@
       registry = next.registry || context.registry;
       data = null;
       buttons.clear();
-      if (!registry || registry.reason('library.files', current)) {
+      if (!registry || !['browser', 'webview', 'qtwebengine'].includes(current.host) ||
+          current.denied || !['operator', 'viewer'].includes(current.role)) {
         return status(page, 'Library status', 'Access denied. Choose an authorized document.');
       }
       if (next.synthetic !== true || !next.library) {
-        return status(page, 'Library status', 'Library unavailable. Open a synthetic preview.');
+        return status(page, 'Library status', 'No library preview is available. Open Drive to check saved recordings.');
       }
       data = structuredClone(next.library);
       const bar = line(page);
@@ -644,9 +647,11 @@
           panels.get(name).hidden = name !== key;
         }
       }
-      for (const key of ['files', 'logs', 'trails', 'imports']) {
-        if (registry.reason('library.' + key, current)) continue;
-        const tab = command(tabs, key, () => activate(key));
+      for (const [key, label] of Object.entries({ files: 'Files', logs: 'Wardrive logs',
+        trails: 'Drive trails', imports: 'Import' })) {
+        if (current.role !== 'operator' && (key === 'logs' || key === 'imports')) continue;
+        const tab = add(tabs, 'button', label);
+        tab.onclick = () => activate(key);
         tab.setAttribute('role', 'tab');
         const panel = add(page, 'section', '', 'lib-panel');
         panel.id = 'library-' + documentId + '-' + key;

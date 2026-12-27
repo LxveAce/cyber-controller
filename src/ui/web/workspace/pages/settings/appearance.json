@@ -21,15 +21,6 @@
       "confirmation": "required", "outputs": [{"type":"view","redact":[]}]
     },
     {
-      "id": "appearance.preferences", "label": "Preferences", "page": "appearance",
-      "menuPath": ["Tools", "Appearance", "Preferences"], "shortcut": null,
-      "dangerClass": ["READ"], "qualifiers": [],
-      "prerequisites": [],
-      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["appearance"], "handler": "appearance.preferences", "requestSchema": {},
-      "confirmation": "none", "outputs": [{"type":"view","redact":[]}]
-    },
-    {
       "id": "appearance.folders", "label": "Reload folder", "page": "appearance",
       "menuPath": ["Tools", "Appearance", "Reload folder"], "shortcut": null,
       "dangerClass": ["READ"], "qualifiers": [],

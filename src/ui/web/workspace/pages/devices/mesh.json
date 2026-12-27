@@ -31,15 +31,6 @@
       "outputs": [{"type": "mesh-messages", "redact": ["text"]}]
     },
     {
-      "id": "mesh.manage", "label": "Provisioned Nodes", "page": "mesh",
-      "menuPath": ["Tools", "Devices", "Mesh", "Provisioned Nodes"], "shortcut": null,
-      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "mesh.manage",
-      "requestSchema": {}, "confirmation": "none",
-      "outputs": [{"type": "mesh-devices", "redact": []}]
-    },
-    {
       "id": "mesh.send", "label": "Send message", "page": "mesh",
       "menuPath": ["Tools", "Devices", "Mesh", "Send message"], "shortcut": null,
       "dangerClass": ["TX"], "qualifiers": [], "prerequisites": [],

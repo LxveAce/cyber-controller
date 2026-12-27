@@ -49,21 +49,11 @@
 
   function outcome(action, request, reply) {
     const unknown = 'Result unknown. Refresh to check.';
-    if (action === 'refresh') return reply?.fixture?.synthetic === true ? 'Fixture refreshed.' : unknown;
-    if (action === 'stop') {
-      if (reply?.id !== request.job_id) return unknown;
-      return reply.state === 'stopping' ? 'Stopping · Awaiting confirmation.'
-        : 'Operation state · ' + (reply.state || 'Unknown');
-    }
+    if (action === 'refresh') return reply?.fixture?.synthetic === true ? 'Preview refreshed.' : unknown;
     if (action === 'save' || action === 'clear') {
       if (request.name !== reply?.name) return unknown;
     } else if (action === 'apply' || action === 'reset') {
       if (request.ppm !== reply?.ppm_applied) return unknown;
-    } else {
-      if (typeof reply?.ok !== 'boolean') return unknown;
-      return (reply.ok ? 'Passed' : 'Failed') + (reply.detail ? ' · ' + reply.detail : '') +
-        (reply.sample_loss == null ? '' : ' · Sample loss ' + reply.sample_loss) +
-        (reply.ppm_pending == null ? '' : ' · Pending ' + reply.ppm_pending + ' ppm');
     }
     if (reply.run_only) return 'This change lasts until the app closes.';
     if (request.name) return action === 'save' ? 'Program path saved.' : 'Automatic lookup restored.';
@@ -103,11 +93,10 @@
 
     function reason(control) {
       const { item, blocked } = control;
-      const canInterrupt = item.id === 'receivers.stop' && pending?.request.job_id !== control.request.job_id;
       return current.registry.reason(item.id, current) ||
         (current.connected === false && 'Reconnect to refresh.') ||
-        (!simulate && 'Fixture controls unavailable.') ||
-        (pending && !canInterrupt && 'Wait for the current request.') ||
+        (!simulate && 'Preview controls unavailable.') ||
+        (pending && 'Wait for the current request.') ||
         (item.confirmation === 'required' && !confirm && 'Review unavailable.') ||
         (typeof blocked === 'function' ? blocked() : blocked);
     }
@@ -224,9 +213,7 @@
       const buttons = add(section, 'div', null, 'rx-actions');
       const blocked = !local ? 'Controls are local only.' : row.busy;
       const request = { receiver_id: row.id };
-      command(buttons, rtl ? 'samples' : 'check', row.id, request, blocked);
       if (rtl) {
-        command(buttons, 'measure', row.id, request, blocked);
         if (Number.isInteger(pendingPpm) && Math.abs(pendingPpm) <= 200 &&
             row.measurement?.ok === true && row.measurement.ppm_pending === pendingPpm) {
           command(buttons, 'apply', row.id, { ...request, ppm: pendingPpm }, blocked,
@@ -237,7 +224,6 @@
             'Reset the saved correction for ' + row.id + ' to 0 ppm.');
         }
       }
-      if (row.operation) command(buttons, 'stop', row.id, { job_id: row.operation.id });
     }
 
     function programs(data, local) {
@@ -292,18 +278,18 @@
       devices.replaceChildren();
       details.replaceChildren();
       result.textContent = '';
-      status.textContent = problem || 'Receiver data unavailable. Load a synthetic fixture.';
+      status.textContent = problem || 'No receiver data. Open Receiver checks to look for receivers.';
       if (problem || fixture?.synthetic !== true) return;
       const { sdr, hostradio } = fixture;
       let rows;
       try {
         rows = inventory(fixture);
       } catch {
-        status.textContent = 'Receiver inventory unavailable. Check the synthetic fixture.';
+        status.textContent = 'Receiver inventory unavailable. Reopen Receivers to try again.';
         return;
       }
       const local = sdr.state.local === true && current.role === 'operator';
-      status.textContent = ['Synthetic fixture', 'Receivers ' + rows.length,
+      status.textContent = ['Offline preview', 'Receivers ' + rows.length,
         'Active decoders ' + (sdr.state.active ?? 'Unknown'), current.role === 'viewer' && 'Read only',
         !local && current.role === 'operator' && 'Checks and settings are local only',
         current.connected === false && 'Stale · Reconnect to refresh'].filter(Boolean).join(' · ');

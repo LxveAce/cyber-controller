@@ -27,32 +27,6 @@
       "outputs": [{"type":"updates","redact":["latest_url","release_page","path","last_update_not_applied"]}]
     },
     {
-      "id": "updates.suppress", "label": "Don't show again", "page": "updates",
-      "menuPath": ["Tools", "Settings", "Updates", "Don't show again · WRITES · ADMIN"], "shortcut": null,
-      "dangerClass": ["WRITES","ADMIN"], "qualifiers": [],
-      "prerequisites": [
-        {"capability":"localOnly","equals":true,"reason":"Turn off remote access to change updates."},
-        {"capability":"madeHere","equals":true,"reason":"Use the computer running the app."}
-      ],
-      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
-      "context": ["document","updates"], "handler": "updates.suppress",
-      "requestSchema": {"tag":"string","behind":"integer"}, "confirmation": "required",
-      "outputs": [{"type":"updates","redact":["latest_url","release_page","path","last_update_not_applied"]}]
-    },
-    {
-      "id": "updates.quiet", "label": "Don't show this again", "page": "updates",
-      "menuPath": ["Tools", "Settings", "Updates", "Don't show this again · WRITES · ADMIN"], "shortcut": null,
-      "dangerClass": ["WRITES","ADMIN"], "qualifiers": [],
-      "prerequisites": [
-        {"capability":"localOnly","equals":true,"reason":"Turn off remote access to change updates."},
-        {"capability":"madeHere","equals":true,"reason":"Use the computer running the app."}
-      ],
-      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
-      "context": ["document","updates"], "handler": "updates.quiet",
-      "requestSchema": {"offline_error_suppressed":"boolean"}, "confirmation": "required",
-      "outputs": [{"type":"updates","redact":["latest_url","release_page","path","last_update_not_applied"]}]
-    },
-    {
       "id": "updates.release", "label": "Open release page", "page": "updates",
       "menuPath": ["Tools", "Settings", "Updates", "Open release page · SHARES"], "shortcut": null,
       "dangerClass": ["SHARES"], "qualifiers": [],

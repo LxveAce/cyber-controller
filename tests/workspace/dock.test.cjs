@@ -33,7 +33,7 @@ test("four panes, separate output and classified terminal review requests", () =
   assert.equal(dock.version, routes.version);
   assert.equal(dock.raw.version, routes.version);
   const commands = createRegistry(registry, catalog);
-  assert.equal(commands.commands.length, 4);
+  assert.equal(commands.commands.length, 3);
   for (const item of commands.commands) {
     assert.equal(item.confirmation, "required");
     assert.ok(commands.reason(item.id, {
@@ -218,10 +218,9 @@ test("offline dock keyboard, layout and focus return", async t => {
     const input = page.getByRole("textbox", { name: /Command for/ });
     await input.fill("aq");
     await press("Enter");
-    assert.equal(await page.evaluate(() => review.event.request.port), "demo-A");
+    assert.equal(await page.evaluate(() => window.review), undefined);
     const select = page.getByRole("combobox");
     await select.selectOption("c");
-    assert.equal(await page.evaluate(() => review.current()), false);
     assert.match(await pane.innerText(), /Local/);
     assert.doesNotMatch(await pane.innerText(), /First/);
     const local = page.getByRole("textbox", { name: "Host command" });
@@ -230,6 +229,7 @@ test("offline dock keyboard, layout and focus return", async t => {
     await press("Enter");
     assert.equal(await page.evaluate(() => review.event.id), "terminal.run");
     await select.selectOption("a");
+    assert.equal(await page.evaluate(() => review.current()), false);
     assert.equal(await input.inputValue(), "aq");
     await page.evaluate(() => {
       dock.update({ ...fixture, revision: 2, bindings: [{ ...fixture.bindings[0], link: "lost" }] });

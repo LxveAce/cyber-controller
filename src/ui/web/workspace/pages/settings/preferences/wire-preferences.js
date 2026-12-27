@@ -17,6 +17,12 @@ WorkspaceRoutes.registerExtension("preferences", "wire-preferences", (root, cont
     return node;
   }
 
+  if (context.scope === "equipment") {
+    const link = add(root, "a", "Open display preferences");
+    link.href = "/work/settings/preferences";
+    return {update() {}, unmount() { link.remove(); }};
+  }
+
   const panel = add(root, "section", "", "preferences");
   panel.setAttribute("aria-label", "Display preferences");
   const fields = add(panel, "div", "", "pref-actions");

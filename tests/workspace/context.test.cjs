@@ -27,7 +27,7 @@ function cell(type, value, id = "sample.value") {
   return { source: "grid", field: { id, type }, value };
 }
 
-test("field actions produce typed requests and group the existing expression", () => {
+test("field actions produce typed filter requests", () => {
   for (const [type, value, literal] of [
     ["boolean", false, "false"], ["number", 0, "0"], ["integer", 7, "7"],
     ["string", "", '""'], ["string", 'a"\n\\ or ready', '"a\\"\\n\\\\ or ready"'],
@@ -38,7 +38,7 @@ test("field actions produce typed requests and group the existing expression", (
     const clause = "sample.value == " + literal;
     const request = id => actions.find(item => item.command.id === id).event.request;
     assert.deepEqual(request("context.filter"), { expression: clause });
-    assert.deepEqual(request("context.add"), { expression: "(" + access.expression + ") and " + clause });
+    assert.equal(actions.length, 1);
     for (const { event, command } of actions) {
       assert.equal(current.registry.resolve(event, { ...current, context: "grid" }), command);
       assert.ok(Object.isFrozen(event.request));
@@ -53,7 +53,7 @@ test("missing, ambiguous or mistyped fields never form a filter", () => {
     cell("string", "x", "x or ready"), cell("ip", "0 or ready"), cell("group", "label")
   ]) {
     const actions = context.actions(current, choice);
-    assert.equal(actions.filter(a => a.command.requestSchema.expression && a.reason && !a.event).length, 2);
+    assert.equal(actions.filter(a => a.command.requestSchema.expression && a.reason && !a.event).length, 1);
   }
 });
 
@@ -67,12 +67,11 @@ test("access, hidden selection and prerequisites apply before any value is expos
     assert.ok(actions.length && actions.every(action => action.reason && !action.event));
     assert.doesNotMatch(JSON.stringify(actions), /withheld/);
   }
-  const registry = createRegistry({ ...snapshot, disabled: { "context.add": "Filter locked." } },
+  const registry = createRegistry({ ...snapshot, disabled: { "context.filter": "Filter locked." } },
     context.catalog);
   const actions = context.actions({ ...current, registry, capabilities: {} }, choice);
-  assert.equal(actions.find(a => a.command.id === "context.add").reason, "Filter locked.");
-  assert.match(actions.find(a => a.command.id === "context.copy").reason, /clipboard/i);
-  assert.equal(actions.filter(a => a.event).length, 1);
+  assert.equal(actions.find(a => a.command.id === "context.filter").reason, "Filter locked.");
+  assert.equal(actions.filter(a => a.event).length, 0);
 });
 
 const record = {
@@ -90,14 +89,13 @@ const record = {
   ]
 };
 
-test("byte selection uses the smallest covering field and copies only the highlighted range", () => {
+test("byte selection uses the smallest covering field without exporting the highlighted range", () => {
   const index = context.indexRecord(record);
   const actions = (start, end) => context.actions(current, index.bytes({ start, end }));
   const single = actions(1, 2);
   assert.equal(single.find(a => a.command.id === "context.filter").event.request.expression,
     "sample.count == 42");
-  assert.equal(single.find(a => a.command.id === "context.bytes").event.request.text, "2a");
-  assert.deepEqual(actions(1, 5).filter(a => a.event).map(a => a.event.request), [{ text: "2a 41 42 ff" }]);
+  assert.deepEqual(actions(1, 5).filter(a => a.event), []);
   for (const [start, end] of [[0, 6], [-1, 1], [1, 1], [0.1, 2]]) {
     assert.ok(actions(start, end).every(a => a.reason && !a.event));
   }
@@ -163,17 +161,16 @@ test("offline keyboard, pointer, disabled actions, focus return and viewport edg
     await bounds();
     assert.match(await focused(), /Filter by this value/);
     await press("ArrowUp");
-    assert.match(await focused(), /clipboard/i);
-    await press("Enter");
+    assert.match(await focused(), /Filter by this value/);
     assert.deepEqual(await requests(), []);
     await press("Escape");
     assert.equal(await focused(), "West");
     await press("ContextMenu");
     await press("ArrowDown");
-    assert.match(await focused(), /Add to filter/);
+    assert.match(await focused(), /Filter by this value/);
     const png = await page.screenshot();
     await press("Enter");
-    assert.deepEqual(await requests(), [{ expression: '(' + access.expression + ') and name == "West"' }]);
+    assert.deepEqual(await requests(), [{ expression: 'name == "West"' }]);
     await page.getByRole("treeitem", { name: /Name/ }).click({ button: "right" });
     await press("Enter");
     assert.deepEqual((await requests()).at(-1), { expression: 'sample.name == "AB"' });
@@ -183,7 +180,7 @@ test("offline keyboard, pointer, disabled actions, focus return and viewport edg
     await press("Shift+F10");
     await press("End");
     await press("Enter");
-    assert.deepEqual((await requests()).at(-1), { text: "00 2a" });
+    assert.deepEqual((await requests()).at(-1), { expression: 'sample.count == 42' });
     await page.setViewportSize({ width: 500, height: 540 });
     await page.evaluate(async () => {
       const main = document.querySelector("main");

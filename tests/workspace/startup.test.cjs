@@ -11,15 +11,14 @@ const startup = require("../../src/ui/web/workspace/kit/startup.js");
 const { createRegistry } = require("../../src/ui/web/workspace/kit/registry.js");
 const manifest = JSON.parse(workspace("kit/startup.json"));
 const snapshot = { version: 1, revision: "registry-1", commands: manifest.commands, disabled: {} };
-const catalog = { pages: ["access"], handlers: ["startup.accept"], roles: ["operator", "viewer"],
+const catalog = { pages: ["access"], handlers: [], roles: ["operator", "viewer"],
   contexts: ["startup"], capabilities: [] };
 const initial = { documentId: "inventory", revision: 1, host: "webview", role: "operator",
   first_run_due: true, first_run_text: "Use Cyber Controller only on systems you own or have permission to test.\n\n" +
     "Check the scope of your authorization before starting work.\n\n" +
     "Select Accept if you understand and agree to this sample notice." };
 const current = { ...initial, registry: createRegistry(snapshot, catalog), csrf: () => "sample" };
-const event = { id: "startup.accept", documentId: initial.documentId, revision: initial.revision,
-  registryRevision: snapshot.revision, request: {} };
+const event = { documentId: initial.documentId, revision: initial.revision };
 
 test("the chooser, unlock, recovery and startup diagnostics stay with their local owners", () => {
   const dialogs = read("dialogs.py");
@@ -52,7 +51,7 @@ test("the chooser, unlock, recovery and startup diagnostics stay with their loca
   assert.match(app, /_launch_notice\(args\.ui, f"Cyber Controller could not start/);
   assert.match(app, /_launch_notice\(args\.ui, "Cyber Controller stopped because of an error/);
   assert.ok(JSON.parse(workspace("kit/routes.json")).kit.includes(manifest.slug));
-  assert.deepEqual(manifest.commands.map(item => item.id), ["startup.accept"]);
+  assert.deepEqual(manifest.commands, []);
 });
 
 test("only an explicit server decision opens the workspace", () => {
@@ -66,21 +65,10 @@ test("only an explicit server decision opens the workspace", () => {
   assert.equal(startup.screen({ first_run_due: false }), "ready");
 });
 
-test("the registry confines acceptance to the authenticated notice and its exact revision", async () => {
-  for (const role of catalog.roles) {
-    for (const host of ["browser", "webview", "qtwebengine"]) {
-      const access = { ...current, role, host, context: "startup" };
-      const item = current.registry.resolve(event, access);
-      assert.equal(item.label, "Accept");
-      assert.equal(item.confirmation, "required");
-      assert.deepEqual(item.dangerClass, ["WRITES"]);
-      assert.ok(current.registry.reason(event.id, { ...access, context: "global" }));
-    }
-  }
+test("acceptance requires a current authenticated notice", async () => {
   let calls = 0;
   const context = { ...current, fetch: () => { calls++; } };
-  const denied = createRegistry({ ...snapshot, disabled: { [event.id]: "Denied." } }, catalog);
-  for (const change of [{ registry: denied }, { host: "remote" }, { role: "unknown" }, { revision: 2 },
+  for (const change of [{ denied: true }, { host: "remote" }, { role: "unknown" }, { revision: 2 },
     { first_run_due: false }, { csrf: () => "" }, { documentId: "other" }]) {
     await assert.rejects(startup.acknowledge({ ...context, ...change }, event));
   }

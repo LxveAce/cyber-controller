@@ -10,7 +10,7 @@
     password: "the password alone", key: "the key alone"
   };
   const handlers = [
-    "load", "remote", "login", "reset", "setup", "password", "alone", "drives", "key", "policy",
+    "load", "login", "reset", "setup", "password", "alone", "drives", "key", "policy",
     "make", "copy", "confirm", "drop", "removeCode", "remove", "wipe", "container", "confirmDanger", "suppress"
   ];
 
@@ -189,6 +189,10 @@
     page.dataset.theme = context.theme || doc.body.dataset.theme || "dark";
     page.dataset.density = context.density || doc.body.dataset.density || "";
     page.setAttribute("aria-label", "Access");
+    if (!item("load")) {
+      note(page, "Access settings require an operator on this computer.");
+      return { ready: Promise.resolve(), destroy: () => page.remove() };
+    }
     const bar = row(page);
     const refresh = action(bar, "load", load);
     const status = note(bar, "");
@@ -344,7 +348,6 @@
 
     function drawLogin(remote) {
       const box = group(right, "Remote Access");
-      link(box, "remote", "/remote");
       if (typeof remote?.local_only !== "boolean" || typeof remote.username !== "string") {
         return note(box, "Server mode unavailable. Refresh access to check again.", "ws-warning");
       }

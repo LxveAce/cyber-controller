@@ -13,42 +13,6 @@
       "outputs": [{"type": "receivers", "redact": ["serial", "path"]}]
     },
     {
-      "id": "receivers.stop", "label": "Stop", "page": "receivers",
-      "menuPath": ["Run", "Devices", "Receivers", "Stop"], "shortcut": null,
-      "dangerClass": ["STOP"], "qualifiers": [], "prerequisites": [],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "receivers.stop",
-      "requestSchema": {"job_id": "string"}, "confirmation": "none",
-      "outputs": [{"type": "operation", "redact": []}]
-    },
-    {
-      "id": "receivers.samples", "label": "Check samples", "page": "receivers",
-      "menuPath": ["Tools", "Devices", "Receivers", "Check samples"], "shortcut": null,
-      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "receivers.samples",
-      "requestSchema": {"receiver_id": "string"}, "confirmation": "none",
-      "outputs": [{"type": "diagnostic", "redact": []}]
-    },
-    {
-      "id": "receivers.check", "label": "Check receiver", "page": "receivers",
-      "menuPath": ["Tools", "Devices", "Receivers", "Check receiver"], "shortcut": null,
-      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "receivers.check",
-      "requestSchema": {"receiver_id": "string"}, "confirmation": "none",
-      "outputs": [{"type": "diagnostic", "redact": []}]
-    },
-    {
-      "id": "receivers.measure", "label": "Measure clock", "page": "receivers",
-      "menuPath": ["Tools", "Devices", "Receivers", "Measure clock"], "shortcut": null,
-      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "receivers.measure",
-      "requestSchema": {"receiver_id": "string"}, "confirmation": "none",
-      "outputs": [{"type": "diagnostic", "redact": []}]
-    },
-    {
       "id": "receivers.apply", "label": "Apply correction", "page": "receivers",
       "menuPath": ["Tools", "Devices", "Receivers", "Apply correction"], "shortcut": null,
       "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [],

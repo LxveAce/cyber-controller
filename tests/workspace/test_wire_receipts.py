@@ -121,10 +121,13 @@ def test_denied_stale_and_unbound_requests_never_plan():
                        dict(request={"ports": "USB-A"})):
             assert client.post(INVOKE, headers=headers, json=event | change).status_code == 409
         assert client.post(INVOKE + "?ports=USB-A", headers=headers, json=event).status_code == 400
-        assert "broadcast.intent" in snapshot["disabled"]
+        commands = {item["id"] for item in snapshot["commands"]}
+        assert "broadcast.intent" not in commands
+        assert "broadcast.intent" not in snapshot["disabled"]
         response = client.post(INVOKE, headers=headers, json=event | {"id": "broadcast.intent"})
         assert response.status_code == 403
         for name in ("broadcast.line", "broadcast.transmit", "broadcast.stop"):
+            assert name in commands
             assert name not in snapshot["disabled"]
             response = client.post(INVOKE, headers=headers, json=event | {"id": name})
             assert (response.status_code, response.json["refused"]) == (409, True)

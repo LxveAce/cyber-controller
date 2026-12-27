@@ -70,7 +70,7 @@ WorkspaceRoutes.registerExtension("remote", "wire-remote", (root, initial) => {
       add(head, "strong", report.label, report.state === "ready" ? "ws-valid" : "ws-warning");
       add(article, "p", report.summary);
     }
-    if (detail.role === "operator" && !context.registry.reason("remote.open", context)) {
+    if (detail.role === "operator") {
       const route = context.router.resolve("/remote");
       if (route.external && route.href === "/remote") {
         add(body, "a", "Open restricted Remote").href = "/remote";

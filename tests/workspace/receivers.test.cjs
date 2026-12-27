@@ -13,7 +13,7 @@ const receivers = require(path.join(workspace, 'pages/devices/receivers.js'));
 
 const catalog = {
   pages: ['receivers'], roles: ['operator', 'viewer'], contexts: ['document'], capabilities: [],
-  handlers: ['refresh', 'stop', 'save', 'clear', 'samples', 'check', 'measure', 'apply', 'reset']
+  handlers: ['refresh', 'save', 'clear', 'apply', 'reset']
     .map(action => 'receivers.' + action),
 };
 const snapshot = { version: manifest.version, commands: manifest.commands, disabled: {}, revision: 'demo' };
@@ -57,7 +57,7 @@ test('radio routes to Receivers with classified, role-bound commands', () => {
     assert.equal(!registry.reason(command.id, viewer), command.id === 'receivers.refresh');
     const action = command.id.split('.')[1];
     const write = ['save', 'clear', 'apply', 'reset'].includes(action);
-    assert.deepEqual(command.dangerClass, [write ? 'WRITES' : action === 'stop' ? 'STOP' : 'READ']);
+    assert.deepEqual(command.dangerClass, [write ? 'WRITES' : 'READ']);
     assert.equal(command.confirmation, write ? 'required' : 'none');
   }
 });
@@ -123,7 +123,6 @@ test('offline shell handles keyboard, roles, revisions and overflow', async t =>
           confirm: async () => window.approved,
           simulate: async event => {
             calls.push(event);
-            if (event.id === 'receivers.stop') return { id: event.request.job_id, state: 'stopping' };
             if (window.delay) return new Promise(resolve => { window.finish = resolve; });
             if (event.id === 'receivers.refresh') return { fixture };
             if (event.request.name) {
@@ -153,34 +152,29 @@ test('offline shell handles keyboard, roles, revisions and overflow', async t =>
           .map(n => n.className || n.tagName);
       }), []);
       const text = await root.innerText();
-      for (const word of ['Synthetic', 'Shared reader', 'Recording 04', 'Stale', '91 s', 'Driver missing',
+      for (const word of ['Offline preview', 'Shared reader', 'Recording 04', 'Stale', '91 s', 'Driver missing',
         'Unavailable', 'Reader loss', 'Sample loss 0', 'Pending 3 ppm', 'PortaPack', 'LoRa']) {
         assert.ok(text.includes(word), word);
       }
-      assert.ok(await button('Check receiver').isDisabled());
+      assert.equal(await button('Check receiver').count(), 0);
       await button('Refresh').focus();
       await page.keyboard.press('Enter');
       assert.equal((await calls())[0].id, 'receivers.refresh');
       await button('Refresh').focus();
       await page.keyboard.press('Tab');
-      assert.ok(await button('Check samples').evaluate(el => el.matches(':focus-visible')));
+      assert.ok(await button('Apply 3 ppm · WRITES').evaluate(el => el.matches(':focus-visible')));
       await fits();
       const png = await page.screenshot();
-      await page.keyboard.press('Space');
-      assert.match(await root.innerText(), /No response/);
-      await button('Measure clock').click();
       await button('Apply 3 ppm · WRITES').click();
       assert.match(await root.innerText(), /Cancelled/);
-      assert.equal((await calls()).length, 3);
+      assert.equal((await calls()).length, 1);
       await page.evaluate(() => { window.approved = true; });
       await button('Apply 3 ppm · WRITES').click();
       assert.match(await root.innerText(), /Applied 3 ppm · Pending none/);
       await button('Reset to 0 ppm · WRITES').click();
       assert.match(await root.innerText(), /Applied 0 ppm · Pending none/);
       assert.deepEqual((await calls()).slice(-2).map(e => e.request.ppm), [3, 0]);
-      await button('Stop').click();
-      assert.equal((await calls()).at(-1).request.job_id, 'job7');
-      assert.match(await root.innerText(), /Stopping/);
+      assert.equal(await button('Stop').count(), 0);
       await root.getByLabel('rtl_test path').fill(' C:/Sample/rtl_test.exe ');
       await button('Save · WRITES').first().click();
       assert.deepEqual((await calls()).at(-1).request, { name: 'rtl_test', path: 'C:/Sample/rtl_test.exe' });
@@ -201,11 +195,7 @@ test('offline shell handles keyboard, roles, revisions and overflow', async t =>
         await fits();
       }
       await page.evaluate(() => { window.delay = true; });
-      await button('Measure clock').click();
-      await button('Stop').click();
-      await page.evaluate(() => finish({ ok: true, detail: 'Superseded' }));
-      assert.match(await root.innerText(), /Stopping/);
-      await button('Measure clock').click();
+      await button('Refresh').click();
       await change(3, sample(), { role: 'viewer' });
       await page.evaluate(() => finish({ ok: true, detail: 'Late response' }));
       await change(2, sample(), { role: 'operator' });
@@ -214,7 +204,7 @@ test('offline shell handles keyboard, roles, revisions and overflow', async t =>
       const remote = sample();
       remote.sdr.state.local = false;
       await change(4, remote, { role: 'operator' });
-      assert.ok(await button('Check samples').isDisabled());
+      assert.ok(await button('Apply 3 ppm · WRITES').isDisabled());
       assert.doesNotMatch(await root.innerText(), /Demo\/rtl_test/);
       await change(5, { ...sample(), synthetic: false });
       assert.doesNotMatch(await root.innerText(), /Bench A/);
@@ -227,7 +217,7 @@ test('offline shell handles keyboard, roles, revisions and overflow', async t =>
       assert.match(await root.innerText(), /No receivers detected/);
       await change(8, sample(), { connected: false });
       assert.match(await root.innerText(), /Stale.*Reconnect/);
-      assert.ok(await button('Stop').isDisabled());
+      assert.ok(await button('Refresh').isDisabled());
       await page.evaluate(() => view.destroy());
       assert.equal(await root.locator('.receivers').count(), 0);
       return png;

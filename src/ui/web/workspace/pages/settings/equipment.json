@@ -67,15 +67,6 @@
       "confirmation": "required", "outputs": [{"type":"settings","redact":["path","token","changes"]}]
     },
     {
-      "id": "equipment.touch", "label": "Save touch mode", "page": "preferences",
-      "menuPath": ["File","Settings","Preferences","Equipment","Save touch mode · WRITES"], "shortcut": null,
-      "dangerClass": ["WRITES"], "qualifiers": [],
-      "prerequisites": [],
-      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
-      "context": ["document"], "handler": "equipment.touch", "requestSchema": {"density":"string"},
-      "confirmation": "required", "outputs": [{"type":"settings","redact":["path","token","changes"]}]
-    },
-    {
       "id": "equipment.token", "label": "Save token", "page": "preferences",
       "menuPath": ["File","Settings","Preferences","Equipment","Save token · WRITES"], "shortcut": null,
       "dangerClass": ["WRITES"], "qualifiers": [],

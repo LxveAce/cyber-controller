@@ -542,8 +542,7 @@
     }
 
     async function manage() {
-      if (reason('manage')) return;
-      resolve('manage', {});
+      if (current.role !== 'operator' || current.denied) return;
       const ticket = ++nodeTicket;
       managed.replaceChildren();
       const title = line(managed);

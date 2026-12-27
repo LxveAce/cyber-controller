@@ -79,10 +79,8 @@ function shell() {
     const db = window.db = { prefs: sample.prefs, lists: { watch: ["Field-*"], skip: ["Lobby"] },
       clips: ["Bell"], state: { available: true, quiet: false, quiet_seconds: 0 } };
     window.calls = [];
-    window.previews = [];
     window.options = { ...initial, registry: CCNotifications.createRegistry(sample.manifest),
       host: "webview", role: "operator", csrf: "example", stopAll: frame.requestStop,
-      banner: { preview: (...args) => previews.push(args) },
       async fetch(url, init) {
         if (!url.startsWith("/api/alerts/")) throw Error("Unexpected request");
         const route = url.slice("/api/alerts/".length);
@@ -104,17 +102,6 @@ function shell() {
         }
         if (route === "sounds") return Response.json({ rows: db.clips.map(name => ({ name,
           used_by: Object.keys(db.prefs.sounds).filter(k => db.prefs.sounds[k] === "my:" + name) })) });
-        if (upload && route.startsWith("sounds?name=")) {
-          const name = decodeURIComponent(route.split("=")[1]);
-          db.clips.push(name);
-          return Response.json({ name }, { status: 201 });
-        }
-        if (route.startsWith("sounds/") && init.method === "DELETE") {
-          const name = decodeURIComponent(route.slice(7));
-          db.clips = db.clips.filter(clip => clip !== name);
-          db.prefs.sounds = Object.fromEntries(Object.entries(db.prefs.sounds).filter(([, v]) => v !== "my:" + name));
-          return Response.json({ ok: true });
-        }
         throw Error("Unknown request");
       }
     };
@@ -182,9 +169,7 @@ test("offline shell retains notification choices, list reviews and sound assignm
     await field("Low battery").uncheck();
     await field("Mute New device").check();
     await tone.selectOption("ping");
-    await root.getByRole("button", { name: "Preview New device" }).click();
-    await root.getByRole("button", { name: "Preview Bell" }).click();
-    assert.deepEqual(await page.evaluate(() => previews), [["ping", "kinda"], ["my:Bell", "kinda"]]);
+    assert.equal(await root.getByRole("button", { name: /Preview/ }).count(), 0);
 
     await action("save").focus();
     await press("Enter");
@@ -217,33 +202,15 @@ test("offline shell retains notification choices, list reviews and sound assignm
     await action("load").click();
     assert.equal(await tone.inputValue(), "ping");
     assert.ok(await field("Mute New device").isChecked());
-    await action("preview").click();
-    assert.match(await status.textContent(), /Resume/);
-    assert.equal(await page.evaluate(() => previews.length), 2);
     await action("resume").click();
     await confirm();
     assert.equal(await page.evaluate(() => db.state.quiet), false);
 
-    const wav = field("WAV clip");
-    await wav.setInputFiles({ name: "Note.txt", mimeType: "text/plain", buffer: Buffer.from("sample") });
-    await action("upload").click();
-    assert.match(await status.textContent(), /WAV/);
-    await wav.setInputFiles({ name: "Soft bell.wav", mimeType: "audio/wav", buffer: Buffer.from("sample") });
-    await action("upload").click();
-    await confirm();
-    const upload = await page.evaluate(() => calls.find(c => c.route === "sounds?name=Soft%20bell"));
-    assert.equal(upload.headers["Content-Type"], "audio/wav");
-    assert.equal(upload.data, 6);
-    await tone.selectOption("my:Soft bell");
+    await tone.selectOption("my:Bell");
     await action("save").click();
     await confirm();
     await action("load").click();
-    assert.equal(await tone.inputValue(), "my:Soft bell");
-    await root.getByRole("button", { name: /Remove sound Soft bell/ }).click();
-    assert.match(await dialog.textContent(), /restore its assignments to defaults/);
-    await confirm();
-    assert.equal(await tone.inputValue(), "");
-    assert.equal(await page.evaluate(() => db.prefs.sounds.sample0), undefined);
+    assert.equal(await tone.inputValue(), "my:Bell");
 
     await page.evaluate(() => {
       db.lists.skip = Array.from({ length: 32 }, (_, i) => "Sample " + i);

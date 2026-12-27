@@ -49,7 +49,7 @@
       reason = "A checked device is at its safety gate. The whole request is blocked.";
     } else if (!stop && !intent.ready) reason = "No checked device is ready.";
     return { rows, ready: intent.ready, risk, badge, qualifier, reason,
-      id: stop ? "broadcast.stop" : qualifier ? "broadcast.transmit" : "broadcast.intent" };
+      id: stop ? "broadcast.stop" : qualifier ? "broadcast.transmit" : null };
   }
 
   function delivery(ports, status, body, typed = false) {
@@ -237,6 +237,7 @@
       const item = selected();
       if (!typed && !item) return notice || "Choose an intent.";
       if (!typed && item.reason) return item.reason;
+      if (!typed && !item.id) return "Preview only. Use Broadcast to plan a send.";
       const id = typed ? "broadcast.line" : item.id;
       const denied = registry.reason(id, current());
       if (denied) return denied;
@@ -248,7 +249,7 @@
 
     function drawActions() {
       const item = selected();
-      const intent = commandFor(item?.id || "broadcast.intent");
+      const intent = commandFor(item ? item.id : "broadcast.transmit");
       const typed = commandFor("broadcast.line");
       send.hidden = !intent;
       broadcast.hidden = !typed;

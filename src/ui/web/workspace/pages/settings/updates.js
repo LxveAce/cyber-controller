@@ -35,7 +35,7 @@
     return commands.createRegistry({ version, commands: items, revision: "updates-v1", disabled: {} }, {
       pages: [slug], contexts: ["document", slug], roles: ["operator", "viewer"],
       capabilities: ["localOnly", "madeHere"],
-      handlers: ["check", "auto", "suppress", "quiet", "release", "download", "restart", "rollback"]
+      handlers: ["check", "auto", "release", "download", "restart", "rollback"]
         .map(key => "updates." + key)
     });
   }
@@ -140,10 +140,6 @@
 
     function close() {
       if (!dialog) return;
-      if (context.requests) {
-        delete context.requests["updates.quiet"];
-        delete context.requests["updates.suppress"];
-      }
       dialog.close();
       dialog.remove();
       dialog = null;
@@ -218,8 +214,6 @@
       const { from, to, tag, enabled } = request;
       const messages = {
         auto: (enabled ? "Enable" : "Disable") + " automatic GitHub release checks at launch.",
-        quiet: "Hide future offline warnings. Release notifications stay on their current setting.",
-        suppress: "Hide automatic prompts for " + tag + ". Manual checks still show the result.",
         download: "Download " + tag + " from GitHub and verify it. Restart requires a separate decision.",
         release: "Open the GitHub release page for " + tag + " in your browser.",
         restart: "Replace " + state.current + " with " + tag + " when work can safely stop. " +
@@ -232,8 +226,7 @@
       add(box, "p", messages[key]);
       const row = add(box, "div", "", "update-actions");
       const cancel = button(row, key === "rollback" ? "Stay on this version" : "Cancel", close);
-      const verbs = { rollback: "Go back when safe", auto: "Save setting", quiet: "Hide offline warnings",
-        suppress: "Hide release prompt" };
+      const verbs = { rollback: "Go back when safe", auto: "Save setting" };
       button(row, verbs[key] || item.label, () => run(key, request));
       show(cancel);
     }
@@ -260,11 +253,9 @@
           snapshot = { ...snapshot, update: reply || {} };
         } else if (key === "release") {
           feedback = reply?.ok === true ? "Release page requested." : "Release page unavailable.";
-        } else if (["auto", "quiet", "suppress"].includes(key)) {
+        } else if (key === "auto") {
           const saved = reply?.updates;
-          const matches = key === "suppress" ? saved?.suppressed === true &&
-            saved.dismissed_version === request.tag && saved.suppressed_at_behind === request.behind :
-            Object.entries(request).every(([name, value]) => saved?.[name] === value);
+          const matches = Object.entries(request).every(([name, value]) => saved?.[name] === value);
           if (reply?.ok !== true || !matches) throw Error("Unconfirmed setting");
           snapshot = { ...snapshot, settings: { ...snapshot.settings, ...saved } };
           feedback = "Update preference saved.";
@@ -281,7 +272,7 @@
         if (error?.status === 401 || error?.status === 403) return deny();
         if (key === "check") snapshot = { ...snapshot, update: {} };
         else if (key === "release") feedback = "Release page unavailable.";
-        else if (["auto", "quiet", "suppress"].includes(key)) {
+        else if (key === "auto") {
           feedback = "Preference change unconfirmed. Reopen Updates to check the setting.";
         } else {
           feedback = "Change unconfirmed. Reopen Updates to verify the result.";
@@ -331,17 +322,8 @@
       if (available) add(box, "p", "Running " + state.current + ". " +
         (install.in_place === true ? "The app verifies the download before you choose when to restart." :
           "Open the release page to download the new version."));
-      const key = available ? "suppress" : "quiet";
-      const request = available ? { tag: check.tag, behind: check.behind } : { offline_error_suppressed: true };
-      let suppress;
-      if ((available || offline) && context.role === "operator" && command(key)) {
-        suppress = bind(checkbox(box, key, command(key).label, false), key, request);
-      }
       const row = add(box, "div", "", "update-actions");
-      const dismiss = button(row, available ? "Dismiss" : "OK", () => {
-        if (suppress?.checked) review(key, request);
-        else close();
-      });
+      const dismiss = button(row, available ? "Dismiss" : "OK", close);
       releaseActions(row, true);
       show(dismiss);
     }

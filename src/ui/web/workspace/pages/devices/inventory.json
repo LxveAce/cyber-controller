@@ -49,15 +49,6 @@
       "outputs": [{"type": "run", "redact": []}]
     },
     {
-      "id": "inventory.board", "label": "Read board", "page": "inventory",
-      "menuPath": ["Tools", "Devices", "Inventory", "Read board"], "shortcut": null,
-      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "inventory.board",
-      "requestSchema": {"port": "string"}, "confirmation": "none",
-      "outputs": [{"type": "board", "redact": []}]
-    },
-    {
       "id": "inventory.aside", "label": "I've checked this board. Put aside this note.", "page": "inventory",
       "menuPath": ["Tools", "Devices", "Inventory", "I've checked this board. Put aside this note."], "shortcut": null,
       "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [],

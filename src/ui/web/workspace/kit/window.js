@@ -5,7 +5,6 @@
     "window.quit": "Ctrl+Q",
     "window.larger": "Ctrl+=",
     "window.smaller": "Ctrl+-",
-    "window.setup": "Ctrl+Shift+S",
     "palette": "Ctrl+Shift+P",
     "detach": "Ctrl+Shift+D",
   };
@@ -277,7 +276,6 @@
     }
 
     function drawNotice() {
-      const backup = notice.kind === "configuration";
       title.textContent = {
         configuration: "Existing configuration is from a newer version",
         fresh: "Fresh start", authorized: "Authorized Use Only", update: "Update didn't finish",
@@ -286,22 +284,8 @@
       content.replaceChildren(element("p", notice.text));
       feedback.textContent = "";
       actions.replaceChildren();
-      if (backup && review) {
-        content.append(element("p", "The app will move the current configuration to a backup and use defaults.", "ws-danger"));
-        actions.append(button("Go back", cancelReview), button("Back up & Start Fresh · WRITES", () => {
-          if (!review || reason("window.backup", "startup")) return;
-          const event = resolve("window.backup", "startup");
-          close();
-          invokePeer(event);
-        }, true));
-      } else if (backup) {
+      if (notice.kind === "configuration") {
         actions.append(button("Keep & Continue", () => acknowledge("keep")));
-        if (!reason("window.backup", "startup")) {
-          actions.append(button(command("window.backup").label + " · WRITES", () => {
-            review = notice;
-            drawNotice();
-          }, true));
-        }
       } else {
         actions.append(button(notice.kind === "authorized" ? "I Understand" : "Close", () => acknowledge("close")));
       }
@@ -334,7 +318,7 @@
     function invoke(id) {
       if (signal.aborted || doc.querySelector('dialog[open], [aria-modal="true"]:not([hidden]):not(dialog)')) return;
       if (!desktop(current.host) || !(Object.hasOwn(shortcuts, id) ||
-          ["inventory.scan", "window.record", "window.send"].includes(id))) return;
+          ["inventory.scan", "window.record"].includes(id))) return;
       const area = id === "inventory.scan" ? "document" : "global";
       if (reason(id, area)) return;
       if (id === "window.quit") {

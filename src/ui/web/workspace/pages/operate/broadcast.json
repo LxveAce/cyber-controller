@@ -13,16 +13,6 @@
       "outputs": [{"type": "intent-plans", "redact": ["command", "signature"]}]
     },
     {
-      "id": "broadcast.intent", "label": "Send intent", "page": "broadcast",
-      "menuPath": ["Tools", "Operate", "Broadcast", "Send intent"], "shortcut": null,
-      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["broadcast"], "handler": "broadcast.intent",
-      "requestSchema": {"verb": "string", "signature": "string", "ports": "string"},
-      "confirmation": "none",
-      "outputs": [{"type": "board-receipts", "redact": ["command", "signature"]}]
-    },
-    {
       "id": "broadcast.transmit", "label": "Send intent", "page": "broadcast",
       "menuPath": ["Tools", "Operate", "Broadcast", "Send intent · TX"], "shortcut": null,
       "dangerClass": ["TX"], "qualifiers": [], "prerequisites": [],

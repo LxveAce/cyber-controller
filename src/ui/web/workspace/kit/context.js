@@ -9,7 +9,7 @@
   const catalog = {
     pages: ["context"], contexts: ["grid", "tree", "bytes"],
     roles: ["operator", "viewer"], capabilities: ["clipboard"],
-    handlers: ["context.filter", "context.add", "context.copy", "context.bytes"]
+    handlers: ["context.filter"]
   };
 
   function indexRecord(record) {
@@ -52,23 +52,15 @@
     };
   }
 
-  function request(handler, { field, value, bytes }, expression) {
-    if (handler === "context.bytes") {
-      if (!bytes?.length) throw new TypeError("Select captured bytes.");
-      return { text: Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join(" ") };
-    }
+  function request({ field, value }) {
     if (!field) throw new TypeError("No field covers this selection.");
     if (field.truncated) throw new TypeError("Select a complete field.");
     if (field.type === "integer" && Number.isSafeInteger(value)) field = { ...field, type: "number" };
-    if (handler === "context.add") {
-      return { expression: query.addToFilter(expression, field, value) };
-    }
-    const clause = query.filterByValue(field, value);
-    return handler === "context.copy" ? { text: String(value) } : { expression: clause };
+    return { expression: query.filterByValue(field, value) };
   }
 
   function actions(current, selection) {
-    const { registry, role, host, documentId, revision, expression = "" } = current;
+    const { registry, role, host, documentId, revision } = current;
     const access = { ...current, context: selection.source };
     return registry.commands.filter(command =>
       catalog.handlers.includes(command.handler) && command.context.includes(selection.source) &&
@@ -79,7 +71,7 @@
         (selection.field?.private && "Private field unavailable.");
       if (reason) return { command, reason };
       try {
-        const data = request(command.handler, selection, expression);
+        const data = request(selection);
         const event = Object.freeze({ id: command.id, registryRevision: registry.revision,
           documentId, revision, request: Object.freeze(data) });
         registry.resolve(event, access);

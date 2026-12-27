@@ -10,7 +10,7 @@ const manifest = require(path.join(workspace, 'pages/devices/mesh.json'));
 const { createRegistry } = require(path.join(workspace, 'kit/registry.js'));
 const { createRouter } = require(path.join(workspace, 'kit/routes.js'));
 const routes = require(path.join(workspace, 'kit/routes.json'));
-const actions = ['refresh', 'choose', 'read', 'manage', 'send', 'clear', 'remove',
+const actions = ['refresh', 'choose', 'read', 'send', 'clear', 'remove',
   'attach', 'detach', 'rotate', 'deprovision', 'provision'];
 const catalog = { pages: ['mesh'], contexts: ['document'], roles: ['operator', 'viewer'],
   capabilities: [], handlers: actions.map(name => 'mesh.' + name) };

@@ -78,13 +78,13 @@
     target.setAttribute('aria-label', 'Setup target');
     add(content, 'p', "Dead Man's Switch setup creates a bundle on this computer. The board stays unchanged until a separately reviewed flash.");
     const choice = add(content, 'div', '', 'protection-actions');
-    command(choice, 'ordinary');
     const steps = command(choice, 'steps');
     const cancel = button(choice, 'Cancel', cancelSetup);
     const preparation = add(content, 'div');
     const setupBar = add(preparation, 'div', '', 'protection-bar');
     add(setupBar, 'h2', 'Host setup bundle');
-    command(setupBar, 'setup');
+    const preflight = button(setupBar, "Dead Man's Switch Setup · ADMIN", () => invoke('preflight'));
+    actions.set('preflight', preflight);
     add(preparation, 'p', 'Owner-only defensive setup for hardware you own. Check the target and wipe settings, then review Provision Bundle separately. The host hashes the boot password. The board never receives the password.');
     const workspace = add(preparation, 'div');
     const status = add(content, 'p');
@@ -125,19 +125,18 @@
       opener.focus();
     }
 
+    function commandId(action) {
+      return 'protection.' + (action === 'preflight' ? 'steps' : action);
+    }
+
     function reason(action) {
-      const blocked = current.registry.reason('protection.' + action, current);
+      const blocked = current.registry.reason(commandId(action), current);
       if (blocked) return blocked;
       if (current.denied || content.hidden) return 'Access denied.';
       if (phase === 'writing' || phase === 'checking') return 'Wait for the current request.';
-      if (action === 'ordinary') {
-        if (phase !== 'choice') return 'Return to Firmware to review a new flash.';
-        if (!current.firmware) return 'Select firmware in Devices / Firmware first.';
-        if (current.connected !== true) return 'Reconnect before returning to Firmware.';
-      }
       if (action === 'steps') return phase === 'choice' || phase === 'finished' ? '' : 'Preparation already selected.';
-      if (action === 'setup' || action === 'provision') {
-        if (phase !== (action === 'setup' ? 'steps' : 'editing')) return 'Review the preceding step first.';
+      if (action === 'preflight' || action === 'provision') {
+        if (phase !== (action === 'preflight' ? 'steps' : 'editing')) return 'Review the preceding step first.';
         return availability(current) || current.registry.reason('protection.provision', current);
       }
       return '';
@@ -148,13 +147,15 @@
       cancel.disabled = phase === 'writing' || phase === 'finished';
       steps.setAttribute('aria-expanded', String(!preparation.hidden));
       for (const [key, node] of actions) {
-        const id = 'protection.' + key;
+        const id = commandId(key);
         const item = current.registry.commands.find(c => c.id === id);
         node.hidden = !item;
         if (!item) continue;
-        const consequential = item.confirmation === 'required';
-        node.textContent = item.label + (consequential ? ' · ' + item.dangerClass.join(' + ') : '');
-        node.classList.toggle('ws-danger', item.dangerClass.includes('ERASES'));
+        if (node !== preflight) {
+          const consequential = item.confirmation === 'required';
+          node.textContent = item.label + (consequential ? ' · ' + item.dangerClass.join(' + ') : '');
+          node.classList.toggle('ws-danger', item.dangerClass.includes('ERASES'));
+        } else node.classList.add('ws-danger');
         node.title = reason(key) || '';
         node.disabled = !!node.title;
         node.setAttribute('aria-description', node.title);
@@ -305,31 +306,25 @@
       if (typeof draft === 'string') return render(draft, 'ws-warning');
       const request = action === 'provision'
         ? { ...draft, password: '[private]', out_dir: '[private]', build_dir: draft.build_dir ? '[private]' : '' } : {};
-      const event = Object.freeze({ id: 'protection.' + action, registryRevision: current.registry.revision,
+      const event = Object.freeze({ id: commandId(action), registryRevision: current.registry.revision,
         documentId, revision: current.revision, request: Object.freeze(request) });
       const item = current.registry.resolve(event, current);
       if (item.handler !== event.id) return;
-      if (action === 'ordinary') {
-        reset('finished');
-        render('Ordinary flash selected. Review the flash in Firmware. No write started.');
-        current.emit({ type: 'flashChoice', documentId, revision: current.revision, choice: 'ordinary' });
-        return;
-      }
       if (action === 'steps') {
         phase = 'steps';
-        const blocked = reason('setup');
+        const blocked = reason('preflight');
         render(blocked || 'No flash started. Open setup to check the local runtime before password entry.',
           blocked ? 'ws-warning' : '');
-        if (!blocked) actions.get('setup').focus();
+        if (!blocked) actions.get('preflight').focus();
         else cancel.focus();
         return;
       }
-      if (item.confirmation !== 'required') return;
+      if (action !== 'preflight' && item.confirmation !== 'required') return;
       review = { event, action, draft };
       title.textContent = (draft.armed ? 'Confirm ARM · ' : '') + actions.get(action).textContent;
       dialog.setAttribute('aria-label', title.textContent);
       summary.textContent = 'Revision ' + event.revision + ' · ' + target.textContent;
-      if (action === 'setup') {
+      if (action === 'preflight') {
         consequence.textContent = 'Check local owner access and runtime availability. Provisioning needs a separate approval.';
       } else {
         summary.textContent += '\n' + draft.chip + ' · ' + draft.flash_size + ' · ' + draft.variant +
@@ -340,7 +335,8 @@
           (draft.armed ? 'ARM selected. Once installed, the configured trigger WILL wipe and overwrite selected data. '
             : 'Disarmed. ') + (draft.brick ? 'T2 will permanently prevent reflashing after a wipe.' : 'T1 selected.');
       }
-      accept.textContent = (draft.armed ? 'Confirm ARM and ' : '') + item.label;
+      accept.textContent = action === 'preflight' ? "Dead Man's Switch Setup" :
+        (draft.armed ? 'Confirm ARM and ' : '') + item.label;
       dialog.showModal();
       back.focus();
     }
@@ -371,7 +367,7 @@
         reset('steps');
         return render(check?.status === 'unavailable' ? unavailable : refused, 'ws-warning');
       }
-      if (action === 'setup') {
+      if (action === 'preflight') {
         phase = 'editing';
         editor = edit();
         return render('Local setup ready. Review the settings before provisioning.');
@@ -413,11 +409,11 @@
       const denied = current.denied || current.registry.reason('protection.steps', current);
       content.hidden = !!denied;
       access.hidden = !denied;
-      access.textContent = !denied ? '' : current.denied || current.role !== 'operator'
+      access.textContent = !denied ? '' : current.role === 'viewer' ? 'Protection requires operator access.' : current.denied || current.role !== 'operator'
         ? 'Access denied. Check operator access to Protection.' : denied;
       auth.hidden = !!denied || current.authenticationRequired !== true;
       target.textContent = denied ? '' : 'Selected firmware · ' + (current.firmware || 'Unknown');
-      render(denied ? '' : pending ? unknown : 'Choose ordinary flash, setup preparation, or cancel.',
+      render(denied ? '' : pending ? unknown : 'Choose setup preparation or cancel.',
         pending ? 'ws-warning' : '');
     }
 

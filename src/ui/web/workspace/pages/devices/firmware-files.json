@@ -31,15 +31,6 @@
       "outputs": [{"type": "firmware-files", "redact": ["path", "ref", "label"]}]
     },
     {
-      "id": "firmware-files.external", "label": "Choose external backup", "page": "firmware",
-      "menuPath": ["Tools", "Devices", "Firmware", "Files", "Board backups", "Choose external backup"], "shortcut": null,
-      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "firmware-files.external",
-      "requestSchema": {}, "confirmation": "none",
-      "outputs": [{"type": "firmware-files", "redact": ["path", "ref", "label"]}]
-    },
-    {
       "id": "firmware-files.compare", "label": "Compare backups", "page": "firmware",
       "menuPath": ["Tools", "Devices", "Firmware", "Files", "Board backups", "Compare backups"], "shortcut": null,
       "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],

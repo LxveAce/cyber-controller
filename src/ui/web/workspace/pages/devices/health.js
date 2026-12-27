@@ -7,6 +7,11 @@
     spectrum: '/work/scan/spectrum', receiver: '/work/devices/receivers',
     updates: '/work/settings/updates', os: '/work/devices/os-images',
   });
+  const labels = {
+    refresh: 'Refresh', files: 'Review drive files', drive: 'Check drive status', decoders: 'Active decoders',
+    spectrum: 'Spectrum sweep', receiver: 'Receiver check', updates: 'Update notice', os: 'Check OS status',
+    hardware: 'View Drive hardware', home: 'Return to Home', dismiss: 'Dismiss', recovery: 'Open recovery',
+  };
   const fields = [
     ['port', 'Port'], ['firmware', 'Firmware'], ['link', 'Link'], ['readiness', 'Readiness'],
     ['uptime', 'Uptime', 's'], ['signal', 'Signal', 'dBm'], ['seen', 'Last Seen'],
@@ -195,9 +200,9 @@
     status.setAttribute('role', 'status');
 
     function reason(key) {
-      const why = current.registry.reason('health.' + key, current);
+      const why = key === 'refresh' && current.registry.reason('health.refresh', current);
       if (why) return why;
-      if (current.denied) return 'Access denied. Sign in again.';
+      if (current.denied || !['viewer', 'operator'].includes(current.role)) return 'Access denied. Sign in again.';
       if (key === 'refresh' && current.connected === false) return 'Reconnect to refresh.';
       if (Object.hasOwn(destinations, key) && (!current.navigate || !current.router)) {
         return 'Navigation unavailable.';
@@ -216,8 +221,7 @@
     function commands() {
       for (const node of page.querySelectorAll('[data-health-action]')) {
         const key = node.dataset.healthAction;
-        const descriptor = current.registry.commands.find(c => c.id === 'health.' + key);
-        node.textContent = descriptor?.label || 'Unavailable';
+        node.textContent = labels[key];
         const why = reason(key);
         node.disabled = !!why;
         node.title = why || '';
@@ -511,10 +515,13 @@
 
     async function invoke(key) {
       if (destroyed || reason(key)) return;
-      const id = 'health.' + key;
-      const event = { id, documentId, revision: current.revision, registryRevision: current.registry.revision, request: {} };
-      if (current.registry.resolve(event, current).handler !== id) throw Error('Unexpected health handler');
-      if (key === 'refresh') return refresh();
+      const revision = current.revision;
+      if (key === 'refresh') {
+        const event = { id: 'health.refresh', documentId, revision,
+          registryRevision: current.registry.revision, request: {} };
+        if (current.registry.resolve(event, current).handler !== event.id) throw Error('Unexpected health handler');
+        return refresh();
+      }
       if (key === 'home') {
         alert.hidden = true;
         title.focus();
@@ -526,7 +533,7 @@
           const target = current.router.resolve(destinations[key]);
           await current.navigate(target.href, target);
         } catch {
-          if (event.revision === current.revision && !destroyed && !current.denied) {
+          if (revision === current.revision && !destroyed && !current.denied) {
             status.textContent = 'Destination unavailable. Check your access and try again.';
           }
         }

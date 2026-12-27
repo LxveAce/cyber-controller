@@ -189,7 +189,7 @@ test("Offline shell keyboard, policy, recovery, cancellation and overflow", asyn
     const current = field("Current admin password");
     const policy = root.getByRole("combobox", { name: "A start asks for", exact: true });
     assert.equal(await root.locator("a").first().getAttribute("href"), "/work/settings/access?pane=setup");
-    assert.equal(await root.locator("a").last().getAttribute("href"), "/remote");
+    assert.equal(await root.locator('a[href="/remote"]').count(), 0);
     await bounds(page);
     await page.locator("main").focus();
     await press("Tab");

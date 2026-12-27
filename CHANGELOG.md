@@ -18,6 +18,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 ### Changed
 
+- Removed unavailable shortcuts from the workspace menus and command palette. Drive inputs now points to Drive when sources are unavailable.
 - Macros are checked when they load. A macro whose reply check the app cannot run, such as one that looks ahead, repeats a group by number or is too large, is refused on load with the reason and an example of what to write instead. Valid macros still load.
 - A macro step's reply check reads the last 1,024 characters of the reply and can no longer hold up the rest of the app, however its pattern is written. STOP ALL ends the pattern search at once and wins when the reply check returns, and the run ends as stopped.
 - The safety lamp, the status line and the dock follow the app's readings every five seconds. After STOP ALL, or a command that can change what the app is doing, the lamp waits for a fresh reading before it shows SAFE.

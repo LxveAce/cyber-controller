@@ -227,17 +227,13 @@
     const mode = field(form, 'Write mode');
     options(mode, Object.entries(modes));
     const tools = line(setup);
-    for (const key of ['refresh', 'browse', 'chip', 'detect', 'backup', 'erase']) control(tools, key);
+    for (const key of ['refresh', 'chip', 'detect', 'backup', 'erase']) control(tools, key);
     const detected = add(tools, 'span', 'Detected: Unknown', 'ws-secondary');
     const warning = add(setup, 'div', '', 'ws-warning');
     const bar = line(setup);
     const literal = add(bar, 'input', '', 'ws-data');
     literal.setAttribute('aria-label', 'Flash request');
-    control(bar, 'copy');
-    control(bar, 'history');
-    control(bar, 'flash', 'Run');
     const actions = line(setup);
-    control(actions, 'flash');
     control(actions, 'add');
     const protection = add(setup, 'details');
     add(protection, 'summary', "Dead Man's Switch");
@@ -391,15 +387,12 @@
         if (key === 'save' && !context.save) return 'Log saving unavailable in this host.';
         return selected?.id ? '' : 'Select a submitted job.';
       }
-      if (key === 'history') return selected?.kind === 'flash' ? '' : 'Select a flash job.';
-      if (key === 'copy') return custom ? 'Correct the request first.' : '';
       if (['clear', 'up', 'down', 'add', 'queue'].includes(key) && batch) return 'Queue running.';
       if (key === 'clear') return queue.length ? '' : 'Queue empty.';
       if (key === 'up') return index > 0 ? '' : 'First job.';
       if (key === 'down') return index < queue.length - 1 ? '' : 'Last job.';
       if (loading || current.connected === false) return loading ? 'Loading…' : 'Reconnect first.';
       if (key === 'refresh') return get ? '' : 'Refresh unavailable.';
-      if (key === 'browse') return context.chooseProfile ? '' : 'Local profile chooser unavailable.';
       if (key === 'provision') return emit || (context.router && context.navigate) ? '' : 'Protection unavailable.';
       if (key !== 'add' && (!post || (key !== 'chip' && !online()))) return 'Reconnect for progress.';
       if (key === 'cancel' || key === 'stop') {
@@ -407,14 +400,13 @@
         return job?.state === 'running' && job.kind !== 'detect' ? '' : 'No running job can be stopped.';
       }
       if (current.hidden || current.actionable === false) return 'Select a visible device.';
-      if (key === 'queue') return current.registry.reason(id('flash'), current) ||
-        (queue.length ? queue.map(blocked).find(Boolean) || '' : 'Add a job first.');
+      if (key === 'queue') return queue.length ? queue.map(blocked).find(Boolean) || '' : 'Add a job first.';
       if (key === 'retry') {
         if (!retry(selected)) return 'No alternate mode offered for this build.';
         if (selected.request.port !== draft().request.port) return 'Select the original port.';
         return blocked(selected);
       }
-      if (key === 'flash' || key === 'add') return custom ? 'Custom request. Check the fields.' : blocked(draft());
+      if (key === 'add') return custom ? 'Custom request. Check the fields.' : blocked(draft());
       if (!port.value) return 'Choose a port.';
       return blocked({ kind: key, request: { port: port.value }, identity: identity(device(port.value)) });
     }
@@ -422,7 +414,7 @@
     function sync() {
       const row = profile();
       title.textContent = 'Firmware' + (row?.danger ? ' · ' + row.danger : '');
-      warning.textContent = [reason('flash'), row?.reason, row?.port === 'none' &&
+      warning.textContent = [reason('add'), row?.reason, row?.port === 'none' &&
         'The tool finds its own device. The selected port is left alone.'].filter(Boolean)
         .filter((s, i, all) => all.indexOf(s) === i).join(' ');
       for (const [button, { key, alias, index }] of controls) {
@@ -523,8 +515,7 @@
         queueStatus.textContent = 'Queue finished. Review each result.';
         return;
       }
-      if (!online() || current.registry.reason(id('queue'), current) ||
-          current.registry.reason(id('flash'), current) || blocked(queue[0])) return pauseQueue();
+      if (!online() || current.registry.reason(id('queue'), current) || blocked(queue[0])) return pauseQueue();
       const plan = queue.shift();
       queueStatus.textContent = 'Running in order · ' + queue.length + ' waiting';
       showQueue();
@@ -543,7 +534,7 @@
             plans: [{ ...plan, kind: 'flash', request, backend: job.backend,
               identity: job.identity, caution: job.caution }] };
         }
-        case 'copy': case 'add': case 'flash':
+        case 'add':
           return { request: { literal: JSON.stringify(plan.request) }, plans: [plan] };
         case 'stop': case 'cancel': return { job, request: { port: job.request.port, work: job.id } };
         case 'backup': case 'detect': case 'erase': {
@@ -593,7 +584,7 @@
       const question = key === 'queue' ? 'Flash these jobs in order?' :
         key === 'stop' ? 'Request a safe stop for job ' + job.id + '?' :
         key === 'cancel' ? 'Cancel ' + job.id + '?' :
-        key === 'flash' || key === 'retry' ? 'Flash ' + plans[0].request.profile_id + ' to ' + target(plans[0]) + '?' :
+        key === 'retry' ? 'Flash ' + plans[0].request.profile_id + ' to ' + target(plans[0]) + '?' :
         item.label;
       heading.textContent = question + ' · ' + badge;
       dialog.setAttribute('aria-label', question);
@@ -623,13 +614,6 @@
       try {
         switch (key) {
           case 'refresh': return refresh();
-          case 'browse': {
-            const name = await context.chooseProfile('Select firmware profile', profiles.map(p => p.name));
-            if (ticket !== generation || !name) return;
-            if (!profiles.some(p => p.name === name)) throw Error();
-            chooseProfile(name);
-            return edit();
-          }
           case 'chip': {
             const read = ++chipRequest;
             detected.textContent = 'Detecting…';
@@ -664,13 +648,6 @@
           case 'stop': case 'cancel':
             if (batch?.job === job) pauseQueue();
             return jobs.cancel(job);
-          case 'copy':
-            await (context.copy || (s => globalThis.navigator.clipboard.writeText(s)))(request.literal);
-            return;
-          case 'history':
-            if (blocked(selected)) { notice.textContent = blocked(selected); return; }
-            literal.value = JSON.stringify(selected.request);
-            return literal.oninput();
           case 'find': {
             if (!search.value) return search.focus();
             const offset = log.value.indexOf(search.value, log.selectionEnd);
@@ -687,7 +664,7 @@
           case 'save':
             await context.save(job.stream.export(job.id));
             return;
-          case 'flash': case 'retry': case 'backup': case 'erase': case 'detect':
+          case 'retry': case 'backup': case 'erase': case 'detect':
             return jobs.start({ ...plans[0], badge, revision: event.revision });
         }
       } catch {
@@ -766,8 +743,7 @@
     }, { signal: listeners.signal });
     pane.onkeydown = e => {
       if (review || e.repeat || e.altKey || e.metaKey) return;
-      const key = e.key === 'F5' && !e.ctrlKey ? (e.shiftKey ? 'cancel' : 'flash') :
-        e.ctrlKey && e.key === 'Enter' ? 'flash' :
+      const key = e.key === 'F5' && e.shiftKey && !e.ctrlKey ? 'cancel' :
         e.ctrlKey && e.key.toLowerCase() === 'f' ? 'find' : '';
       if (!key || reason(key)) return;
       e.preventDefault();

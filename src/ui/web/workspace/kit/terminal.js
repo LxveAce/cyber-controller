@@ -35,8 +35,15 @@
     return snapshot.registry.reason(id, { ...snapshot.access, context });
   }
 
+  function serialReason(snapshot) {
+    const { access } = snapshot;
+    return reason(snapshot, "inventory.terminal") ||
+      ((access.denied || access.role !== "operator" || access.capabilities?.serial !== true) &&
+        "Serial terminal unavailable.");
+  }
+
   function visibleBindings(snapshot) {
-    const serial = !reason(snapshot, "inventory.terminal") && !reason(snapshot, "terminal.send");
+    const serial = !serialReason(snapshot);
     const host = !reason(snapshot, "terminal.run");
     return (snapshot.bindings || []).filter(b => b.kind === "host" ? host : b.kind === "serial" && serial);
   }
@@ -97,7 +104,7 @@
 
   function mount(root, context) {
     const doc = root.ownerDocument;
-    const { inspect, invoke, review } = context;
+    const { invoke, review } = context;
     let registry = context.registry;
     const frameStop = doc.getElementById("stop-all");
     let snapshot = context;
@@ -218,24 +225,24 @@
     function eventFor(id, request) {
       const event = Object.freeze({ id, request: Object.freeze(request), registryRevision: registry.revision,
         documentId: snapshot.documentId, revision: snapshot.revision });
-      registry.resolve(event, current(id === "terminal.send" ? "terminal" : "document"));
+      registry.resolve(event, current("document"));
       return event;
     }
 
-    async function request(events, decisions) {
+    async function request(events) {
       const token = ++generation;
       say("Requested. Waiting for an update.");
-      const replies = await Promise.all(events.map(async (event, index) => {
-        const item = registry.resolve(event, current(event.id === "terminal.send" ? "terminal" : "document"));
+      const replies = await Promise.all(events.map(async event => {
+        const item = registry.resolve(event, current("document"));
         const prefix = event.request.port ? event.request.port + " · " : "";
         try {
-          const reply = await invoke(event, item, decisions?.[index]);
+          const reply = await invoke(event, item);
           if (event.id === "inventory.connect" && token === generation &&
               !["requested", "connected"].includes(reply?.status)) connecting = undefined;
           return prefix + result(reply?.status);
         } catch {
           if (token === generation) connecting = undefined;
-          return prefix + result(event.id === "terminal.send" ? "uncertain" : "unknown");
+          return prefix + result("unknown");
         }
       }));
       if (generation === token) say(replies.join(" · "));
@@ -290,56 +297,9 @@
 
     function onReview(event, item, valid, from, consequence) {
       if (snapshot.connected === false) return say("Reconnect the workspace.");
-      if (event.id !== "terminal.send") {
-        if (!review) return say("Review unavailable.");
-        const token = ++generation;
-        return review(event, item, () => token === generation && valid(), from, consequence);
-      }
-      const parsed = parse(event.request.line);
-      if (parsed.action !== "send") return command(input);
-      const rows = target.value === "Device(s)" ? checked() :
-        devices.filter(d => d.port === event.request.port);
-      const scope = targets(rows, bindings);
-      if (scope.error) return say(scope.error);
-      if (!inspect || !invoke) return say("Serial review unavailable.");
-      const events = scope.bindings.map(b => eventFor("terminal.send",
-        { bindingId: b.id, port: b.port, device: b.device, line: parsed.line }));
-      let previews;
-      try {
-        previews = events.map(e => inspect(e));
-      } catch {
-        return say("Command classification unavailable.");
-      }
-      if (previews.some(p => typeof p?.masked !== "string" || !p.masked ||
-          !["", "lab-only", "illegal-tx"].includes(p.danger) || (p.danger && !p.warning))) {
-        return say("Command classification unavailable.");
-      }
-      const qualifiers = [...new Set([...item.qualifiers, ...previews.map(p => p.danger).filter(Boolean)])];
-      const flagged = qualifiers.length > 0;
+      if (!review) return say("Review unavailable.");
       const token = ++generation;
-      showDialog(flagged ? "Confirm dangerous command" : "Review serial command", from, (body, buttons) => {
-        add(body, "strong", [...item.dangerClass, ...qualifiers].join(" · "), "ws-warning");
-        events.forEach((e, i) => {
-          const { masked, danger, warning } = previews[i];
-          add(body, "div", [e.request.port, e.request.device, danger].filter(Boolean).join(" · "));
-          add(body, "code", masked);
-          if (warning) add(body, "div", warning, "ws-warning");
-        });
-        const answer = flagged ? add(add(body, "label", "Send this line? Type yes: "), "input") : null;
-        const send = button(buttons, [item.label, ...item.dangerClass, ...qualifiers].join(" · "), () => {
-          if (!valid() || generation !== token || (answer && answer.value.trim() !== "yes")) return;
-          dismiss();
-          draft("");
-          request(events, previews.map((preview, i) => Object.freeze({
-            event: events[i], danger: preview.danger, confirmed: true,
-          })));
-        });
-        if (answer) {
-          answer.autocomplete = "off";
-          send.disabled = true;
-          answer.oninput = () => { send.disabled = answer.value.trim() !== "yes"; };
-        }
-      });
+      return review(event, item, () => token === generation && valid(), from, consequence);
     }
 
     function chooseCommand() {
@@ -394,7 +354,7 @@
     function sync() {
       const b = selected();
       const host = b?.kind === "host";
-      const denied = reason(snapshot, "inventory.terminal") || reason(snapshot, "terminal.send");
+      const denied = serialReason(snapshot);
       if (host) target.value = "Computer";
       else if (target.value === "Computer") target.value = "Auto";
       target.options[2].disabled = !bindings.some(item => item.kind === "host");
@@ -481,6 +441,13 @@
       if (!input.value) maskedDrafts.delete(binding.value);
       input.type = maskedDrafts.has(binding.value) ? "password" : "text";
       say("");
+    });
+    input.addEventListener("keydown", event => {
+      if (selected()?.kind !== "serial" || event.key !== "Enter" || event.repeat || event.isComposing ||
+          event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) return;
+      event.preventDefault();
+      if (parse(input.value).action === "send") return say("Use the live Terminal to send a line.");
+      command(input);
     });
     sync();
     if (route?.dock === "terminal" || context.pane === "terminal") {

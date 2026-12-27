@@ -17,7 +17,7 @@ test('Firmware owns the jobs pane and every write requires operator review', () 
   assert.equal(manifest.slug, 'firmware-jobs');
   assert.equal(manifest.page, 'firmware');
   const registry = createRegistry(snapshot, catalog);
-  for (const name of ['flash', 'queue', 'retry', 'detect', 'erase', 'backup', 'provision']) {
+  for (const name of ['queue', 'retry', 'detect', 'erase', 'backup', 'provision']) {
     const command = registry.commands.find(c => c.id === 'firmware-jobs.' + name);
     assert.equal(command.confirmation, 'required');
     assert.deepEqual(command.roles, ['operator']);
@@ -246,13 +246,13 @@ test('offline shell reviews, keyboard, ordered queue, interrupted progress and o
       }), []);
       await pane.getByLabel('Firmware Profile').selectOption('Panel');
       await pane.getByLabel('Board / variant').selectOption('display');
-      await button(/^Flash ·/).focus();
+      await button(/^Erase Flash/).focus();
       await page.keyboard.press('Enter');
       assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Cancel');
       await page.keyboard.press('Shift+Tab');
       assert.equal(await page.evaluate(() => document.activeElement.textContent), 'STOP ALL');
       await page.keyboard.press('Escape');
-      assert.ok(await button(/^Flash ·/).evaluate(b => b.matches(':focus-visible')));
+      assert.ok(await button(/^Erase Flash/).evaluate(b => b.matches(':focus-visible')));
       await button(/^Detect board/).click();
       assert.match(await dialog.innerText(), /overwrites/);
       await dialog.getByText('STOP ALL').click();
@@ -285,7 +285,7 @@ test('offline shell reviews, keyboard, ordered queue, interrupted progress and o
       assert.match(await pane.innerText(), /Uncertain write/);
       assert.equal((await calls()).length, 3);
       assert.equal(await pane.getByRole('progressbar').nth(1).getAttribute('value'), '42');
-      await button(/^Flash ·/).click();
+      await button(/^Flash queue/).click();
       await accept();
       await send(event('USB C', 'job-4', { percent: 68, message: 'Writing image · 68%' }));
       await fit();
@@ -305,6 +305,8 @@ test('offline shell reviews, keyboard, ordered queue, interrupted progress and o
       assert.equal((await calls())[4][1].mode, 'app');
       assert.equal((await calls())[4][1].board, 'board on USB C');
       await send(event('USB C', 'job-5', verified));
+      assert.ok(await button(/^Clear queue/).isDisabled());
+      await button('Add to Queue').click();
       await button(/^Clear queue/).click();
       for (const port of ['USB A', 'USB B']) {
         await pane.getByRole('combobox', { name: 'Port', exact: true }).selectOption(port);

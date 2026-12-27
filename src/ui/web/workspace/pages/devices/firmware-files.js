@@ -34,14 +34,14 @@
     missing: 'Backup missing. Refresh the list.',
   };
   const targets = {
-    delete: 'backups', check: 'backups', compare: 'backups', restore: 'backups',
+    delete: 'backups', check: 'backups', restore: 'backups',
     flash: 'files', remove: 'files', forget: 'downloads',
   };
   const providers = {
     backups: 'get', files: 'get', downloads: 'get', coverage: 'get', check: 'post', updates: 'post',
     delete: 'remove', remove: 'remove', forget: 'remove',
   };
-  const local = new Set(['backups', 'backup', 'check', 'delete', 'restore', 'external', 'compare',
+  const local = new Set(['backups', 'backup', 'check', 'delete', 'restore',
     'detect', 'choose', 'inspect', 'keep']);
   const automatic = ['app', 'whole image', 'esp8266 image'];
   const localReason = 'Use this computer with remote access off.';
@@ -128,7 +128,7 @@
     const doc = host.ownerDocument;
     const listeners = new AbortController();
     const { documentId } = initial;
-    let current, pending, busy, device, here, incoming, external, destroyed = false;
+    let current, pending, busy, device, here, incoming, destroyed = false;
     const buttons = new Map();
     const lists = {};
     const uncertain = new Map();
@@ -209,11 +209,6 @@
     command(tools, 'check', checked);
     command(tools, 'restore', progress);
     command(tools, 'delete', backups.output);
-    const pick = line(backups.box);
-    const outside = status(backups.box, 'External backup path');
-    const difference = status(backups.box, 'Backup differences', 'ws-data');
-    command(pick, 'external', outside);
-    command(pick, 'compare', difference);
 
     const files = section('Your firmware files', 'files');
     const choose = line(files.box);
@@ -254,7 +249,7 @@
     function describe(store) {
       const row = selected(store);
       lists[store].info.textContent = row ? details(store, row) : '';
-      if (store === 'backups') checked.textContent = difference.textContent = '';
+      if (store === 'backups') checked.textContent = '';
       if (store === 'files') {
         address.value = '';
         address.placeholder = automatic.includes(row?.kind) ? 'Automatic placement' : 'Address required';
@@ -308,13 +303,8 @@
       }
       if (providers[action] && typeof current[providers[action]] !== 'function') return 'Service unavailable. Reconnect first.';
       if (action === 'backup') request.label = label.value.trim();
-      if (action === 'external' || action === 'choose') {
+      if (action === 'choose') {
         if (!current.chooseFile) return 'File chooser unavailable.';
-      }
-      if (action === 'compare') {
-        if (!external) return 'Choose an external backup first.';
-        if (!current.compareBackup) return 'Comparison unavailable.';
-        request.ref = external.ref;
       }
       if (action === 'inspect' || action === 'keep') {
         if (!incoming) return 'Choose a firmware file first.';
@@ -404,7 +394,7 @@
       const risk = item.dangerClass.join(' + ');
       title.textContent = join([reviews[action][0], risk]);
       dialog.setAttribute('aria-label', title.textContent);
-      scope.textContent = join([current.fixture && 'Synthetic fixture', 'Revision ' + event.revision,
+      scope.textContent = join([current.fixture && 'Offline preview', 'Revision ' + event.revision,
         request.port && identity.textContent, request.name, request.label,
         request.name && details(targets[action], selected(targets[action])),
         action === 'keep' && join([incoming.name, bytes(incoming.size)]),
@@ -440,16 +430,10 @@
     }
 
     async function chooseFile(action, ticket) {
-      const isBackup = action === 'external';
       const { output } = buttons.get(action);
-      if (isBackup) {
-        external = null;
-        difference.textContent = '';
-      } else {
-        incoming = null;
-        inspected.textContent = '';
-      }
-      const reply = await current.chooseFile(isBackup ? 'backup' : 'firmware',
+      incoming = null;
+      inspected.textContent = '';
+      const reply = await current.chooseFile('firmware',
         { documentId, revision: current.revision });
       if (ticket !== busy) return;
       if (reply?.documentId !== documentId || reply.revision !== current.revision) {
@@ -460,14 +444,11 @@
           typeof reply.ref !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(reply.ref) ||
           !Number.isSafeInteger(reply.size) || reply.size < 0) {
         output.textContent = 'File unavailable. Choose an approved local file.';
-      } else if (!isBackup && reply.size > 64 * 1024 * 1024) {
+      } else if (reply.size > 64 * 1024 * 1024) {
         output.textContent = 'Choose a file no larger than 64 MB.';
       } else {
-        const file = { name: reply.name, size: reply.size, ref: reply.ref };
-        if (isBackup) external = file;
-        else incoming = file;
-        output.textContent = join([isBackup && 'External backup path', file.name, bytes(file.size),
-          isBackup && 'Comparison only. Restore uses a stored backup.']);
+        incoming = { name: reply.name, size: reply.size, ref: reply.ref };
+        output.textContent = join([reply.name, bytes(reply.size)]);
       }
     }
 
@@ -499,13 +480,10 @@
       const { action, event: { request } } = ticket;
       if (jobs[action]) return runBoard(ticket, output);
       if (stores[action]) return load(action, ticket);
-      if (action === 'choose' || action === 'external') return chooseFile(action, ticket);
+      if (action === 'choose') return chooseFile(action, ticket);
       if (action === 'check') {
         const data = await current.post('/api/backups/check', request);
         if (busy === ticket) output.textContent = Object.hasOwn(checks, data.status) ? checks[data.status] : 'Check unconfirmed.';
-      } else if (action === 'compare') {
-        const data = await current.compareBackup(request);
-        if (busy === ticket) output.textContent = comparison(data);
       } else if (action === 'inspect' || action === 'keep') {
         const inspect = action === 'inspect';
         const url = '/api/firmware-files?' + (inspect ? 'inspect=1' : 'name=' + encodeURIComponent(incoming.name));
@@ -593,7 +571,7 @@
 
     function reset() {
       dismiss();
-      busy = incoming = external = null;
+      busy = incoming = null;
       label.value = address.value = '';
       for (const store of Object.keys(stores)) populate(store, []);
       for (const el of body.querySelectorAll('[role=status], [role=alert]')) el.textContent = '';
@@ -632,7 +610,7 @@
         matches[0].connected !== false ? { ...matches[0] } : null;
       identity.textContent = device ? join([device.label || device.id, device.port, device.owner && 'Busy · ' + device.owner]) :
         'No board selected. Choose a device in the toolbar.';
-      notice.textContent = join([current.fixture && 'Synthetic fixture · No live results', !here && localReason,
+      notice.textContent = join([current.fixture && 'Offline preview · No live results', !here && localReason,
         current.role === 'viewer' && 'Read only']);
       body.hidden = false;
       board.box.hidden = backups.box.hidden = current.role !== 'operator';

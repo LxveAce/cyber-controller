@@ -11,8 +11,7 @@ const routes = require(path.join(workspace, 'kit/routes.json'));
 const { createRegistry } = require(path.join(workspace, 'kit/registry.js'));
 const { createRouter } = require(path.join(workspace, 'kit/routes.js'));
 
-const handlers = ['refresh', 'files', 'drive', 'decoders', 'spectrum', 'receiver',
-  'updates', 'os', 'hardware', 'home', 'dismiss', 'recovery'].map(name => 'health.' + name);
+const handlers = ['health.refresh'];
 const catalog = { pages: ['inventory'], contexts: ['document'], roles: ['viewer', 'operator'],
   handlers, capabilities: [] };
 const snapshot = { version: 1, commands: manifest.commands, revision: 'sample', disabled: {} };

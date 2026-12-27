@@ -296,7 +296,6 @@
       let data = { bindingId: selected };
       if (el === send) {
         data.line = term.draft;
-        if (term.kind === "serial") Object.assign(data, { device: term.device, port: term.port });
       } else if (term.kind === "serial") data = { scope: "all_ports" };
       const event = Object.freeze({ ...identity(current()), id, registryRevision: registry.revision,
         request: Object.freeze(data) });
@@ -313,8 +312,12 @@
     }
 
     function updateSend(term) {
-      const id = term.kind === "host" ? "terminal.run" : "terminal.send";
-      action(send, id, input.title || (!input.value.trim() && "Enter a command"));
+      send.hidden = term.kind !== "host";
+      if (send.hidden) {
+        send.disabled = true;
+        return;
+      }
+      action(send, "terminal.run", input.title || (!input.value.trim() && "Enter a command"));
     }
 
     function bind() {

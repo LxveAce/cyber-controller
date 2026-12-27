@@ -265,7 +265,9 @@ async function walk(page, harness, proof) {
   assert.equal(await receipts.getByText("Unconfirmed").count(), 3);
   assert.match(await receipts.textContent(), /Broken link/);
   await bounds(page);
-  await consent.check();
+  await consent.focus();
+  await key("Space");
+  assert.ok(await consent.isChecked());
   await send.focus();
   await key("Enter");
   if (proof) {
@@ -282,7 +284,8 @@ async function walk(page, harness, proof) {
   await page.getByRole("radio", { name: /Find APs/ }).check();
   await key("F5");
   assert.equal(await dialog.count(), 0);
-  assert.equal(await page.evaluate(() => runs.length), 2);
+  assert.equal(await page.evaluate(() => runs.length), 1);
+  assert.match(await page.locator(".bc").innerText(), /Preview only/);
   await page.getByRole("radio", { name: /STOP ALL/ }).check();
   await button("Stop checked devices · STOP").click();
   assert.equal(await page.evaluate(() => runs.at(-1).kind), "stop");
@@ -302,8 +305,8 @@ async function walk(page, harness, proof) {
   assert.doesNotMatch(await page.locator(".bc").textContent(), /fixture text/);
   assert.doesNotMatch(await page.evaluate(() => JSON.stringify(runs)), /fixture text|signature|consent/);
   await page.getByLabel("History", { exact: true }).selectOption({ index: 2 });
-  assert.ok(await page.getByRole("radio", { name: /Find APs/ }).isChecked());
-  assert.equal(await page.evaluate(() => runs.length), 4);
+  assert.ok(await page.getByRole("radio", { name: /STOP ALL/ }).isChecked());
+  assert.equal(await page.evaluate(() => runs.length), 3);
   await button("Look again").click();
   await page.evaluate(() => window.loaded);
   await bounds(page);
@@ -318,16 +321,8 @@ async function walk(page, harness, proof) {
     await old;
   });
   assert.equal(await page.getByRole("radio").count(), 10);
-  await page.evaluate(() => {
-    peer.replay = async event => {
-      runs.push(event);
-      return { status: 409, body: { error: "Scope changed" } };
-    };
-  });
-  await button("Send intent · READ").click();
-  await page.evaluate(() => window.loaded);
-  assert.match(await page.locator(".bc article").first().textContent(), /Scope changed/);
-  assert.equal(await page.evaluate(() => runs.length), 5);
+  assert.equal(await button("Send intent · READ").count(), 0);
+  assert.equal(await page.evaluate(() => runs.length), 3);
   await line.fill("private fixture");
   await consent.check();
   await button("Broadcast · TX").click();

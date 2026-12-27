@@ -12,7 +12,7 @@ const manifest = require(path.join(workspace, 'pages/capture/drive-inputs.json')
 const inputs = require(path.join(workspace, 'pages/capture/drive-inputs.js'));
 
 const risks = {
-  drive: 'READ', map: 'READ', refresh: 'READ', preferences: 'WRITES', adapters: 'READ',
+  refresh: 'READ', preferences: 'WRITES', adapters: 'READ',
   sweep: 'TX', bluetoothStart: 'TX', bluetoothStop: 'STOP', deepStart: 'READ',
   deepStop: 'STOP', savePath: 'WRITES', clearPath: 'WRITES',
 };
@@ -83,11 +83,9 @@ test('Sources belongs to Drive and every action resolves under its assigned clas
     assert.deepEqual(command.dangerClass, [risks[action]]);
     const current = { role: 'viewer', context: 'document', host: 'browser',
       capabilities: { fixture: true, local: true } };
-    assert.equal(!registry.reason(command.id, current), ['drive', 'map'].includes(action));
+    assert.ok(registry.reason(command.id, current));
     assert.equal(registry.reason(command.id, { ...current, role: 'operator' }), null);
-    if (!['drive', 'map'].includes(action)) {
-      assert.match(registry.reason(command.id, { ...current, role: 'operator', capabilities: {} }), /fixture/);
-    }
+    assert.match(registry.reason(command.id, { ...current, role: 'operator', capabilities: {} }), /fixture/);
   }
 });
 
@@ -191,7 +189,7 @@ test('offline shell exercises keyboard, consent, ownership, stale replies and ov
         assert.ok(await dialog.getByText('Cancel').evaluate(el => el === document.activeElement));
         await dialog.getByRole('button', { name }).click();
       };
-      assert.match(await root.innerText(), /Synthetic fixture/);
+      assert.match(await root.innerText(), /Offline preview/);
       await button('Refresh').focus();
       await key('Tab');
       assert.ok(await field('Demo A').evaluate(el => el.matches(':focus-visible')));
@@ -244,7 +242,7 @@ test('offline shell exercises keyboard, consent, ownership, stale replies and ov
         'Shared', 'Console', 'Survey', 'Receiver use', 'Unplaced 4', 'owner-authorized']) {
         assert.ok(text.includes(word), word);
       }
-      await button('Drive').focus();
+      await button('Refresh').focus();
       await page.evaluate(() => { document.querySelector('main').scrollTop = 0; });
       await fits();
       const proof = await page.screenshot();
@@ -279,10 +277,8 @@ test('offline shell exercises keyboard, consent, ownership, stale replies and ov
       assert.equal(await root.getByRole('dialog').count(), 0);
       await page.evaluate(() => { window.delay = false; window.fail = true; });
       await button('Refresh').click();
-      assert.match(await root.innerText(), /Fixture request failed/);
-      await button('Map').click();
-      assert.deepEqual(await page.evaluate(() => events.at(-1)),
-        { type: 'navigate', page: 'map', documentId: 'inputs', revision: 11 });
+      assert.match(await root.innerText(), /Preview request failed/);
+      assert.equal(await button('Map').count(), 0);
       await page.evaluate(() => view.destroy());
       assert.equal(await root.innerText(), '');
       return proof;

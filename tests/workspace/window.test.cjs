@@ -42,8 +42,7 @@ test("the registry restricts Quit by host and ending work by role, review area a
   assert.ok(registry.reason("window.quit", { ...state, host: "browser" }));
   assert.equal(registry.reason("window.quit", { ...state, host: "qtwebengine" }), null);
   assert.equal(registry.reason("window.quit", { ...state, role: "viewer" }), null);
-  assert.equal(registry.resolve({ ...event, id: "window.backup" },
-    { ...state, context: "startup" }).confirmation, "required");
+  assert.ok(registry.reason("window.backup", state));
 });
 
 test("close decisions copy work and reject partial or malformed replies", () => {
@@ -86,11 +85,8 @@ test("offline shell handles busy and native close, focus, failure, host changes 
   const browser = await chromium.launch({ channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
   t.after(() => browser.close());
-  const frame = JSON.parse(read("kit/frame.json"));
-  // The window adds Quit only when the frame opens a File menu.
-  frame.commands.unshift(commands.find(command => command.id === "window.backup"));
   const html = read("shell.html").replace(/<link .*?>|<script defer.*?<\/script>/g, "")
-    .replace("{{ frame | tojson }}", JSON.stringify(frame))
+    .replace("{{ frame | tojson }}", read("kit/frame.json"))
     .replace("{% if standalone %} data-standalone{% endif %}", " data-workspace");
   let proof;
   for (const mode of ["dark", "light", "forced", "zoom"]) {
@@ -167,10 +163,8 @@ test("offline shell handles busy and native close, focus, failure, host changes 
 
       assert.equal(await page.title(), "Cyber Controller v1.0");
       await key("F10");
-      await key("ArrowDown");
-      await key("ArrowUp");
-      assert.equal(await page.evaluate(() => document.activeElement.dataset.command), "window.quit");
-      await key("Enter");
+      await focus("Run");
+      await key("Control+q");
       await focus("Keep the app open");
       await fit();
       await key("Shift+Tab");
@@ -192,7 +186,7 @@ test("offline shell handles busy and native close, focus, failure, host changes 
       await key("Escape");
       await focus("Keep the app open");
       await key("Escape");
-      await focus("File");
+      await focus("Run");
       assert.deepEqual(await calls(), [["status", {}], ["request", {}], ["dismiss", {}]]);
 
       await page.locator("#warnings").focus();
@@ -268,10 +262,9 @@ test("offline shell handles busy and native close, focus, failure, host changes 
       await page.locator("#document [role=tab]").first().focus();
       await key("ArrowRight");
       await focus("Files");
-      assert.deepEqual(await page.evaluate(() => peers), ["window.larger", "window.smaller", "window.setup", "inventory.scan"]);
-      await page.evaluate(() => view.invoke("window.send"));
+      assert.deepEqual(await page.evaluate(() => peers), ["window.larger", "window.smaller", "inventory.scan"]);
       await page.evaluate(() => view.invoke("window.record"));
-      assert.deepEqual(await page.evaluate(() => peers.slice(-2)), ["window.send", "window.record"]);
+      assert.equal(await page.evaluate(() => peers.at(-1)), "window.record");
       for (const [kind, label] of [["fresh", "Fresh start"], ["authorized", "Authorized Use Only"],
         ["update", "Update didn't finish"], ["failed", "Send Error"], ["offline", "No Connection"],
         ["confirm", "Confirm dangerous command"]]) {
@@ -279,21 +272,15 @@ test("offline shell handles busy and native close, focus, failure, host changes 
         assert.equal(await dialog.locator("h2").textContent(), label);
         await key("Escape");
       }
-      for (const selector of ["input", "[data-terminal]"]) {
-        await page.locator("#document").locator(selector).focus();
+      for (const selector of ["#document input", "#document [data-terminal]"]) {
+        await page.locator(selector).focus();
         await key("Control+q");
         assert.equal(await dialog.isVisible(), false);
       }
       await page.evaluate(() => view.showNotice({ kind: "configuration", text: "Newer settings found." }));
       await focus("Keep & Continue");
-      await button("Back up").click();
-      await focus("Go back");
-      await key("Escape");
+      assert.equal(await button("Back up").count(), 0);
       await button("Keep & Continue").click();
-      await page.evaluate(() => view.showNotice({ kind: "configuration", text: "Newer settings found." }));
-      await button("Back up").click();
-      await button("Back up").click();
-      assert.equal(await page.evaluate(() => peers.at(-1)), "window.backup");
 
       await page.evaluate(() => { responses.request = { ...responses.status, may_close: true }; });
       await page.locator("#warnings").focus();

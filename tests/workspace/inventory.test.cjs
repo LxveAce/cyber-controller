@@ -11,7 +11,7 @@ const manifest = require(path.join(workspace, 'pages/devices/inventory.json'));
 const catalog = {
   pages: ['inventory'], roles: ['operator', 'viewer'], contexts: ['document'],
   handlers: ['inventory.scan', 'inventory.connect', 'inventory.disconnect',
-    'inventory.terminal', 'inventory.passive', 'inventory.board', 'inventory.aside'],
+    'inventory.terminal', 'inventory.passive', 'inventory.aside'],
   capabilities: [],
 };
 const snapshot = { version: manifest.version, revision: 'sample', commands: manifest.commands, disabled: {} };
@@ -71,14 +71,12 @@ test('a lost Web connection keeps the warning about a probe that met a gate', ()
   assert.match(receipt, /disconnected/i);
 });
 
-test('connection and board results distinguish uncertainty, wrong port, cancellation and capacity', () => {
+test('connection results distinguish uncertainty and the wrong port', () => {
   const reply = { port: receiver.port, status: 'connected', probe: { sent: null } };
   assert.match(inventory.result('connect', receiver.port, reply), /unknown/i);
   assert.match(inventory.result('connect', receiver.port, { ...reply, gate: {}, probe: { sent: 1 } }),
     /failed password attempt/i);
-  assert.match(inventory.result('board', busy.port, reply), /match/i);
-  assert.match(inventory.result('board', receiver.port, { ...reply, not_read: 'cancelled', said: true }), /reset/i);
-  assert.match(inventory.result('board', receiver.port, { ...reply, chip: 'Example', flash_mb: 4 }), /4 MB/);
+  assert.match(inventory.result('connect', busy.port, reply), /match/i);
 });
 
 test('offline shell, hot plug, actions, keyboard and overflow', async t => {
@@ -136,7 +134,6 @@ test('offline shell, hot plug, actions, keyboard and overflow', async t => {
             if (window.delay) return new Promise(resolve => { window.answer = resolve; });
             if (window.failure) throw { status: 409, error: 'Busy with maintenance' };
             const target = rows.find(d => d.port === body.port);
-            if (url === '/api/board') return { port: body.port, chip: 'Sample', flash_mb: 8 };
             target.connected = url === '/api/connect';
             return { port: body.port, status: target.connected ? 'connected' : 'disconnected', probe: null };
           },
@@ -186,8 +183,7 @@ test('offline shell, hot plug, actions, keyboard and overflow', async t => {
       assert.equal(await page.locator('#device').inputValue(), receiver.id);
       await button('Terminal').click();
       assert.deepEqual((await calls()).at(-1), ['terminal', { port: receiver.port }]);
-      await button('Read board').click();
-      assert.match(await page.locator('#document').innerText(), /8 MB/);
+      assert.equal(await button('Read board').count(), 0);
       await button('Scan Ports').focus();
       await page.keyboard.press('Enter');
       await button('Scan Ports').focus();
@@ -217,9 +213,9 @@ test('offline shell, hot plug, actions, keyboard and overflow', async t => {
       assert.deepEqual((await calls()).at(-1), ['/api/disconnect', { port: offline.port }]);
       await cell(receiver.name).click();
       await page.evaluate(() => { window.delay = true; });
-      await button('Read board').click();
+      await button('Disconnect · WRITES').click();
       await page.evaluate(() => change(rows.slice(0, 2), 5));
-      await page.evaluate(() => answer({ port: 'USB A', chip: 'Late answer' }));
+      await page.evaluate(() => answer({ port: 'USB A', error: 'Late answer' }));
       assert.doesNotMatch(await page.locator('#document').innerText(), /Late answer/);
       await cell(busy.name).click();
       await page.evaluate(() => view.filter('device.name == "missing"'));

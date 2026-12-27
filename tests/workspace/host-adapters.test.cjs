@@ -33,12 +33,7 @@ test("the approved kit module shares Quit and limits native selection to Qt oper
   assert.ok(routes.kit.includes(manifest.slug));
   assert.equal(manifest.version, routes.version);
   assert.equal(snapshot.commands.filter(item => item.label === "Quit").length, 1);
-  for (const id of ["host.pick", "host.pickFolder", "host.pickSave"]) {
-    const command = registry.commands.find(item => item.id === id);
-    assert.deepEqual(command.hosts, ["qtwebengine"]);
-    assert.deepEqual(command.roles, ["operator"]);
-    assert.deepEqual(command.outputs[0].redact, ["path"]);
-  }
+  assert.deepEqual(manifest.commands, []);
 });
 
 test("the native dialog titles and fallback kinds match the desktop picker contract", async () => {
@@ -126,11 +121,10 @@ test("one pending dialog per field, invalidated on disconnect, replacement or te
   }
 });
 
-test("browser, webview, denied, disabled and disconnected contexts never reach a native picker", async () => {
+test("browser, webview, denied and disconnected contexts never reach a native picker", async () => {
   let calls = 0;
-  const disabled = createRegistry({ ...snapshot, disabled: { "host.pick": "Access denied." } }, catalog);
   for (const overrides of [{ host: "browser" }, { host: "webview" }, { role: "viewer" },
-    { connected: false }, { registry: disabled }]) {
+    { connected: false }, { denied: true }]) {
     const { adapter } = setup(overrides, { pick(kind, reply) { ++calls; reply("private"); } });
     assert.equal((await adapter.choose()).state, "unavailable");
     assert.ok(adapter.field().reason);

@@ -25,7 +25,7 @@ test('Firmware owns the files pane and the registry protects every consequential
   const registry = createRegistry(snapshot, catalog);
   const current = { documentId: 'files', revision: 2, context: 'document', role: 'operator',
     host: 'browser', capabilities: {} };
-  assert.equal(manifest.commands.length, 19);
+  assert.equal(manifest.commands.length, 18);
   for (const item of manifest.commands) {
     assert.equal(item.page, 'firmware');
     const event = { documentId: 'files', revision: 2, registryRevision: 'sample', id: item.id,
@@ -199,11 +199,7 @@ test('offline shell exercises selections, all commands, consent, progress, acces
         .map(node => node.className || node.tagName)), []);
     };
 
-    assert.equal(await panel.locator('[data-action]').count(), manifest.commands.length);
-    await action('external').click();
-    await action('compare').click();
-    assert.deepEqual(await lastCall(), ['comparison', { name: 'baseline.bin', ref: 'backup-approved' }]);
-    assert.match(await panel.innerText(), /external.bin[\s\S]*0x20 to 0x24.*compatibility unknown/);
+    assert.equal(await action('external').count(), 0);
     await action('choose').click();
     await action('inspect').click();
     assert.deepEqual(await lastCall(), ['/api/firmware-files?inspect=1', 'firmware-approved']);
@@ -224,11 +220,10 @@ test('offline shell exercises selections, all commands, consent, progress, acces
     await layout();
     const png = await page.screenshot();
     await page.evaluate(() => { window.cancelPick = true; });
-    await action('external').click();
     await action('choose').click();
     assert.match(await panel.innerText(), /Selection cancelled/);
     assert.doesNotMatch(await panel.innerText(), /layout.uf2|external.bin|Changed ranges/);
-    for (const key of ['compare', 'inspect', 'keep']) assert.ok(await action(key).isDisabled());
+    for (const key of ['inspect', 'keep']) assert.ok(await action(key).isDisabled());
 
     await action('restore').click();
     await page.evaluate(() => change({ currentDevice: null }));

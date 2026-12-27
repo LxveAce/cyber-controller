@@ -145,20 +145,18 @@
       const button = add(parent, 'button', label, risk ? 'ws-danger' : '');
       button.type = 'button';
       button.onclick = () => invoke(id);
-      const navigation = key === 'drive' || key === 'map';
       function sync() {
         let blocked = current.registry.reason(id, access);
-        if (!blocked && navigation) blocked = !emit && 'Navigation unavailable.';
-        if (!blocked && !navigation) {
-          if (!simulate) blocked = 'Fixture controls unavailable.';
-          else if (pending && item.dangerClass[0] !== 'STOP') blocked = 'Wait for the fixture reply.';
+        if (!blocked) {
+          if (!simulate) blocked = 'Preview controls unavailable.';
+          else if (pending && item.dangerClass[0] !== 'STOP') blocked = 'Wait for the preview reply.';
           else blocked = reason();
         }
         button.disabled = !!blocked;
         button.title = blocked || '';
         button.setAttribute('aria-description', button.title);
       }
-      commands.set(id, { button, item, request, consequence, sync, navigation, key });
+      commands.set(id, { button, item, request, consequence, sync, key });
       sync();
     }
 
@@ -170,7 +168,7 @@
     function invoke(id) {
       const control = commands.get(id);
       if (!control || destroyed || dialog) return;
-      const { button, item, request, consequence, sync, navigation, key } = control;
+      const { button, item, request, consequence, sync } = control;
       sync();
       if (button.disabled) return;
       const { registry, revision } = current;
@@ -183,7 +181,6 @@
         notice.textContent = error.message;
         return;
       }
-      if (navigation) return emit({ type: 'navigate', page: key, documentId, revision });
       if (item.confirmation === 'none') return submit(event, control);
       dialog = add(page, 'dialog');
       dialog.setAttribute('aria-label', 'Review ' + item.label);
@@ -194,7 +191,7 @@
         else doc.getElementById('stop-all').click();
       };
       add(dialog, 'h2', button.textContent);
-      add(dialog, 'p', join('Synthetic fixture', 'Revision ' + revision, consequence));
+      add(dialog, 'p', join('Offline preview', 'Revision ' + revision, consequence));
       const masked = item.outputs.flatMap(output => output.redact);
       for (const [name, value] of Object.entries(event.request)) {
         add(dialog, 'div', join(name.replaceAll('_', ' '), masked.includes(name) ? 'Private' : String(value)));
@@ -217,18 +214,18 @@
       pending = event;
       syncButtons();
       const label = control.button.textContent;
-      notice.textContent = join(label, 'Waiting for fixture reply');
+      notice.textContent = join(label, 'Waiting for preview reply');
       try {
         const reply = await simulate(event);
         if (pending !== event) return;
         if (reply?.fixture?.synthetic !== true || !reply.fixture.drive || reply.ok !== true) {
-          notice.textContent = join(label, reply?.ok === false ? 'Fixture request failed.' :
+          notice.textContent = join(label, reply?.ok === false ? 'Preview request failed.' :
             'Result unknown. Refresh to check.');
           return;
         }
         if (control.key === 'preferences') draft = null;
         render(reply.fixture);
-        notice.textContent = join('Synthetic fixture', label, control.key === 'preferences'
+        notice.textContent = join('Offline preview', label, control.key === 'preferences'
           ? 'Saved for the next drive.' : 'Updated.');
       } catch {
         if (pending === event) notice.textContent = join(label, 'Result unknown. Refresh to check.');
@@ -415,14 +412,13 @@
       commands.clear();
       body.replaceChildren();
       const { role, registry, host, denied, connected } = current;
-      const allowed = registry?.commands.some(c => c.id === 'drive-inputs.drive' &&
-        c.roles.includes(role) && c.hosts.includes(host));
+      const allowed = registry && ['operator', 'viewer'].includes(role) && ['browser', 'webview', 'qtwebengine'].includes(host);
       if (denied || current.status === 'denied' || !allowed || fixture?.synthetic !== true || !fixture.drive) {
         selected.clear();
         draft = null;
         notice.textContent = denied || current.status === 'denied' || !allowed ? 'Access denied. Sign in again.' :
           current.status === 'loading' ? 'Loading Drive inputs.' :
-            'Drive inputs unavailable. Load a synthetic fixture.';
+            'Drive inputs are unavailable here. Open Drive to check recording sources.';
         return;
       }
       const { drive, hostradio = {}, prefs } = fixture;
@@ -434,11 +430,9 @@
       if (role !== 'operator') draft = null;
       const title = add(body, 'div', '', 'di-line di-heading');
       add(title, 'h2', 'Sources');
-      add(title, 'span', join('Synthetic fixture', 'No device activity',
+      add(title, 'span', join('Offline preview', 'No device activity',
         role === 'viewer' && 'Read only', stale && 'Stale snapshot. Reconnect to refresh.'),
       'ws-warning');
-      command(title, 'drive');
-      command(title, 'map');
       add(body, 'p', 'Lawful, owner-authorized use only. Selected boards share one GPS and one recording. ' +
         'Passive beacon logging excludes deauthentication and payload capture.', 'di-warning ws-warning');
       const layout = add(body, 'div', '', 'di-layout');

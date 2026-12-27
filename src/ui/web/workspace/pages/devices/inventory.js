@@ -51,23 +51,6 @@
 
   function result(action, port, reply) {
     if (reply?.port !== port) return 'No matching result. Check the port and scan again.';
-    if (action === 'board') {
-      if (!reply.not_read && reply.chip?.trim()) {
-        const size = Number.isSafeInteger(reply.flash_mb) && reply.flash_mb > 0
-          ? reply.flash_mb + ' MB' : 'unknown';
-        return 'Chip · ' + reply.chip + ' · Flash capacity ' + size;
-      }
-      const reset = ' Press reset before using the board again.';
-      const messages = {
-        'no port': 'Could not open the port.',
-        'no answer': 'No answer. Check the cable and port, then hold BOOT while retrying.',
-        'no tool': 'Could not start esptool.',
-        'unknown chip': 'The chip was not recognized.',
-        cancelled: 'Board read cancelled.' + (reply.said ? reset : ''),
-        ended: 'Board read timed out.' + reset,
-      };
-      return messages[reply.not_read] || 'Could not read the chip. Check the selected port.';
-    }
     if (reply.unknown) {
       const warning = action === 'connect' ? ' If automatic identification was enabled, ' +
         'an identification command may have been sent. It could count as a failed password attempt.' : '';
@@ -166,12 +149,6 @@
     const facts = add(details, 'div');
     const work = add(details, 'div', 'inv-line ws-warning');
     const aside = command(details, 'aside');
-    const inspection = add(details, 'div', 'inv-inspect');
-    const read = command(inspection, 'board');
-    const note = add(inspection, 'p', 'ws-secondary',
-      'Checks chip and flash capacity once. Disconnects the app from this port. Writes nothing to flash.');
-    const boardResult = add(inspection, 'div');
-    boardResult.setAttribute('role', 'status');
 
     for (const [pane, label] of [['list', 'Devices'], ['details', 'Selected Device']]) {
       const b = add(tabs, 'button', '', label);
@@ -192,7 +169,6 @@
     function showDevice(d) {
       facts.replaceChildren();
       work.textContent = '';
-      inspection.hidden = !d;
       title.textContent = d ? d.port + ' · ' + (d.name || d.firmware || 'Device') : 'None selected';
       if (!d) {
         add(facts, 'p', 'inv-line ws-secondary', status === 'denied'
@@ -265,7 +241,7 @@
         const why = reason(action, d);
         button.disabled = !!why;
         button.title = why || '';
-        button.setAttribute('aria-description', why || (button === read ? note.textContent : item.label));
+        button.setAttribute('aria-description', why || item.label);
       }
       hint.textContent = reason('passive', d) || 'Enter or double-click starts passive capture on ' + d.port + '.';
       info.replaceChildren();
@@ -282,7 +258,7 @@
       if (port === selected) return;
       pending = null;
       selected = port;
-      boardResult.textContent = message.textContent = '';
+      message.textContent = '';
       const d = devices.get(port);
       send('deviceChanged', { deviceId: d?.id ?? port ?? null, port: port ?? null });
     }
@@ -296,7 +272,7 @@
       select(undefined);
       snapshot = { ...snapshot, safety: null, pool: null, systemHealth: null, devices: [] };
       status = 'denied';
-      warning.textContent = message.textContent = boardResult.textContent = '';
+      warning.textContent = message.textContent = '';
       notice.textContent = 'Access denied. Sign in again.';
       render();
     }
@@ -400,7 +376,7 @@
           next.revision <= snapshot.revision) return;
       snapshot = { ...snapshot, ...next, safety: next.safety };
       pending = null;
-      boardResult.textContent = message.textContent = '';
+      message.textContent = '';
       if (next.denied) return clearAccess();
       if (next.connected === false) {
         generation++;
@@ -436,7 +412,7 @@
         message.textContent = '';
         return refresh();
       }
-      const output = action === 'board' ? boardResult : message;
+      const output = message;
       const live = () => pending === event && !destroyed && selected === port;
       pending = event;
       output.setAttribute('role', 'status');
@@ -467,7 +443,7 @@
           return;
         }
         const paths = { connect: '/api/connect', disconnect: '/api/disconnect',
-          board: '/api/board', aside: '/api/arm/remove-warning' };
+          aside: '/api/arm/remove-warning' };
         const reply = await post(paths[action], request);
         if (!live()) return;
         output.textContent = result(action, port, reply);

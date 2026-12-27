@@ -4,7 +4,7 @@
   const catalog = {
     pages: ["inventory"], roles: ["operator", "viewer"], capabilities: [],
     contexts: ["filePath", "folderPath", "savePath", "tray"],
-    handlers: ["host.pick", "host.pickFolder", "host.pickSave", "host.show"],
+    handlers: [],
   };
   const hostNames = { webview: "pywebview", qtwebengine: "QtWebEngine", browser: "Browser" };
   function isDesktop(host) {
@@ -51,8 +51,9 @@
       const { mode, kind } = current.picker;
       if (!Object.hasOwn(slots, mode)) throw new TypeError("Unknown picker mode");
       const slot = slots[mode];
-      const blocked = reason("host." + slot, mode + "Path") ||
-        (typeof win.ccbridge?.[slot] !== "function" ? "Native dialog unavailable." : null);
+      const blocked = destroyed || current.connected !== true ? "Host disconnected. Reconnect to continue." :
+        current.host !== "qtwebengine" || current.role !== "operator" || current.denied ? "Picker unavailable." :
+          typeof win.ccbridge?.[slot] !== "function" ? "Native dialog unavailable." : null;
       return { title: pickerTitle(mode, kind), slot, reason: blocked, busy: !!pending };
     }
 
@@ -62,10 +63,6 @@
         ...(state === "selected" ? { path } : {}) });
       const { slot, title, reason: blocked } = field();
       if (blocked || pending) return Promise.resolve(result(blocked ? "unavailable" : "busy"));
-      const command = resolve("host." + slot, picker.mode + "Path");
-      if (command.handler !== "host." + slot || command.confirmation !== "none") {
-        return Promise.resolve(result("unavailable"));
-      }
       const bridge = win.ccbridge;
       const kind = picker.kind || "";
       const args = slot === "pickSave" ? [title, suggestedName(picker.suggested)] :
@@ -106,8 +103,9 @@
     function tray(action) {
       if (current.host !== "qtwebengine" || current.tray !== true) return;
       if (action === "Quit") return quit();
-      if ((action === "Show" || action === "click") && !reason("host.show", "tray")) {
-        return current.showWindow?.(resolve("host.show", "tray").id);
+      if ((action === "Show" || action === "click") && !destroyed && current.connected === true &&
+          !current.denied && catalog.roles.includes(current.role)) {
+        return current.showWindow?.();
       }
     }
 
@@ -234,20 +232,19 @@
       if (selection.hidden) input.value = "";
       else {
         const field = adapter.field();
-        const action = command("host." + field.slot);
         if (!sameField) input.value = picker.current || "";
         label.textContent = field.title;
         input.disabled = connected !== true;
         input.readOnly = field.busy;
-        browse.hidden = !action;
-        browse.textContent = action?.label || "";
+        browse.hidden = !qt;
+        browse.textContent = pickerTitle(picker.mode);
         browse.disabled = !!field.reason;
         browse.setAttribute("aria-disabled", String(field.busy || !!field.reason));
         if (field.busy) status.textContent = "Waiting for the dialog…";
         else if (input.disabled) status.textContent = "Path entry unavailable.";
-        else if (action && field.reason) status.textContent = field.reason + " Enter the path here.";
+        else if (qt && field.reason) status.textContent = field.reason + " Enter the path here.";
         else if (picker.mode === "save") status.textContent = "Choose a destination. Saving is a separate step.";
-        else status.textContent = action ? "Enter a local path or browse." : "Enter a local path.";
+        else status.textContent = qt ? "Enter a local path or browse." : "Enter a local path.";
       }
 
       details.replaceChildren();

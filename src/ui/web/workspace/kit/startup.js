@@ -1,8 +1,6 @@
 (function (global) {
   "use strict";
 
-  const acceptId = "startup.accept";
-
   function screen({ starting, startupError, first_run_due: due, first_run_text: text }) {
     if (startupError) return "failed";
     if (starting === true) return "starting";
@@ -12,9 +10,10 @@
   }
 
   async function acknowledge(current, event, signal) {
-    const command = current.registry.resolve(event, { ...current, context: "startup" });
-    if (command.id !== acceptId || command.handler !== acceptId || command.confirmation !== "required" ||
-        command.dangerClass.join() !== "WRITES" || screen(current) !== "notice") {
+    if (Object.keys(event).length !== 2 || !current.documentId || !Number.isSafeInteger(current.revision) ||
+        event.documentId !== current.documentId || event.revision !== current.revision ||
+        !["operator", "viewer"].includes(current.role) || current.denied ||
+        !["browser", "webview", "qtwebengine"].includes(current.host) || screen(current) !== "notice") {
       throw new Error("Acceptance unavailable.");
     }
     const token = current.csrf();
@@ -110,11 +109,9 @@
       if (state === "notice") {
         title.textContent = "Authorized use only";
         text.textContent = current.first_run_text;
-        const command = current.registry?.commands.find(item => item.id === acceptId);
-        const reason = !command ? "Acceptance unavailable. Reopen the workspace." :
-          current.registry.reason(acceptId, { ...current, context: "startup" }) ||
-          (!current.fetch || !current.csrf ? "Session unavailable. Reopen the workspace." : "");
-        accept.textContent = command?.label || "Accept";
+        const reason = !["operator", "viewer"].includes(current.role) || current.denied ||
+          !current.fetch || !current.csrf ? "Session unavailable. Reopen the workspace." : "";
+        accept.textContent = "Accept";
         accept.disabled = !!reason;
         consequence.textContent = "WRITES · Records your acceptance in local settings.";
         if (reason) report(reason);
@@ -140,9 +137,8 @@
 
     accept.onclick = async () => {
       if (pending || !dialog.open || actions.hidden || accept.disabled) return;
-      const { documentId, revision, registry } = current;
-      const event = Object.freeze({ id: acceptId, documentId, revision,
-        registryRevision: registry.revision, request: Object.freeze({}) });
+      const { documentId, revision } = current;
+      const event = Object.freeze({ documentId, revision });
       pending = new AbortController();
       const { signal } = pending;
       text.focus();

@@ -24,16 +24,6 @@
   "review": "The dialog receives a frozen registry event, descriptor, validity check, opener and optional consequence. Revalidate before accepting. The dock never executes a request.",
   "commands": [
     {
-      "id": "terminal.send", "label": "Send", "page": "inventory",
-      "menuPath": ["Run", "Send serial command"], "shortcut": null,
-      "dangerClass": ["TX", "WRITES"], "qualifiers": [],
-      "prerequisites": [{"capability": "serial", "equals": true, "reason": "Serial input unavailable."}],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["terminal"], "handler": "terminal.serial",
-      "requestSchema": {"bindingId": "string", "device": "string", "port": "string", "line": "string"},
-      "confirmation": "required", "outputs": [{"type": "serial_output", "redact": ["line"]}]
-    },
-    {
       "id": "terminal.run", "label": "Run", "page": "inventory",
       "menuPath": ["Run", "Run host command"], "shortcut": null,
       "dangerClass": ["ADMIN"], "qualifiers": [],

@@ -8,11 +8,10 @@ const workspace = path.resolve(__dirname, '../../src/ui/web/workspace');
 const protection = require(path.join(workspace, 'pages/devices/protection.js'));
 const manifest = require(path.join(workspace, 'pages/devices/protection.json'));
 const { createRegistry } = require(path.join(workspace, 'kit/registry.js'));
-const folders = require(path.join(workspace, 'kit/host-adapters.json')).commands.find(c => c.id === 'host.pickFolder');
-const snapshot = { version: manifest.version, revision: 'sample', commands: [...manifest.commands, folders], disabled: {} };
+const snapshot = { version: manifest.version, revision: 'sample', commands: manifest.commands, disabled: {} };
 const catalog = {
   pages: ['protection', 'inventory'], contexts: ['document', 'folderPath'], roles: ['operator', 'viewer'],
-  handlers: ['protection.ordinary', 'protection.steps', 'protection.setup', 'protection.provision', 'host.pickFolder'],
+  handlers: ['protection.steps', 'protection.provision'],
   capabilities: [],
 };
 const local = { role: 'operator', host: 'qtwebengine', connected: true, madeHere: true, localOnly: true,
@@ -28,9 +27,9 @@ test('registry keeps setup and provisioning separate and restricts each action t
     assert.equal(item.handler, item.id);
     assert.equal(item.confirmation, item.dangerClass.includes('READ') ? 'none' : 'required');
   }
-  const setup = { id: 'protection.setup', registryRevision: registry.revision,
+  const setup = { id: 'protection.steps', registryRevision: registry.revision,
     documentId: local.documentId, revision: 1, request: {} };
-  assert.deepEqual(registry.resolve(setup, local).dangerClass, ['ADMIN']);
+  assert.deepEqual(registry.resolve(setup, local).dangerClass, ['READ']);
   assert.throws(() => registry.resolve({ ...setup, revision: 0 }, local), /stale/);
   assert.throws(() => registry.resolve({ ...setup, id: 'protection.provision' }, local), /request/);
   const provision = registry.commands.find(c => c.id === 'protection.provision');
@@ -150,13 +149,11 @@ test('offline workspace reviews, refusals, keyboard and overflow', async t => {
     assert.match(await status(), /this computer/);
     assert.equal(await setup.isDisabled(), true);
     await change({ role: 'viewer', firmware: 'private selection' });
-    assert.match(await area.innerText(), /Access denied/);
+    assert.match(await area.innerText(), /operator access/);
     assert.doesNotMatch(await area.textContent(), /private selection/);
     await change({ authenticationRequired: true });
     assert.equal(await area.getByRole('link').getAttribute('href'), '/work/devices/inventory?pane=identity');
-    await button('Continue with ordinary flash').click();
-    assert.deepEqual(await page.evaluate(() => events.map(e => e.choice)), ['ordinary']);
-    await change({});
+    assert.equal(await button('Continue with ordinary flash').count(), 0);
     await button('Cancel').click();
     assert.match(await status(), /Cancelled/);
     await change({});

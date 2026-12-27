@@ -216,12 +216,8 @@ test("offline shell handles keyboard edits, replacement devices and stale result
     await page.evaluate(() => view.ready);
     assert.match(await dialog.innerText(), /session only/);
     await page.keyboard.press("Escape");
-    await field("Touch mode").selectOption("on");
-    await button("Save touch mode · WRITES").click();
-    await confirm();
-    await page.evaluate(() => view.ready);
-    assert.deepEqual(await page.evaluate(() => [workspaceState.state.density, workspaceState.state.history,
-      Object.hasOwn(workspaceState.state, "mode")]), ["touch", ["saved"], false]);
+    assert.equal(await field("Touch mode").count(), 0);
+    assert.equal(await page.evaluate(() => workspaceState.state.density), "compact");
     await bounds(page);
     await page.evaluate(async () => {
       const { vault } = saved;

@@ -70,7 +70,7 @@
       const stale = connected === false || status === 'stale';
       const title = add(page, 'div', '', 'di-line di-title');
       add(title, 'h3', 'Recording preferences');
-      add(title, 'span', 'Synthetic fixture · No device activity', 'ws-secondary');
+      add(title, 'span', 'Offline preview · No device activity', 'ws-secondary');
       const undo = add(title, 'button', 'Undo pending changes');
       undo.type = 'button';
       const session = fixture.drive.session;

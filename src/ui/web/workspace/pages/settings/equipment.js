@@ -1,18 +1,18 @@
 (function (root, factory) {
   "use strict";
   if (typeof module === "object" && module.exports) {
-    module.exports = factory(require("../../kit/persistence.js"), require("../../kit/startup.js"));
+    module.exports = factory(require("../../kit/startup.js"));
   } else {
-    root.CCEquipment = factory(root.CCPersistence, root.CCStartup);
+    root.CCEquipment = factory(root.CCStartup);
   }
-})(globalThis, function (persistence, startup) {
+})(globalThis, function (startup) {
   "use strict";
 
   const catalog = {
     pages: ["preferences", "access"], contexts: ["document", "startup"], roles: ["operator", "viewer"],
     capabilities: ["local", "picker"],
-    handlers: ["reload", "choose", "full", "apply", "browse", "reset", "save", "touch", "token"]
-      .map(name => "equipment." + name).concat("startup.accept")
+    handlers: ["reload", "choose", "full", "apply", "browse", "reset", "save", "token"]
+      .map(name => "equipment." + name)
   };
   const firmwares = {
     marauder: "ESP32 Marauder", ghostesp: "GhostESP", bruce: "Bruce", halehound: "HaleHound",
@@ -90,7 +90,7 @@
     const { signal } = lifetime;
     const csrf = () => typeof context.csrf === "function" ? context.csrf() : context.csrf;
     let ready = Promise.resolve();
-    let dialog, store, workspace, original, selection, notice;
+    let dialog, original, selection, notice;
     let picker = 0;
 
     function add(parent, tag, words = "", style = "") {
@@ -109,7 +109,6 @@
       destroy() {
         lifetime.abort();
         close();
-        store?.destroy();
         notice?.destroy();
         page.remove();
       }
@@ -311,33 +310,6 @@
     }
     for (const field of [serial, flash, folder]) field.oninput = edited;
 
-    const display = section(right, "Interface");
-    const touch = input(display, "Touch mode", [["auto", "Auto (detect a touchscreen)"],
-      ["on", "On (touch-sized controls)"], ["off", "Off (pointer-sized controls)"]]);
-    add(display, "p", "Auto checks this screen when you save. The workspace keeps the resulting density.", "ws-secondary");
-    const saveTouch = command(row(display), "touch", (item, request) => {
-      review(item, request, item.label, ["Set workspace density to " + request.density + "?"], () => {
-        ready = changeDensity(request.density);
-      });
-    }, () => ({ density: touch.value === "on" || (touch.value === "auto" &&
-      doc.defaultView.matchMedia("(any-pointer: coarse)").matches) ? "touch" : "default" }));
-    store = persistence.mount(display, { ...context, csrf: csrf() });
-
-    async function changeDensity(density) {
-      fields.disabled = reload.disabled = true;
-      try {
-        workspace = await store.save({ ...workspace.state, density });
-        if (!workspace || signal.aborted) return;
-        const target = page.closest("[data-workspace]");
-        target.dataset.density = workspace.state.density;
-        doc.getElementById("workspace").dataset.density = workspace.state.density;
-      } catch {
-        saveTouch.disabled = true;
-      } finally {
-        fields.disabled = reload.disabled = false;
-      }
-    }
-
     const comm = section(right, "Cross-Communication");
     add(comm, "p", "Devices share one target pool. Discoveries with the same MAC address appear once. Sharing is always on.");
     add(comm, "p", "Ctrl+F · Search in Targets (listed shortcut only).", "ws-secondary");
@@ -367,7 +339,7 @@
     command(actions, "reset", (item, request) => {
       review(item, request, "Reset Settings", [
         "Replace unsaved loadout, baud rates and vault folder with defaults?",
-        "Save Settings to persist these changes. Touch mode, tokens and files stay unchanged."
+        "Save Settings to persist these changes. Tokens and files stay unchanged."
       ], () => {
         hydrate(defaults(original));
         edited();
@@ -490,13 +462,8 @@
       }
     }
 
-    async function load() {
-      const [state] = await Promise.all([store.load().catch(() => null), exchange("/api/settings")]);
-      if (signal.aborted) return;
-      workspace = state;
-      if (saveTouch) saveTouch.disabled = !state;
-      touch.disabled = !state;
-      if (state) touch.value = state.state.density === "touch" ? "on" : "off";
+    function load() {
+      return exchange("/api/settings");
     }
 
     ready = load();

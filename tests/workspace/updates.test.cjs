@@ -131,13 +131,9 @@ test("offline shell exercises the keyboard, dialogs, revisions and narrow layout
     assert.equal(await auto.isChecked(), false);
     await page.evaluate(() => { window.reply = () => data.offline; });
     await click("Check now");
-    await dialog.getByRole("checkbox", { name: /Don't show this again/ }).check();
-    await page.evaluate(() => { window.reply = (id, request) => ({ ok: true, updates: request }); });
+    assert.equal(await dialog.getByRole("checkbox").count(), 0);
     await confirm("OK");
-    await confirm("Hide offline warnings");
-    assert.deepEqual(await page.evaluate(() => calls.at(-1)), {
-      id: "updates.quiet", request: { offline_error_suppressed: true }
-    });
+    assert.equal(await page.evaluate(() => calls.at(-1).id), "updates.check");
     await page.evaluate(() => {
       view.update({ ...options, revision: 2, updates: { ...data.sample,
         install: { ...data.sample.install, phase: "idle", tag: null } } });
@@ -152,7 +148,7 @@ test("offline shell exercises the keyboard, dialogs, revisions and narrow layout
     assert.match(await dialog.innerText(), /Verification failed/);
     await confirm("OK");
     assert.deepEqual(await page.evaluate(() => calls.map(c => c.id)), [
-      "updates.auto", "updates.check", "updates.quiet", "updates.check", "updates.download"
+      "updates.auto", "updates.check", "updates.check", "updates.download"
     ]);
     assert.equal(await page.locator(".updates a").count(), 0);
     await page.evaluate(() => { window.reply = () => ({ ...data.sample.install, tag: "v2.6.0" }); });

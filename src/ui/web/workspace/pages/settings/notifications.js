@@ -20,8 +20,7 @@
     if (slug !== "notifications") throw Error("Invalid Notifications page.");
     return commands.createRegistry({ version, commands: items, revision: "notifications-v1", disabled: {} }, {
       pages: [slug], contexts: ["document"], roles: ["operator"], capabilities: [],
-      handlers: ["load", "save", "focus", "add", "replace", "remove", "preview", "upload",
-        "removeSound", "quiet", "resume"].map(name => slug + "." + name)
+      handlers: ["load", "save", "add", "replace", "remove", "quiet", "resume"].map(name => slug + "." + name)
     });
   }
 
@@ -167,9 +166,8 @@
       signal.throwIfAborted();
       const init = { method, signal, credentials: "same-origin", cache: "no-store", redirect: "error" };
       if (method !== "GET") {
-        const wav = path.startsWith("sounds?");
-        init.headers = { "X-CSRF-Token": context.csrf, "Content-Type": wav ? "audio/wav" : "application/json" };
-        init.body = wav ? data : JSON.stringify(data);
+        init.headers = { "X-CSRF-Token": context.csrf, "Content-Type": "application/json" };
+        init.body = JSON.stringify(data);
       }
       const response = await context.fetch("/api/alerts/" + path, init);
       if ([401, 403].includes(response.status)) throw Error("Access denied.");
@@ -286,26 +284,6 @@
       });
     }
 
-    function preview(parent, choice, label) {
-      const control = command(parent, "preview", async () => {
-        const tone = choice();
-        const volume = fields.volume.value;
-        try {
-          resolve("preview", { tone, volume });
-          if (quiet?.quiet_hours_until) return report("Wait until quiet hours end before previewing.", true);
-          if (quiet?.quiet) return report("Resume notifications before previewing.", true);
-          if (tone === "silent" || !fields.tones.checked || volume === "off") {
-            return report("Choose an audible tone and turn on Sounds and Volume.", true);
-          }
-          await banner.preview(tone, volume);
-          if (!signal.aborted) report("Preview · " + label);
-        } catch (error) {
-          if (!signal.aborted) report(error.message || "Sound unavailable.", true);
-        }
-      }, !banner?.preview && "Sound preview unavailable in this host.");
-      control.setAttribute("aria-label", "Preview " + label);
-    }
-
     function toneOptions(row, selected) {
       const { tone, fallback } = row;
       tone.replaceChildren();
@@ -349,7 +327,6 @@
         const fallback = defaults.get(key) || "blip";
         const row = { key, label, selected, tone, muted, fallback };
         toneOptions(row, prefs.sounds[key] || "");
-        preview(line, () => tone.value || fallback, label);
         return row;
       });
       parent.onchange = () => {
@@ -491,39 +468,9 @@
       return rows;
     }
 
-    async function refreshSounds(removed) {
-      clips = await readSounds();
-      for (const row of rows) {
-        toneOptions(row, removed && row.tone.value === "my:" + removed ? "" : row.tone.value);
-      }
-      drawSounds();
-    }
-
     function drawSounds() {
       panels.sounds.replaceChildren();
       const panel = group(panels.sounds, "My sounds · " + clips.length + "/20");
-      add(panel, "p", "Uncompressed WAV up to 2 MiB. The first six seconds play in mono.", "ws-secondary");
-      const line = add(panel, "div", "", "notice-line");
-      const input = add(line, "input");
-      input.type = "file";
-      input.accept = ".wav,audio/wav";
-      input.setAttribute("aria-label", "WAV clip");
-      command(line, "upload", () => {
-        const file = input.files[0];
-        if (!file || !/\.wav$/i.test(file.name) || !file.size || file.size > 2097152) {
-          return report("Choose a WAV up to 2 MiB.", true);
-        }
-        const name = file.name.slice(0, -4);
-        review("upload", { name, bytes: file.size }, "Add sound?", file.name + " · " + file.size + " bytes",
-          async () => {
-            const saved = await api("sounds?name=" + encodeURIComponent(name), "POST", file);
-            if (saved?.name !== name) throw Error();
-            await refreshSounds();
-            banner?.refresh?.();
-            report("Sound added.");
-            return panels.sounds.querySelector("input");
-          });
-      });
       for (const { name, used_by } of clips) {
         const row = add(panel, "div", "", "notice-line notice-entry");
         const text = add(row, "div");
@@ -531,21 +478,6 @@
         const labels = used_by.map(key => kinds.find(kind => kind.key === key)?.label || key);
         const usage = labels.length ? "Used by " + labels.join(", ") : "Unused";
         add(text, "p", usage, "ws-secondary ws-status");
-        preview(row, () => "my:" + name, name);
-        const remove = command(row, "removeSound", () => review("removeSound", { name },
-          "Remove this clip and restore its assignments to defaults?", name + " · " + usage, async () => {
-            const latest = (await readSounds()).find(clip => clip.name === name);
-            if (!latest || JSON.stringify(latest.used_by) !== JSON.stringify(used_by)) {
-              return report("Sound assignments changed. Reload preferences before removing this clip.", true);
-            }
-            const saved = await api("sounds/" + encodeURIComponent(name), "DELETE", {});
-            if (saved?.ok !== true) throw Error();
-            await refreshSounds(name);
-            banner?.refresh?.();
-            report("Sound removed. Its assignments now use defaults.");
-            return panels.sounds.querySelector("input");
-          }));
-        remove.setAttribute("aria-label", "Remove sound " + name + " · ERASES");
       }
     }
 
@@ -592,8 +524,7 @@
           event.isComposing || event.ctrlKey || event.metaKey || event.altKey ||
           event.target.closest("input, textarea, select, [contenteditable], [role=textbox]")) return;
       const key = event.key.toLowerCase();
-      if (key === "a" && !reason("focus")) {
-        resolve("focus");
+      if (key === "a") {
         panels.watch.querySelector("input").focus();
       } else if (key === "d" && event.target.dataset.command === "notifications.remove") {
         event.target.click();

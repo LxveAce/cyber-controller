@@ -14,7 +14,7 @@ const { createRouter } = require(path.join(root, 'kit/routes.js'));
 const catalog = {
   pages: ['library'], contexts: ['document'], roles: ['operator', 'viewer'],
   capabilities: ['madeHere', 'localOnly'],
-  handlers: ['files', 'trails', 'imports', 'logs', 'previous', 'next', 'file', 'eraseFile',
+  handlers: ['file', 'eraseFile',
     'resume', 'download', 'erase', 'browse', 'open', 'analyze', 'saveKML', 'saveGPX', 'saveGeoJSON',
     'list', 'snapshot', 'trail', 'saveTrail', 'choose', 'folder', 'import', 'clear', 'connect',
     'unlock', 'preview', 'refresh', 'disconnect'].map(key => 'library.' + key)
@@ -152,7 +152,7 @@ test('offline shell, keyboard, reviews, artifacts and responsive layout', async 
         }), true);
       };
       assert.match(await text(), /Synthetic data/);
-      await command('files').focus();
+      await host.getByRole('tab', { name: 'Files' }).focus();
       await key('Tab');
       assert.match(await active(), /North loop/);
       await key('Enter');
@@ -186,7 +186,7 @@ test('offline shell, keyboard, reviews, artifacts and responsive layout', async 
       await key('Control+Shift+F12');
       assert.equal(await dialog.count(), 0);
       await page.locator('#hide-results').click();
-      await command('files').focus();
+      await host.getByRole('tab', { name: 'Files' }).focus();
       await key('ArrowRight');
       assert.equal(await active(), 'Wardrive logs');
       await key('Tab');
@@ -206,7 +206,7 @@ test('offline shell, keyboard, reviews, artifacts and responsive layout', async 
       await key('Enter');
       assert.match(await text(), /Unknown file/);
       assert.equal(await command('saveKML').count(), 0);
-      await click('trails');
+      await host.getByRole('tab', { name: 'Drive trails' }).click();
       await click('list');
       await click('snapshot');
       assert.match(await text(), /2 of 10 GPS fixes/);
@@ -216,7 +216,7 @@ test('offline shell, keyboard, reviews, artifacts and responsive layout', async 
       await dialog.getByRole('button', { name: 'Replace trail', exact: true }).click();
       await click('trail');
       assert.equal(await host.getByLabel('Latitude, longitude').inputValue(), '1, 2\n3, 4');
-      await click('imports');
+      await host.getByRole('tab', { name: 'Import' }).click();
       await click('folder');
       assert.match(await text(), /Duplicate. Skipped/);
       assert.match(await text(), /Unsupported. Skipped/);
@@ -232,7 +232,7 @@ test('offline shell, keyboard, reviews, artifacts and responsive layout', async 
       await click('preview');
       assert.match(await text(), /Preview ready/);
       await click('disconnect');
-      await click('files');
+      await host.getByRole('tab', { name: 'Files' }).click();
       assert.equal(await summary.count(), 4);
       await page.evaluate(() => {
         document.body.dataset.density = 'touch';
@@ -242,18 +242,18 @@ test('offline shell, keyboard, reviews, artifacts and responsive layout', async 
       await summary.first().click();
       for (const width of [980, 640, 360]) {
         await page.setViewportSize({ width, height: 800 });
-        for (const tab of ['files', 'logs', 'trails', 'imports']) {
-          await click(tab);
+        for (const name of ['Files', 'Wardrive logs', 'Drive trails', 'Import']) {
+          await host.getByRole('tab', { name, exact: true }).click();
           await layout();
         }
       }
-      await click('files');
+      await host.getByRole('tab', { name: 'Files' }).click();
       await click('erase');
       await page.evaluate(() => view.update({ ...sample, revision: 3, role: 'viewer' }));
       assert.equal(await dialog.count(), 0);
       assert.equal(await host.locator('[data-command="library.erase"]').count(), 0);
       await page.evaluate(() => view.update(sample));
-      assert.equal(await command('imports').count(), 0);
+      assert.equal(await host.getByRole('tab', { name: 'Import' }).count(), 0);
       await page.evaluate(() => view.update({ ...sample, revision: 4, synthetic: false }));
       assert.doesNotMatch(await text(), /North loop/);
       await page.evaluate(() => {
@@ -263,10 +263,10 @@ test('offline shell, keyboard, reviews, artifacts and responsive layout', async 
         view.update({ ...sample, revision: 5, capabilities: {}, library: { sessions: { rows } } });
       });
       assert.equal(await summary.count(), 20);
-      await click('next');
+      await host.getByRole('button', { name: 'Next', exact: true }).click();
       assert.equal(await summary.count(), 1);
       assert.match(await active(), /Sample 20/);
-      await click('previous');
+      await host.getByRole('button', { name: 'Previous', exact: true }).click();
       await key('Enter');
       assert.equal(await command('eraseFile').isDisabled(), true);
       await page.evaluate(() => view.update({ ...sample, revision: 6, role: 'unrecognized' }));

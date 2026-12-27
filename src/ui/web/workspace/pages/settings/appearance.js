@@ -11,7 +11,7 @@
   const catalog = {
     pages: ["appearance"], contexts: ["appearance"], roles: ["operator", "viewer"],
     capabilities: ["picker"],
-    handlers: ["reload", "save", "preferences", "folders", "edit", "browse", "folder"]
+    handlers: ["reload", "save", "folders", "edit", "browse", "folder"]
       .map(name => "appearance." + name)
   };
   const workspaces = { new: "New workspace", legacy: "Previous workspace" };
@@ -365,10 +365,8 @@
     const ready = Promise.all([exchange(), reason("folders") ? null : folders()]);
     const serial = section("Serial Defaults");
     add(serial, "p", "Choose the default port and speed in Preferences. Saving a port does not connect to it.");
-    const preferences = command(serial, "preferences", () => {
-      resolve("preferences");
-      context.navigate(context.router.resolve("/work/settings/preferences").href);
-    });
+    const preferences = add(serial, "button", "Preferences");
+    preferences.onclick = () => context.navigate(context.router.resolve("/work/settings/preferences").href);
     if (!context.navigate) {
       preferences.disabled = true;
       add(serial, "p", "Navigation unavailable.", "ws-warning");
