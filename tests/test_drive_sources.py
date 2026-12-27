@@ -15,6 +15,7 @@ from src.core.field.hub import FieldHub
 from src.core.field.mesh import MeshPacket, MeshPeer
 from src.core.field.observation import FrameEvent, Observation
 from src.core.field.source import SourceRef
+from tests.test_drive_api import drive as drive
 
 NAMES = ("hostradio", "boards", "scanners", "aircraft", "lora")
 FAMILIES = {"host_wifi", "host_ble", "deepscan", "board", "qm_node", "qm_file",
@@ -157,3 +158,35 @@ def test_missing_handler_refuses_before_acquiring_inputs(context, monkeypatch):
         drive.start({"sources": ["extra"]})
     context.service("other_service").start.assert_not_called()
     assert not context.service("drive_store").list()
+
+
+def test_routes_follow_sources(drive, monkeypatch):
+    client, _, services = drive
+    url = "/api/drive/sessions"
+    request = {"sources": ["extra"], "extra": {"option": True}}
+    start = Mock()
+    start.return_value.to_json.return_value = {"ok": True}
+    monkeypatch.setattr(services["drive"], "start", start)
+    services["other_service"] = SimpleNamespace(status=lambda: {"ready": True})
+    assert client.post(url, json=request).status_code == 400
+    assert "extra" not in client.get("/api/drive/hardware").json
+    declare(monkeypatch, extra())
+    assert client.post(url, json=request).json == {"ok": True}
+    assert client.post(url, json=dict(request, extra={"other": True})).status_code == 403
+    start.assert_called_once_with(request)
+    assert client.get("/api/drive/hardware").json["extra"] == {"ready": True}
+
+
+@pytest.mark.parametrize("name,key,valid,invalid", [
+    ("scanners", "country", "01", ""),
+    ("lora", "country", "", "01"),
+    ("hostradio", "log_hidden", False, 1),
+])
+def test_review_validation(drive, name, key, valid, invalid):
+    client, _, _ = drive
+    url = "/api/drive/preflight"
+    data = {"sources": ["boards"], name: {key: valid}}
+    response = client.post(url, json=data)
+    assert response.json["requested"][name][key] == valid
+    data[name][key] = invalid
+    assert client.post(url, json=data).status_code == 400

@@ -13,26 +13,18 @@ from src.core.aircraft.files import write_drive_files
 from src.core.drive import exports, report
 from src.core.drive.board_feed import BoardsUnavailable, session_ports
 from src.core.drive.recorder import DriveRecorder, IgnoreList
-from src.core.drive.service import SOURCE_NAMES, StartKept, StartUncertain, saved_boards
+from src.core.drive.service import StartKept, StartUncertain, saved_boards
+from src.core.field import drive_sources
 from src.core.field.codec import Page, boolean, choice, identifier, integer, text
 from src.core.lora.files import write_mesh_files
 
 from . import gate_api
 from .field_wiring import admit_upload
 
-_HARDWARE = (*SOURCE_NAMES, "position", "host_ble", "deepscan", "receiver_owner", "sdr", "listen")
+_OTHER_HARDWARE = ("position", "host_ble", "deepscan", "receiver_owner", "sdr", "listen")
 _LIMITS = {"part_rows", "rssi_step", "relog_meters", "relog_seconds"}
 _DRIVE = {"row_policy", "ignore", *_LIMITS}
 _GPS = {"source", "gpsd_host", "gpsd_port"}
-_SOURCE_OPTIONS = {
-    "boards": set(),
-    "scanners": {"country", "bands", "ble"},
-    "aircraft": {"source", "max_range_km"},
-    "lora": {"country", "networks", "lorawan"},
-    "hostradio": {"wifi", "ble", "deep_scan", "deep_scan_plan", "wifi_pause", "min_rssi",
-                  "wifi_bands", "ble_random", "ble_interval", "log_hidden", "power_guard",
-                  "direct_scan"},
-}
 
 
 def _respond(view):
@@ -226,7 +218,7 @@ def register(app, ctx):
             current, stopping = warning_recorder(ctx)
             if current is None:
                 return dict(session_id=None, stopping=False, warnings=[], recovery=None, quiet=None)
-            watch = _status("alert_watch", ctx.service("alert_watch"))
+            watch = _status(drive_sources.WATCH, ctx.service(drive_sources.WATCH))
             return dict(session_id=current.session.id, stopping=stopping,
                         quiet=watch.get("quiet") if isinstance(watch, dict) else None,
                         quiet_hours_until=watch.get("quiet_hours_until") if isinstance(watch, dict) else None,
@@ -244,22 +236,24 @@ def register(app, ctx):
     @ctx.requires_csrf
     @_respond
     def drive_review():
-        fields = {
-            "drive": {"ignore", "row_policy", "part_rows"},
-            "scanners": {"country"}, "lora": {"country"}, "hostradio": {"log_hidden"},
-        }
-        data = _body({"sources", *fields})
+        reviewed = drive_sources.reviewed()
+        data = _body({"sources", "drive", *(spec.name for spec in reviewed)})
         if not isinstance(data.get("sources"), list):
             raise ValueError
-        for name, allowed in fields.items():
-            values = data.get(name, {})
-            if not isinstance(values, dict) or values.keys() - allowed:
+        drive = data.get("drive", {})
+        if not isinstance(drive, dict) or drive.keys() - {"ignore", "row_policy", "part_rows"}:
+            raise ValueError
+        for spec in reviewed:
+            key, default = spec.review
+            values = data.get(spec.name, {})
+            if not isinstance(values, dict) or values.keys() - {key}:
                 raise ValueError
-            if "country" in values:
-                code = text(values["country"], 2)
-                if not re.fullmatch("[A-Z]{2}|01" if name == "scanners" else "(?:[A-Z]{2})?", code):
+            value = values.get(key, default)
+            if spec.country_pattern is not None:
+                if not re.fullmatch(spec.country_pattern, text(value, 2)):
                     raise ValueError
-        boolean(data.get("hostradio", {}).get("log_hidden", True))
+            else:
+                boolean(value)
         _validate_preferences(data)
         return service("drive").review(data)
 
@@ -269,12 +263,12 @@ def register(app, ctx):
     @gate_api.refusals
     @_respond
     def drive_start():
-        data = _body({"sources", "name", *SOURCE_NAMES, *_DRIVE})
-        for name, allowed in _SOURCE_OPTIONS.items():
-            options = data.get(name, {})
+        data = _body({"sources", "name", *drive_sources.names(), *_DRIVE})
+        for spec in drive_sources.DRIVE_SOURCES:
+            options = data.get(spec.name, {})
             if not isinstance(options, dict):
                 raise ValueError
-            if options.keys() - allowed:
+            if options.keys() - spec.options:
                 gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "Drive devices are selected")
         with session_lifecycle_lock:
             return service("drive").start(data).to_json()
@@ -425,7 +419,10 @@ def register(app, ctx):
     @ctx.requires_auth
     @_respond
     def drive_hardware():
-        return {name: _status(name, ctx.service(name)) for name in _HARDWARE}
+        cards = {spec.name: _status(spec.name, ctx.service(spec.service))
+                 for spec in drive_sources.DRIVE_SOURCES if spec.hardware}
+        cards.update((name, _status(name, ctx.service(name))) for name in _OTHER_HARDWARE)
+        return cards
 
     @app.route("/api/drive/prefs")
     @ctx.requires_auth
