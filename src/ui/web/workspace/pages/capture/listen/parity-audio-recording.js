@@ -143,8 +143,7 @@ WorkspaceRoutes.registerExtension("listen", "parity-audio-recording", (root, ini
     } else if (run && detail?.runId === run) {
       if (detail.freq_hz) frequency = detail.freq_hz;
       const active = rows.some(row => ["recording", "finishing"].includes(row.state));
-      if (detail.halted || detail.progress === "Stopped." || detail.progress === "Receiver audio ended."
-          || detail.progress === "Receiver failed.") frequency = null;
+      if (detail.halted || detail.stopping || detail.released) frequency = null;
       if (!busy && (active || detail.recording || detail.finishing ||
           (detail.file && !rows.some(row => row.record === detail.file.record)))) submit(list, true);
       else if (!busy && (detail.tuned || !frequency)) publish();

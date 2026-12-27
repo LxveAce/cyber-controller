@@ -48,20 +48,20 @@ def desktop():
         audio = field._services["listen"] = Mock()
         decoder = field._services["sdr"] = Mock()
         status = {"freq_hz": 99500000, "mode": "wfm", "progress": "Receiving.",
-                  "warning": "", "recording": False, "dropped": 0}
+                  "warning": "", "recording": False, "dropped": 0, "released": False}
         audio.status.return_value = status
         audio.pcm.side_effect = lambda job, cursor, size: (bytes(960), cursor + 960, 0.5, True)
 
         def open_audio(receiver, *args):
             audio.claim = owner.claim(receiver, "playing")
-            audio._get.return_value.claim = audio.claim
+            status.update(released=False)
             return audio.claim.job_id
 
         def stop_audio(job):
             assert job == audio.claim.job_id
             audio.claim.cancel.set()
             owner.release(audio.claim)
-            status.update(progress="Stopped.")
+            status.update(progress="Stopped.", released=owner.owner_of(RTL.id) != job)
 
         audio.start.side_effect = open_audio
 

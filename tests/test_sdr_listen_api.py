@@ -76,6 +76,7 @@ def test_listen_tune_read_and_record(panel):
     started = client.post(url + "/record", json={"on": True, "acknowledged": True})
     assert started.status_code == 200 and started.json["record"] == service.record.return_value
     service.record.assert_called_once_with("job", True)
+    service.status.return_value = {"released": True}
     assert client.post(url + "/stop").status_code == 200
     service.stop.assert_called_once_with("job")
 
@@ -113,6 +114,7 @@ def test_squelch_and_finishing_a_recording_need_no_notice(panel):
     service.set_squelch.assert_called_once_with("job", 4)
     assert client.post(url + "/record", json={"on": False}).status_code == 200
     service.record.assert_called_once_with("job", False)
+    service.status.return_value = {"released": True}
     assert client.post(url + "/stop").status_code == 200
 
 

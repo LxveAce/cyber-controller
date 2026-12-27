@@ -227,12 +227,7 @@ def bind(services):
         reader = _service(services, decoder)
         try:
             if not decoder:
-                state = reader.status(run)
-                # Another discovery can omit a disconnected radio that is still claimed.
-                claim = reader._get(run).claim
-                owner = services.field.service("receiver_owner")
-                released = claim.cancel.is_set() and owner.owner_of(claim.receiver_id) != run
-                return dict(runId=run, decoder=False, released=released, **state)
+                return dict(runId=run, decoder=False, **reader.status(run))
             job = reader.job(run)
             if job.decoder != "rtl_433":
                 abort(404, description="Choose a sensor decoder job.")
@@ -252,11 +247,14 @@ def bind(services):
             if decoder and reader.job(run).decoder != "rtl_433":
                 abort(404, description="Choose a sensor decoder job.")
             result = reader.stop(run)
+            if not decoder:
+                state = reader.status(run)
+                return dict(runId=run, halted=state["released"], **state)
         except (KeyError, ValueError):
             abort(404, description="Unknown receiver run.")
         except RuntimeError as error:
             abort(409, description=redact(str(error), Known()).text)
-        return dict(runId=run, halted=True, progress=result.state if decoder else "Stopped.")
+        return dict(runId=run, halted=True, progress=result.state)
 
     retune.subjects = lambda call: tuning(call)[1]
     retune.review = review

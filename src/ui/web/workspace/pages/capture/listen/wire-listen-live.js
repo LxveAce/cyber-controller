@@ -180,7 +180,7 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
     volume.disabled = mute.disabled = decoder;
     frequency.disabled = !!pending || !!run?.decoder;
     host.dispatchEvent(new CustomEvent("listen-controls",
-      {detail: {frequency, mode, publish, recordable, target: run && !run.decoder ? latest : null}}));
+      {detail: {frequency, mode, publish, recordable, target: latest?.decoder ? null : latest}}));
   }
 
   function adjust() {
@@ -332,10 +332,22 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
         .map(row => row.label + " · " + row.hint).join(" ");
       status.textContent = report.reason || (receiver.value ? "Receiver available." :
         "No unambiguous free receiver. Check driver access and other programs.");
-    } else if (report?.halted && found.has(report.runId)) {
-      found.get(report.runId).end.remove();
-      found.delete(report.runId);
-      status.textContent = report.progress + " Refresh receivers to check availability.";
+    } else if (report?.runId && found.has(report.runId)) {
+      const previousRun = found.get(report.runId);
+      if (report.stopping || report.finishing) {
+        status.textContent = report.progress;
+        previousRun.end.disabled = true;
+        setTimeout(() => {
+          if (!life.signal.aborted && found.get(report.runId) === previousRun) {
+            context.invoke("listen.follow", previousRun.target);
+          }
+        }, 1000);
+      } else if (report.halted || report.released) {
+        previousRun.end.remove();
+        found.delete(report.runId);
+        status.textContent = [report.progress, report.file?.says,
+          "Refresh receivers to check availability."].filter(Boolean).join(" ");
+      }
     } else if (report?.started) {
       tuneNote = "";
       run = { runId: report.runId, decoder: report.decoder };
@@ -384,12 +396,13 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
         tuneNote = "";
         latest.tuned = false;
       }
-      const released = !run.decoder && (report.halted || report.released);
+      const released = !run.decoder && report.released;
+      if (released || report.stopping) tuneNote = "";
       latest = { ...latest, ...report, released };
       state.show([latest]);
       showStatus();
-      if (released || ["Stopped.", "ended", "failed"].includes(report.progress)) {
-        run = null;
+      if (released || report.stopping || (run.decoder && ["ended", "failed"].includes(report.progress))) {
+        if (!report.stopping && !report.finishing && !report.recording) run = null;
         silence();
         audioNote.textContent = "Audio stopped.";
         monitor.hidden = true;

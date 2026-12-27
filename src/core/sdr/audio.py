@@ -19,8 +19,7 @@ logger = logging.getLogger(__name__)
 
 _FRAME = RATE // 50 * 2
 _CAPACITY = 30 * RATE * 2
-# How long a stop of every session waits for them to end. A read from a stick pulled out
-# mid-read can hold a session past it; that session is left to end on its own.
+# A stalled device or file can outlast the caller. Its worker keeps the claim until done.
 _STOP_WAIT = 15.0
 _RTL_ID = codec.pattern(r"rtlsdr:[A-Za-z0-9_.-]{1,57}")
 _FAILURE = re.compile(
@@ -372,10 +371,9 @@ class ListenService:
                 session.stream.failure = "Listening failed. Check the log."
         finally:
             session.claim.cancel.set()
-            if not session.stuck:
-                self._owner.release(session.claim)
             session.finish_recording()
             if not session.stuck:
+                self._owner.release(session.claim)
                 with self._lock:
                     self._sessions.pop(session.claim.job_id)
                     self._ended.add(session)
@@ -481,10 +479,14 @@ class ListenService:
             writer = session.writer
             file = session.last_file
             ended = session.claim.cancel.is_set()
-            waiting = "Retuning." if stream.settle else "Opening receiver."
+            released = ended and self._owner.owner_of(session.claim.receiver_id) != id
+            progress = stream.progress or ("Retuning." if stream.settle else "Opening receiver.")
+            if ended:
+                progress = ("Stopped." if released else
+                            "Receiver asked to stop. Release not confirmed.")
             phase = session.phase
             return dict(freq_hz=stream.frequency, mode=session.mode, gain=stream.gain,
-                        progress=stream.failure or ("Stopped." if ended else stream.progress or waiting),
+                        progress=stream.failure or progress, released=released, stopping=ended and not released,
                         warning=(file.reason if file and not writer else "") or stream.warning,
                         recording=phase == "recording", finishing=phase == "finishing",
                         phase=phase, record=writer and writer.record, file=file and file.wire(),
@@ -494,9 +496,10 @@ class ListenService:
     def stop(self, id):
         session = self._get(id)
         session.claim.cancel.set()
-        session.thread.join()
+        session.thread.join(_STOP_WAIT)
         if session.stuck:
             raise RuntimeError(session.stream.failure)
+        return not session.thread.is_alive()
 
     def active_recordings(self) -> tuple[tuple[str, str | None], ...]:
         with self._lock:

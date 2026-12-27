@@ -277,9 +277,10 @@
         for (const [node, value] of [[mode, prefs.mode], [step, prefs.step_hz], [squelch, prefs.squelch],
           [gain, prefs.gain], [volume, prefs.volume]]) node.value = String(value);
         play.textContent = stream ? "Stop" : "Play";
+        play.disabled = !!stream?.stopping;
         record.textContent = stream?.since ? "Stop recording" : "Record";
         record.disabled = !stream?.id || !stream.received || !!stream.finishing;
-        const locked = !!(stream?.since || stream?.finishing || stream?.file);
+        const locked = !!(stream?.since || stream?.finishing || stream?.file || stream?.stopping);
         for (const node of [country, preset, frequency, tune, mode, gain]) node.disabled = locked;
         down.disabled = up.disabled = locked || band?.key === "guard";
         step.disabled = locked || !prefs.step_hz;
@@ -410,13 +411,26 @@
         stream = null;
         deps.clearTimeout(s.timer);
         deps.clearTimeout(s.statusTimer);
+        if (s.stopping) return;
         s.audio.close();
         render();
         if (s.id) {
           status.textContent = "Stopping…";
-          await request(s.path + "/stop", {});
+          const response = await request(s.path + "/stop", {});
+          if (closed) return;
+          const result = await response.json();
+          if (response.status === 202) {
+            stream = s;
+            s.stopping = true;
+            s.received = false;
+            status.textContent = result.progress;
+            render();
+            updateStatus(s);
+            return;
+          }
           status.textContent = "Stopped";
-          if (!closed) recordings(0);
+          warning.textContent = result.file?.says || "";
+          recordings(0);
         }
       }
 
@@ -426,7 +440,7 @@
         try {
           const response = await request(s.path + "/pcm?cursor=" + s.cursor);
           const bytes = await response.arrayBuffer();
-          if (s !== stream || output !== s.output) return;
+          if (s !== stream || output !== s.output || s.stopping) return;
           s.cursor = Number(response.headers.get("X-Next-Cursor"));
           const percent = Math.round(100 * Number(response.headers.get("X-Level")));
           const gate = response.headers.get("X-Gate") === "1";
@@ -443,12 +457,12 @@
             active.textContent = (elapsed % 1000 < 500 ? "● " : "○ ") + "Recording " + clock(elapsed / 1000);
           }
         } catch (error) {
-          if (s !== stream || output !== s.output) return;
+          if (s !== stream || output !== s.output || s.stopping) return;
           problem.textContent = error.message;
           await stop().catch(err => { warning.textContent = err.message; });
           return;
         } finally {
-          if (s === stream) s.timer = deps.setTimeout(() => poll(s), Math.max(0, 250 - (Date.now() - started)));
+          if (s === stream && !s.stopping) s.timer = deps.setTimeout(() => poll(s), Math.max(0, 250 - (Date.now() - started)));
         }
       }
 
@@ -457,6 +471,13 @@
         try {
           const data = await get(API + "/state?id=" + encodeURIComponent(s.id));
           if (s !== stream) return;
+          if (s.stopping && data.released && !data.finishing && !data.recording) {
+            stream = null;
+            render();
+            warning.textContent = data.file?.says || data.warning || "";
+            recordings(0);
+            return;
+          }
           warning.textContent = data.warning || "";
           actual.textContent = s.label + (data.gain == null ? "" :
             " · Gain " + (data.gain === "auto" ? "automatic" : data.gain + " dB"));
@@ -492,7 +513,11 @@
         const next = { ...prefs, ...patch };
         const s = stream;
         const restart = s && (prefs.mode !== next.mode || prefs.gain !== next.gain);
-        if (restart) await stop();
+        if (s?.stopping) return;
+        if (restart) {
+          await stop();
+          if (stream?.stopping) return;
+        }
         else if (s?.id && (next.freq_hz !== prefs.freq_hz || next.squelch !== prefs.squelch)) {
           const retune = next.freq_hz !== prefs.freq_hz;
           if (retune) status.textContent = "Tuning…";

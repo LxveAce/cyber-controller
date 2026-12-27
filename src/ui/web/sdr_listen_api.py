@@ -223,8 +223,12 @@ def register(app, ctx):
     @ctx.requires_csrf
     @_errors
     def sdr_listen_stop(id):
-        listener().stop(id)
-        return {"ok": True}
+        service = listener()
+        service.stop(id)
+        state = service.status(id)
+        if not state["released"]:
+            return dict(ok=False, **state), 202
+        return dict(ok=True, file=state.get("file"))
 
     @app.route("/api/sdr/listen/<id>/pcm")
     @ctx.requires_auth
