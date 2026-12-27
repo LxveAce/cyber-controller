@@ -32,7 +32,7 @@ def panel():
     services = {"qm_links": links, "node_registry": registry, "scanners": run, "qm_hub": hub}
     ctx = SimpleNamespace(requires_auth=lambda f: f, requires_csrf=lambda f: f,
                           local_only=True, behind_proxy=False, starting=lambda: nullcontext(True),
-                          service=Mock(side_effect=services.get))
+                          loaded_service=Mock(return_value=None), service=Mock(side_effect=services.get))
     scanners_api.register(app, ctx)
     client = app.test_client()
     with client.session_transaction() as session:
@@ -158,3 +158,18 @@ def test_events_advance_only_over_the_returned_rows(panel):
     assert first["next_cursor"] == 2 and first["dropped"] == 1
     second = panel.client.get(API + "events?cursor=2&limit=1").json
     assert [page["rows"][0]["detail"] for page in (first, second)] == ["1", "2"]
+
+
+def test_state_finds_a_registry_loaded_by_another_page(panel):
+    panel.ctx.loaded_service.side_effect = RuntimeError("failed to load")
+    assert not panel.client.get(API + "state").json["loaded"]
+    panel.ctx.service.assert_called_once_with("qm_links")
+    panel.ctx.loaded_service.side_effect = None
+    panel.ctx.loaded_service.return_value = panel.registry
+    node = Mock(id=BOARD)
+    node.to_json.return_value = {"id": BOARD, "link_state": "lost"}
+    panel.registry.snapshot.return_value = [node]
+    panel.registry.firmware_status.return_value = "current"
+    for _ in range(2):
+        assert panel.client.get(API + "state").json["nodes"][0]["link_state"] == "lost"
+    assert panel.ctx.loaded_service.call_count == 2

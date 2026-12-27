@@ -153,13 +153,16 @@ def test_a_port_is_named_by_its_answer_and_ready_at_its_acknowledgment():
     assert bench.opened == [(PORT, BAUD, "scanners")]
     assert bench.devices[PORT].firmware == NAME
     assert bench.sent == [(PORT, command_line("HELLO"), Origin.PERSON)] * 2
-    assert not bench.connections[PORT].listeners
+    connection = bench.connections[PORT]
+    assert len(connection.listeners) == 1
     (node,) = at.nodes.snapshot()
     assert (node.id, node.link_state, node.port) == (BOARD, "ready", PORT)
     assert [event["event"] for event in at.events] == ["opened", "ready"]
     assert at.links.open_port(PORT, "scanners")["ok"] and len(bench.opened) == 1
     assert at.links.candidates() == [
         {"port": PORT, "usb": "native", "named": True, "linked": True, "in_use": False}]
+    assert at.links.close_port(PORT)["ok"]
+    assert not connection.listeners
 
 
 def test_a_port_no_node_answers_on_is_released_and_a_gate_is_sent_nothing():
@@ -367,3 +370,50 @@ def test_building_the_links_makes_no_registry_and_no_thread_until_a_port_is_open
     assert asked == ["node_registry", "node_feed"]
     links.close()
     assert made["node_registry"].snapshot() == []
+
+
+def test_lines_follow_the_board_and_the_relay_once():
+    bench = Bench(**{PORT: NAME})
+    at = linked(bench, hello_wait_s=0)
+    board = bench.boards[PORT]
+    board.silent = True
+    at.links.open_port(PORT, "scanners")
+    bench.say(PORT, "Booting")
+    assert at.nodes.lines(PORT)["text"] == 1
+    for line in ("@H,?", "@Z,oops*XX", marked("Z,ok"), marked("H,?"), identity(),
+                 marked(f"R,{CHILD}," + identity(CHILD).split("*")[0]),
+                 marked(f"R,{CHILD},@Z,no")):
+        bench.say(PORT, line)
+    stats = {}
+    at.nodes.snapshot(stats=stats)
+    assert stats[BOARD]["lines"] == dict(text=1, damaged=2, unknown=1, unusable=1, known=1)
+    assert stats[CHILD]["lines"] == dict(text=0, damaged=0, unknown=0, unusable=1, known=1)
+    assert (stats[BOARD]["bad_lines"], stats[CHILD]["bad_lines"]) == (2, 1)
+    assert at.links.links()[0]["damaged"] == 3
+    board.silent = False
+    for board.node_id in (BOARD, CHILD):
+        at.links.close_port(PORT)
+        assert at.links.open_port(PORT, "scanners")["ok"]
+        assert sum(at.nodes.lines(PORT).values()) == 2
+
+
+def test_closings_keep_the_last_ten_and_first_reason():
+    bench = Bench(**{PORT: ""})
+    at = linked(bench, hello_wait_s=0)
+    bench.boards[PORT].answer = lambda line: [marked(identity()[1:].split("*")[0].replace("H,1,", "H,2,"))]
+    why = f"{PORT} is a scanner node with firmware this app cannot read. Update its firmware."
+    assert at.links.open_port(PORT, "scanners")["reason"] == why
+    assert at.links.closings()[0]["reason"] == why
+    bench.boards[PORT] = Board()
+    for _ in range(10):
+        assert at.links.open_port(PORT, "scanners")["ok"]
+        at.links.close_port(PORT)
+    assert [c["reason"] for c in at.links.closings()] == ["Closed here."] * 10
+    at.links.open_port(PORT, "scanners")
+    close = bench.close_connection
+    bench.close_connection = lambda *args: False
+    at.clock.now += SILENT_S + 1
+    at.links.pump()
+    bench.close_connection = close
+    at.links.close_port(PORT)
+    assert at.links.closings()[-1]["reason"] == f"{PORT} sent nothing for 35 seconds."

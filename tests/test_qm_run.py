@@ -1,3 +1,4 @@
+import threading
 import time
 from types import SimpleNamespace
 
@@ -140,3 +141,16 @@ def test_real_registry_snapshot_shows_sent_plan():
     assert health.plan_state == "sent"
     assert health.plan_version is not None
     run.stop()
+
+
+def test_channels_can_be_read_while_the_run_is_waiting():
+    run = ScannerRun(None, None, None)
+    run._plans["a"] = SimpleNamespace(channels=(1, 6))
+    assert run.channels("a") is None
+    run._running = True
+    got = []
+    with run._lock:
+        reader = threading.Thread(target=lambda: got.append(run.channels("a")))
+        reader.start()
+        reader.join(1)
+        assert got == [(1, 6)] and run.channels("b") is None

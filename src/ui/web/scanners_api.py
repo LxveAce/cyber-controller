@@ -1,5 +1,6 @@
 """Scanner boards, survey previews and hub membership."""
 
+import logging
 from functools import wraps
 
 from flask import request, session
@@ -111,6 +112,12 @@ def register(app, ctx):
     @app.route("/api/scanners/state")
     @ctx.requires_auth
     def scanners_state():
+        nonlocal registry
+        if registry is None:
+            try:
+                registry = ctx.loaded_service("node_registry")
+            except RuntimeError:
+                logging.getLogger(__name__).debug("Scanner registry unavailable", exc_info=True)
         offer = firmware.offered()
         run = ctx.service("scanners") if registry is not None else None
         return {

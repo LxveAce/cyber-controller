@@ -4,6 +4,7 @@ import re
 from dataclasses import dataclass
 from functools import reduce
 from operator import xor
+from typing import Literal, get_args
 
 
 @dataclass(frozen=True, slots=True)
@@ -222,6 +223,47 @@ def _state(value: str) -> str:
 
 def parse(line: str) -> Frame | None:
     """Ignore boot text and unknown types. Keep damaged marked lines countable."""
+    frame = _frame(line)
+    if frame and frame.type and frame.type not in _TYPES:
+        return None
+    return frame
+
+
+LineKind = Literal["text", "damaged", "unknown", "unusable", "known"]
+LINE_KINDS = get_args(LineKind)
+
+
+def line_kind(line: str) -> tuple[LineKind, str]:
+    frame = _frame(line)
+    if frame is None:
+        return "text", ""
+    if not frame.sum_ok:
+        return "damaged", ""
+    if frame.type not in _TYPES:
+        return "unknown", ""
+    origin = frame.relay_origin or ""
+    try:
+        decode(frame)
+    except ValueError:
+        return "unusable", origin
+    return "known", origin
+
+
+def unsupported_identity(line: str) -> bool:
+    frame = parse(line)
+    if not frame or frame.type != "H" or not frame.sum_ok or not frame.fields:
+        return False
+    version, *rest = frame.fields
+    if not version.isdecimal() or version == "1":
+        return False
+    try:
+        _node("H", ("1", *rest))
+    except ValueError:
+        return False
+    return True
+
+
+def _frame(line: str) -> Frame | None:
     if not line.startswith("@"):
         return None
     if len(line) > _MAX_LINE + 1:
@@ -229,9 +271,7 @@ def parse(line: str) -> Frame | None:
     text = line.removesuffix("\n").removesuffix("\r")
     body, star, checksum = text[1:].partition("*")
     kind, *payload = body.split(",")
-    if kind not in _TYPES:
-        if re.fullmatch("[A-Z]", kind):
-            return None
+    if kind not in _TYPES and not re.fullmatch("[A-Z]", kind):
         return Frame("", (), False, None, None)
     valid = (
         len(text) < _MAX_LINE

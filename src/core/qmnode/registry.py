@@ -124,6 +124,7 @@ def _health():
 
 @dataclass
 class _Delivery:
+    lines: dict[str, int] = field(default_factory=lambda: dict.fromkeys(wire.LINE_KINDS, 0))
     sightings: int = 0
     replays: int = 0
     invalid_signal: int = 0
@@ -159,6 +160,7 @@ class _Link:
             return None if when is None else max(0, round((now - when) * 1000))
 
         return {
+            "lines": d.lines.copy(),
             "age_ms": age(d.last_heard),
             "via": self.via, "hops": self.hops, "route_age_ms": age(d.route_heard),
             "frames": d.member.frames if d.member else None,
@@ -415,6 +417,24 @@ class NodeRegistry:
             self._saved = self._boards(editing=True)
             if node_id in self._saved:
                 self._persist({key: row for key, row in self._saved.items() if key != node_id})
+
+    def count_line(self, port: str, kind: wire.LineKind, origin: str = "") -> None:
+        with self._lock:
+            if port not in self._ports:
+                self._ports[port] = _Link(port)
+            link = self._ports[port]
+            if origin:
+                # A valid report can precede the parser callback for a new child.
+                child = (self._child(port, link, origin) if kind == "known"
+                         else self._seen.get(origin))
+                if child and child.wireless and child.port == port:
+                    link = child
+            link.delivery.lines[kind] += 1
+
+    def lines(self, port: str) -> dict[str, int]:
+        with self._lock:
+            link = self._ports.get(port)
+            return link.delivery.lines.copy() if link else dict.fromkeys(wire.LINE_KINDS, 0)
 
     def apply(self, port: str, record: wire.WireRecord | wire.Frame, received_at: float) -> SourceRef | None:
         """Return the sighting origin, including the route for a relayed report."""

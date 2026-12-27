@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -141,6 +142,7 @@ class _Link:
     #: Why the watcher is to close this link, set where the port cannot be closed: a port's
     #: reader thread cannot close its own port.
     closing: str = ""
+    counter: Callable | None = None
     records: int = 0
     damaged: int = 0
     held_back: int = 0
@@ -195,6 +197,7 @@ class QmLinks:
         self._tick_s = tick_s
         self._lock = threading.RLock()
         self._links: dict[str, _Link] = {}
+        self._closings: deque[dict] = deque(maxlen=10)
         self._opening: dict[str, threading.Thread] = {}
         self._opened = threading.Condition(self._lock)
         self._closed = False
@@ -311,6 +314,15 @@ class QmLinks:
             link.bound = self._manager.bind(port)
             if link.bound is None or link.bound.conn is not conn:
                 return release(f"The connection on {port} changed.")
+
+        def count(line: str) -> None:
+            kind, origin = wire.line_kind(line)
+            with self._lock:
+                if self._links.get(port) is link:
+                    self._registry.count_line(port, kind, origin)
+
+        link.counter = count
+        conn.on_line(count)
         if named is None:
             refused = self._ask_who(link)
             if refused:
@@ -342,15 +354,23 @@ class QmLinks:
         whole and checksummed, or why the port is no node's."""
         port, conn = link.port, link.conn
         answered = threading.Event()
+        unsupported = False
 
         def listen(line: str) -> None:
-            if is_hello(line):
+            nonlocal unsupported
+            if wire.unsupported_identity(line):
+                unsupported = True
+                answered.set()
+            elif is_hello(line):
                 answered.set()
 
         conn.on_line(listen)
         try:
             self._send_line(link, _HELLO_LINE, Origin.PERSON)
             if answered.wait(self._hello_wait_s):
+                if unsupported:
+                    return (f"{port} is a scanner node with firmware this app cannot read. "
+                            "Update its firmware.")
                 return ""
             return f"No scanner node answered on {port}."
         except SendRefused as refusal:
@@ -404,13 +424,22 @@ class QmLinks:
             except Exception:  # noqa: BLE001 -- keep ownership until a retry confirms release
                 log.warning("Scanner port release could not be confirmed")
                 return False
-            self._registry.disconnect(link.port)
+            if link.counter is not None:
+                link.conn.remove_line_callback(link.counter)
             with self._lock:
+                self._registry.disconnect(link.port)
+                reason = link.closing
+                self._closings.append(dict(port=link.port, node_id=link.node_id, at=self._wall(),
+                                           reason="Closed here." if reason == "closed" else reason))
                 del self._links[link.port]
                 link.state = "closed"
                 link.lease.close()
         self._publish("closed", link, reason)
         return True
+
+    def closings(self) -> list[dict]:
+        with self._lock:
+            return [row.copy() for row in self._closings]
 
     def links(self) -> list[dict]:
         """Every open link: ``port``, ``owner``, ``node_id`` ("" until the board said it),

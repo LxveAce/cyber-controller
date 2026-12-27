@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import re
 import threading
 import time
-import re
 
 from src.core.device_manager import Origin
 from src.core.qmnode import planner, wire
@@ -152,6 +152,11 @@ class ScannerRun:
                     "nodes": {key: {"version": health[key].plan_version,
                                     "plan_state": health[key].plan_state, **value}
                               for key, value in self._states.items() if key in health}}
+
+    def channels(self, node_id: str) -> tuple[int, ...] | None:
+        # Reconciliation holds the lock while it waits for a board to answer.
+        plan = self._plans.get(node_id) if self.running() else None
+        return tuple(plan.channels) if plan else None
 
     def running(self) -> bool:
         """Whether work is running now, for what STOP ALL says. Takes no lock."""

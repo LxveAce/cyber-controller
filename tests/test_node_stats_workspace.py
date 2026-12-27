@@ -41,6 +41,7 @@ def desk(monkeypatch):
     app = Flask(__name__)
     links = SimpleNamespace(links=list, candidates=list, on_record=lambda callback: None)
     ctx = SimpleNamespace(requires_auth=lambda f: f, requires_csrf=lambda f: f,
+                          loaded_service=lambda key: None,
                           service={"node_registry": nodes, "qm_links": links}.get)
     monkeypatch.setattr(scanners_api.firmware, "offered", lambda: {"version": "1.3.0"})
     scanners_api.register(app, ctx)
