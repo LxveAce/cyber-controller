@@ -176,3 +176,22 @@ test('replacement during loading owns the only remaining request and deadline',a
   assert.equal(await c.refresh(),false);await flush();assert.equal(calls.length,1);assert.equal(timers.size,1);
   calls[0]([]);assert.equal(await replacement,true);assert.equal(timers.size,0);
 });
+
+test('Hunt counts only access points marked open by the shared label', () => {
+  const source = require("./reform_views.cjs").source();
+  const start = source.indexOf('  function tile(');
+  const end = source.indexOf('  Object.assign(ctx, { huntSelection', start);
+  assert(start >= 0 && end > start);
+  const tiles = {};
+  const context = vm.createContext({
+    document: {getElementById: id => id === "hunt-wifi-tiles" ? tiles : null, querySelector: () => null},
+    esc: String,
+  });
+  vm.runInContext(source.slice(start, end), context);
+  const rows = ["OPEN", "None", "[ESS]", "[WPS][ESS]", "[WEP][ESS]", "?"].map(
+    (encryption, i) => ({target_type: "ap", encryption, is_open: i < 4})
+  );
+  rows.push({target_type: "client", is_open: true}, {target_type: "ap", is_open: "false"});
+  context.renderHunt(snapshots.validate(rows));
+  assert.match(tiles.innerHTML, />4<\/div><div class="l">Open</);
+});

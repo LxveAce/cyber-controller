@@ -163,7 +163,7 @@ window.CCViews["hunt"] = function (ctx) {
     var wifi = ts.filter(function (t) { return t.target_type === "ap" || t.target_type === "client"; });
     var aps = ts.filter(function (t) { return t.target_type === "ap"; });
     var clients = ts.filter(function (t) { return t.target_type === "client"; });
-    var open = aps.filter(function (t) { return (t.encryption || "").toUpperCase() === "OPEN"; });
+    var open = aps.filter(function (t) { return t.is_open === true; });
     var ble = ts.filter(function (t) { return t.target_type === "ble"; });
 
     var wt = document.getElementById("hunt-wifi-tiles");

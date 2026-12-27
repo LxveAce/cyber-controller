@@ -272,3 +272,14 @@ def test_the_targets_are_still_a_list(small):
     body = rig.client.get("/api/targets").get_json()
 
     assert isinstance(body, list) and len(body) == LIMIT
+
+
+def test_hunt_snapshot_carries_the_open_decision():
+    rig = Rig()
+    for index, label in enumerate(("OPEN", "None", "[ESS]", "[WPS][ESS]", "[WEP][ESS]", "?")):
+        rig.pool.add(Target(f"10:20:30:40:50:{index:02x}", TargetType.AP, encryption=label))
+    rows = rig.client.get("/api/targets").get_json()
+    assert {r["encryption"]: r["is_open"] for r in rows} == {
+        "OPEN": True, "None": True, "[ESS]": True, "[WPS][ESS]": True,
+        "[WEP][ESS]": False, "?": False,
+    }

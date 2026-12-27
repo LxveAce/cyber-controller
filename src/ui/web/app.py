@@ -4268,9 +4268,14 @@ def create_app(
     @app.route("/api/targets")
     @requires_auth
     def api_targets():
-        rows = target_pool.all()
+        from src.core.field.security import parse_security
+
+        rows = [t.to_dict() for t in target_pool.all()]
+        for row in rows:
+            if row["target_type"] == "ap":
+                row["is_open"] = parse_security(row["encryption"]).is_open
         state = target_pool.state()
-        response = jsonify([t.to_dict() for t in rows])
+        response = jsonify(rows)
         response.headers["X-Targets-Dropped"] = str(state["dropped"])
         response.headers["X-Targets-Removed-Since-Cleared"] = str(int(state["removed_since_cleared"]))
         return response

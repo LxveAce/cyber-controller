@@ -26,6 +26,7 @@
         throw new Error("Invalid target record");
       }
       const copy = { target_type: row.target_type };
+      if (row.target_type === "ap") copy.is_open = row.is_open === true;
       // The API's timestamp is first-seen time, distinct from last_seen.
       if (row.timestamp != null && !validTimestamp(row.timestamp)) throw new Error("Invalid target timestamp");
       copy.timestamp = row.timestamp == null ? "" : row.timestamp;
