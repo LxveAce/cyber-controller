@@ -5631,6 +5631,17 @@ def _serve_owned(build, host, port, scheme, ssl_args, ready):
             log.info("Starting web UI on %s (bind %s, origins=%s)", url, host,
                      _compute_allowed_origins(host, server.server_port))
             if ready is not None:
+                page_served = getattr(ready, "page_served", None)
+                if page_served is not None and isinstance(app, Flask):
+                    @app.after_request
+                    def note_page(response):
+                        # A late opener failure must not interrupt someone already using the app.
+                        page = response.status_code == 200 and response.mimetype == "text/html"
+                        signed_in = request.endpoint == "desktop_auth" and response.status_code == 302
+                        if request.method == "GET" and (page or signed_in):
+                            page_served.set()
+                        return response
+
                 original_service_actions = server.service_actions
                 signalled = False
 

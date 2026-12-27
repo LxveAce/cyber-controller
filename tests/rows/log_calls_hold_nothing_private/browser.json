@@ -1,0 +1,8 @@
+[
+  {
+    "table": "ALLOWED",
+    "file": "src/app.py",
+    "call": "log.info(\"If no page appeared, open %s manually.\", ready.url)",
+    "why": "Only the serving owner's published base address is logged. The one-time sign-in path is added separately for the browser."
+  }
+]

@@ -1,4 +1,5 @@
-"""Observe browser handoff without starting an external program."""
+"""Observe browser handoff with a sleeping interpreter in place of a real browser."""
+import logging
 import os
 import queue
 import subprocess
@@ -61,7 +62,7 @@ def test_frozen_linux_child(monkeypatch, original):
     assert options["env"].get("LD_LIBRARY_PATH") == original
     assert not options.get("shell")
     assert options["stderr"] == subprocess.DEVNULL
-    assert 0 < options["timeout"] <= 5
+    assert "timeout" not in options
     assert parent == before == os.environ.copy()
 
 
@@ -85,9 +86,50 @@ def test_child_failure_keeps_secrets_private(monkeypatch, caplog, capsys, failur
     ready = handoff()
     assert not notices
     ready.drain()
-    assert len(notices) == 1 and BASE in notices[0]
+    assert len(notices) == 1 and notices[0].startswith(f"Close this message, then open {BASE} manually.")
+    if failure != "nonzero":
+        assert f"Browser did not open ({failure.__name__})" in caplog.text
     assert SECRET not in notices[0] + caplog.text + str(capsys.readouterr())
     assert before == os.environ.copy()
+
+
+def test_foreground_browser_outlives_the_wait_and_is_reaped(monkeypatch, caplog):
+    from src.security.desktop_bootstrap import BootstrapResult, DesktopBootstrap
+
+    notices, results = [], []
+    finished = threading.Event()
+    run = subprocess.run
+
+    def foreground(argv, **options):
+        assert argv[0] == "xdg-open"
+        try:
+            child = run([sys.executable, "-B", "-c", "import time; time.sleep(30)"],
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), **options)
+            results.append(child.returncode)
+            return child
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(subprocess, "run", foreground)
+    monkeypatch.setattr(app, "_tell_user", notices.append)
+    ready = app.LaunchReady()
+    ready.bootstrap = DesktopBootstrap(lifetime=60)
+    path = ready.sign_in_path()
+    ready.serving(BASE)
+    with caplog.at_level(logging.INFO, logger=app.log.name):
+        worker = app._open_browser_when_ready(ready, "::1", 0, path)
+        worker.join(9)
+        ready.drain()
+        assert not worker.is_alive() and not notices
+        assert not finished.is_set()
+        assert len([line for line in caplog.messages if BASE in line and "manually" in line]) == 1
+        assert finished.wait(35) and results == [0]
+        ready.drain()
+        assert not notices and "Browser did not open" not in caplog.text
+        assert path.split("=")[1] not in caplog.text
+        assert ready.bootstrap.consume(path.split("=")[1]) is BootstrapResult.CONSUMED
 
 
 def test_copy_is_only_adjusted_for_frozen_linux():
@@ -117,7 +159,7 @@ def test_late_publication_only_offers_manual_visit(monkeypatch, capsys):
     assert BASE in notices[0] and "Ctrl+C" in notices[0]
 
 
-def test_slow_opener_times_out_even_after_reporting_success(monkeypatch, capsys):
+def test_slow_success_is_never_reported_as_a_failure(monkeypatch, caplog):
     times = [0.0]
     notices = []
     monkeypatch.setattr(app, "_tell_user", notices.append)
@@ -130,10 +172,10 @@ def test_slow_opener_times_out_even_after_reporting_success(monkeypatch, capsys)
 
     app._open_browser_when_ready(ready, "::1", 0, opener=slow, clock=lambda: times[0]).join()
     ready.drain()
-    assert "five seconds" in notices[0] and "Ctrl+C" not in notices[0]
+    assert not notices and "Browser did not open" not in caplog.text
 
 
-def test_worker_does_not_wait_forever_for_a_browser(monkeypatch):
+def test_worker_does_not_wait_forever_for_a_browser(monkeypatch, caplog):
     release = threading.Event()
     waits = []
     notices = []
@@ -145,6 +187,7 @@ def test_worker_does_not_wait_forever_for_a_browser(monkeypatch):
         waits.append(seconds)
         raise queue.Empty
 
+    caplog.set_level(logging.INFO, logger=app.log.name)
     monkeypatch.setattr(queue.Queue, "get", lambda self, timeout: wait(self, timeout))
     try:
         app._open_browser_when_ready(ready, "::1", 0, opener=lambda url: release.wait(),
@@ -152,7 +195,8 @@ def test_worker_does_not_wait_forever_for_a_browser(monkeypatch):
     finally:
         release.set()
     ready.drain()
-    assert waits == [5] and "five seconds" in notices[0]
+    assert waits == [5] and not notices
+    assert f"If no page appeared, open {BASE} manually." in caplog.messages
 
 
 def test_owner_handles_failure_and_one_retry(monkeypatch, capsys, caplog):
@@ -210,7 +254,8 @@ def test_owner_handles_failure_and_one_retry(monkeypatch, capsys, caplog):
     assert len(opened) == len(notices) == 2
     assert all(url.startswith(BASE + "/desktop-auth?token=") for url in opened)
     assert opened[0] != opened[1]
-    assert all(tid == parent and BASE in text and "Ctrl+C" in text for tid, text in notices)
+    assert all(tid == parent and text.startswith(f"Close this message, then open {BASE} manually.")
+               and "Ctrl+C" in text for tid, text in notices)
     assert "terminal" in notices[-1][1]
     seen = str(notices) + caplog.text + str(capsys.readouterr())
     assert SECRET not in seen and "token=" not in seen

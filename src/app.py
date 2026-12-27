@@ -442,9 +442,9 @@ def _launch_desktop(dm, fe, bus, pool, health=None, macro=None, audit=None, *, p
             log.warning("The system-webview shell did not start (rc=%s)", rc)
         except DesktopCleanupError:
             raise
-        except Exception:
+        except Exception as exc:
             # A backend can put the complete sign-in address in its exception.
-            log.warning("The system-webview shell failed (window startup).")
+            log.warning("The system-webview shell failed (%s).", type(exc).__name__)
 
     if not declines and shell != "pywebview" and rc != UNSUPPORTED_QT:
         if shell != "qtweb" and importlib.util.find_spec("PyQt5") is None:
@@ -458,8 +458,8 @@ def _launch_desktop(dm, fe, bus, pool, health=None, macro=None, audit=None, *, p
                     return rc
             except DesktopCleanupError:
                 raise
-            except Exception:
-                log.warning("The Qt desktop window failed (window startup).")
+            except Exception as exc:
+                log.warning("The Qt desktop window failed (%s).", type(exc).__name__)
                 rc = 1
 
     if shell in ("qtweb", "pywebview"):
@@ -516,7 +516,6 @@ _MANUAL_LOGIN = (
     "printed in the starting terminal. If you have no terminal, restart Cyber Controller "
     "from a terminal with --ui web.")
 _HELPER_FAILED = "Browser helper could not start."
-_OPEN_TIMEOUT = "The opener did not finish within five seconds."
 
 
 class LaunchReady:
@@ -524,6 +523,7 @@ class LaunchReady:
 
     def __init__(self, *, desktop_fallback=False) -> None:
         self.event = threading.Event()
+        self.page_served = threading.Event()
         self.url: str | None = None
         self.cancelled = False
         self.bootstrap = None
@@ -545,15 +545,18 @@ class LaunchReady:
     def sign_in_path(self):
         return f"/desktop-auth?token={quote(self.bootstrap.rotate(), safe='')}"
 
-    def failed(self, reason):
+    def failed(self, reason, error_type=None):
         if self.bootstrap:
             self.bootstrap.invalidate()
         # Home status recognizes the log prefix and withholds the detail in parentheses.
-        detail = reason.removesuffix(".")
+        if self.page_served.is_set():
+            return
+        detail = error_type or reason.removesuffix(".")
         if self.url:
             log.warning("Browser did not open (%s). Open %s manually.", detail, self.url)
         else:
-            text = (f"Browser did not open ({detail}). Look for the 'Web remote serving at' "
+            explanation = f" {reason}" if error_type else ""
+            text = (f"Browser did not open ({detail}).{explanation} Look for the 'Web remote serving at' "
                     f"line in the log.{self.advice}")
             log.warning("%s", text)
             if sys.stderr is not None:
@@ -567,7 +570,10 @@ class LaunchReady:
             reason = self.notices.get_nowait()
         except queue.Empty:
             return
-        text = f"Browser did not open. {reason} Open {self.url} manually. {_MANUAL_LOGIN}"
+        if self.page_served.is_set():
+            return
+        text = (f"Close this message, then open {self.url} manually. "
+                f"Browser did not open. {reason} {_MANUAL_LOGIN}")
         if self.bootstrap and not self.retried and sys.stderr is None and can_show_windows():
             self.retried = True
             try:
@@ -579,13 +585,15 @@ class LaunchReady:
         _tell_user(text + self.advice)
 
 
-def _open_system_browser(url, seconds):
+def _open_system_browser(url):
     if sys.platform.startswith("linux") and getattr(sys, "frozen", False):
         import subprocess
 
         from src.core.external_env import external_env
         child = external_env(os.environ, platform=sys.platform, frozen=True)
-        result = subprocess.run(["xdg-open", url], env=child, timeout=seconds,
+        # Some desktops keep xdg-open alive until the browser closes. This worker
+        # reaps it even after the separate five-second wait has ended.
+        result = subprocess.run(["xdg-open", url], env=child,
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL)
         return result.returncode == 0
@@ -597,8 +605,6 @@ def _open_browser_when_ready(ready: LaunchReady, host: str | None, port: int | N
                              path: str = "", *, opener=None, wait: float = _BROWSER_READY_SECONDS,
                              clock=time.monotonic):
     """Wait off the serving thread. Only the opener sees the one-time sign-in path."""
-    import subprocess
-
     deadline = clock() + wait
 
     def go():
@@ -612,36 +618,33 @@ def _open_browser_when_ready(ready: LaunchReady, host: str | None, port: int | N
         outcome = queue.Queue()
 
         def open_url():
-            left = end - clock()
-            if left <= 0:
-                outcome.put(_OPEN_TIMEOUT)
+            if clock() >= end:
+                outcome.put((_HELPER_FAILED, None))
                 return
             try:
                 url = ready.url + path
-                ok = opener(url) if opener is not None else _open_system_browser(url, left)
-                reason = None if ok is True else "The system did not confirm a browser launch."
-            except subprocess.TimeoutExpired:
-                reason = _OPEN_TIMEOUT
-            except FileNotFoundError:
-                reason = "No browser opener was found."
-            except Exception:
+                ok = opener(url) if opener is not None else _open_system_browser(url)
+            except Exception as exc:
                 # Child diagnostics and exception messages can contain the sign-in path.
-                reason = "The browser opener failed."
-            outcome.put(reason)
+                reason = ("No browser opener was found." if isinstance(exc, FileNotFoundError)
+                          else "The browser opener failed.")
+                outcome.put((reason, type(exc).__name__))
+            else:
+                reason = None if ok is True else "The system did not confirm a browser launch."
+                outcome.put((reason, None))
 
         try:
             threading.Thread(target=open_url, name="browser-opener", daemon=True).start()
-        except Exception:
-            ready.failed(_HELPER_FAILED)
+        except Exception as exc:
+            ready.failed(_HELPER_FAILED, type(exc).__name__)
             return
         try:
-            reason = outcome.get(timeout=max(0.0, end - clock()))
+            reason, error_type = outcome.get(timeout=max(0.0, end - clock()))
         except queue.Empty:
-            reason = _OPEN_TIMEOUT
-        if clock() >= end:
-            reason = _OPEN_TIMEOUT
+            log.info("If no page appeared, open %s manually.", ready.url)
+            return
         if reason:
-            ready.failed(reason)
+            ready.failed(reason, error_type)
 
     if host is not None:
         log.info("Web remote bind configuration: host %s, port %s; the usable URL is logged when "
@@ -649,8 +652,8 @@ def _open_browser_when_ready(ready: LaunchReady, host: str | None, port: int | N
     try:
         helper = threading.Thread(target=go, name="open-web-browser", daemon=True)
         helper.start()
-    except Exception:
-        ready.failed(_HELPER_FAILED)
+    except Exception as exc:
+        ready.failed(_HELPER_FAILED, type(exc).__name__)
         return None
     return helper
 

@@ -2,10 +2,14 @@
 import errno
 import socket
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from http.client import HTTPConnection
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from flask import Flask
 from werkzeug import serving
 
 from src import app
@@ -109,6 +113,68 @@ def test_headless_linux_skips_even_installed_window_backends(start, monkeypatch)
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(app.importlib.util, "find_spec", lambda name: pytest.fail("window lookup"))
     assert start("--ui", "desktop")[1] > 0
+
+
+def test_manual_visit_waits_for_the_message_and_stops_further_notices(monkeypatch):
+    ready = app.LaunchReady()
+    site = Flask(__name__)
+    site.config["cc_runtime_cleanup"] = Mock()
+    opened, sent, closed = threading.Event(), threading.Event(), threading.Event()
+    received, checked = threading.Event(), threading.Event()
+    notices = []
+    make_server = serving.make_server
+
+    @site.get("/")
+    def page():
+        return "ready" if closed.is_set() else "still open"
+
+    def tell(text):
+        notices.append(text)
+        opened.set()
+        assert sent.wait(5)
+        closed.set()
+
+    def visit():
+        connection = None
+        try:
+            assert opened.wait(5)
+            connection = HTTPConnection("127.0.0.1", listener.server_port, timeout=5)
+            connection.request("GET", "/")
+            sent.set()
+            assert connection.getresponse().read() == b"ready"
+            received.set()
+            assert checked.wait(5)
+        finally:
+            if connection is not None:
+                connection.close()
+            if listener is not None:
+                listener.shutdown()
+
+    def listen(*args, **kwargs):
+        nonlocal listener
+        listener = make_server(*args, **kwargs)
+        return listener
+
+    def drain():
+        late = received.is_set()
+        if late and not checked.is_set():
+            ready.failed("Late failure.")
+        original_drain()
+        if late:
+            checked.set()
+
+    listener = None
+    original_drain = ready.drain
+    monkeypatch.setattr(ready, "drain", drain)
+    monkeypatch.setattr(serving, "make_server", listen)
+    monkeypatch.setattr(app, "_tell_user", tell)
+    ready.failed("The browser opener failed.")
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        client = pool.submit(visit)
+        assert webapp._serve_owned(lambda port: site, "127.0.0.1", 0, "http", {}, ready) == 0
+        client.result()
+    assert len(notices) == 1
+    assert notices[0].startswith(f"Close this message, then open {ready.url} manually.")
 
 
 def test_missing_renderer_module_still_serves(start, monkeypatch):

@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 import werkzeug.serving
 
+from src import app as launcher
 from src.ui.web import app as webapp
 from src.ui.web.server_lifecycle import DesktopCleanupError
 
@@ -95,6 +96,32 @@ def test_ready_signals_derived_url_once_from_first_service_actions(env):
     assert ready.urls == ["http://127.0.0.1:54321"], "signalled once, with the real bound port"
     assert server.app is build.app, "the listener serves the app that was built for it"
     assert server.closed == 1 and build.runtime.closed == 1
+
+
+@pytest.mark.parametrize("route, suppress", [
+    ("/", True), ("/desktop-auth", True), ("/status", False), ("/missing", False),
+])
+def test_a_queued_warning_is_rechecked_when_the_first_response_arrives(env, route, suppress):
+    from flask import Flask, redirect
+
+    site = Flask(__name__)
+    site.config["cc_runtime_cleanup"] = Runtime()
+    site.add_url_rule("/", "home", lambda: "workspace")
+    site.add_url_rule("/desktop-auth", "desktop_auth", lambda: redirect("/"))
+    site.add_url_rule("/status", "status", lambda: {"ready": True})
+    ready = launcher.LaunchReady()
+    notices = []
+    env.setattr(launcher, "_tell_user", notices.append)
+    server = FakeServer(iterations=1)
+    _make(env, server, [])
+
+    def first_response():
+        ready.failed("No browser opener was found.")
+        site.test_client().get(route)
+
+    server.service_actions = first_response
+    assert webapp._serve_owned(lambda port: site, "127.0.0.1", 0, "http", {}, ready) == 0
+    assert len(notices) == (0 if suppress else 1)
 
 
 def test_app_is_built_for_the_port_that_was_bound(env):

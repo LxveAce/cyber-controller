@@ -277,6 +277,14 @@ def test_native_failure_hides_the_window_url(routing, caplog, capsys):
 def test_home_status_recognizes_safe_launch_failures(routing, monkeypatch, caplog, tmp_path):
     monkeypatch.setattr(log_files, "folder", lambda: str(tmp_path))
     routing.script["pywebview_raises"] = RuntimeError("private-url-sentinel")
+
+    def broken_qt(*args, **kwargs):
+        raise OSError("private-url-sentinel")
+
+    monkeypatch.setattr(app, "_launch_desktop_qt", broken_qt)
+    routing.setenv("pywebview")
+    routing.run()
+    routing.setenv("qtweb")
     routing.run()
     routing.setenv("pywebview")
     routing.script["pywebview_installed"] = False
@@ -284,10 +292,19 @@ def test_home_status_recognizes_safe_launch_failures(routing, monkeypatch, caplo
     ready = app.LaunchReady()
     ready.failed(app._HELPER_FAILED)
     ready.serving("http://127.0.0.1:5000")
-    ready.failed(app._OPEN_TIMEOUT)
+
+    def broken_opener(url):
+        raise ValueError("private-url-sentinel")
+
+    app._open_browser_when_ready(ready, None, None, opener=broken_opener).join(3)
     formatter = LogLineFormatter(app._LOG_FORMAT)
     lines = "".join(formatter.format(r) + "\n" for r in caplog.records if r.name == app.log.name)
     assert "private-url-sentinel" not in lines
+    assert "The system-webview shell failed (RuntimeError)" in lines
+    assert "The Qt desktop window failed (OSError)" in lines
+    assert "Browser did not open (ValueError)" in lines
     (tmp_path / log_files.NAME).write_text(lines, encoding="utf-8")
-    assert sorted(row["stage"] for row in log_files.launcher_events()) == [
-        "browser", "browser", "desktop", "desktop"]
+    events = log_files.launcher_events()
+    assert sorted(row["stage"] for row in events) == ["browser"] * 2 + ["desktop"] * 4
+    for private in ("RuntimeError", "OSError", "ValueError", "127.0.0.1", "private-url-sentinel"):
+        assert private not in str(events) and private not in str(log_files.launcher_faults())
