@@ -40,7 +40,10 @@ test("saving placement preserves audio saved after the page loaded", async () =>
 });
 
 const panels = {};
-global.WorkspaceRoutes = {registerExtension(page, id, mount) { panels[id] = mount; }};
+global.WorkspaceRoutes = {
+  confirmationSignal: require("../src/ui/web/workspace/kit/routes.js").confirmationSignal,
+  registerExtension(page, id, mount) { panels[id] = mount; }
+};
 require("../src/ui/web/workspace/pages/settings/notifications/parity-alert-audio.js");
 
 test("saving an audio choice keeps the volume just saved on the page", async () => {

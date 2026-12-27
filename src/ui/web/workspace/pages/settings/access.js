@@ -246,9 +246,10 @@
       back.focus();
       return { content, footer, panel };
     }
-    doc.defaultView.addEventListener("keydown", e => {
-      if (e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && e.key === "F12") dismiss();
-    }, { capture: true, signal });
+    doc.addEventListener("cancelConfirmation", () => {
+      dismiss();
+      if (left.querySelector(".access-question")) keepSettings();
+    }, { signal });
     form.addEventListener("input", () => { if (dialog) dismiss(); });
     form.addEventListener("change", () => { if (dialog) dismiss(); }, true);
     function busy(value) {
@@ -311,6 +312,7 @@
     async function submit(key, change, body) {
       clearPrivate();
       busy(true);
+      const confirmation = WorkspaceRoutes.confirmationSignal(doc);
       say("Waiting for the app…");
       try {
         const res = await context.fetch(change.path, { method: "POST", signal, credentials: "same-origin",
@@ -326,6 +328,7 @@
           if (res.status === 409 && typeof data.message === "string" &&
               ((data.error === "needs_answer" && ["policy", "removeCode"].includes(key)) ||
                (data.error === "needs_open_vault" && key === "removeCode"))) {
+            if (confirmation.aborted) return keepSettings();
             return warning(key, change.request, data);
           }
           if (res.status === 401 || (res.status === 403 && data.error !== "not_proved" &&
@@ -337,7 +340,7 @@
           change.cancel?.();
           return say(data.message || data.error || "Change refused. Check the inputs and refresh access.", true);
         }
-        if (!res.ok || data?.ok !== true || !change.done(data)) throw Error();
+        if (!res.ok || data?.ok !== true || !change.done(data, confirmation)) throw Error();
       } catch {
         if (signal.aborted) return;
         busy(false);
@@ -454,18 +457,26 @@
       review(opener, key, message, {
         path: "/api/gate/" + path, request,
         body: () => ({ ...(current?.value ? { current: current.value } : {}), ...payload() }),
-        done(data) {
+        done(data, confirmation) {
           if (!confirmsGate(key, request, data)) return false;
           gate = data.state;
           if (key === "wipe") wipe = data.duress;
           if (key !== "make") wanted = null;
           drawGate();
           say(typeof success === "function" ? success(data) : success);
-          if (key === "make") showCode(data.code);
+          if (key === "make" && confirmation.aborted) say(unconfirmed, true);
+          else if (key === "make") showCode(data.code);
           else left.querySelector("[data-action=" + key + "]")?.focus();
           return true;
         }
       }, options);
+    }
+
+    function keepSettings() {
+      left.querySelector(".access-question")?.remove();
+      clearPrivate();
+      wanted = null;
+      say("Kept the current settings.");
     }
 
     function warning(key, request, data) {
@@ -477,14 +488,10 @@
       add(question, "p", data.message);
       note(question, "Enter the current password or use the key again before continuing.");
       const buttons = row(question);
-      function cancel() {
-        question.remove();
-        clearPrivate();
-        wanted = null;
+      const back = button(buttons, "Keep things as they are", () => {
+        keepSettings();
         left.querySelector("[data-action=" + key + "]")?.focus();
-        say("Kept the current settings.");
-      }
-      const back = button(buttons, "Keep things as they are", cancel);
+      });
       if (key === "policy") {
         wanted = request.policy;
         action(buttons, "make", opener => makeCode(opener), "Make a recovery code first");
@@ -520,11 +527,12 @@
         {}, () => ({}), "Recovery code created.");
     }
 
+    const unconfirmed = "Not confirmed. The code still works until used, replaced or dropped.";
     function showCode(code) {
       if (typeof code !== "string" || code.length < 4) return say("The app did not return the new code. Make another.", true);
       const opener = left.querySelector("[data-action=make]");
       const { content, footer, panel } = modal(opener, "confirm", "Recovery code", () => {
-        say("Not confirmed. The code still works until used, replaced or dropped.", true);
+        say(unconfirmed, true);
       }, "Not now");
       add(content, "p", "Write this down now. It appears only once. Keep it away from this computer. It can replace both the password and key at startup.");
       add(content, "code", code);

@@ -237,6 +237,7 @@
       const event = { id: id(key), request, registryRevision: registry.revision, revision, documentId };
       close();
       pending = event;
+      const confirmation = WorkspaceRoutes.confirmationSignal(doc);
       try {
         const item = registry.resolve(event, access());
         if (item.page !== "updates" || item.handler !== event.id) throw Error("Unknown command");
@@ -283,6 +284,7 @@
       draw();
       const opener = page.querySelector('[data-action="' + key + '"]:enabled');
       (opener || page.querySelector('[data-action="check"]'))?.focus();
+      if (confirmation.aborted) return;
       if (key === "check") notice();
       if (["download", "restart", "rollback"].includes(key) &&
           ["downloading", "failed"].includes(state.install.phase)) {

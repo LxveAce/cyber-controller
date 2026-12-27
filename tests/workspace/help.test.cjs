@@ -80,13 +80,20 @@ function shell() {
         calls.push([url, init.method, init.headers?.["X-CSRF-Token"], init.body]);
         if (init.redirect !== "error" || init.mode !== "same-origin") throw Error();
         if (url === "/api/diagnostics") return Response.json(report);
-        if (url === "/api/diagnostics/" + report.id) return new Response(window.download ?? report.text);
+        if (url === "/api/diagnostics/" + report.id) {
+          if (window.hold) await new Promise(resolve => { window.release = resolve; });
+          return new Response(window.download ?? report.text);
+        }
         if (url === "/api/version") return Response.json({ version: "1.2.3" });
         const text = docs[url.slice("/api/help/".length)];
         return typeof text === "string" ? new Response(text) : text;
       },
       async copy(text) { calls.push(["copy", text]); },
-      async save(name, text) { calls.push(["save", name, text]); return true; },
+      async save(name, text) {
+        calls.push(["save", name, text]);
+        if (window.writing) await new Promise(resolve => { window.saved = resolve; });
+        return true;
+      },
       openExternal(url) { calls.push(["open", url]); return false; }
     };
     const router = WorkspaceRoutes.createRouter(sample.routes);
@@ -192,9 +199,23 @@ test("Offline shell, keyboard, report review and responsive layout", async t => 
     assert.ok(await dialog.getByRole("button", { name: "Cancel" }).evaluate(el => el === document.activeElement));
     await press("Escape");
     assert.ok(await focus(save));
+    await page.evaluate(() => { window.hold = true; });
     await save.click();
     await dialog.getByRole("button", { name: /Save to File/ }).click();
+    await press("Control+Shift+F12");
+    await page.evaluate(() => { window.hold = false; release(); });
+    await save.and(page.locator(":enabled")).waitFor();
+    assert.equal(await page.evaluate(() => calls.some(([op]) => op === "save")), false);
+    assert.equal(await status.innerText(), "Save cancelled.");
+    await page.locator("#hide-results").click();
+    await page.evaluate(() => { window.writing = true; });
+    await save.click();
+    await dialog.getByRole("button", { name: /Save to File/ }).click();
+    await page.waitForFunction(() => window.saved);
+    await press("Control+Shift+F12");
+    await page.evaluate(() => { window.writing = false; saved(); });
     await status.filter({ hasText: /Saved/ }).waitFor();
+    await page.locator("#hide-results").click();
     assert.deepEqual(await page.evaluate(() => calls.at(-1)), ["save", "cyber-controller-bugreport.txt",
       "Synthetic report\n[removed]"]);
     await button("Open GitHub Issue · SHARES").click();
@@ -214,7 +235,8 @@ test("Offline shell, keyboard, report review and responsive layout", async t => 
     await save.click();
     await press("Control+Shift+F12");
     assert.equal(await dialog.count(), 0);
-    assert.deepEqual(await page.evaluate(() => stops), ["/api/broadcast/intent"]);
+    assert.deepEqual(await page.evaluate(() => stops), Array(3).fill("/api/broadcast/intent"));
+    await page.locator("#hide-results").click();
     await save.click();
     await page.evaluate(() => view.update({ documentId: "sample", revision: 2, role: "viewer" }));
     assert.equal(await dialog.count(), 0);

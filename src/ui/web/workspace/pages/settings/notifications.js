@@ -85,7 +85,7 @@
     const life = new AbortController();
     const { signal } = life;
     const banner = context.banner || globalThis.CCAlertBanner;
-    let dialog, busy = false, dirty = false, stops = 0;
+    let dialog, busy = false, dirty = false;
     let prefs, kinds, personal, clips, quiet, fields, rows;
     const panels = {};
 
@@ -160,7 +160,7 @@
       dialog.remove();
       dialog = null;
     }
-    doc.addEventListener("cancelConfirmation", () => { stops += 1; cancel(); }, { signal });
+    doc.addEventListener("cancelConfirmation", cancel, { signal });
 
     async function api(path, method = "GET", data) {
       signal.throwIfAborted();
@@ -337,16 +337,14 @@
       panels.saved = state;
     }
 
+    function cancelled() {
+      report("Cancelled. Nothing was saved. Save again to review.", true);
+    }
+
     async function save() {
-      const before = stops;
-      // STOP ALL can arrive during either read, when there is no dialog to close.
-      const stopped = () => {
-        if (before === stops) return false;
-        report("Cancelled. Nothing was saved. Save again to review.", true);
-        return true;
-      };
+      const confirmation = WorkspaceRoutes.confirmationSignal(doc);
       const latest = await api("prefs");
-      if (stopped()) return;
+      if (confirmation.aborted) return cancelled();
       if (!validPreferences(latest)) throw Error();
       const saved = latest.prefs;
       const scalar = {};
@@ -382,7 +380,7 @@
       ];
       review("save", request, "Save preferences?", summary.join("\n"), async () => {
         const current = await api("prefs");
-        if (stopped()) return;
+        if (confirmation.aborted) return cancelled();
         if (JSON.stringify(current.prefs) !== JSON.stringify(saved)) {
           return report("Preferences changed during review. Save again to review the latest choices.", true);
         }
@@ -415,7 +413,9 @@
       const replace = key === "skip" && entries.length === limit;
 
       async function write(next) {
+        const confirmation = WorkspaceRoutes.confirmationSignal(doc);
         const latest = await api("lists");
+        if (confirmation.aborted) return cancelled();
         if (!validLists(latest) || JSON.stringify(latest[key]) !== JSON.stringify(entries)) {
           report(title + " changed. Reload preferences before editing.", true);
           return;

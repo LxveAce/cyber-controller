@@ -303,10 +303,7 @@
     note.oninput = reset;
     reviewed.onchange = () => lock(false);
     signal.addEventListener("abort", () => { ++ticket; dismiss(); }, { once: true });
-    // The frame consumes the stop shortcut during document capture.
-    doc.defaultView.addEventListener("keydown", event => {
-      if (event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey && event.key === "F12") dismiss();
-    }, { signal, capture: true });
+    doc.addEventListener("cancelConfirmation", dismiss, { signal });
 
     async function prepare() {
       if (signal.aborted) return;
@@ -379,6 +376,7 @@
     }
 
     async function save(snapshot, current) {
+      const confirmation = WorkspaceRoutes.confirmationSignal(doc);
       const response = await context.fetch("/api/diagnostics/" + snapshot.id, { ...local, method: "GET", signal });
       if (current !== ticket) return;
       if (response.status === 404) {
@@ -389,6 +387,7 @@
       if (!response.ok || type(response) !== "text/plain") throw Error();
       const bytes = new Uint8Array(await response.arrayBuffer());
       if (current !== ticket) return;
+      if (confirmation.aborted) return "Save cancelled.";
       const expected = new TextEncoder().encode(snapshot.text);
       if (bytes.length !== expected.length || bytes.some((byte, i) => byte !== expected[i])) {
         return "Save failed. The download did not match the preview.";

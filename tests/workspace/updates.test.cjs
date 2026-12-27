@@ -151,6 +151,18 @@ test("offline shell exercises the keyboard, dialogs, revisions and narrow layout
       "updates.auto", "updates.check", "updates.check", "updates.download"
     ]);
     assert.equal(await page.locator(".updates a").count(), 0);
+    await page.evaluate(() => { window.reply = () => new Promise(resolve => { window.finish = resolve; }); });
+    await click("Check now");
+    await page.keyboard.press("Control+Shift+F12");
+    await page.evaluate(() => finish(data.newer));
+    assert.equal(await dialog.count(), 0);
+    assert.match(await page.locator(".updates").innerText(), /2\.4\.0/);
+    await click("Download and check update");
+    await confirm("Download and check update");
+    await page.keyboard.press("Control+Shift+F12");
+    await page.evaluate(() => finish({ ...data.sample.install, phase: "failed", said: "Verification failed." }));
+    assert.equal(await dialog.count(), 0);
+    assert.match(await page.locator(".updates").innerText(), /Verification failed/);
     await page.evaluate(() => { window.reply = () => ({ ...data.sample.install, tag: "v2.6.0" }); });
     await click("Download and check update");
     await confirm("Download and check update");

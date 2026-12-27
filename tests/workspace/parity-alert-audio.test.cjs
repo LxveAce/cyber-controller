@@ -67,6 +67,10 @@ async function open(t) {
     }
     const reply = await send({path, method: request.method(), headers, json});
     calls.push({id: json.id, status: reply.status, result: reply.json.result});
+    if (page.hold === json.id && reply.status === 200) await new Promise(resolve => {
+      page.release = resolve;
+      page.asked();
+    });
     return route.fulfill(reply);
   });
   await page.addInitScript(() => {
@@ -136,6 +140,47 @@ async function open(t) {
   await press("load");
   await see("Audio choices loaded.");
   return {page, pane, label, press, confirm, save, see, output, dialog, refuse, calls, errors};
+}
+
+for (const key of ["save", "add"]) {
+  test("STOP ALL while preparing alert audio " + key, async t => {
+    const {page, press, label, dialog, calls, see, confirm} = await open(t);
+    if (key === "save") {
+      const held = new Promise(resolve => { page.asked = resolve; });
+      page.hold = "alertAudio.load";
+      await press(key);
+      await held;
+    } else {
+      await label("Local audio file").setInputFiles(wav("bell", 300));
+      await page.evaluate(() => {
+        const read = File.prototype.arrayBuffer;
+        File.prototype.arrayBuffer = async function () {
+          await new Promise(resolve => { window.release = resolve; });
+          return read.call(this);
+        };
+      });
+      await press(key);
+      await page.waitForFunction(() => window.release);
+    }
+    await page.keyboard.press("Control+Shift+F12");
+    if (key === "save") page.release();
+    else await page.evaluate(() => release());
+    await page.waitForFunction(() => !!document.querySelector("dialog[open]") ||
+      /cancelled/i.test(document.querySelector('[aria-label="Alert audio"]').innerText));
+    assert.equal(calls.some(c => c.id === "alertAudio." + key), false);
+    assert.equal(await dialog.count(), 0);
+    await see("Refused or cancelled");
+    if (key === "save") {
+      const sent = new Promise(resolve => { page.asked = resolve; });
+      page.hold = "alertAudio.save";
+      await press(key);
+      await confirm();
+      await sent;
+      await page.keyboard.press("Control+Shift+F12");
+      page.release();
+      await see("Audio choices saved.");
+    }
+  });
 }
 
 test("Survey and Drive share tone, category mute and level with a separate survey switch", async t => {

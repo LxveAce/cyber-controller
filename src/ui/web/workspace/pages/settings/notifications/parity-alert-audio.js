@@ -327,6 +327,8 @@ WorkspaceRoutes.registerExtension("notifications", "parity-alert-audio", (root, 
     const current = context;
     busy = true;
     refresh();
+    const confirmation = WorkspaceRoutes.confirmationSignal(doc);
+    const cancelled = "Refused or cancelled. Load alert audio to check saved choices.";
     status.textContent = "Checking audio…";
     try {
       let request = {};
@@ -354,11 +356,14 @@ WorkspaceRoutes.registerExtension("notifications", "parity-alert-audio", (root, 
       } else if (key === "add") request = await importClip();
       else if (key === "remove") request = {stamp: state.stamp, clip: clip.value};
       if (ticket !== generation) return;
+      if (confirmation.aborted) {
+        status.textContent = cancelled;
+        return;
+      }
       const reply = await current.attempt("alertAudio." + key, request);
       if (ticket !== generation) return;
       if (reply.state !== "done") {
-        status.textContent = reply.state === "unknown" ? "Outcome unknown. Load alert audio to verify." :
-          "Refused or cancelled. Load alert audio to check saved choices.";
+        status.textContent = reply.state === "unknown" ? "Outcome unknown. Load alert audio to verify." : cancelled;
       } else if (reply.result.cues) await present(reply.result, ticket);
       else draw(reply.result, key);
     } catch (error) {

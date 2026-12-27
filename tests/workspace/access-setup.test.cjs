@@ -102,7 +102,10 @@ function shell() {
       async fetch(url, init) {
         const body = init.body && JSON.parse(init.body);
         calls.push({ url, body, csrf: init.headers?.["X-CSRF-Token"], method: init.method, cache: init.cache });
-        if (url === "/api/gate-status") return Response.json(gate);
+        if (url === "/api/gate-status") {
+          if (window.checking) await new Promise(resolve => { window.checkedGate = resolve; });
+          return Response.json(gate);
+        }
         if (url === "/api/gate/duress" && !body) return Response.json(limits);
         if (url === "/api/gate/drives") return Response.json(drives);
         const answer = answers.shift();
@@ -261,6 +264,32 @@ test("password failure, expired session and newer revisions discard credentials 
     await page.evaluate(() => view.update({ documentId: "setup", revision: 4, role: "viewer" }));
     assert.match(await pane.innerText(), /operator access/);
     assert.equal(await pane.locator("input").count(), 0);
+  }));
+
+test("STOP ALL leaves a submitted policy result visible", () =>
+  offline(async page => {
+    const { dialog, field, click, status, respond, posts } = controls(page);
+    await page.evaluate(() => { window.checking = true; });
+    await field("Policy").selectOption("password");
+    await click(/^Apply policy/);
+    await dialog.getByRole("button", { name: /ADMIN/ }).click();
+    await page.waitForFunction(() => window.checkedGate);
+    await page.keyboard.press("Control+Shift+F12");
+    await page.evaluate(() => { window.checking = false; checkedGate(); return view.ready; });
+    assert.match(await status(), /Cancelled before submission/);
+    assert.deepEqual(await posts(), []);
+    await field("Policy").selectOption("password");
+    await click(/^Apply policy/);
+    await respond({ path: "policy", hold: true });
+    await dialog.getByRole("button", { name: /ADMIN/ }).click();
+    await page.evaluate(() => held);
+    await page.keyboard.press("Control+Shift+F12");
+    await page.evaluate(() => {
+      release(Response.json({ ok: true, state: { ...sample.gate, policy: "password" } }));
+      return view.ready;
+    });
+    assert.equal(await dialog.count(), 0);
+    assert.match(await status(), /Policy set to Password only/);
   }));
 
 test("policy exceptions require another decision and changed targets cancel the request", () =>

@@ -35,8 +35,12 @@ async function openDesktop(t) {
     window.screenPermission = "denied";
     const query = navigator.permissions.query.bind(navigator.permissions);
     navigator.permissions.query = value => value.name === "screen-wake-lock"
-      ? Promise.resolve({state: window.screenPermission}) : query(value);
+      ? window.permission || Promise.resolve({state: window.screenPermission}) : query(value);
   });
+  let held;
+  function hold(id) {
+    return new Promise(resolve => { held = {id, resolve}; });
+  }
   await require("./workspace-route.cjs")(page, origin, async route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -53,6 +57,10 @@ async function openDesktop(t) {
       assert.ok(headers["x-csrf-token"]);
       commands.push({event: request.postDataJSON(), status: reply.status,
         result: JSON.parse(reply.body).result, confirmed: headers["x-workspace-confirm"]});
+      if (held?.id === request.postDataJSON().id) {
+        await new Promise(resolve => { held.resolve(resolve); });
+        held = null;
+      }
     }
     await route.fulfill(reply);
   });
@@ -89,7 +97,7 @@ async function openDesktop(t) {
     assert.equal(last().confirmed, "true");
     return last();
   }
-  return {page, panel, status, check, close, last, commands, errors, review, request, confirm,
+  return {page, hold, panel, status, check, close, last, commands, errors, review, request, confirm,
     change: change => send({change})};
 }
 
@@ -124,6 +132,32 @@ test("Review shows background work and refuses an outdated desktop document", as
 
 test("Desktop Preferences keeps work on Escape, stale review and disk failure, then saves and exits", async t => {
   const ui = await openDesktop(t);
+  await ui.page.route("**/api/broadcast/intent", route => route.fulfill({json: {}}));
+  for (const button of [ui.check, ui.close]) {
+    if (button === ui.close) await ui.review();
+    await ui.page.evaluate(() => {
+      window.permission = new Promise(resolve => { window.release = resolve; });
+    });
+    const count = () => ui.commands.filter(c => ["preferences.reviewExit", "preferences.saveAndExit"].includes(c.event.id)).length;
+    const before = count();
+    await button.press("Enter");
+    await ui.page.keyboard.press("Control+Shift+F12");
+    await ui.page.evaluate(() => { release({state: screenPermission}); window.permission = null; });
+    await ui.page.waitForFunction(() => !document.querySelector('[aria-label="Exit review"] button').disabled ||
+      !!document.querySelector("dialog[open]"));
+    assert.equal(count(), before);
+    assert.ok(await ui.close.isDisabled());
+  }
+  const checking = ui.hold("preferences.reviewExit");
+  await ui.check.press("Enter");
+  const release = await checking;
+  await ui.page.keyboard.press("Control+Shift+F12");
+  release();
+  await ui.status.filter({hasText: /Cancelled or refused/}).waitFor();
+  assert.ok(await ui.close.isDisabled());
+  await ui.review();
+  await ui.page.keyboard.press("Control+Shift+F12");
+  assert.ok(await ui.close.isDisabled());
   const first = await ui.review();
   assert.equal(first.unsaved.length, 1);
   assert.match(first.sleep, /denied.*system sleep/i);
@@ -152,7 +186,12 @@ test("Desktop Preferences keeps work on Escape, stale review and disk failure, t
   assert.ok((await ui.status.innerText()).includes(first.unsaved[0]));
   assert.deepEqual(await ui.change("retry"), {closed: 0, held: first.unsaved});
   await ui.request(await ui.review());
-  const success = await ui.confirm(/Close requested/);
+  const sent = ui.hold("preferences.saveAndExit");
+  const pending = ui.confirm(/Close requested/);
+  const finish = await sent;
+  await ui.page.keyboard.press("Control+Shift+F12");
+  finish();
+  const success = await pending;
   assert.ok(success.result.closing);
   assert.deepEqual(await ui.change("status"), {closed: 1, held: []});
   assert.deepEqual(ui.errors, []);

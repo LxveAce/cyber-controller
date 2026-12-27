@@ -104,7 +104,7 @@
     const lifetime = new AbortController();
     const { signal } = lifetime;
     const csrf = () => typeof context.csrf === "function" ? context.csrf() : context.csrf;
-    let ready, state, limits, drives, dialog, opener, pending;
+    let ready, state, limits, drives, dialog, opener;
     const panel = add(host, "section", "", "access-setup");
     panel.setAttribute("aria-label", "Access gate setup");
     if (!host.closest("[data-workspace]")) {
@@ -401,7 +401,6 @@
           "Cancelled. Nothing was submitted.");
         dismiss();
       }
-      if (pending) pending.cancelled = true;
       scrub(fields);
     }
     doc.addEventListener("cancelConfirmation", cancel, { signal });
@@ -514,8 +513,7 @@
     }
 
     async function send(name, request, body, token) {
-      const attempt = { cancelled: false };
-      pending = attempt;
+      const confirmation = WorkspaceRoutes.confirmationSignal(doc);
       fields.disabled = reload.disabled = true;
       report("Checking the gate before applying this change…");
       let submitted = false;
@@ -531,7 +529,7 @@
             return stale("The selected drive changed.");
         }
         if (signal.aborted) return;
-        if (attempt.cancelled) return report("Cancelled before submission.");
+        if (confirmation.aborted) return report("Cancelled before submission.");
         if (csrf() !== token) return stale("Session changed. Sign in again.");
         resolve(name, request);
         const init = { method: "POST", credentials: "same-origin", mode: "same-origin",
@@ -544,9 +542,11 @@
         if (response.status === 401) return stale("Session expired. Sign in again.");
         const result = await response.json();
         if (signal.aborted) return;
-        if (csrf() !== token || attempt.cancelled) return stale("Change status unknown.");
+        if (csrf() !== token) return stale("Change status unknown.");
         if (!response.ok) {
           const { error } = result;
+          if (confirmation.aborted && response.status === 409 &&
+              ["needs_answer", "needs_open_vault"].includes(error)) return report("Cancelled. No change made.");
           const warning = typeof result.message === "string" &&
             ![body.current, body.new, body.code].some(value => value && result.message.includes(value))
             ? result.message : "";
@@ -573,11 +573,10 @@
         if (!words) throw Error();
         paint(result.state);
         report(words, result.gate_only || name === "make" ? "ws-warning" : "ws-valid");
-        if (name === "make") review("confirm", {}, result.code);
+        if (name === "make" && !confirmation.aborted) review("confirm", {}, result.code);
       } catch {
         if (!signal.aborted) stale(submitted ? "Change status unknown." : "Could not verify the gate. Nothing was submitted.");
       } finally {
-        pending = null;
         if (!signal.aborted) {
           reload.disabled = false;
           fields.disabled = state.locked;

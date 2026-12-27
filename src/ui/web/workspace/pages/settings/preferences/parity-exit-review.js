@@ -71,6 +71,12 @@ WorkspaceRoutes.registerExtension("preferences", "parity-exit-review", (root, co
     check.disabled = result.closing;
   }
 
+  function cancelled() {
+    reset();
+    check.disabled = false;
+    status.textContent = "Cancelled or refused. Review exit again before closing.";
+  }
+
   async function run(id) {
     const plan = reviewed;
     if (id === exit && !plan) return;
@@ -78,8 +84,10 @@ WorkspaceRoutes.registerExtension("preferences", "parity-exit-review", (root, co
     const ticket = revision;
     check.disabled = true;
     status.textContent = id === review ? "Checking work and saves…" : "Confirm exit or cancel to keep working.";
+    const confirmation = WorkspaceRoutes.confirmationSignal(doc);
     const screen = await permission();
     if (ticket !== revision) return;
+    if (confirmation.aborted) return cancelled();
     if (plan && id === exit && screen !== plan.screen) {
       status.textContent = "Screen wake lock permission changed. Review exit again.";
       check.disabled = false;
@@ -90,6 +98,7 @@ WorkspaceRoutes.registerExtension("preferences", "parity-exit-review", (root, co
     const {state, result} = await context.attempt(id, request);
     if (ticket !== revision) return;
     check.disabled = false;
+    if (id === review && confirmation.aborted) return cancelled();
     if (state === "done" && result?.kind === "exitReview") {
       show(result);
       const reason = result.blocked[0] || context.registry.reason(exit, context);
@@ -103,13 +112,17 @@ WorkspaceRoutes.registerExtension("preferences", "parity-exit-review", (root, co
     } else if (id === review) {
       status.textContent = "Could not verify current work. Reopen Preferences and review exit again.";
     } else if (state === "refused") {
-      status.textContent = "Cancelled or refused. Review exit again before closing.";
+      cancelled();
     } else {
       status.textContent = "Save and close status unknown. Check the window and review exit again.";
     }
     if (!check.disabled) (close.disabled ? check : close).focus();
   }
 
+  function cancelPlan() {
+    if (reviewed) cancelled();
+  }
+  doc.addEventListener("cancelConfirmation", cancelPlan);
   check.onclick = () => run(review);
   close.onclick = () => run(exit);
   update(context);
@@ -117,6 +130,7 @@ WorkspaceRoutes.registerExtension("preferences", "parity-exit-review", (root, co
     update,
     unmount() {
       reset();
+      doc.removeEventListener("cancelConfirmation", cancelPlan);
       check.onclick = close.onclick = null;
       panel.remove();
     }

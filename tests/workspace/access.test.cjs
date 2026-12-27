@@ -124,6 +124,7 @@ function shell() {
         const body = JSON.parse(init.body);
         posts.push({ url, body });
         if (window.hold) return new Promise(resolve => { window.reply = data => resolve(Response.json(data)); });
+        if (window.delay) await new Promise(resolve => { window.release = resolve; });
         const state = sample.gate;
         if (url === "/api/gate/policy") {
           if (!body.without_code && !state.recovery_proven) {
@@ -215,6 +216,15 @@ test("Offline shell keyboard, policy, recovery, cancellation and overflow", asyn
     await press("Enter");
     assert.equal(await question.count(), 0);
     assert.equal((await posts()).length, 1);
+    await page.evaluate(() => { window.delay = true; });
+    await action("policy").click();
+    await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+    await press("Control+Shift+F12");
+    await page.evaluate(() => { window.delay = false; release(); });
+    await idle();
+    assert.equal(await question.count(), 0);
+    assert.match(await root.textContent(), /Kept the current settings/);
+    await page.locator("#hide-results").click();
     await current.fill("sample-proof");
     await action("policy").click();
     await accept("Apply");
@@ -243,6 +253,18 @@ test("Offline shell keyboard, policy, recovery, cancellation and overflow", asyn
     await press("Escape");
     assert.doesNotMatch(await root.textContent(), /TEST-ABCD/);
     assert.match(await root.textContent(), /Both codes work/);
+    await action("drop").click();
+    await accept("Drop the code that waits");
+    await page.evaluate(() => { window.delay = true; });
+    await action("make").click();
+    await dialog.getByRole("button", { name: "Make a recovery code", exact: true }).click();
+    await press("Control+Shift+F12");
+    await page.evaluate(() => { window.delay = false; release(); });
+    await idle();
+    assert.equal(await dialog.count(), 0);
+    assert.doesNotMatch(await root.textContent(), /TEST-ABCD/);
+    assert.match(await root.textContent(), /Not confirmed/);
+    await page.locator("#hide-results").click();
     await action("drop").click();
     await accept("Drop the code that waits");
     const count = (await posts()).length;

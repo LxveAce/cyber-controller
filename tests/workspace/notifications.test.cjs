@@ -88,6 +88,10 @@ function shell() {
         const data = upload ? init.body.size : init.body && JSON.parse(init.body);
         calls.push({ route, method: init.method, headers: init.headers, data });
         if (window.reply) return reply(route, init);
+        if (window.hold === init.method) {
+          window.hold = null;
+          await new Promise(resolve => { window.release = resolve; });
+        }
         if (init.method !== "GET" && init.headers["X-CSRF-Token"] !== "example") return new Response(null, { status: 403 });
         if (route === "prefs") {
           if (!data) return Response.json({ prefs: db.prefs, kinds: sample.kinds });
@@ -150,12 +154,32 @@ test("offline shell retains notification choices, list reviews and sound assignm
     }, { documentId: "notices", ...patch });
 
     assert.equal(await status.textContent(), "Preferences loaded.");
+    const writes = () => page.evaluate(() => calls.filter(c => c.method !== "GET").length);
+    async function stopDuring(method) {
+      await dialog.waitFor();
+      await page.evaluate(method => { window.hold = method; window.release = null; }, method);
+      await press("Tab");
+      await press("Enter");
+      await page.waitForFunction(() => window.release);
+      await press("Control+Shift+F12");
+      await page.evaluate(() => release());
+      await root.locator("fieldset:enabled").waitFor();
+      await page.locator("#hide-results").click();
+    }
     const tone = field("Sound for New device");
     const watch = field("Name, pattern or address");
     const skip = field("Name or address");
     assert.equal(await tone.inputValue(), "my:Bell");
     assert.equal(await root.getByText("Used by New device").count(), 1);
     assert.equal(await field("Mute Connection lost").isChecked(), true);
+    const cancelled = [];
+    for (const key of ["save", "remove"]) {
+      await action(key).click();
+      await stopDuring("GET");
+      cancelled.push([key, await writes(), await status.textContent()]);
+    }
+    assert.deepEqual(cancelled.map(([key, count]) => [key, count]), [["save", 0], ["remove", 0]]);
+    for (const [, , message] of cancelled) assert.match(message, /Cancelled/);
     await action("load").focus();
     await press("Tab");
     assert.ok(await focused(field("Drive alerts")));
@@ -231,6 +255,11 @@ test("offline shell retains notification choices, list reviews and sound assignm
     assert.equal(await page.evaluate(() => db.lists.skip[0]), "New entry");
     assert.equal(await page.evaluate(() => db.lists.skip.length), 32);
 
+    const written = await writes();
+    await action("save").click();
+    await stopDuring("POST");
+    assert.equal(await writes(), written + 1);
+    assert.equal(await status.textContent(), "Preferences saved.");
     await page.emulateMedia({ reducedMotion: "reduce" });
     await root.evaluate(node => { node.dataset.theme = "light"; node.dataset.density = "touch"; });
     await page.evaluate(() => { document.body.dataset.theme = "light"; });
