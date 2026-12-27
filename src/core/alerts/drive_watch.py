@@ -36,7 +36,7 @@ from .notices import KINDS, Notice, Tally, Total, WatchNotices
 
 _FAMILIES = {
     "host_wifi": "Host Wi-Fi", "host_ble": "Host Bluetooth", "deepscan": "Deep scan",
-    "board": "Board", "qm_node": "Partner node", "qm_file": "Partner file",
+    "board": "Board", "qm_node": "Scanner node", "qm_file": "Scanner file",
     "import": "Import", "sdr": "SDR", "aircraft": "Aircraft receiver", "lora": "LoRa",
 }
 
