@@ -26,6 +26,7 @@ from src.core.drive.legacy_folder import (
 from src.core.drive.recorder import recover
 from src.core.drive.service import _finished_files, saved_boards
 from src.core.drive.store import SessionStore
+from src.core.field.drive import DriveWarning
 from src.core.field.lines import Line
 from src.core.field.observation import Observation
 from src.core.field.source import FileKind
@@ -53,6 +54,16 @@ def _copy_and_recover(path):
     with patch("time.time", return_value=NOW):
         manifest = recover(store, path.name)
     return store, manifest
+
+
+def _with_journal_copy(folder, store, reason="The journal could not be read."):
+    # A read-only projection cannot promise a backup. Only recovery writes it.
+    manifest = recovered_manifest(folder, now=NOW)
+    backup = store.session_dir(folder.manifest.id) / "journal.1.bak"
+    assert backup.read_bytes() == (folder.path / "journal.json").read_bytes()
+    text = reason + " The original journal is saved as a .bak file in this drive folder."
+    notice = DriveWarning("storage", text, NOW, False, True)
+    return replace(manifest, warnings=(*manifest.warnings, notice))
 
 
 def test_torn_whole_object_is_shown_once_from_the_journal(tmp_path):
@@ -159,7 +170,13 @@ def test_pages_manifest_and_append_bytes_match_store(tmp_path, make):
     store = SessionStore(tmp_path)
     if make in INTERRUPTED:
         store, expected = _copy_and_recover(path)
-        assert recovered_manifest(folder, now=NOW) == expected
+        if make is drives.journal_conflict:
+            reason = "The journal conflicts with saved rows."
+            assert _with_journal_copy(folder, store, reason) == expected
+        elif make is drives.journal_not_json:
+            assert _with_journal_copy(folder, store) == expected
+        else:
+            assert recovered_manifest(folder, now=NOW) == expected
         for name in RECOVERED:
             source = path / f"{name}.jsonl"
             data = source.read_bytes()
@@ -298,14 +315,14 @@ def test_empty_alerts_still_require_a_cursor(tmp_path):
     folder = read_folder(path)
     copy, expected = _copy_and_recover(path)
     assert [len(recovered_rows(folder, name)) for name in RECOVERED] == [1, 0, 0, 0]
-    assert recovered_manifest(folder, now=NOW) == expected
+    assert _with_journal_copy(folder, copy) == expected
     for name in RECOVERED:
         assert old_page(folder, name, 0, 10) == copy.read(path.name, name, 0, 10)
 
 
-@pytest.mark.parametrize("bad", ["missing", "session", "other", "import", "stream", "row",
+@pytest.mark.parametrize("bad", ["missing", "session", "other", "import", "stream",
                                  "cursor", "invalid_cursor"])
-def test_recovery_validates_every_row_before_taking_cursors_in_order(tmp_path, bad):
+def test_recovery_validates_the_journal_before_taking_cursors_in_order(tmp_path, bad):
     path = drives.crash_after_journal(tmp_path)
     file = path / "journal.json"
     record = json.loads(file.read_bytes())
@@ -317,8 +334,6 @@ def test_recovery_validates_every_row_before_taking_cursors_in_order(tmp_path, b
         record["session"]["origin"] = "import"
     elif bad == "stream":
         del record["track"]
-    elif bad == "row":
-        record["track"] = [{}]
     elif bad == "cursor":
         del record["cursors"]["mesh_packets"]
     elif bad == "invalid_cursor":
@@ -329,11 +344,35 @@ def test_recovery_validates_every_row_before_taking_cursors_in_order(tmp_path, b
         file.write_text(json.dumps(record))
     folder = read_folder(path)
     copy, expected = _copy_and_recover(path)
-    assert recovered_manifest(folder, now=NOW) == expected
+    if bad == "missing":
+        assert recovered_manifest(folder, now=NOW) == expected
+    else:
+        assert _with_journal_copy(folder, copy) == expected
     for name in RECOVERED:
         assert old_page(folder, name, 0, 10) == copy.read(path.name, name, 0, 10)
         kept = bad.endswith("cursor") and name in ("observations", "alerts")
         assert bool(recovered_rows(folder, name)) == kept
+
+
+def test_live_recovery_salvages_a_checkpoint_the_legacy_reader_rejected(tmp_path):
+    path = drives.crash_after_journal(tmp_path)
+    journal = path / "journal.json"
+    record = json.loads(journal.read_bytes())
+    journal.write_text(json.dumps(dict(record, track=[{}])))
+    folder = read_folder(path)
+    assert all(not recovered_rows(folder, name) for name in RECOVERED)
+    assert recovered_manifest(folder, now=NOW).parts == folder.manifest.parts
+    store, saved = _copy_and_recover(path)
+    assert (store.session_dir(path.name) / "journal.1.bak").read_bytes() == journal.read_bytes()
+    journal.write_text(json.dumps(dict(record, track=[])))
+    readable = read_folder(path)
+    projected = recovered_manifest(readable, now=NOW)
+    text = ("1 journal row could not be read. "
+            "The original journal is saved as a .bak file in this drive folder.")
+    notice = DriveWarning("storage", text, NOW, False, True)
+    assert saved == replace(projected, warnings=(*projected.warnings, notice))
+    for name in RECOVERED:
+        assert old_page(readable, name, 0, 10) == store.read(path.name, name, 0, 10)
 
 
 def test_line_requires_exactly_one_payload():

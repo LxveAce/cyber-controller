@@ -209,12 +209,16 @@ def _journal(store, session_id):
     return path
 
 
+class _CheckpointConflict(ValueError):
+    pass
+
+
 def _append_missing(store, session_id, stream, cursor, rows):
     if not rows:
         return cursor
     page = store.read(session_id, stream, cursor, len(rows))
     if page.rows != rows[:len(page.rows)]:
-        raise ValueError("checkpoint conflicts with stored rows")
+        raise _CheckpointConflict("checkpoint conflicts with stored rows")
     missing = rows[len(page.rows):]
     if missing:
         store.append(session_id, stream, missing)
@@ -329,12 +333,12 @@ def _replay_journal(store, id, data, restore_parts):
     saved = DriveSession.from_json(record["session"])
     if saved.id != id or saved.origin == "import":
         raise ValueError("wrong session")
-    cursors = {name: integer(record["cursors"][name]) for name in _STREAMS}
+    if any(not isinstance(record[name], list) for name in _STREAMS):
+        raise ValueError("invalid journal stream")
     damaged = 0
     for name, kind in _STREAMS.items():
+        cursor = integer(record["cursors"][name])
         rows = record[name]
-        if not isinstance(rows, list):
-            raise ValueError("invalid journal stream")
         if restore_parts and name == "observations":
             rows = _journal_observations(store, saved, rows)
         readable = []
@@ -346,7 +350,7 @@ def _replay_journal(store, id, data, restore_parts):
                 damaged += 1
                 continue
             readable.append(item)
-        _append_missing(store, id, name, cursors[name], readable)
+        _append_missing(store, id, name, cursor, readable)
     return saved, damaged
 
 
@@ -365,6 +369,8 @@ def recover(store: SessionStore, id: str, *, restore_parts=False) -> DriveSessio
         data = path.read_bytes()
         try:
             saved, damaged = _replay_journal(store, id, data, restore_parts)
+        except _CheckpointConflict:
+            journal_notice = "The journal conflicts with saved rows."
         except (KeyError, ValueError, TypeError, RecursionError):
             logging.getLogger(__name__).warning(
                 "Could not replay the journal for drive %s.", id, exc_info=True)
