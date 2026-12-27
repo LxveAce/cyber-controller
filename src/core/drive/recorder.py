@@ -17,6 +17,7 @@ from threading import Event, Lock, Thread
 from uuid import uuid4
 
 from src.core.alerts.evidence_log import EvidenceLog
+from src.core.alerts.notices import tell
 from src.core.field import files, streams
 from src.core.field.aircraft import Aircraft
 from src.core.field.alert import Alert
@@ -199,6 +200,17 @@ _JOURNAL_COPY = " The original journal is saved as a .bak file in this drive fol
 _SNAPSHOT_LIMIT = 20_000
 _BATTERY = "Low battery. Recording saved."
 _BATTERY_ERROR = "Low battery. Save failed."
+_EVIDENCE_ERROR = "Some alert evidence could not be saved."
+_INCOMPLETE = "Recording may be incomplete."
+_FULL = "Recording queue full. Some rows are missing."
+_LOST = "Position lost. New observations will be unplaced."
+_LOW = "Less than 128 MiB of storage remains."
+_INTERRUPTED = "Recording interrupted. Some rows may be missing."
+_KINDS = {_WRITE_ERROR: "save_failed", _BATTERY_ERROR: "battery_failed",
+          _EVIDENCE_ERROR: "evidence_failed", _BATTERY: "battery_saved"}
+_SAFE_MESSAGES = {*_KINDS, _BACKUP, _INCOMPLETE, _FULL, _LOST, _LOW, _INTERRUPTED}
+_SAVED_COUNT = re.compile(r"[0-9]{1,12} (?:saved rows?" + re.escape(_UNREAD_SUFFIX)
+                          + r"|extra snapshot (?:row is|rows are)" + re.escape(_EXTRA_SUFFIX) + ")")
 
 
 def _journal_streams() -> tuple[streams.Stream, ...]:
@@ -405,7 +417,7 @@ def recover(store: SessionStore, id: str, *, restore_parts=False) -> DriveSessio
     parts = tuple(replace(p, state="incomplete") if p.state == "active" else p
                   for p in session.parts)
     stopped = max(session.started_at, time.time())
-    warning = DriveWarning("storage", "Recording interrupted. Some rows may be missing.",
+    warning = DriveWarning("storage", _INTERRUPTED,
                            stopped, False, True)
     warnings = (*session.warnings, warning)
     if journal_notice:
@@ -465,7 +477,8 @@ class DriveRecorder:
             return cls._active.get((store, session_id))
 
     def __init__(self, store: SessionStore, session: DriveSession, position, prefs, health,
-                 *, damaged=0, held: bool = False):
+                 *, damaged=0, held: bool = False, notices=None):
+        self._notices = notices
         if session.origin == "import" or session.state == "discarded":
             raise ValueError("session cannot be recorded")
         self.store = store
@@ -489,6 +502,8 @@ class DriveRecorder:
             if w.text != _BACKUP and not w.text.endswith((_UNREAD_SUFFIX, _EXTRA_SUFFIX))
         )
         self._warnings = {w.text: _Occurrence(w) for w in warnings if w.lasting}
+        for item in self._warnings.values():
+            self._told(item, "acknowledged" if item.warning.acknowledged else "new")
         self._missed_evidence = 0
         self._lost = self._restored = None
         self._recovery = None
@@ -552,6 +567,7 @@ class DriveRecorder:
                 self._warn("storage", _BACKUP, lasting=True)
             else:
                 self._warnings[_BACKUP] = _Occurrence(backup)
+                self._told(self._warnings[_BACKUP], "acknowledged" if backup.acknowledged else "new")
             warnings = (*warnings, self._warnings[_BACKUP].warning)
         counts = session.counts if held else self._totals()
         self.session = replace(session, state="running", stopped_at=None, row_policy=policy,
@@ -610,7 +626,7 @@ class DriveRecorder:
         if len(self._pending[stream]) < 50_000:
             return True
         self._counts["dropped"] += 1
-        self._warn("storage", "Recording queue full. Some rows are missing.", lasting=True)
+        self._warn("storage", _FULL, lasting=True)
         return False
 
     def _sample_position(self):
@@ -695,9 +711,9 @@ class DriveRecorder:
             if rows:
                 self._counts["dropped"] += rows
                 self._dirty = True
-                self._warn("storage", "Recording queue full. Some rows are missing.", lasting=True)
+                self._warn("storage", _FULL, lasting=True)
             if unsettled:
-                self._warn("storage", "Recording may be incomplete.", lasting=True)
+                self._warn("storage", _INCOMPLETE, lasting=True)
 
     def _totals(self):
         return dict(self._counts, aircraft=self._snapshots[streams.AIRCRAFT.name].stats()["count"],
@@ -718,7 +734,7 @@ class DriveRecorder:
         missed = self.evidence.dropped + self.evidence.errors
         if missed > self._missed_evidence:
             self._missed_evidence = missed
-            self._warn("storage", "Some alert evidence could not be saved.", lasting=True)
+            self._warn("storage", _EVIDENCE_ERROR, lasting=True)
 
     def warning_snapshot(self) -> dict:
         with self._lock:
@@ -743,24 +759,40 @@ class DriveRecorder:
                 if not item.warning.acknowledged:
                     acknowledged = replace(item.warning, acknowledged=True)
                     self._warnings[text] = replace(item, warning=acknowledged)
+                    self._told(item, "acknowledged")
                     self._dirty = True
                 return True
             return False
+
+    def _told(self, item, state, message=None):
+        warning = item.warning
+        kind = _KINDS.get(warning.text, "fix_lost" if warning.code == "position" else "storage")
+        if message is None:
+            message = warning.text
+            # Restored text belongs to the file, even when its code is familiar.
+            if message not in _SAFE_MESSAGES and not _SAVED_COUNT.fullmatch(message):
+                message = "Recording storage warning."
+        at = item.notified_at if item.notified_at is not None else warning.since
+        tell(self._notices, "warning", item.id, kind, message, first=warning.since, at=at, state=state)
 
     def _warn(self, code, text, lasting=False, *, since=None):
         current = self._warnings.get(text)
         if current is None or (lasting and current.warning.acknowledged):
             now = time.time()
+            if current:
+                self._told(current, "ended")
             warning = DriveWarning(code, text, now if since is None else since, False, lasting)
             self._warnings[text] = _Occurrence(warning, notified_at=now)
+            self._told(self._warnings[text], "new")
             self._dirty = True
 
     def _resolve(self, text):
-        if self._warnings.pop(text, None) is not None:
+        if item := self._warnings.pop(text, None):
+            self._told(item, "cleared")
             self._dirty = True
 
     def _position_status(self, usable):
-        lost = "Position lost. New observations will be unplaced."
+        lost = _LOST
         now = time.monotonic()
         if usable:
             self._had_fix = True
@@ -796,7 +828,7 @@ class DriveRecorder:
                 pass
         battery = reading.get("battery_percent")
         with self._lock:
-            low = "Less than 128 MiB of storage remains."
+            low = _LOW
             if free is not None and free < 128 * 1024**2:
                 self._warn("storage", low)
             elif free is not None and free >= 160 * 1024**2:
@@ -892,8 +924,10 @@ class DriveRecorder:
             if self._battery_due:
                 self._battery_due = False
                 self._warnings[_BATTERY] = _Occurrence(saved)
-            self._warnings.pop(_BATTERY_ERROR, None)
-            self._warnings.pop(_WRITE_ERROR, None)
+                self._told(self._warnings[_BATTERY], "new")
+            for text in (_BATTERY_ERROR, _WRITE_ERROR):
+                if item := self._warnings.pop(text, None):
+                    self._told(item, "cleared")
 
     def _heard(self) -> bool:
         # Position sampling can run before any input has agreed to start.
@@ -931,7 +965,7 @@ class DriveRecorder:
                     self._warn("source", _BATTERY_ERROR)
                 if _WRITE_ERROR not in self._warnings:
                     self._warn("storage", _WRITE_ERROR)
-                    self._warn("storage", "Recording may be incomplete.", lasting=True)
+                    self._warn("storage", _INCOMPLETE, lasting=True)
             if state != "running":
                 self.session = replace(self.session, state="incomplete", stopped_at=time.time(),
                                        warnings=tuple(self.warnings()))
@@ -963,6 +997,12 @@ class DriveRecorder:
                 self._unregister()
                 self._check_health()
                 self._flush("stopped" if keep else "discarded")
+                with self._lock:
+                    for item in self._warnings.values():
+                        if item.warning.text in (_WRITE_ERROR, _BATTERY_ERROR):
+                            self._told(item, "new", "The recording was not saved when it ended.")
+                        else:
+                            self._told(item, "ended")
             return self.session
 
     def handlers(self):

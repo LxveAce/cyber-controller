@@ -176,7 +176,8 @@ class Outcomes:
     a done entry beside a failed reply.
     """
 
-    def __init__(self, now: Callable[[], float]):
+    def __init__(self, now: Callable[[], float], on_stop: Callable[[str], None] | None = None):
+        self._on_stop = on_stop
         self._now = now
         self._lock = threading.Lock()
         self._entries: dict[tuple[str, str], Entry] = {}
@@ -210,6 +211,8 @@ class Outcomes:
             if entry is not None:
                 self._close(key, entry, state, reason,
                             withhold if state == "refused" and reason is not None else None)
+                if lane == "stop" and self._on_stop is not None:
+                    self._on_stop(entry.label)
 
     def _start(self, invocation, lane) -> tuple[tuple[str, str], Entry]:
         """Reserve the id and make its entry, or refuse an id this user has running or kept:

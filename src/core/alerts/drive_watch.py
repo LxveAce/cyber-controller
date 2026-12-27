@@ -7,8 +7,10 @@ import re
 import sys
 import threading
 import time
+from collections import Counter
 from dataclasses import replace
 from datetime import datetime
+from functools import cache
 from pathlib import Path
 from time import monotonic, sleep
 from uuid import uuid4
@@ -30,6 +32,28 @@ from .classify import (
     classify_wifi,
 )
 from .evidence_log import EvidenceLog
+from .notices import KINDS, Notice, Tally, Total, WatchNotices
+
+_FAMILIES = {
+    "host_wifi": "Host Wi-Fi", "host_ble": "Host Bluetooth", "deepscan": "Deep scan",
+    "board": "Board", "qm_node": "Partner node", "qm_file": "Partner file",
+    "import": "Import", "sdr": "SDR", "aircraft": "Aircraft receiver", "lora": "LoRa",
+}
+
+
+@cache
+def _categories():
+    return {item["key"]: item for item in load_categories()}
+
+
+def _category(alert):
+    return alert.category if alert.category in _categories() else "other"
+
+
+def _sources(sources):
+    counts = Counter(_FAMILIES.get(source.family, "Other") for source in sources)
+    return tuple(label if n == 1 else f"{label} ({n})" for label, n in counts.items())
+
 
 FIRST_HIT = {"flock", "alpr", "axon", "ring", "camera", "glasses", "drone", "hacker", "lorawan", "mine"}
 FIXED = {"flock", "alpr", "ring", "camera", "raven", "lorawan"}
@@ -112,11 +136,15 @@ class DriveWatch:
         self._session = None
         self._settings = {}
         self._drive_settings = {}
+        self._started = None
+        self._settled = None
+        self._previous = None
+        self._totals: dict[str, Total] = {}
         self._history = LiveRing(100)
         self._devices = BoundedTable(4096, lambda row: (row["last"],))
         self._incidents = BoundedTable(64, lambda row: (row["when"],))
         self._dismissed = set()
-        self._updates = BoundedTable(100, lambda row: (row["at"],))
+        self._updates = BoundedTable(4096, lambda row: (row["at"],))
         self._flood = BoundedTable(1408, lambda row: (row["when"],))
         self._muted = {}
         self._adverts = BoundedTable(256, lambda row: (row["when"],))
@@ -138,6 +166,7 @@ class DriveWatch:
             loaded = self.load_settings()
             self._settings = loaded.get("alerts", {}) if isinstance(loaded, dict) else {}
             self._drive_settings = loaded.get("drive", {}) if isinstance(loaded, dict) else {}
+            prior = self._tally()
             recorder = DriveRecorder.active(self._store, session_id)
             self._recorder = recorder
             if recorder is not None:
@@ -148,6 +177,11 @@ class DriveWatch:
                 self._evidence = drive_evidence(self._store, session_id)
             else:
                 self._evidence = EvidenceLog(self.alerts_dir / f"drive_{session_id}.jsonl")
+            if prior and prior.phase in ("ended", "incomplete"):
+                self._previous = prior
+            self._started = time.time()
+            self._settled = None
+            self._totals.clear()
             self._session = session_id
             self.dropped = self.delayed = self.suppressed = 0
             self.errors = 0
@@ -156,7 +190,7 @@ class DriveWatch:
             self._aps = BoundedTable(2048, lambda row: (row["last"],))
             self._incidents = BoundedTable(64, lambda row: (row["when"],))
             self._dismissed = set()
-            self._updates = BoundedTable(100, lambda row: (row["at"],))
+            self._updates = BoundedTable(4096, lambda row: (row["at"],))
             self._flood = BoundedTable(1408, lambda row: (row["when"],))
             self._muted = {}
             self._adverts = BoundedTable(256, lambda row: (row["when"],))
@@ -229,12 +263,14 @@ class DriveWatch:
                 continue
             try:
                 if monotonic() - queued > 1:
-                    self.delayed += 1
+                    with self._lock:
+                        self.delayed += 1
                     if self._recorder is not None:
                         self._recorder.count_alerts(delayed=1)
                 self._process(channel, item)
             except Exception:
-                self.errors += 1
+                with self._lock:
+                    self.errors += 1
             if not lowered:
                 processed += 1
                 if processed == _FALLBACK_BATCH:
@@ -372,14 +408,32 @@ class DriveWatch:
                       name="", vendor="", rssi_peak=None, count=count, first_seen=now, last_seen=now,
                       sources=(source,) if source else (), receiver=None, priority=0, state="silenced",
                       incident="", session_id=self._session)
-        self._history.add(alert)
+        self._admit(alert)
         self.hub.publish("alert", alert)
+
+    @staticmethod
+    def _flood_row(alert):
+        return alert.priority == 0 and alert.key == f"flood:{alert.category}"
+
+    def _admit(self, alert):
+        with self._lock:
+            self._history.add(alert)
+            if not self._flood_row(alert):
+                key = _category(alert)
+                total = self._totals.get(key, Total(key, 0, 0, 0))
+                self._totals[key] = Total(key, total.notices + 1, total.held + (alert.state == "silenced"),
+                                          total.reports + alert.count)
 
     def _revise(self, alert, now, best, sources=None):
         revision = replace(alert, count=alert.count + 1, last_seen=max(now, alert.last_seen),
                            rssi_peak=max((value for value in (best, alert.rssi_peak) if value is not None), default=None),
                            sources=sources if sources is not None else alert.sources)
-        self._updates.put(alert.id, {"at": now, "alert": revision})
+        with self._lock:
+            self._updates.put(alert.id, {"at": now, "alert": revision})
+            key = _category(alert)
+            total = self._totals.get(key)
+            if total and not self._flood_row(alert):
+                self._totals[key] = replace(total, reports=total.reports + 1)
         self.hub.publish("alert", revision)
         return revision
 
@@ -502,8 +556,50 @@ class DriveWatch:
         alert = replace(hit, count=count, first_seen=first, rssi_peak=best)
         self._devices.put(key, {"last": now, "first": first, "count": count,
                                 "notified_at": notified_at, "best": best, "alert": alert})
-        self._history.add(alert)
+        self._admit(alert)
         self.hub.publish("alert", alert)
+
+    def settle(self, state: str) -> None:
+        with self._lock:
+            phase = "incomplete"
+            if not self._worker or not self._worker.is_alive():
+                phase = {"stopped": "ended", "discarded": "discarded"}.get(state, "incomplete")
+            self._settled = phase, time.time()
+
+    def _tally(self):
+        if self._started is None:
+            return None
+        phase, ended = self._settled or ("live" if self.running() else "finishing", None)
+        if phase == "discarded":
+            return Tally(phase, self._started, ended, (), 0, 0, 0, 0, 0)
+        log = self._evidence
+        missed = log.dropped + log.errors if log else 0
+        keys = _categories()
+        rows = tuple(self._totals[key] for key in (*keys, "other") if key in self._totals)
+        return Tally(phase, self._started, ended, rows, self._history.dropped, self.dropped,
+                     self.delayed, missed, self.errors)
+
+    def _notice(self, original):
+        update = self._updates.get(original.id)
+        alert = update["alert"] if update else original
+        category = _categories().get(alert.category)
+        label = category["label"] if category else "Drive detection"
+        kind = "flood" if self._flood_row(alert) else "detection"
+        state = "dismissed" if alert.id in self._dismissed else alert.state
+        return Notice(alert.id, kind, KINDS[kind], state,
+                      f"Many at once · {label}" if kind == "flood" else label,
+                      alert.category if category else "other", alert.confidence,
+                      category["priority"] if category else 0, _sources(alert.sources),
+                      alert.first_seen, alert.last_seen, alert.time_utc, alert.count, alert.rssi_peak)
+
+    def notices(self, saved: dict) -> WatchNotices:
+        with self._lock:
+            tally = self._tally()
+            rows = ()
+            if not tally or tally.phase != "discarded":
+                rows = tuple(self._notice(row) for row in self._history.items())
+            temporary, until = self._quiet_status(self._settings if self._session else saved)
+            return WatchNotices(rows, tally, self._previous, temporary, until)
 
     def recent_alerts(self, limit=20):
         stats = self._history.stats()
@@ -522,26 +618,25 @@ class DriveWatch:
         return Page(rows=rows, next_cursor=page.next_cursor, dropped=page.dropped)
 
     def dismiss(self, alert_id):
-        ids = {alert.id for alert in self._history.items()}
-        if alert_id in ids:
-            self._dismissed = {key for key in self._dismissed if key in ids}
-            self._dismissed.add(alert_id)
-            return True
-        return False
+        with self._lock:
+            ids = {alert.id for alert in self._history.items()}
+            if alert_id in ids:
+                self._dismissed.intersection_update(ids)
+                self._dismissed.add(alert_id)
+                return True
+            return False
 
     def quiet(self, minutes):
-        self._quiet_until = time.time() + max(0, min(float(minutes), 60)) * 60
+        with self._lock:
+            self._quiet_until = time.time() + max(0, min(float(minutes), 60)) * 60
 
     def silence(self, key):
         if not isinstance(key, (str, tuple)):
             raise ValueError("invalid alert key")
         self._silenced.put(key, {"at": time.monotonic()})
 
-    def status(self):
-        log = self._evidence
-        missed = log.dropped + log.errors if log else 0
+    def _quiet_status(self, settings):
         now = time.time()
-        settings = self._settings if self._session else self.load_settings().get("alerts", {})
         reason = self._quiet_reason(now, settings)
         temporary = now < self._quiet_until
         until = None
@@ -549,6 +644,13 @@ class DriveWatch:
             local = datetime.fromtimestamp(now)
             _, change = quiet_hours.timing(settings["quiet_hours"], local)
             until = quiet_hours.local_label(change, local)
+        return temporary, until
+
+    def status(self):
+        log = self._evidence
+        missed = log.dropped + log.errors if log else 0
+        settings = self._settings if self._session else self.load_settings().get("alerts", {})
+        temporary, until = self._quiet_status(settings)
         return {"alerts": self._history.stats()["count"], "dropped": self.dropped,
                 "delayed": self.delayed, "suppressed": self.suppressed,
                 "evidence_saved": log.saved if log else 0, "evidence_missed": missed,

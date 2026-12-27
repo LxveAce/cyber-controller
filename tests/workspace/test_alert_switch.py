@@ -162,6 +162,8 @@ def test_same_recording_and_evidence(desktop):
         result = desktop.read()
         assert result["recording"] == record and live.watch._worker is worker
         assert result["notices"] == len(live.received) == len(live.watch.feed().rows) == count
+        notices = live.watch.notices({})
+        assert len(notices.rows) == sum(total.notices for total in notices.current.rows) == count
         assert result["observations"] == n and result["saved"] == 2 * n
         assert result["missed"] == result["dropped"] == result["errors"] == 0
         assert "sample-" not in json.dumps(result)

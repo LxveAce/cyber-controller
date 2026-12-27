@@ -13,6 +13,7 @@ from threading import RLock
 
 from src.config.settings_schema import rejected_in
 from src.core.aircraft.files import write_drive_files
+from src.core.alerts.notices import tell
 from src.core.field import drive_sources, streams
 from src.core.field.codec import (
     Page,
@@ -84,7 +85,7 @@ def saved_boards(store, session):
 class _BoardRecorder(DriveRecorder):
     """Count accepted sightings before representative rows lose their source."""
 
-    def __init__(self, store, session, position, prefs, health, *, held: bool = False):
+    def __init__(self, store, session, position, prefs, health, *, held: bool = False, notices=None):
         self._board_lock = RLock()
         self._boards = {port: dict(port=port, wifi=0, ble=0, bt=0, firsts=0, first_at=None)
                         for port in session_ports(session)}
@@ -93,7 +94,7 @@ class _BoardRecorder(DriveRecorder):
         self._seen = set()
         self._counted = 0
         damaged = 0 if held else self._restore_boards(store, session)
-        super().__init__(store, session, position, prefs, health, damaged=damaged, held=held)
+        super().__init__(store, session, position, prefs, health, damaged=damaged, held=held, notices=notices)
 
     def _restore_boards(self, store, session):
         for row in saved_boards(store, session):
@@ -173,6 +174,7 @@ class _Drive:
     recorder: DriveRecorder
     inputs: ExitStack
     choices: dict
+    watch: object = None
     stopping: bool = False
     ownership: ExitStack = field(default_factory=ExitStack)
 
@@ -564,8 +566,13 @@ class DriveService:
                 session = recover(store, session.id, restore_parts=True)
                 uploads = _DriveUploads(service("uploads"), store, session)
             recorder_type = _BoardRecorder if session_ports(session) else DriveRecorder
-            recorder = recorder_type(store, session, service("position"), check["preferences"]["drive"],
-                                     self._ctx.health, held=fresh)
+            notices = getattr(self._ctx, "notices", None)
+            try:
+                recorder = recorder_type(store, session, service("position"), check["preferences"]["drive"],
+                                         self._ctx.health, held=fresh, notices=notices)
+            except OSError:
+                tell(notices, "event", "start_failed")
+                raise
         except BaseException:
             ownership.close()
             if fresh:
@@ -581,6 +588,7 @@ class DriveService:
                 if spec is None:
                     name = drive_sources.WATCH
                     source = service(name)
+                    drive.watch = source
                     result = source.start(session.id)
                 else:
                     name = spec.name
@@ -631,10 +639,7 @@ class DriveService:
             if not boolean(keep) and confirm_discard is not True:
                 raise ValueError("Confirm discard before stopping without saving.")
             asked_at = self._uploads.admit(upload_admission)
-            try:
-                session = drive.finish(keep)
-            finally:
-                self._active = None
+            session = self._end(keep)
             if not keep and session.state == "discarded":
                 session = self._uploads.discard_notice(session)
                 try:
@@ -679,10 +684,16 @@ class DriveService:
     def cancel_all(self) -> None:
         with self._lock:
             if self._active:
-                try:
-                    self._active.finish(True)
-                finally:
-                    self._active = None
+                self._end(True)
+
+    def _end(self, keep):
+        drive = self._active
+        try:
+            return drive.finish(keep)
+        finally:
+            self._active = None
+            if hasattr(drive.watch, "settle"):
+                drive.watch.settle(drive.recorder.session.state)
 
     def close(self) -> None:
         self.cancel_all()

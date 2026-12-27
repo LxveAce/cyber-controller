@@ -755,6 +755,9 @@ def create_app(
         """Write to the activity log what STOP ALL asked of this app's own work, as *said* in
         its receipt. Each record takes the log's file lock and waits for the disk, so it is
         written after the boards' send, never before."""
+        from src.core.alerts.notices import tell
+
+        tell(getattr(app.extensions.get("cc_field"), "notices", None), "event", "stop_all")
         user = session.get("user")
         for scan_id in said.get("scans_stopped") or ():
             _audit("recon_cancel", user=user, scan=scan_id)
@@ -1009,6 +1012,9 @@ def create_app(
         _observe_tail(payload)
 
     def _on_device_connected(device) -> None:
+        from src.core.alerts.notices import tell
+
+        tell(getattr(app.extensions.get("cc_field"), "notices", None), "board", device.port, here=True)
         socketio.emit("device_connected", device.to_dict())
 
     def _on_device_arrived(device) -> None:
@@ -1066,6 +1072,9 @@ def create_app(
                 log.error("connection activity record failed")
 
     def _on_device_disconnected(device) -> None:
+        from src.core.alerts.notices import tell
+
+        tell(getattr(app.extensions.get("cc_field"), "notices", None), "board", device.port, here=False)
         accessories.forget(device.port)
         socketio.emit("device_disconnected", device.to_dict())
 

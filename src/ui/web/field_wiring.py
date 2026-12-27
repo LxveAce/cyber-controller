@@ -11,6 +11,8 @@ from typing import Any
 
 from flask import current_app, has_request_context, request
 
+from src.core.alerts.notices import NoticeBook
+
 log = logging.getLogger(__name__)
 
 RETRY_SECONDS = 30
@@ -99,6 +101,7 @@ class FieldContext:
     app_version: str
     account_names: Callable[[], tuple[str, ...]] = tuple
     hub: Any = field(default_factory=_new_hub)
+    notices: NoticeBook = field(default_factory=NoticeBook)
     build_failures: int = field(init=False, default=0)
     _services: dict[str, object] = field(init=False, default_factory=dict)
     _attempted: set[str] = field(init=False, default_factory=set)
