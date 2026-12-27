@@ -267,7 +267,7 @@ def test_failed_start_releases_acquired_inputs(field):
 def test_resume_recovers_interrupted_drive_with_its_original_inputs(field):
     store = field.service("drive_store")
     session = store.create("live", "Interrupted")
-    ref = SourceRef("host_ble", "hostradio", "", None, False)
+    ref = SourceRef("host_ble", "hostradio", via="", hops=None, air=False)
     store.save(replace(session, sources=(ref,), state="running"))
     resumed = field.drive.resume(session.id)
     assert resumed.origin == "recovered" and resumed.warnings
@@ -285,7 +285,7 @@ def test_boards_record_once_across_resume(field):
     field.ingestor.publish("ap_found", data)
     field.ingestor.publish("ap_found", data, firmware="dragon-detector")
     field.ingestor.publish("ap_found", data, firmware="quartermaster-node")
-    node = replace(seen[0], source=SourceRef("qm_node", "node", "", None, False))
+    node = replace(seen[0], source=SourceRef("qm_node", "node", via="", hops=None, air=False))
     field.hub.publish("observation", node)
     rows = drive.live(0, 10)["rows"]
     assert [row["source"]["family"] for row in rows] == ["board", "qm_node"]
@@ -604,7 +604,7 @@ def test_start_recovers_a_recording_left_without_a_manifest(field, stream, monke
         stream = "observations"
     if stream == "journal":
         saved = replace(session, state="running", counts={"rows": 1},
-                        sources=(SourceRef("aircraft", "aircraft", "", None, False),))
+                        sources=(SourceRef("aircraft", "aircraft", via="", hops=None, air=False),))
         data = dict(session=saved.to_json(), observations=[row], alerts=[], mesh_packets=[], track=[],
                     cursors=dict(observations=0, alerts=0, mesh_packets=0, track=0))
         path = folder / "journal.json"
@@ -713,7 +713,7 @@ def test_two_starts_cannot_both_append_the_same_journal(field, monkeypatch):
 @pytest.mark.parametrize("prior_checkpoint", [None, "full", "representative", "unlisted"])
 def test_resume_keeps_the_last_part_written_before_the_journal(field, monkeypatch, prior_checkpoint):
     store = field.service("drive_store")
-    old = replace(store.create("live", "Walk"), sources=(SourceRef("aircraft", "aircraft", "", None, False),))
+    old = replace(store.create("live", "Walk"), sources=(SourceRef("aircraft", "aircraft", via="", hops=None, air=False),))
     with monkeypatch.context() as patch:
         patch.setattr("src.core.drive.recorder.Thread", Mock())
         policy = "representative" if prior_checkpoint == "representative" else "full"

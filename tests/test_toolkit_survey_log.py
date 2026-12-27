@@ -14,8 +14,8 @@ def packet(ordinal: int = 0, data: bytes = b"frame") -> FramePacket:
 
 def test_two_receivers_keep_observations_and_need_common_evidence_to_match():
     log = SurveyLog()
-    a = SourceRef("host_wifi", "receiver-a", "", None, False)
-    b = SourceRef("host_wifi", "receiver-b", "", None, False)
+    a = SourceRef("host_wifi", "receiver-a", via="", hops=None, air=False)
+    b = SourceRef("host_wifi", "receiver-b", via="", hops=None, air=False)
     first = log.add_frame("a", packet(), heard_at=10, channel=6,
                           address="AA:BB:CC:DD:EE:FF", source=a, capture="capture-a")
     log.add_frame("b", packet(), heard_at=10.01, channel=6,

@@ -11,8 +11,8 @@ from tests.test_drive_report import saved, sighting
 
 
 def surveys(store):
-    board = SourceRef("board", "private-board", "C:/private", None, False)
-    radio = SourceRef("host_ble", "private-radio", "", None, False)
+    board = SourceRef("board", "private-board", via="C:/private", hops=None, air=False)
+    radio = SourceRef("host_ble", "private-radio", via="", hops=None, air=False)
     a = saved(store, sighting(seconds=3, source=board), sighting(seconds=0, source=board),
               sighting(seconds=6, source=board), sighting(source=radio, kind="ble"))
     b = saved(store, sighting(seconds=4, source=board), sighting(seconds=5, source=board))

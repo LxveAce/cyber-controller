@@ -21,7 +21,7 @@ def observation(when, name=""):
         kind="wifi", address="02:00:00:00:00:01", address_type="", name=name,
         auth="", band="", rssi=-50, rcois="", rssi_estimated=False,
         heard_at=when, received_at=when,
-        source=SourceRef("host_wifi", "replay", "", None, False).to_json(),
+        source=SourceRef("host_wifi", "replay", via="", hops=None, air=False).to_json(),
     ))
 
 

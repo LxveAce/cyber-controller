@@ -7,7 +7,7 @@ from src.core.field.source import SourceRef
 from src.core.qmnode.feed import NodeFeed
 from src.core.qmnode.wire import WifiSeen
 
-NODE = SourceRef("qm_node", "0123456789ab", "", None, False)
+NODE = SourceRef("qm_node", "0123456789ab", via="", hops=None, air=False)
 LAST_FIX = Fix(1000.0, 1, 2, None, None, None, None, None, "3d", 4, "manual", True)
 
 

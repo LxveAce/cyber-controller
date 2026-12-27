@@ -67,7 +67,7 @@ def survey(tmp_path):
         name_hex=None, auth="[ESS]", auth_raw=None, channel=1, frequency_mhz=2412,
         band="2.4", rssi=-70, rssi_estimated=False, flags=None, mfgr_id=None, rcois="xyz",
         heard_at=10, received_at=10, lat=1, lon=-2, alt_m=3.25, accuracy_m=None,
-        source=SourceRef("import", "example", "", None, False), session_id=session.id, seq=1,
+        source=SourceRef("import", "example", via="", hops=None, air=False), session_id=session.id, seq=1,
     )
     ble = replace(wifi, kind="ble", name="tag", auth="", mfgr_id=0, channel=None,
                   frequency_mhz=None, band="", rcois="", seq=2)

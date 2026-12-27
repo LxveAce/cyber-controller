@@ -73,7 +73,7 @@ def test_recorder_csv_and_json_use_typed_observations():
     assert result.rows[0].observation.source.id == "unknown"
     assert result.rows[0].gps_status == "fix"
     observation = result.rows[0].observation.to_json()
-    observation["source"] = SourceRef("host_wifi", "receiver-a", "", None, False).to_json()
+    observation["source"] = SourceRef("host_wifi", "receiver-a", via="", hops=None, air=False).to_json()
     payload = json.dumps({"session": {"app_version": "4.2"}, "observations": [observation]})
     parsed = read_survey_json(payload)
     assert parsed.rows[0].observation == Observation.from_json(observation)

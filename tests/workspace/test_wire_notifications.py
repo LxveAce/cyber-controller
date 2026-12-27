@@ -325,7 +325,7 @@ def test_other_source_after_quiet_starts_a_new_row(tmp_path):
     with patch.object(drive_watch, "time") as clock:
         for second, expected in [(-2, "silenced"), (-1, "silenced"), (0, "new")]:
             clock.time.return_value = datetime(2026, 1, 6, 6).timestamp() + second
-            source = SourceRef("host_ble", f"source{second}", "", None, False)
+            source = SourceRef("host_ble", f"source{second}", via="", hops=None, air=False)
             assert _notice(watch, 1, when=clock.time.return_value, source=source) == expected
         assert [row["state"] for row in watch.feed().rows] == ["silenced", "new"]
 

@@ -94,14 +94,14 @@ def wifi(address, auth, when, family="host_wifi"):
     return Observation(
         "wifi", address, "", "Shared network", None, auth, None, 1, 2412, "2.4", -60,
         False, None, None, "", when, when, None, None, None, None,
-        SourceRef(family, "radio", "", None, False), None, None,
+        SourceRef(family, "radio", via="", hops=None, air=False), None, None,
     )
 
 
 def test_recorder_keeps_the_protected_label_after_an_unlabelled_sighting():
     first = wifi("10:20:30:40:50:60", "[WPA2-PSK-CCMP][ESS]", 100.0, "deepscan")
     held = _Representative(first, first)
-    held.consider(replace(first, auth="unknown", source=SourceRef("board", "COM5", "", None, False),
+    held.consider(replace(first, auth="unknown", source=SourceRef("board", "COM5", via="", hops=None, air=False),
                           heard_at=101.0))
     assert held.last.auth == "[WPA2-PSK-CCMP][ESS]"
 

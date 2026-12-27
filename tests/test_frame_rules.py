@@ -2,7 +2,7 @@ from src.core.field.source import SourceRef
 from src.core.hostradio.frame_rules import FrameRules, flock_tier, ie_fingerprint, maker_for_client
 
 
-SOURCE = SourceRef("deepscan", "adapter", "", None, False)
+SOURCE = SourceRef("deepscan", "adapter", via="", hops=None, air=False)
 FLOCK = "82:6B:F2:11:22:33"
 
 

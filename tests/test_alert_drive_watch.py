@@ -10,7 +10,7 @@ from src.core.field.hub import FieldHub
 from src.core.field.observation import Observation
 from src.core.field.source import SourceRef
 
-SOURCE = SourceRef("host_ble", "radio", "", None, False)
+SOURCE = SourceRef("host_ble", "radio", via="", hops=None, air=False)
 
 
 def sighting(name, address="10:20:30:40:50:60", when=100.0, mfgr=None):
@@ -210,7 +210,7 @@ def test_repeat_and_second_source_keep_alert_identity(tmp_path):
     hub.publish("observation", sighting("Beacon", when=100))
     hub.publish("observation", sighting("Beacon", when=101))
     second = sighting("Beacon", when=102).to_json()
-    second["source"] = SourceRef("host_ble", "other-radio", "", None, False).to_json()
+    second["source"] = SourceRef("host_ble", "other-radio", via="", hops=None, air=False).to_json()
     hub.publish("observation", Observation.from_json(second))
     until = time.monotonic() + 2
     while time.monotonic() < until and len(revisions) < 3:

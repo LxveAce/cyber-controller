@@ -7,7 +7,7 @@ from src.core.field.observation import FrameEvent, Observation
 from src.core.field.source import SourceRef
 
 
-SOURCE = SourceRef("host_wifi", "test", "", None, False)
+SOURCE = SourceRef("host_wifi", "test", via="", hops=None, air=False)
 
 
 def observation(kind="wifi", address="00:25:DF:12:34:56", name="", **changes):

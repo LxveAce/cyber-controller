@@ -52,7 +52,7 @@ def _interrupt(recorder, stage):
 def _record(tmp_path, policy="full", stage=None, parts=2, board=False):
     store = SessionStore(tmp_path)
     session = store.create("live", "survey")
-    source = SourceRef("board", "receiver", "boards", None, False)
+    source = SourceRef("board", "receiver", via="boards", hops=None, air=False)
     if board:
         session = replace(session, sources=(source,))
     start = session.started_at

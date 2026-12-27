@@ -132,7 +132,7 @@ def test_factory_parameters():
 
 
 def test_wifi_fields():
-    source = SourceRef("board", "COM9", "", None, False)
+    source = SourceRef("board", "COM9", via="", hops=None, air=False)
     raw = {"auth": 3, "pairwise": 4, "group": 4}
     obs = Observation.wifi(
         address=MAC, name="Lab", name_hex="4c6162", security=SecurityLabel.of(" WPA2 "),
@@ -150,7 +150,7 @@ def test_wifi_fields():
 
 
 def test_ble_fields():
-    source = SourceRef("board", "COM9", "", None, False)
+    source = SourceRef("board", "COM9", via="", hops=None, air=False)
     obs = Observation.ble(
         address=None, address_type="public", name="Tag", name_hex="546167", auth="Misc [LE]",
         rssi=None, flags=1, mfgr_id=76, heard_at=90.0, received_at=91.0, source=source,
@@ -201,7 +201,7 @@ def test_kept_as_changes_only_row_identity():
 
 
 def test_source_defaults():
-    assert SourceRef("board", "COM9") == SourceRef("board", "COM9", "", None, False)
+    assert SourceRef("board", "COM9") == SourceRef("board", "COM9", via="", hops=None, air=False)
 
 
 def test_security_preserves_auth():

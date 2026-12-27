@@ -101,7 +101,7 @@ def observation(kind, address, address_type="public"):
         auth="", auth_raw=None, channel=None, frequency_mhz=None, band="", rssi=None,
         rssi_estimated=False, flags=None, mfgr_id=None, rcois="", heard_at=1.0,
         received_at=1.0, lat=None, lon=None, alt_m=None, accuracy_m=None,
-        source=SourceRef("import", "test", "", None, False), session_id=None, seq=None,
+        source=SourceRef("import", "test", via="", hops=None, air=False), session_id=None, seq=None,
     )
 
 

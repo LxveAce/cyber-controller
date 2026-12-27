@@ -33,7 +33,7 @@ BASE = Observation(
     kind="wifi", address=MAC, address_type="", name="", name_hex=None, auth="", auth_raw=None,
     channel=None, frequency_mhz=None, band="", rssi=-57, rssi_estimated=False, flags=None,
     mfgr_id=None, rcois="", heard_at=100.0, received_at=100.0, lat=None, lon=None, alt_m=None,
-    accuracy_m=None, source=SourceRef("board", "board", "", None, False), session_id="drive",
+    accuracy_m=None, source=SourceRef("board", "board", via="", hops=None, air=False), session_id="drive",
     seq=None, advertisement_hex=None, label=None,
 )
 OLD_AP = replace(BASE, name="test", auth="WPA2", channel=6, rssi=-42)

@@ -50,7 +50,7 @@ def sighting(t, index=0, rssi=-50, name="test"):
         kind="wifi", address=f"02:00:00:00:{index // 256:02X}:{index % 256:02X}",
         address_type="", name=name, auth="", band="", rssi=rssi, rcois="",
         rssi_estimated=False, heard_at=t, received_at=t,
-        source=SourceRef("host_wifi", "adapter", "", None, False).to_json(),
+        source=SourceRef("host_wifi", "adapter", via="", hops=None, air=False).to_json(),
     ))
 
 
@@ -173,7 +173,7 @@ def test_placed_bluetooth_groups_by_label_without_inventing_addresses(tmp_path, 
     t = session.started_at + 100
     recorder = DriveRecorder(store, session, Position(session.started_at), {"row_policy": policy}, None)
     first = replace(sighting(t, name=""), kind="ble", address=None, label="North",
-                    source=SourceRef("board", "adapter", "", None, False))
+                    source=SourceRef("board", "adapter", via="", hops=None, air=False))
     second = replace(first, label="South")
     classic = replace(first, kind="bt")
     fallback = replace(first, label=None, name="West")
@@ -256,7 +256,7 @@ def test_joined_alert_keeps_one_identity_across_checkpoints_and_resume(tmp_path)
     store = SessionStore(tmp_path)
     session = store.create("live", "survey")
     t = session.started_at
-    source = SourceRef("host_wifi", "adapter", "", None, False)
+    source = SourceRef("host_wifi", "adapter", via="", hops=None, air=False)
     first = Alert.from_json(dict(
         id="event", time_utc=t, category="test", label="", confidence="high",
         evidence=["initial"], transport="wifi", key="device", name="", vendor="",
@@ -351,12 +351,12 @@ def test_related_reports_keep_their_own_keys_and_sources_on_one_card(tmp_path):
     t = session.started_at
     first = sighting(t)
     second = replace(sighting(t + 1, 1), kind="ble", address_type="public",
-                     source=SourceRef("host_ble", "other", "", None, False))
+                     source=SourceRef("host_ble", "other", via="", hops=None, air=False))
     report = Alert(
         id="dragon-1", time_utc=t + 2, category="mine", label="Watch list hit", confidence="high",
         evidence=("first clue", "second clue"), transport="dragon", key=first.address, name="test",
         vendor="", rssi_peak=-62, count=1, first_seen=t + 2, last_seen=t + 2,
-        sources=(SourceRef("dragon", "replay", "", None, False),), receiver=None,
+        sources=(SourceRef("dragon", "replay", via="", hops=None, air=False),), receiver=None,
         priority=3, state="new", incident="", session_id=None,
     )
     watch.start(session.id)

@@ -11,7 +11,7 @@ from src.core.field.observation import Observation
 from src.core.field.source import SourceRef
 
 
-SOURCE = SourceRef("import", "test", "", None, False)
+SOURCE = SourceRef("import", "test", via="", hops=None, air=False)
 
 
 def sighting(advertisement_hex=None, name="", mfgr_id=None):

@@ -17,7 +17,7 @@ def sighting(device=1, seconds=0, **changes):
         frequency_mhz=2412, band="2.4", rssi=-80, rssi_estimated=False, flags=None,
         mfgr_id=None, rcois="", heard_at=1200 + seconds, received_at=1200 + seconds,
         lat=40, lon=-75, alt_m=None, accuracy_m=None,
-        source=SourceRef("import", "fixture", "", None, False), session_id=None, seq=None,
+        source=SourceRef("import", "fixture", via="", hops=None, air=False), session_id=None, seq=None,
     )
     return replace(obs, **changes).to_json()
 

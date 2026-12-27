@@ -25,13 +25,13 @@ from src.core.field.sdr import (
 )
 from src.core.field.source import FileKind, SourceFile, SourceRef
 
-SOURCE = SourceRef("host_wifi", "adapter", "", None, False)
+SOURCE = SourceRef("host_wifi", "adapter", via="", hops=None, air=False)
 ADDRESS = "02:00:11:22:33:44"
 FIX = Fix(100.0, 1.0, -2.0, None, 3.0, None, 0.4, None, "3d", 6, "gpsd", True)
 FRAME = FrameEvent("probe", ADDRESS, None, 1, 2412, -50, 1, {"tier": 2}, 100.0, SOURCE)
 BLE = Observation("ble", ADDRESS, "public", "", None, "", None, None, None, "", -65,
                   False, None, None, "", 100, 101, None, None, None, None,
-                  SourceRef("host_ble", "adapter", "", None, False), None, 1)
+                  SourceRef("host_ble", "adapter", via="", hops=None, air=False), None, 1)
 
 
 def test_field_records_round_trip_through_json():

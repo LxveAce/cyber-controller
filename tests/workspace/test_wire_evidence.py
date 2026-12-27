@@ -36,8 +36,8 @@ PAGE = "/work/analyze/evidence"
 COMMAND = "evidence.history"
 EXPORT = "evidence.exportHistory"
 BASE = 1_735_689_600
-BOARD = SourceRef("board", "private-board", "", None, False)
-DRAGON = SourceRef("dragon", "private-port", "", None, False)
+BOARD = SourceRef("board", "private-board", via="", hops=None, air=False)
+DRAGON = SourceRef("dragon", "private-port", via="", hops=None, air=False)
 
 
 def detector(when, signal, category):
@@ -225,7 +225,7 @@ def test_urgent_reserve_and_missed_writes(tmp_path):
 
 def combine(watch):
     a = observation(name="Axon-private", heard_at=BASE, rssi=-69, source=BOARD)
-    b = replace(a, source=SourceRef("host_wifi", "private-other", "", None, False),
+    b = replace(a, source=SourceRef("host_wifi", "private-other", via="", hops=None, air=False),
                 heard_at=BASE + 1, rssi=-28)
     for item in (a, b):
         watch._process("observation", item)

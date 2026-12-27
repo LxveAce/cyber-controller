@@ -63,19 +63,6 @@ class SourceRef(Record):
     hops: int | None = checked(optional(integer), default=None)
     air: bool = checked(boolean, default=False)
 
-    def __init__(self, family: str, id: str, *legacy, via: str = "",
-                 hops: int | None = None, air: bool = False):
-        # Only the complete original signature predates the optional details.
-        if legacy:
-            if len(legacy) != 3 or via != "" or hops is not None or air is not False:
-                raise TypeError("Pass via, hops and air by keyword.")
-            via, hops, air = legacy
-        object.__setattr__(self, "family", family)
-        object.__setattr__(self, "id", id)
-        object.__setattr__(self, "via", via)
-        object.__setattr__(self, "hops", hops)
-        object.__setattr__(self, "air", air)
-
 
 @dataclass(frozen=True)
 class SourceFile(Record):

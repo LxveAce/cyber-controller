@@ -28,7 +28,7 @@ def observe(watch, address, when, signal=-65):
     watch._process("observation", Observation(
         "ble", address, "random", "Private example", None, "", None, None, None,
         "", signal, False, None, 0x034D, "", when, when, None, None, None, None,
-        SourceRef("import", "test", "", None, False), None, None,
+        SourceRef("import", "test", via="", hops=None, air=False), None, None,
     ))
 
 
