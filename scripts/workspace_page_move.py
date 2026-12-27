@@ -168,7 +168,11 @@ def _declared_items(root, rel):
         return {}
     tree = ast.parse(_text(path))
     pages = {}
+    named = {}
     for node in tree.body:
+        if isinstance(node, ast.Assign):
+            named.update((target.id, node.value) for target in node.targets
+                         if isinstance(target, ast.Name))
         if (isinstance(node, ast.Assign) and isinstance(node.value, ast.Call)
                 and getattr(node.value.func, "id", "") == "Panel" and node.value.args):
             for target in node.targets:
@@ -185,7 +189,9 @@ def _declared_items(root, rel):
             if getattr(func.value, "id", "") not in pages or not call.args:
                 continue
             id = _literal(call.args[0])
-            words = {kw.arg: kw.value for kw in call.keywords}
+            # A module may name a value its commands share, such as needs=LOCAL.
+            words = {kw.arg: named.get(getattr(kw.value, "id", None), kw.value)
+                     for kw in call.keywords}
             classes = (["READ"] if func.attr == "query"
                        else [getattr(arg, "id", _literal(arg)) for arg in call.args[1:]])
             needs = []

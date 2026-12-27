@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from scripts import workspace_page_move as move
+from src.ui.web.workspace.kit import bindings, commands, routes
 
 REPO = Path(__file__).resolve().parents[2]
 BASE = "src/ui/web/workspace"
@@ -159,6 +160,24 @@ def test_a_recorded_step_still_finds_a_reference_added_after_it(tmp_path, capsys
     (step,) = json.loads((root / "tests/workspace/page_moves.json").read_text(encoding="utf-8"))
     assert [str(blocker) for blocker in move.check_step(root, step)] == [
         f"export {BASE}/pages/operate/demo/wire-late.js:1 CCDemo.plan"]
+
+
+def test_declared_commands_read_from_source_as_the_app_declares_them():
+    read = {}
+    for stem in move._declared_stems(REPO):
+        read.update(move._declared_items(REPO, f"{move.WORKSPACE.as_posix()}/handlers/{stem}.py"))
+    declared = {id: commands.item_of(row, id)
+                for rows in bindings.catalogue(routes.ROOT).declared.values() for row in rows
+                for id in row.ids}
+
+    def facts(item):
+        needs = [(need["capability"], need["equals"]) for need in item["prerequisites"]]
+        return needs, *(item[key] for key in (
+            "page", "dangerClass", "qualifiers", "confirmation", "roles", "hosts", "handler"))
+
+    assert facts(declared["updates.download"])[0] == [("local", True)]
+    assert {id: facts(item) for id, item in read.items()} == {
+        id: facts(item) for id, item in declared.items()}
 
 
 def test_deleting_the_broadcast_script_today_is_blocked_by_its_receipts_panel(capsys):
