@@ -143,6 +143,28 @@ def receive(store, owner=OWNER, data=DATA, read=None):
     return store.receive(owner, "file", len(data), read or BytesIO(data).read, lambda: None)
 
 
+def test_list_retains_each_upload_until_replaced(store):
+    first = receive(store)
+    key = first.ref.key
+
+    def more(owner=OWNER, read=None):
+        return store.receive(owner, "another", len(DATA), read or BytesIO(DATA).read, lambda: None, first=key)
+
+    with pytest.raises(staging.Refused):
+        more(replace(OWNER, document="other"))
+    with pytest.raises(staging.Refused):
+        more(read=BytesIO().read)
+    others = [more() for _ in range(99)]
+    assert len(store.copies) == 100
+    with pytest.raises(staging.Refused):
+        more()
+    new = receive(store)
+    assert set(store.copies) == {new.ref.key}
+    assert all(item.handle.closed for item in [first, *others])
+    with pytest.raises(staging.Refused):
+        more()
+
+
 def test_expiry_claim_and_scope(store):
     item = receive(store)
     key = item.ref.key

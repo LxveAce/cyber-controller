@@ -1121,6 +1121,11 @@ def _parse_value(hint, value, call, path):
             raise _invalid(path, "Send a list.")
         _bounded(value, len(value), limit, path)
         (element,) = get_args(base)
+        if _unwrap(element)[0] is FileRef:
+            if (not 1 <= len(value) <= 100 or not all(isinstance(v, str) for v in value)
+                    or len(set(value)) != len(value)):
+                raise _invalid(path, "Choose between 1 and 100 distinct files.")
+            return [_parse_value(element, item, call, path) for item in value]
         return [_parse_value(element, item, call, f"{path}.{index}")
                 for index, item in enumerate(value)]
     if dataclasses.is_dataclass(base):

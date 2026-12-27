@@ -36,6 +36,7 @@
     if (!spec || !Array.isArray(spec.parts)) throw new TypeError("An arrangement lists its parts.");
     specs.set(key, Object.freeze({
       parts: Object.freeze([...spec.parts]),
+      folders: Object.freeze([...(spec.folders || [])]),
       steps: Object.freeze((spec.steps || []).map(step =>
         Object.freeze(Array.isArray(step) ? [...step] : [step]))),
       draft: spec.draft,
@@ -460,6 +461,138 @@
       return made;
     }
 
+    function fileList(field, path, family) {
+      const node = add(null, "div", null, "ws-field ws-file");
+      const input = add(node, "input");
+      input.type = "file";
+      input.multiple = true;
+      input.hidden = true;
+      input.dataset.field = path;
+      input.setAttribute("aria-label", field.label);
+      const folder = specs.get(key)?.folders.includes(family.id);
+      const unsupported = folder && !("webkitdirectory" in input);
+      if (folder) input.webkitdirectory = true;
+      const choose = add(node, "button", field.label);
+      const cancel = add(node, "button", "Cancel");
+      const retry = add(node, "button", "Retry failed files");
+      const proceed = add(node, "button", "Continue without failed files");
+      const limit = Math.min(100, field.high ?? 100);
+      const hint = add(node, "span", unsupported ? "Open the folder in Choose files and select the files together."
+        : "Up to " + limit + " files, " + field.of.high / 1048576 + " MiB each.");
+      const progress = add(node, "progress");
+      progress.setAttribute("aria-label", "Upload progress");
+      const status = add(node, "span");
+      status.setAttribute("role", "status");
+      const errors = add(node, "ul");
+      let files = [], leader, abort, expiry, generation = 0, ready = false, skipped = 0;
+      const denied = () => unsupported || !!context.registry?.reason?.(family.id, context);
+      const good = () => files.filter(item => item.key);
+      function show(message) {
+        choose.disabled = denied() || !!abort;
+        choose.textContent = files.length ? "Replace " + field.label.toLowerCase() : field.label;
+        cancel.hidden = progress.hidden = !abort;
+        retry.hidden = ready || !!abort || !files.some(item => item.error);
+        proceed.hidden = retry.hidden || !leader;
+        hint.hidden = !!files.length;
+        errors.hidden = !errors.childElementCount;
+        status.textContent = (skipped ? "Subfolders skipped (" + skipped + " files). " : "") + message;
+      }
+      function discard() {
+        family.notice.textContent = "";
+        ++generation;
+        abort?.();
+        win.clearTimeout(expiry);
+        leader?.clear();
+        leader = abort = null;
+        files = [];
+        skipped = 0;
+        ready = false;
+        errors.replaceChildren();
+        show("");
+      }
+      function reset(message) {
+        discard();
+        show(message);
+        edit(family);
+      }
+      function finish() {
+        ready = true;
+        show(good().length + " of " + files.length + " files ready.");
+        edit(family);
+      }
+      function upload() {
+        const stamp = generation;
+        errors.replaceChildren();
+        const queue = files.filter(item => !item.key);
+        function next() {
+          if (stamp !== generation || closed) return;
+          const item = queue.shift();
+          if (!item) {
+            abort = null;
+            if (good().length === files.length) return finish();
+            show(good().length + " of " + files.length + " files arrived.");
+            return;
+          }
+          const file = item.file;
+          function fail(message) {
+            item.error = message;
+            add(errors, "li", file.name + " — " + message);
+            next();
+          }
+          if (!file.size) return fail("Choose a nonempty file.");
+          if (file.size > field.of.high) return fail("Choose a file up to " + field.of.high / 1048576 + " MiB.");
+          progress.max = file.size;
+          progress.value = 0;
+          abort = context.transfer(family.id, path, file, loaded => {
+            if (generation === stamp) progress.value = loaded;
+          }, (reply, clear) => {
+            if (generation !== stamp || closed) return;
+            if (reply.error === "Rate limited.") {
+              queue.unshift(item);
+              const timer = win.setTimeout(next, 2000);
+              abort = () => win.clearTimeout(timer);
+              show("Rate limited. Waiting to resume.");
+              return;
+            }
+            if (reply.error) return fail(reply.error);
+            leader ||= {key: reply.key, clear};
+            item.key = reply.key;
+            item.error = "";
+            next();
+          }, leader?.key);
+          show("Uploading " + file.name + " (" + file.size + " bytes). " + good().length + " ready.");
+        }
+        next();
+      }
+      choose.onclick = () => input.click();
+      input.onchange = () => {
+        const choice = Array.from(input.files);
+        input.value = "";
+        if (choose.disabled || !choice.length) return;
+        reset("");
+        const direct = choice.filter(file => !folder || file.webkitRelativePath.split("/").length === 2);
+        skipped = choice.length - direct.length;
+        if (!direct.length) return show("No files in this folder.");
+        if (direct.length > limit) return show("Choose up to " + limit + " files at a time. Split larger groups into separate recordings.");
+        files = direct.map(file => ({file}));
+        expiry = win.setTimeout(() => reset("The selection expired after ten minutes. Choose the files again."), 600000);
+        upload();
+      };
+      retry.onclick = upload;
+      proceed.onclick = finish;
+      cancel.onclick = () => { reset("Upload cancelled."); choose.focus(); };
+      show("");
+      return {node, clear() {}, discard, retire: discard, focus: () => choose.focus(),
+        read: () => ready ? good().map(item => item.key) : undefined,
+        consumed(values) {
+          if (leader && Object.values(values).includes(leader.key)) reset("");
+        },
+        fill() {
+          if (denied() && files.length) reset("");
+          choose.disabled = denied() || !!abort;
+        }};
+    }
+
     function fileInput(field, path, family) {
       const node = add(null, "div", null, "ws-field ws-file");
       const picker = add(node, "input");
@@ -718,7 +851,7 @@
             }};
         }
         case "list": {
-          if (of?.type === "file") return unavailable(NO_FILE);
+          if (of?.type === "file") return of.high && context.transfer ? fileList(field, path, family) : unavailable(NO_FILE);
           if (of?.type === "choice") return checklist(of.choices || [], choice => choiceText(of, choice));
           if (of?.type === "board") {
             const list = checklist(boards().map(board => board.port), port => port);
@@ -835,8 +968,9 @@
       return parts.join(" · ");
     }
 
+    const fileField = field => field.type === "file" || field.of?.type === "file";
     const picker = command => command.load === "edit" && command.request.length === 1
-      && command.request[0].type === "file";
+      && fileField(command.request[0]);
 
     // Marks every field with its source, fills the shell's slots, and says why a control
     // cannot be pressed.
@@ -866,7 +1000,7 @@
         const slots = context.requests;
         if (!slots) continue;
         // Menus target the picker. Only the panel sends the staged key.
-        if (picker(command)) slots[command.id] = {[command.request[0].name]: ""};
+        if (picker(command)) slots[command.id] = {[command.request[0].name]: command.request[0].type === "list" ? [] : ""};
         else if (!open.length && !hidden(command)) slots[command.id] = JSON.parse(JSON.stringify(request));
         else delete slots[command.id];
       }
@@ -889,6 +1023,11 @@
           mark(family);
         }
         if (!sourced && !retire) continue;
+        if (retire && family.id !== id) {
+          win.clearTimeout(family.debounce);
+          family.notice.textContent = "";
+          for (const made of family.inputs.values()) made.retire?.();
+        }
         family.reading = null;
         family.result = null;
         family.outcome.textContent = "";
@@ -1069,7 +1208,7 @@
       const read = lane(id) === "read";
       const step = dependent(depth(command.family));
       if (step && family.reading !== sent) return;
-      if (read && sent && command.request.some(field => field.type === "file")
+      if (read && sent && command.request.some(fileField)
           && sent.at < (edited.get(family.id) ?? 0)) {
         if (family.reading === sent) family.reading = null;
         return;
@@ -1212,10 +1351,19 @@
     function afterRead(family, command, sent, outcome) {
       if (family.reading === sent) family.reading = null;
       const loop = family.loop;
+      if (command.request[0]?.of?.type === "file" && outcome.reason === "Rate limited.") {
+        family.notice.textContent = "Rate limited. Waiting to preview.";
+        win.clearTimeout(family.debounce);
+        family.debounce = win.setTimeout(() => {
+          if (sent.at >= (edited.get(family.id) ?? 0)) ask(command, command.id, "edit");
+        }, 2000);
+        return true;
+      }
       const retry = outcome.state === "unknown" || ["rate", "offline", "unavailable"].includes(outcome.code);
       const automatic = sent.auto === "repeat" || (!loop && sent.auto === "open");
       const lost = outcome.state === "lost";
       if (outcome.state === "done") {
+        family.notice.textContent = "";
         stopLoop(family);
         if (typeof outcome.again === "number" && !hidden(command))
           schedule(family, command, sent, Math.max(MIN_AGAIN_S, outcome.again));
@@ -1235,7 +1383,7 @@
     function refreshReads() {
       for (const command of desc.commands) {
         if (command.load === "press" || hidden(command) || lane(command.id) !== "read"
-            || command.request.some(field => field.type === "file")) continue;
+            || command.request.some(fileField)) continue;
         const family = familyOf(command);
         family.refresh = command;
         repeat(family);
@@ -1968,7 +2116,8 @@
         const family = familyOf(entry.command);
         const field = found.open.length ? needed(entry.command, found).name
           : entry.command.request.find(item => ["secret", "line", "file"].includes(item.type))?.name;
-        if (!entry.button.isConnected || (field && !family.inputs.has(field))) family.region.focus();
+        if (picker(entry.command)) family.inputs.get(entry.command.request[0].name).focus();
+        else if (!entry.button.isConnected || (field && !family.inputs.has(field))) family.region.focus();
         else if (field) family.inputs.get(field).focus();
         else entry.button.focus();
         return true;
@@ -2018,7 +2167,10 @@
         if (closed) return;
         const newer = Number.isSafeInteger(next.revision) && next.revision > revision;
         context = next;
-        if (newer) revision = next.revision;
+        if (newer) {
+          revision = next.revision;
+          for (const family of families.values()) for (const made of family.inputs.values()) made.retire?.();
+        }
         if (next.registry?.revision && next.registry.revision !== description.registryRevision &&
             typeof context.describe === "function") {
           const fresh = await context.describe();

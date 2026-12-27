@@ -57,6 +57,8 @@ class Copy:
     busy: bool = True
     revoked: bool = False
     previewed: bool = False
+    first: str = ""
+    preview: object | None = None
 
 
 def _temporary():
@@ -116,36 +118,53 @@ class Store:
                     item.revoked = True
             self._sweep()
 
+    def clear_field(self, owner):
+        with self.lock:
+            for item in self.copies.values():
+                if item.owner == owner:
+                    item.revoked = True
+            self._sweep()
+
     def clear(self, owner, key):
         with self.lock:
             item = self.copies.get(key)
             if item and item.owner == owner:
-                item.revoked = True
+                for copy in self.copies.values():
+                    if copy.owner == owner and copy.first == item.first:
+                        copy.revoked = True
             self._sweep()
 
-    def _reserve(self, owner, name, size):
+    def _reserve(self, owner, name, size, first):
         with self.lock:
             self._sweep()
             if self.closed:
                 raise Refused("conflict", "The application is closing.")
-            for item in self.copies.values():
-                who = item.owner
-                if (who.login, who.document, who.command, who.field) == (
-                        owner.login, owner.document, owner.command, owner.field):
-                    item.revoked = True
+            if first:
+                leader = self._get(owner, first)
+                if not leader or leader.first != first or leader.previewed:
+                    raise Refused("missing", FILE_GONE)
+                if sum(c.first == first for c in self.copies.values()) >= 100:
+                    raise Refused("invalid", "Choose up to 100 files at a time.")
+            else:
+                for item in self.copies.values():
+                    who = item.owner
+                    if (who.login, who.document, who.command, who.field) == (
+                            owner.login, owner.document, owner.command, owner.field):
+                        item.revoked = True
             self._sweep()
             used = sum(c.ref.size for c in self.copies.values())
             mine = sum(c.ref.size for c in self.copies.values() if c.owner.login == owner.login)
             if mine + size > SESSION_BYTES or used + size > APP_BYTES:
                 raise Refused("conflict", "Clear another selection and try again.")
             key = secrets.token_hex(32)
-            item = Copy(owner, FileRef(key, name, size), self.clock() + 600)
+            item = Copy(owner, FileRef(key, name, size), leader.deadline if first else self.clock() + 600,
+                        first=first or key)
             self.copies[key] = item
             self._sweep()
             return item
 
-    def receive(self, owner, name, size, read, check):
-        item = self._reserve(owner, name, size)
+    def receive(self, owner, name, size, read, check, *, first=""):
+        item = self._reserve(owner, name, size, first)
         ready = False
         try:
             item.handle = _temporary()
@@ -237,8 +256,10 @@ def register(app, bp, services, current, book, requires_auth):
         for command in module:
             for key in command.ids:
                 for spec in describe(command, key)["request"]:
-                    if spec["type"] == "file" and not spec.get("hidden") and spec.get("high"):
-                        fields[key, spec["name"]] = spec["high"]
+                    multiple = spec["type"] == "list"
+                    field_spec = spec["of"] if multiple else spec
+                    if field_spec["type"] == "file" and not spec.get("hidden") and field_spec.get("high"):
+                        fields[key, spec["name"]] = field_spec["high"], multiple
 
     def access():
         doc = request.headers.get("X-Workspace-Document", "")
@@ -275,7 +296,10 @@ def register(app, bp, services, current, book, requires_auth):
     @field.requires_csrf_header
     def stage():
         owner = admit()
-        most = fields[owner.command, owner.field]
+        most, multiple = fields[owner.command, owner.field]
+        first = request.headers.get("X-Stage-First", "")
+        if first and not multiple:
+            abort(400, "Choose one file.")
         length = declared_length(request.environ.get("CONTENT_LENGTH"), most)
         if (request.mimetype != "application/octet-stream" or "Transfer-Encoding" in request.headers
                 or "Content-Encoding" in request.headers):
@@ -295,7 +319,7 @@ def register(app, bp, services, current, book, requires_auth):
                 or not local_paths.is_local_filename(name) or kept_files.is_device_name(name)):
             abort(400, "Choose one file with a simple name.")
         try:
-            item = store.receive(owner, name, length, request.environ["wsgi.input"].read, access)
+            item = store.receive(owner, name, length, request.environ["wsgi.input"].read, access, first=first)
         except TimeoutError:
             abort(408, "No data arrived for 30 seconds.")
         except OSError:

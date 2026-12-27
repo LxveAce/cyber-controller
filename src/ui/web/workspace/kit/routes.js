@@ -1168,11 +1168,12 @@
     const pickers = new Set();
     const drafts = new Map();
 
-    function transfer(command, field, file, progress, done) {
+    function transfer(command, field, file, progress, done, first) {
       const xhr = new win.XMLHttpRequest();
       xhr.open("POST", "/api/work/stage");
       const values = {...headers, "X-CSRF-Token": csrf, "X-Workspace-Revision": String(wireRevision),
         "X-Stage-Command": command, "X-Stage-Field": field};
+      if (first) values["X-Stage-First"] = first;
       for (const [key, value] of Object.entries({...values, "X-Filename": encodeURIComponent(file.name),
         "Content-Type": "application/octet-stream"})) xhr.setRequestHeader(key, value);
       xhr.responseType = "json";
@@ -1200,7 +1201,8 @@
       hearing.set(panel, listeners);
       for (const command of description?.commands || []) {
         owned.set(command.id, panel);
-        if (command.load === "edit" && command.request.length === 1 && command.request[0].type === "file")
+        if (command.load === "edit" && command.request.length === 1 && (command.request[0].type === "file"
+            || command.request[0].of?.type === "file"))
           pickers.add(command.id);
       }
       const from = event => {
