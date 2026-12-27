@@ -1,6 +1,7 @@
 """In-memory downloads of stored survey observations and tracks."""
 
 import json
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import islice
 
@@ -23,22 +24,30 @@ from .board_feed import session_ports
 from .store import SessionStore
 
 
-def _records(store, session_id, stream, record, damaged=None, *, date_field: str | None = None):
+@dataclass
+class _RowCounts:
+    readable: int = 0
+    damaged: int = 0
+
+
+def _records(store, session_id, stream, record, counts=None, *, date_field: str | None = None):
     cursor = 0
     while True:
         page = store.read(session_id, stream, cursor, 4096)
-        if damaged is not None:
-            damaged[stream] += page.dropped
+        if counts is not None:
+            counts.damaged += page.dropped
         for row in page.rows:
             try:
                 item = record.from_json(row)
                 if date_field is not None:
                     export_epoch(getattr(item, date_field))
             except ValueError:
-                if damaged is None:
+                if counts is None:
                     raise
-                damaged[stream] += 1
+                counts.damaged += 1
                 continue
+            if counts is not None:
+                counts.readable += 1
             yield item
         if not page.rows or page.next_cursor <= cursor:
             return
@@ -152,19 +161,19 @@ def _gpx(track) -> str:
 
 
 def export(store: SessionStore, id: str, fmt: str,
-           part: int | None = None) -> tuple[str, bytes, str, int | None]:
-    """Return the filename, UTF-8 payload, media type and unread row count for a whole drive."""
-    from collections import Counter
-
+           part: int | None = None) -> tuple[str, bytes, str, int | None] | None:
+    """Return the download and unread count, or None if every input row was damaged."""
     session = store.load(id)
-    damaged = Counter() if part is None else None
-    observations = _records(store, id, "observations", Observation, damaged,
+    counts = _RowCounts() if part is None else None
+    observations = _records(store, id, "observations", Observation, counts,
                             date_field="heard_at" if fmt in ("wigle", "summary") else None)
-    track = _records(store, id, "track", TrackPoint, damaged,
+    track = _records(store, id, "track", TrackPoint, counts,
                      date_field="time_utc" if fmt == "gpx" else None)
 
     def attachment(name, text, mime):
-        return name, text.encode(), mime, damaged.total() if damaged is not None else None
+        if counts is not None and counts.damaged and not counts.readable:
+            return None
+        return name, text.encode(), mime, counts.damaged if counts is not None else None
 
     if part is not None and (fmt != "wigle" or type(part) is not int):
         raise ValueError("expected a WiGLE part index")

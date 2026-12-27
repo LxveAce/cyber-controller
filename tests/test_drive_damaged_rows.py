@@ -146,9 +146,9 @@ def test_an_export_leaves_out_a_damaged_line_and_says_one(drive, survey):
     track = drive.folder / "track.jsonl"
     point = track.read_bytes()
     track.write_bytes(json.dumps(dict(json.loads(point), lat="north")).encode() + b"\n")
-    for fmt in FORMATS:
-        reads_track = fmt in ("kml", "gpx", "geojson", "json")
-        check(fmt, int(reads_track), () if fmt == "gpx" else (ONE, TWO, THREE))
+    for fmt in FORMATS[:-1]:
+        check(fmt, int(fmt in ("kml", "geojson", "json")), (ONE, TWO, THREE))
+    assert drive.client.get(drive.path + "/export?format=gpx").status_code == 409
 
     track.write_bytes(point)
     first, _, third = original.splitlines(keepends=True)
@@ -164,6 +164,29 @@ def test_an_export_leaves_out_a_damaged_line_and_says_one(drive, survey):
                      + b"\n" + rest)
     with pytest.raises(ValueError, match="invalid Observation.address"):
         exports.export(*survey, "wigle", 2)
+
+
+@pytest.mark.parametrize(("case", "fmt"), [
+    (case, fmt) for case in ("json", "negative", "empty") for fmt in FORMATS
+] + [("date", fmt) for fmt in ("wigle", "summary", "gpx")])
+def test_empty_and_unreadable_survey_downloads(drive, case, fmt):
+    for path, key in ((drive.observations, "heard_at"), (drive.folder / "track.jsonl", "time_utc")):
+        row = json.loads(path.read_bytes().splitlines()[0])
+        if case == "empty":
+            data = b""
+        elif case == "json":
+            data = b"not json\n"
+        else:
+            row[key] = -1 if case == "negative" else 170000000000
+            data = json.dumps(row).encode() + b"\n"
+        path.write_bytes(data)
+    response = drive.client.get(drive.path + "/export?format=" + fmt)
+    if case == "empty":
+        assert response.status_code == 200
+        assert response.headers["X-Drive-Damaged-Rows"] == "0"
+    else:
+        assert response.status_code == 409
+        assert response.json == {"error": "None of the saved rows could be read."}
 
 
 @pytest.mark.parametrize("query", ["wigle&part=1", "aircraft"])
