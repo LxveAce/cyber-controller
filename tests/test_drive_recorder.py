@@ -540,11 +540,12 @@ def test_refusal_cannot_release_a_later_hold(tmp_path, monkeypatch):
     assert store.folder(later.id).is_dir() and not store.list()
 
 
-def test_held_recording_saves_on_the_first_upkeep_with_a_row(tmp_path, monkeypatch):
+@pytest.mark.parametrize("policy", ["full", "representative"])
+def test_held_recording_saves_on_the_first_upkeep_with_a_row(tmp_path, monkeypatch, policy):
     store = SessionStore(tmp_path)
     session = store.hold("live", "Walk")
     monkeypatch.setattr(recorder, "Thread", Mock())
-    current = DriveRecorder(store, session, None, {}, None, held=True)
+    current = DriveRecorder(store, session, None, {"row_policy": policy}, None, held=True)
     monkeypatch.setattr(recorder, "time", SimpleNamespace(time=recorder.time.time, monotonic=lambda: 1))
 
     def tick():

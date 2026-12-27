@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 import re
 import shutil
 import time
 import weakref
+from collections import Counter
 from dataclasses import dataclass, field, replace
 from hashlib import sha256
 from threading import Event, Lock, Thread
@@ -236,8 +238,92 @@ def latest_alerts(store: SessionStore, session_id: str) -> list[Alert]:
         cursor = page.next_cursor
 
 
-def recover(store: SessionStore, id: str) -> DriveSession:
+def _part_rows(data, id):
+    for line in data.splitlines():
+        try:
+            obs = Observation.from_json(json.loads(line))
+        except (ValueError, RecursionError):
+            continue
+        if obs.session_id in (None, id):
+            yield obs.to_json()
+
+
+def _journal_observations(store, session, rows):
+    # A newer representative selection can move or replace the last points.
+    # Replaying the old selection first would give two rows the same number.
+    if rows and session.parts and session.parts[-1].state == "active":
+        active = session.parts[-1]
+        for _, path in store.recording_parts(session.id):
+            if path.name == active.filename:
+                data = path.read_bytes()
+                if (data.endswith(b"\n") and sha256(data).hexdigest() != active.sha256
+                        and next(_part_rows(data, session.id), None)):
+                    return rows[:-active.rows]
+                break
+    return rows
+
+
+def _restore_parts(store, session):
+    # The checkpoint writes each part before its journal. Keep even an
+    # unreadable part available as a file and reserve its number on resume.
+    parts = {p.filename: p for p in session.parts}
+    offset = 0
+    changed = False
+    for index, path in sorted(store.recording_parts(session.id)):
+        part = parts.get(path.name)
+        if part and part.state != "active":
+            offset += part.rows
+            continue
+        data = path.read_bytes()
+        digest = sha256(data).hexdigest()
+        if not data:
+            continue
+        rows = list(_part_rows(data, session.id))
+        if rows:
+            cursor = (rows[0]["seq"] or offset + 1) - 1
+            try:
+                _append_missing(store, session.id, "observations", cursor, rows)
+            except ValueError:
+                logging.getLogger(__name__).warning(
+                    "Drive %s has conflicting rows. Kept %s separately.", session.id, path.name, exc_info=True)
+        if not part or part.sha256 != digest:
+            changed = True
+            parts[path.name] = DrivePart(
+                index, path.name, FileKind.CC_JSON, len(rows), len(data), digest,
+                "incomplete", part.created_at if part else session.started_at,
+            )
+        offset += len(rows)
+    if not changed and session.sources and session.counts.get("rows"):
+        return session
+
+    counts = Counter()
+    sources = {}
+    cursor = 0
+    while True:
+        page = store.read(session.id, "observations", cursor, 10_000)
+        for row in page.rows:
+            try:
+                obs = Observation.from_json(row)
+            except ValueError:
+                continue
+            sources[obs.source] = None
+            counts.update(("rows", obs.kind, "unplaced" if obs.lat is None else "placed"))
+        if len(page.rows) < 10_000:
+            break
+        cursor = page.next_cursor
+    # Raw sightings can outnumber the representative rows kept on disk.
+    totals = dict(session.counts)
+    for name, count in counts.items():
+        totals[name] = max(count, totals.get(name, 0))
+    return replace(session, parts=tuple(sorted(parts.values(), key=lambda p: p.index)),
+                   counts=totals, sources=session.sources or tuple(sources))
+
+
+def recover(store: SessionStore, id: str, *, restore_parts=False) -> DriveSession:
     session = store.load(id)
+    if restore_parts and session.state == "incomplete" and session.origin == "recovered":
+        # An earlier recovery may have left an unlisted file at the next index.
+        return _restore_parts(store, session)
     if session.origin == "import" or session.state not in ("waiting", "running", "stopping"):
         return session
     path = _journal(store, id)
@@ -249,17 +335,22 @@ def recover(store: SessionStore, id: str) -> DriveSession:
                 raise ValueError("wrong session")
             streams = {name: [kind.from_json(row).to_json() for row in record[name]]
                        for name, kind in _STREAMS.items()}
+            if restore_parts:
+                streams["observations"] = _journal_observations(store, saved, streams["observations"])
             for stream, rows in streams.items():
                 _append_missing(store, id, stream, integer(record["cursors"][stream]), rows)
             session = saved
         except (KeyError, ValueError, TypeError, RecursionError):
-            pass
+            logging.getLogger(__name__).warning("Could not replay the journal for drive %s.", id, exc_info=True)
+    if restore_parts:
+        session = _restore_parts(store, session)
     parts = tuple(replace(p, state="incomplete") if p.state == "active" else p
                   for p in session.parts)
+    stopped = max(session.started_at, time.time())
     warning = DriveWarning("storage", "Recording interrupted. Some rows may be missing.",
-                           time.time(), False, True)
+                           stopped, False, True)
     session = replace(session, origin="recovered", state="incomplete", parts=parts,
-                      stopped_at=time.time(), warnings=(*session.warnings, warning))
+                      stopped_at=stopped, warnings=(*session.warnings, warning))
     store.save(session)
     return session
 

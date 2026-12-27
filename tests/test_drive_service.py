@@ -2,7 +2,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from threading import Event, Thread
-from time import sleep
+from time import monotonic, sleep
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -585,13 +585,23 @@ def test_interrupted_start_keeps_a_row_and_propagates_the_interrupt(field):
 
 @pytest.mark.parametrize("stream", [
     "observations", "evidence", "mesh_packets", "mesh_nodes", "aircraft", "alerts", "track",
-    "part-00001", "journal",
+    "part-00001", "part-100000", "journal", "cut",
 ])
-def test_start_recovers_a_recording_left_without_a_manifest(field, stream):
+def test_start_recovers_a_recording_left_without_a_manifest(field, stream, monkeypatch):
     store = field.service("drive_store")
+    monkeypatch.setattr("src.core.drive.store.time", SimpleNamespace(time=lambda: 1800000000))
+    store.hold("live", "")
+    store.hold("live", "")
     session = store.hold("live", "Interrupted")
+    assert session.id.endswith("-2")
+    monkeypatch.setattr("src.core.drive.store.time", SimpleNamespace(time=lambda: 1800086400))
+    monkeypatch.setattr("src.core.drive.recorder.time", SimpleNamespace(time=lambda: 1799996400, monotonic=monotonic))
     folder = store.folder(session.id)
     row = replace(BASE, session_id=session.id).to_json()
+    cut = stream == "cut"
+    if cut:
+        (folder / "session.json").write_bytes(b'{"id":"2027')
+        stream = "observations"
     if stream == "journal":
         saved = replace(session, state="running", counts={"rows": 1},
                         sources=(SourceRef("aircraft", "aircraft", "", None, False),))
@@ -616,13 +626,23 @@ def test_start_recovers_a_recording_left_without_a_manifest(field, stream):
         recovered = store.load(session.id)
         assert recovered.state == "incomplete" and recovered.origin == "recovered"
         assert len(recovered.warnings) == 1 and recovered.warnings[0].lasting
+        if cut:
+            assert (folder / "session.damaged.json").read_bytes() == b'{"id":"2027'
+        assert recovered.started_at == 1800000000
+        assert recovered.stopped_at >= recovered.started_at
         assert recovered in store.list() and path.read_bytes() == original
         if stream == "journal":
             assert recovered.name == saved.name and recovered.sources == saved.sources
             assert store.read(session.id, "observations", 0, 2).rows == [row]
         elif stream == "evidence":
             assert [entry.id for entry in drive_evidence(store, session.id).entries()] == ["event"]
-        elif stream != "part-00001":
+        elif stream.startswith("part-") or stream == "observations":
+            if stream.startswith("part-"):
+                assert store.read_file(session.id, "parts", path.name) == original
+            assert recovered.sources == (BASE.source,)
+            assert recovered.counts["rows"] == recovered.counts["wifi"] == 1
+            assert store.read(session.id, "observations", 0, 2).rows == [row]
+        else:
             assert store.read(session.id, stream, 0, 2).rows == [row]
         field.drive.stop(new.id, keep=True)
 
@@ -641,3 +661,82 @@ def test_start_ignores_empty_streams_and_unrelated_files(field):
     new = field.drive.start({"sources": ["aircraft"]})
     assert store.list() == [new]
     assert set(folder.iterdir()) == before
+
+
+def _another_start(field, store):
+    services = dict(field.services, drive_store=SessionStore(store.root))
+    other = service.build(SimpleNamespace(**{**vars(field), "hub": FieldHub(), "service": services.get}))
+    session = other.start({"sources": ["aircraft"]})
+    other.stop(session.id, keep=True)
+
+
+def test_another_start_leaves_the_owner_in_charge_until_stop(field):
+    store = field.service("drive_store")
+
+    def starting(key, options):
+        (store.folder(key) / "evidence.jsonl").write_bytes(b"{}\n")
+        _another_start(field, store)
+        assert not (store.folder(key) / "session.json").exists()
+        return {"ok": True}
+
+    field.service("hostradio").start = starting
+    session = field.drive.start({"sources": ["hostradio"]})
+    _another_start(field, store)
+    assert store.load(session.id).state == "running"
+    field.drive.stop(session.id, keep=True)
+    assert store.load(session.id).state == "stopped"
+
+
+def test_two_starts_cannot_both_append_the_same_journal(field, monkeypatch):
+    store = field.service("drive_store")
+    old = store.hold("live", "")
+    row = replace(BASE, session_id=old.id, seq=1).to_json()
+    data = dict(session=replace(old, state="running", counts={"rows": 1}).to_json(),
+                observations=[row], alerts=[], mesh_packets=[], track=[],
+                cursors=dict(observations=0, alerts=0, mesh_packets=0, track=0))
+    (store.folder(old.id) / "journal.json").write_text(json.dumps(data))
+    read = store.read
+
+    def overlap(key, stream, cursor, limit):
+        page = read(key, stream, cursor, limit)
+        if key == old.id and stream == "observations":
+            monkeypatch.setattr(store, "read", read)
+            _another_start(field, store)
+        return page
+
+    monkeypatch.setattr(store, "read", overlap)
+    field.drive.start({"sources": ["aircraft"]})
+    assert store.read == read
+    assert read(old.id, "observations", 0, 2).rows == [row]
+
+
+@pytest.mark.parametrize("prior_checkpoint", [None, "full", "representative", "unlisted"])
+def test_resume_keeps_the_last_part_written_before_the_journal(field, monkeypatch, prior_checkpoint):
+    store = field.service("drive_store")
+    old = replace(store.create("live", "Walk"), sources=(SourceRef("aircraft", "aircraft", "", None, False),))
+    with monkeypatch.context() as patch:
+        patch.setattr("src.core.drive.recorder.Thread", Mock())
+        policy = "representative" if prior_checkpoint == "representative" else "full"
+        recorder = DriveRecorder(store, old, None, {"row_policy": policy}, None)
+        if prior_checkpoint in ("full", "representative"):
+            recorder.on_observation(replace(BASE, session_id=old.id, name="first", lat=1, lon=2))
+            recorder.checkpoint()
+        recorder.on_observation(replace(BASE, session_id=old.id, name="original"))
+        patch.setattr(store, "write_snapshot", Mock(side_effect=OSError("full")))
+        recorder.checkpoint()
+        del recorder
+    part = store.folder(old.id) / "part-00001.jsonl"
+    original = part.read_bytes()
+    assert b"original" in original
+    if prior_checkpoint == "unlisted":
+        store.save(replace(store.load(old.id), origin="recovered", state="incomplete"))
+    fresh = field.drive.start({"sources": ["aircraft"]})
+    field.drive.stop(fresh.id, keep=True)
+    field.drive.resume(old.id)
+    field.hub.publish("observation", replace(BASE, session_id=old.id, name="next"))
+    saved = field.drive.stop(old.id, keep=True)
+    assert store.read_file(old.id, "parts", part.name) == original
+    expected = [json.loads(line)["name"] for line in original.splitlines()] + ["next"]
+    assert len(expected) == (3 if prior_checkpoint in ("full", "representative") else 2)
+    assert [r["name"] for r in store.read(old.id, "observations", 0, 5).rows] == expected
+    assert saved.counts["rows"] == saved.counts["wifi"] == len(expected)

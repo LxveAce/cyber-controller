@@ -6,6 +6,7 @@ import json
 import logging
 import re
 import time
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -13,7 +14,7 @@ from itertools import count, islice
 from pathlib import Path, PureWindowsPath
 from threading import RLock
 
-from src.core import install
+from src.core import install, kept_files
 from src.core.field import files
 from src.core.field.codec import Page, filename, integer, pattern
 from src.core.field.drive import DriveSession
@@ -22,6 +23,7 @@ from src.core.field.source import FileKind, SourceFile
 _APPEND = {"observations", "track", "mesh_packets", "alerts"}
 _SNAPSHOTS = {"aircraft", "mesh_nodes"}
 _RECORDING_FILES = {"journal.json", "evidence.jsonl", *(f"{s}.jsonl" for s in _APPEND | _SNAPSHOTS)}
+_PART = re.compile(r"part-([0-9]{5,})\.jsonl")
 _session_id = pattern(r"[0-9]{8}-[0-9]{6}(?:-[0-9]+)?")
 
 
@@ -153,31 +155,68 @@ class SessionStore:
         with self._io:
             files.atomic_write(_child(self.folder(session.id), "session.json"), data)
 
-    def _load_for_recovery(self, id):
-        with self._io:
+    @contextmanager
+    def claim(self, id):
+        # A manifest is replaced during saves. Lock a stable file outside the
+        # recording instead, so even a crash before publication releases it.
+        locks = _child(self.root, ".drive-locks")
+        locks.mkdir(exist_ok=True)
+        with _child(locks, _session_id(id)).open("a+b") as lock:
+            held = kept_files._lock_once(lock.fileno())
+            if held is None:
+                raise OSError("Could not lock the recording.")
+            if not held:
+                raise ValueError("This drive is already in use.")
+            yield
+
+    def recording_parts(self, id):
+        for path in self.folder(id).iterdir():
+            match = _PART.fullmatch(path.name)
+            if match and not path.is_symlink() and path.is_file():
+                yield integer(int(match[1])), path
+
+    def _restore_manifest(self, id):
+        folder = self.folder(id)
+        if not any(
+            not p.is_symlink() and p.is_file() and p.stat().st_size
+            for p in folder.iterdir() if p.name in _RECORDING_FILES or _PART.fullmatch(p.name)
+        ):
+            raise FileNotFoundError("no recording")
+        started = datetime.strptime(id[:15], "%Y%m%d-%H%M%S").replace(tzinfo=UTC)
+        session = self._waiting(id, "live", "", started.timestamp())
+        path = _child(folder, "session.json")
+        if path.is_file():
+            damaged = _child(folder, "session.damaged.json")
+            data = path.read_bytes()
+            if not damaged.exists():
+                files.atomic_write(damaged, data)
+            elif damaged.read_bytes() != data:
+                raise FileExistsError("Another damaged session file is already saved.")
+        self.publish(session)
+        return session
+
+    def _load_for_recovery(self, id, recover=None):
+        try:
+            session = self.load(id)
+        except (FileNotFoundError, json.JSONDecodeError, UnicodeDecodeError):
+            folder = self.folder(id)
+            if not folder.is_dir() or not any(
+                p.name in _RECORDING_FILES or _PART.fullmatch(p.name) for p in folder.iterdir()
+            ):
+                raise
+        else:
+            if session.origin == "import" or session.state not in ("waiting", "running", "stopping"):
+                return session
+        # The owner may have stopped between the scan and taking the lock.
+        with self.claim(id):
             try:
-                return self.load(id)
-            except FileNotFoundError:
-                folder = self.folder(id)
-                if not folder.is_dir() or not any(
-                    not p.is_symlink() and p.is_file() and p.stat().st_size
-                    for p in folder.iterdir()
-                    if p.name in _RECORDING_FILES or re.fullmatch(r"part-[0-9]{5,}\.jsonl", p.name)
-                ):
-                    raise
-            started = datetime.strptime(id[:15], "%Y%m%d-%H%M%S").replace(tzinfo=UTC)
-            session = self._waiting(id, "live", "", started.timestamp())
-            self.publish(session)
-            return session
+                session = self.load(id)
+            except (FileNotFoundError, json.JSONDecodeError, UnicodeDecodeError):
+                session = self._restore_manifest(id)
+            return recover(self, id) if recover else session
 
     def recover_interrupted(self, recover):
-        def restore(id):
-            session = self._load_for_recovery(id)
-            if session.origin != "import" and session.state in ("waiting", "running", "stopping"):
-                return recover(self, id)
-            return session
-
-        self._list(restore)
+        self._list(lambda id: self._load_for_recovery(id, recover))
 
     def list(self) -> list[DriveSession]:
         return self._list(self.load)

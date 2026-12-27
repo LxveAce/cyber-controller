@@ -7,7 +7,7 @@ import shutil
 import time
 from contextlib import ExitStack
 from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from hashlib import sha256
 from threading import RLock
 
@@ -180,6 +180,7 @@ class _Drive:
     inputs: ExitStack
     choices: dict
     stopping: bool = False
+    ownership: ExitStack = field(default_factory=ExitStack)
 
     def _close_inputs(self):
         self.stopping = True
@@ -190,12 +191,14 @@ class _Drive:
             raise
 
     def refuse(self):
-        self._close_inputs()
-        return self.recorder.refuse()
+        with self.ownership:
+            self._close_inputs()
+            return self.recorder.refuse()
 
     def finish(self, keep):
-        self._close_inputs()
-        return self.recorder.finish(keep)
+        with self.ownership:
+            self._close_inputs()
+            return self.recorder.finish(keep)
 
 
 def _snapshot_stem(session_id, rows):
@@ -540,23 +543,26 @@ class DriveService:
             raise BoardsUnavailable("Start failed. None of the selected boards is available.")
         fresh = session is None
         if fresh:
-            store.recover_interrupted(recover)
+            store.recover_interrupted(lambda db, key: recover(db, key, restore_parts=True))
             refs = tuple(self._sources(names, check["preferences"]))
             session = replace(store.hold("live", request.get("name", "")), sources=refs)
-        else:
-            session = recover(store, session.id)
-            uploads = _DriveUploads(service("uploads"), store, session)
+        ownership = ExitStack()
         try:
+            ownership.enter_context(store.claim(session.id))
+            if not fresh:
+                session = recover(store, session.id, restore_parts=True)
+                uploads = _DriveUploads(service("uploads"), store, session)
             recorder_type = _BoardRecorder if session_ports(session) else DriveRecorder
             recorder = recorder_type(store, session, service("position"), check["preferences"]["drive"],
                                      self._ctx.health, held=fresh)
         except BaseException:
+            ownership.close()
             if fresh:
                 store.release(session.id)
             raise
         # Source services receive the start request, not the merged settings.
         choices = _choices(names, recorder.prefs, request, active=True)
-        drive = _Drive(recorder, ExitStack(), choices)
+        drive = _Drive(recorder, ExitStack(), choices, ownership=ownership)
         try:
             for channel in ("observation", "aircraft", "mesh_node", "mesh_packet", "alert"):
                 handler = getattr(recorder, "on_" + channel)
