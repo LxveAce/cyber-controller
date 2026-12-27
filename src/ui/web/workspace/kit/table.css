@@ -87,7 +87,8 @@
 #workspace .cc-table td { height: var(--ct-height); }
 #workspace .cc-table .ct-fit {
   position: absolute;
-  left: 0;
+  /* Keep the previous measurement outside the scrollable area until resize runs. */
+  inset-inline-end: 100%;
   top: 0;
   visibility: hidden;
   pointer-events: none;

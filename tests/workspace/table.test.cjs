@@ -48,3 +48,60 @@ test("a record with a view sorts and filters by the values it shows", () => {
     fields: [{name: "code", of: {type: "string"}}]}}];
   assert.deepEqual(order(rows, fields, {sort: {name: "value"}, find: "com"}), [rows[1], rows[0]]);
 });
+
+test("measuring row actions never widens a pane during resize or tab changes", async t => {
+  const {chromium} = require("playwright-core");
+  const browser = await chromium.launch({channel: "chrome", headless: true,
+    args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent('<!doctype html><body style="margin:0"><div id="workspace"><section></section></div>');
+  await page.addStyleTag({path: "src/ui/web/workspace/kit/table.css"});
+  await page.addStyleTag({content: "#workspace { position: relative; --ws-row-height: 24px; }"});
+  await page.addScriptTag({path: "src/ui/web/workspace/kit/table.js"});
+  for (const width of [390, 640, 1280]) {
+    await page.setViewportSize({width, height: 700});
+    for (const count of [1, 3]) {
+      const result = await page.evaluate(count => {
+        const pane = document.querySelector("section");
+        const labels = ["Check the saved file", "Open the selected backup", "Compare with another file"].slice(0, count);
+        const offers = labels.map(name => ({name, of: {type: "offer"}}));
+        const table = CCTable.mount(pane, {path: "files", title: "Files",
+          columns: [{name: "name", of: {type: "string"}}, ...offers],
+          caption: value => value, absent: () => false, cell() {}});
+        const rows = [{name: "Backup", ...Object.fromEntries(labels.map(label => [label, label]))}];
+        const sample = pane.querySelector(".ct-fit");
+        const overflow = [];
+        function check(stage) {
+          for (let node = sample.parentElement; node; node = node.parentElement) {
+            if (node.scrollWidth > node.clientWidth) overflow.push([stage, node.tagName, node.scrollWidth]);
+          }
+        }
+        // ResizeObserver cannot remeasure until after the pane has shrunk.
+        pane.style.width = "1600px";
+        table.update({rows});
+        pane.style.width = "";
+        check("resize");
+        pane.style.visibility = "hidden";
+        check("covered");
+        pane.hidden = true;
+        check("hidden");
+        pane.hidden = false;
+        pane.style.visibility = "";
+        check("restored");
+        table.update({rows});
+        check("measured");
+        const buttons = sample.querySelector("div");
+        const measured = [sample.clientWidth, buttons.childElementCount, buttons.offsetHeight,
+          parseInt(pane.querySelector("tbody").style.getPropertyValue("--ct-height"))];
+        table.destroy();
+        return {overflow, measured};
+      }, count);
+      assert.deepEqual(result.overflow, [], width + "px, " + count + " actions");
+      const [size, actions, height, row] = result.measured;
+      assert.equal(size, width);
+      assert.equal(actions, count);
+      assert.ok(height > 0 && row === height + 1);
+    }
+  }
+});
