@@ -176,7 +176,10 @@ def browser_session():
         html, boot, _ = bootstrap(client)
         assets = {path: client.get(path).get_data(as_text=True)
                   for path in re.findall(r'"(/work/assets/[^"]+)"', html)}
-        print(json.dumps(dict(html=html, assets=assets)), flush=True)
+        description = client.get("/api/work/describe?page=inventory",
+                                 headers={"X-Workspace-Document": boot["documentId"]})
+        assert description.status_code == 200
+        print(json.dumps(dict(html=html, assets=assets, description=description.json)), flush=True)
         for index in range(4):
             message = json.loads(sys.stdin.readline())
             assert message["document"] == boot["documentId"]

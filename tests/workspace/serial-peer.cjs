@@ -111,7 +111,7 @@ async function open(t, start) {
     if (start === "/reform") {
       const asset = /^\/static\/.+\.(js|css)$/.test(url.pathname);
       if (!asset && path !== "/reform" && path !== "/api/devices") return route.abort();
-    } else if (!(url.pathname.startsWith("/work/") ||
+    } else if (!(path === "/api/work/describe?page=inventory" || url.pathname.startsWith("/work/") ||
         url.pathname === "/static/vendor/socket.io.min.js" ||
         // The older terminal page and what its frame loads.
         url.pathname.startsWith("/terminal/") || url.pathname === "/static/style.css" ||

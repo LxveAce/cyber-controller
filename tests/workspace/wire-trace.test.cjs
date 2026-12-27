@@ -67,14 +67,15 @@ test("keyboard and form deliver once, show a lost link and refuse an expired doc
   page.on("pageerror", error => errors.push(error.message));
   await page.route("**/*", async route => {
     const req = route.request();
-    const {origin, pathname: path} = new URL(req.url());
-    if (origin !== "http://localhost" || !(path.startsWith("/work/assets/") ||
+    const {origin, pathname: path, search} = new URL(req.url());
+    if (origin !== "http://localhost" || !(path + search === "/api/work/describe?page=inventory" ||
+        path.startsWith("/work/assets/") ||
         [home, invoke, "/api/work/commands", "/api/work/query"].includes(path))) return route.abort();
     const headers = {};
     for (const key of ["content-type", "x-csrf-token", "x-workspace-document"]) {
       if (req.headers()[key]) headers[key] = req.headers()[key];
     }
-    const reply = await exchange({path, method: req.method(), body: req.postData(), headers});
+    const reply = await exchange({path: path + search, method: req.method(), body: req.postData(), headers});
     if (path === invoke) posts.push({...reply, event: req.postDataJSON(), headers});
     const {status, contentType, body} = reply;
     await route.fulfill({status, contentType, body});

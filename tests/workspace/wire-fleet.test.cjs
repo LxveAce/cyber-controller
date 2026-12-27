@@ -53,15 +53,16 @@ test("keyboard selection, current owners and one passive handoff through Flask",
   page.on("pageerror", error => errors.push(error.message));
   await require("./workspace-route.cjs")(page, origin, async route => {
     const request = route.request();
-    const {origin: site, pathname: path} = new URL(request.url());
-    if (site !== origin || !(path.startsWith("/work/assets/") ||
+    const {origin: site, pathname: path, search} = new URL(request.url());
+    if (site !== origin || !(path + search === "/api/work/describe?page=inventory" ||
+        path.startsWith("/work/assets/") ||
         ["/work/devices/inventory", "/api/work/commands", "/api/work/invoke", "/api/work/query"].includes(path))) {
       errors.push(path);
       return route.abort();
     }
     const headers = request.headers();
     const body = request.postData();
-    const response = await app.request({path, headers, body});
+    const response = await app.request({path: path + search, headers, body});
     if (body && path === "/api/work/invoke") posts.push({event: JSON.parse(body), status: response.status});
     await route.fulfill(response);
   });

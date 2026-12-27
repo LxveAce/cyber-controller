@@ -3,7 +3,7 @@
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from threading import Condition, Event, Lock, RLock, Thread
-from time import monotonic
+from time import monotonic, time
 from typing import TYPE_CHECKING
 
 from .. import safety, tool_process
@@ -172,6 +172,7 @@ class HostRadioService:
         self._ready = Condition(self._lock)
         self._lookup = Lock()
         self._adapters: list[dict] | None = None
+        self._adapters_at: float | None = None
         self._closed = False
         self._options = None
         self._session_id = None
@@ -267,20 +268,27 @@ class HostRadioService:
         return dict(enabled=(self._options or {}).get("power_guard", True),
                     primary=self._primary(), hubs=hubs, listeners=listeners)
 
+    def cached_adapters(self) -> tuple[float | None, list[dict]]:
+        with self._lock:
+            adapters = deepcopy(self._adapters or [])
+            for adapter in adapters:
+                if self._pending_restoration(adapter) and not adapter.get("reason"):
+                    adapter["reason"] = "Adapter restoration unconfirmed"
+            return self._adapters_at, adapters
+
+    def _remember_adapters(self, adapters):
+        self._adapters = deepcopy(adapters)
+        self._adapters_at = time()
+        self._check_restoration(adapters)
+
     def adapters(self, *, refresh: bool = False) -> list[dict]:
         if refresh is not True:
-            with self._lock:
-                adapters = deepcopy(self._adapters or [])
-                for adapter in adapters:
-                    if self._pending_restoration(adapter) and not adapter.get("reason"):
-                        adapter["reason"] = "Adapter restoration unconfirmed"
-                return adapters
+            return self.cached_adapters()[1]
         with radio_control:
             with self._lookup:
                 adapters = wifi_inventory.wifi_adapters()
             with self._lock:
-                self._adapters = deepcopy(adapters)
-                self._check_restoration(adapters)
+                self._remember_adapters(adapters)
                 self._sync()
         return adapters
 
@@ -654,8 +662,7 @@ class HostRadioService:
                 if stop.is_set():
                     return {"ok": False, "reason": "Wi-Fi sweep cancelled."}
                 if self._options is None:
-                    self._adapters = deepcopy(adapters)
-                    self._check_restoration(adapters)
+                    self._remember_adapters(adapters)
                 selected, reason = _select(adapters, [name], self._reserved | self._listeners(adapters))
                 if not selected:
                     return {"ok": False, "reason": reason}

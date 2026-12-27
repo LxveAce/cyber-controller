@@ -61,8 +61,9 @@ def respond(client, field, pool, data):
             session["csrf"] = "another-test-session"
         return {}
     path = data["path"]
-    assert path.split("?")[0] in (HOME, PAGE, COMMANDS, INVOKE, "/api/work/query",
-                                  "/api/broadcast/intent", "/api/targets/state") or path.startswith("/work/assets/")
+    assert (path == "/api/work/describe?page=inventory" or path.startswith("/work/assets/")
+            or path.split("?")[0] in (HOME, PAGE, COMMANDS, INVOKE, "/api/work/query",
+                                      "/api/broadcast/intent", "/api/targets/state"))
     with client.open(path, method=data["method"], headers=data["headers"],
                      data=data["body"]) as response:
         return dict(status=response.status_code, contentType=response.content_type,

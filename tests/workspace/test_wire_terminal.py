@@ -622,7 +622,7 @@ def browser_request(desk, socket, data):
         path = data["path"]
         resource = path.split("?")[0]
         assert (resource in (COMMANDS, INVOKE, QUERY, "/api/work/boards", "/reform")
-                or path == "/api/devices"
+                or path in ("/api/devices", "/api/work/describe?page=inventory")
                 or resource.startswith(("/work/", "/terminal/", "/manifest.webmanifest"))
                 or (resource.startswith("/static/") and resource.endswith((".js", ".css")))), path
         if path == QUERY or data.get("body") is not None:

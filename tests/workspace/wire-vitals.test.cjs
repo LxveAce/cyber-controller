@@ -44,7 +44,7 @@ test("keyboard and panel submit saved replies through the signed-in workspace", 
     assert.ok(!line.done, "The Flask test client stopped before replying");
     return JSON.parse(line.value);
   }
-  const { html, assets } = await receive();
+  const { html, assets, description } = await receive();
   const page = await browser.newPage({ viewport: { width: 1360, height: 900 },
     serviceWorkers: "block", reducedMotion: "reduce" });
   page.setDefaultTimeout(6000);
@@ -57,6 +57,7 @@ test("keyboard and panel submit saved replies through the signed-in workspace", 
     const req = route.request();
     const path = req.url().slice(origin.length);
     if (!req.url().startsWith(origin + "/")) return route.abort();
+    if (path === "/api/work/describe?page=inventory") return route.fulfill({ json: description });
     if (path === home) return route.fulfill({ contentType: "text/html", body: html });
     if (Object.hasOwn(assets, path)) {
       const type = path.endsWith(".css") ? "text/css" : "application/javascript";

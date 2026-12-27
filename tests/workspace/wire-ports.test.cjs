@@ -34,13 +34,14 @@ async function inventoryPage(t, scenario) {
   page.on("pageerror", error => errors.push(error.message));
   await require("./workspace-route.cjs")(page, origin, async route => {
     const request = route.request();
-    const {origin: site, pathname: path} = new URL(request.url());
+    const {origin: site, pathname: path, search} = new URL(request.url());
     if (site === origin && path === "/api/broadcast/intent") {
       assert.equal(request.postDataJSON().verb, "stop_all");
       stopped = true;
       return route.fulfill({json: {boards: []}});
     }
-    if (site !== origin || !(path.startsWith("/work/assets/") ||
+    if (site !== origin || !(path + search === "/api/work/describe?page=inventory" ||
+        path.startsWith("/work/assets/") ||
         ["/work/devices/inventory", "/api/work/commands", "/api/work/invoke", "/api/work/query",
           "/api/work/boards"].includes(path))) {
       errors.push(path);
@@ -51,7 +52,7 @@ async function inventoryPage(t, scenario) {
       const event = JSON.parse(body);
       if (portCommands.has(event.id)) posts.push(event);
     }
-    app.stdin.write(JSON.stringify({path, body, headers: request.headers()}) + "\n");
+    app.stdin.write(JSON.stringify({path: path + search, body, headers: request.headers()}) + "\n");
     const reply = await replies.next();
     assert.ok(!reply.done);
     const response = JSON.parse(reply.value);

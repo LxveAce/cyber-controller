@@ -20,6 +20,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - In Operate > Broadcast, Stop checked devices sends a stop to the checked boards and shows a receipt for each one. It leaves other boards and the app's own work alone.
 - Every workspace page and popped-out window warns when a radio may still be sending. If the connection or reading fails, the warning stays marked "Last known". Choose Details to see the evidence for each board.
 - In Settings > Preferences, save, replace or forget a WiGLE, WDG Wars or Wardrift key. Upload keys shows which services have a key without displaying it.
+- In Devices > Inventory, Equipment health shows board connections, driver evidence and the age of cached adapter and receiver checks without contacting any device.
 
 ### Changed
 

@@ -39,7 +39,8 @@ test("one keyboard read per selection, scoped identity, stale refusal and teardo
   await require("./workspace-route.cjs")(page, origin, async route => {
     const req = route.request();
     const url = new URL(req.url());
-    if (url.origin !== origin || !(url.pathname.startsWith("/work/assets/") ||
+    if (url.origin !== origin || !(url.pathname + url.search === "/api/work/describe?page=inventory" ||
+        url.pathname.startsWith("/work/assets/") ||
         [home, "/api/work/commands", "/api/work/invoke", "/api/work/query"].includes(url.pathname))) {
       errors.push(url.pathname);
       return route.abort();

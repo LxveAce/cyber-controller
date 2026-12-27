@@ -37,8 +37,9 @@ async function shell(t) {
   await page.clock.pauseAt(1800000000000);
   await page.route("**/*", async route => {
     const req = route.request();
-    const {origin: site, pathname: path} = new URL(req.url());
-    if (site !== origin || !(path.startsWith("/work/assets/") ||
+    const {origin: site, pathname: path, search} = new URL(req.url());
+    if (site !== origin || !(path + search === "/api/work/describe?page=inventory" ||
+        path.startsWith("/work/assets/") ||
         [home, drive, "/api/work/commands", "/api/work/invoke"].includes(path))) {
       return route.abort();
     }
@@ -50,7 +51,7 @@ async function shell(t) {
       return route.abort();
     }
     const input = event.id === command ? inputs.shift() : undefined;
-    child.stdin.write(JSON.stringify({path, headers: req.headers(), body, input}) + "\n");
+    child.stdin.write(JSON.stringify({path: path + search, headers: req.headers(), body, input}) + "\n");
     const line = await lines.next();
     assert.ok(!line.done, "The desktop client closed");
     const reply = JSON.parse(line.value);

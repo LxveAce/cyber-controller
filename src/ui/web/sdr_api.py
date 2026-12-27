@@ -1,8 +1,10 @@
 """Receive-only radio controls, decoder jobs and saved spectrum checks."""
 
 from contextlib import contextmanager
+from copy import deepcopy
 from functools import wraps
 from threading import Lock
+from time import time
 from uuid import uuid4
 
 from flask import Response, request
@@ -64,6 +66,8 @@ class _Operations:
         self.lock = Lock()
         self.running = {}
         self.receivers = ()
+        self._listed_at = None
+        self._has_serial = ()
         self.checks = {}
         self.measurements = {}
 
@@ -120,11 +124,19 @@ class _Operations:
                              operations=operations.get(key, [])))
         return tuple(rows)
 
+    def cached_checks(self) -> tuple[float | None, tuple[tuple[str, bool, dict | None], ...]]:
+        with self.lock:
+            return self._listed_at, tuple(
+                (key, serial, deepcopy(self.checks.get(key)))
+                for key, serial in zip(self.receivers, self._has_serial, strict=True))
+
     def inventory(self):
         owner = self.owner()
         devices = discovery.list_receivers()
         with self.lock:
             self.receivers = tuple(device.id for device in devices)
+            self._has_serial = tuple(bool(device.serial) for device in devices)
+            self._listed_at = time()
             checks = self.checks.copy()
             measurements = self.measurements.copy()
         rows = []
@@ -144,6 +156,7 @@ class _Operations:
 def register(app, ctx):
     ops = _Operations(ctx)
     app.extensions["cc_receiver_leases"] = ops.lease_summary
+    app.extensions["cc_receiver_checks"] = ops.cached_checks
 
     def service():
         instance = ctx.service("sdr")

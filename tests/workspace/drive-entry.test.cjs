@@ -40,8 +40,9 @@ async function shell(t) {
   let forwarded = false;
   await page.route("**/*", async route => {
     const req = route.request();
-    const {origin: site, pathname: path} = new URL(req.url());
-    if (site !== origin || !(path.startsWith("/work/assets/") || [home, calculator, help,
+    const {origin: site, pathname: path, search} = new URL(req.url());
+    if (site !== origin || !(path + search === "/api/work/describe?page=inventory" ||
+        path.startsWith("/work/assets/") || [home, calculator, help,
       "/api/work/commands", "/api/work/invoke", "/api/work/query", "/api/work/boards"].includes(path))) {
       return route.abort();
     }
@@ -54,7 +55,7 @@ async function shell(t) {
     }
     const headers = req.headers();
     if (forwarded) headers.Forwarded = "for=192.0.2.1";
-    app.stdin.write(JSON.stringify({path, data, method: req.method(), headers}) + "\n");
+    app.stdin.write(JSON.stringify({path: path + search, data, method: req.method(), headers}) + "\n");
     const line = await lines.next();
     assert.ok(!line.done, path);
     const reply = JSON.parse(line.value);

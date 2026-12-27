@@ -287,7 +287,7 @@ def browser_request(desk, data):
         invalid_reading(desk, "USB-1")
         return desk.source.status()
     path = data["path"]
-    assert path in (HOME, COMMANDS, INVOKE, QUERY, BOARDS) or path.startswith("/work/assets/")
+    assert path in (HOME, COMMANDS, INVOKE, QUERY, BOARDS, "/api/work/describe?page=inventory") or path.startswith("/work/assets/")
     if path in (INVOKE, QUERY):
         response = desk.client.post(path, headers=data["headers"], data=data["body"])
     else:

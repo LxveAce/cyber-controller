@@ -215,7 +215,7 @@ def browser_session(desk):
             if command == "drive.begin":
                 assert response.status_code == 428
         else:
-            assert path in (HOME, DRIVE, COMMANDS) or path.startswith("/work/assets/")
+            assert path in (HOME, DRIVE, COMMANDS, "/api/work/describe?page=inventory") or path.startswith("/work/assets/")
             response = desk.client.get(path, headers=request["headers"])
         with response:
             print(json.dumps(dict(status=response.status_code, contentType=response.content_type,
