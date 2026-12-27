@@ -670,6 +670,21 @@ def _documents(desk, check):
     event = _command(page, boot, "context.filter", {"expression": "connected == true"})
     _pair(desk, row, check, "conditional limit", body=event, limited=True, status=429, headers=headers)
     _pair(desk, row, check, "token + limit", body=event, limited=True, status=403, headers=scope(boot))
+
+    boot = bootstrap(page, "/work/devices/firmware?pane=files")[1]
+    selection = scope(boot) | {"X-Stage-Command": "firmware-files.choose", "X-Stage-Field": "file"}
+    for name in ("workspace.stage", "workspace.clear_stage"):
+        row = BY_NAME[name]
+        peer = _peer_copy(page)
+        _pair(desk, row, check, "conditional place", client=peer, headers=selection | HEADER, status=403)
+        _pair(desk, row, check, "token + place", client=peer, headers=selection, status=403)
+        _pair(desk, row, check, "place + limit", client=peer, headers=selection | HEADER, limited=True, status=403)
+        assert "limit" not in desk.calls
+        _pair(desk, row, check, "conditional limit", headers=selection | HEADER, limited=True, status=429)
+        assert "limit" in desk.calls
+        _pair(desk, row, check, "token + limit", headers=selection, limited=True, status=403)
+        assert "limit" not in desk.calls
+
     boot = bootstrap(page, MAP)[1]
     headers = scope(boot) | HEADER
     for row in ROUTES:
@@ -822,15 +837,15 @@ def _sweep(tmp_path, monkeypatch, check):
 COUNTS = {
     "unknown name": 3, "wrong password": 3, "sign-in limit": 3,
     "local lockout": 3, "shared lockout": 3,
-    "no session": 383, "token alone": 383, "older session": 393, "hidden": 20, "closing": 392,
-    "no token": 200, "wrong token": 200, "body only": 200, "session + token": 200,
+    "no session": 385, "token alone": 385, "older session": 395, "hidden": 22, "closing": 394,
+    "no token": 202, "wrong token": 202, "body only": 202, "session + token": 202,
     "no queue": 5, "decision without session": 1, "decision without token": 1,
     "forwarded": 95, "behind a trusted proxy": 95, "relayed": 95, "no Host": 95,
-    "network": 95, "open to network": 88, "conditional place": 24, "other branch": 15,
-    "viewer": 10, "limit": 38, "conditional limit": 6, "stop": 2, "disarm": 1,
+    "network": 95, "open to network": 88, "conditional place": 26, "other branch": 15,
+    "viewer": 10, "limit": 38, "conditional limit": 8, "stop": 2, "disarm": 1,
     "limit + field": 21, "token + field": 1,
-    "gate": 17, "gate + late field": 6, "session + place": 17, "token + place": 88,
-    "place + token": 1, "token + limit": 18, "place + limit": 16, "limit + place": 3,
+    "gate": 17, "gate + late field": 6, "session + place": 17, "token + place": 90,
+    "place + token": 1, "token + limit": 20, "place + limit": 18, "limit + place": 3,
     "place + field": 11, "place + gate": 17, "field + gate": 17, "limit + node": 7,
     "node + current": 7, "node + gate": 7, "field + limit": 2, "headers + limit": 1,
     "token + headers": 1,
@@ -887,7 +902,7 @@ def test_refusals(tmp_path, monkeypatch):
     assert FIELD <= BY_NAME.keys()
     assert Counter(r.admission for r in ROUTES if r.admission) == {"uploads": 5, "scans": 2, "macros": 1}
     assert Counter(r.token for r in ROUTES if r.token) == {
-        "header or body": 181, "header": 18, "header or body, after the place": 1}
+        "header or body": 181, "header": 20, "header or body, after the place": 1}
 
 
 def test_wrong_changes(tmp_path, monkeypatch):

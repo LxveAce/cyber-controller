@@ -1491,6 +1491,29 @@
       "challenge": null,
       "audit": []
     },
+    "POST /api/work/stage no token": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"You don't have the permission to access the requested resource. It is either read-protected or not readable by the server.\",\"refused\":true}\n",
+      "challenge": null,
+      "audit": [
+        "web_csrf_fail"
+      ]
+    },
+    "POST /api/work/stage conditional place": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"Use this computer with remote access off.\",\"refused\":true}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/work/stage conditional limit": {
+      "status": 429,
+      "type": "application/json",
+      "body": "{\"error\":\"Rate limited.\",\"refused\":true}\n",
+      "challenge": null,
+      "audit": []
+    },
     "GET /api/work/status viewer": {
       "status": 200,
       "type": "application/json",
@@ -2882,6 +2905,28 @@
     "POST /api/work/query": {
       "body only": "no token",
       "conditional place": "GET /api/work/boards conditional place"
+    },
+    "POST /api/work/stage": {
+      "hidden": "GET /api/work/commands hidden",
+      "no token": "POST /api/work/stage no token",
+      "wrong token": "POST /api/work/stage no token",
+      "body only": "POST /api/work/stage no token",
+      "conditional place": "POST /api/work/stage conditional place",
+      "token + place": "POST /api/work/stage no token",
+      "place + limit": "POST /api/work/stage conditional place",
+      "conditional limit": "POST /api/work/stage conditional limit",
+      "token + limit": "POST /api/work/stage no token"
+    },
+    "POST /api/work/stage/clear": {
+      "hidden": "GET /api/work/commands hidden",
+      "no token": "POST /api/work/stage no token",
+      "wrong token": "POST /api/work/stage no token",
+      "body only": "POST /api/work/stage no token",
+      "conditional place": "POST /api/work/stage conditional place",
+      "token + place": "POST /api/work/stage no token",
+      "place + limit": "POST /api/work/stage conditional place",
+      "conditional limit": "POST /api/work/stage conditional limit",
+      "token + limit": "POST /api/work/stage no token"
     },
     "PUT /api/work/state": {
       "body only": "no token"
