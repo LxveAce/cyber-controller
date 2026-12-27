@@ -1,28 +1,17 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const {spawn} = require("node:child_process");
-const {once} = require("node:events");
-const {createInterface} = require("node:readline");
+const {deskClient} = require("./desk-client.cjs");
 const test = require("node:test");
-const {chromium} = require("playwright-core");
 
 test("Aircraft viewer in the signed-in shell", async t => {
-  const browser = await chromium.launch({channel: "chrome", headless: true,
-    args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
-  t.after(() => browser.close());
-  const app = spawn("py", ["-3.12", "-u", "-m", "tests.workspace.test_parity_aircraft_viewer"],
-    {windowsHide: true, stdio: ["pipe", "pipe", "ignore"]});
-  const exit = once(app, "close");
-  t.after(async () => {
-    app.stdin.end();
-    assert.equal((await exit)[0], 0);
-  });
-  const responses = createInterface({input: app.stdout})[Symbol.asyncIterator]();
+  const {first, send, page} =
+    await deskClient(t, "tests.workspace.test_parity_aircraft_viewer", {startMs: 6000});
   const origin = "https://workspace.invalid";
   const home = "/work/scan/aircraft";
-  const page = await browser.newPage({serviceWorkers: "block", reducedMotion: "reduce"});
+  assert.equal(first, home);
   page.setDefaultTimeout(6000);
+  await page.emulateMedia({reducedMotion: "reduce"});
   const errors = [], requests = [];
   let change = "", hold;
   page.on("pageerror", error => errors.push(error.message));
@@ -34,12 +23,10 @@ test("Aircraft viewer in the signed-in shell", async t => {
     const headers = Object.fromEntries(Object.entries(req.headers()).filter(([key]) =>
       ["x-workspace-document", "x-workspace-refresh", "x-csrf-token", "content-type"].includes(key)));
     const invoke = path === "/api/work/invoke";
-    app.stdin.write(JSON.stringify({path, method: req.method(), headers, data: req.postData(),
-      change: invoke ? change : ""}) + "\n");
+    const message = {path, method: req.method(), headers, data: req.postData(),
+      change: invoke ? change : ""};
     if (invoke) change = "";
-    const response = await responses.next();
-    assert.ok(!response.done);
-    const reply = JSON.parse(response.value);
+    const reply = await send(message);
     if (invoke) {
       const event = req.postDataJSON();
       assert.equal(event.id, "aircraft.inspect");

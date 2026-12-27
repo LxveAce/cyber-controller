@@ -1,11 +1,8 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const {spawn} = require("node:child_process");
-const {once} = require("node:events");
-const {createInterface} = require("node:readline");
+const {deskClient} = require("./desk-client.cjs");
 const test = require("node:test");
-const {chromium} = require("playwright-core");
 
 const origin = "https://workspace.invalid";
 const sharing = "/work/reports/sharing";
@@ -13,28 +10,14 @@ const commands = "/api/work/commands";
 const invoke = "/api/work/invoke";
 
 async function shell(t) {
-  const browser = await chromium.launch({headless: true, channel: "chrome",
-    args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
-  const app = spawn("py", ["-3.12", "-u", "-m", "tests.workspace.test_parity_share_stats"],
-    {windowsHide: true, stdio: ["pipe", "pipe", "inherit"]});
-  const exit = once(app, "exit");
-  const replies = createInterface({input: app.stdout})[Symbol.asyncIterator]();
+  const {first, send, page} =
+    await deskClient(t, "tests.workspace.test_parity_share_stats", {startMs: 6000});
+  assert.equal(first, sharing);
   const errors = [], calls = [];
-  t.after(async () => {
-    await browser.close();
-    app.stdin.end();
-    assert.equal((await exit)[0], 0);
-    assert.deepEqual(errors, []);
-  });
-  async function flask(message) {
-    app.stdin.write(JSON.stringify(message) + "\n");
-    const line = await replies.next();
-    assert.equal(line.done, false);
-    return JSON.parse(line.value);
-  }
-  const page = await browser.newPage({serviceWorkers: "block", reducedMotion: "reduce",
-    viewport: {width: 1440, height: 960}});
+  t.after(() => assert.deepEqual(errors, []));
   page.setDefaultTimeout(6000);
+  await page.emulateMedia({reducedMotion: "reduce"});
+  await page.setViewportSize({width: 1440, height: 960});
   page.on("pageerror", error => errors.push(error.message));
   await require("./workspace-route.cjs")(page, origin, async route => {
     const request = route.request();
@@ -49,7 +32,7 @@ async function shell(t) {
       ["x-workspace-document", "x-csrf-token", "content-type", "x-workspace-decision",
         "x-workspace-confirm", "x-workspace-refresh"].includes(key)));
     const data = request.postData();
-    const response = await flask({path, method: request.method(), data, headers});
+    const response = await send({path, method: request.method(), data, headers});
     if (path === invoke) {
       const event = JSON.parse(data);
       if (/sample-|private-/.test(response.body)) errors.push("private value returned");
@@ -67,7 +50,7 @@ async function shell(t) {
   const status = panel.getByRole("status");
   const raw = page.locator("#work-raw");
   const card = name => panel.getByRole("article", {name});
-  const input = inputs => flask({inputs});
+  const input = inputs => send({inputs});
   await show.waitFor();
   assert.equal(await panel.count(), 1);
   assert.equal(calls.length, 0);

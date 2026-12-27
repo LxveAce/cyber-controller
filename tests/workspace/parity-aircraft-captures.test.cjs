@@ -1,28 +1,17 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const {spawn} = require("node:child_process");
-const {once} = require("node:events");
-const {createInterface} = require("node:readline");
+const {deskClient} = require("./desk-client.cjs");
 const test = require("node:test");
-const {chromium} = require("playwright-core");
 
 test("Aircraft captures in the signed-in workspace", async t => {
-  const app = spawn("py", ["-3.12", "-u", "-m", "tests.workspace.test_parity_aircraft_captures"],
-    {windowsHide: true, stdio: ["pipe", "pipe", "ignore"]});
-  const closed = once(app, "close");
-  t.after(async () => {
-    app.stdin.end();
-    assert.equal((await closed)[0], 0);
-  });
-  const lines = createInterface({input: app.stdout})[Symbol.asyncIterator]();
-  const browser = await chromium.launch({channel: "chrome", headless: true, args: [
-    "--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
-  t.after(() => browser.close());
-  const page = await browser.newPage({serviceWorkers: "block", reducedMotion: "reduce"});
-  page.setDefaultTimeout(6000);
+  const {first, send, page} =
+    await deskClient(t, "tests.workspace.test_parity_aircraft_captures", {startMs: 6000});
   const origin = "https://workspace.invalid";
   const home = "/work/scan/aircraft";
+  assert.equal(first, home);
+  page.setDefaultTimeout(6000);
+  await page.emulateMedia({reducedMotion: "reduce"});
   const errors = [], calls = [];
   let change = "", stale = false;
   page.on("pageerror", error => errors.push(error.message));
@@ -46,10 +35,7 @@ test("Aircraft captures in the signed-in workspace", async t => {
         stale = false;
       }
     }
-    app.stdin.write(JSON.stringify(message) + "\n");
-    const response = await lines.next();
-    assert.ok(!response.done);
-    const reply = JSON.parse(response.value);
+    const reply = await send(message);
     if (invoke) calls.push({...message.json, status: reply.status, result: JSON.parse(reply.body).result});
     await route.fulfill(reply);
   });

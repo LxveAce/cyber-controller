@@ -2,7 +2,8 @@
 
 import json
 import sys
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stderr
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import time
@@ -231,7 +232,9 @@ def test_idle_read_leaves_receivers_and_unfinished_files_alone(tmp_path):
 
 
 if __name__ == "__main__":
-    with TemporaryDirectory() as folder, replay(Path(folder)) as desk:
+    # Keep the temporary desktop's first-run details out of the browser log.
+    with TemporaryDirectory() as folder, redirect_stderr(StringIO()), replay(Path(folder)) as desk:
+        print(json.dumps(PAGE), flush=True)
         for line in sys.stdin:
             message = json.loads(line)
             change(desk, message.pop("change"))

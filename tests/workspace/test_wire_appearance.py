@@ -20,8 +20,10 @@ DARK = {"theme": "dark", "density": "touch (revision 0)"}
 
 @contextmanager
 def workspace(root):
+    # A cold platform.node() lookup can run ver on Windows when WMI is busy.
     with (redirect_stderr(StringIO()),
           patch.object(persistence, "config_dir", return_value=root),
+          patch("platform.node", return_value="offline"),
           patch("socket.socket.connect", side_effect=AssertionError),
           patch("socket.getaddrinfo", side_effect=AssertionError),
           patch("subprocess.Popen", side_effect=AssertionError),

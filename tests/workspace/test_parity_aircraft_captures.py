@@ -2,8 +2,9 @@
 
 import json
 import sys
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stderr
 from datetime import datetime
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
@@ -17,7 +18,12 @@ from src.core import install
 from src.core.aircraft import avr, captures, feed
 from src.core.field.aircraft import AircraftPoint
 from src.ui.web.workspace.handlers.parity_aircraft_captures import (
-    FINISH, LIST, RECOVER, REMOVE, START, UNDO,
+    FINISH,
+    LIST,
+    RECOVER,
+    REMOVE,
+    START,
+    UNDO,
 )
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap
 from tests.workspace.test_parity_receiver_handoff import desktop, receiver
@@ -281,7 +287,9 @@ def test_stale_session_and_record_refused(desk):
 
 
 if __name__ == "__main__":
-    with TemporaryDirectory() as folder, simulated(Path(folder)) as desk:
+    # Keep the temporary desktop's first-run details out of the browser log.
+    with TemporaryDirectory() as folder, redirect_stderr(StringIO()), simulated(Path(folder)) as desk:
+        print(json.dumps(PAGE), flush=True)
         for line in sys.stdin:
             message = json.loads(line)
             change(desk, message.pop("change", ""))

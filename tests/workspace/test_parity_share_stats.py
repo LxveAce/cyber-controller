@@ -253,5 +253,6 @@ def browser(source, message):
 
 if __name__ == "__main__":
     with desktop(Path(tempfile.mkdtemp())) as client:
+        print(json.dumps(PAGE), flush=True)
         for line in sys.stdin:
             print(json.dumps(browser(client, json.loads(line))), flush=True)
