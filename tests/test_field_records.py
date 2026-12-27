@@ -25,7 +25,6 @@ from src.core.field.sdr import (
 )
 from src.core.field.source import FileKind, SourceFile, SourceRef
 
-
 SOURCE = SourceRef("host_wifi", "adapter", "", None, False)
 ADDRESS = "02:00:11:22:33:44"
 FIX = Fix(100.0, 1.0, -2.0, None, 3.0, None, 0.4, None, "3d", 6, "gpsd", True)
@@ -117,7 +116,8 @@ def test_bluetooth_keys_keep_unpaired_surrogates_distinct():
     report = replace(BLE, address=None, label=None, name="\ud800")
     digest = blake2s(b"\xed\xa0\x80", digest_size=16).hexdigest()
     assert report.key == f"ble:label:{digest}"
-    assert replace(report, name="\ud801").key != report.key
+    assert len({report.key, replace(report, name="\ud801").key,
+                replace(report, name="\udc00").key}) == 3
     assert replace(report, address=ADDRESS).key == ADDRESS
     plain = blake2s(b"sensor", digest_size=16).hexdigest()
     assert replace(report, name="sensor").key == f"ble:label:{plain}"
