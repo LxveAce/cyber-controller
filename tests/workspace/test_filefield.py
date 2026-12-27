@@ -1,6 +1,10 @@
+import json
+import sys
 from dataclasses import replace
 from hashlib import sha256
 from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 from urllib.parse import quote
 
@@ -9,6 +13,7 @@ import pytest
 from src.security import win_acl
 from src.ui.web.workspace.kit import staging
 from tests.workspace.bench import Bench, signed_in, workspace_app
+from tests.workspace.test_boardfiles import opened, read
 
 STAGE = "/api/work/stage"
 DATA = b"test image"
@@ -36,6 +41,7 @@ def test_round_trip(bench):
     assert reply.status_code == 200, reply.data[:200]
     key = reply.json["key"]
     assert reply.json == dict(key=key, name="sample.bin", size=len(DATA), sha256=sha256(DATA).hexdigest())
+    assert reply.cache_control.no_store
     assert bench.send("specimen.file", file=key).result == dict(name="sample.bin", size=len(DATA))
     assert bench.client.post(STAGE + "/clear", headers=headers(bench), json={"key": key}).status_code == 200
     assert bench.send("specimen.file", file=key).code == "missing"
@@ -61,20 +67,44 @@ def test_checks_before_bytes(bench):
         ({"X-Workspace-Revision": "old"}, 409), ({"X-Stage-Command": "specimen.echo"}, 400),
         ({"X-Stage-Field": "other"}, 400), ({"X-Filename": "x%2Fy"}, 400),
         ({"X-Filename": "%ff"}, 400), ({"X-Filename": "CON.bin"}, 400),
+        ({"Origin": "https://elsewhere.invalid"}, 403), ({"Sec-Fetch-Site": "cross-site"}, 403),
         ({"X-Forwarded-For": "localhost"}, 403), ({"Content-Encoding": "gzip"}, 415),
     ]:
         response = bench.client.post(STAGE, data=DATA, content_type="application/octet-stream",
                                      headers=headers(bench) | changes)
         assert response.status_code == status
     with patch.object(field, "behind_proxy", True):
-        assert upload(bench).status_code == 403
+        reply = upload(bench)
+        assert reply.status_code == 403 and "remote access off" in reply.json["error"]
     with patch.object(field, "local_only", False):
+        assert upload(bench).status_code == 403
+    with patch("src.ui.web.gate_api.state", return_value={"locked": True}):
         assert upload(bench).status_code == 403
     with patch.object(field, "limited", return_value=True):
         assert upload(bench).status_code == 429
     assert upload(bench, b"").status_code in (400, 411)
     assert upload(bench, bytes(1048577)).status_code == 413
     assert not bench.client.application.extensions["cc_staged"].copies
+
+
+def test_sign_in_ends(bench):
+    key = upload(bench).json["key"]
+    store = bench.client.application.extensions["cc_staged"]
+    handle = store.copies[key].handle
+    with patch("src.ui.web.app.csrf_valid", return_value=False):
+        assert upload(bench).status_code == 401
+    assert store.timer is None and handle.closed
+
+
+def test_abort_or_storage_failure(bench):
+    store = bench.client.application.extensions["cc_staged"]
+    with patch.object(staging, "_temporary", side_effect=PermissionError):
+        assert upload(bench).status_code == 503
+    assert not store.copies and not store.timer
+    with patch.object(staging, "SESSION_BYTES", 1):
+        reply = upload(bench)
+        assert reply.status_code == 409 and "Clear another" in reply.json["error"]
+    assert not store.copies and not store.timer
 
 
 @pytest.fixture
@@ -150,7 +180,65 @@ def test_partial_superseded_and_interrupted(store):
     latest, = store.copies.values()
     assert latest.digest == sha256(b"new").hexdigest()
     with pytest.raises(staging.Refused):
-        receive(store, read=lambda n: b"")
+        receive(store, read=Mock(side_effect=[b"", AssertionError("read past end")]))
     with pytest.raises(TimeoutError):
         receive(store, read=Mock(side_effect=TimeoutError))
     assert not store.copies and not store.timer
+
+
+CHOOSE = "firmware-files.choose"
+KEEP = "firmware-files.keep"
+
+
+@pytest.fixture
+def firmware(tmp_path):
+    with opened(tmp_path) as desk, patch.object(win_acl, "secure_dir", return_value=win_acl.Protection("", True, False)):
+        yield desk
+
+
+def test_review_then_save(firmware):
+    page = firmware.bench
+    body = b"PK\x03\x04" + bytes(300000)
+    reply = upload(page, body, command=CHOOSE, name="display.bin")
+    assert reply.status_code == 200
+    key = reply.json["key"]
+    assert page.send(KEEP, ref=key).code == "missing"
+    preview = read(page, CHOOSE, file=key)
+    assert preview["sha256"] == sha256(body).hexdigest()
+    assert "zip" in preview["found"] and "authenticity" in preview["found"]
+    offer = preview["keep"]
+    cancelled = page.send(offer, confirm=False)
+    assert preview["sha256"] in cancelled.review and "display.bin" in cancelled.review
+    saved = read(page, offer)
+    assert saved["name"] != "display.bin" and saved["size"] == len(body)
+    assert (firmware.own.parent / saved["name"]).read_bytes() == body
+    assert page.send(offer).code == "missing"
+    for record in (firmware.field.audit.call_args_list, page.unseen()):
+        for value in (key, preview["sha256"], "display.bin"):
+            assert value not in str(record)
+
+
+def test_changed_during_save(firmware):
+    page = firmware.bench
+    key = upload(page, command=CHOOSE).json["key"]
+    offer = read(page, CHOOSE, file=key)["keep"]
+    item = page.client.application.extensions["cc_staged"].copies[key]
+    item.handle.seek(0)
+    item.handle.write(b"x")
+    assert page.send(offer).state == "refused"
+    assert item.handle.closed and list(firmware.own.parent.iterdir()) == [firmware.own]
+
+
+if __name__ == "__main__":
+    with TemporaryDirectory() as folder, opened(Path(folder)) as state, patch.object(
+        win_acl, "secure_dir", return_value=win_acl.Protection("", True, False)
+    ):
+        for line in sys.stdin:
+            message = json.loads(line)
+            message["data"] = message.pop("body")
+            # The browser fixture and Flask client have different loopback host names.
+            if message["headers"].get("origin") == "https://workspace.invalid":
+                message["headers"]["origin"] = "http://localhost"
+            response = state.client.open(**message)
+            print(json.dumps(dict(status=response.status_code, contentType=response.content_type,
+                                  body=response.get_data(as_text=True))), flush=True)

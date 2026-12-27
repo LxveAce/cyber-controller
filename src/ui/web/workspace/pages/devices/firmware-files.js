@@ -15,7 +15,6 @@
   const reviews = {
     backup: ['Make backup', 'Save the entire flash on this computer. The copy can contain private data.'],
     restore: ['Restore backup', 'Overwrite everything on the selected board. Check the chip and backup first. Restore compatibility is unknown.'],
-    keep: ['Bring in file', 'Save a local copy under a safe name.'],
     flash: ['Confirm file flash', 'Overwrite firmware. You cannot undo a write in progress.'],
     erase: ['Erase everything on the board', 'Erase the entire flash. This cannot be undone.'],
     detect: ['Detection overwrites the firmware', 'The temporary panel probe replaces the current firmware. Flash working firmware again afterward.'],
@@ -28,7 +27,7 @@
     backups: 'get',
   };
   const local = new Set(['backups', 'backup', 'restore',
-    'detect', 'choose', 'inspect', 'keep']);
+    'detect']);
   const automatic = ['app', 'whole image', 'esp8266 image'];
   const localReason = 'Use this computer with remote access off.';
   const unknown = 'Unknown';
@@ -112,7 +111,7 @@
     const doc = host.ownerDocument;
     const listeners = new AbortController();
     const { documentId } = initial;
-    let current, pending, busy, device, here, incoming, destroyed = false;
+    let current, pending, busy, device, here, destroyed = false;
     const buttons = new Map();
     const lists = {};
     const uncertain = new Map();
@@ -192,13 +191,6 @@
     command(tools, 'restore', progress);
 
     const files = section('Your firmware files');
-    const choose = line(files.box);
-    const chosen = status(files.box, 'File selection');
-    const inspected = status(files.box, 'Inspection', 'ws-data');
-    command(choose, 'choose', chosen);
-    command(choose, 'inspect', inspected);
-    command(choose, 'keep', files.output);
-    add(files.box, 'p', 'Local files up to 64 MB. After 30 seconds without data, the upload stops and saves nothing.', 'ws-secondary');
     list(files, 'files');
     const write = line(files.box);
     const address = field(write, 'Flash address', 18);
@@ -267,14 +259,6 @@
       }
       if (providers[action] && typeof current[providers[action]] !== 'function') return 'Service unavailable. Reconnect first.';
       if (action === 'backup') request.label = label.value.trim();
-      if (action === 'choose') {
-        if (!current.chooseFile) return 'File chooser unavailable.';
-      }
-      if (action === 'inspect' || action === 'keep') {
-        if (!incoming) return 'Choose a firmware file first.';
-        if (!current.firmwareFile) return 'File review unavailable.';
-        request.ref = incoming.ref;
-      }
       if (reviews[action] && !current.requestStop) return 'STOP ALL unavailable. Reconnect first.';
       return request;
     }
@@ -361,7 +345,6 @@
       scope.textContent = join([current.fixture && 'Offline preview', 'Revision ' + event.revision,
         request.port && identity.textContent, request.name, request.label,
         request.name && details(targets[action], selected(targets[action])),
-        action === 'keep' && join([incoming.name, bytes(incoming.size)]),
         action === 'flash' && (request.place ? 'As supplied at ' + request.place : 'Automatic placement')]);
       consequence.textContent = reviews[action][1];
       accept.textContent = join([item.label, risk]);
@@ -391,29 +374,6 @@
       }
     }
 
-    async function chooseFile(action, ticket) {
-      const { output } = buttons.get(action);
-      incoming = null;
-      inspected.textContent = '';
-      const reply = await current.chooseFile('firmware',
-        { documentId, revision: current.revision });
-      if (ticket !== busy) return;
-      if (reply?.documentId !== documentId || reply.revision !== current.revision) {
-        output.textContent = 'Selection expired. Choose again.';
-      } else if (reply.state === 'cancelled') {
-        output.textContent = 'Selection cancelled. No file chosen.';
-      } else if (reply.state !== 'selected' || !safeName(reply.name) ||
-          typeof reply.ref !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(reply.ref) ||
-          !Number.isSafeInteger(reply.size) || reply.size < 0) {
-        output.textContent = 'File unavailable. Choose an approved local file.';
-      } else if (reply.size > 64 * 1024 * 1024) {
-        output.textContent = 'Choose a file no larger than 64 MB.';
-      } else {
-        incoming = { name: reply.name, size: reply.size, ref: reply.ref };
-        output.textContent = join([reply.name, bytes(reply.size)]);
-      }
-    }
-
     async function runBoard(ticket, output) {
       const { action, event: { request }, item } = ticket;
       const [url, channel, status] = jobs[action];
@@ -439,26 +399,9 @@
     }
 
     async function perform(ticket, output) {
-      const { action, event: { request } } = ticket;
+      const { action } = ticket;
       if (jobs[action]) return runBoard(ticket, output);
       if (stores[action]) return load(action, ticket);
-      if (action === 'choose') return chooseFile(action, ticket);
-      if (action === 'inspect' || action === 'keep') {
-        const inspect = action === 'inspect';
-        const url = '/api/firmware-files?' + (inspect ? 'inspect=1' : 'name=' + encodeURIComponent(incoming.name));
-        const data = await current.firmwareFile(url, request.ref);
-        if (busy !== ticket) return;
-        if (inspect) {
-          output.textContent = join([details('files', data),
-            'Nothing saved. Headers and checksums cannot prove authenticity or board compatibility.']);
-        } else {
-          if (!safeName(data.name)) throw Error('Unknown stored file');
-          incoming = null;
-          inspected.textContent = '';
-          chosen.textContent = 'Kept as ' + data.name;
-          await load('files', ticket);
-        }
-      }
     }
 
     function failed(action, error, output) {
@@ -503,7 +446,7 @@
 
     function reset() {
       dismiss();
-      busy = incoming = null;
+      busy = null;
       label.value = address.value = '';
       for (const store of Object.keys(stores)) populate(store, []);
       for (const el of body.querySelectorAll('[role=status], [role=alert]')) el.textContent = '';
@@ -543,7 +486,7 @@
         current.role === 'viewer' && 'Read only']);
       body.hidden = false;
       board.box.hidden = backups.box.hidden = current.role !== 'operator';
-      choose.hidden = write.hidden = current.role !== 'operator';
+      write.hidden = current.role !== 'operator';
       render();
       for (const store of Object.keys(stores)) {
         if (next.revision !== current.revision || body.hidden || destroyed) return;

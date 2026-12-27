@@ -15,6 +15,7 @@ from src.core import (
     backup,
     downloads,
     firmware_coverage,
+    firmware_file,
     firmware_files,
     flash_core,
     kept_builds,
@@ -24,10 +25,14 @@ from src.core import (
 from src.core.flash_core import _sha256_file
 from src.core.redaction import Known, redact
 
+from ..kit import staging
 from ..kit.commands import (
     ERASES,
     SHARES,
+    WRITES,
+    FileRef,
     Key,
+    Limit,
     Need,
     Offer,
     Paged,
@@ -38,6 +43,7 @@ from ..kit.commands import (
     Subject,
 )
 from ..kit.listing import listed
+from ..kit.web_context import STAGED
 
 panel = Panel("firmware", "boardfiles", "Saved files", scope="firmware-files", above="wire-board-fit")
 MENU = ("Tools", "Devices", "Firmware", "Files")
@@ -355,6 +361,96 @@ def delete(call, request: Pick) -> Gone:
               context=DOCUMENT, subjects=_subjects, review=_review)
 def remove(call, request: Pick) -> Gone:
     return _erase(call, request, firmware_files.delete)
+
+
+@dataclass(frozen=True)
+class PickFile:
+    file: Annotated[FileRef, Limit(high=firmware_files.MOST_BYTES), Shown(label="Choose a firmware file")]
+
+
+@dataclass(frozen=True)
+class Preview:
+    name: str
+    size: Annotated[int, Shown(unit="B")]
+    sha256: Annotated[str, Shown(label="SHA-256")]
+    kind: str
+    chip: str
+    project: str
+    version: str
+    found: Annotated[str, Shown(label="")]
+    keep: Offer
+
+
+@dataclass(frozen=True)
+class Keep:
+    ref: Annotated[Key, re.compile(r"[a-f0-9]{64}"), Shown(hidden=True)]
+
+
+@dataclass(frozen=True)
+class Saved:
+    name: str
+    size: Annotated[int, Shown(unit="B")]
+
+
+def _picker(call):
+    return staging.Owner(staging.session_id(), call.user, call.document_id,
+                         "firmware-files.choose", "file", call.revision)
+
+
+@panel.query("firmware-files.choose", label="Choose a firmware file", menu=OWN, roles=("operator",),
+             context=DOCUMENT, needs=LOCAL, load="edit")
+def choose(call, request: PickFile) -> Preview:
+    try:
+        with call.services.get(STAGED).borrow(_picker(call), request.file.key) as item:
+            header = firmware_file.read(item.handle.read(firmware_file.HEAD))
+            warning = "Headers cannot prove authenticity or board compatibility."
+            found = f"Found {_clean(header.found).rstrip('.')}. " if header.found else ""
+            return Preview(_clean(item.ref.name), item.ref.size, item.digest, _clean(header.kind),
+                           _clean(header.chip), _clean(header.project), _clean(header.version),
+                           found + warning, keep.offer(ref=item.ref.key))
+    except OSError as error:
+        raise Refused("conflict", staging.STORAGE) from error
+
+
+def _copy_subject(item):
+    return Subject("firmware", sha256((item.ref.key + item.digest).encode()).hexdigest())
+
+
+def _copy_subjects(call, request):
+    return (_copy_subject(call.services.get(STAGED).reviewed(_picker(call), request.ref)),)
+
+
+def _copy_review(call, request):
+    item = call.services.get(STAGED).reviewed(_picker(call), request.ref)
+    return (f"Save {_clean(item.ref.name)} ({item.ref.size} bytes, SHA-256 {item.digest}) "
+            "as a local firmware copy.")
+
+
+@panel.action("firmware-files.keep", WRITES, label="Bring in file", menu_path=(*OWN, "Bring in file"), needs=LOCAL,
+              context=DOCUMENT, subjects=_copy_subjects, review=_copy_review)
+def keep(call, request: Keep) -> Saved:
+    store = call.services.get(STAGED)
+    try:
+        with store.borrow(_picker(call), request.ref, claim=True) as item:
+            if _copy_subject(item).encode() not in call.subjects:
+                raise Refused("stale", staging.CHANGED)
+            digest = sha256()
+            left = item.ref.size
+
+            def read(count):
+                nonlocal left
+                chunk = item.handle.read(count)
+                digest.update(chunk)
+                left -= len(chunk)
+                if not chunk or (not left and digest.hexdigest() != item.digest):
+                    raise Refused("stale", staging.CHANGED)
+                store.verify(item)
+                return chunk
+
+            name = firmware_files.take(item.ref.name, item.ref.size, read)
+            return Saved(_clean(name), item.ref.size)
+    except (firmware_files.NotWritten, firmware_files.NotTaken, OSError) as error:
+        raise Refused("missing", staging.STORAGE) from error
 
 
 @panel.query("firmware-files.coverage", label="Check offline firmware coverage", menu=OWN,

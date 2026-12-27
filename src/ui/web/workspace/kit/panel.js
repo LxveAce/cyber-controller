@@ -498,7 +498,8 @@
         family.region.replaceChildren();
         family.outcome.textContent = "";
         show(message);
-        if (!closed) edit(family);
+        if (!closed && release) edit(family);
+        else if (!closed) mark(family);
       }
       function start(files) {
         if (choose.disabled || !files.length) return;
@@ -515,11 +516,15 @@
           if (stamp === generation) progress.value = loaded;
         }, (reply, clearCopy) => {
           if (stamp !== generation || closed) return;
+          const returnFocus = doc.activeElement === cancel;
           abort = null;
-          if (reply.error) return reset(reply.error, false);
-          current = {key: reply.key, clear: clearCopy};
-          show(reply.name + " (" + reply.size + " bytes)");
-          edit(family);
+          if (reply.error) reset(reply.error, false);
+          else {
+            current = {key: reply.key, clear: clearCopy};
+            show(reply.name + " (" + reply.size + " bytes)");
+            edit(family);
+          }
+          if (returnFocus) choose.focus();
         });
         show("Uploading…");
         expiry = win.setTimeout(() => reset("Choose a file staged on this page.", false), 600000);
@@ -799,6 +804,9 @@
       return parts.join(" · ");
     }
 
+    const picker = command => command.load === "edit" && command.request.length === 1
+      && command.request[0].type === "file";
+
     // Marks every field with its source, fills the shell's slots, and says why a control
     // cannot be pressed.
     function mark(family) {
@@ -826,7 +834,9 @@
         button.title = reason || missing;
         const slots = context.requests;
         if (!slots) continue;
-        if (!open.length && !hidden(command)) slots[command.id] = JSON.parse(JSON.stringify(request));
+        // Menus target the picker. Only the panel sends the staged key.
+        if (picker(command)) slots[command.id] = {[command.request[0].name]: ""};
+        else if (!open.length && !hidden(command)) slots[command.id] = JSON.parse(JSON.stringify(request));
         else delete slots[command.id];
       }
     }
@@ -1027,6 +1037,11 @@
       const read = lane(id) === "read";
       const step = dependent(depth(command.family));
       if (step && family.reading !== sent) return;
+      if (read && sent && command.request.some(field => field.type === "file")
+          && sent.at < (edited.get(family.id) ?? 0)) {
+        if (family.reading === sent) family.reading = null;
+        return;
+      }
       if (outcome.state === "lost") {
         if (read && sent && family.reading === sent) afterRead(family, command, sent, outcome);
         return;
@@ -1045,7 +1060,8 @@
         if (batch) batch.refresh = true;
         else refreshReads();
       }
-      if (sent && !read && (outcome.state === "done" || outcome.code === "missing")) {
+      if (sent && ((!read && outcome.state === "done") || outcome.code === "missing"
+          || (!read && outcome.code === "stale"))) {
         for (const group of families.values()) {
           for (const made of group.inputs.values()) made.consumed?.(sent.values);
         }
@@ -1183,7 +1199,8 @@
 
     function refreshReads() {
       for (const command of desc.commands) {
-        if (command.load === "press" || hidden(command) || lane(command.id) !== "read") continue;
+        if (command.load === "press" || hidden(command) || lane(command.id) !== "read"
+            || command.request.some(field => field.type === "file")) continue;
         const family = familyOf(command);
         family.refresh = command;
         repeat(family);
@@ -1787,7 +1804,7 @@
         const button = add(family.controls, "button");
         button.type = "button";
         button.dataset.command = command.id;
-        button.hidden = command.load === "edit" && command.request.some(field => field.type === "file");
+        button.hidden = picker(command);
         button.addEventListener("click", event => {
           if (!allowClick(event, button)) return;
           const {request, sources, open} = resolved(command);
@@ -1887,6 +1904,7 @@
       hint(id) {
         const entry = commands.get(id);
         if (!entry) return null;
+        if (picker(entry.command)) return "";
         if (onceFields(entry.command).length) return "Use the " + desc.title + " panel to send this.";
         const found = resolved(entry.command);
         if (found.open.length) return desc.title + ": " + needed(entry.command, found).why;
@@ -1899,7 +1917,7 @@
         const found = resolved(entry.command);
         const family = familyOf(entry.command);
         const field = found.open.length ? needed(entry.command, found).name
-          : entry.command.request.find(item => ["secret", "line"].includes(item.type))?.name;
+          : entry.command.request.find(item => ["secret", "line", "file"].includes(item.type))?.name;
         if (!entry.button.isConnected || (field && !family.inputs.has(field))) family.region.focus();
         else if (field) family.inputs.get(field).focus();
         else entry.button.focus();

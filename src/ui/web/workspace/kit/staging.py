@@ -34,7 +34,7 @@ EXACT = "Send the file with its exact size."
 
 def session_id():
     # The csrf nonce already rotates on sign-in, including the desktop bootstrap.
-    return sha256(session["csrf"].encode()).digest()
+    return sha256(f"{session.get('cred_gen')}:{session['csrf']}".encode()).digest()
 
 
 @dataclass(frozen=True)
@@ -194,7 +194,12 @@ class Store:
     def find(self, user, document_id, key, *, command, field, revision):
         owner = Owner(session_id(), user, document_id, command, field, revision)
         with self.lock:
-            return self._get(owner, key).ref
+            try:
+                return self._get(owner, key).ref
+            except Refused as error:
+                if error.why == "missing":
+                    return None
+                raise
 
     def reviewed(self, owner, key):
         with self.lock:
@@ -255,6 +260,10 @@ def register(app, bp, services, current, book, requires_auth):
         return Owner(session_id(), session["user"], doc, command, name, document.revision)
 
     def admit():
+        origin = request.host_url.rstrip("/")
+        if (request.headers.get("Origin", origin) != origin
+                or request.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin"):
+            abort(403, "Sign in and reopen this page.")
         owner = access()
         if field.limited():
             abort(429, "Rate limited.")

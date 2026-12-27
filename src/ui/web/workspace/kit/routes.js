@@ -1116,6 +1116,7 @@
         reads.retireAll();
         gate.advance("edit");
       }
+      if (name === "invoke" && pickers.has(event.id)) return CCPanel.focus(event.id);
       if (name === "invoke") return deliver(event, true);
       if (name === "openDock") dock?.open(event.pane, doc.activeElement);
       if (name === "reconnect") win.location.reload();
@@ -1157,6 +1158,7 @@
     const hearing = new Map();
 
     const stagedKeys = new Set();
+    const pickers = new Set();
 
     function transfer(command, field, file, progress, done) {
       const xhr = new win.XMLHttpRequest();
@@ -1178,7 +1180,8 @@
         }
         const reason = {401: "Sign in and reopen this page.", 403: "Sign in and reopen this page.",
           429: "Rate limited."};
-        done({error: reply?.error || reason[xhr.status] || "The file changed or stopped arriving, so choose it again."});
+        done({error: reply?.error || reason[xhr.status] || (xhr.status === 0
+          ? "Check the result before retrying." : "The file changed or stopped arriving, so choose it again.")});
       };
       xhr.send(file);
       return () => xhr.abort();
@@ -1187,7 +1190,11 @@
     function described(panel, description) {
       const listeners = new Set();
       hearing.set(panel, listeners);
-      for (const command of description?.commands || []) owned.set(command.id, panel);
+      for (const command of description?.commands || []) {
+        owned.set(command.id, panel);
+        if (command.load === "edit" && command.request.length === 1 && command.request[0].type === "file")
+          pickers.add(command.id);
+      }
       const from = event => {
         askedBy.set(event, panel);
         return event;
@@ -1222,7 +1229,10 @@
     function forget(panel) {
       reads.retire(panel);
       hearing.delete(panel);
-      for (const [id, owner] of owned) if (owner === panel) owned.delete(id);
+      for (const [id, owner] of owned) if (owner === panel) {
+        owned.delete(id);
+        pickers.delete(id);
+      }
     }
 
     const descriptions = new Map();

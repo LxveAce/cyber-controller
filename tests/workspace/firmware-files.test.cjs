@@ -25,7 +25,7 @@ test('Firmware owns the files pane and the registry protects every consequential
   const registry = createRegistry(snapshot, catalog);
   const current = { documentId: 'files', revision: 2, context: 'document', role: 'operator',
     host: 'browser', capabilities: {} };
-  assert.equal(manifest.commands.length, 10);
+  assert.equal(manifest.commands.length, 8);
   for (const item of manifest.commands) {
     assert.equal(item.page, 'firmware');
     const event = { documentId: 'files', revision: 2, registryRevision: 'sample', id: item.id,
@@ -97,17 +97,6 @@ async function mountSample({ snapshot, catalog }) {
   };
   const adapters = {
     requestStop: frame.requestStop,
-    async chooseFile(kind, stamp) {
-      const name = kind === 'backup' ? 'external.bin' : 'layout.uf2';
-      const privatePath = 'X:/synthetic-private/' + name;
-      const fakeHost = new EventTarget();
-      fakeHost.ccbridge = { pick: (_, done) => done(window.cancelPick ? '' : privatePath) };
-      const picker = CCHostAdapters.createAdapter(fakeHost, { ...sample, ...stamp, picker: { mode: 'file', kind } });
-      const picked = await picker.choose();
-      picker.destroy();
-      if (picked.state !== 'selected' || picked.path !== privatePath) return picked;
-      return { ...stamp, state: 'selected', name, ref: kind + '-approved', size: 1024 };
-    },
     async get(url) {
       calls.push([url]);
       if (window.deny) throw { status: 403 };
@@ -118,12 +107,6 @@ async function mountSample({ snapshot, catalog }) {
       calls.push(['comparison', request]);
       return { verified: true, target_match: true, issues: [], changed: [{ start: 32, end: 36 }],
         omitted_left: [], omitted_right: [{ start: 256, end: 512 }] };
-    },
-    async firmwareFile(url, ref) {
-      calls.push([url, ref]);
-      if (window.delay) return new Promise(resolve => { window.finish = resolve; });
-      return { name: 'layout.uf2', kind: 'uf2', size: 1024, sha256: 'b2'.repeat(32),
-        ranges: [{ start: 0, end: 256 }, { start: 512, end: 768 }] };
     },
     async boardJob(url, body, channel) {
       calls.push([url, body, channel]);
@@ -185,11 +168,8 @@ test('offline shell exercises selections, all commands, consent, progress, acces
     };
 
     assert.equal(await action('external').count(), 0);
-    await action('choose').click();
-    await action('inspect').click();
-    assert.deepEqual(await lastCall(), ['/api/firmware-files?inspect=1', 'firmware-approved']);
-    assert.match(await panel.innerText(), /0x0 to 0x100.*0x200 to 0x300.*Nothing saved/);
-    assert.doesNotMatch(await panel.innerText(), /synthetic-private/);
+    for (const id of ['choose', 'inspect', 'keep']) assert.equal(await action(id).count(), 0);
+    const beforeRestore = await lastCall();
     assert.equal(await action('check').count(), 0);
     await action('restore').focus();
     await press('Enter');
@@ -201,14 +181,9 @@ test('offline shell exercises selections, all commands, consent, progress, acces
     await press('Tab');
     await press('Escape');
     assert.ok(await action('restore').evaluate(el => el === document.activeElement && el.matches(':focus-visible')));
-    assert.equal((await lastCall())[0], '/api/firmware-files?inspect=1');
+    assert.deepEqual(await lastCall(), beforeRestore);
     await layout();
     const png = await page.screenshot();
-    await page.evaluate(() => { window.cancelPick = true; });
-    await action('choose').click();
-    assert.match(await panel.innerText(), /Selection cancelled/);
-    assert.doesNotMatch(await panel.innerText(), /layout.uf2|external.bin|Changed ranges/);
-    for (const key of ['inspect', 'keep']) assert.ok(await action(key).isDisabled());
 
     await action('restore').click();
     await page.evaluate(() => change({ currentDevice: null }));
@@ -264,10 +239,6 @@ test('offline shell exercises selections, all commands, consent, progress, acces
     await panel.getByLabel('Stored firmware files').selectOption('map.hex');
     assert.ok(await action('flash').isDisabled());
     assert.equal(await action('coverage').count(), 0);
-    await page.evaluate(() => { window.cancelPick = false; });
-    await action('choose').click();
-    await confirm('keep');
-    assert.match(await panel.innerText(), /Kept as layout.uf2/);
     for (const id of ['downloads', 'updates', 'forget']) assert.equal(await action(id).count(), 0);
     assert.deepEqual(await page.evaluate(() => calls.map(c => c[0]).filter(url => url.endsWith('.bin') ||
       url.endsWith('.hex'))), []);
@@ -294,11 +265,8 @@ test('offline shell exercises selections, all commands, consent, progress, acces
     await page.evaluate(() => { window.failRefresh = null; });
     await action('backups').click();
     assert.ok(await action('restore').isEnabled());
-    await action('choose').click();
-    await page.evaluate(() => { window.delay = true; pane.invoke('inspect'); });
     await page.evaluate(() => change({ localOnly: false }));
-    await page.evaluate(() => window.finish({ version: 'stale inspection' }));
-    assert.doesNotMatch(await panel.innerText(), /stale inspection|baseline.bin/);
+    assert.doesNotMatch(await panel.innerText(), /baseline.bin/);
     assert.ok(await action('detect').isDisabled());
     await page.evaluate(() => change({ role: 'viewer', localOnly: true }));
     assert.ok(await action('restore').isHidden());
