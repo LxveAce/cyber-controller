@@ -152,6 +152,16 @@
     return problems;
   }
 
+  function spelling(type, value, fallback = value) {
+    return type.words && Object.prototype.hasOwnProperty.call(type.words, value) ? type.words[value] : fallback;
+  }
+
+  function choiceText(type, value) {
+    const label = String(value).replace(/([a-z])([A-Z])/g, "$1 $2")
+      .replace(/[_.]+|-(?![a-z0-9])|(?<![a-z0-9])-/gi, " ");
+    return spelling(type, value, value === "" ? "plain" : label.charAt(0).toUpperCase() + label.slice(1));
+  }
+
   function words(name) {
     const text = String(name).replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_.-]+/g, " ");
     return text.charAt(0).toUpperCase() + text.slice(1);
@@ -388,7 +398,7 @@
               radio.name = key + "/" + path;
               radio.value = choice;
               radio.addEventListener("change", changed, {signal: listeners.signal});
-              add(option, "span", choice === "" ? "plain" : words(choice));
+              add(option, "span", choiceText(field, choice));
               return radio;
             });
             return {node: set, read: () => radios.find(radio => radio.checked)?.value,
@@ -396,7 +406,7 @@
           }
           const select = control("select");
           add(select, "option", field.missing).value = "\u0000";
-          for (const choice of choices) add(select, "option", words(choice)).value = choice;
+          for (const choice of choices) add(select, "option", choiceText(field, choice)).value = choice;
           return {node: wrap, read: () => select.value === "\u0000" ? undefined : select.value,
             clear() {}, focus: () => select.focus()};
         }
@@ -419,7 +429,7 @@
         }
         case "list": {
           if (of?.type === "file") return unavailable(NO_FILE);
-          if (of?.type === "choice") return checklist(of.choices || [], choice => words(choice));
+          if (of?.type === "choice") return checklist(of.choices || [], choice => choiceText(of, choice));
           if (of?.type === "board") {
             const list = checklist(boards().map(board => board.port), port => port);
             return {...list, fill: () => list.refill(boards().map(board => board.port)), boards: true};
@@ -472,6 +482,7 @@
           placed: new Set(), tables: new Set()};
         family.outcome.setAttribute("aria-live", "polite");
         family.region.dataset.result = command.family;
+        family.region.tabIndex = -1;
         family.fields.dataset.family = command.family;
         family.controls.dataset.family = command.family;
         family.outcome.dataset.family = command.family;
@@ -516,19 +527,13 @@
 
     const hidden = command => command.request.some(field => ["secret", "line"].includes(field.type));
 
-    function gradeWords(command) {
-      const family = familyOf(command);
-      if (family.commands.length < 2) return "";
-      const suffix = command.id.slice(command.family.length);
-      return GRADES[SUFFIX_GRADES[suffix] ?? ""];
-    }
-
-    function controlText(command) {
-      const found = item(command.id);
-      const parts = [found?.label || words(command.id)];
-      if (found && found.confirmation === "required") parts.push(found.dangerClass.join(" + "));
-      const grade = gradeWords(command);
-      if (grade) parts.push(grade);
+    function controlText(id, offer) {
+      const found = item(id);
+      const parts = [offer?.label || found?.label || words(id)];
+      if (found?.confirmation === "required") parts.push(found.dangerClass.join(" + "));
+      const family = commands.get(id)?.command.family;
+      const grade = offer?.grade || found?.qualifiers?.[0] || SUFFIX_GRADES[id.slice(family?.length)];
+      if (grade) parts.push(GRADES[grade] ?? grade);
       return parts.join(" · ");
     }
 
@@ -595,7 +600,9 @@
           node.style.opacity = "";
         }
         for (const control of node.querySelectorAll("[data-offer]")) {
-          control.disabled = !!control.dataset.blocked || (old && lane(control.dataset.command) !== "stop");
+          const disabled = !!control.dataset.blocked || (old && lane(control.dataset.command) !== "stop");
+          if (disabled) giveFocus(control, control.dataset.offer);
+          control.disabled = disabled;
         }
       }
     }
@@ -768,7 +775,7 @@
         family.inputs.get(name)?.focus();
         return;
       }
-      send(target, request, sources, path);
+      return send(target, request, sources, path);
     }
 
     function familyOfPath(path) {
@@ -776,9 +783,30 @@
       return found ? familyOf(found.command) : null;
     }
 
-    function offerText(offer) {
-      const label = offer.label || item(offer.$offer)?.label || words(offer.$offer);
-      return label + " · " + (GRADES[offer.grade] ?? offer.grade);
+    const offerText = offer => controlText(offer.$offer, offer);
+
+    function giveFocus(node, path) {
+      if (!node.contains(doc.activeElement)) return;
+      const entry = commands.get(split(path, desc.commands)?.command.id);
+      const control = entry?.button;
+      const target = node.closest("tr") || (control?.isConnected && !control.disabled ? control
+        : entry && familyOf(entry.command).region);
+      target?.focus({preventScroll: true});
+    }
+
+    function activate(button, offer, path) {
+      const row = button.closest("tr"), table = row?.closest("table");
+      const key = row?.key;
+      const restore = () => {
+        if (doc.activeElement !== doc.body || !table?.isConnected) return;
+        Array.from(table.rows).find(tr => tr.key === key)?.focus({preventScroll: true});
+      };
+      const afterClose = () => win.setTimeout(restore, 0);
+      if (table) doc.addEventListener("close", afterClose, true);
+      return Promise.resolve(takeOffer(offer, path)).finally(() => {
+        doc.removeEventListener("close", afterClose, true);
+        if (table) restore();
+      });
     }
 
     const runText = (title, run) => title + ": " + run.state;
@@ -796,13 +824,15 @@
       if (blocked) button.dataset.blocked = blocked;
       else delete button.dataset.blocked;
       button.title = blocked || caption;
-      button.disabled = !!blocked || (lane(offer.$offer) !== "stop" && !!familyOfPath(path)?.region.dataset.stale);
+      const disabled = !!blocked || (lane(offer.$offer) !== "stop" && !!familyOfPath(path)?.region.dataset.stale);
+      if (disabled) giveFocus(button, path);
+      button.disabled = disabled;
       if (offer.select && offer.current) button.setAttribute("aria-pressed", "true");
       else button.removeAttribute("aria-pressed");
       if (offer.select && target && lane(target.id) === "read") button.dataset.openRow = "true";
       else delete button.dataset.openRow;
       button.onclick = event => {
-        if (guards.get(event)?.() !== false && target && !cancelled(button, target)) takeOffer(offer, path);
+        if (guards.get(event)?.() !== false && target && !cancelled(button, target)) activate(button, offer, path);
       };
     }
 
@@ -810,7 +840,7 @@
     const cells = new WeakMap();
     const offerType = {type: "offer"};
     function dispose(entry) {
-      if (entry.node.contains(doc.activeElement)) commands.get(split(entry.path, desc.commands)?.command.id)?.button.focus();
+      giveFocus(entry.node, entry.path);
       for (const child of partsOf.get(entry.node)?.values() || []) dispose(child);
       entry.destroy?.();
       entry.node.remove();
@@ -889,7 +919,8 @@
           while (list.childElementCount > value.length) list.lastChild.remove();
           value.forEach((line, i) => {
             const li = list.children[i] || add(list, "li");
-            if (li.textContent !== line) li.textContent = line;
+            const text = spelling(type.of, line);
+            if (li.textContent !== text) li.textContent = text;
           });
         }, destroy: () => reconcile(list, () => {})};
       }
@@ -906,8 +937,161 @@
       if (shown.unit && kind !== "empty") add(node, "span", shown.unit);
       return {node, update(value) {
         if (meter) meter.value = value;
-        const text = value == null ? shown.empty || "None." : typeof value === "boolean" ? (value ? "Yes" : "No") : String(value);
+        const text = value == null ? shown.empty || "None." : typeof value === "boolean" ? (value ? "Yes" : "No") : spelling(type, value, String(value));
         if (output.textContent !== text) output.textContent = text;
+      }};
+    }
+
+    function bindPresses({box, body, fields, actions, path, message, tell, activity}) {
+      const strip = add(box, "div", null, "ct-stops");
+      const countRuns = add(strip, "div"), runs = add(strip, "div", null, "ct-runs");
+      box.prepend(strip);
+      strip.hidden = true;
+      // A reply can replace a job while the grid is still holding the old drawing.
+      const jobs = fields.filter(field => field.of.type === "run");
+      const controls = new Map(), presses = new Map();
+      let latest = [], activating, lastPointer, doublePress;
+      const changed = "This row changed while you pressed. Nothing was sent. Press again.";
+      const offerKey = offer => offer && [offer.$offer, offer.fixed, offer.select];
+      const identity = row => row && JSON.stringify([row.id, row.board, row.port, jobs.length && row.name,
+        ...jobs.map(({name}) => [row[name]?.$run, offerKey(row[name]?.stop)]),
+        ...actions.map(({name}) => offerKey(row[name]))]);
+      function check(press) {
+        if (!press) {
+          tell(changed, "warning");
+          return false;
+        }
+        const row = press.run ? controls.get(press.run)?.row : latest.find(row => row.id === press.id);
+        if (press.cancelled || identity(row) !== press.identity) {
+          press.cancelled = true;
+          press.owner.setAttribute("aria-description", changed);
+          tell(changed, "warning");
+          return false;
+        }
+        return true;
+      }
+      function remember(event) {
+        const key = event.key;
+        if (!key) lastPointer = event.pointerId;
+        if (key && key !== "Enter" && key !== " ") return;
+        const owner = event.target.closest("tr[data-path], .ct-runs .ws-run");
+        if (!owner) return;
+        const button = event.target.closest("button") || owner.querySelector("[data-offer]");
+        if (!button || button.disabled || (key && event.target !== owner && event.target !== button)) return;
+        if (event.target === owner && !button.dataset.openRow) return;
+        if (key) {
+          if (event.target === owner && key !== "Enter") return;
+          event.preventDefault();
+          event.stopPropagation();
+          activity();
+          if (event.repeat) return;
+        }
+        const row = owner.entry?.row || owner.row;
+        const press = {button, target: event.target, owner, key: key || event.pointerId,
+          run: owner.run, id: row.id, identity: identity(row)};
+        presses.set(press.key, press);
+        check(press);
+      }
+      function released(event) {
+        const press = presses.get(event.pointerId);
+        if (!press) return;
+        if (event.type === "pointercancel" || !event.composedPath().includes(box)) {
+          presses.delete(event.pointerId);
+          return;
+        }
+        win.setTimeout(() => {
+          if (presses.get(event.pointerId) === press) presses.delete(event.pointerId);
+        }, 0);
+      }
+      box.addEventListener("pointerdown", remember, true);
+      win.addEventListener("pointercancel", released, true);
+      win.addEventListener("pointerup", released, true);
+      box.addEventListener("keydown", remember, true);
+      box.addEventListener("keyup", event => {
+        const press = presses.get(event.key);
+        if (!press) return;
+        event.preventDefault();
+        if (check(press) && event.target === press.target) {
+          activating = press;
+          press.button.click();
+          activating = null;
+        }
+        presses.delete(event.key);
+      }, true);
+      box.addEventListener("click", event => {
+        if (!activating && event.detail <= 0) return;
+        const press = activating || presses.get(event.pointerId) || presses.get(lastPointer);
+        if (event.detail === 2) doublePress = press;
+        if (!press && !event.target.closest("[data-offer]")) return;
+        if (!check(press) || (event.target.closest("button") && !press.button.contains(event.target))) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        } else guards.set(event, () => {
+          presses.delete(press.key);
+          if (!check(press)) return false;
+          press.owner.removeAttribute("aria-description");
+          if (message.textContent === changed) tell("");
+          return true;
+        });
+      }, true);
+
+      function live(rows, partial) {
+        if (rows === latest) return;
+        latest = rows;
+        if (jobs.length) {
+          const seen = new Set();
+          for (const row of rows) for (const {name} of jobs) {
+            const job = row[name], key = JSON.stringify([row.id, name]);
+            seen.add(key);
+            let control = controls.get(key);
+            if (!job?.stop) {
+              control?.remove();
+              controls.delete(key);
+              continue;
+            }
+            if (!control) {
+              control = add(runs, "div", null, "ws-run");
+              control.run = key;
+              add(control, "span");
+              add(control, "button");
+              controls.set(key, control);
+            }
+            control.row = row;
+            const board = row.board ?? row.port ?? row.name ?? job.stop.fixed.board ?? row.id;
+            const label = [board, job.$run].filter(value => value != null).join(" · ");
+            control.firstChild.textContent = control.firstChild.title = label;
+            const button = control.lastChild;
+            updateOffer(button, job.stop, path + "." + row.id + "." + name + ".stop");
+            button.setAttribute("aria-label", button.textContent + " " + label);
+          }
+          // A server filter says nothing about jobs outside its page.
+          if (!partial) for (const [key, control] of controls) if (!seen.has(key)) {
+            control.remove();
+            controls.delete(key);
+          }
+          strip.hidden = !controls.size;
+          countRuns.textContent = controls.size + (controls.size === 1 ? " live run" : " live runs");
+        }
+        for (const press of presses.values()) check(press);
+      }
+
+      function open(tr) {
+        const first = tr.querySelector("[data-offer]");
+        if (first?.dataset.openRow && !first.disabled) first.click();
+      }
+      body.ondblclick = e => {
+        const row = e.target.closest("tr");
+        const press = doublePress;
+        doublePress = null;
+        if (!row?.entry || e.target.closest("button") || !row.querySelector("[data-open-row]")) return;
+        if ((press || e.detail > 0) && !check(press)) return;
+        activating = press;
+        open(row);
+        activating = null;
+      };
+      return {live, open, destroy() {
+        win.removeEventListener("pointercancel", released, true);
+        win.removeEventListener("pointerup", released, true);
       }};
     }
 
@@ -917,8 +1101,7 @@
       const sift = type.type === "paged" && command.request.find(field => field.type === "sift");
       const next = add(node, "div");
       delete node.dataset.path;
-      const table = root.CCTable.mount(node, {path, title, columns: type.of.fields, stop: updateOffer,
-        guard: (event, valid) => guards.set(event, valid),
+      const table = root.CCTable.mount(node, {path, title, columns: type.of.fields, bind: bindPresses,
         caption(value, field) {
           if (!value) return "";
           if (field.of.type === "offer") return offerText(value);
@@ -1142,7 +1325,7 @@
         }, {signal: listeners.signal});
         commands.set(command.id, {command, button});
       }
-      for (const command of desc.commands) commands.get(command.id).button.textContent = controlText(command);
+      for (const command of desc.commands) commands.get(command.id).button.textContent = controlText(command.id);
       const parts = [];
       const note = desc.note ? add(null, "p", desc.note, "ws-note") : null;
       if (note) parts.push(note);

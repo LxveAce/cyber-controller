@@ -22,7 +22,10 @@ def _natural(text):
     return text.encode("utf-16-be", "surrogatepass")
 
 
-def _text(value):
+def _text(value, words=None):
+    if words and isinstance(value, (str, Enum)):
+        key = value.value if isinstance(value, Enum) else value
+        return words.get(key, key)
     if type(value) is str:
         return value
     if type(value) is bool:
@@ -36,21 +39,21 @@ def _text(value):
             return format(Decimal(repr(value)), "f").removesuffix(".0")
         return repr(value).replace("e-0", "e-")
     if isinstance(value, list):
-        return ", ".join(map(_text, value))
+        return ", ".join(_text(item, words) for item in value)
     if is_dataclass(value):
-        return ", ".join(_shown(getattr(value, key), shown)
-                         for key, _, shown, _ in columns_of(type(value)))
+        return ", ".join(_shown(getattr(value, key), shown, labels)
+                         for key, _, shown, _, labels in columns_of(type(value)))
     if isinstance(value, Enum):
         return _text(value.value)
     return str(value)
 
 
-def _shown(value, shown):
+def _shown(value, shown, labels=None):
     if isinstance(value, Enum):
         value = value.value
     if value is None or value == "" or value == []:
         return shown.empty or ""
-    text = _text(value)
+    text = _text(value, labels)
     return f"{text} {shown.unit}" if shown.unit else text
 
 
@@ -61,22 +64,22 @@ def listed(rows, sift: Sift | None, *, limit=500) -> Paged:
     size = len(rows)
     if not rows:
         return Paged([], 0)
-    columns = {wire: (name, shown, choices)
-               for name, wire, shown, choices in columns_of(type(rows[0]))}
+    columns = {wire: (name, shown, choices, labels)
+               for name, wire, shown, choices, labels in columns_of(type(rows[0]))}
     if sift and sift.sort is not None and sift.sort not in columns:
         raise Refused("invalid", "Choose a sortable column.", field="sift")
     if size <= limit:
         return Paged(rows, size)
     if sift and (words := sift.find.lower().split()):
-        fields = [(key, meta) for key, meta, _ in columns.values()]
+        fields = [(key, meta, labels) for key, meta, _, labels in columns.values()]
 
         def matches(row):
-            text = " ".join([_shown(getattr(row, key), meta) for key, meta in fields]).lower()
+            text = " ".join([_shown(getattr(row, key), meta, labels) for key, meta, labels in fields]).lower()
             return all(word in text for word in words)
 
         rows = [row for row in rows if matches(row)]
     if sift and sift.sort is not None:
-        name, shown, choices = columns[sift.sort]
+        name, shown, choices, labels = columns[sift.sort]
 
         def order(row):
             value = getattr(row, name)
@@ -87,7 +90,7 @@ def listed(rows, sift: Sift | None, *, limit=500) -> Paged:
             if choices:
                 value = choices.index(value)
             elif not isinstance(value, (int, float)):
-                value = _natural(value if isinstance(value, str) else _shown(value, shown))
+                value = _natural(value if isinstance(value, str) else _shown(value, shown, labels))
             return sift.down, value
 
         rows = sorted(rows, key=order, reverse=sift.down)

@@ -97,7 +97,7 @@ test("the specimen panel draws every kind of field and value from its descriptio
   assert.deepEqual(await rows.locator("tbody tr").first().locator("td").allTextContents(), ["row 1", "10 B"]);
   assert.equal(await echoed.locator("section[data-path='specimen.echo.shape'] h3").textContent(), "Shape");
   const fetch = echoed.locator("button[data-offer='specimen.echo.fetch']");
-  assert.equal(await fetch.textContent(), "Open run · plain");
+  assert.equal(await fetch.textContent(), "Open run");
   assert.equal(await echoed.locator("button[data-offer='specimen.echo.choose']").getAttribute("aria-pressed"), "true");
   await echoed.locator("[data-path='specimen.echo.run']").getByText("Run: running").waitFor();
   assert.equal(await echoed.locator("button[data-offer='specimen.echo.run.stop']").getAttribute("data-command"),
@@ -241,7 +241,7 @@ test("tones, meters, grids, hidden values, views, blocked offers and socket runs
   assert.equal(await shows.locator(".specimen-bars").textContent(), "bars 7");
   const held = shows.locator("button[data-offer='specimen.shows.held']");
   assert.deepEqual([await held.isDisabled(), await held.textContent(), await held.getAttribute("title")],
-    [true, "Act · lab only", "Stop the run first."]);
+    [true, "Act · TX · lab only", "Stop the run first."]);
   assert.equal(await held.getAttribute("data-command"), "specimen.toneLab");
 
   // A run followed by a socket is not asked for; a select offer is carried and asked.

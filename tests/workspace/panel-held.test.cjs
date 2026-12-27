@@ -1,0 +1,116 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const fixture = require("./panel-dom.cjs");
+
+function setup() {
+  const radio = {type: "string", choices: ["wifi", "other"], words: {wifi: "Wi-Fi"}};
+  const choice = {...radio, type: "choice", name: "link", label: "Radio"};
+  const row = record(field("id", "string"), field("pick", "offer", {hidden: true}),
+    field("name", "string"), field("note", "string", {width: 120}), field("port", "string", {width: 46}),
+    field("unlock", "offer"), {name: "link", of: radio}, field("tail", "string", {width: 48}));
+  mount([command("read", [], record({name: "list", of: {type: "list", of: row}},
+    {name: "fact", of: radio}, {name: "facts", of: {type: "list", of: radio}})),
+    command("act", [{name: "key", type: "key", hidden: true}]),
+    command("edit", [choice, {...choice, name: "many", choices: ["wifi", "Wi-Fi", "a", "b", "c"]},
+      {name: "links", type: "list", of: choice}])]);
+  window.draw = (long, selected) => show({fact: "wifi", facts: ["wifi", "other"],
+    list: ["COM7", "COM8"].map(id => ({id, name: long ? id.padEnd(48, "W") : id,
+      pick: {...offer("act", {key: id}), select: true, current: selected},
+      unlock: offer("act", {key: id}, "Unlock " + id),
+      note: "n".repeat(116) + " end", port: "A".repeat(45), link: "wifi", tail: "X".repeat(48)}))});
+  draw(false, false);
+  window.port = document.querySelector(".ct-scroll");
+  window.row = document.querySelector("tbody tr");
+}
+
+test("wide results", async t => {
+  const check = await fixture(t, setup);
+  await check("labels leave the request alone", async page => {
+    for (const selector of ["[data-field=link]", "[data-field=many]", "[data-field=links]",
+                            "[data-path='read.fact']", "[data-path='read.facts']", "tbody td:nth-child(5)"]) {
+      assert.match(await page.locator(selector).first().textContent(), /Wi-Fi/);
+    }
+    assert.equal(await page.locator("select option").nth(2).textContent(), "Wi-Fi");
+    await page.evaluate(() => {
+      document.querySelector("input[type=radio]").click();
+      document.querySelector("input[type=checkbox]").click();
+      const select = document.querySelector("select");
+      select.value = "wifi";
+      select.dispatchEvent(new Event("input"));
+      document.querySelector("[data-command=edit]").click();
+    });
+    assert.deepEqual(await page.evaluate(() => sent[0].request), {link: "wifi", many: "wifi", links: ["wifi"]});
+    assert.match(await page.evaluate(() => {
+      row.focus();
+      const clipboardData = new DataTransfer();
+      row.dispatchEvent(new ClipboardEvent("copy", {clipboardData, bubbles: true}));
+      return clipboardData.getData("text/plain");
+    }), /Wi-Fi/);
+  });
+  for (const width of [360, 1280]) for (const long of [false, true]) {
+    await check("keyboard at " + width + (long ? " touch selected" : ""), async page => {
+      await page.setViewportSize({width, height: 800});
+      await page.evaluate(long => {
+        host.dataset.density = long ? "touch" : "compact";
+        draw(long, long);
+      }, long);
+      await page.clock.runFor(50);
+      const hit = () => page.evaluate(() => {
+        const button = row.querySelector("button");
+        const inside = el => {
+          const r = el.getBoundingClientRect(), p = port.getBoundingClientRect();
+          return r.left >= p.left - 1 && r.right <= p.right + 1 &&
+            document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === el;
+        };
+        return [inside(row.cells[0]), inside(button), button.scrollWidth <= button.clientWidth + 1];
+      });
+      assert.deepEqual(await hit(), [true, true, true]);
+      const clip = await page.evaluate(() => {
+        const r = row.cells[0].getBoundingClientRect();
+        return {x: Math.ceil(r.left) + 1, y: Math.floor(r.top) + 4, width: 1, height: 1};
+      });
+      const pixel = await page.screenshot({clip});
+      await page.evaluate(() => { port.scrollLeft = port.scrollWidth; });
+      assert.deepEqual(await page.screenshot({clip}), pixel);
+      assert.deepEqual(await hit(), [true, true, true]);
+      assert.equal(await page.evaluate(() => row.cells[0].title), long ? "COM7".padEnd(48, "W") : "COM7");
+      await page.keyboard.press("Tab");
+      await page.evaluate(() => row.focus({preventScroll: true}));
+      const style = await page.evaluate(() => [0, 3].map(i => {
+        const css = getComputedStyle(row.cells[i]);
+        return [css.backgroundColor, css.outlineStyle, css.boxShadow];
+      }));
+      for (const [bg, outline, shadow] of style) {
+        assert.equal(bg, long ? "rgb(28, 64, 93)" : "rgb(16, 21, 27)");
+        assert.ok(outline !== "none" || shadow !== "none");
+      }
+      const x = await page.evaluate(() => port.scrollLeft);
+      await page.keyboard.press("ArrowRight");
+      await page.keyboard.press("ArrowLeft");
+      assert.equal(await page.evaluate(() => port.scrollLeft), x);
+      await page.keyboard.press("ArrowRight");
+      await page.keyboard.press("Enter");
+      assert.equal(await page.evaluate(() => sent[0]?.request.key), "COM7");
+    });
+  }
+  await check("heads cross the whole note in both directions", async page => {
+    await page.locator("th button").first().focus();
+    await page.keyboard.press("ArrowRight");
+    const end = () => page.evaluate(() => {
+      const note = row.cells[1].getBoundingClientRect();
+      return [document.activeElement.closest("th").cellIndex, note.right <= row.cells[3].getBoundingClientRect().left + 1,
+        note.left >= row.cells[0].getBoundingClientRect().right - 1];
+    });
+    assert.deepEqual(await end(), [1, false, true]);
+    for (let i = 0; i < 80 && !(await end())[1]; i++) await page.keyboard.press("ArrowRight");
+    assert.deepEqual(await end(), [1, true, false]);
+    await page.keyboard.press("ArrowRight");
+    assert.equal((await end())[0], 2);
+    await page.keyboard.press("ArrowLeft");
+    assert.deepEqual(await end(), [1, true, false]);
+    for (let i = 0; i < 80 && !(await end())[2]; i++) await page.keyboard.press("ArrowLeft");
+    assert.deepEqual(await end(), [1, false, true]);
+  });
+});

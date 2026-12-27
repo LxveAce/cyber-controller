@@ -869,3 +869,43 @@ def test_sift_wire(declare):
 def test_sift_is_only_for_requests(declare):
     with pytest.raises(ValueError, match="sample.sift: .*Sift"):
         declare(SIFT.replace("rows: Paged[Done]", "rows: Paged[Done]; extra: Sift"))
+
+def test_words_belong_to_the_choice(declare):
+    (cmd,) = declare("""
+        class Radio(Enum):
+            WIFI = "wifi"
+            OTHER = "other"
+        Link = Annotated[Radio, Words({"wifi": "Wi-Fi"})]
+        @dataclass(frozen=True)
+        class Ask:
+            link: Annotated[Link | None, Shown(label="Radio link")]
+            links: list[Link]
+        @panel.query("specimen.words", label="Words", menu=("Tools",))
+        def read(call, request: Ask) -> Ask: ...
+    """)
+    desc = commands.describe(cmd, cmd.id)
+    assert desc["request"][0]["label"] == "Radio link"
+    for field in [*desc["request"], *(f["of"] for f in desc["result"]["fields"])]:
+        choice = field.get("of", field)
+        assert choice["words"] == {"wifi": "Wi-Fi"}
+        assert choice["choices"] == ["wifi", "other"]
+    ask = commands.parse(cmd, {"link": "wifi", "links": ["wifi"]}, None)
+    assert serialize(cmd, ask)[0] == {"link": "wifi", "links": ["wifi"]}
+
+
+@pytest.mark.parametrize(("hint", "message"), [
+    ("Annotated[int, Words({})]", "Only a closed list of values can have words."),
+    ('Annotated[Literal["x"], Words({"y": "Y"})]', "y is not one of its values."),
+    ('list[Annotated[Literal["x"], Words({"x": ""})]]', "x needs a word."),
+])
+@pytest.mark.parametrize("request_side", [True, False])
+def test_wrong_words(declare, hint, message, request_side):
+    with pytest.raises(ValueError) as caught:
+        declare(f"""
+            @dataclass(frozen=True)
+            class Bad:
+                field: {hint}
+            @panel.query("specimen.words", label="Words", menu=("Tools",))
+            def read(call, request: {"Bad" if request_side else "Empty"}) -> {"Done" if request_side else "Bad"}: ...
+        """)
+    assert str(caught.value) == "broken_specimen: specimen.words: field: " + message

@@ -8,10 +8,13 @@ from typing import Annotated, Literal
 
 import pytest
 
-from src.ui.web.workspace.kit.commands import Named, Offer, Paged, Refused, Shown, Sift
+from src.ui.web.workspace.kit.commands import Named, Offer, Paged, Refused, Shown, Sift, Words
 from src.ui.web.workspace.kit.listing import listed
 
 CASES = json.loads(Path(__file__).with_name("list_cases.json").read_text("utf-8"))
+
+
+Radio = Annotated[Literal["wifi", "bluetooth"], Words({"wifi": "Wi-Fi"})]
 
 
 class Grade(Enum):
@@ -32,6 +35,8 @@ class Row:
     size: Annotated[float | None, Shown(unit="ms", empty="missing")] = None
     on: bool | None = None
     tags: list[str] | None = None
+    radio: Radio | None = None
+    radios: list[Radio] | None = None
     rank: Literal["none", "low", "medium", "high"] = "none"
     grade: Grade = Grade.NONE
     secret: Annotated[str, Shown(hidden=True)] = "hidden"
@@ -63,6 +68,12 @@ def test_filter(find, ids):
 def test_filter_fraction(number, text):
     row = Row("a", size=number)
     assert listed([row, Row("b")], Sift(None, False, text), limit=1).rows == [row]
+
+
+def test_long_filter():
+    rows = [Row(str(i), radio="wifi" if i == 2555 else "bluetooth",
+                radios=["wifi"] if i == 2999 else []) for i in range(3000)]
+    assert listed(rows, Sift(None, False, "Wi-Fi")) == Paged([rows[2555], rows[-1]], 2, all=3000)
 
 
 def test_limit_and_column_names():

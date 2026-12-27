@@ -6,8 +6,9 @@ const cases = require("./list_cases.json");
 const {order, count} = require("../../src/ui/web/workspace/kit/table.js");
 
 const choices = ["none", "low", "medium", "high"];
+const radio = {type: "string", choices: ["wifi", "bluetooth"], words: {wifi: "Wi-Fi"}};
 const columns = Object.entries({
-  id: {}, name: {type: "string"}, size: {type: "number", shown: {unit: "ms", empty: "missing"}},
+  id: {}, radio, radios: {type: "list", of: radio}, name: {type: "string"}, size: {type: "number", shown: {unit: "ms", empty: "missing"}},
   on: {type: "boolean"}, tags: {type: "list"}, rank: {type: "string", choices},
   grade: {type: "string", choices: ["", ...choices]}, secret: {shown: {hidden: true}}, open: {type: "offer"}
 }).map(([name, of]) => ({name, of}));

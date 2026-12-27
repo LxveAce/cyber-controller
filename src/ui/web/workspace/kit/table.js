@@ -9,7 +9,7 @@
     if (Array.isArray(value)) return value.map(item => text(item, of?.of)).join(", ");
     if (of?.type === "record" && value) return of.fields.filter(sortable)
       .map(field => shown(value[field.name], field.of)).join(", ");
-    return String(value);
+    return of?.words && Object.prototype.hasOwnProperty.call(of.words, value) ? of.words[value] : String(value);
   }
   function shown(value, of) {
     const meta = of.shown;
@@ -56,7 +56,7 @@
     return result;
   }
 
-  function mount(host, {path, title, columns, cell, ask, change, release, caption, stop, guard}) {
+  function mount(host, {path, title, columns, cell, ask, change, release, caption, bind}) {
     const doc = host.ownerDocument, win = doc.defaultView;
     function add(parent, tag, value, cls) {
       const node = doc.createElement(tag);
@@ -67,9 +67,6 @@
     }
     const box = add(host, "div", null, "cc-table");
     box.dataset.path = path;
-    const strip = add(box, "div", null, "ct-stops");
-    const countRuns = add(strip, "div"), runs = add(strip, "div", null, "ct-runs");
-    strip.hidden = true;
     const line = add(box, "div", null, "ct-line");
     add(line, "span", title);
     const filter = add(line, "input");
@@ -93,135 +90,9 @@
       message.className = tone ? "ws-" + tone : "";
       message.textContent = words;
     };
-    // A reply can replace a job while the grid is still holding the old drawing.
-    const jobs = fields.filter(field => field.of.type === "run");
-    const actions = fields.filter(field => field.of.type === "offer");
-    const controls = new Map(), presses = new Map();
-    let latest = [], activating, lastPointer, doublePress;
-    const changed = "This row changed while you pressed. Nothing was sent. Press again.";
-    const offerKey = offer => offer && [offer.$offer, offer.fixed, offer.select];
-    const identity = row => row && JSON.stringify([row.id, row.board, row.port, jobs.length && row.name,
-      ...jobs.map(({name}) => [row[name]?.$run, offerKey(row[name]?.stop)]),
-      ...actions.map(({name}) => offerKey(row[name]))]);
-    function check(press) {
-      if (!press) {
-        tell(changed, "warning");
-        return false;
-      }
-      const row = press.run ? controls.get(press.run)?.row : latest.find(row => row.id === press.id);
-      if (press.cancelled || identity(row) !== press.identity) {
-        press.cancelled = true;
-        press.owner.setAttribute("aria-description", changed);
-        tell(changed, "warning");
-        return false;
-      }
-      return true;
-    }
-    function remember(event) {
-      const key = event.key;
-      if (!key) lastPointer = event.pointerId;
-      if (key && key !== "Enter" && key !== " ") return;
-      const owner = event.target.closest("tr[data-path], .ct-runs .ws-run");
-      if (!owner) return;
-      const button = event.target.closest("button") || owner.querySelector("[data-offer]");
-      if (!button || button.disabled || (key && event.target !== owner && event.target !== button)) return;
-      if (event.target === owner && !button.dataset.openRow) return;
-      if (key) {
-        if (event.target === owner && key !== "Enter") return;
-        event.preventDefault();
-        event.stopPropagation();
-        activity();
-        if (event.repeat) return;
-      }
-      const row = owner.entry?.row || owner.row;
-      const press = {button, target: event.target, owner, key: key || event.pointerId,
-        run: owner.run, id: row.id, identity: identity(row)};
-      presses.set(press.key, press);
-      check(press);
-    }
-    function released(event) {
-      const press = presses.get(event.pointerId);
-      if (!press) return;
-      if (event.type === "pointercancel" || !event.composedPath().includes(box)) {
-        presses.delete(event.pointerId);
-        return;
-      }
-      win.setTimeout(() => {
-        if (presses.get(event.pointerId) === press) presses.delete(event.pointerId);
-      }, 0);
-    }
-    box.addEventListener("pointerdown", remember, true);
-    win.addEventListener("pointercancel", released, true);
-    win.addEventListener("pointerup", released, true);
-    box.addEventListener("keydown", remember, true);
-    box.addEventListener("keyup", event => {
-      const press = presses.get(event.key);
-      if (!press) return;
-      event.preventDefault();
-      if (check(press) && event.target === press.target) {
-        activating = press;
-        press.button.click();
-        activating = null;
-      }
-      presses.delete(event.key);
-    }, true);
-    box.addEventListener("click", event => {
-      if (!activating && event.detail <= 0) return;
-      const press = activating || presses.get(event.pointerId) || presses.get(lastPointer);
-      if (event.detail === 2) doublePress = press;
-      if (!press && !event.target.closest("[data-offer]")) return;
-      if (!check(press) || (event.target.closest("button") && !press.button.contains(event.target))) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-      } else guard?.(event, () => {
-        presses.delete(press.key);
-        if (!check(press)) return false;
-        press.owner.removeAttribute("aria-description");
-        if (message.textContent === changed) tell("");
-        return true;
-      });
-    }, true);
-
-    function live(rows, partial) {
-      if (rows === latest) return;
-      latest = rows;
-      if (jobs.length) {
-        const seen = new Set();
-        for (const row of rows) for (const {name} of jobs) {
-          const job = row[name], key = JSON.stringify([row.id, name]);
-          seen.add(key);
-          let control = controls.get(key);
-          if (!job?.stop) {
-            control?.remove();
-            controls.delete(key);
-            continue;
-          }
-          if (!control) {
-            control = add(runs, "div", null, "ws-run");
-            control.run = key;
-            add(control, "span");
-            add(control, "button");
-            controls.set(key, control);
-          }
-          control.row = row;
-          const board = row.board ?? row.port ?? row.name ?? job.stop.fixed.board ?? row.id;
-          const label = [board, job.$run].filter(value => value != null).join(" · ");
-          control.firstChild.textContent = control.firstChild.title = label;
-          const button = control.lastChild;
-          stop(button, job.stop, path + "." + row.id + "." + name + ".stop");
-          button.setAttribute("aria-label", button.textContent + " " + label);
-        }
-        // A server filter says nothing about jobs outside its page.
-        if (!partial) for (const [key, control] of controls) if (!seen.has(key)) {
-          control.remove();
-          controls.delete(key);
-        }
-        strip.hidden = !controls.size;
-        countRuns.textContent = controls.size + (controls.size === 1 ? " live run" : " live runs");
-      }
-      for (const press of presses.values()) check(press);
-    }
-
+    const actions = columns.filter(field => field.of.type === "offer");
+    const bound = bind?.({box, body, fields, actions, path, message, tell, activity});
+    const live = (rows, partial) => bound?.live(rows, partial);
     const numeric = field => ["integer", "number"].includes(field.of.type);
     const custom = field => !sortable(field) || field.of.shown?.view;
     const label = field => field.of.shown?.label || field.name;
@@ -248,21 +119,49 @@
         apply(false);
       };
     }
+    const ruler = add(box, "span", "", "ct-ruler");
     function measure() {
-      fields.forEach((field, i) => {
-        const meta = field.of.shown;
-        let width = Math.max(widths[i] || 4, label(field).length + 2);
-        if (!meta?.width) for (const row of data.rows) {
-          if (width >= 48) break;
+      const ch = ruler.getBoundingClientRect().width / 100 || 8;
+      const press = fields.findIndex(field => !sortable(field));
+      const sizes = fields.map((field, i) => {
+        const action = !sortable(field);
+        const fixed = field.of.shown?.width;
+        let width = Math.max(widths[i] || 4, label(field).length + 2, fixed || 0);
+        if (!fixed || action) for (const row of data.rows) {
+          if (!action && width >= 48) break;
           const value = row[field.name];
-          width = Math.max(width, sortable(field) ? shown(value, field.of).length
-            : (caption?.(value, field) || "").length + 2);
+          width = Math.max(width, action ? (caption?.(value, field) || "").length : shown(value, field.of).length);
         }
-        width = meta?.width || Math.min(48, width);
-        if (width !== widths[i]) group.children[i].style.width = "calc(" + width + "ch + 16px)";
-        widths[i] = width;
+        widths[i] = action ? width : fixed || Math.min(48, width);
+        return Math.ceil(widths[i] * ch) + (action || !i ? 6 : 16);
       });
-      grid.style.width = "calc(" + widths.reduce((a, b) => a + b, 0) + "ch + " + fields.length * 16 + "px)";
+      const right = press > 0 ? sizes[press] : 0;
+      if (sizes.length && press !== 0) sizes[0] = Math.min(sizes[0],
+        Math.max(Math.ceil(12 * ch) + 6, Math.floor(port.clientWidth - right - 8 * ch)));
+      port.style.setProperty("--ct-first", (sizes[0] || 0) + "px");
+      port.style.setProperty("--ct-press", right + "px");
+      sizes.forEach((size, i) => {
+        group.children[i].style.width = size + "px";
+        head.cells[i].classList.toggle("ct-press", i === press && i > 0);
+      });
+      grid.style.width = sizes.reduce((a, b) => a + b, 0) + "px";
+    }
+
+    function across(index, step) {
+      const rect = port.getBoundingClientRect(), first = head.cells[0], press = head.querySelector(".ct-press");
+      const free = Math.max(1, port.clientWidth - first.offsetWidth - (press?.offsetWidth || 0));
+      const edge = th => {
+        const before = press && th.cellIndex < press.cellIndex;
+        const left = rect.left + first.offsetWidth + (before ? 0 : press?.offsetWidth || 0);
+        return step > 0 ? th.getBoundingClientRect().right - left - free : left - th.getBoundingClientRect().left;
+      };
+      const here = heads[index].parentNode, more = edge(here);
+      if (here !== first && more > 1) { port.scrollLeft += step * Math.min(more, free); return; }
+      const next = heads[(index + heads.length + step) % heads.length];
+      next.focus({preventScroll: true});
+      const th = next.parentNode;
+      if (th === first) port.scrollLeft = 0;
+      else port.scrollLeft += step * (edge(th) - Math.max(0, th.offsetWidth - free));
     }
 
     const focusRow = () => body.contains(doc.activeElement) && doc.activeElement.closest("tr");
@@ -312,6 +211,7 @@
       else delete tr.dataset.current;
       fields.forEach((field, i) => {
         const td = tr.cells[i];
+        td.classList.toggle("ct-press", head.cells[i].classList.contains("ct-press"));
         if (custom(field)) {
           const before = td.firstChild, next = cell(row, field, before);
           if (next !== before) {
@@ -481,20 +381,6 @@
       const target = drawn.get(active);
       (target.cells[column]?.querySelector("button:enabled") || target).focus({preventScroll: true});
     }
-    function open(tr) {
-      const first = tr.querySelector("[data-offer]");
-      if (first?.dataset.openRow && !first.disabled) first.click();
-    }
-    body.ondblclick = e => {
-      const row = e.target.closest("tr");
-      const press = doublePress;
-      doublePress = null;
-      if (!row?.entry || e.target.closest("button") || !row.querySelector("[data-open-row]")) return;
-      if ((press || e.detail > 0) && !check(press)) return;
-      activating = press;
-      open(row);
-      activating = null;
-    };
     box.addEventListener("focusin", e => {
       if (heads.includes(e.target)) for (const h of heads) h.tabIndex = h === e.target ? 0 : -1;
       const tr = focusRow();
@@ -517,7 +403,7 @@
       const step = key === "ArrowLeft" ? -1 : key === "ArrowRight" ? 1 : 0;
       if (e.ctrlKey && key.toLowerCase() === "f") { filter.hidden = false; filter.focus(); }
       else if (key === "Escape" && filter.value) { filter.value = ""; apply(false); }
-      else if (h >= 0 && step) heads[(h + heads.length + step) % heads.length].focus();
+      else if (h >= 0 && step) across(h, step);
       else if (tr) {
         const at = displayed.indexOf(tr.entry), last = displayed.length - 1;
         const size = Math.max(1, Math.floor(port.clientHeight / height) - 1);
@@ -526,8 +412,9 @@
         if (to != null) move(Math.max(0, Math.min(last, to)));
         else if (step) {
           const stops = [tr, ...tr.querySelectorAll("button:enabled")];
-          stops[stops.indexOf(e.target) + step]?.focus();
-        } else if (key === "Enter" && e.target === tr) open(tr);
+          const next = stops[stops.indexOf(e.target) + step];
+          next?.focus({preventScroll: next === tr || !!next.closest(".ct-press")});
+        } else if (key === "Enter" && e.target === tr) bound?.open(tr);
         else return;
       } else return;
       e.preventDefault();
@@ -547,6 +434,7 @@
         if (!data) return;
         const top = port.scrollTop / height;
         height = density();
+        measure();
         paint(top * height);
       });
     });
@@ -563,8 +451,7 @@
       arrange({changed});
     }, destroy() {
       data = null;
-      win.removeEventListener("pointercancel", released, true);
-      win.removeEventListener("pointerup", released, true);
+      bound?.destroy();
       win.clearTimeout(idle);
       observer.disconnect();
       win.cancelAnimationFrame(frame);

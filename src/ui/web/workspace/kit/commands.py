@@ -24,7 +24,7 @@ import math
 import re
 import traceback
 import types
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from enum import Enum
 from typing import (
@@ -133,6 +133,15 @@ class Named:
     """The wire name of a field when it is not the camelCase of the Python name. Existing
     commands keep the names they have, so `receiver_id` stays `receiver_id`."""
     wire: str
+
+
+@dataclass(frozen=True)
+class Words:
+    """Display names keyed by the wire values of a Literal or Enum."""
+    of: Mapping[str, str] = dataclasses.field(hash=False)
+
+    def __post_init__(self):
+        object.__setattr__(self, "of", types.MappingProxyType(dict(self.of)))
 
 
 @dataclass(frozen=True)
@@ -595,7 +604,7 @@ def parse(declared: Declared[R, T], data: dict, call: Any) -> R:
     request = _parse_record(declared.request, data, call, "")
     for name, wire, hint in _fields_of(declared.request):
         if _unwrap(hint)[0] is Sift and (sift := getattr(request, name)) and sift.sort is not None:
-            if not any(key == sift.sort for _, key, _, _ in columns_of(_sift_row(declared.result))):
+            if not any(key == sift.sort for _, key, *_ in columns_of(_sift_row(declared.result))):
                 raise _invalid(wire, "Choose a sortable column.")
     return request
 
@@ -841,6 +850,24 @@ def _frozen(cls: Any) -> bool:
             and cls.__dataclass_params__.frozen)
 
 
+def _check_words(hint, field, refuse):
+    base, metas, _ = _unwrap(hint)
+    mark = _meta(metas, Words)
+    if mark:
+        if not (_enum(base) or get_origin(base) is Literal):
+            refuse(field, "Only a closed list of values can have words.")
+        for value, word in mark.of.items():
+            if value not in _choices(base):
+                refuse(field, f"{value} is not one of its values.")
+            if not isinstance(word, str) or not word.strip():
+                refuse(field, f"{value} needs a word.")
+
+
+def _choice_desc(base, metas):
+    mark = _meta(metas, Words)
+    return {"choices": _choices(base), **({"words": dict(mark.of)} if mark else {})}
+
+
 def _check_request(cls, refuse, classify, *, top, where=""):
     if not _frozen(cls):
         refuse(where or "request", "a request class is a frozen dataclass")
@@ -858,6 +885,7 @@ def _check_request(cls, refuse, classify, *, top, where=""):
             base, metas, nullable = _unwrap(hint)
         except ValueError as error:
             refuse(field, str(error))
+        _check_words(hint, field, refuse)
         shown = _meta(metas, Shown)
         if shown and shown.hidden and not nullable and base is not Key:
             refuse(field, "Only a Key or a nullable field can be hidden.")
@@ -872,6 +900,8 @@ def _check_request(cls, refuse, classify, *, top, where=""):
         if base in (Line, Secret) and (nullable or defaults[name] is None):
             refuse(field, "a Line or Secret is never optional")
         element = get_args(base)[0] if get_origin(base) is list else base
+        if get_origin(base) is list:
+            _check_words(element, field, refuse)
         element, element_metas, _ = _unwrap(element)
         if element is str:
             refuse(field, "a bare str: choose Line, Text or Key")
@@ -908,7 +938,11 @@ def columns_of(row):
         base, metas, _ = _unwrap(hint)
         shown = _meta(metas, Shown) or Shown()
         if wire != "id" and not shown.hidden and base not in (Offer, Run):
-            yield name, wire, shown, _choices(base) if _enum(base) or get_origin(base) is Literal else None
+            choices = _choices(base) if _enum(base) or get_origin(base) is Literal else None
+            if get_origin(base) is list:
+                _, metas, _ = _unwrap(get_args(base)[0])
+            mark = _meta(metas, Words)
+            yield name, wire, shown, choices, mark.of if mark else None
 
 
 def _check_row(row, where, refuse):
@@ -936,6 +970,7 @@ def _check_result(result, refuse, kit) -> set[str]:
     seen: set = set()
 
     def walk(tp, where):
+        _check_words(tp, where or "result", refuse)
         base, _, _ = _unwrap(tp)
         if get_origin(base) in (list, Paged):
             row = _unwrap(get_args(base)[0])[0]
@@ -1152,7 +1187,7 @@ def _field_desc(name: str, wire: str, hint: Any) -> dict:
         desc["unit"] = shown.unit
     if get_origin(base) is Literal or _enum(base):
         desc["type"] = "choice"
-        desc["choices"] = _choices(base)
+        desc.update(_choice_desc(base, metas))
     elif get_origin(base) is list:
         desc["type"] = "list"
         desc["of"] = _field_desc(name, wire, get_args(base)[0])
@@ -1191,7 +1226,7 @@ def _type_desc(tp: Any, metas: tuple | None, label: str) -> dict:
     if base in SCALAR_TYPES:
         return {"type": SCALAR_TYPES[base], "shown": shown}
     if get_origin(base) is Literal or _enum(base):
-        return {"type": "string", "choices": _choices(base), "shown": shown}
+        return {"type": "string", **_choice_desc(base, metas), "shown": shown}
     return {"type": "record", "name": base.__name__,
             "fields": [{"name": wire, "of": _type_desc(hint, None, _words(name))}
                        for name, wire, hint in _fields_of(base)],

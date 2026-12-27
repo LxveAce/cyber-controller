@@ -157,7 +157,7 @@ test("desktop table", async t => {
     const data = new DataTransfer();
     document.activeElement.dispatchEvent(new ClipboardEvent("copy", {clipboardData: data, bubbles: true}));
     return data.getData("text/plain");
-  }), "Track 1\t1 B\tOpen · plain\tPick · plain");
+  }), "Track 1\t1 B\tOpen\tPick");
   await scroll(1300);
   assert.equal(await focused(), "second.tracks.rows.t-001");
   await page.keyboard.press("Control+f");

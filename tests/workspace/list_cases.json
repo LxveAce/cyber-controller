@@ -1,5 +1,6 @@
 {
   "cases": [
+    {"name":"radio","values":["bluetooth","wifi"],"up":[1,0],"down":[0,1]},
     {"name":"name", "values":["COM10","com09","Com9","com000","","COM12",null], "up":[3,1,2,0,5,4,6], "down":[5,0,1,2,3,4,6]},
     {"name":"name", "values":["A10","A2","A010","a0"], "up":[3,1,0,2]},
     {"name":"name", "values":["AB:12","AB:1a","AB-FF","ab-10"], "up":[3,2,0,1]},
@@ -14,12 +15,13 @@
   ],
   "fractions": [[0.00005, "0.00005"], [1e-6, "0.000001"], [1e-7, "1e-7"], [1e21, "1e+21"]],
   "filters": [
+    ["Wi-Fi",[0,1]], ["Wi-Fi, bluetooth",[1]], ["wifi",[]],
     [" YES  mS 1 ",[0]], ["1.0",[]], ["no missing",[1]], ["hidden",[]], ["offer",[]],
     ["two, three",[0]], ["A2",[1]], ["",[0,1]]
   ],
   "rows": [
-    {"id":"hidden1","name":"A10","size":1.0,"on":true,"tags":["two","three"]},
-    {"id":"hidden2","name":"A2","size":null,"on":false,"tags":[]}
+    {"id":"hidden1","radio":"wifi","name":"A10","size":1.0,"on":true,"tags":["two","three"]},
+    {"id":"hidden2","radios":["wifi","bluetooth"],"name":"A2","size":null,"on":false,"tags":[]}
   ],
   "counts": [
     [{"shown":40,"found":340},"Showing 40 of 340"],
