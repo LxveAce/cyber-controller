@@ -18,6 +18,48 @@ def store(tmp_path, monkeypatch):
     return path
 
 
+def test_broken_json_is_kept_byte_for_byte_before_the_next_save(store):
+    broken = b'{"future": [1,\r\n'
+    store.write_bytes(broken)
+    settings.load_settings()
+    [backup] = store.parent.glob("settings.unreadable-*.json")
+    assert not store.exists()
+    assert settings.recovery_outcome()["state"] == "defaults"
+    settings.patch_settings({"interface": {"mode": "simple"}})
+    assert backup.read_bytes() == broken
+    assert json.loads(store.read_bytes())["interface"]["mode"] == "simple"
+    assert settings.recovery_outcome()["state"] == "saved"
+
+
+def test_held_reset_survives_another_edit(store):
+    settings.patch_map_entry("sdr", "program_paths", "old", "one")
+    with patch.object(settings, "open", create=True, side_effect=PermissionError("busy")):
+        settings.reset_settings()
+        settings.patch_map_entry("sdr", "program_paths", "after", "two")
+    settings.patch_settings({})
+    assert json.loads(store.read_bytes())["sdr"]["program_paths"] == {"after": "two"}
+
+
+def test_held_entry_joins_an_external_edit(store):
+    settings.patch_map_entry("sdr", "program_paths", "old", "one")
+    with patch.object(settings, "open", create=True, side_effect=PermissionError("busy")):
+        settings.patch_map_entry("sdr", "program_paths", "held", "two")
+    store.write_bytes(b'{"sdr":{"program_paths":{"new":"three"}}}')
+    settings.patch_settings({})
+    assert json.loads(store.read_bytes())["sdr"]["program_paths"] == {"held": "two", "new": "three"}
+
+
+def test_failed_replace_keeps_held_entries_for_retry(store):
+    settings.patch_map_entry("sdr", "program_paths", "old", "one")
+    with patch.object(settings, "open", create=True, side_effect=PermissionError("busy")):
+        settings.patch_map_entry("sdr", "program_paths", "held", "two")
+    with patch.object(settings.os, "replace", side_effect=OSError("full")):
+        with pytest.raises(OSError, match="full"):
+            settings.patch_map_entry("sdr", "program_paths", "failed", "three")
+    settings.patch_settings({})
+    assert json.loads(store.read_bytes())["sdr"]["program_paths"] == {"old": "one", "held": "two"}
+
+
 def test_corrections_survive_other_receivers_and_reapplication(store):
     calibration.apply("rtlsdr:first", 12)
     calibration.apply("rtlsdr:second", -7)
@@ -89,6 +131,42 @@ def test_one_refused_read_retries_against_the_file(store, monkeypatch):
     assert saved["interface"]["mode"] == "simple"
     assert saved["sdr"]["receivers"]["rtlsdr:first"]["ppm_applied"] == 12
     assert settings.last_change_written()
+
+
+def test_first_refused_read_retries_without_blocking_another_reader(store, monkeypatch):
+    store.write_bytes(b'{"future": 42}')
+    refused = threading.Event()
+    attempts = []
+
+    def opened(*args, **kwargs):
+        attempts.append(threading.get_ident())
+        if len(attempts) == 1:
+            refused.set()
+            raise PermissionError("busy")
+        return open(*args, **kwargs)
+
+    def first_reader():
+        with settings._WRITE_LOCK:
+            return settings.load_settings()
+
+    monkeypatch.setattr(settings, "open", opened, raising=False)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(first_reader)
+        assert refused.wait(timeout=10)
+        assert settings.load_settings()["future"] == 42
+        assert first.result(timeout=10)["future"] == 42
+    assert attempts[1] == threading.get_ident()
+
+
+def test_unconfirmed_snapshot_cannot_replace_the_file_after_access_returns(store):
+    store.write_bytes(b'{"future": 42}')
+    with patch.object(settings, "open", create=True, side_effect=PermissionError("busy")):
+        settings.patch_settings({"interface": {"mode": "simple"}})
+        view = settings.load_settings()
+    with pytest.raises(ValueError, match="Nothing was changed"):
+        settings.save_settings(view)
+    assert json.loads(store.read_bytes()) == {"future": 42}
+    assert settings.load_settings()["interface"]["mode"] == "simple"
 
 
 def test_two_refused_reads_cannot_turn_defaults_into_a_full_save(store):

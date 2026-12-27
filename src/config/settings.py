@@ -179,6 +179,12 @@ SETTINGS_PATH = SETTINGS_DIR / "settings.json"
 _WRITE_LOCK = threading.RLock()
 
 
+class UnconfirmedSettings(dict[str, Any]):
+    """Defaults and temporary changes before the first successful read of this file."""
+
+    message = "Your settings could not be read just now. Nothing was changed. Try again."
+
+
 class MapEdits(dict[str, Any]):
     """Entries to update in a settings patch. An ordinary dict replaces the entire map."""
 
@@ -243,6 +249,9 @@ _LAST_SETTINGS: dict[Path, dict[str, Any]] = {}
 
 #: Edits made while a file was refused, and whether they replace its saved values.
 _PENDING_EDITS: dict[Path, tuple[dict[str, Any], bool]] = {}
+
+# A later refusal to read the file does not undo a completed write.
+_WRITTEN: set[Path] = set()
 
 
 def _not_to_write(refused: OSError) -> None:
@@ -315,10 +324,16 @@ def load_settings() -> dict[str, Any]:
 
     Returns a complete settings dict even if the file is absent or partial. A file that is not
     a JSON object is moved to ``settings.unreadable-<time>.json`` beside it, so the next save
-    cannot write over it, and the defaults are used.
+    cannot write over it, and the defaults are used. An UnconfirmedSettings result cannot
+    be used to rebuild a list or map because its saved entries are still unknown.
     """
     with _WRITE_LOCK:
         saved = _read_saved()
+        previous = _LAST_SETTINGS.get(SETTINGS_PATH)
+        if saved is _REFUSED and (previous is None or isinstance(previous, UnconfirmedSettings)):
+            # Release even a caller's recursive acquisition while waiting for the file.
+            threading.Condition(_WRITE_LOCK).wait(timeout=0.25)
+            saved = _read_saved()
         if saved is _UNREADABLE:
             # A program outside this lock may have replaced the file since the first read.
             saved = _read_saved()
@@ -327,7 +342,7 @@ def load_settings() -> dict[str, Any]:
         if saved is _REFUSED:
             if SETTINGS_PATH in _LAST_SETTINGS:
                 return copy.deepcopy(_LAST_SETTINGS[SETTINGS_PATH])
-            return _defaults_copy()
+            return UnconfirmedSettings(_defaults_copy())
         _NOT_TO_WRITE.pop(SETTINGS_PATH, None)
         current = _defaults_copy() if saved is None else _deep_merge(DEFAULTS, saved)
         pending = _PENDING_EDITS.get(SETTINGS_PATH)
@@ -381,7 +396,8 @@ def recovery_outcome() -> dict[str, str] | None:
 def last_change_written() -> bool:
     """Whether the last change of the settings was written to the settings file, and does not
     only hold until the app closes."""
-    return SETTINGS_PATH not in _NOT_TO_WRITE and SETTINGS_PATH not in _PENDING_EDITS
+    return (SETTINGS_PATH not in _PENDING_EDITS
+            and (SETTINGS_PATH not in _NOT_TO_WRITE or SETTINGS_PATH in _WRITTEN))
 
 
 def save_settings(settings: dict[str, Any]) -> None:
@@ -392,6 +408,8 @@ def save_settings(settings: dict[str, Any]) -> None:
     If the system refuses to open or release the file, keep changes in memory only until
     exit.
     """
+    if isinstance(settings, UnconfirmedSettings):
+        raise ValueError(settings.message)
     patch_settings(settings, reset=True)
 
 
@@ -404,7 +422,7 @@ def patch_settings(changes: dict[str, Any], *, reset: bool = False) -> dict[str,
     """
     with _WRITE_LOCK:
         current = load_settings()
-        if SETTINGS_PATH in _NOT_TO_WRITE:
+        if SETTINGS_PATH in _NOT_TO_WRITE and not isinstance(current, UnconfirmedSettings):
             current = load_settings()
         committed = _deep_merge(DEFAULTS if reset else current, changes)
         if SETTINGS_PATH in _NOT_TO_WRITE:
@@ -413,11 +431,12 @@ def patch_settings(changes: dict[str, Any], *, reset: bool = False) -> dict[str,
             _PENDING_EDITS[SETTINGS_PATH] = (held, reset or previous_reset)
         else:
             _save_settings_unlocked(committed)
+            _WRITTEN.add(SETTINGS_PATH)
             if SETTINGS_PATH in _KEPT_AS:
                 _SAVED_AFTER_RECOVERY.add(SETTINGS_PATH)
             _PENDING_EDITS.pop(SETTINGS_PATH, None)
         _LAST_SETTINGS[SETTINGS_PATH] = copy.deepcopy(committed)
-        return committed
+        return dict(committed)
 
 
 def patch_map_entry(section: str, field: str, key: str, value: Any, *, patch=patch_settings):
