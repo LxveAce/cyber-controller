@@ -130,9 +130,9 @@ class Readings:
                     if key[0] == "decoder observations":
                         faults.setdefault(key, location)
             previous, self.faults = self.faults, faults
-        for key, location in faults.items():
-            if previous.get(key) != location:
-                logger.error("Could not read %s.\n%s", key[0], location)
+        for (reading, job), location in faults.items():
+            if previous.get((reading, job)) != location:
+                logger.error("Could not read %s.\n%s", reading, location)
 
     def observations(self, decoder, jobs, faults):
         rows = []
