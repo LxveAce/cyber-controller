@@ -22,22 +22,40 @@ test("Receiver program review, native picker and pasted paths", async t => {
     assert.equal(await browse.count(), 0);
     await program.selectOption("rtl_test");
     await field.fill('"' + path + '"');
-    await action("inspect").press("Enter");
+    const picture = async (width, suffix) => {
+      if (process.env.RECEIVER_PROOF) {
+        await page.screenshot({path: process.env.RECEIVER_PROOF + "/" + width + "-" + suffix + ".png"});
+      }
+    };
+    await panel.evaluate(el => el.scrollIntoView({block: "start"}));
+    await picture(1280, "programs");
     await action("save").press("Enter");
     assert.ok((await dialog.innerText()).includes(path));
+    await picture(1280, "review");
     await decide("Cancel");
     await page.setViewportSize({width: 390, height: 844});
-    await field.fill("oops");
-    assert.equal(await action("save").count(), 0);
+    await field.fill("");
+    assert.ok(await action("save").isDisabled());
     await field.fill(path);
-    await action("inspect").tap();
+    await panel.evaluate(el => el.scrollIntoView({block: "start"}));
+    await picture(390, "programs");
     await action("save").tap();
+    await dialog.waitFor();
+    assert.ok(await dialog.evaluate(el => [el, ...el.querySelectorAll("pre")]
+      .every(node => node.scrollWidth <= node.clientWidth + 1)));
+    await picture(390, "review");
     await dialog.getByRole("button", {name: /STOP ALL/i}).tap();
     await dialog.waitFor({state: "hidden"});
+    const hide = page.getByRole("button", {name: "Hide", exact: true}).first();
+    if (await hide.isVisible()) await hide.tap();
     assert.equal(invokes.filter(e => e.decision).length, 0);
     await action("save").tap();
     await decide("Confirm");
     await action("clear").waitFor();
+    await action("clear").scrollIntoViewIfNeeded();
+    const summary = panel.getByText("rtl_test · Found · not tested · " + path, {exact: true});
+    assert.ok(await summary.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await picture(390, "saved");
     await action("clear").tap();
     assert.match(await dialog.innerText(), /automatic lookup/);
     await decide("Confirm");

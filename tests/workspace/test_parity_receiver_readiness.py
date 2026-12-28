@@ -14,7 +14,8 @@ import pytest
 from src.core.aircraft import service as aircraft
 from src.core.aircraft.captures import CaptureLibrary
 from src.core.field.sdr import DecoderJob, Receiver
-from src.core.sdr import programs, service as sdr
+from src.core.sdr import programs
+from src.core.sdr import service as sdr
 from src.core.sdr.owner import ReceiverOwner
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
 
@@ -98,6 +99,7 @@ def test_tools_missing_receiver_lease_and_restart(tmp_path):
         cmd = event(desk)
         first = post(desk, cmd)
         assert set(first["tools"]) == desk.tools
+        assert first["versions"] == {name: "1" for name in desk.tools}
         free, held = [row["ref"] for row in first["receivers"]]
         ready = post(desk, cmd, mode="cached", receiver=free, source="dump1090")
         assert not ready["reason"] and ready["air"]["restarts"] == 0

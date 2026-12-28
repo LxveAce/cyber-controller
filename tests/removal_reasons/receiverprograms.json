@@ -1,6 +1,6 @@
 {
   "src/ui/web/workspace/handlers/receiverprograms.py": {
-    "inspect_file": {
+    "_target": {
       "reason": "WORKING_STATE",
       "counts": {"a slice kept": 1},
       "why": "Inspecting a pasted path strips a pair of enclosing quotes in memory and leaves the saved choice and file untouched."

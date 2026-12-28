@@ -153,13 +153,6 @@ class _Operations:
         return rows
 
 
-def _operator(ctx):
-    state = gate_api.state()
-    return (not state["locked"] and state["vault"] != "corrupt"
-            and (state["state"] == "unconfigured" or
-                 (state["state"] == "configured" and ctx.vault() is not None)))
-
-
 def program_paths(ctx):
     prefs = ctx.load_settings().get("sdr")
     paths = prefs.get("program_paths") if isinstance(prefs, dict) else None
@@ -215,7 +208,7 @@ def register(app, ctx):
     @ctx.requires_auth
     @_refusals
     def sdr_programs():
-        if not local() or not _operator(ctx):
+        if not local() or not gate_api.allows_operator(ctx.vault):
             rows = [dict(name=name, available=False, version="", status="Local operator only")
                     for name in programs.PROGRAM_NAMES]
             return {**_page(rows), "local": False}
@@ -230,7 +223,7 @@ def register(app, ctx):
     @_refusals
     def sdr_set_program():
         asked_here()
-        if not _operator(ctx):
+        if not gate_api.allows_operator(ctx.vault):
             return {"error": "denied", "message": "Unlock the access gate first."}, 403
         data = _body("name", "path")
         name = codec.choice(*programs.PROGRAM_NAMES)(data.get("name"))

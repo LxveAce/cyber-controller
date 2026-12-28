@@ -43,7 +43,8 @@ def unsafe(monkeypatch, request):
     blocked = Mock(side_effect=AssertionError("Unexpected file or program access"))
     monkeypatch.setattr(Path, "is_file", blocked)
     monkeypatch.setattr(tool_process, "capture", blocked)
-    monkeypatch.setattr(programs.shutil, "which", blocked)
+    monkeypatch.setattr(programs, "_automatic", blocked)
+    monkeypatch.setattr(Path, "resolve", blocked)
     return request.param + "/PrivateHome"
 
 

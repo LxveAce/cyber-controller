@@ -76,6 +76,14 @@ def state() -> dict:
     return {**access_gate.gate_state(), "recovery_proven": last[1] if known else None}
 
 
+def allows_operator(vault: Callable) -> bool:
+    """A valid web session may still have a locked local access gate."""
+    gate = state()
+    return (not gate["locked"] and gate["vault"] != "corrupt"
+            and (gate["state"] == "unconfigured"
+                 or (gate["state"] == "configured" and vault() is not None)))
+
+
 def checked_state() -> dict:
     """:func:`state` for the answer to a change, after the recovery code is checked against the
     open vault. The check takes the store's lock and can wait for it. What it finds is None

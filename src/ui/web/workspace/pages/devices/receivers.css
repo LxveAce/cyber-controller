@@ -91,3 +91,42 @@
   .receivers .rx-actions label { flex-basis: 100%; }
   .receivers .rx-fact { grid-template-columns: var(--ws-inventory-details) minmax(0, 1fr); }
 }
+
+body:has(#document[data-page="receivers"]) > dialog > pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+#workspace [data-page="receivers"] .ws-row:has([data-command="receivers.save"]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--ws-gap-sm);
+  margin-block: var(--ws-gap-sm);
+}
+
+#workspace [data-page="receivers"] .ws-row:has([data-command="receivers.save"]) > .ws-row {
+  flex: 1 1 22em;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ws-gap-sm);
+  min-width: 0;
+}
+
+#workspace [data-page="receivers"] .ws-field:has(input[data-field="path"]) {
+  flex: 1 1 auto;
+}
+
+#workspace [data-page="receivers"] input[data-field="path"] {
+  flex: 1;
+  font-family: var(--ws-font-data);
+}
+
+#workspace [data-page="receivers"] .ws-row:has(> .ws-field input[data-field="path"]) > span {
+  flex-basis: 100%;
+}
+
+#workspace [data-page="receivers"] section:has([data-command="receivers.save"]) {
+  overflow-wrap: anywhere;
+}

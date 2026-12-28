@@ -834,6 +834,7 @@
           }
           const file = specs.get(key)?.localFile;
           if (secret && file?.field === family.id + "." + path) {
+            context.showDraft?.(family.id, path);
             const node = add(null, "div", null, "ws-row");
             node.append(wrap);
             const input = control("input", "text");

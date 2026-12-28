@@ -67,7 +67,7 @@ async function desktop(t) {
   await check.press("Enter");
   await visible(/Fresh inventory/);
   assert.equal(calls[0].mode, "refresh");
-  assert.match(await panel.innerText(), /rtl_433.*readsb.*dump1090-fa/);
+  assert.match(await panel.innerText(), /rtl_433 1.*readsb 1.*dump1090-fa 1/);
   assert.equal(await button("Review aircraft").isDisabled(), true);
   return {page, panel, calls, changes, receiver, source, button, check, visible};
 }

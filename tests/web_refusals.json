@@ -1369,8 +1369,75 @@
       "body": {
         "dropped": 0,
         "local": false,
-        "next_cursor": 0,
-        "rows": []
+        "next_cursor": 11,
+        "rows": [
+          {
+            "available": false,
+            "name": "rtl_433",
+            "status": "Local operator only",
+            "version": ""
+          },
+          {
+            "available": false,
+            "name": "rtl_power",
+            "status": "Local operator only",
+            "version": ""
+          },
+          {
+            "available": false,
+            "name": "rtl_sdr",
+            "status": "Local operator only",
+            "version": ""
+          },
+          {
+            "available": false,
+            "name": "rtl_test",
+            "status": "Local operator only",
+            "version": ""
+          },
+          {
+            "available": false,
+            "name": "rtl_fm",
+            "status": "Local operator only",
+            "version": ""
+          },
+          {
+            "available": false,
+            "name": "rtl_adsb",
+            "status": "Local operator only",
+            "version": ""
+          },
+          {
+            "available": false,
+            "name": "readsb",
+            "status": "Local operator only",
+            "version": ""
+          },
+          {
+            "available": false,
+            "name": "dump1090",
+            "status": "Local operator only",
+            "version": ""
+          },
+          {
+            "available": false,
+            "name": "dump1090-fa",
+            "status": "Local operator only",
+            "version": ""
+          },
+          {
+            "available": false,
+            "name": "hackrf_info",
+            "status": "Local operator only",
+            "version": ""
+          },
+          {
+            "available": false,
+            "name": "hackrf_sweep",
+            "status": "Local operator only",
+            "version": ""
+          }
+        ]
       },
       "challenge": null,
       "audit": []

@@ -103,17 +103,10 @@ class FieldDocuments:
         if not self.field.local_only or not gate_api.made_here(self.field.behind_proxy):
             return "viewer"
         try:
-            state = gate_api.state()
-            if state["locked"] or state["vault"] == "corrupt":
-                return "viewer"
-            if state["state"] == "unconfigured":
-                return "operator"
-            if state["state"] == "configured" and self.field.vault() is not None:
-                return "operator"
+            return "operator" if gate_api.allows_operator(self.field.vault) else "viewer"
         except Exception:
             logging.getLogger(__name__).exception("Could not read workspace access state")
             return None
-        return "viewer"
 
     def _devices(self):
         manager = self.field.device_manager

@@ -1,26 +1,20 @@
-"""Choose installed receiver programs without starting them on a page read."""
+"""Choose a local program for future receiver starts."""
 
-import re
-import secrets
 from dataclasses import dataclass
-from threading import Lock
-from time import monotonic
 from typing import Annotated, Literal
-
-from flask import current_app
 
 from src.core.sdr import programs
 from src.ui.web import gate_api, sdr_api
 
-from ..kit.commands import WRITES, Key, Limit, Need, Offer, Panel, Refused, Secret, Shown, Subject
+from ..kit.commands import WRITES, Limit, Need, Offer, Panel, Refused, Secret, Shown, Subject, Words
+from ..kit.providers import _digest
 
 panel = Panel("receivers", "receiverprograms", "Receiver programs", note=(
-    "Choose the program for the next start. Running receivers keep their current program. "
-    "Only an operator on this computer with remote access off can change locations."))
+    "Choose a file for the next start. Running receivers keep their current program. "
+    "Check aircraft readiness to see which programs answer and their versions."))
 MENU = ("Tools", "Devices", "Receivers")
 LOCAL = (Need("local", "Use this computer with remote access off."),)
 DOC = ("document",)
-STALE = "Refresh receiver programs and choose again."
 
 
 @dataclass(frozen=True)
@@ -29,14 +23,14 @@ class Empty:
 
 
 @dataclass(frozen=True)
-class Inspect:
-    name: Annotated[Literal[*programs.PROGRAM_NAMES], Shown(label="Program")]
-    path: Annotated[Secret, Limit(high=4096), Shown(label="Full local path")]
+class Program:
+    name: Annotated[Literal[*programs.PROGRAM_NAMES], Shown(label="Program"),
+                    Words({name: name for name in programs.PROGRAM_NAMES})]
 
 
 @dataclass(frozen=True)
-class Selection:
-    ref: Annotated[Key, re.compile("[0-9a-f]{32}"), Shown(hidden=True)]
+class Save(Program):
+    path: Annotated[Secret, Limit(high=4096), Shown(label="Full local path")]
 
 
 @dataclass(frozen=True)
@@ -53,125 +47,78 @@ class Listing:
     rows: list[Row]
 
 
-@dataclass(frozen=True)
-class Preview:
-    program: str
-    save: Offer
-
-
-@dataclass(frozen=True)
-class Choice:
-    name: str
-    old: str
-    new: str
-    expires: float
-
-
-_lock = Lock()
-
-
-def _local(call):
+def _paths(call):
     field = call.services.field
-    if call.access.role != "operator":
-        raise Refused("denied", "Sign in as a local operator.")
     gate_api.asked_here(field.local_only, field.behind_proxy, "Receiver controls are available")
-    return field
-
-
-def _choices():
-    return current_app.extensions.setdefault("cc_receiver_choices", {})
-
-
-def _offer(call, name, old, new):
-    key = secrets.token_hex(16)
-    now = monotonic()
-    with _lock:
-        choices = _choices()
-        while choices and (len(choices) >= 256 or next(iter(choices.values())).expires <= now):
-            choices.pop(next(iter(choices)))
-        choices[call.access.audience, key] = Choice(name, old, new, now + 300)
-    action = "save" if new else "clear"
-    return Offer("receivers." + action, {"ref": key}, action.capitalize())
-
-
-def _selected(call, request):
-    field = _local(call)
-    with _lock:
-        choice = _choices().get((call.access.audience, request.ref))
-    if (not choice or choice.expires <= monotonic()
-            or bool(choice.new) != (call.command["id"] == "receivers.save")
-            or sdr_api.program_paths(field).get(choice.name, "") != choice.old):
-        raise Refused("conflict", STALE)
-    return choice
-
-
-def _subjects(call, request):
-    return (Subject("program", _selected(call, request).name, (("choice", request.ref),)),)
-
-
-def _review(call, request):
-    choice = _selected(call, request)
-    old = choice.old or "Automatic"
-    if choice.new:
-        words = (f"New location: {choice.new}\nChecking runs this program now with "
-                 f"{programs.probe_flag(choice.name)} and your account’s "
-                 "permissions. Choose only a program you trust.")
-    else:
-        words = "Use automatic lookup on the next start. The file stays on disk."
-    return f"{choice.name}\nCurrent location: {old}\n{words}\nRunning receivers stay as they are."
+    return sdr_api.program_paths(field)
 
 
 @panel.query("receivers.programs", label="Refresh programs", menu=MENU, context=DOC, load="open")
 def listing(call, request: Empty) -> Listing:
     if call.access.role != "operator" or not call.access.capabilities.get("local"):
         return Listing([Row(name, name, "Local operator only", "", None) for name in programs.PROGRAM_NAMES])
-    paths = sdr_api.program_paths(_local(call))
-    rows = []
-    for name, old, candidate, state in programs.locations(paths):
-        if old:
-            rows.append(Row(name, name, state, old, _offer(call, name, old, "")))
-        else:
-            rows.append(Row(name, name, "Automatic", candidate or state, None))
+    rows = [Row(name, name, state if old else "Automatic", old or candidate or "Not found",
+                Offer("receivers.clear", {"name": name}, "Clear") if old else None)
+            for name, old, candidate, state in programs.locations(_paths(call))]
     return Listing(rows)
 
 
-@panel.query("receivers.inspect", label="Inspect file", menu=MENU, context=DOC,
-             needs=LOCAL, roles=("operator",))
-def inspect_file(call, request: Inspect) -> Preview:
-    field = _local(call)
-    text = request.path.strip()
-    if text.startswith('"') and text.endswith('"'):
-        text = text[1:-1]
-    try:
-        path = programs.inspect(text, request.name)
-    except (ValueError, OSError):
-        raise Refused("invalid", f"Choose the installed {request.name} executable on a local disk.",
-                      field="path") from None
-    old = sdr_api.program_paths(field).get(request.name, "")
-    return Preview(request.name, _offer(call, request.name, old, str(path)))
+def _target(call, request):
+    old = _paths(call).get(request.name, "")
+    new = ""
+    if isinstance(request, Save):
+        new = request.path.strip()
+        if new.startswith('"') and new.endswith('"'):
+            new = new[1:-1]
+        if not new:
+            raise Refused("invalid", "Enter a full local path.", field="path")
+    elif not old:
+        raise Refused("conflict", "Already using automatic lookup.")
+    subject = Subject("program", _digest([request.name, old, new]))
+    if call.subjects and subject.encode() not in call.subjects:
+        raise Refused("conflict", "The saved location changed. Refresh programs.")
+    return subject, old, new
 
 
-def _change(call, request):
-    choice = _selected(call, request)
-    if call.stopped():
-        raise Refused("conflict", "STOP ALL cancelled the change.")
-    try:
-        answer = sdr_api.change_program(call.services.field, choice.name, choice.new, expected=choice.old)
-    except (OSError, ValueError):
-        raise Refused("conflict", "Could not verify the program or save the choice. " + STALE) from None
-    with _lock:
-        _choices().pop((call.access.audience, request.ref), None)
-    words = "Program path saved." if choice.new else "Automatic lookup restored."
-    return choice.name + " · " + words + (" For this session only." if answer["run_only"] else "")
+def _subjects(call, request):
+    return (_target(call, request)[0],)
+
+
+def _review(call, request):
+    _, old, new = _target(call, request)
+    words = "Use automatic lookup next time. The file stays on disk."
+    if new:
+        try:
+            programs.inspect(new, request.name)
+        except (ValueError, OSError):
+            raise Refused("invalid", f"Choose the installed {request.name} program on a local disk.",
+                          field="path") from None
+        words = (f"Checking runs this program now with your account’s permissions "
+                 f"({programs.probe_flag(request.name)}). Choose only a program you trust.")
+    current = "Same as new location" if new and new == old else old or "Automatic"
+    return (f"{request.name}\nCurrent location: {current}\n{words}\nRunning receivers stay as they are."
+            + ("\nNew location" if new else ""))
 
 
 @panel.action("receivers.save", WRITES, label="Save", menu=MENU, context=DOC,
               needs=LOCAL, subjects=_subjects, review=_review)
-def save(call, request: Selection) -> str:
+def save(call, request: Save) -> str:
     return _change(call, request)
 
 
 @panel.action("receivers.clear", WRITES, label="Clear", menu=MENU, context=DOC,
               needs=LOCAL, subjects=_subjects, review=_review)
-def clear(call, request: Selection) -> str:
+def clear(call, request: Program) -> str:
     return _change(call, request)
+
+
+def _change(call, request):
+    _, old, new = _target(call, request)
+    if call.stopped():
+        raise Refused("conflict", "STOP ALL cancelled the change.")
+    try:
+        answer = sdr_api.change_program(call.services.field, request.name, new, expected=old)
+    except (OSError, ValueError):
+        raise Refused("conflict", "Could not verify or save the choice. Refresh programs.") from None
+    words = "Program path saved." if new else "Automatic lookup restored."
+    return request.name + " · " + words + (" For this session only." if answer["run_only"] else "")

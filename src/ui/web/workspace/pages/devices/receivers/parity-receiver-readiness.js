@@ -106,7 +106,11 @@ WorkspaceRoutes.registerExtension("receivers", "parity-receiver-readiness", (roo
     status.textContent = label + " inventory · " + stamp + " · " +
       (reason || "Ready for aircraft review.");
     status.className = reason ? "rx-result ws-warning" : "rx-result";
-    fact(report, "Available tools", tools.join(", ") || "None found");
+    const answers = tools.map(name => {
+      const version = result.versions?.[name];
+      return name + (version === "help" ? " (help only)" : version ? " " + version : "");
+    });
+    fact(report, "Programs that answered", answers.join(", ") || "None answered");
     fact(report, "Receiver owner", !lease ? "Unknown" : lease.owner ?
       lease.owner + " · " + lease.readers + (lease.readers === 1 ? " reader" : " readers") : "Unclaimed");
     fact(report, "Aircraft feed", air ? air.detail + (air.source ? " · " + air.source : "") : "Unknown");

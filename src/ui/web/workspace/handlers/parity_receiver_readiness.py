@@ -38,6 +38,7 @@ def _inventory():
     tools = programs.status()
     devices = _state("sdr_receivers", "/api/sdr/receivers")["rows"]
     return dict(observedAt=time(), tools=[row["name"] for row in tools if row["available"]],
+                versions={row["name"]: row["version"] for row in tools if row["available"]},
                 receivers=[dict(ref=_receiver(row["id"]), index=row["index"])
                            for row in devices if row["kind"] == "rtlsdr"])
 
