@@ -3,12 +3,14 @@ the app report. It starts no radio and sends nothing."""
 
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
+from functools import lru_cache
 from typing import Annotated, Literal
 
 from src.core import oui, safety
 from src.core.alerts.finder import WORDS, Following, Radio
+from src.core.redaction import Known, redact
 
 from ..kit.commands import READ, STOP, Limit, Offer, Panel, Refused, Reply, Shown, Text
 
@@ -20,7 +22,9 @@ PLACE = ("Tools", "Analyze", "Evidence", "Finder")
 STEP_DB = 4
 SOURCELESS = ("Finder starts no radio. Start Passive survey on this page, start a drive, "
               "or open a scanner node's port.")
-VIEWER = "Only an operator can start or stop a hunt here. STOP ALL ends it for everyone."
+VIEWER = ("Only an operator can start or stop a hunt here. STOP ALL ends it for everyone. "
+          "Only an operator sees device names and addresses.")
+HIDDEN = "(hidden)"
 NOT_AN_ADDRESS = "Enter 12 hex digits, such as A4:C1:38:0B:22:7F."
 NO_HUNT = "No hunt is running."
 ADDRESS = re.compile(r"[0-9a-f]{2}([:-]?)[0-9a-f]{2}(?:\1[0-9a-f]{2}){4}|(?:[0-9a-f]{4}\.){2}[0-9a-f]{4}",
@@ -164,6 +168,18 @@ def start(call, request: Choice) -> Empty:
     return Empty()
 
 
+@lru_cache(2048)
+def _clean(text):
+    """A device's name and a receiver's reason are anyone's text. The page asks each second, and
+    most of them come again unchanged."""
+    return redact(text, Known()).text
+
+
+def _masked(look):
+    """What a viewer gets of a hunt: the readings, and nothing that tells whose device it is."""
+    return replace(look, name=look.name and HIDDEN, radio=look.radio and replace(look.radio, address=HIDDEN))
+
+
 def _utc(stamp):
     return datetime.fromtimestamp(stamp, timezone.utc).strftime("%H:%M:%S UTC")
 
@@ -222,7 +238,7 @@ def _meter(look):
         return None
     held = look.level is not None
     return Meter(
-        name=look.name, address=look.radio.address, kind=_kind(look.radio), since=_utc(look.started),
+        name=_clean(look.name), address=look.radio.address, kind=_kind(look.radio), since=_utc(look.started),
         level=f"{WORDS[look.level]}, {look.level + 1} of {len(WORDS)}" if held else None,
         smoothed=_dbm(look.smoothed), last=_dbm(look.raw), peak=_dbm(look.peak),
         trend=look.trend.capitalize() if held and look.trend != "--" else None,
@@ -234,7 +250,7 @@ def _near(look):
         id=near.radio.id, address=near.radio.address,
         start=start.offer(kind=KINDS[near.radio.kind], address=Text(near.radio.address),
                           type=near.radio.address_type or None, label="Start"),
-        name=near.name, maker=_maker(near.radio), kind=_kind(near.radio), channel=near.channel,
+        name=_clean(near.name), maker=_maker(near.radio), kind=_kind(near.radio), channel=near.channel,
         signal=_dbm(near.rssi), reading=_ago(look, near.at), heard=_ago(look, near.heard),
         source=near.source) for near in look.nearby]
 
@@ -310,9 +326,9 @@ def _asked(field, family):
         return {}, ("Failed", "Status could not be read.")
     if said:
         state, reason = "Idle", ""
-    known = {name: (state, why or (where if state in ("Idle", "Off") else ""))
+    known = {name: (state, _clean(why or "") or (where if state in ("Idle", "Off") else ""))
              for name, (state, why) in said.items()}
-    return known, (state, reason or (where if state in ("Idle", "Off") else ""))
+    return known, (state, _clean(reason or "") or (where if state in ("Idle", "Off") else ""))
 
 
 def _sources(field, look):
@@ -336,8 +352,9 @@ def _sources(field, look):
 @finder.query("finder.read", label="Refresh", load="open", menu=PLACE, context=("document",))
 def read(call, request: Empty) -> Reply[Reading]:
     look = _engine(call).look()
-    says = _says(look)
-    if call.access.role != "operator":
-        says += " " + VIEWER
-    return Reply(Reading(says=says, meter=_meter(look), nearby=_near(look) if look.radio is None else [],
+    operator = call.access.role == "operator"
+    if not operator:
+        look = _masked(look)
+    says = _says(look) if operator else f"{_says(look)} {VIEWER}"
+    return Reply(Reading(says=says, meter=_meter(look), nearby=_near(look) if operator and look.radio is None else [],
                          sources=_sources(call.services.field, look)), again=1, expires=5)

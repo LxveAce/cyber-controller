@@ -15,7 +15,8 @@ from tests.test_stop_all_app_work import settle
 from tests.workspace import bench, finder_rig
 from tests.workspace.finder_rig import OTHER, TAG, access_point, advertise, begin_scan
 
-VIEWER = "Only an operator can start or stop a hunt here. STOP ALL ends it for everyone."
+VIEWER = ("Only an operator can start or stop a hunt here. STOP ALL ends it for everyone. "
+          "Only an operator sees device names and addresses.")
 NO_RADIO = ("Finder starts no radio. Start Passive survey on this page, start a drive, or open a "
             "scanner node's port.")
 PRESSES = ("finder.stop", "finder.reset", "finder.colder", "finder.hotter", "finder.start")
@@ -319,7 +320,7 @@ def test_another_session_finds_the_hunt_and_a_viewer_only_reads_it(desk):
     assert desk.read(second_session(desk))["meter"]["address"] == TAG
     viewer = second_session(desk, HTTP_X_FORWARDED_FOR="192.0.2.1")
     page = desk.read(viewer)
-    assert page["says"] == f"Waiting for a first reading from {TAG}. {VIEWER}"
+    assert page["says"] == f"Waiting for a first reading from (hidden). {VIEWER}"
     for press in PRESSES:
         fields = {"kind": "Bluetooth", "address": OTHER} if press == "finder.start" else {}
         assert viewer.send(press, **fields).state == "refused", press
@@ -352,3 +353,50 @@ def test_the_presses_stand_in_the_order_a_person_meets_them(desk):
     assert [command["id"] for command in drawn["commands"]] == [*PRESSES, "finder.read"]
     assert drawn["note"] == ("Follow a device you own or have permission to test. Finder only listens. "
                              "It sends nothing.")
+
+
+def everything(value):
+    """Every text in a reply, wherever it stands."""
+    if isinstance(value, dict):
+        return [text for item in value.values() for text in everything(item)]
+    if isinstance(value, list):
+        return [text for item in value for text in everything(item)]
+    return [value] if isinstance(value, str) else []
+
+
+def test_a_viewer_reads_the_hunt_and_no_device(desk):
+    viewer = second_session(desk, HTTP_X_FORWARDED_FOR="192.0.2.1")
+
+    def private(page):
+        return [text for text in everything(page) for word in (TAG, OTHER, "Beacon", "Shed") if word in text]
+
+    begin_scan(desk.field)
+    advertise(name="Beacon")
+    desk.publish(access_point(desk.clock[0], address=OTHER))
+    page = desk.read(viewer)
+    assert page["nearby"] == [] and private(page) == []
+    assert page["says"] == f"Choose a device to follow. {VIEWER}"
+    desk.start()
+    page = desk.read(viewer)
+    assert private(page) == []
+    assert (page["meter"]["name"], page["meter"]["address"], page["meter"]["smoothed"]) == ("(hidden)", "(hidden)", -60)
+    desk.page.send("finder.stop")
+    desk.pass_time(61)
+    desk.start(address="A4:C1:38:0B:22:81")
+    page = desk.read(viewer)
+    assert page["says"].startswith("Waiting for a first reading from (hidden).")
+    assert not any("A4:C1:38" in text for text in everything(page))
+    assert desk.read()["meter"]["address"] == "A4:C1:38:0B:22:81"
+
+
+def test_what_a_receiver_says_and_a_device_calls_itself_is_cleaned(desk):
+    desk.publish(access_point(desk.clock[0], name="Shed 00:11:22:33:44:55"))
+    desk.field._services["hostradio"] = Producer({"running": True, "reason": "", "workers": [
+        dict(interface="wlan0", error="Lost 00:11:22:33:44:55 at password=hunter2222", power_reason="", fallback="")]})
+    try:
+        page = desk.read()
+    finally:
+        desk.field._services.pop("hostradio")
+    assert page["nearby"][0]["name"] == "Shed <mac>"
+    reason = next(row["reason"] for row in page["sources"] if row["source"] == "host_wifi:wlan0")
+    assert reason.startswith("Lost <mac>") and "hunter2222" not in reason
