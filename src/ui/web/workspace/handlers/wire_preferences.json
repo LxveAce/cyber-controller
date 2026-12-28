@@ -1,6 +1,0 @@
-{
-  "version": 1,
-  "bindings": [
-    {"scope": "appearance", "id": "appearance.reload", "handler": "appearance.reload", "classes": ["READ"]}
-  ]
-}

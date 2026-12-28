@@ -117,6 +117,9 @@ def bind(services):
             _refuse(409)
         return _workspace(call.user, revision)
 
+    def reload(call):
+        return _appearance(_read(call))
+
     def save(call):
         theme, density, _ = _display(call.request)
         snapshot = editable(call)
@@ -142,4 +145,4 @@ def bind(services):
 
     save.classify = layout.classify = _classify
     save.subjects = layout.subjects = subjects
-    return {"appearance.save": save, "appearance.layout": layout}
+    return {"appearance.reload": reload, "appearance.save": save, "appearance.layout": layout}

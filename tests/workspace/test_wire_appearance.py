@@ -256,7 +256,9 @@ def test_old_requests_are_refused_without_opening_workspace_views(two_profiles):
 def test_only_appearance_owns_display_changes():
     installed = bindings.catalogue(routes.ROOT).bind(None)
     assert {"preferences.discard", "preferences.save"}.isdisjoint(installed)
-    assert {"appearance.reload", "appearance.save", "appearance.layout"} <= installed.keys()
+    owners = {installed[f"appearance.{name}"].__module__.rpartition(".")[2]
+              for name in ("reload", "save", "layout")}
+    assert owners == {"wire_appearance"}
 
 
 @pytest.mark.parametrize("invalid", [True, False])
