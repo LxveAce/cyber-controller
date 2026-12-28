@@ -5,9 +5,9 @@ from threading import Event
 
 import pytest
 
-from src.core import action_resolver, safety
+from src.core import action_resolver, broadcast, safety
 from src.core.broadcast import BroadcastVerb, broadcast_capability
-from src.core.device_manager import Origin
+from src.core.device_manager import Origin, PortRunning, SendRefused
 from src.core.serial_handler import WriteDisposition, WriteErrorCode, WriteReceipt
 from src.core.stop_order import DISARM, STOP_ALL as EVERYTHING, StopOrder
 from src.protocols import flipper
@@ -760,3 +760,121 @@ def test_a_stop_a_flipper_may_not_have_read_covers_no_press(desk, monkeypatch): 
         assert reply.result().json["results"][0]["detail"] == flipper.STOP_ALL_LINE_LOW.format(
             port=PORT)
     assert len(board.wire) == 2
+
+
+def test_a_line_that_was_refused_does_not_undo_the_stop_before_it(
+        desk, board, monkeypatch):  # noqa: F811
+    placed, go = first_press_waits(desk, monkeypatch, "checked")
+    with ThreadPoolExecutor(2) as pool:
+        first = press(desk, pool)
+        try:
+            assert placed.wait(WAIT)
+            assert outcome(press(desk, pool)) == "sent"
+            with pytest.raises(SendRefused):
+                desk.dm.send_text(PORT, "arm", origin=Origin.PERSON, unless=lambda: True)
+        finally:
+            go.set()
+        assert outcome(first) == "already_stopping"
+    assert board.wire == STOP_ALL
+
+
+@contextmanager
+def held_until(desk):  # noqa: F811
+    """A run holds the port until the event is set. Gives it and the run, which may still be
+    going when the block ends."""
+    held, release = Event(), Event()
+
+    def run():
+        with desk.dm.hold(PORT, desk.dm.bind(PORT)):
+            held.set()
+            assert release.wait(WAIT)
+    with ThreadPoolExecutor(1) as pool:
+        running = pool.submit(run)
+        assert held.wait(WAIT)
+        try:
+            yield release, running
+        finally:
+            release.set()
+
+
+def test_a_stop_owed_as_the_port_is_let_go_is_still_sent(
+        desk, board, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(broadcast, "WAIT_SECONDS", 0.0)
+    path, fields = STOPS["checked"]
+    write, send_owed, tried, go = board.write, desk.dm._send_owed_stop, Event(), Event()
+
+    def and_wait(port):
+        send_owed(port)
+        tried.set()
+        assert go.wait(WAIT)
+    monkeypatch.setattr(desk.dm, "_send_owed_stop", and_wait)
+    monkeypatch.setattr(board, "write", zero_bytes)
+    with held_until(desk) as (release, running):
+        try:
+            first = desk.client.post(path, json=fields, headers=desk.headers)
+            assert outcome(first) == "owed"
+            release.set()
+            assert tried.wait(WAIT) and board.wire == []
+            monkeypatch.setattr(board, "write", write)
+            second = desk.client.post(path, json=fields, headers=desk.headers)
+            assert outcome(second) == "owed"
+        finally:
+            go.set()
+        running.result(WAIT)
+    assert board.wire == STOP_ALL
+    [stop] = desk.dm.owed_stops()
+    assert (stop["state"], stop["owed_id"]) == ("sent", second.json["results"][0]["owed_id"])
+
+
+@pytest.mark.parametrize("slow", ["owed", "sent"])
+def test_a_slow_record_of_an_owed_stop_holds_up_neither_the_stop_nor_the_port(
+        desk, board, monkeypatch, slow):  # noqa: F811
+    monkeypatch.setattr(broadcast, "WAIT_SECONDS", 0.0)
+    recording, go, told = Event(), Event(), []
+
+    def record(stop):
+        if stop["state"] == slow:
+            recording.set()
+            assert go.wait(WAIT)
+        told.append(stop["state"])
+    # The app gives the manager its own recorder with the first press.
+    given = desk.dm.set_owed_stop_changed
+    monkeypatch.setattr(desk.dm, "set_owed_stop_changed", lambda _app: given(record))
+    with ThreadPoolExecutor(1) as pool, held_until(desk) as (release, running):
+        try:
+            pressed = press(desk, pool)
+            if slow == "owed":
+                assert recording.wait(WAIT)
+            else:
+                assert outcome(pressed) == "owed"
+            release.set()
+            soon(lambda: board.wire == STOP_ALL)
+            line = desk.client.post(COMMAND, json={"port": PORT, "command": "help"},
+                                    headers=desk.headers)
+            assert line.status_code == 200
+            assert board.wire == [*STOP_ALL, "help\n"]
+            soon(lambda: recording.is_set())
+            assert told == ([] if slow == "owed" else ["owed"])
+        finally:
+            go.set()
+        pressed.result(WAIT)
+        running.result(WAIT)
+    assert told == ["owed", "sent"]
+
+
+def test_a_run_that_lets_go_leaves_the_next_hold_alone(desk, board, monkeypatch):  # noqa: F811
+    dm, let_go, first = desk.dm, desk.dm._let_go, []
+
+    def and_the_next_takes_it(port, on_stop):
+        let_go(port, on_stop)
+        if not first:
+            first.append(port)
+            assert dm._released.wait_for(lambda: port in dm._held, WAIT)
+    monkeypatch.setattr(dm, "_let_go", and_the_next_takes_it)
+    with held_until(desk) as (release, running):
+        release.set()
+        with dm.hold(PORT, dm.bind(PORT), wait=WAIT):
+            running.result(WAIT)
+            with pytest.raises(PortRunning), dm.hold(PORT, dm.bind(PORT)):
+                pass
+    assert PORT not in dm._held

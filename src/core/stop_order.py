@@ -45,8 +45,8 @@ class StopOrder:
         return Admission(self, self._place)
 
     def writing(self, port: str) -> None:
-        """A line that is no stop is about to be written to *port*. Call it under the port's
-        write lock and before the line asks whether a stop overtook it."""
+        """A line that is no stop is handed to the connection of *port*. Call it under the port's
+        write lock, once nothing can refuse the line any more: a refused one changed nothing."""
         with self._lock:
             self._place += 1
             self._line_at[port] = self._place

@@ -53,4 +53,5 @@ def test_an_owed_stop_says_the_same_as_the_live_one(bench, monkeypatch, joined_t
 
 def test_every_status_a_broadcast_gives_is_one_of_the_set():
     assert {status.value for status in BroadcastStatus} == {
-        "sent", "failed", "held", "unknown", "skipped", "needs-confirm", "owed"}
+        "sent", "failed", "held", "unknown", "skipped", "needs-confirm", "owed",
+        "already_stopping"}

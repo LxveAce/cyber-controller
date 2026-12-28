@@ -1850,15 +1850,14 @@ class DeviceManager:
                         yield
                     finally:
                         if not nested:
-                            self._send_owed_stop(port)
+                            self._hand_over(port, on_stop)
             finally:
                 if not nested:
                     with self._released:
-                        self._held.discard(port)
-                        self._hold_owner.pop(port, None)
-                        if on_stop is not None and self._hold_on_stop.get(port) is on_stop:
-                            del self._hold_on_stop[port]
-                        self._released.notify_all()
+                        # Another run may hold the port by now.
+                        if self._hold_owner.get(port) == owner:
+                            self._let_go(port, on_stop)
+                    self._record_ended_stops()
         finally:
             if counted:
                 with self._released:
@@ -1867,6 +1866,35 @@ class DeviceManager:
                         self._stopping[port] = left
                     else:
                         del self._stopping[port]
+
+    def _hand_over(self, port: str, on_stop: Callable[[], None] | None) -> None:
+        """Send what the run holding *port* owes and let go of the port. Its last look for an
+        owed stop and the release are one step: a press that gives up waiting makes its stop
+        while a holder that will send it still holds the port, or finds the port free."""
+        while True:
+            self._send_owed_stop(port)
+            with self._released:
+                owed = self._owed_stops.get(port)
+                if owed is None or owed["state"] != "owed":
+                    self._let_go(port, on_stop)
+                    return
+
+    def _let_go(self, port: str, on_stop: Callable[[], None] | None) -> None:
+        """Release *port*. Call with the lock held."""
+        self._held.discard(port)
+        self._hold_owner.pop(port, None)
+        if on_stop is not None and self._hold_on_stop.get(port) is on_stop:
+            del self._hold_on_stop[port]
+        self._released.notify_all()
+
+    def _record_ended_stops(self) -> None:
+        """Tell what became of the owed stops this thread sent. Call it once the port is free:
+        a slow record then holds up no board. Each waits for its "owed" to be told first."""
+        ended = getattr(self._owed_owner, "ended", [])
+        while ended:
+            stop = ended.pop(0)
+            stop["_announced"].wait()
+            self._owed_event(stop)
 
     def _stop_wanted(self, port: str) -> bool:
         """Whether a stop is wanted for *port*: a STOP ALL for it is in progress, or its owed
@@ -1959,7 +1987,6 @@ class DeviceManager:
             if stop is None or stop["state"] != "owed":
                 return
             stop["state"] = "sending"
-        stop["_announced"].wait()
         self._owed_owner.port = port
         try:
             result = (self._owed_sender(stop) if self._owed_sender is not None else
@@ -1972,7 +1999,9 @@ class DeviceManager:
             self._owed_owner.port = None
         with self._lock:
             stop.update(result)
-        self._owed_event(stop)
+        if not hasattr(self._owed_owner, "ended"):
+            self._owed_owner.ended = []
+        self._owed_owner.ended.append(stop)
 
     def _wire_for(self, port: str) -> _Wire | None:
         """The entry for the serial port a write to *port* lands on: its own, or for a node link
@@ -2298,9 +2327,7 @@ class DeviceManager:
             low = (own and not isinstance(what, bytes) and holds_dtr_for(dev.firmware)
                    and not conn.dtr_taken)
             on = self.bind(port) if isinstance(stop, Stop) else None
-            if not stop:
-                self.stop_order.writing(port)
-            elif on is not None and self.stop_order.covered(port, stop.kind, on, stop.since):
+            if on is not None and self.stop_order.covered(port, stop.kind, on, stop.since):
                 stop.covered = True
                 raise SendRefused(f"{port} was stopped after this was asked for. Nothing was sent.")
             if unless is not None and unless():
@@ -2316,6 +2343,8 @@ class DeviceManager:
             written = False
             try:
                 confirm_write = before_write() if before_write is not None else None
+                if not stop:
+                    self.stop_order.writing(port)
                 began = True
                 # Recorded before the confirmation runs: a line that went is never taken back.
                 written = self._put(conn, dev, what)
