@@ -2,16 +2,5 @@
   "version": 1,
   "slug": "library",
   "page": "library",
-  "commands": [
-    {
-      "id": "library.browse", "label": "Browse…", "page": "library",
-      "menuPath": ["File","Capture","Library","Browse…"], "shortcut": null,
-      "dangerClass": ["READ"], "qualifiers": [],
-      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Open this workspace on the local computer."}],
-      "roles": ["operator"], "hosts": ["webview","qtwebengine"],
-      "context": ["document"], "handler": "library.browse",
-      "requestSchema": {}, "confirmation": "none",
-      "outputs": [{"type":"preview","redact":["path","pin"]}]
-    }
-  ]
+  "commands": []
 }

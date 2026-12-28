@@ -4,6 +4,8 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 ## Unreleased
 
+- Desktop Library can map a local WiGLE CSV or KML without saving a recording. Review WiGLE exports before saving a copy.
+
 - Firmware files now points to Jobs for restore and erase. Duplicate menu entries for quiet mode and resetting receiver corrections are gone.
 
 ### Added

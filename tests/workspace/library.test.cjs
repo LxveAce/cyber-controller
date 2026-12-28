@@ -6,18 +6,19 @@ const fs = require('node:fs');
 const path = require('node:path');
 const root = path.resolve(__dirname, '../../src/ui/web/workspace');
 const library = require(path.join(root, 'pages/capture/library.js'));
-const { commands, slug, version } = require(path.join(root, 'pages/capture/library.json'));
+const { slug, version } = require(path.join(root, 'pages/capture/library.json'));
 const { createRegistry } = require(path.join(root, 'kit/registry.js'));
 const routes = require(path.join(root, 'kit/routes.json'));
 const { createRouter } = require(path.join(root, 'kit/routes.js'));
 
+const commands = require('./declared_items.json').commands.filter(item => item.id === 'library.browse');
 const catalog = {
-  pages: ['library'], contexts: ['document'], roles: ['operator', 'viewer'],
+  pages: ['library'], contexts: ['grid'], roles: ['operator', 'viewer'],
   capabilities: ['madeHere', 'localOnly'],
   handlers: ['browse'].map(key => 'library.' + key)
 };
 const snapshot = { version, revision: 'sample', commands, disabled: {} };
-const current = { documentId: 'sample', revision: 1, context: 'document', role: 'operator',
+const current = { documentId: 'sample', revision: 1, context: 'grid', role: 'operator',
   host: 'browser', capabilities: { madeHere: true, localOnly: true } };
 
 const track = { id: '20250103-152000', name: 'North loop', origin: 'live', state: 'stopped',
@@ -59,7 +60,7 @@ test('registry enforces local, desktop, role, classification and revision constr
   assert.ok(registry.reason('library.browse', current));
   assert.equal(registry.reason('library.browse', { ...current, host: 'webview' }), null);
   const event = { id: 'library.browse', documentId: 'sample', revision: 1,
-    registryRevision: 'sample', request: {} };
+    registryRevision: 'sample', request: {file: 'a'.repeat(64)} };
   const desktop = { ...current, host: 'webview' };
   assert.deepEqual(registry.resolve(event, desktop).dangerClass, ['READ']);
   assert.throws(() => registry.resolve({ ...event, revision: 0 }, desktop), /stale/);

@@ -36,6 +36,7 @@
     if (!spec || !Array.isArray(spec.parts)) throw new TypeError("An arrangement lists its parts.");
     specs.set(key, Object.freeze({
       parts: Object.freeze([...spec.parts]),
+      verifySelection: spec.verifySelection,
       folders: Object.freeze([...(spec.folders || [])]),
       checks: Object.freeze({...spec.checks}),
       steps: Object.freeze((spec.steps || []).map(step =>
@@ -252,6 +253,9 @@
     function cancelConfirmation() {
       stoppedAt = tick();
       if (leave) retireResults(leave);
+      for (const family of families.values()) {
+        for (const made of family.inputs.values()) made.stopRead?.();
+      }
     }
 
     function warn(place, words) {
@@ -608,6 +612,7 @@
 
     function fileInput(field, path, family) {
       const node = add(null, "div", null, "ws-field ws-file");
+      const verify = specs.get(key)?.verifySelection === family.id + "." + path;
       const picker = add(node, "input");
       picker.type = "file";
       picker.dataset.field = path;
@@ -627,12 +632,14 @@
         const denied = context.registry?.reason?.(family.id, context);
         choose.disabled = !!abort || !!denied;
         choose.textContent = current ? "Replace" : field.label;
-        cancel.hidden = progress.hidden = !abort;
-        clear.hidden = !current;
+        progress.hidden = !abort;
+        cancel.hidden = !abort && !current?.file;
+        if (verify) cancel.textContent = "Stop reading";
+        clear.hidden = !current && !(verify && abort);
         hint.hidden = !!abort || !!current;
         status.textContent = message;
       }
-      function reset(message, release = true) {
+      function reset(message, release = true, retire = false) {
         const stamp = ++generation;
         win.clearTimeout(expiry);
         abort?.();
@@ -647,7 +654,7 @@
         family.region.replaceChildren();
         family.outcome.textContent = "";
         show(message);
-        if (!closed && release) edit(family);
+        if (!closed && !retire && (release || verify)) edit(family);
         else if (!closed) mark(family);
       }
       function start(files) {
@@ -667,9 +674,11 @@
           if (stamp !== generation || closed) return;
           const returnFocus = doc.activeElement === cancel;
           abort = null;
-          if (reply.error) reset(reply.error, false);
+          if (reply.error) reset(verify && reply.error.startsWith("The file did not arrive")
+            ? "The file changed or could not be read. Choose it again." : reply.error, false);
           else {
             current = {key: reply.key, clear: clearCopy};
+            if (verify) Object.assign(current, {file, digest: reply.sha256});
             show(reply.name + " (" + reply.size + " bytes)");
             edit(family);
           }
@@ -690,13 +699,37 @@
           return reset("Choose one file with a simple name.");
         start(Array.from(event.dataTransfer.files));
       };
-      cancel.onclick = () => { reset("Upload cancelled."); choose.focus(); };
+      function stop() {
+        if (abort || current?.file) reset(verify ? "Reading stopped." : "Upload cancelled.");
+      }
+      cancel.onclick = () => { stop(); choose.focus(); };
+      async function verifyRead(value, done) {
+        const picked = current;
+        if (!picked?.file || picked.key !== value) return;
+        let matches = false;
+        if (done) {
+          try {
+            const bytes = await picked.file.arrayBuffer();
+            const hash = await win.crypto.subtle.digest("SHA-256", bytes);
+            matches = Array.from(new Uint8Array(hash), n => n.toString(16).padStart(2, "0")).join("") === picked.digest;
+          } catch {
+            // The file picker snapshot can disappear while the server reads its copy.
+          }
+        }
+        if (closed || picked !== current) return;
+        if (done && !matches) return reset("The file changed or disappeared. Choose it again.");
+        delete picked.file;
+        show(status.textContent);
+      }
       clear.onclick = () => { reset("Selection cleared."); choose.focus(); };
       show("");
       return {node, read: () => current?.key, clear() {}, focus: () => choose.focus(),
+        verifyRead: verify ? verifyRead : undefined,
+        stopRead: verify ? stop : undefined,
+        retire: verify ? () => reset("", true, true) : undefined,
         discard() { ++generation; abort?.(); win.clearTimeout(expiry); },
         consumed(values) {
-          if (current && Object.values(values).includes(current.key)) reset("", false);
+          if (!verify && current && Object.values(values).includes(current.key)) reset("", false);
         },
         fill() {
           if (context.registry?.reason?.(family.id, context) && (current || abort)) reset("", false);
@@ -1181,6 +1214,11 @@
       let outcome;
       try {
         outcome = await context.send(command.id, request, op);
+        if (family.reading === sent) {
+          for (const [name, made] of family.inputs) {
+            if (made.verifyRead) await made.verifyRead(request[name], outcome?.state === "done");
+          }
+        }
       } finally {
         button?.removeAttribute("aria-busy");
         const now = declaredNow(command.id);

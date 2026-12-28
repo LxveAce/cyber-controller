@@ -592,6 +592,52 @@ def verify_saved_log(path: Path, info, expected: tuple[int, str], digest: str) -
         raise ImportFailure("changed", "The log changed. Open it again.")
 
 
+def import_text(body: bytes, *, wigle_only: bool = False) -> dict:
+    """Read a bounded copy of a text log, including the saved-file row diagnostics."""
+    if len(body) > TEXT_FILE_LIMIT:
+        return {"ok": False, "code": "too_large", "message": "Text file exceeds 16 MiB."}
+    stats: dict = {}
+    try:
+        body = _without_leading_marks_and_blanks(body)
+        try:
+            text = body.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            text = body.decode("latin-1")
+        fmt = sniff_wardrive_format(text)
+        if fmt == "unknown" or (wigle_only and fmt != "wigle"):
+            return {"ok": False, "code": "unsupported",
+                    "message": "Unsupported wardrive format."}
+        if fmt == "netxml":
+            points = netxml_to_points(body, stats=stats)
+        elif fmt == "div_native":
+            points = div_native_to_points(text, stats=stats)
+        else:
+            points = wardrive_points(text)
+        if len(points) > POINT_LIMIT:
+            raise PointLimitExceeded
+        if fmt == "wigle":
+            _wigle_rejections(text, stats)
+            if not points and not _has_wigle_header(text):
+                return {"ok": False, "code": "unsupported", "format": fmt, **stats,
+                        "message": "This WiGLE list has no usable header; add one to place its points."}
+    except PointLimitExceeded:
+        return {"ok": False, "code": "too_many_points", "format": fmt,
+                "message": f"File exceeds the {POINT_LIMIT}-point limit."}
+    return _point_result(fmt, points, stats)
+
+
+def _point_result(fmt, points, stats):
+    answer = {"ok": bool(points), "format": fmt}
+    for key in ("rejected", "rejected_rows", "skipped_oversize"):
+        if stats.get(key):
+            answer[key] = stats[key]
+    if points:
+        answer.update(count=len(points), points=[list(point) for point in points])
+    else:
+        answer.update(code="no_points", message="No mappable points found.")
+    return answer
+
+
 def import_file(path: str, *, expected: tuple[int, str] | None = None) -> dict:
     """Read one held local file and return points for the web map."""
     if not isinstance(path, str) or not path or "\x00" in path:
@@ -659,28 +705,7 @@ def import_file(path: str, *, expected: tuple[int, str] | None = None) -> dict:
                             "message": f"Text file exceeds {TEXT_FILE_LIMIT} bytes (16 MiB)."}
                 if expected:
                     verify_saved_log(chosen, info, expected, hashlib.sha256(body).hexdigest())
-                body = _without_leading_marks_and_blanks(body)
-                try:
-                    text = body.decode("utf-8-sig")
-                except UnicodeDecodeError:
-                    text = body.decode("latin-1")
-                fmt = sniff_wardrive_format(text)
-                if fmt == "unknown":
-                    return {"ok": False, "code": "unsupported",
-                            "message": "Unsupported wardrive format."}
-                if fmt == "netxml":
-                    points = netxml_to_points(body, stats=stats)
-                elif fmt == "div_native":
-                    points = div_native_to_points(text, stats=stats)
-                else:
-                    points = wardrive_points(text)
-                if len(points) > POINT_LIMIT:
-                    raise PointLimitExceeded
-                if fmt == "wigle":
-                    _wigle_rejections(text, stats)
-                    if not points and not _has_wigle_header(text):
-                        return {"ok": False, "code": "unsupported", "format": fmt, **stats,
-                                "message": "This WiGLE list has no usable header; add one to place its points."}
+                return import_text(body)
     except PointLimitExceeded:
         return {"ok": False, "code": "too_many_points", "format": fmt,
                 "message": f"File exceeds the {POINT_LIMIT}-point limit."}
@@ -690,12 +715,4 @@ def import_file(path: str, *, expected: tuple[int, str] | None = None) -> dict:
         return {"ok": False, "code": "unreadable", "message": "The app cannot read that file."}
     except Exception:
         return {"ok": False, "code": "parse_error", "message": "The file could not be parsed."}
-    answer = {"ok": bool(points), "format": fmt}
-    for key in ("rejected", "rejected_rows", "skipped_oversize"):
-        if stats.get(key):
-            answer[key] = stats[key]
-    if points:
-        answer.update(count=len(points), points=[list(point) for point in points])
-    else:
-        answer.update(code="no_points", message="No mappable points found.")
-    return answer
+    return _point_result(fmt, points, stats)

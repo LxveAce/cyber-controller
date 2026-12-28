@@ -70,6 +70,12 @@ def _convert_file(data: dict, *, expected: tuple[int, str] | None = None) -> dic
 
     body = _read_log(path, expected=expected)
     digest = expected[1] if expected else hashlib.sha256(body).hexdigest()
+    return _convert_body(data, body, digest)
+
+
+def _convert_body(data: dict, body: bytes, digest: str) -> dict:
+    kind = data.get("format")
+    nodes = data.get("nodes", 3)
     if kind and data["digest"] != digest:
         raise ImportFailure("changed", "The log changed. Analyze it again before saving.")
     try:

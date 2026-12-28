@@ -1,18 +1,23 @@
-"""Local views and reviewed copies of a closed recording's map log."""
+"""Map a saved or staged log and review local WiGLE exports."""
 
 import csv
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from hashlib import sha256
+from itertools import chain
 from pathlib import Path
 from stat import S_ISREG
 from typing import Annotated
 
 from src.core import map_logs, wardrive_import
 from src.core.field.source import FileKind
+from src.core.geo import place_kml
 
+from .kit import staging
 from .kit.commands import Offer, Refused, Shown, Subject
+from .kit.web_context import STAGED
 
-FORMATS = {"wigle": "WiGLE CSV", "div_native": "ESP32-DIV CSV",
+FORMATS = {"kml": "KML", "wigle": "WiGLE CSV", "div_native": "ESP32-DIV CSV",
            "netxml": "Kismet NetXML", "kismet": "Kismet database"}
 EXPORTS = {"library.saveKML": "KML", "library.saveGPX": "GPX", "library.saveGeoJSON": "GeoJSON"}
 WARNING = ("Exports include network names, addresses and locations. "
@@ -90,11 +95,44 @@ class Log:
     name: str
     path: str
     expected: tuple[int, str]
+    body: bytes | None = field(default=None, repr=False)
 
     def subject(self, request, kind):
         facts = (("session", request.session), ("digest", self.expected[1]),
                  ("format", kind), ("folder", "map-exports"))
         return Subject("map-log", request.ref, facts)
+
+    def convert(self, **options):
+        if self.body is not None:
+            return map_logs._convert_body(options, self.body, self.expected[1])
+        return map_logs._convert_file(dict(path=self.path, **options), expected=self.expected)
+
+
+@dataclass(frozen=True)
+class Staged:
+    ref: str
+    session: str = "staged"
+
+
+@contextmanager
+def _staged(call, request):
+    from .handlers import drivefiles
+
+    owner = staging.Owner(staging.session_id(), call.user, call.document_id,
+                          "library.browse", "file", call.revision)
+    with call.services.get(STAGED).borrow(owner, request.ref) as item:
+        body = item.handle.read(wardrive_import.TEXT_FILE_LIMIT + 1)
+        if len(body) != item.ref.size or sha256(body).hexdigest() != item.digest:
+            raise Refused("conflict", CHANGED)
+        if not isinstance(request, Staged) and (not item.previewed or request.digest != item.digest):
+            raise Refused("conflict", CHANGED)
+        log = Log(drivefiles._clean(item.ref.name), "", (item.ref.size, item.digest), body)
+        if call.command["id"] not in EXPORTS:
+            yield log
+            return
+    # A clear after this point cannot undo a confirmed save of the verified bytes.
+    # Releasing the borrow first keeps that save from being reported as refused.
+    yield log
 
 
 def eligible(item, name):
@@ -109,8 +147,12 @@ def eligible(item, name):
 def selected(call, request):
     from .handlers import drivefiles
 
-    store = drivefiles._store(call)
     try:
+        if request.session == "staged":
+            with _staged(call, request) as log:
+                yield log
+            return
+        store = drivefiles._store(call)
         with store._io:
             session = drivefiles._session(call, request)
             group, name, item = drivefiles._file(session, request)
@@ -137,7 +179,8 @@ def selected(call, request):
 
 def subjects(call, request):
     with selected(call, request) as log:
-        map_logs._read_log(log.path, expected=log.expected)
+        if log.body is None:
+            map_logs._read_log(log.path, expected=log.expected)
         return (log.subject(request, EXPORTS[call.command["id"]]),)
 
 
@@ -157,15 +200,56 @@ def question(call, request):
 def save(call, request) -> Saved:
     with selected(call, request) as log:
         kind = checked(call, request, log)
-        data = dict(path=log.path, digest=request.digest, format=kind.lower())
-        reply = map_logs._convert_file(data, expected=log.expected)
+        reply = log.convert(digest=request.digest, format=kind.lower())
     name = Path(reply["saved"]).name
     return Saved(kind, name, f"Saved {name} in the app's map-exports folder.")
+
+
+def _overlay(body):
+    try:
+        review = place_kml.read_kml(body)
+    except ValueError:
+        raise Refused("invalid", "Choose a readable KML (up to 8 MiB) or WiGLE CSV.") from None
+    points = []
+    skipped = sum(review.losses.get(key, 0) for key in ("null_geometry", "misaligned_track", "empty_tracks"))
+    for item in review.items:
+        for feature in getattr(item, "vertices", (item,)):
+            shape = feature.position.geometry
+            if not shape or shape.type not in ("Point", "MultiPoint", "LineString", "MultiLineString"):
+                skipped += 1
+                continue
+            locations = shape.coordinates
+            if shape.type == "Point":
+                locations = (locations,)
+            elif shape.type == "MultiLineString":
+                locations = chain.from_iterable(locations)
+            for lon, lat in locations:
+                points.append((lat, lon))
+                if len(points) > wardrive_import.POINT_LIMIT:
+                    raise Refused("invalid", f"File exceeds the {wardrive_import.POINT_LIMIT}-point limit.")
+    if not points:
+        raise Refused("invalid", "No mappable points in this KML.")
+    return dict(ok=True, format="kml", points=points, rejected=skipped,
+                message="Only point locations are shown. Other KML details are omitted.")
+
+
+def browse(call, key, analyze) -> Preview:
+    request = Staged(key)
+    with selected(call, request) as log:
+        if wardrive_import._without_leading_marks_and_blanks(log.body).startswith(b"<"):
+            data = _overlay(log.body)
+        else:
+            data = wardrive_import.import_text(log.body, wigle_only=True)
+        return _preview(log, data, request, analyze)
 
 
 def preview(call, request, analyze) -> Preview:
     with selected(call, request) as log:
         data = wardrive_import.import_file(log.path, expected=log.expected)
+    return _preview(log, data, request, analyze)
+
+
+def _preview(log, data, request, analyze):
     if not data["ok"] and data["code"] != "no_points":
         raise Refused("missing" if data["code"] == "not_found" else "conflict", data["message"])
     fmt = data["format"]
@@ -186,8 +270,7 @@ def preview(call, request, analyze) -> Preview:
 
 def analyze(call, request, actions) -> Report:
     with selected(call, request) as log:
-        data = dict(path=log.path, nodes=3 if request.nodes is None else request.nodes)
-        reply = map_logs._convert_file(data, expected=log.expected)
+        reply = log.convert(nodes=3 if request.nodes is None else request.nodes)
     summary = reply["summary"]
     summary["top_channels"] = [Channel(*pair) for pair in summary["top_channels"]]
     count = reply["count"]

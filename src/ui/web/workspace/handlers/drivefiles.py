@@ -9,6 +9,7 @@ from stat import S_ISDIR, S_ISLNK, S_ISREG
 from typing import Annotated
 from urllib.parse import quote, urlencode
 
+from src.core import wardrive_import
 from src.core.drive.board_feed import session_ports
 from src.core.drive.recorder import DriveRecorder
 from src.core.drive.service import StartKept
@@ -22,6 +23,7 @@ from ..kit.commands import (
     READ,
     TX,
     WRITES,
+    FileRef,
     Key,
     Limit,
     Need,
@@ -47,7 +49,8 @@ CHANGED = "Recording changed. Refresh and review again."
 BUSY = "It could not be opened just now. Close programs that use it and refresh."
 FORMATS = {"wigle": "WiGLE", "summary": "Summary", "csv": "CSV", "geojson": "GeoJSON",
            "kml": "KML", "gpx": "GPX", "json": "JSON", "aircraft": "Aircraft ZIP", "mesh": "Mesh ZIP"}
-RecordingId = Annotated[Key, re.compile("[0-9]{8}-[0-9]{6}(?:-[0-9]+)?"), Shown(hidden=True)]
+RECORDING = "[0-9]{8}-[0-9]{6}(?:-[0-9]+)?"
+RecordingId = Annotated[Key, re.compile(RECORDING), Shown(hidden=True)]
 
 
 @dataclass(frozen=True)
@@ -555,7 +558,21 @@ def resume(call, request: Selection) -> Resumed:
 
 
 @dataclass(frozen=True)
+class ChosenLog:
+    file: Annotated[FileRef, Limit(high=wardrive_import.TEXT_FILE_LIMIT),
+                    Shown(label="Browse for WiGLE CSV or KML")]
+
+
+@panel.query("library.browse", label="Browse…", menu=MENU, context=("grid",), roles=("operator",),
+             hosts=("webview", "qtwebengine"), needs=LOCAL, load="edit",
+             output="preview")
+def browse_log(call, request: ChosenLog) -> maplogs.Preview:
+    return maplogs.browse(call, request.file.key, analyze_log)
+
+
+@dataclass(frozen=True)
 class CheckedLog(File):
+    session: Annotated[Key, re.compile(f"{RECORDING}|staged"), Shown(hidden=True)]
     digest: Annotated[Key, re.compile("[a-f0-9]{64}"), Shown(hidden=True)]
 
 

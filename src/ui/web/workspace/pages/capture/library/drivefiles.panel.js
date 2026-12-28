@@ -1,7 +1,8 @@
 "use strict";
 
 CCPanel.arrange("library", "drivefiles", {
-  steps: ["library.recording", ["library.open", "library.snapshot", "library.trail"], "library.analyze"],
+  verifySelection: "library.browse.file",
+  steps: ["library.recording", ["library.browse", "library.open", "library.snapshot", "library.trail"], "library.analyze"],
   unknown: {
     ...Object.fromEntries(["library.saveKML", "library.saveGPX", "library.saveGeoJSON"]
       .map(id => [id, "Save unconfirmed. Check map-exports before trying again."])),
@@ -18,8 +19,10 @@ CCPanel.arrange("library", "drivefiles", {
       {offer: "library.snapshot.save"}, {offer: "library.trail.save"}]},
     {result: "library.saveTrail"},
     {result: "library.recording"},
+    {row: [{field: "library.browse.file"}]},
+    {result: "library.browse"},
     {result: "library.open"},
-    {row: [{field: "library.analyze.nodes"}, {offer: "library.open.analyze"}]},
+    {row: [{field: "library.analyze.nodes"}, {offer: "library.browse.analyze"}, {offer: "library.open.analyze"}]},
     {result: "library.analyze"},
     {row: [{offer: "library.analyze.kml"}, {offer: "library.analyze.gpx"}, {offer: "library.analyze.geojson"}]},
     {result: "library.saveKML"},
