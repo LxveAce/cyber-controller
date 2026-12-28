@@ -1,0 +1,9 @@
+{
+  "src/core/alerts/finder.py": {
+    "_Lately.add": {
+      "reason": "WORKING_STATE",
+      "counts": {"popleft": 1},
+      "why": "Finder counts the reports of the last seconds, so the time of an older report leaves the count and no reading is lost."
+    }
+  }
+}
