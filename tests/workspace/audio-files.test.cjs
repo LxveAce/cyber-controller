@@ -12,7 +12,9 @@ async function desktop(t) {
   const app = spawn("py", ["-3.12", "-m", "tests.workspace.test_parity_audio_recording"],
     {windowsHide: true, stdio: ["pipe", "pipe", "inherit"]});
   const closed = once(app, "close");
+  let browser;
   t.after(async () => {
+    await browser?.close();
     app.stdin.end();
     assert.equal((await closed)[0], 0);
   });
@@ -31,9 +33,8 @@ async function desktop(t) {
     });
     return pending;
   }
-  const browser = await chromium.launch({channel: "chrome", headless: true, args: [
+  browser = await chromium.launch({channel: "chrome", headless: true, args: [
     "--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND", "--mute-audio"]});
-  t.after(() => browser.close());
   const page = await browser.newPage({serviceWorkers: "block"});
   await page.clock.install({time: 1799999900000});
   await page.clock.pauseAt(1800000000000);
@@ -47,11 +48,11 @@ async function desktop(t) {
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin !== origin) return route.abort();
-    const path = url.pathname;
+    const path = url.pathname === "/api/work/describe" ? url.pathname + url.search : url.pathname;
     if (path === home) return route.fulfill({contentType: "text/html", body: html});
     if (Object.hasOwn(assets, path)) return route.fulfill({body: assets[path],
       contentType: path.endsWith(".css") ? "text/css" : "application/javascript"});
-    if (path === "/api/work/commands") return route.fulfill(await send({path}));
+    if (["/api/work/commands", "/api/work/describe?page=listen"].includes(path)) return route.fulfill(await send({path}));
     if (path.startsWith("/api/sdr/listen/")) {
       const {pcm, ...reply} = await send({path: path + url.search});
       return route.fulfill({...reply, body: Buffer.from(pcm, "base64")});
@@ -100,6 +101,7 @@ for (const [hz, blocks] of [[99500000, 2], [100100000, 4]]) {
     await live.getByRole("button", {name: "Start receiver · WRITES"}).click();
     await confirm();
     await pane.getByText("Ready at " + hz + " Hz", {exact: false}).waitFor();
+    await settles(page, live.getByRole("status").filter({hasText: /Receiving /}));
     const field = live.getByLabel("Frequency (Hz)");
     await field.fill(String(hz + 100000));
     assert.ok(await button(begin).isDisabled());

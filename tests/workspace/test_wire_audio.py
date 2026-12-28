@@ -228,10 +228,10 @@ def serve():
         for line in sys.stdin:
             request = json.loads(line)
             path = request["path"]
-            assert path in (HOME, INVOKE, COMMANDS) or path.startswith("/work/assets/")
+            assert path in (HOME, INVOKE, COMMANDS, "/api/work/describe?page=listen") or path.startswith("/work/assets/")
             if path == INVOKE:
                 command = request["json"]["id"]
-                assert command in (LIST, PLAY, SAVE, "listen.discover")
+                assert command in (LIST, PLAY, SAVE, "listen.discover", "listen.watch")
             response = client.open(**request)
             if path == INVOKE and command == SAVE and response.status_code == 200:
                 verify_clip(Path(folder), response.json["result"])

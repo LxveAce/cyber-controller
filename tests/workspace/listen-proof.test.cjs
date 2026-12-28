@@ -53,12 +53,12 @@ async function workspace(t, home) {
   await page.route("**/*", async route => {
     const request = route.request();
     const url = new URL(request.url());
-    const path = url.pathname;
+    const path = url.pathname === "/api/work/describe" ? url.pathname + url.search : url.pathname;
     if (url.origin !== origin) return route.abort();
     if (path === home) return route.fulfill({ contentType: "text/html", body: html });
     if (Object.hasOwn(assets, path)) return route.fulfill({ body: assets[path],
       contentType: path.endsWith(".css") ? "text/css" : "application/javascript" });
-    if (path === "/api/work/commands") return route.fulfill(await send({ path }));
+    if (["/api/work/commands", "/api/work/describe?page=listen"].includes(path)) return route.fulfill(await send({ path }));
     if (/^\/api\/sdr\/listen\/[a-f0-9]{32}\/pcm$/.test(path)) {
       const { pcm, ...reply } = await send({ path: path + url.search });
       return route.fulfill({ ...reply, body: Buffer.from(pcm, "base64") });

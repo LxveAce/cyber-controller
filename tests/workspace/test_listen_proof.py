@@ -281,7 +281,7 @@ def browser(home):
             if path == INVOKE:
                 assert message["event"]["id"].startswith(("listen.", "spectrum."))
                 reply = desk.client.post(path, headers=message["headers"], json=message["event"])
-            elif path == COMMANDS:
+            elif path in (COMMANDS, "/api/work/describe?page=listen"):
                 reply = desk.client.get(path)
             else:
                 assert re.fullmatch(r"/api/sdr/listen/[a-f0-9]{32}/pcm\?cursor=\d+", path)

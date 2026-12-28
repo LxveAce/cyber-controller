@@ -30,7 +30,7 @@ async function mount(t, hz, options = {}) {
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin !== origin) return route.abort();
-    const path = url.pathname;
+    const path = url.pathname === "/api/work/describe" ? url.pathname + url.search : url.pathname;
     if (path === home) return route.fulfill({ contentType: "text/html", body: html });
     if (Object.hasOwn(assets, path)) return route.fulfill({ body: assets[path],
       contentType: path.endsWith(".css") ? "text/css" : "application/javascript" });
@@ -39,7 +39,7 @@ async function mount(t, hz, options = {}) {
       const { pcm, ...reply } = await send({ path: path + url.search });
       return route.fulfill({ ...reply, body: Buffer.from(pcm, "base64") });
     }
-    if (path === "/api/work/commands") {
+    if (["/api/work/commands", "/api/work/describe?page=listen"].includes(path)) {
       return route.fulfill(await send({ path, headers: request.headers() }));
     }
     if (path !== "/api/work/invoke") return route.abort();
@@ -56,7 +56,8 @@ async function mount(t, hz, options = {}) {
       json.revision = -1;
     }
     if (json.id === "listen.logAudio" ||
-        (json.id === "listen.follow" && !calls.some(call => call.id === "listen.follow"))) {
+        (json.id === "listen.watch" && calls.some(c => c.id === "listen.start" && c.status === 200) &&
+          !calls.some(call => call.result?.changes?.targets.length))) {
       await send({ input: "fresh" });
     }
     const reply = await send({ path, method: request.method(), headers, json });
@@ -99,7 +100,7 @@ async function mount(t, hz, options = {}) {
     assert.equal(calls.findLast(c => c.id === "listen." + id).status, 409);
   }
   await see(String(hz));
-  await live.getByRole("status").filter({ hasText: "Receiving " + hz + " Hz." }).waitFor();
+  await settled(page, live.getByRole("status").filter({ hasText: "Receiving " + hz + " Hz." }));
   const field = live.getByLabel("Frequency (Hz)");
   await field.fill(String(hz + 100000));
   assert.ok(await button(begin).isDisabled());

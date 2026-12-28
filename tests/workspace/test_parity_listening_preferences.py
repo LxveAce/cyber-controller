@@ -158,9 +158,9 @@ def browser_session():
         for line in sys.stdin:
             data = json.loads(line)
             path = data["path"]
-            assert path in (HOME, INVOKE, COMMANDS) or path.startswith("/work/assets/")
+            assert path in (HOME, INVOKE, COMMANDS, "/api/work/describe?page=listen") or path.startswith("/work/assets/")
             if path == INVOKE:
-                assert data["json"]["id"] in ("listen.discover", READ, SAVE, PLAN)
+                assert data["json"]["id"] in ("listen.discover", "listen.watch", READ, SAVE, PLAN)
             response = desk.client.open(**data)
             print(json.dumps(dict(status=response.status_code, contentType=response.content_type,
                                   body=response.get_data(as_text=True))), flush=True)

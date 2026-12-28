@@ -10,7 +10,6 @@ const HZ = 99500000;
 async function mount(t) {
   const { first: { html, assets }, send, page } =
     await deskClient(t, "tests.workspace.test_parity_audio_recording");
-  // A receiver refresh supersedes pending workspace reviews. Advance it between commands.
   await page.clock.install({ time: 1799999900000 });
   await page.clock.pauseAt(1800000000000);
   page.setDefaultTimeout(8000);
@@ -22,7 +21,7 @@ async function mount(t) {
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin !== origin) return route.abort();
-    const path = url.pathname;
+    const path = url.pathname === "/api/work/describe" ? url.pathname + url.search : url.pathname;
     if (path === home) return route.fulfill({ contentType: "text/html", body: html });
     if (Object.hasOwn(assets, path)) return route.fulfill({ body: assets[path],
       contentType: path.endsWith(".css") ? "text/css" : "application/javascript" });
@@ -30,7 +29,7 @@ async function mount(t) {
       const { pcm, ...reply } = await send({ path: path + url.search });
       return route.fulfill({ ...reply, body: Buffer.from(pcm, "base64") });
     }
-    if (path === "/api/work/commands") return route.fulfill(await send({ path }));
+    if (["/api/work/commands", "/api/work/describe?page=listen"].includes(path)) return route.fulfill(await send({ path }));
     if (path !== "/api/work/invoke") return route.abort();
     const json = request.postDataJSON();
     if (!json.id.startsWith("listen.")) return route.abort();
@@ -118,6 +117,7 @@ test("Tune and Start recording from the menu and the palette wait for the notice
   const pane = page.getByRole("region", { name: "Audio recording", exact: true });
   await pane.getByRole("status").filter({ hasText: String(HZ) }).waitFor();
 
+  await settles(page, live.getByRole("status").filter({hasText: /Receiving /}));
   await field.fill(String(HZ + 100000));
   assert.ok(!await notice.isChecked());
   await withheld("listen.retune", /^Tune/);

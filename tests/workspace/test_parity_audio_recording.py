@@ -283,8 +283,8 @@ def serve(desk, release):
 
                 cancel.set = stop
             result = dict(status=reply.status_code, json=reply.json)
-        elif message["path"] == COMMANDS:
-            result = dict(json=desk.client.get(COMMANDS, headers=message.get("headers", {})).json)
+        elif message["path"] in (COMMANDS, "/api/work/describe?page=listen"):
+            result = dict(json=desk.client.get(message["path"], headers=message.get("headers", {})).json)
         else:
             assert re.fullmatch(r"/api/sdr/listen/[a-f0-9]{32}/pcm\?cursor=\d+",
                                 message["path"])

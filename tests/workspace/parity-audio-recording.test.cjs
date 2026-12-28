@@ -37,6 +37,7 @@ for (const hz of [99500000, 100100000]) {
     await press(begin);
     await confirm();
     await see("Recording started.");
+    await succeed("audioFiles", refresh);
     await settles(/Recording.*\.part · 1004 bytes/);
     assert.ok(await button(remove).isDisabled());
     await send({ input: "samples" });
@@ -74,6 +75,7 @@ for (const hz of [99500000, 100100000]) {
     await press(begin);
     await confirm();
     await see("Recording started.");
+    await succeed("audioFiles", refresh);
     await settles(/Recording.*\.part · 1004 bytes/);
     await send({ input: "eof" });
     await succeed("audioFiles", refresh);

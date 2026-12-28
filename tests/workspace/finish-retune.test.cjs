@@ -18,9 +18,9 @@ async function prepare(t, options = {}) {
   const status = text => live.getByRole("status").filter({ hasText: text }).waitFor();
   async function tick() {
     const follow = page.waitForResponse(reply => reply.url().endsWith("/api/work/invoke") &&
-      reply.request().postDataJSON().id === "listen.follow");
+      reply.request().postDataJSON().id === "listen.watch");
     await page.clock.fastForward(1000);
-    return (await (await follow).json()).result;
+    return (await (await follow).json()).result.changes.targets[0];
   }
   const changes = () => calls.filter(call => call.id === "listen.retune" && call.status === 200);
   const source = options.logged ? gaps : pane;
@@ -36,7 +36,7 @@ async function prepare(t, options = {}) {
   await finish.and(page.locator(":enabled")).waitFor();
   await send({ input: "samples" });
   const active = await tick();
-  assert.ok(active.record && active.recording);
+  assert.ok(active.record && active.phase === "recording");
   await status(/Receiving/);
   assert.match(await live.getByRole("status").filter({ hasText: /Receiving/ }).innerText(), /Receiving.*99500000 Hz/);
   await field.fill("99600000");
@@ -93,7 +93,7 @@ for (const withLog of [false, true]) {
     await button(pane, start).and(page.locator(":enabled")).waitFor();
     assert.ok(await button(gaps, logged).isEnabled());
     assert.equal(changes().length, 2);
-    assert.ok(calls.filter(c => c.id === "listen.follow").length >= 3);
+    assert.ok(calls.filter(c => c.id === "listen.watch").length >= 3);
     const counts = {};
     for (const call of calls) counts[call.id] = (counts[call.id] || 0) + 1;
     t.diagnostic(JSON.stringify(counts));
@@ -158,7 +158,7 @@ for (const withLog of [false, true]) {
     assert.equal(final.file?.record, request.record, JSON.stringify(final));
     assert.equal(final.file.state, "closed", final.file.says);
     await status(/Saved .*\.wav/);
-    const follow = calls.find(c => c.id === "listen.follow" && c.result?.record).result;
+    const follow = calls.find(c => c.id === "listen.watch" && c.result?.changes.targets[0]?.record).result.changes.targets[0];
     assert.equal(request.record, follow.record);
     assert.equal(request.runId, follow.runId);
     assert.deepEqual(errors, []);

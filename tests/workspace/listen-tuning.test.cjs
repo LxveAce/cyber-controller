@@ -14,7 +14,9 @@ async function workspace(t) {
     {windowsHide: true, stdio: ["pipe", "pipe", "inherit"]});
   const closed = once(server, "close");
   const lines = createInterface({input: server.stdout})[Symbol.asyncIterator]();
+  let browser;
   t.after(async () => {
+    await browser?.close();
     server.stdin.end();
     assert.equal((await closed)[0], 0);
   });
@@ -24,7 +26,7 @@ async function workspace(t) {
     return JSON.parse(line.value);
   }
   const {html, assets} = await receive();
-  const browser = await chromium.launch({channel: "chrome", headless: true, args: [
+  browser = await chromium.launch({channel: "chrome", headless: true, args: [
     "--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND",
     "--mute-audio", "--disable-audio-output"]});
   const page = await browser.newPage({serviceWorkers: "block"});
@@ -49,15 +51,15 @@ async function workspace(t) {
     const request = route.request();
     const url = new URL(request.url());
     if (url.origin !== origin) return route.abort();
-    const path = url.pathname;
+    const path = url.pathname === "/api/work/describe" ? url.pathname + url.search : url.pathname;
     if (path === home) return route.fulfill({contentType: "text/html", body: html});
     if (Object.hasOwn(assets, path)) return route.fulfill({body: assets[path],
       contentType: path.endsWith(".css") ? "text/css" : "application/javascript"});
     const pcm = path.endsWith("/pcm");
-    if (!pcm && !["/api/work/commands", "/api/work/invoke"].includes(path)) return route.abort();
+    if (!pcm && !["/api/work/commands", "/api/work/invoke", "/api/work/describe?page=listen"].includes(path)) return route.abort();
     const headers = Object.fromEntries(Object.entries(request.headers())
       .filter(([key]) => key.startsWith("x-workspace-") || key === "x-csrf-token"));
-    const message = {path: path + url.search, headers, method: request.method()};
+    const message = {path: url.pathname + url.search, headers, method: request.method()};
     if (path === "/api/work/invoke") {
       message.json = request.postDataJSON();
       if (!message.json.id.startsWith("listen.")) return route.abort();
@@ -72,7 +74,6 @@ async function workspace(t) {
     await route.fulfill(reply);
   });
   t.after(async () => {
-    await browser.close();
     assert.deepEqual(errors, []);
     assert.doesNotMatch(JSON.stringify([commands, responses]), /alpha-local|beta-local/);
   });
@@ -263,6 +264,7 @@ test("Local receiver choice, reviewed gain, live gate, buffered mono, mute and r
   await status("Topaz");
   await stop.click();
   await status("Receiver released.");
+  await live.getByText(/Receiver free/).waitFor();
 });
 
 test("Wide FM excludes squelch and distinguishes a stalled receiver from a driver failure", async t => {
@@ -282,6 +284,7 @@ test("Wide FM excludes squelch and distinguishes a stalled receiver from a drive
     }
     await status(reason);
     await status("Receiver released.");
-    assert.ok(await start.isEnabled());
+    await live.getByText(/Receiver free/).waitFor();
+    assert.ok(!await accept.isChecked() && await start.isDisabled());
   }
 });

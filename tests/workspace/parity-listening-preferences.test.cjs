@@ -14,14 +14,15 @@ async function workspace(t, ...args) {
   const server = spawn("py", ["-3.12", "-m", "tests.workspace.test_parity_listening_preferences", ...args],
     {windowsHide: true, stdio: ["pipe", "pipe", "inherit"]});
   const closed = once(server, "close");
+  let browser;
   t.after(async () => {
+    await browser?.close();
     server.stdin.end();
     assert.equal((await closed)[0], 0);
   });
   const lines = createInterface({input: server.stdout})[Symbol.asyncIterator]();
-  const browser = await chromium.launch({channel: "chrome", headless: true, args: [
+  browser = await chromium.launch({channel: "chrome", headless: true, args: [
     "--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND", "--mute-audio"]});
-  t.after(() => browser.close());
   const context = await browser.newContext({serviceWorkers: "block"});
   const errors = [], calls = [], streams = [];
   context.setDefaultTimeout(8000);
@@ -29,16 +30,16 @@ async function workspace(t, ...args) {
   await context.route("**/*", async route => {
     const request = route.request();
     const url = new URL(request.url());
-    const path = url.pathname;
+    const path = url.pathname === "/api/work/describe" ? url.pathname + url.search : url.pathname;
     if (path.includes("/pcm") || path === "/api/sdr/listen") streams.push(path);
     if (url.origin !== origin || !(path.startsWith("/work/assets/") ||
-        [home, "/api/work/commands", "/api/work/invoke"].includes(path))) return route.abort();
+        [home, "/api/work/commands", "/api/work/invoke", "/api/work/describe?page=listen"].includes(path))) return route.abort();
     const headers = Object.fromEntries(Object.entries(request.headers())
       .filter(([key]) => key.startsWith("x-workspace-") || key === "x-csrf-token"));
     const data = {method: request.method(), path, headers};
     if (path === "/api/work/invoke") {
       data.json = request.postDataJSON();
-      calls.push(data.json);
+      if (data.json.id !== "listen.watch") calls.push(data.json);
       if (!data.json.id.startsWith("listen.")) return route.abort();
     }
     server.stdin.write(JSON.stringify(data) + "\n");

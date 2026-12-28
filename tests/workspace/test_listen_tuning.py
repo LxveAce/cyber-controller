@@ -282,7 +282,7 @@ def browser_session():
             data = json.loads(line)
             path = data["path"]
             pcm = re.fullmatch(r"/api/sdr/listen/[a-f0-9]{32}/pcm\?cursor=[0-9]+", path)
-            assert path in (COMMANDS, INVOKE) or pcm
+            assert path in (COMMANDS, INVOKE, "/api/work/describe?page=listen") or pcm
             if path == INVOKE:
                 assert data["json"]["id"].startswith("listen.")
             reply = desk.client.open(**data)

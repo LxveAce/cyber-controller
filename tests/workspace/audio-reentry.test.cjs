@@ -449,3 +449,25 @@ test("after a lost read, dim the list, keep Stop, retry and preserve the edit", 
   assert.equal(calls("discover").length, 1);
   assert.deepEqual(errors, []);
 });
+
+test("losing operator access silences playback but leaves the exact Stop in reach", async t => {
+  const {page, begin, calls, button, live, notice, requests, errors} = await desk(t);
+  const run = await begin();
+  const mono = () => requests.filter(path => path.endsWith("/pcm")).length;
+  assert.ok(mono() > 0);
+  assert.ok(await page.evaluate(() => {
+    const [boot] = JSON.parse(document.getElementById("workspace-config").textContent);
+    return workspace.update({documentId: boot.documentId, revision: boot.revision + 1,
+      role: "viewer", denied: true});
+  }));
+  await live.getByText(/Reconnect to check/).waitFor();
+  assert.ok(!await notice.isChecked());
+  const count = mono();
+  await button("Stop receiver").tap();
+  await live.getByText(/Receiver released/).waitFor();
+  assert.equal(mono(), count);
+  assert.deepEqual(calls("halt").map(row => row.request), [{runId: run, decoder: false}]);
+  assert.equal(calls("discover").length, 1);
+  assert.equal(calls("start").length, 2);
+  assert.deepEqual(errors, []);
+});

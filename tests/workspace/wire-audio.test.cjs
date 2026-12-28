@@ -39,9 +39,10 @@ test("Listen reads, plays and saves only the reviewed range in the signed-in she
   });
   await page.route("**/*", async route => {
     const req = route.request();
-    const {origin: host, pathname: path} = new URL(req.url());
+    const {origin: host, pathname, search} = new URL(req.url());
+    const path = pathname === "/api/work/describe" ? pathname + search : pathname;
     if (host !== origin || !(path.startsWith("/work/assets/") ||
-        [home, "/api/work/commands", "/api/work/invoke"].includes(path))) return route.abort();
+        [home, "/api/work/commands", "/api/work/invoke", "/api/work/describe?page=listen"].includes(path))) return route.abort();
     const headers = Object.fromEntries(Object.entries(req.headers())
       .filter(([key]) => key.startsWith("x-workspace-") || key === "x-csrf-token"));
     const input = {path, method: req.method(), headers};
@@ -53,7 +54,7 @@ test("Listen reads, plays and saves only the reviewed range in the signed-in she
       assert.ok(!line.done);
       const reply = JSON.parse(line.value);
       if (path === "/api/work/commands") registry = JSON.parse(reply.body);
-      if (input.json && input.json.id !== "listen.discover") {
+      if (input.json && !["listen.discover", "listen.watch"].includes(input.json.id)) {
         posts.push({headers, event: input.json, code: reply.status, body: JSON.parse(reply.body)});
       }
       await route.fulfill(reply);
@@ -95,6 +96,7 @@ test("Listen reads, plays and saves only the reviewed range in the signed-in she
       await status.elementHandle()));
     return body.result;
   }
+  await page.locator(".ws-raw-toggle").click();
   await page.keyboard.press("F10");
   for (const name of ["Tools", "Capture", "Listen", "List recordings"]) {
     await page.getByRole("menuitem", {name, exact: true}).focus();
@@ -151,7 +153,8 @@ test("Listen reads, plays and saves only the reviewed range in the signed-in she
   assert.equal((await check(play, 9)).missing, null);
   remote = true;
   for (const control of [button("List recordings"), button("Play selection"), exportButton]) {
-    const denied = page.waitForResponse(response => response.url().endsWith("/api/work/invoke"));
+    const denied = page.waitForResponse(response => response.url().endsWith("/api/work/invoke") &&
+      response.request().postDataJSON().id !== "listen.watch");
     await control.click();
     assert.equal((await denied).status(), 403);
     await status.filter({hasText: /Refused/}).waitFor();
@@ -164,7 +167,8 @@ test("Listen reads, plays and saves only the reviewed range in the signed-in she
   await button("List recordings").click();
   await status.filter({hasText: "1 unavailable"}).waitFor();
   assert.equal(JSON.parse(await raw.textContent()).withheld, 1);
-  const stale = page.waitForResponse(response => response.url().endsWith("/api/work/invoke"));
+  const stale = page.waitForResponse(response => response.url().endsWith("/api/work/invoke") &&
+      response.request().postDataJSON().id !== "listen.watch");
   await exportButton.click();
   assert.equal((await stale).status(), 409);
   assert.equal(posts.length, 14);
