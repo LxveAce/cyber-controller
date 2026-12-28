@@ -184,6 +184,8 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - STOP ALL now prevents pending LoRa messages, Wi-Fi sweeps, board commands and board scans from starting. You can still send a stop or disarm a board. A line of one to three Ctrl+C presses goes out without a line ending.
 - When the app cannot confirm that a flash tool exited, the result now says the board's contents are unknown and warns if the tool may still hold the port.
 - Settings names unreadable choices and uses their defaults. If the encryption choice is damaged, new macros require the access gate until you choose again.
+- Reset settings now warns that it clears alert lists, the drive ignore list and LoRa networks. It also tells you that your Bluetooth history storage choice stays.
+- If another program holds a damaged settings file open, the app shows the system's reason without exposing the file path.
 
 ## [2.1.0-beta.3] (2026-12-16)
 
