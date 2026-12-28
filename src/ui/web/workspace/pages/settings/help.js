@@ -346,45 +346,20 @@
 
   function mount(host, context) {
     let destroy = render(host, context);
-    const doc = host.ownerDocument;
-    const win = doc.defaultView;
-    // Consume the in-page address before the tab router restores the document.
-    const fromDock = win.location.hash === "#report-history";
-    if (fromDock) win.history.replaceState(win.history.state, "", win.location.pathname + win.location.search);
-    const focusHistory = () => {
-      const scope = doc.querySelector('[data-family="terminal.exclude"] input');
-      scope?.focus();
-      scope?.scrollIntoView({block: "center"});
-    };
-    const history = () => { if (win.location.hash === "#report-history") focusHistory(); };
-    // The shell mounts the described form after the reference topics.
-    const mounted = new MutationObserver(() => {
-      const first = doc.querySelector('[data-family="help.report"] [value="none"]');
-      if (!first) return;
-      mounted.disconnect();
-      const note = doc.querySelector('[data-family="help.report"] [data-field="note"]');
-      note.spellcheck = false;
-      note.autocomplete = "off";
-      first.checked = true;
-      first.dispatchEvent(new Event("change", {bubbles: true}));
-      if (fromDock) focusHistory();
-    });
-    mounted.observe(host.parentElement, {childList: true, subtree: true});
-    doc.defaultView.addEventListener("hashchange", history);
+    const report = host.ownerDocument.defaultView.CCProblemReport?.(host.parentElement);
     return {
       beside: true,
       update(next) {
         if (!destroy || next.documentId !== context.documentId ||
             !Number.isSafeInteger(next.revision) || next.revision <= context.revision) return false;
-        doc.querySelector('[data-family="help.report"] [data-field="note"]')?.dispatchEvent(new Event("input", {bubbles: true}));
+        report?.update();
         destroy();
         context = { ...context, ...next };
         destroy = render(host, context);
         return true;
       },
       destroy() {
-        mounted.disconnect();
-        doc.defaultView.removeEventListener("hashchange", history);
+        report?.destroy();
         destroy?.();
         destroy = null;
       }

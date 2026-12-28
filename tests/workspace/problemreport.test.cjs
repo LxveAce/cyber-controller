@@ -59,6 +59,8 @@ test("only verified report bytes can be copied or downloaded in the originating 
   const report = panel.getByRole("region", {name: "Full diagnostics report"});
   const checked = panel.getByRole("checkbox", {name: /reviewed/});
   await input.waitFor();
+  assert.equal(await input.evaluate(el => el.spellcheck), false);
+  assert.equal(await input.getAttribute("autocomplete"), "off");
   assert.ok(await page.locator(".ws-help").isVisible());
   assert.ok(await panel.locator('input[value="none"]').isChecked());
   assert.match(await panel.innerText(), /names, addresses, keys and positions/);
@@ -247,6 +249,38 @@ test("edits discard late previews, damaged replies cannot deliver and STOP cance
     assert.equal(await page.locator(".report-delivery > *").count(), 0);
   }
   await checkPrivacy(revised);
+  assert.deepEqual(errors, []);
+});
+
+test("a document revision retires the report without losing the draft", async t => {
+  const {page, errors} = await open(t, {path, server});
+  const input = page.locator('[data-field="note"]');
+  await input.fill(note);
+  await page.locator('button[data-command="help.report"]').click();
+  const preview = page.getByRole("region", {name: "Full diagnostics report"});
+  await preview.waitFor();
+  assert.ok(await page.evaluate(() => {
+    const [boot] = JSON.parse(document.querySelector("#workspace-config").textContent);
+    return workspace.update({documentId: boot.documentId, revision: boot.revision + 1});
+  }));
+  assert.ok(!await preview.isVisible());
+  assert.equal(await input.inputValue(), note);
+  assert.deepEqual(errors, []);
+});
+
+test("the offline dock link still focuses history after reload", async t => {
+  const {page, invokes, errors} = await open(t, {path, server});
+  await page.context().setOffline(true);
+  await page.getByRole("tab", {name: "Terminal", exact: true}).click();
+  await page.getByRole("link", {name: /Exclude earlier serial lines/}).click();
+  const field = page.locator('input[value="all_ports"]');
+  for (const reload of [false, true]) {
+    if (reload) await page.reload();
+    await page.waitForFunction(() => document.activeElement.value === "all_ports");
+    assert.ok(!await page.evaluate(() => navigator.onLine));
+    assert.ok(!await field.isChecked());
+  }
+  assert.ok(!invokes.some(entry => entry.id === "terminal.exclude"));
   assert.deepEqual(errors, []);
 });
 

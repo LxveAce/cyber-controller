@@ -55,6 +55,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 ### Fixed
 
 - Workspace tables no longer widen the page when you shrink the window or switch panes.
+- The Terminal link to exclude earlier serial lines now focuses the history field even when Help is already open. Reloading keeps that field in focus.
 - If a page clears a command's inputs while the palette or a menu is open, choosing the command now shows the page's instructions for completing it.
 - In the older views, the latest tab link opens when the last dialog closes. Choosing another tab in Simple mode cancels a pending Pro tab link.
 - Changing the web password now also disconnects a page that is still signing in at that moment.
