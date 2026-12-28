@@ -13,12 +13,12 @@ import ntpath
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, fields, is_dataclass, replace
-from types import MappingProxyType
+from types import MappingProxyType, ModuleType
 from typing import Literal
 
 from src.core import flash_core
 from src.core.backends.sd_backend import DriveTarget
-from src.core.firmware.backend import Asked, Backend, Planned, Program, backends
+from src.core.firmware.backend import Asked, Backend, Planned, Program
 from src.core.firmware.outcome import Refused
 from src.core.firmware.registry import LoadError, Registry
 from src.core.firmware.request import (
@@ -331,14 +331,14 @@ def resolve(request: Request, known: Known) -> Plan | Refused:
         how = profile.how_for(board)
         build = _choose(job.build, chip, profile, known.release)
         if isinstance(build, Build) and build.backend not in ("", how.with_):
-            how = How(build.backend, backends()[build.backend].options())
+            how = How(build.backend, _module_of(build.backend).BACKEND.options())
     else:
         name = "sd" if isinstance(request.target, OnDrive) else "esptool"
-        how = How(name, backends()[name].options())
+        how = How(name, _module_of(name).BACKEND.options())
         build = (_image_named(job, known.release) if isinstance(job, PiImage)
                  else None if isinstance(job, (Backup, Erase)) else known.file)
 
-    record = backends()[how.with_]
+    record = _module_of(how.with_).BACKEND
     if unsaid := _to_confirm(request, record, build):
         return unsaid
     if isinstance(job, Firmware) and job.pre_backup and record.name != "esptool":
@@ -403,12 +403,18 @@ def dry_run(request: Request, registry: Registry, *, board: BoardRead | None = N
             "try_mode": answer.try_mode, "chip": answer.chip}
 
 
-def _made(record: Backend, asked: Asked) -> Planned | Refused:
+def _module_of(name: str) -> ModuleType:
+    """The module of the backend called *name*, as the package lists it. ``backends()`` also looks
+    in the folder for one that is not listed, and a plan opens no folder. The registry was read
+    through that look."""
     # Each module of the package imports this one.
     from src.core.firmware import backends as package
 
-    module = next(each for each in package.BACKENDS if each.BACKEND.name == record.name)
-    planner = getattr(module, _PLANNERS[type(asked.job)], None)
+    return next(module for module in package.BACKENDS if module.BACKEND.name == name)
+
+
+def _made(record: Backend, asked: Asked) -> Planned | Refused:
+    planner = getattr(_module_of(record.name), _PLANNERS[type(asked.job)], None)
     if planner is None:
         return Refused(f"Nothing was written. The app has no plan for this job with "
                        f"{record.label} yet.", "no plan", chip=asked.chip)

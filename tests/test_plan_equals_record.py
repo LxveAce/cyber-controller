@@ -16,6 +16,7 @@ import os
 import re
 import socket
 import subprocess
+import sys
 from dataclasses import fields, is_dataclass, replace
 from functools import cache
 from pathlib import Path
@@ -593,7 +594,6 @@ def test_a_dry_run_opens_nothing(monkeypatch, held):
     request, known = _marauder(mode="app", read=held)
     refused, _known = _marauder("no_such.bin", read=held)
     facts = {"board": known.board, "release": known.release, "programs": known.programs}
-    expected = resolve(request, known)
 
     def opened(*_args, **_kwargs):
         raise _Opened
@@ -613,9 +613,44 @@ def test_a_dry_run_opens_nothing(monkeypatch, held):
         not_told = dry_run(refused, known.registry, **facts)
     finally:
         monkeypatch.undo()
+    expected = resolve(request, known)
     assert told == {"refused": False, **expected.describe(), "digest": expected.digest()}
     assert not_told["refused"] and not_told["choose_from"][0]["label"]
     json.dumps((told, not_told))
+
+
+#: What a process does that has just started: it plans, and each thing that Python tells its audit
+#: hooks of the plan is printed. No hook is told of a lookup that a cache of this test run has
+#: already answered, so it is a process of its own.
+A_FIRST_PLAN = """
+import json, sys
+from src.core.firmware import backend, plan, registry
+from src.core.firmware.request import Backup, Firmware, OnPort, ask
+from src.core.resources import resource_path
+
+firmwares = registry.load(resource_path("src", "config", "profiles"))
+backend.backends.cache_clear()
+known = {
+    "board": plan.BoardRead("esp32", 4),
+    "release": plan.Release((plan.Build("one.bin", "esp32", url="https://github.com/a/one.bin"),)),
+    "programs": {"esptool": backend.Program(("python", "-m", "esptool"), "bundled", "5.3.0")}}
+seen, watch, refused = [], True, []
+sys.addaudithook(lambda event, args: watch and seen.append(event))
+for job in (Firmware("marauder"), Backup()):
+    told = plan.dry_run(ask(job, OnPort("COM7"), work_id="w1"), firmwares, **known)
+    refused.append(told["refused"])
+watch = False
+assert refused == [False, True], refused
+looked = ("open", "import", "os.", "socket.", "subprocess.", "winreg.", "ctypes.", "glob.")
+print(json.dumps([event for event in seen if event.startswith(looked)]))
+"""
+
+
+def test_the_first_dry_run_of_a_process_opens_nothing():
+    done = subprocess.run([sys.executable, "-c", A_FIRST_PLAN], cwd=Path(__file__).parents[1],
+                          capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == []
 
 
 @pytest.mark.parametrize("packaged", [False, True])
