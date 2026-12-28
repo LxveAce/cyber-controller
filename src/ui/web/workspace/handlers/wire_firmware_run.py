@@ -17,6 +17,7 @@ from urllib.parse import urlencode
 
 from flask import abort, current_app, make_response
 
+from src.core import backup as flash_backups
 from src.core import firmware_files, flash_backends, flash_badges, flash_core
 from src.core.device_manager import usb_identity
 from src.protocols import resolve_protocol_name
@@ -475,7 +476,7 @@ def bind(services):
 
     def backup_class(call):
         label = call.request["label"]
-        if len(label) <= 80 and label.isprintable():
+        if len(label) <= 80 and flash_backups.printable_label(label):
             return {"WRITES"}, set()
         return set(), set()
 

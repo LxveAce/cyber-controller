@@ -229,13 +229,29 @@ test("choose a board and a build, read the board, and start a reviewed flash tha
   assert.deepEqual(errors, []);
 });
 
+test("a board reload keeps the cursor in the backup label", async t => {
+  const {page, board} = await jobs(t);
+  await board.selectOption("USB-A");
+  const label = page.getByLabel("Backup label (optional)");
+  await label.fill("Before update");
+  await label.press("Home");
+  const old = await board.locator("option", {hasText: "USB-A"}).elementHandle();
+  // Refresh without a pointer press that would move focus to the button itself.
+  await page.getByRole("button", {name: "Reload boards and firmware"}).evaluate(button => button.click());
+  await page.waitForFunction(option => !option.isConnected, old);
+  assert.ok(await label.evaluate(input => input === document.activeElement));
+  await page.keyboard.type("Lab: ");
+  assert.equal(await label.inputValue(), "Lab: Before update");
+});
+
 test("a backup label survives reload, choice and restore review", async t => {
   const {app, page, board, posts, errors} = await jobs(t);
   const label = page.getByLabel("Backup label (optional)");
   assert.equal(await label.count(), 1);
   assert.equal(await label.getAttribute("maxlength"), "80");
   await board.selectOption("USB-A");
-  await label.fill("Before field update");
+  const name = "Before field update";
+  await label.fill(name);
   for (const width of [390, 1280]) {
     await page.setViewportSize({width, height: 900});
     await label.evaluate(el => el.scrollIntoView({block: "center"}));
@@ -245,10 +261,12 @@ test("a backup label survives reload, choice and restore review", async t => {
       await page.screenshot({path: process.env.LABEL_PROOF + "/label-" + width + ".png"});
     }
   }
+  const longLabel = name.padEnd(80, "W");
+  await label.fill(longLabel);
   await page.getByRole("button", {name: /^Backup ·/}).tap();
   const dialog = page.getByRole("dialog");
   await dialog.waitFor();
-  assert.equal(posts.at(-1).event.request.label, "Before field update");
+  assert.equal(posts.at(-1).event.request.label, longLabel);
   await dialog.getByRole("button", {name: "Confirm"}).tap();
   await page.getByRole("status", {name: "Firmware work"}).filter({hasText: "Started backup"}).waitFor();
   assert.equal(await app.request({waitForBackup: true}), true);
@@ -262,7 +280,15 @@ test("a backup label survives reload, choice and restore review", async t => {
   await page.getByRole("button", {name: /^Restore backup/}).focus();
   await page.keyboard.press("Enter");
   await dialog.waitFor();
-  assert.match(await dialog.innerText(), /Before field update/);
+  assert.ok((await dialog.innerText()).includes(longLabel));
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({width, height: 900});
+    if (process.env.LABEL_PROOF) {
+      await page.screenshot({path: process.env.LABEL_PROOF + "/restore-" + width + ".png"});
+    }
+    assert.ok(await dialog.evaluate(box => [box, ...box.querySelectorAll("pre")].every(
+      node => node.scrollWidth <= node.clientWidth + 1)), "Review overflows at " + width);
+  }
   assert.deepEqual(errors, []);
 });
 

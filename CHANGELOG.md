@@ -8,7 +8,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - Reset settings in Preferences keeps upload keys, scanner boards, receiver corrections, LoRa names and the RuView connection. Check what changes before confirming, including encryption for new macros.
 - Macros opens the existing recorder in Operate. The unavailable Start Macro shortcut is gone.
 
-- Name a board backup in Firmware Jobs. Files and Restore show the label alongside the saved copy.
+- Name a board backup in Firmware Jobs. Files, Restore and `--list-backups` show the label. The activity log records the SHA-256 of labeled backups on restore and deletion.
 
 - Searching a running firmware job keeps your reading position as new lines arrive.
 

@@ -404,6 +404,15 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
         status = flash_backups.check(name)
         return jsonify({"status": status}), 404 if status == "missing" else 200
 
+    def backup_details(name: str, path: str, saved: dict) -> dict:
+        if flash_core.valid_sha256(saved.get("sha256")):
+            return {"sha256": saved["sha256"]} if saved.get("label") else {"name": name}
+        # Deletion also accepts old files without a usable record. Their names may contain labels.
+        try:
+            return {"sha256": flash_core._sha256_file(path)}
+        except OSError:
+            return {"unreadable": True}
+
     @app.route("/api/backups/<name>", methods=["DELETE"])
     @requires_auth
     @requires_csrf
@@ -412,13 +421,17 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
         """Remove one backup from the store, with its record. One that the system does not let
         go of stays, and the answer says that it is in use."""
         asked_here(local_only, behind_proxy, "A board backup is deleted")
+        path = flash_backups.path_of(name)
+        if path is None:
+            return jsonify({"error": f"There is no backup called {name}."}), 404
+        details = backup_details(name, path, flash_backups.record_of(path))
         try:
             deleted = flash_backups.delete(name)
         except flash_backups.NotDeleted as why:
             return jsonify({"error": str(why)}), 409
         if not deleted:
             return jsonify({"error": f"There is no backup called {name}."}), 404
-        audit("backup_delete", user=session.get("user"))
+        audit("backup_delete", user=session.get("user"), **details)
         return jsonify({"deleted": name})
 
     @app.route("/api/restore", methods=["POST"])
@@ -434,11 +447,12 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
         if wrong:
             return wrong
         name = str(data.get("name", ""))
-        if flash_backups.path_of(name) is None:
+        path = flash_backups.path_of(name)
+        if path is None:
             return jsonify({"error": f"There is no backup called {name}."}), 404
         # The backup the request was made on: the one it names by its SHA-256, or the one its
         # record names now. A backup put in its place, with a record of its own, is not written.
-        saved = next((row for row in flash_backups.known() if row.get("name") == name), {})
+        saved = flash_backups.record_of(path)
         sha256, wrong = reviewed_bytes(data, saved.get("sha256") or "")
         if wrong:
             return wrong
@@ -450,7 +464,7 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
         if wrong:
             return wrong
         target = _ImageTarget(same, sha256)
-        audit("restore", user=session.get("user"), port=port)
+        audit("restore", user=session.get("user"), port=port, **backup_details(name, path, saved))
         speed = baud()
         return started(
             "restore_progress", port, "restore",

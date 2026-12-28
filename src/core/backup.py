@@ -14,6 +14,7 @@ does as a folder of the app's own is ``kept_files``.
 from __future__ import annotations
 
 import os
+import sys
 import time
 from typing import Callable, Optional
 
@@ -109,6 +110,14 @@ def delete(name: str, *, guard: Callable[[], None] | None = None) -> bool:
     return _STORE.delete(name, ".meta", guard=guard)
 
 
+def record_of(path: str) -> dict:
+    """Read the sidecar of one backup, treating undecodable text as a missing record."""
+    try:
+        return _read_meta(path)
+    except UnicodeError:
+        return {}
+
+
 def list_backups(backup_dir: Optional[str] = None):
     """Return list of available backup files with metadata. A backup that is deleted while the
     list is made is left out of it."""
@@ -127,10 +136,7 @@ def list_backups(backup_dir: Optional[str] = None):
             size = os.path.getsize(path)
         except OSError:
             continue
-        try:
-            meta = _read_meta(path)
-        except UnicodeError:
-            meta = {}
+        meta = record_of(path)
         # A sidecar cannot change which file this entry names.
         meta.update(file=f, path=path, size=size)
         backups.append(meta)
@@ -234,8 +240,13 @@ def verify_backup_cli(backup_path: str) -> int:
     return 0 if r["status"] == "ok" else 1
 
 
+def printable_label(label: str) -> bool:
+    """Joined emoji have a zero-width joiner between printable characters."""
+    return not label or all(part and part.isprintable() for part in label.split("\u200d"))
+
+
 def list_backups_cli(backup_dir: Optional[str] = None) -> int:
-    """``--list-backups`` prints ASCII names and sidecar metadata from *backup_dir* or
+    """``--list-backups`` prints names and sidecar metadata from *backup_dir* or
     the default folder and exits 0. Use ``--verify-backup <path>`` separately to avoid
     rehashing every file.
     """
@@ -251,6 +262,11 @@ def list_backups_cli(backup_dir: Optional[str] = None) -> int:
         sha = r.get("sha256", "")
         sha_disp = (sha[:16] + "...") if sha else "(no sha256 recorded)"
         print(f"  {r['file']}")
+        if label := r.get("label"):
+            # Older records may contain terminal controls or text this console cannot encode.
+            text = label if printable_label(label) else ascii(label)[1:-1]
+            encoding = sys.stdout.encoding or "utf-8"
+            print("    label=" + text.encode(encoding, "backslashreplace").decode(encoding))
         print(f"    chip={r.get('chip', '?')}  size={mb:.2f} MB{caveat}  "
               f"taken={r.get('timestamp', '?')}  sha256={sha_disp}")
     print("  (run  cyber-controller --verify-backup <path>  to check a backup's integrity)")

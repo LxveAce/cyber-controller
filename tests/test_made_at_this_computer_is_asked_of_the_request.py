@@ -936,7 +936,7 @@ ENDPOINTS = [
      (sd_backend, "discover_images")),
     ("api_backup_check", "POST", "/api/backups/check", {"json": {"name": "kept.bin"}},
      (backup, "path_of")),
-    ("api_backup_delete", "DELETE", "/api/backups/kept.bin", {}, (backup, "delete")),
+    ("api_backup_delete", "DELETE", "/api/backups/kept.bin", {}, (backup, "path_of")),
     ("api_restore", "POST", "/api/restore",
      {"json": {"port": PORT, "name": "kept.bin", "confirm": True}},
      (DeviceManager, "list_devices")),

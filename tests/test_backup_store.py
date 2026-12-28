@@ -5,6 +5,7 @@ port.
 from __future__ import annotations
 
 import hashlib
+import io
 import os
 import shutil
 import time
@@ -64,6 +65,29 @@ def test_the_command_line_lists_the_store_when_it_is_given_no_folder(capsys):
 
     said = capsys.readouterr().out
     assert f"1 backup(s) in {backup.folder()}" in said and "chip=esp32s3" in said
+
+
+def test_the_command_line_prints_a_label_only_for_the_backup_that_has_one(capsys):
+    a_backup("a.bin", label="Before field update")
+    a_backup("b.bin", label="")
+
+    assert backup.list_backups_cli() == 0
+
+    said = capsys.readouterr().out
+    assert said.count("label=") == 1
+    assert said.index("a.bin") < said.index("label=Before field update") < said.index("b.bin")
+
+
+def test_a_label_on_a_limited_terminal_never_runs_escape_sequences(monkeypatch):
+    a_backup(label="Lab \U0001f527\x1b[31m")
+    output = io.TextIOWrapper(io.BytesIO(), encoding="ascii")
+    monkeypatch.setattr("sys.stdout", output)
+
+    assert backup.list_backups_cli() == 0
+
+    output.seek(0)
+    said = output.read()
+    assert "label=Lab " in said and "\x1b" not in said
 
 
 def test_a_folder_ending_in_bin_is_not_a_backup():

@@ -478,7 +478,34 @@ def test_the_backups_are_listed_and_one_can_be_deleted(rig):
 
     assert gone.status_code == 200 and gone.get_json() == {"deleted": "a.bin"}
     assert [row["name"] for row in r.client.get("/api/backups").get_json()["backups"]] == ["b.bin"]
-    assert r.records.made == [("backup_delete", {"user": "admin"})]
+    assert r.records.made == [("backup_delete", {"user": "admin", "name": "a.bin"})]
+
+
+def test_deleting_a_labeled_backup_records_its_digest_without_its_name(rig):
+    name = kept("esp32_FieldSample.bin", label="FieldSample")
+    digest = backup.known()[0]["sha256"]
+    r = rig()
+
+    gone = r.client.delete(f"/api/backups/{name}", headers=TOKEN)
+
+    assert gone.status_code == 200
+    assert r.records.made == [("backup_delete", {"user": "admin", "sha256": digest})]
+
+
+@pytest.mark.parametrize("record", ["missing", "damaged"])
+def test_delete_identifies_an_old_backup_even_if_its_record_cannot_be_used(rig, record):
+    name = "esp32_FieldSample.bin"
+    path = Path(backup.folder(), name)
+    path.write_bytes(b"old backup")
+    digest = flash_core._sha256_file(str(path))
+    if record == "damaged":
+        Path(str(path) + ".meta").write_text("sha256=FieldSample\n", encoding="utf-8")
+    r = rig()
+
+    gone = r.client.delete(f"/api/backups/{name}", headers=TOKEN)
+
+    assert gone.status_code == 200
+    assert r.records.made == [("backup_delete", {"user": "admin", "sha256": digest})]
 
 
 @pytest.mark.parametrize("name", ["no-such.bin", "a.bin.meta", "..%5Ca.bin", "a"])
@@ -546,6 +573,7 @@ def test_network_request_cannot_make_list_or_delete_backups(rig, monkeypatch, lo
 
     with monkeypatch.context() as held:
         held.setattr(backup, "known", no_store_access)
+        held.setattr(backup, "path_of", no_store_access)
         held.setattr(backup, "delete", no_store_access)
         answers = [
             r.client.post("/api/backup", json={"port": PORT}, headers=TOKEN,
@@ -613,7 +641,7 @@ def test_a_restore_that_is_meant_goes_through(rig):
         "chip": "esp32", "stopped": "",
         "wrote": True, "verified": True}
     assert r.engine.asked == [("restore", PORT, "kept.bin", 921600)]
-    assert r.records.made == [("restore", {"user": "admin", "port": PORT})]
+    assert r.records.made == [("restore", {"user": "admin", "port": PORT, "name": "kept.bin"})]
 
 
 def test_restore_keeps_labels_in_older_filenames_out_of_the_job_log(rig):
@@ -626,6 +654,8 @@ def test_restore_keeps_labels_in_older_filenames_out_of_the_job_log(rig):
     for event in events:
         assert "FieldSample" not in event["message"] + event["masked"]
         assert "ESP32-S3" in event["masked"]
+    digest = backup.known()[0]["sha256"]
+    assert r.records.made == [("restore", {"user": "admin", "port": PORT, "sha256": digest})]
 
 
 def test_a_restore_that_wrote_nothing_says_so(rig):

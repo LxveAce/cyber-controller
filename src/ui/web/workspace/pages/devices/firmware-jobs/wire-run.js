@@ -51,6 +51,13 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
   root.dataset.workspace = "";
   root.dataset.theme = host.closest("[data-theme]")?.dataset.theme || "dark";
   root.className = "firmware-jobs";
+  // The workspace mounts command reviews outside the Jobs panel.
+  add(root, "style", `
+    body:has(#document .firmware-jobs) > dialog[open] > pre {
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+  `);
   const body = add(root, "div", "", "fj-inset");
   const top = add(body, "div", "", "fj-line");
   const reload = add(top, "button", "Reload boards and firmware");
@@ -250,7 +257,7 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
       [BUILDS, lookup], ...buttons]) {
       const reason = why(id);
       control.disabled = !!reason;
-      if (id === BACKUP) label.disabled = !!reason;
+      if (id === BACKUP && pending !== LOOK) label.disabled = !!reason;
       control.title = reason;
       if (reason) delete context.requests[id];
       else context.requests[id] = id === LOOK ? {} : request(id);

@@ -303,6 +303,33 @@ def test_backup_label_is_optional_bounded_and_private(caplog):
         assert "FieldSample" not in str(desk.audit.mock_calls) + caplog.text
 
 
+def test_backup_label_accepts_a_joined_emoji():
+    label = "Before update \U0001f469\u200d\U0001f527"
+    with desktop() as desk:
+        _, _, started = reviewed(desk, run.BACKUP, port="USB-A", label=label)
+        assert started.status_code == 200
+        assert finished(desk) == [("backup", "USB-A")]
+        assert backup.known()[0]["label"] == label
+
+
+def test_a_label_change_while_writing_the_restore_review_refuses_the_review():
+    with desktop() as desk:
+        kept_backup(label="Before update")
+        read = run._read
+
+        def relabel_after_listing(endpoint, *args, **query):
+            result = read(endpoint, *args, **query)
+            if endpoint == "api_backups":
+                kept_backup(label="After update")
+            return result
+
+        with patch.object(run, "_read", relabel_after_listing):
+            review = ask(desk, run.RESTORE, **requests()[run.RESTORE])()
+        assert review.status_code == 409
+        assert "decision" not in review.json
+        assert desk.engine.asked == []
+
+
 def test_restore_reviews_the_current_label_and_keeps_it_out_of_logs(caplog):
     with desktop() as desk:
         name = "esp32_OldName.bin"
