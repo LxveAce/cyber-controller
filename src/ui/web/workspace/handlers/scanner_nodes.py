@@ -15,6 +15,7 @@ from src.ui.web.scanners_api import firmware
 
 from ..kit.commands import (
     ERASES,
+    STOP,
     TX,
     WRITES,
     Key,
@@ -24,22 +25,26 @@ from ..kit.commands import (
     Panel,
     Refused,
     Reply,
+    Secret,
     Shown,
     Subject,
     Text,
     Uncertain,
 )
+from ..kit.dispatch import fixed_view
 
 boards = Panel("scanner-nodes", "boards", "Boards and ports", above="node-stats")
+files = Panel("scanner-nodes", "scanner-files", "Check scanner firmware", above="node-stats",
+              note="Check a local folder against the expected builds. This does not install firmware "
+              "or verify what is on a board. First installation in Firmware jobs erases settings.")
 MENU = ("Tools", "Devices", "Scanner nodes")
+RUN = ("Run", "Devices", "Scanner nodes")
 LOCAL = (Need("local", "Local access required."),)
 BOARD = re.compile("[0-9a-f]{12}")
 HIDDEN = Shown(hidden=True)
 UNAVAILABLE = "Scanner service unavailable."
 NOT_READY = "Wait for the board to be ready."
-WAITING = ("identify", "stop", "restart", "make", "admit", "pair",
-           "close-pairing", "check", "unpair", "forget", "folder")
-BLOCKED = "Not available in this build. No installed handler."
+WIRED_STOP = "Connect the board by USB to stop it. A hub cannot relay Stop."
 KINDS = {
     "text": "Other text, such as a board's start messages.",
     "damaged": "A bad cable, a wrong speed or a cut line.",
@@ -121,13 +126,11 @@ class LightRow:
 
 
 @dataclass(frozen=True)
-class Waiting:
-    id: str
-    control: Offer
-
-
-@dataclass(frozen=True)
 class Detail:
+    board: str
+    identify: Annotated[Offer | None, Shown(empty="")]
+    stop: Annotated[Offer | None, Shown(empty="")]
+    restart: Annotated[Offer | None, Shown(empty="")]
     model: str
     chip: str
     flash: Annotated[int | None, Shown(unit="MB", empty=UNKNOWN)]
@@ -145,7 +148,6 @@ class Detail:
     lights: list[LightRow]
     bluetooth: Offer
     remove: Annotated[Offer | None, Shown(empty="Not saved.")]
-    waiting: Annotated[list[Waiting], Shown(label=BLOCKED, empty="")]
 
 
 @dataclass(frozen=True)
@@ -233,14 +235,17 @@ def _detail(call, registry, node, stats, link, operator):
         lines.append(Line(key, name, count, meaning))
     health = node.health
     reported = health.last_sweep_ms is not None
-    waiting = [Waiting(key, Offer("scanners." + key, {}, blocked=BLOCKED))
-               for key in WAITING] if operator else []
-    return Detail(node.board or UNKNOWN, node.chip or UNKNOWN, node.flash_mb, node.psram_mb,
+    blocked = "" if node.link_state == "ready" else NOT_READY
+    return Detail(node.id,
+                  identify.offer(id=node.id, blocked=blocked) if operator else None,
+                  stop.offer(id=node.id, blocked=WIRED_STOP if node.via else blocked) if operator else None,
+                  restart.offer(id=node.id, blocked=blocked) if operator else None,
+                  node.board or UNKNOWN, node.chip or UNKNOWN, node.flash_mb, node.psram_mb,
                   node.firmware or UNKNOWN, state, node.country or UNKNOWN, _channels(call, node.id),
                   health.sweeps if reported else None, health.networks if reported else None,
                   health.devices if reported else None, health.free_heap, health.last_note or "—",
                   lines, _lights(node), _bluetooth_offer(node),
-                  remove.offer(id=node.id) if node.saved else None, waiting)
+                  remove.offer(id=node.id) if node.saved else None)
 
 
 @dataclass(frozen=True)
@@ -283,14 +288,70 @@ def _subject(kind, key, *facts):
 
 def _board_subjects(call, request):
     nodes, node = _node(call, request)
-    route = _service(call, "qm_links").reach(node.id)
-    return (_subject("board", node.id, nodes.saved_row(node.id), node.board, route),)
+    links = _service(call, "qm_links")
+    route = links.reach(node.id)
+    opened = next(((row["opened_at"], row["restarts"]) for row in links.links()
+                   if route and row["port"] == route["port"]), None)
+    return (_subject("board", node.id, nodes.saved_row(node.id), node.board, route, opened),)
 
 
 def _checked(call, request):
     if _board_subjects(call, request)[0].encode() not in call.subjects:
         raise Refused("stale", "That board changed. Check the selection and try again.")
     return _node(call, request)
+
+
+def _control_target(call, request):
+    links = _service(call, "qm_links")
+    route = links.reach(request.id)
+    if not route or route["state"] != "ready":
+        raise Refused("conflict", NO_ROUTE)
+    if call.command["id"] == "scanners.stop":
+        if route["via"]:
+            raise Refused("conflict", WIRED_STOP)
+    else:
+        _, node = _checked(call, request)
+        if node.link_state != "ready" or node.port != route["port"] or node.via != route["via"]:
+            raise Refused("conflict", NOT_READY)
+    return links, route
+
+
+def _control_review(call, request):
+    _, route = _control_target(call, request)
+    how = (f"by radio through hub {route['via']}" if route["via"] else
+           f"by cable on {route['port']}")
+    if call.command["id"] == "scanners.identify":
+        return f"Asks {request.id} {how} to blink its light for 5 seconds."
+    return (f"Restarts {request.id} {how}. This ends any current sweep. "
+            "The board reports nothing until it is started again.")
+
+
+def _control(call, request, action):
+    links, _ = _control_target(call, request)
+    result = controls.request_control(links, request.id, action, {}, user=call.user,
+                                      confirmed=action != "stop")
+    if result["state"] in ("waiting", "unanswered"):
+        raise Uncertain("No answer from the board. Check the log before trying again.")
+    if not result["ok"]:
+        raise Refused("conflict", result["outcome"])
+    return Status("The board blinks its light for 5 seconds." if action == "identify" else result["outcome"])
+
+
+@boards.action("scanners.identify", TX, label="Identify", menu_path=(*MENU, "Identify"),
+               context=("document",), subjects=_board_subjects, review=_control_review)
+def identify(call, request: Board) -> Status:
+    return _control(call, request, "identify")
+
+
+@boards.action("scanners.restart", WRITES, label="Restart", menu_path=(*RUN, "Restart"),
+               context=("document",), subjects=_board_subjects, review=_control_review)
+def restart(call, request: Board) -> Status:
+    return _control(call, request, "restart")
+
+
+@boards.action("scanners.stop", STOP, label="Stop", menu=RUN, context=("document",))
+def stop(call, request: Board) -> Status:
+    return _control(call, request, "stop")
 
 
 def _change(action, *args, **options):
@@ -584,3 +645,29 @@ def _restore_review(call, request):
 def restore(call, request: Restore) -> Status:
     _change(_service(call, "node_registry").restore, request.mark)
     return Status("Board restored.")
+
+
+@dataclass(frozen=True)
+class Folder:
+    folder: Annotated[Secret, Limit(low=0), Shown(label="Full folder path on this computer")]
+
+
+@dataclass(frozen=True)
+class Firmware:
+    version: str
+    builds: str
+    verification: str
+    update: str
+    folder: Annotated[str, HIDDEN] = "[withheld]"
+
+
+@files.query("scanners.folder", label="Check folder", menu=MENU, context=("document",),
+             roles=("operator",), needs=LOCAL, withheld=("folder",))
+def folder(call, request: Folder) -> Firmware:
+    response = fixed_view(current_app, "scanners_firmware_folder", "/api/scanners/firmware/folder",
+                          body=json.dumps({"folder": request.folder}).encode())
+    data = response.get_json()
+    if response.status_code != 200:
+        raise Refused("invalid", data.get("message") or "Could not check the folder.", field="folder")
+    builds = ", ".join(build["chip"] for build in data["first"])
+    return Firmware(data["version"], builds, data["verification"], data["update"]["why"])

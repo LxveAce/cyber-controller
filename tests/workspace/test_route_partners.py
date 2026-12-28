@@ -108,7 +108,7 @@ def test_mounted_partner_controls_and_reports():
                 assert path in (PAGE, COMMANDS, DESCRIBE, INVOKE) or path.startswith("/work/assets/")
                 if path == INVOKE:
                     command = json.loads(message["data"])["id"]
-                    assert command == "scanners.list" or command.startswith("partners.")
+                    assert command in ("scanners.list", "scanners.hub") or command.startswith("partners.")
                 with desk.client.open(path, method=message["method"], headers=message["headers"],
                                       data=message["data"]) as response:
                     reply = dict(status=response.status_code, contentType=response.content_type,

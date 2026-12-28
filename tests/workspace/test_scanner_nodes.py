@@ -1,7 +1,10 @@
+import time
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
+from src.core.qmnode import wire
 from tests.test_qm_link import BOARD, CHILD, NAME
 from tests.test_web_send_gate import _creds  # noqa: F401
 from tests.test_web_target_actions import safety_settings  # noqa: F401
@@ -111,7 +114,7 @@ def test_viewer_and_local_requirement(rig):
     rig.attach()
     desk = page(rig)
     commands = {c["id"]: c for c in desk.snapshot()["commands"]}
-    for key in ("scanners.open", "scanners.close"):
+    for key in ("scanners.open", "scanners.close", "scanners.folder"):
         assert commands[key]["prerequisites"] == [
             dict(capability="local", equals=True, reason="Local access required.")]
     assert desk.send("scanners.open", port="COM7").status == 200
@@ -119,22 +122,223 @@ def test_viewer_and_local_requirement(rig):
         viewer = page(rig)
         result = viewer.send("scanners.list", board=BOARD).result
         assert "Only an operator can open or change a board." in result["says"]
-        assert not result["detail"]["waiting"]
+        assert not result["detail"]["identify"]
+        assert not viewer.send("scanners.hub").result["wired"][0]["make"]
+        assert viewer.send("scanners.stop", id=BOARD).status == 403
+        assert viewer.send("scanners.make", id=BOARD, port="COM7").status == 403
         assert viewer.send("scanners.close", port="COM7").status == 403
 
 
-def test_waiting_controls_cannot_write(rig):
-    rig.attach()
-    assert page(rig).send("scanners.open", port="COM7").status == 200
+def test_board_controls_use_the_selected_board_and_its_answer(rig):
+    board = opened(rig)
     desk = page(rig)
     before = list(rig.written)
-    waiting = fleet(rig, BOARD)["detail"]["waiting"]
-    assert len(waiting) == 11
-    for row in waiting:
-        control = row["control"]
-        assert control["blocked"] == "Not available in this build. No installed handler."
-        assert desk.send(control).state == "refused"
+    detail = fleet(rig, BOARD)["detail"]
+    review = desk.send(detail["identify"], confirm=False)
+    assert review.status == 428 and BOARD in review.review and "COM7" in review.review
     assert rig.written == before
+    assert "blinks" in desk.send(detail["identify"]).result["status"]
+    stop = desk.send(detail["stop"])
+    assert stop.status == 200 and not stop.review and "stopped" in stop.result["status"]
+    result = desk.send(detail["restart"])
+    assert "sweep" in result.review and "restarting" in result.result["status"]
+    board.refuses["IDENT"] = "busy"
+    assert "busy" in desk.send(detail["identify"]).reason
+    board.silent = True
+    with patch("src.core.qmnode.controls.ANSWER_S", 0):
+        assert desk.send(detail["restart"]).state == "unknown"
+    assert len(rig.written) == len(before) + 5
+
+
+def test_board_controls_recheck_the_route_but_stop_on_a_stale_page(rig):
+    from tests.test_qm_link import command_line, identity, marked
+
+    old = page(rig)
+    opened(rig)
+    stopped = old.send("scanners.stop", id=BOARD)
+    assert stopped.status == 200 and not stopped.review
+    assert rig.written[-1] == command_line("STOP")
+    rig.conns["COM7"].emit(marked(f"R,{CHILD}," + identity(CHILD).split("*")[0]))
+    desk = page(rig)
+    before = list(rig.written)
+    assert "cannot relay" in desk.send("scanners.stop", id=CHILD).reason
+    assert "cannot relay" in fleet(rig, CHILD)["detail"]["stop"]["blocked"]
+    assert BOARD in desk.send("scanners.restart", id=CHILD, confirm=False).review
+    with patch.object(rig.links, "reach", return_value=None):
+        assert desk.send("scanners.identify", id=BOARD).reason == "No open link reaches that board."
+    assert rig.written == before
+
+
+def radio(desk):
+    read = desk.send("scanners.hub")
+    assert read.status == 200 and (read.again, read.expires) == (2, 6), read
+    return read.result
+
+
+def make_hub(rig):
+    board = opened(rig)
+    desk = page(rig)
+    choice = radio(desk)["wired"][0]["make"]
+    assert desk.send(choice, confirm=False).status == 428
+    assert not rig.vault.data
+    result = desk.send(choice)
+    assert BOARD in result.review and "COM7" in result.review and result.status == 200
+    key = rig.vault.data["qm_hub_keys"][BOARD]
+    assert key not in repr((result, radio(desk), desk.unseen()))
+    return board
+
+
+def report(rig, record, age=0):
+    hub = rig.field.service("qm_hub")
+    hub._on_record("COM7", SimpleNamespace(id=BOARD), record, time.time() - age)
+
+
+def test_radio_hub_from_pairing_to_forgetting_and_unpairing(rig):
+    from tests.test_qm_link import command_line, identity, marked
+
+    board = make_hub(rig)
+    desk = page(rig)
+    hub = radio(desk)
+    for key, seconds in (("pair", 60), ("closePairing", 0)):
+        result = desk.send(hub[key])
+        assert BOARD in result.review and result.status == 200
+        assert rig.written[-1] == command_line("PAIR", str(seconds))
+    report(rig, wire.Candidate(1, CHILD, -60, "1.3.0", "c5"))
+    row = radio(desk)["members"][0]
+    assert not row["check"]
+    result = desk.send(row["admit"])
+    assert result.status == 200 and CHILD in result.review and BOARD in result.review
+    report(rig, wire.Member(2, CHILD, "up", 100, -60, 1, 0, None, 1))
+    rig.conns["COM7"].emit(marked(f"R,{CHILD}," + identity(CHILD).split("*")[0]))
+    member = radio(desk)["members"][0]
+    assert not member["admit"]
+    answer = [board.numbered("A", "TO,ok,"), marked(f"R,{CHILD},@A,2,HELLO,ok,")]
+    with patch.object(board, "answer", return_value=answer):
+        assert desk.send(member["check"]).status == 200
+    assert rig.written[-1] == command_line("TO", CHILD, "HELLO")
+    assert desk.send(member["forget"]).status == 200
+    assert "not reported" in radio(desk)["members"][0]["state"].lower()
+    assert desk.send(hub["wired"][0]["unpair"]).status == 200
+    assert not radio(desk)["pair"] and rig.nodes.last_hub() == BOARD
+
+
+def test_radio_hub_requires_a_live_matching_target(rig):
+    opened(rig)
+    rig.nodes.set_hub(BOARD)
+    desk = page(rig)
+    status = radio(desk)
+    assert not status["pair"] and "not reported" in status["status"]
+    before = list(rig.written)
+    for choice, args in (("pair", dict(hub=BOARD, seconds=60)),
+                         ("make", dict(id=CHILD, port="COM7")),
+                         ("make", dict(id=BOARD, port="COM8")),
+                         ("forget", dict(hub=BOARD, id=CHILD))):
+        assert desk.send("scanners." + choice, **args).state == "refused"
+    assert rig.written == before
+
+
+def test_radio_hub_check_save_space_again_at_confirmation(rig):
+    opened(rig)
+    desk = page(rig)
+    before = list(rig.written)
+    post = rig.client.post
+
+    def fill(*args, **kwargs):
+        response = post(*args, **kwargs)
+        if response.status_code == 428:
+            for i in range(8):
+                rig.nodes.save(f"{i:012x}", name="", ble=False, led=None)
+        return response
+
+    with patch.object(rig.client, "post", fill):
+        result = desk.send("scanners.make", id=BOARD, port="COM7")
+    assert result.review and result.state == "refused" and "no room" in result.reason
+    assert not rig.vault.data and rig.written == before
+
+
+def test_radio_hub_unavailable_does_not_block_board_controls(rig):
+    opened(rig)
+    desk = page(rig)
+    before = list(rig.written)
+    with patch.dict(rig.field._services, qm_hub=None):
+        assert desk.send("scanners.hub").code == "unavailable"
+        assert desk.send("scanners.make", id=BOARD, port="COM7").code == "unavailable"
+        assert rig.written == before
+        assert desk.send("scanners.stop", id=BOARD).status == 200
+
+
+def test_radio_hub_rejects_a_board_still_saved_as_wireless(rig):
+    from tests.test_qm_link import identity, marked
+
+    opened(rig)
+    rig.conns["COM7"].emit(marked(f"R,{CHILD}," + identity(CHILD).split("*")[0]))
+    rig.nodes.save(CHILD, name="", ble=False, led=None)
+    rig.attach("COM8", CHILD)
+    assert page(rig).send("scanners.open", port="COM8").status == 200
+    before = list(rig.written)
+    result = page(rig).send("scanners.make", id=CHILD, port="COM8")
+    assert "saved as wireless" in result.reason
+    assert not rig.vault.data and rig.written == before
+
+
+def test_radio_hub_changed_request_is_not_admitted(rig):
+    make_hub(rig)
+    desk = page(rig)
+    before = list(rig.written)
+    candidate = wire.Candidate(1, CHILD, -60, "1.3.0", "c5")
+    report(rig, candidate, age=31)
+    assert not radio(desk)["members"][0]["admit"]
+    assert desk.send("scanners.admit", id=CHILD, hub=BOARD).state == "refused"
+    assert desk.send("scanners.pair", hub=BOARD, seconds=600).state == "refused"
+    assert desk.send("scanners.close-pairing", hub=BOARD, seconds=60).state == "refused"
+    assert desk.send("scanners.pair", hub=CHILD, seconds=60).state == "refused"
+    report(rig, candidate)
+    post = rig.client.post
+
+    def change(*args, **kwargs):
+        response = post(*args, **kwargs)
+        if response.status_code == 428:
+            report(rig, candidate, age=10)
+        return response
+
+    with patch.object(rig.client, "post", change):
+        result = desk.send("scanners.admit", id=CHILD, hub=BOARD)
+    assert result.review and result.state == "refused"
+    assert rig.written == before
+
+
+def test_radio_hub_refused_and_lost_answers(rig):
+    board = make_hub(rig)
+    desk = page(rig)
+    pair = radio(desk)["pair"]
+    with patch.object(rig.dm, "send_text", side_effect=ValueError("unwritten")):
+        assert "not sent" in desk.send(pair).reason
+    board.refuses["PAIR"] = "role"
+    assert desk.send(pair).state == "refused"
+    board.silent = True
+    before = len(rig.written)
+    with patch("src.core.qmnode.hub.ANSWER_S", 0):
+        result = desk.send(pair)
+    assert result.state == "unknown"
+    desk.send(pair, request_id=result.request_id)
+    assert len(rig.written) == before + 1
+
+
+def test_folder_uses_local_check_without_returning_paths(rig, tmp_path):
+    desk = page(rig)
+    folder = str(tmp_path)
+    data = dict(version="1.2", first=[dict(chip="c5", path=folder)],
+                verification="Checked.", update=dict(why="No matching board."))
+    with patch("src.ui.web.scanners_api.firmware.read_manifest", return_value=data) as read:
+        assert desk.send("scanners.folder", folder="../outside").state == "refused"
+        with patch.dict(rig.client.environ_base, HTTP_X_FORWARDED_FOR="192.0.2.1"):
+            assert page(rig).send("scanners.folder", folder=folder).status == 403
+        read.assert_not_called()
+        result = desk.send("scanners.folder", folder=folder)
+        read.assert_called_once_with(folder)
+    assert result.status == 200 and result.result["version"] == "1.2"
+    assert "c5" in result.result["builds"] and "No matching board." in result.result["update"]
+    assert folder not in str(result.result) and tmp_path.name not in repr(desk.unseen())
 
 
 def test_silent_unnamed_board_is_released(rig):

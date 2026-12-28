@@ -10,6 +10,7 @@ import serial
 from src.core import device_manager
 from src.core.qmnode import feed, hub, link, registry, run
 from src.models.device import Device
+from tests.test_qm_hub import Vault
 from tests.test_qm_link import BOARD, CHILD, Board, Clock
 from tests.workspace import bench, panel_shell
 from tests.workspace import test_wire_broadcast_send as broadcast
@@ -65,6 +66,8 @@ class ScannerBoards(broadcast.Boards):
                                          feed.NodeFeed(self.hub, None), tick_s=None,
                                          hello_wait_s=0, clock=rig.clock)
                 self._services.update(node_registry=rig.nodes, qm_links=rig.links)
+                rig.vault = Vault()
+                self.vault = lambda: rig.vault
                 self._services.update(qm_hub=hub.build(self),
                                       scanners=run.ScannerRun(rig.links, rig.nodes, self))
 

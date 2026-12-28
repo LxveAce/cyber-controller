@@ -17,10 +17,6 @@ test("the component leaves all controls to the panels", () => {
   assert.doesNotMatch(source, /scanners\./);
 });
 
-test("the remaining menu items need no fixture and the folder stays local", () => {
-  const items = require(folder + ".json").commands;
-  for (const item of items) {
-    assert.deepEqual(item.prerequisites.map(p => p.capability),
-      item.id === "scanners.folder" ? ["local"] : []);
-  }
+test("all scanner controls now belong to panels", () => {
+  assert.deepEqual(require(folder + ".json").commands, []);
 });

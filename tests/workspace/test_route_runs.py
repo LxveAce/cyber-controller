@@ -97,7 +97,7 @@ def test_keyboard_in_scanner_shell(tmp_path):
                 data = message["data"]
                 command = json.loads(data)["id"] if path == INVOKE else None
                 if command:
-                    assert command in (COMMAND, "scanners.list")
+                    assert command in (COMMAND, "scanners.list", "scanners.hub")
                 with desk.client.open(path, method=message["method"], headers=message["headers"],
                                       data=data) as response:
                     if command == COMMAND:
@@ -140,7 +140,7 @@ async function check(browser) {
     const response = await request({path: url.pathname + url.search, method: req.method(),
                                     headers: req.headers(), data: req.postData()});
     if (req.method() === "POST") {
-      if (req.postDataJSON().id === "scanners.list") assert.equal(response.status, 200);
+      if (["scanners.list", "scanners.hub"].includes(req.postDataJSON().id)) assert.equal(response.status, 200);
       else posts.push(response.status);
     }
     await route.fulfill(response);

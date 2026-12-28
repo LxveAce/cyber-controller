@@ -50,7 +50,7 @@ test("a touch review, changed document, live details and a lost board", async t 
   await ports.getByText("Ready", {exact: true}).waitFor();
   await press(page, "list").tap();
   await press(page, "identify").waitFor();
-  assert.ok(await press(page, "identify").isDisabled());
+  assert.ok(await press(page, "identify").isEnabled());
   if (process.env.SCANNER_SHOTS) await shots(page);
   const filter = ports.locator("input");
   await filter.fill("COM7");
@@ -74,6 +74,42 @@ test("a touch review, changed document, live details and a lost board", async t 
   await press(page, "open").waitFor();
   assert.deepEqual(view.errors, []);
 });
+
+for (const width of [390, 1280]) {
+  test("touch stops a board immediately and reviews its other controls at " + width, async t => {
+    const view = await ready(t);
+    const {page} = view;
+    await page.setViewportSize({width, height: 800});
+    await review(page, "open", /Opens COM7/);
+    await press(page, "list").tap();
+    await press(page, "stop").tap();
+    await page.getByText(/stopped its sweep/).first().waitFor();
+    const stops = view.invokes.filter(i => i.id === "scanners.stop");
+    assert.deepEqual(stops.map(i => [i.status, i.decision]), [[200, null]]);
+    await page.reload();
+    await press(page, "list").tap();
+    await press(page, "stop").evaluate(el => el.scrollIntoView({block: "center"}));
+    if (process.env.SCANNER_SHOTS) {
+      await page.screenshot({path: path.join(process.env.SCANNER_SHOTS, width + ".png")});
+    }
+    await review(page, "identify", /COM7/);
+    await page.getByText(/blinks its light/).first().waitFor();
+    await press(page, "restart").tap();
+    await confirm(page).waitFor();
+    await page.keyboard.press("Escape");
+    assert.deepEqual(view.invokes.filter(i => i.id === "scanners.restart").map(i => i.status), [428]);
+    await review(page, "make", /COM7/);
+    await press(page, "pair").waitFor();
+    await press(page, "pair").evaluate(el => el.scrollIntoView({block: "center"}));
+    if (process.env.SCANNER_SHOTS) {
+      await page.screenshot({path: path.join(process.env.SCANNER_SHOTS, width + "-hub.png")});
+    }
+    await review(page, "pair", /60 seconds/);
+    await page.getByText(/Pairing opened/).first().waitFor();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    assert.deepEqual(view.errors, []);
+  });
+}
 
 async function tabTo(page, target) {
   await target.waitFor();
@@ -106,6 +142,9 @@ test("keyboard on a narrow screen", async t => {
   await tabTo(page, boards.locator("tbody tr[data-path]").first());
   await page.keyboard.press("Enter");
   await press(page, "identify").waitFor();
+  await tabTo(page, press(page, "stop"));
+  await page.keyboard.press("Enter");
+  await page.getByText(/stopped its sweep/).first().waitFor();
   for (const table of [ports, boards]) {
     const scroll = table.locator(".ct-scroll");
     await scroll.evaluate(el => { el.scrollLeft = el.scrollWidth; });

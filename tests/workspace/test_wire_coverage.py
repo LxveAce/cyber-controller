@@ -8,7 +8,7 @@ from io import StringIO
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from src.core.qmnode import link, wire
+from src.core.qmnode import hub, link, wire
 from src.core.qmnode.registry import NodeRegistry
 from src.core.toolkit import node_coverage as coverage
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
@@ -63,6 +63,7 @@ def desktop():
         services = app.extensions["cc_field"]._services
         services["node_registry"] = registry(True)
         services["qm_links"] = link.build(app.extensions["cc_field"])
+        services["qm_hub"] = hub.build(app.extensions["cc_field"])
         engine = stack.enter_context(patch.object(coverage, "compare_node_coverage", wraps=compare))
         client, headers = sign_in(app)
         yield SimpleNamespace(app=app, client=client, headers=headers, services=services,

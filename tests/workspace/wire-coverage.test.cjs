@@ -47,7 +47,7 @@ test("keyboard and panel compare offline windows once per request through Flask"
     }
     const body = req.postData();
     const response = await send({path: url.pathname + url.search, headers: req.headers(), body});
-    if (body && JSON.parse(body).id === "scanners.list") {
+    if (body && ["scanners.list", "scanners.hub"].includes(JSON.parse(body).id)) {
       assert.equal(response.status, 200);
       assert.equal(JSON.parse(response.body).again, 2);
     } else if (body) posts.push({event: JSON.parse(body), reply: JSON.parse(response.body),
