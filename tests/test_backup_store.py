@@ -78,6 +78,13 @@ def test_the_command_line_prints_a_label_only_for_the_backup_that_has_one(capsys
     assert said.index("a.bin") < said.index("label=Before field update") < said.index("b.bin")
 
 
+def test_listing_a_label_without_a_console(monkeypatch):
+    a_backup(label="Before field update")
+    monkeypatch.setattr("sys.stdout", None)
+
+    assert backup.list_backups_cli() == 0
+
+
 def test_a_label_on_a_limited_terminal_never_runs_escape_sequences(monkeypatch):
     a_backup(label="Lab \U0001f527\x1b[31m")
     output = io.TextIOWrapper(io.BytesIO(), encoding="ascii")

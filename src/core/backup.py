@@ -265,7 +265,7 @@ def list_backups_cli(backup_dir: Optional[str] = None) -> int:
         if label := r.get("label"):
             # Older records may contain terminal controls or text this console cannot encode.
             text = label if printable_label(label) else ascii(label)[1:-1]
-            encoding = sys.stdout.encoding or "utf-8"
+            encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
             print("    label=" + text.encode(encoding, "backslashreplace").decode(encoding))
         print(f"    chip={r.get('chip', '?')}  size={mb:.2f} MB{caveat}  "
               f"taken={r.get('timestamp', '?')}  sha256={sha_disp}")

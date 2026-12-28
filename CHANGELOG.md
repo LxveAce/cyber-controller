@@ -195,6 +195,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - Invalid safety choices keep warnings on. After settings damage, new macros stay protected until you choose. Turning encryption off leaves existing encrypted macros accessible with the gate unlocked.
 - If the app loses access to your settings file, it asks before dangerous commands and turns off automatic board connection and identification. Choices you make for this run still apply.
 - Reset settings explains why new macros still need encryption when the app has kept an unreadable settings file.
+- `--list-backups` no longer crashes on a labeled backup when the app runs without a console.
 
 ## [2.1.0-beta.3] (2026-12-16)
 
