@@ -104,6 +104,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - If a Flipper's DTR line was low while a command or STOP ALL was written to it and rose just after, the result now says that the Flipper's command line was not open. For STOP ALL it also says to press it again. Before, the result did not mention the line.
 - The workspace dock can be resized with its top edge or the arrow keys. The edge did nothing before.
 - Once the local shell of the older Terminal page has ended, each further line is answered with "host shell not open". They used to be dropped without a word. Reload the page for a new shell.
+- An AirTag or other Find My tag away from its owner, heard by this computer's Bluetooth, is now graded as a tracker. The check expected a longer broadcast than these tags send and gave no grade.
 - Receiver checks now explain when STOP ALL cancels a check before it starts.
 - In Scanner nodes, you can make a wired board the hub again after unpairing it. Repeated pairing requests from the same board no longer cancel its review. Check board explains when the hub refuses to relay a request.
 - A status update could take the keyboard focus or a tap away from a Stop in Tasks. The list now stays put during a press, and a press never passes to another job.

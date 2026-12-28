@@ -242,8 +242,9 @@ def _payload_ble(name: str, services: set[int], long_services: set[bytes],
         yield _verdict("google_tag", "medium", "Chipolo identifier; tracker identity unverified")
     if services.intersection({0xFEED, 0xFEEC, 0xFD84}):
         yield _verdict("tile", "high", "Tile service identifier; owner and device identity unverified")
+    # Counted from the frame's type byte: _advertisement has taken the company bytes off.
     apple = makers.get(0x004C, b"")
-    if apple.startswith(b"\x12\x19") and len(apple) >= 29:
+    if apple.startswith(b"\x12\x19") and len(apple) >= 27:
         yield _verdict("airtag", "high", "Apple Find My away frame; owner and device identity unverified")
     if apple.startswith(b"\x07\x19") and len(apple) >= 7 and apple[5:7] == b"\x00\x55":
         yield _verdict("airtag", "medium", "Apple unpaired tracker frame; device identity unverified")
@@ -274,8 +275,6 @@ def _incomplete(ad: _Advertisement) -> str:
     if apple[:1] in (b"\x12", b"\x07", b"\x08", b"\x02"):
         if len(apple) < 2 or len(apple) < 2 + apple[1]:
             return "Truncated Apple manufacturer frame"
-        if apple.startswith(b"\x12\x19") and len(apple) < 29:
-            return "Incomplete Find My away frame"
     google = ad.service_data.get(0xFEAA, b"")
     if google[:1] in (b"\x40", b"\x41") and len(google) not in {21, 22, 33, 34}:
         return "Incomplete or unexpected Find Hub frame length"

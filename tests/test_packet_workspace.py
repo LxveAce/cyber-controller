@@ -64,8 +64,8 @@ def service_data(number, body):
      long_service("6F2E17DF1418E59FA846329538BBCCE9"), "flock", "high"),
     ("google frame", service_data(0xFEAA, b"\x40" + bytes(20)),
      service_data(0xFEAA, b"\x42" + bytes(20)), "google_tag", "high"),
-    ("apple away frame", maker(0x004C, b"\x12\x19" + bytes(27)),
-     maker(0x004C, b"\x12\x18" + bytes(27)), "airtag", "high"),
+    ("apple away frame", maker(0x004C, b"\x12\x19" + bytes(25)),
+     maker(0x004C, b"\x12\x18" + bytes(25)), "airtag", "high"),
     ("beacon", maker(0x004C, b"\x02\x15" + bytes(21)),
      maker(0x004C, b"\x02\x14" + bytes(21)), "ibeacon", "high"),
     ("snap glasses", service(0xFE45) + maker(0x03C2),
@@ -103,6 +103,7 @@ def service_data(number, body):
      maker(0x09C9) + field(9, b"FS Ext Battery"), "flock", "medium"),
 ])
 def test_labeled_payload_and_lookalike(family, positive, lookalike, category, confidence):
+    assert len(positive) <= 62, family
     result = assess_ble(sighting(positive))
     hit, = result.verdicts
     assert (hit.category, hit.confidence) == (category, confidence), family
@@ -113,13 +114,23 @@ def test_labeled_payload_and_lookalike(family, positive, lookalike, category, co
     assert miss.confidence == "none" and miss.reason, family
 
 
+def test_a_separated_tag_frame_as_the_firmware_builds_it_is_graded():
+    frame = (bytes([0x1E, 0xFF, 0x4C, 0x00, 0x12, 0x19, 0x10])
+             + bytes(range(0xA0, 0xB6)) + bytes([0x01, 0x00]))
+    assert len(frame) == 31
+    result = assess_ble(sighting(frame.hex()))
+    hit, = result.verdicts
+    assert (hit.category, hit.confidence) == ("airtag", "high")
+    assert result.reason == "Apple Find My away frame; owner and device identity unverified"
+
+
 @pytest.mark.parametrize("payload,reason", [
     ("05FF4D03", "truncated"),
     ("04035AFD00", "truncated"),
     ("020106", "generic"),
     (service(0x1234), "Ambiguous"),
     (maker(76, b"\x12\x02"), "truncated"),
-    (maker(76, b"\x12\x19" + bytes(26)), "incomplete"),
+    (maker(76, b"\x12\x19" + bytes(24)), "truncated"),
     (maker(76, b"\x07\x19" + bytes(4) + b"\x55"), "truncated"),
     (maker(76, b"\x08\x07\x00\x07"), "truncated"),
     (maker(76, b"\x02\x15" + bytes(20)), "truncated"),
