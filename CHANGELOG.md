@@ -59,6 +59,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - In Devices > Firmware > Files, check a backup against its saved SHA-256, see which firmware is available offline and review a backup or firmware file before removing it.
 - See kept downloads in Firmware > Files, remove a build or check for updates. You can see which firmware will be checked before the app asks GitHub.
 - In Devices > Scanner nodes, identify or restart a board, stop a wired board immediately, manage radio hub pairing and check a local firmware folder.
+- In Tools > Settings > Safety, review when commands ask first, how boards connect and whether new macros are encrypted.
 
 ### Changed
 

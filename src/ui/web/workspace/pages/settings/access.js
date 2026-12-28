@@ -11,7 +11,7 @@
   };
   const handlers = [
     "load", "login", "reset", "setup", "password", "alone", "drives", "key", "policy",
-    "make", "copy", "confirm", "drop", "removeCode", "remove", "wipe", "container", "confirmDanger", "suppress"
+    "make", "copy", "confirm", "drop", "removeCode", "remove", "wipe"
   ];
 
   function createRegistry({ slug, version, commands }) {
@@ -197,8 +197,6 @@
     const refresh = action(bar, "load", load);
     const status = note(bar, "");
     status.setAttribute("role", "status");
-    const settingsNotice = note(page, "", "ws-warning");
-    settingsNotice.hidden = true;
     const form = add(page, "fieldset", "", "access-columns");
     const left = add(form, "div", "", "access-stack");
     const right = add(form, "div", "", "access-stack");
@@ -267,18 +265,17 @@
     }
     async function load() {
       if (dialog || !authorized("load")) return say(reason("load") || "Access denied.", true);
-      settingsNotice.hidden = true;
       busy(true);
       clearPrivate();
       wanted = null;
       say("Reading gate status and checking access mode…");
-      const [state, remote, settings, limits, media] = await Promise.all([
-        read("/api/gate-status"), read("/api/remote-access"), read("/api/settings"),
+      const [state, remote, limits, media] = await Promise.all([
+        read("/api/gate-status"), read("/api/remote-access"),
         read("/api/gate/duress"), authorized("drives") ? read("/api/gate/drives") : null
       ]);
       if (signal.aborted) return;
       busy(false);
-      if (!authorized("load") || [state, remote, settings].some(data => data?.denied)) {
+      if (!authorized("load") || [state, remote].some(data => data?.denied)) {
         left.replaceChildren();
         right.replaceChildren();
         return say("Access denied. Sign in again and refresh access.", true);
@@ -289,7 +286,6 @@
       drawGate();
       right.replaceChildren();
       drawLogin(remote);
-      drawSettings(settings, add(right, "div", "", "access-stack"));
       say("Review each change before applying it.");
     }
 
@@ -413,56 +409,6 @@
           }
         }, reset ? { title: "Forget the saved password?", verb: "Reset" } : {});
       });
-    }
-
-    function drawSettings(reply, controls) {
-      controls.replaceChildren();
-      settingsNotice.textContent = [reply?.recovery?.message || reply?.problem, reply?.invalid].filter(Boolean).join(" ");
-      settingsNotice.hidden = !settingsNotice.textContent;
-      const s = reply?.settings;
-      if (!reply?.ok || ![s?.safety?.confirm_dangerous, s?.safety?.suppress_all_warnings,
-          s?.security?.secure_container].every(value => typeof value === "boolean")) {
-        return note(controls, "Settings unavailable. Refresh access to check again.", "ws-warning");
-      }
-      const container = group(controls, "Secure Container");
-      const safety = group(controls, "Safety & Disclaimers");
-      function toggle(parent, key, section, name, label, help) {
-        const line = add(parent, "label", "", "access-toggle");
-        const check = add(line, "input");
-        check.type = "checkbox";
-        check.name = name;
-        check.checked = s[section][name];
-        check.disabled = !!reason(key);
-        add(line, "span", label);
-        note(parent, risk(key) + " · " + (reason(key) || help), "ws-warning");
-        const repair = reply.rejected?.includes(section + "." + name);
-        function save(opener) {
-          const enabled = check.checked;
-          const cancel = () => { check.checked = s[section][name]; };
-          const needsGate = key === "container" && enabled && gate?.state !== "configured";
-          const choice = repair ? label + " · " + (enabled ? "On" : "Off") + ", the saved value could not be read" :
-            (enabled ? "Turn on " : "Turn off ") + label;
-          review(opener, key, choice + ". " + help, {
-            request: { enabled }, path: "/api/settings", cancel,
-            body: () => ({ [section]: { [name]: check.checked } }),
-            done(data) {
-              if (data.settings?.[section]?.[name] !== enabled) return false;
-              drawSettings(data, controls);
-              controls.querySelector("input[name=" + name + "]")?.focus();
-              say(data.run_only ? "Changed for this run only. The setting was not saved." : "Setting saved.", data.run_only);
-              return true;
-            }
-          }, { cancel, title: needsGate ? "Secure container needs the access gate" : item(key).label, verb: "Save setting" });
-        }
-        check.addEventListener("change", () => save(check));
-        if (repair) action(row(parent), key, save, "Save as shown · " + label + (check.checked ? " · On" : " · Off"));
-      }
-      toggle(container, "container", "security", "secure_container", "Encrypt saved macros",
-        "With encryption on, saving a macro requires an unlocked access gate. Exports stay in plaintext.");
-      toggle(safety, "confirmDanger", "safety", "confirm_dangerous", item("confirmDanger").label,
-        "When off, dangerous commands may run without a prompt.");
-      toggle(safety, "suppress", "safety", "suppress_all_warnings", item("suppress").label,
-        "Controlled lab use only. This overrides per-command confirmations after the first-use notice. You remain responsible for lawful, authorized use.");
     }
 
     function gateChange(opener, key, path, message, request, payload, success, options) {

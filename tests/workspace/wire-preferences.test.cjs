@@ -42,6 +42,7 @@ test("Preferences links to Appearance and keeps local text size without a second
     const posts = [];
     const storage = [];
     const opened = [];
+    const safety = [];
     page.on("pageerror", error => errors.push(error.message));
     await require("./workspace-route.cjs")(page, origin, async route => {
       const req = route.request();
@@ -56,7 +57,7 @@ test("Preferences links to Appearance and keeps local text size without a second
       const sent = {confirmed: headers["x-workspace-confirm"]};
       if (req.method() === "POST") {
         const event = sent.event = req.postDataJSON();
-        const log = event.id === "preferences.bleStorage" ? storage :
+        const log = event.id === "safety.read" ? safety : event.id === "preferences.bleStorage" ? storage :
           ["machine.read", "uploadKeys.read"].includes(event.id) ? opened : posts;
         log.push(sent);
       }
@@ -92,7 +93,15 @@ test("Preferences links to Appearance and keeps local text size without a second
         await page.waitForFunction(() => !document.querySelector("#ble-storage-mode").disabled);
         await page.getByRole("button", {name: /^Save a WiGLE key/}).waitFor();
       }
-      await page.getByText("Settings file", {exact: true}).waitFor();
+      for (const id of ["machine.read", "safety.read"]) {
+        await page.locator('[data-result="' + id + '"]').getByText("Settings file", {exact: true}).waitFor();
+      }
+      assert.ok(safety.length);
+      for (const read of safety) {
+        assert.deepEqual([read.event.request, read.confirmed], [{}, undefined]);
+        if (read.status) assert.equal(read.status, 200);
+      }
+      assert.equal(safety[0].status, 200);
       readOnce();
     }
     await link.press("Enter");

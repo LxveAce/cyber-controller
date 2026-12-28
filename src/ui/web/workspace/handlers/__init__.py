@@ -3,7 +3,8 @@
 # Modules that declare their commands in Python and have no manifest. Both a source tree and a
 # frozen build import them by these names.
 DECLARED = (
-    "calculator", "machine_settings", "specimen", "update_upkeep", "update_install", "upload_keys",
+    "calculator", "machine_settings", "safety_settings", "specimen",
+    "update_upkeep", "update_install", "upload_keys",
     "reset_settings",
     "readiness", "drivefiles", "positioning", "scanner_nodes", "scanner_boards", "notices",
     "problemreport", "boardfiles", "meshradio", "usb_listener", "flippercare", "logimport", "receiverprograms",

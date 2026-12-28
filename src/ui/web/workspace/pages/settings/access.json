@@ -161,36 +161,6 @@
       "context": ["document", "access"], "handler": "access.wipe",
       "requestSchema": {"threshold":"integer"}, "confirmation": "required",
       "outputs": [{"type":"access","redact":["current","new","password","current_password","new_password","code"]}]
-    },
-    {
-      "id": "access.container", "label": "Encrypt saved macros", "page": "access",
-      "menuPath": ["Tools", "Settings", "Access", "Encrypt saved macros"], "shortcut": null,
-      "dangerClass": ["ADMIN","WRITES"], "qualifiers": [],
-      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Use the computer running the app."},{"capability":"localOnly","equals":true,"reason":"Use the app with network access off."}],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document", "access"], "handler": "access.container",
-      "requestSchema": {"enabled":"boolean"}, "confirmation": "required",
-      "outputs": [{"type":"access","redact":["current","new","password","current_password","new_password","code"]}]
-    },
-    {
-      "id": "access.confirmDanger", "label": "Confirm before sending dangerous commands", "page": "access",
-      "menuPath": ["Tools", "Settings", "Access", "Confirm before sending dangerous commands"], "shortcut": null,
-      "dangerClass": ["ADMIN","WRITES"], "qualifiers": [],
-      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Use the computer running the app."},{"capability":"localOnly","equals":true,"reason":"Use the app with network access off."}],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document", "access"], "handler": "access.confirmDanger",
-      "requestSchema": {"enabled":"boolean"}, "confirmation": "required",
-      "outputs": [{"type":"access","redact":["current","new","password","current_password","new_password","code"]}]
-    },
-    {
-      "id": "access.suppress", "label": "Suppress all safety warnings", "page": "access",
-      "menuPath": ["Tools", "Settings", "Access", "Suppress all safety warnings"], "shortcut": null,
-      "dangerClass": ["ADMIN","WRITES"], "qualifiers": ["lab-only"],
-      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Use the computer running the app."},{"capability":"localOnly","equals":true,"reason":"Use the app with network access off."}],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document", "access"], "handler": "access.suppress",
-      "requestSchema": {"enabled":"boolean"}, "confirmation": "required",
-      "outputs": [{"type":"access","redact":["current","new","password","current_password","new_password","code"]}]
     }
   ]
 }

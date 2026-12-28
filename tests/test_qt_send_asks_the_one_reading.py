@@ -41,8 +41,10 @@ def _default_settings(monkeypatch):
     import src.config.settings as settings
     import src.ui.qt.device_tab as device_tab
     import src.ui.qt.operate_tab as operate_tab
+    import src.ui.qt.settings_tab as settings_tab
 
-    for module in (settings, device_tab, operate_tab):
+    # Patch the settings tab here so a lazy import by the main window cannot keep the stub.
+    for module in (settings, device_tab, operate_tab, settings_tab):
         monkeypatch.setattr(module, "load_settings", lambda: {})
 
 

@@ -176,6 +176,21 @@ test("an unconfirmed reset keeps the reload advice without claiming removal", as
   assert.doesNotMatch(f.status(), /Settings reset/);
 });
 
+test("reset requires a settings object, confirmation and valid removal counts", async () => {
+  const reply = settings(115200, null);
+  const reset = { ...reply, reset: true, removed: ["serial.default_port"], removed_more: 0 };
+  const saved = await resetWith(reset);
+  assert.match(saved.status(), /^Settings reset.*serial\.default_port/);
+  for (const bad of [null, reply, { ...reset, removed_more: -1 }, { ...reset, removed: Array(65).fill("x") },
+    { ...reset, settings: null }, { ...reset, settings: [] },
+    { ...reset, settings: { ...reply.settings, security: {} } },
+    { ...reset, settings: { ...reply.settings, safety: { ...reply.settings.safety, confirm_dangerous: 0 } } }]) {
+    const f = await resetWith(bad);
+    assert.equal(f.status(), "Reset could not be confirmed. Reload settings to check.");
+    assert.equal(f.el("set-retry").textContent, "Reload saved settings");
+  }
+});
+
 test("a stored baud the page does not list loads an enabled form and shows as a custom value", async () => {
   const f = await loaded(settings(250000, 74880));
   assert.equal(f.status(), "");

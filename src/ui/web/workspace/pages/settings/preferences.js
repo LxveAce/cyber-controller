@@ -8,16 +8,6 @@
 })(globalThis, function (commands, desktop) {
   "use strict";
 
-  const warnings = {
-    confirm_dangerous: ["Confirm dangerous commands", "Ask before running a dangerous command."],
-    suppress_all_warnings: ["Suppress all safety warnings",
-      "After the first-use notice, this turns off dangerous command confirmations."],
-    connect_on_arrival: ["Connect boards when they arrive",
-      "Opening the port can restart a board. Boards already present stay disconnected."],
-    identify_on_connect: ["Identify boards as soon as they connect",
-      "Unlock the board first. Identification sends commands that can count as failed password attempts at a Dead Man’s Switch prompt."]
-  };
-
   function createRegistry({ slug, version, commands: items }) {
     if (slug !== "preferences") throw Error("Invalid Preferences page.");
     return commands.createRegistry({ version, commands: items, revision: "preferences-v1", disabled: {} }, {
@@ -29,19 +19,9 @@
 
   function validReply(reply) {
     const s = reply?.settings;
-    if (reply?.ok !== true || !s || (reply.run_only !== undefined && typeof reply.run_only !== "boolean") ||
-        typeof s.security?.secure_container !== "boolean" ||
-        !Object.keys(warnings).every(key => typeof s.safety?.[key] === "boolean")) return false;
+    if (reply?.ok !== true || !s || typeof s !== "object" || Array.isArray(s) ||
+        (reply.run_only !== undefined && typeof reply.run_only !== "boolean")) return false;
     return reply.reset !== true;
-  }
-
-  function confirmsChanges(settings, changes) {
-    for (const [section, fields] of Object.entries(changes)) {
-      for (const [name, value] of Object.entries(fields)) {
-        if (settings[section][name] !== value) return false;
-      }
-    }
-    return true;
   }
 
   function mount(host, initial) {
@@ -65,7 +45,6 @@
   }
 
   function render(host, context) {
-    const { revision } = context;
     const doc = host.ownerDocument;
     const reason = () => context.role === "operator" && context.capabilities?.madeHere &&
       context.capabilities.localOnly && ["browser", "webview", "qtwebengine"].includes(context.host)
@@ -87,21 +66,12 @@
     page.dataset.theme = context.theme || shell?.dataset.theme || "dark";
     const status = add(page, "p", "", "ws-status");
     status.setAttribute("role", "status");
-    let dialog;
-    function dismiss() {
-      if (!dialog) return;
-      dialog.close();
-      dialog.remove();
-      dialog = null;
-    }
     function destroy() {
       life.abort();
-      dismiss();
       page.remove();
     }
     function deny() {
       life.abort();
-      dismiss();
       page.replaceChildren(status);
       status.className = "ws-warning";
       status.textContent = "Access denied. Sign in as an operator on this computer and reopen Preferences.";
@@ -111,7 +81,6 @@
       status.textContent = reason();
       return { ready: Promise.resolve(), destroy };
     }
-    doc.addEventListener("cancelConfirmation", dismiss, { signal });
 
     function group(parent, title) {
       const section = add(parent, "section");
@@ -119,13 +88,8 @@
       return add(section, "div", "", "pref-fields");
     }
 
-    function note(parent, words, control) {
-      const line = add(parent, "p", words, "ws-status ws-secondary");
-      if (control) {
-        line.id = control.id + "-note";
-        control.setAttribute("aria-describedby", line.id);
-      }
-      return line;
+    function note(parent, words) {
+      return add(parent, "p", words, "ws-status ws-secondary");
     }
 
     function field(parent, name, label, kind = "select") {
@@ -160,20 +124,12 @@
 
     const review = group(page, "Review saved choices");
     const toolbar = add(review, "div", "", "pref-actions");
-    const saveLabel = "Save Settings · WRITES · ADMIN";
-    const save = button(toolbar, saveLabel, confirmChange);
-    const discard = button(toolbar, "Discard Changes", () => {
-      fill(saved);
-      show("Edits discarded.");
-    });
     const retry = button(toolbar, "Retry loading", () => exchange());
     toolbar.append(status);
     const recovery = note(review, "Check these values before saving. Defaults can replace choices from a damaged file.");
     const form = add(page, "fieldset", "", "pref-columns");
     form.setAttribute("aria-label", "Saved choices");
-    const left = add(form, "div", "", "pref-column");
-    const right = add(form, "div", "", "pref-column");
-    const display = group(left, "Display");
+    const display = group(form, "Display");
     const size = field(display, "size", "Text size");
     const touch = check(display, "touch", "Touch-friendly controls");
     const displayStatus = note(display, "Changes apply immediately and save in this browser.");
@@ -192,21 +148,7 @@
       density();
     };
 
-    const safety = group(right, "Safety & Disclaimers");
-    const switches = {};
-    for (const [key, [label, help]] of Object.entries(warnings)) {
-      switches[key] = check(safety, key, label);
-      switches[key].setAttribute("role", "switch");
-      note(safety, help, switches[key]).className = "ws-status ws-warning";
-    }
-    const container = group(right, "Secure Container");
-    const secure = check(container, "secure", "Encrypt saved macros");
-    secure.setAttribute("role", "switch");
-    note(container, "Unlock the access gate first. Logs, captures and shared exports stay unencrypted.", secure);
-    let saved;
-    let rejected = new Set();
     let runOnly = false;
-    let phase;
 
     function show(text, warning = false) {
       status.className = warning || runOnly ? "ws-status ws-warning" : "ws-status";
@@ -214,94 +156,17 @@
     }
 
     function lock(next) {
-      phase = next;
       form.disabled = next !== "ready" || !!reason();
-      save.disabled = form.disabled || !context.csrf || !context.stopAll;
-      discard.disabled = form.disabled || !!reason();
       retry.hidden = !["unavailable", "uncertain"].includes(next);
       retry.textContent = next === "uncertain" ? "Reload saved settings" : "Retry loading";
       retry.disabled = retry.hidden;
-      if (next === "ready" && save.disabled) {
-        save.setAttribute("aria-description", reason() || "Reopen the workspace to make changes.");
-      }
     }
 
-    function edited() {
-      dismiss();
-      if (phase === "ready") show("Unsaved changes.");
-    }
-    form.oninput = form.onchange = event => {
-      if (event.target !== size && event.target !== touch) edited();
-    };
-
-    function fill(s) {
-      for (const [key, node] of Object.entries(switches)) node.checked = s.safety[key];
-      secure.checked = s.security.secure_container;
-    }
-
-    function draft() {
-      const body = {};
-      const lines = [];
-      function change(section, key, value, label, text = value) {
-        const repair = rejected.has(section + "." + key);
-        if (!repair && value === saved[section][key]) return;
-        (body[section] ||= {})[key] = value;
-        lines.push(label + " · " + text + (repair ? ", the saved value could not be read" : ""));
-      }
-      for (const [key, node] of Object.entries(switches)) {
-        change("safety", key, node.checked, warnings[key][0], node.checked ? "On" : "Off");
-      }
-      change("security", "secure_container", secure.checked, "Encrypt saved macros", secure.checked ? "On" : "Off");
-      return { changes: JSON.stringify(body), lines };
-    }
-
-    function confirmChange() {
-      if (phase !== "ready" || dialog) return;
-      const { changes, lines } = draft();
-      if (!lines.length) return show("No changes to save.");
+    async function exchange() {
       if (reason()) return deny();
-      const title = "Save Settings?";
-      const panel = dialog = add(page, "dialog");
-      panel.setAttribute("aria-label", title);
-      panel.oncancel = event => {
-        event.preventDefault();
-        dismiss();
-      };
-      const bar = add(panel, "div", "", "pref-actions");
-      add(bar, "h2", title);
-      button(bar, "STOP ALL", () => {
-        dismiss();
-        context.stopAll();
-      }).className = "emergency";
-      add(panel, "p", "WRITES · ADMIN · This computer · Revision " + revision, "ws-danger");
-      const list = add(panel, "ul");
-      for (const line of lines) add(list, "li", line);
-      for (const [id, node] of Object.entries(switches)) {
-        if (node.checked !== saved.safety[id] && node.checked) add(panel, "p", warnings[id][1], "ws-warning");
-      }
-      const buttons = add(panel, "div", "", "pref-actions");
-      button(buttons, "Cancel", dismiss).autofocus = true;
-      button(buttons, saveLabel, () => {
-        if (dialog !== panel || !panel.open) return;
-        dismiss();
-        if (phase !== "ready" || draft().changes !== changes || reason()) {
-          return show("Choices changed. Review them again.", true);
-        }
-        exchange(changes);
-      });
-      panel.showModal();
-    }
-
-    async function exchange(body) {
-      if (!body && reason()) return deny();
       lock("busy");
-      show(!body ? "Loading settings…" : "Saving settings…");
+      show("Loading settings…");
       const init = { method: "GET", credentials: "same-origin", cache: "no-store", redirect: "error", signal };
-      if (body) {
-        init.method = "POST";
-        init.headers = { "Content-Type": "application/json", "X-CSRF-Token": context.csrf };
-        init.body = body;
-      }
       try {
         const response = await context.fetch("/api/settings", init);
         if (signal.aborted) return;
@@ -310,22 +175,12 @@
           lock("uncertain");
           return show("Settings changed elsewhere. Reload saved settings before editing.", true);
         }
-        if (body && response.status === 400) {
-          lock("ready");
-          show("Changes refused. Check your choices and try again.", true);
-          return;
-        }
         const reply = await response.json();
         if (signal.aborted) return;
         if (!response.ok || !validReply(reply)) throw Error();
-        if (body && !confirmsChanges(reply.settings, JSON.parse(body))) throw Error();
-        saved = reply.settings;
-        rejected = new Set(reply.rejected || []);
         runOnly = reply.run_only === true || reply.recovery?.state === "run_only";
-        fill(saved);
         lock("ready");
-        let result = body ? "Settings saved." : "Settings loaded.";
-        if (reply.run_only) result = "Changes were not written to disk.";
+        const result = "Settings loaded.";
         const notice = [reply.recovery?.message || reply.problem, reply.invalid].filter(Boolean).join(" ");
         recovery.textContent = notice ||
           "Check these values before saving. Defaults can replace choices from a damaged file.";
@@ -333,9 +188,8 @@
         show(result, reply.run_only);
       } catch {
         if (signal.aborted) return;
-        lock(saved ? "uncertain" : "unavailable");
-        show(saved ? "Write status unknown. Your edits remain here. Reload saved settings to check." :
-          "Could not load settings. Retry loading before editing.", true);
+        lock("unavailable");
+        show("Could not load settings. Retry loading before editing.", true);
       }
     }
 

@@ -101,8 +101,6 @@ function shell() {
       session: "Sample session", connected: false };
     const frame = WorkspaceFrame.mount(document, { initial });
     document.querySelector(".stage").textContent = "Settings";
-    const settings = { safety: { confirm_dangerous: true, suppress_all_warnings: false },
-      security: { secure_container: false } };
     window.posts = [];
     window.reads = [];
     window.options = {
@@ -115,7 +113,6 @@ function shell() {
           const fixtures = {
             "/api/gate-status": sample.gate, "/api/gate/duress": sample.wipe,
             "/api/gate/drives": { drives: ["Sample drive"], fixed: ["Sample drive"], fixed_mark: "fixed", fixed_note: "Check the drive before writing." },
-            "/api/settings": { ok: true, settings },
             "/api/remote-access": { username: "sample", source: "saved", local_only: true }
           };
           return Response.json(fixtures[url]);
@@ -139,9 +136,6 @@ function shell() {
           Object.assign(state, { recovery_confirmed: true, recovery_unconfirmed: false, recovery_proven: true });
         } else if (url === "/api/gate/recovery-code/drop") {
           state.recovery_unconfirmed = false;
-        } else if (url === "/api/settings") {
-          Object.assign(settings.security, body.security);
-          return Response.json({ ok: true, settings });
         } else if (url === "/api/gate/duress") {
           sample.wipe.threshold = state.duress_threshold = Number(body.threshold);
           return Response.json({ ok: true, state, duress: sample.wipe });
@@ -275,17 +269,9 @@ test("Offline shell keyboard, policy, recovery, cancellation and overflow", asyn
     assert.match(await dialog.innerText(), /Forget the saved password/);
     await press("Escape");
     assert.equal(await field("Current password").inputValue(), "");
-    const suppress = root.getByRole("checkbox", { name: /Suppress all/ });
-    await suppress.click();
-    assert.match(await dialog.innerText(), /Controlled lab/);
-    await press("Control+Shift+F12");
-    assert.equal(await dialog.count(), 0);
-    assert.equal(await suppress.isChecked(), false);
     assert.equal((await posts()).length, count);
-    await page.locator("#hide-results").click();
-    await root.getByRole("checkbox", { name: /Encrypt saved/ }).click();
-    await accept("Save setting");
-    assert.deepEqual((await posts()).at(-1).body, { security: { secure_container: true } });
+    assert.equal(await root.getByRole("checkbox", {name: /Suppress all|Encrypt saved|Confirm before/}).count(), 0);
+    assert.ok(!await page.evaluate(() => reads.includes("/api/settings")));
     await field("Wrong secrets in a row before the app destroys its keys").fill("8");
     const again = field("The same number again, to turn it on");
     await again.fill("9");
