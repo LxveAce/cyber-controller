@@ -127,8 +127,24 @@ test("A name given by hand changes what STOP ALL sends, and can be taken back", 
   assert.deepEqual(view.errors, []);
 });
 
-test("The older pane keeps its address and shows the same boards", async t => {
+test("The older pane keeps its address and opens at the boards that wait", async t => {
   const view = await boards(t, inventory + "?pane=identity");
-  assert.equal(await button(row(view.page, "COM7"), "Unlock COM7").count(), 1);
+  const {page} = view;
+  const unlock = button(row(page, "COM7"), "Unlock COM7");
+  assert.equal(await unlock.count(), 1);
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({width, height: 900});
+    await page.reload();
+    await unlock.waitFor();
+    await page.waitForFunction(el => {
+      const {top, bottom} = el.getBoundingClientRect();
+      return top >= 0 && bottom <= innerHeight;
+    }, await unlock.elementHandle(), {timeout: 5000}).catch(async () => assert.fail(
+      `At ${width} Unlock lies at ${await unlock.evaluate(el => el.getBoundingClientRect().top)}`));
+    await page.waitForFunction(() => document.activeElement.textContent.startsWith("Locked and unnamed boards"));
+    if (process.env.BOARD_GATE_PROOF) {
+      await page.screenshot({path: `${process.env.BOARD_GATE_PROOF}/landed-${width}.png`});
+    }
+  }
   assert.deepEqual(view.errors, []);
 });

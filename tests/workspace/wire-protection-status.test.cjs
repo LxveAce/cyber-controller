@@ -75,7 +75,12 @@ test("one keyboard read per selection, scoped identity, stale refusal and teardo
   assert.equal(posts[0].event.request.device, first.identity.device);
   await rows.last().press("ArrowUp");
   assert.equal(await report.textContent(), "");
-  await page.getByRole("link", {name: "Open identity pane"}).click();
+  await page.getByRole("link", {name: "Locked and unnamed boards"}).click();
+  await page.waitForFunction(() => {
+    const at = document.activeElement;
+    const {top} = at.getBoundingClientRect();
+    return at.textContent.startsWith("Locked and unnamed boards") && top >= 0 && top < innerHeight;
+  });
   await read.press("Enter");
   await report.filter({hasText: "USB-A"}).waitFor();
   const second = await send({expected: "USB-A"});

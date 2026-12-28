@@ -26,7 +26,7 @@ WorkspaceRoutes.registerExtension("inventory", "wire-protection-status", (root, 
     gap: "var(--ws-gap-sm)", padding: "var(--ws-gap-xs) var(--ws-pane-inset)"});
   const button = add(bar, "button");
   button.type = "button";
-  const link = add(bar, "a", "Open identity pane");
+  const link = add(bar, "a", "Locked and unnamed boards");
   link.style.color = "var(--ws-focus)";
   const status = add(bar, "span");
   status.setAttribute("role", "status");

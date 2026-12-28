@@ -71,7 +71,7 @@
     const auth = add(content, 'p', '', 'ws-warning');
     add(auth, 'strong', "Dead Man's Switch · Authentication Required. ");
     add(auth, 'span', 'A wrong password may erase the board. Review the selected device in ');
-    add(auth, 'a', 'Inventory / Identity').href = '/work/devices/inventory?pane=identity';
+    add(auth, 'a', 'Inventory / Locked and unnamed boards').href = '/work/devices/inventory?pane=identity';
     const head = add(content, 'div', '', 'protection-bar');
     add(head, 'h2', 'Prepare this flash');
     const target = add(head, 'span', '', 'ws-data');

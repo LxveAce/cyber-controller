@@ -152,6 +152,7 @@ test('offline workspace reviews, refusals, keyboard and overflow', async t => {
     assert.match(await area.innerText(), /operator access/);
     assert.doesNotMatch(await area.textContent(), /private selection/);
     await change({ authenticationRequired: true });
+    assert.equal(await area.getByRole('link').innerText(), 'Inventory / Locked and unnamed boards');
     assert.equal(await area.getByRole('link').getAttribute('href'), '/work/devices/inventory?pane=identity');
     assert.equal(await button('Continue with ordinary flash').count(), 0);
     await button('Cancel').click();
