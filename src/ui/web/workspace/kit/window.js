@@ -441,8 +441,7 @@
 
     function invoke(id) {
       if (signal.aborted || doc.querySelector('dialog[open], [aria-modal="true"]:not([hidden]):not(dialog)')) return;
-      if (!desktop(current.host) || !(Object.hasOwn(shortcuts, id) ||
-          ["inventory.scan", "window.record"].includes(id))) return;
+      if (!desktop(current.host) || (!Object.hasOwn(shortcuts, id) && id !== "inventory.scan")) return;
       const area = id === "inventory.scan" ? "document" : "global";
       if (reason(id, area)) return;
       if (id === "window.quit") {

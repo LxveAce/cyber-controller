@@ -19,7 +19,7 @@ def test_preview_pages_have_a_destination_or_an_explicit_unbuilt_state():
             "history": "device", "sensing": "ruview", "followers": "hunt", "incidents": "hunt",
             "graph": "hunt", "survey": "scanners",
             "recovery": "crack", "targets": "hunt", "rules": "device",
-            "missions": None,
+            "macros": "operate", "missions": None,
         }
         assert boot["legacyPages"] == expected
         assert not expected.keys() & set(boot["disconnected"])
@@ -29,8 +29,9 @@ def test_production_command_and_table_each_take_precedence_over_a_preview():
     register = dispatch.register
 
     def with_table(app, bp, book, services, *args):
-        assert book.owners["window.record"] == "macros"
-        assert "macros" not in book.fixture_only
+        assert book.owners["console.commands"] == "console"
+        assert "console" not in book.fixture_only
+        assert "macros" in book.fixture_only
         assert "missions" in book.fixture_only
         services = replace(services, table_pages=(*services.table_pages, "missions"))
         return register(app, bp, book, services, *args)
@@ -41,8 +42,8 @@ def test_production_command_and_table_each_take_precedence_over_a_preview():
         boot = bootstrap(client)[1]
         assert "missions" in boot["readOnlyTables"]
         assert "missions" not in boot["legacyPages"]
-        assert routes.PAGES["macros"][1]["legacy"] == "operate"
-        assert "macros" not in boot["legacyPages"]
+        assert routes.PAGES["console"][1]["legacy"] == "operate"
+        assert "console" not in boot["legacyPages"]
 
 
 def test_every_subtab_names_exactly_one_button_and_every_button_has_a_key():

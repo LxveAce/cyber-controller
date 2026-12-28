@@ -7,7 +7,7 @@ const test = require("node:test");
 const {openWorkspace} = require("./open-workspace.cjs");
 
 const removed = new Set(`
-terminal.send window.send window.setup window.backup
+terminal.send window.send window.setup window.backup window.record
 host.pick host.pickFolder host.pickSave host.show
 health.files health.drive health.decoders health.spectrum
 health.receiver health.updates health.os health.hardware
@@ -38,7 +38,7 @@ const pages = [
 
 test("retired commands have no script references or descriptors", () => {
   const root = path.resolve(__dirname, "../../src/ui/web/workspace");
-  assert.equal(removed.size, 74);
+  assert.equal(removed.size, 75);
   const found = [];
   for (const file of fs.readdirSync(root, {recursive: true})) {
     if (!/\.(?:js|json|py)$/.test(file)) continue;
@@ -52,7 +52,7 @@ test("retired commands have no script references or descriptors", () => {
   }
   assert.deepEqual(found, []);
   const items = require("./declared_items.json").commands;
-  assert.equal(items.length, 473);
+  assert.equal(items.length, 472);
   assert.deepEqual(items.filter(item => removed.has(item.id)), []);
 });
 
@@ -116,6 +116,6 @@ for (const host of ["browser", "webview", "qtwebengine"]) for (const role of ["o
     }
     assert.deepEqual(failures, []);
     const browser = host === "browser";
-    assert.equal(grey, role === "operator" ? (browser ? 72 : 75) : (browser ? 6 : 7));
+    assert.equal(grey, role === "operator" ? (browser ? 72 : 74) : (browser ? 6 : 7));
   });
 }

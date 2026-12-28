@@ -33,14 +33,6 @@
       "roles": ["operator"], "hosts": ["webview", "qtwebengine"],
       "context": ["global"], "handler": "browser", "requestSchema": {},
       "confirmation": "none", "outputs": [{"type":"view", "redact":[]}]
-    },
-    {
-      "id": "window.record", "label": "Start Macro", "page": "macros",
-      "menuPath": ["Tools", "Operate", "Macros", "Start Macro"], "shortcut": null,
-      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
-      "roles": ["operator"], "hosts": ["webview", "qtwebengine"],
-      "context": ["global"], "handler": "window.openMacroRecorder", "requestSchema": {},
-      "confirmation": "none", "outputs": [{"type":"view", "redact":[]}]
     }
   ]
 }

@@ -141,6 +141,7 @@ const previewPages = [
   ["analyze/followers", "hunt", "hunt-tail"],
   ["analyze/graph", "hunt", "hunt-graph"],
   ["analyze/recovery", "crack"],
+  ["operate/macros", "operate", "operate-macros"],
   ["operate/rules", "device", "xcomm-rules"],
   ["operate/survey", "scanners", "scanners-plan"],
   ["reports/history", "device", "xcomm-hist", "xcomm-stream"],

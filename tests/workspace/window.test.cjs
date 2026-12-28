@@ -266,8 +266,6 @@ test("offline shell handles busy and native close, focus, failure, host changes 
       await key("ArrowRight");
       await focus("Files");
       assert.deepEqual(await page.evaluate(() => peers), ["inventory.scan"]);
-      await page.evaluate(() => view.invoke("window.record"));
-      assert.equal(await page.evaluate(() => peers.at(-1)), "window.record");
       for (const [kind, label] of [["fresh", "Fresh start"], ["authorized", "Authorized Use Only"],
         ["update", "Update didn't finish"], ["failed", "Send Error"], ["offline", "No Connection"],
         ["confirm", "Confirm dangerous command"]]) {
@@ -294,7 +292,7 @@ test("offline shell handles busy and native close, focus, failure, host changes 
       await page.evaluate(() => { resume(); return late; });
       assert.equal(await dialog.isVisible(), false);
       assert.match(await page.locator(".ws-window-status").textContent(), /Still busy/);
-      await page.evaluate(() => { window.delay = "notice"; window.late = view.invoke("window.record"); });
+      await page.evaluate(() => { window.delay = "notice"; window.late = view.invoke("inventory.scan"); });
       await key("Control+Shift+F12");
       await page.evaluate(() => { resume({notice: {kind: "confirm", text: "Check this command."}}); return late; });
       assert.equal(await dialog.isVisible(), false);

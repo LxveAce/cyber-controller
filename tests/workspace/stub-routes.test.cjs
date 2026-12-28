@@ -201,6 +201,7 @@ test("workspace navigation replaces fixture-only pages", async t => {
   const views = [
     ["Graph", "analyze/graph", "hunt", "hunt-graph"],
     ["Followers", "analyze/followers", "hunt", "hunt-tail"],
+    ["Macros", "operate/macros", "operate", "operate-macros"],
     ["Survey", "operate/survey", "scanners", "scanners-plan"],
     ["Recovery", "analyze/recovery", "crack"],
     ["Targets", "scan/targets", "hunt", "hunt-targets"],
@@ -224,11 +225,6 @@ test("workspace navigation replaces fixture-only pages", async t => {
       }
     });
   }
-  await t.test("Macros keeps its workspace route while it owns Start Macro", async () => {
-    await page.goto("/work/operate/macros");
-    await page.locator("#navigation [aria-current=page]").waitFor({state: "attached"});
-    assert.equal(new URL(page.url()).pathname, "/work/operate/macros");
-  });
   for (const [name, path] of unbuilt) {
     await t.test(name + " shows only a title, notice and link", async () => {
       await page.goto("/work/" + path);
@@ -251,6 +247,5 @@ test("workspace navigation replaces fixture-only pages", async t => {
     for (const [name, path] of unbuilt) {
       assert.equal(await links.filter({hasText: name}).getAttribute("href"), "/work/" + path);
     }
-    assert.equal(await links.filter({hasText: "Macros"}).getAttribute("href"), "/work/operate/macros");
   });
 });
