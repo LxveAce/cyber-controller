@@ -951,6 +951,17 @@
     const stops = new Map();
     const stopLines = new Map();
     const stopKey = stop => JSON.stringify([stop.id, stop.request]);
+    // The drawn rows' stops whose task has ended since. A task started later can carry the same
+    // key, and a press that began on the old row is not meant for it.
+    let ended = new Set();
+
+    function endStops(listed) {
+      for (const key of stopLines.keys()) {
+        if (listed?.has(key)) continue;
+        ended.add(key);
+        drawn = null;
+      }
+    }
 
     function sayStop(key, text, fleeting = false) {
       stops.set(key, {text, fleeting});
@@ -1030,6 +1041,7 @@
       if (drawing !== drawn) {
         drawn = drawing;
         stopLines.clear();
+        const gone = ended = new Set();
         panes.tasks.replaceChildren();
         if (note) add(panes.tasks, "div", note);
         for (const {task, href, stoppable} of rows) {
@@ -1046,7 +1058,7 @@
             button(row, "Stop " + task.label, () => {
               const listed = doc.defaultView.WorkspaceFrame.current(status.jobs, Date.now())
                 ?.some(item => item.stop && stopKey(item.stop) === key);
-              if (listed && canStop(stop)) pressStop(stop);
+              if (listed && !gone.has(key) && canStop(stop)) pressStop(stop);
             });
           }
           // A stop that was pressed keeps its line even when the command list drops its button.
@@ -1064,7 +1076,10 @@
     function setStatus(next) {
       const changed = status?.instance !== next.instance || status.revision !== next.revision;
       // Another run of the app never received the stops this page sent.
-      if (status?.instance !== next.instance) stops.clear();
+      if (status?.instance !== next.instance) {
+        stops.clear();
+        endStops();
+      }
       status = next;
       // The task a later whole list shows under a stop that names no run may be a run started
       // since, which was sent no stop. Only a line that errs on the safe side passes onto it.
@@ -1104,6 +1119,7 @@
       if (tasks && status.jobs.complete) {
         const listed = new Set(tasks.map(task => task.stop && stopKey(task.stop)));
         for (const key of stops.keys()) if (!listed.has(key)) stops.delete(key);
+        endStops(listed);
       }
       if (!hold) drawTasks(tasks, unknown("jobs"));
       if (!context.notices) notices.draw(status?.alerts, !!status && !alerts);

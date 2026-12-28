@@ -318,9 +318,9 @@ const scan = ["private scan", false, "scan", "private-target"];
 const backup = ["private backup", true, "backup", "COM5"];
 
 // The signed-in Wi-Fi page on the running clock, with its Tasks pane open.
-async function tasksPage(t, work) {
+async function tasksPage(t, work, path = "/work/scan/wifi") {
   const {open} = require("./panel-page.cjs");
-  const view = await open(t, {server: "tests.workspace.tasks_shell", path: "/work/scan/wifi",
+  const view = await open(t, {server: "tests.workspace.tasks_shell", path,
     live: true, hasTouch: true});
   const {page, invokes} = view;
   const pane = page.locator("#dock-tab-tasks-pane");
@@ -398,6 +398,91 @@ test("each survey's Stop asks for its own run, whatever arrives under the finger
     assert.equal(stopped().length, 2, JSON.stringify(change));
   }
   assert.deepEqual(errors, []);
+});
+
+// A partner's Stop carries no run id, so only the lists between tell one partner from the next.
+test("a held Stop never passes to a partner that started after its own ended", async t => {
+  const {page, pane, arrives, show, stopped, settled, finger, errors} = await tasksPage(t,
+    {partner: true, log: "first"}, "/work/devices/scanner-nodes");
+  const stop = pane.getByRole("button", {name: "Stop Partner session", exact: true});
+  await show({}, ["Partner session"]);
+  const touch = await finger();
+  const logged = text => page.waitForFunction(text =>
+    document.querySelector("#dock-tab-log-pane").textContent === text, text);
+  await touch.down(stop);
+  for (const [partner, log] of [[false, "ended"], [true, "next"]]) {
+    await arrives({partner, log});
+    await logged(log);
+  }
+  await touch.up();
+  await settled();
+  assert.deepEqual(stopped(), []);
+  // The next partner's own Stop works at once, also when the same list came twice under the finger.
+  await stop.waitFor();
+  await touch.down(stop);
+  await arrives({log: "same"});
+  await logged("same");
+  const answered = page.waitForResponse(response =>
+    response.request().postDataJSON()?.id === "partners.stop");
+  await touch.up();
+  await answered;
+  assert.deepEqual(stopped(), [["partners.stop", {}]]);
+  assert.deepEqual(errors, []);
+});
+
+test("a Stop drawn for a task that a whole list showed gone sends nothing", async t => {
+  const {page} = await tasksPage(t, {rows: [], surveys: []});
+  const sent = await page.evaluate(async () => {
+    const root = document.createElement("div");
+    root.id = "probe";
+    document.body.append(root);
+    const calls = [];
+    const dock = CCDock.mount(root, {documentId: "probe", revision: 1, bindings: [],
+      registry: {commands: [{id: "halt", dangerClass: ["STOP"]}], reason: () => null},
+      attempt: (id, request) => { calls.push([id, request]); return {state: "done"}; }});
+    const pane = root.querySelector("#probe-tab-tasks-pane");
+    const partner = [{kind: "qm_hub", label: "Partner session", stop: {id: "halt", request: {}}}];
+    let revision = 0;
+    const list = (value, {instance = "test", ...fields} = {}) => {
+      const at = Date.now() / 1000;
+      dock.setStatus({instance, at, revision: ++revision,
+        jobs: {at, good_for: 30, complete: true, value, ...fields}});
+    };
+    const button = () => pane.querySelector("button");
+    const down = () => button().dispatchEvent(new PointerEvent("pointerdown", {bubbles: true}));
+    const click = (node, detail) => node.dispatchEvent(
+      new MouseEvent("click", {bubbles: true, cancelable: true, detail}));
+    const free = () => new Promise(resolve => setTimeout(resolve, 1100));
+    const cases = {
+      "ended, then another": () => { down(); list([]); list(partner); },
+      "press begun on the row of one that ended": () => { down(); list([]); down(); list(partner); },
+      "another run of the app": () => { down(); list(partner, {instance: "later"}); },
+      "still held once the rows draw again": async () => { down(); list([]); list(partner); await free(); },
+      "a list that is not whole": () => { down(); list([], {complete: false}); list(partner); },
+      "the same task": () => { down(); list(partner); },
+    };
+    const found = {};
+    for (const [name, step] of Object.entries(cases)) {
+      for (const detail of [1, 0]) {
+        list(partner);
+        const pressed = button();
+        await step();
+        const before = calls.length;
+        click(pressed, detail);
+        const old = calls.length - before;
+        await free();
+        click(button(), 0);
+        (found[name] ||= []).push([old, calls.length - before - old]);
+      }
+    }
+    dock.destroy();
+    return found;
+  });
+  const [refused, passed] = [[[0, 1], [0, 1]], [[1, 1], [1, 1]]];
+  assert.deepEqual(sent, {
+    "ended, then another": refused, "press begun on the row of one that ended": refused,
+    "another run of the app": refused, "still held once the rows draw again": refused,
+    "a list that is not whole": passed, "the same task": passed});
 });
 
 test("a click on another control than the press began on does nothing", async t => {

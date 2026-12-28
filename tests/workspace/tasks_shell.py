@@ -17,10 +17,14 @@ def serve(app):
     field = app.extensions["cc_field"]
     sources = app.extensions["cc_workspace_status"]
     recon = app.extensions["cc_recon"]
-    state = dict(rows=[], surveys=[], stoppable={}, age=0)
+    state = dict(rows=[], surveys=[], stoppable={}, age=0, partner=False, log="")
     cancelled = []
     sources.work = lambda: [TrackedWork(*row) for row in state["rows"]]
     sources.stoppable = lambda: state["stoppable"]
+    sources.log = lambda: (state["log"],)
+    field._services["qm_hub"] = SimpleNamespace(
+        running=lambda: state["partner"], partner_status=dict, stop=lambda: None,
+        stop_partners=lambda: cancelled.append("partner") or {})
     surveys = sources.surveys = Mock(side_effect=lambda: dict(state["surveys"]))
     recon.get = lambda run: (SimpleNamespace(
         id=run, engine="radio", command=MODES[dict(state["surveys"])[run]].command), None)
