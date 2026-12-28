@@ -17,17 +17,18 @@ import pytest
 from src.core import arm_gate, device_manager, diagnostics
 from src.core.broadcast import BroadcastVerb
 from src.core.cross_comm_hub import CrossCommHub
+from src.core.node_link import NodeLink
 from src.core.port_arbitration import PortArbiter
 from src.models.device import Device
 from src.ui.web.workspace.handlers import board_gate
 from tests.support.sim_devices import SimConnection
-from tests.support.sim_gate import CONFIRM, PROMPT, Gate, wrong_line
+from tests.support.sim_gate import CONFIRM, PROMPT, Gate, Printed, Silent, wrong_line
 from tests.test_gate_unlock_form import Booted
 from tests.workspace import test_dispatch
 from tests.workspace.bench import Bench, signed_in, workspace_app
 from tests.workspace.test_dispatch import bootstrap
 
-READ, UNLOCK, ASIDE = "boardGate.read", "boardGate.unlock", "boardGate.putAside"
+READ = "boardGate.read"
 RESET = ("Press the board's reset button: its prompt comes back and no try is used. If it has an "
          "arming switch, leave that armed, or the board erases itself as it starts.")
 STALE = ("Decision expired or changed.", "The selection changed.", board_gate.CHANGED)
@@ -129,7 +130,8 @@ def row(page, port="COM7", name="waiting"):
 
 def test_nothing_waits(desk):
     result = desk.page().send(READ).result
-    assert result == {"waiting": [], "said": [], "notes": [], "noteWords": []}
+    assert result == {"waiting": [], "said": [], "open": [], "openSaid": [], "notes": [],
+                      "noteWords": []}
 
 
 def feed(conn, line):
@@ -505,3 +507,209 @@ def test_no_text_depends_on_the_password(caplog, password):
         # The search finds a word that was let through.
         with patch.object(board_gate, "_tries", lambda left: password):
             assert [text for text in run_marker(caplog, password)[0] if password in text]
+
+
+class Answers(Silent):
+    """A board without a gate that answers help, and nothing else, with *line*."""
+
+    def __init__(self, line):
+        self.line = line
+
+    def write(self, data, now):
+        return [Printed(now, self.line)] if data == b"help\n" else []
+
+
+MARAUDER, GHOST = "ESP32 Marauder v1.20.0", "GhostESP v1.4 ready"
+
+
+def stop_all(desk):
+    """What a press of STOP ALL sends, by board, through the app's own route."""
+    before = {port: len(conn.written) for port, conn in desk.ports.items()}
+    client = desk.client
+    with client.session_transaction() as kept:
+        token = kept["csrf"]
+    reply = client.post("/api/broadcast/intent", json={"verb": "stop_all"},
+                        headers={"X-CSRF-Token": token})
+    assert reply.status_code in (200, 409), reply.text      # 409 is nothing to send to
+    return {port: conn.written[before[port]:] for port, conn in desk.ports.items()
+            if conn.written[before[port]:]}
+
+
+def test_what_stop_all_does_is_said_before_and_after_a_name(desk):
+    desk.plug(board=Silent())
+    page = desk.page()
+    found = row(page, name="open")
+    assert (found["firmware"], found["named"], found["stop"], found["takeBack"]) == (
+        None, "Nobody", "Skips it", None)
+    assert rows(page, "openSaid") == [
+        "STOP ALL sends COM7 nothing until it has a name. It may still be transmitting."]
+    assert stop_all(desk) == {}
+
+    done = page.send(found["name"], firmware="ghost-esp")
+    assert done.state == "done" and "COM7" in done.result["words"], done
+    assert done.review.split("\n\n")[-1].split("\n") == [
+        "The app will speak to COM7 as Ghost ESP. A command in the wrong dialect may do nothing or "
+        "something else. A board at a password prompt can count a wrong line as a wrong password. "
+        "The name is your word, not the board's.",
+        "STOP ALL sends it the stop line of Ghost ESP. The app cannot tell whether the board "
+        "stopped.",
+        "Routing rules and anything else the app sends by itself wait until the board is "
+        "identified.",
+        "It may restart the board."]
+    page = desk.page()
+    found = row(page, name="open")
+    assert (found["firmware"], found["named"], found["stop"]) == (
+        "Ghost ESP", "You, not proven", "Sends the stop line of Ghost ESP")
+    assert rows(page, "openSaid") == []
+    assert stop_all(desk) == {"COM7": ["stop\n"]}
+
+    back = page.send(found["takeBack"])
+    assert back.state == "done" and back.review.endswith(
+        "The name from before comes back if this is still the same connection. Otherwise the board "
+        "has no name, and STOP ALL skips it.\nIt may restart the board.")
+    assert row(desk.page(), name="open")["named"] == "Nobody"
+    assert stop_all(desk) == {}
+
+
+def test_the_name_from_before_comes_back(desk):
+    desk.plug(board=Silent(), firmware="marauder")
+    page = desk.page()
+    assert row(page, name="open")["named"] == "Remembered, not proven"
+    assert page.send(row(page, name="open")["name"], firmware="ghost-esp").state == "done"
+    page = desk.page()
+    assert page.send(row(page, name="open")["takeBack"]).state == "done"
+    found = row(desk.page(), name="open")
+    assert (found["firmware"], found["named"]) == ("ESP32 Marauder", "Remembered, not proven")
+
+
+def test_another_answer_does_not_change_the_name_and_a_new_connection_ends_it(desk):
+    board = Answers(MARAUDER)
+    desk.plug(board=board)
+    page = desk.page()
+    page.send(row(page, name="open")["name"], firmware="ghost-esp")
+    page = desk.page()
+    done = page.send(row(page, name="open")["identify"])
+    assert done.state == "done" and done.result["words"].startswith("COM7 answered. The answer named")
+    assert row(page, name="open")["named"] == "You, not proven"
+
+    board.line = GHOST
+    done = page.send(row(page, name="open")["identify"])
+    assert done.result["words"].startswith("COM7 runs Ghost ESP."), done
+    page = desk.page()
+    found = row(page, name="open")
+    assert (found["named"], found["stop"]) == ("You, proven", "Sends the stop line of Ghost ESP")
+
+    desk.manager.close_connection("COM7")
+    assert rows(desk.page(), "open") == []
+    desk.manager.remove_device("COM7")
+    desk.plug(board=board)
+    assert row(desk.page(), name="open")["named"] == "Nobody"
+
+
+def test_identify_names_a_board_and_takes_it_off_the_list(desk):
+    conn = desk.plug(board=Answers(MARAUDER))
+    page = desk.page()
+    offer = row(page, name="open")["identify"]
+    asked = page.send(offer, confirm=False)
+    assert conn.written == [] and asked.review.split("\n\n")[-1].split("\n") == [
+        "Sends the word help to COM7, and status once it answers. A Flipper gets one word.",
+        "If the board waits at a password prompt the app has not seen, each counts as a wrong "
+        "password, and the last one erases the board.",
+        f"If you are not sure, first: {RESET}"]
+    done = page.send(offer)
+    assert done.result["words"] == "COM7 runs ESP32 Marauder."
+    assert conn.written[0] == "help\n"
+    assert rows(desk.page(), "open") == []
+
+
+def test_a_silent_board_and_an_unknown_answer(desk):
+    desk.plug(board=Silent())
+    desk.plug("COM8", board=Answers("what?"))
+    page = desk.page()
+    assert page.send(row(page, name="open")["identify"]).result["words"] == "No answer from COM7."
+    assert page.send(row(page, "COM8", "open")["identify"]).result["words"] == (
+        "COM8 answered, but not with a name the app knows.")
+
+
+def test_identify_at_a_prompt_nobody_saw_says_what_it_cost(desk):
+    conn = desk.plug(start=False, max_attempts=3)
+    page = desk.page()
+    done = page.send(row(page, name="open")["identify"])
+    assert done.state == "done" and done.result["words"] == (
+        "COM7 answered from its Dead Man's Switch prompt. The command that was sent may have counted "
+        "as a failed attempt. Unlock the board before sending anything else.")
+    assert conn.board.attempts_spent == 1 and len(conn.written) == 1
+    assert row(page)["shows"] == "Refused a line, its prompt was not seen"
+
+
+@pytest.mark.parametrize("command, fields", (
+    ("identify", {}), ("name", {"firmware": "ghost-esp"}), ("takeBack", {})))
+def test_a_board_that_reached_its_prompt_since_gets_nothing(desk, command, fields):
+    conn = desk.plug(start=False)
+    desk.manager.set_firmware("COM7", "marauder", forced=True, require_live=True)
+    page = desk.page()
+    offer = row(page, name="open")[command]
+    desk.between_confirm_and_act(conn.power_on)
+    late = page.send(offer, **fields)
+    assert (late.state, late.reason) == ("refused", "COM7 waits for a password now. Nothing was sent.")
+    again = page.send(offer, **fields)
+    assert (again.state, again.reason) == (late.state, late.reason)
+    assert conn.written == [] and desk.manager.get_device("COM7").firmware == "marauder"
+
+
+def test_a_board_plugged_in_again_is_not_asked_on_the_older_review(desk):
+    desk.plug(board=Silent())
+    page = desk.page()
+    offer = row(page, name="open")["identify"]
+    desk.between_confirm_and_act(desk.replug)
+    reply = page.send(offer)
+    assert (reply.state, reply.reason) == ("refused", board_gate.CHANGED)
+    assert desk.ports["COM7"].written == []
+
+
+def test_the_stop_column_is_what_stop_all_sends_through_a_node(desk):
+    node = desk.plug(board=Silent(), firmware="lxvenode")
+    for number, firmware in ((5, "node"), (6, "marauder"), (7, "bruce")):
+        desk.manager.attach_connection(
+            Device(port=f"node:{number}", firmware=firmware, connected=True),
+            NodeLink(node, b"k" * 32, number), owner="test")
+    desk.plug("COM8", board=Silent(), firmware="bruce")
+    page = desk.page()
+    found = {item["board"]: item for item in rows(page, "open")}
+    assert {port: item["stop"] for port, item in found.items()} == {
+        "COM7": "Sends nothing through a node", "node:5": "Sends nothing through a node",
+        "node:6": "Sends the stop line of ESP32 Marauder", "node:7": "Sends nothing through a node",
+        "COM8": "Has no stop line for it"}
+    assert [port for port, item in found.items() if item["name"]] == ["COM8"]
+    assert ("STOP ALL sends nothing through node:5. The board behind it may still be transmitting: "
+            "stop it at the board itself.") in rows(page, "openSaid")
+    # The one line that leaves goes to node 6, sealed, over the port of its gateway.
+    assert [len(sent) for sent in stop_all(desk).values()] == [1]
+
+
+def test_only_an_operator_is_offered_a_name(desk):
+    desk.plug(board=Silent())
+    page = desk.page()
+    offer = row(page, name="open")["name"]
+    desk.field.local_only = False
+    found = row(desk.page(), name="open")
+    assert (found["identify"], found["name"], found["takeBack"]) == (None, None, None)
+    assert desk.page().send(offer, firmware="ghost-esp").state == "refused"
+    assert not desk.manager.get_device("COM7").firmware_forced
+
+
+def test_a_busy_or_failing_identify_is_told_apart_from_an_answer(desk):
+    conn = desk.plug(board=Silent())
+    page = desk.page()
+    offer = row(page, name="open")["identify"]
+    for reply, state, words in (
+            ((409, {"error": "Port COM7 is busy."}), "refused", "Port COM7 is busy."),
+            ((409, {"error": "The answer was dropped.", "sent": 0}), "done", "The answer was dropped."),
+            ((400, {"error": "No active connection on COM7"}), "refused",
+             "No active connection on COM7"),
+            ((500, {"error": "internal"}), "unknown", None)):
+        with patch.object(board_gate, "_ask", return_value=reply):
+            done = page.send(offer)
+        assert done.state == state, done
+        assert words in (None, done.reason, (done.result or {}).get("words"))
+    assert conn.written == []

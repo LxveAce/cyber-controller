@@ -1,8 +1,8 @@
 "use strict";
 
-const outcome = result => result.words;
+const commands = ["unlock", "identify", "name", "takeBack", "putAside"].map(name => `boardGate.${name}`);
 
 CCPanel.arrange("inventory", "board-gate", {
-  says: {"boardGate.unlock": outcome, "boardGate.putAside": outcome},
-  parts: [{omit: "boardGate.unlock"}, {omit: "boardGate.putAside"}]
+  says: Object.fromEntries(commands.map(id => [id, result => result.words])),
+  parts: commands.map(id => ({omit: id}))
 });

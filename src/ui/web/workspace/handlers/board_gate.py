@@ -1,4 +1,5 @@
-"""Boards that wait at a password prompt, and what is kept of an unlock or of the app's work.
+"""Boards that wait at a password prompt, boards whose firmware is not proven, and what is kept
+of an unlock or of the app's work.
 
 Every send goes through the route the older pages use, so its checks, its limiter and its
 activity record are the same whoever asks. What this module adds is the review, and that a
@@ -10,16 +11,31 @@ import json
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from enum import Enum
 from threading import Lock
 from typing import Annotated, Literal
 
 from flask import current_app
 from werkzeug.exceptions import HTTPException
 
-from src.core.broadcast import BroadcastPlan, BroadcastVerb
-from src.core.device_manager import RESET_BOARD, ConnectionBinding, gate_is_sure, gate_why
+from src.core.broadcast import (
+    KIND_BEHIND_NODE,
+    KIND_FIRMWARE_UNKNOWN,
+    KIND_FLASHING,
+    KIND_UNSUPPORTED,
+    BroadcastPlan,
+    BroadcastVerb,
+)
+from src.core.device_manager import (
+    RESET_BOARD,
+    ConnectionBinding,
+    PortState,
+    can_choose_firmware,
+    gate_is_sure,
+    gate_why,
+)
 from src.models.device import Device
-from src.protocols import PROTOCOL_DISPLAY_NAMES, resolve_protocol_name
+from src.protocols import PROTOCOL_DISPLAY_NAMES, PROTOCOLS, resolve_protocol_name
 
 from ..kit.commands import (
     ERASES,
@@ -34,12 +50,14 @@ from ..kit.commands import (
     Shown,
     Subject,
     Uncertain,
+    Words,
 )
 from ..kit.dispatch import fixed_view
 from ..kit.providers import board_id
 from .wire_ports import _scope
 
-PANEL = Panel("inventory", "board-gate", "Locked and unnamed boards", dock="main")
+PANEL = Panel("inventory", "board-gate", "Locked and unnamed boards", dock="main", note=(
+    "A name you give lasts until you take it back, unplug the board or close the app."))
 CONTEXT = ("grid", "document")
 MENU = ("Tools", "Devices", "Inventory", "Locked and unnamed boards")
 BoardKey = Annotated[Key, re.compile("[0-9a-f]{64}"), Shown(hidden=True)]
@@ -52,6 +70,10 @@ Prompt = Literal[
     "Password prompt", "Perhaps a password prompt", "Asks for the password to erase itself",
     "Refused a line, its prompt was not seen", "Not clear", "A gate line behind an LxveNode"]
 
+# The value is the name the app's own route takes, the word what a person reads.
+Firmware = Enum("Firmware", {name: name for name in PROTOCOLS if can_choose_firmware(name)})
+FIRMWARE_WORDS = {item.value: PROTOCOL_DISPLAY_NAMES.get(item.value, item.value) for item in Firmware}
+
 
 @dataclass(frozen=True)
 class Empty:
@@ -62,6 +84,17 @@ class Empty:
 class Unlock:
     board: BoardKey
     password: Annotated[Secret, Limit(1, 256), Shown(label="Board password")]
+
+
+@dataclass(frozen=True)
+class OneBoard:
+    board: BoardKey
+
+
+@dataclass(frozen=True)
+class Name:
+    board: BoardKey
+    firmware: Annotated[Firmware, Words(FIRMWARE_WORDS), Shown(label="Firmware")]
 
 
 @dataclass(frozen=True)
@@ -79,6 +112,19 @@ class Waiting:
 
 
 @dataclass(frozen=True)
+class Unproven:
+    id: str
+    board: str
+    firmware: Annotated[str | None, Shown(empty="Not known")]
+    named: Annotated[Literal["Nobody", "Remembered, not proven", "You, not proven", "You, proven"],
+                     Shown(label="Named by")]
+    stop: Annotated[str, Shown(label="STOP ALL")]
+    identify: Offer | None
+    name: Offer | None
+    take_back: Offer | None
+
+
+@dataclass(frozen=True)
 class Note:
     id: str
     board: str
@@ -91,6 +137,9 @@ class Boards:
     waiting: Annotated[list[Waiting], Shown(label="Boards at a password prompt",
                                             empty="No board waits for a password.")]
     said: Annotated[list[str], Shown(label="What the waiting boards said", empty="")]
+    open: Annotated[list[Unproven], Shown(label="Connected boards whose firmware is not proven",
+                                          empty="Every connected board is identified.")]
+    open_said: Annotated[list[str], Shown(label="What STOP ALL leaves out", empty="")]
     notes: Annotated[list[Note], Shown(label="To check yourself", empty="Nothing to check.")]
     note_words: Annotated[list[str], Shown(label="What to check", empty="")]
 
@@ -201,13 +250,63 @@ def _tries(left: int | None) -> str:
 def _named(firmware: str) -> str | None:
     """The firmware's name as a person reads it, or None for one the app does not know."""
     known = resolve_protocol_name(firmware) if firmware.strip() else None
-    return PROTOCOL_DISPLAY_NAMES.get(known, known) if known else None
+    return PROTOCOL_DISPLAY_NAMES.get(known, known) if known and known != "generic" else None
 
 
 def _stop_plan() -> BroadcastPlan | None:
     """What STOP ALL would do now, as its own planner decides it. Nothing is sent."""
     hub = current_app.config.get("cc_hub")
     return hub.broadcast.plan(BroadcastVerb.STOP_ALL) if hub is not None else None
+
+
+def _stop_words(device: Device, name: str | None, through: bool,
+                plan: BroadcastPlan | None) -> tuple[str, str]:
+    """What STOP ALL does with *device* by its own *plan*, for the row, and a sentence when it
+    sends nothing. *through* is for a board reached over a node."""
+    port = device.port
+    quiet = f"{port} may still be transmitting."
+    if plan is None:
+        return "Not known", f"The app cannot say what STOP ALL would send {port}."
+    if any(command.port == port for command in plan.concrete):
+        return f"Sends the stop line of {name}", ""
+    kind = plan.kinds.get(port)
+    if through or kind == KIND_BEHIND_NODE:
+        return "Sends nothing through a node", (
+            f"STOP ALL sends nothing through {port}. The board behind it may still be "
+            "transmitting: stop it at the board itself.")
+    if kind == KIND_UNSUPPORTED:
+        return "Has no stop line for it", f"STOP ALL has no stop line for {name}. {quiet}"
+    if kind == KIND_FLASHING:
+        return "Skips it", f"STOP ALL skips {port} while a flash uses it."
+    if kind == KIND_FIRMWARE_UNKNOWN:
+        return "Skips it", (f"STOP ALL sends {port} nothing until it has a name. It may still be "
+                            "transmitting.")
+    return "Skips it", f"STOP ALL sends {port} nothing now. {quiet}"
+
+
+def _unproven(call, key: str, device: Device, plan) -> tuple[Unproven, str] | None:
+    """The row of a connected board that is not at a gate and not identified by its own answer
+    alone, with what STOP ALL leaves out."""
+    manager = call.services.field.device_manager
+    port, state = device.port, manager.port_state(device.port)
+    if state is None or state is PortState.GATED:
+        return None
+    name, chosen = _named(device.firmware), device.firmware_forced
+    proven = state is PortState.IDENTIFIED
+    if name and proven and not chosen:
+        return None
+    # A node link writes through its gateway's port. Its board is named by its own answer only.
+    through = bool(getattr(manager.get_connection(port), "gateway_port", None))
+    node = through or resolve_protocol_name(device.firmware) == "lxvenode"
+    stop, said = _stop_words(device, name, through, plan)
+    acts = call.access.role == "operator"
+    return Unproven(
+        key, port, name,
+        "Nobody" if name is None else "Remembered, not proven" if not chosen
+        else "You, proven" if proven else "You, not proven", stop,
+        identify.offer(board=key) if acts else None,
+        name_by_hand.offer(board=key) if acts and not node else None,
+        take_back.offer(board=key) if acts and chosen else None), said
 
 
 def _notes(call) -> dict[str, tuple[str, str, bool]]:
@@ -330,6 +429,104 @@ def unlock(call, request: Unlock) -> Said:
     return Said(_unlock_words(call, port, status, data))
 
 
+def _free(call, board: str) -> tuple[str, Device, Subject]:
+    """A connected board that is not at a gate, for a command that is not a password."""
+    port, bound = _connected(call, board)
+    manager = call.services.field.device_manager
+    device, state = manager.get_device(port), manager.port_state(port)
+    if device is None or state is None:
+        raise Refused("missing", GONE)
+    if state is PortState.GATED:
+        raise Refused("conflict", f"{port} waits for a password now. Nothing was sent.")
+    return port, device, Subject("board-firmware", board, (
+        ("connection", str(_number(port, bound))), ("epoch", str(bound.epoch)),
+        ("firmware", device.firmware), ("chosen", str(device.firmware_forced)),
+        ("state", state.value)))
+
+
+def _free_subjects(call, request):
+    return (_free(call, request.board)[2],)
+
+
+def _checked(call, request) -> tuple[str, Device]:
+    port, device, subject = _free(call, request.board)
+    if subject.encode() not in call.subjects:
+        raise Refused("stale", CHANGED)
+    return port, device
+
+
+def _identify_review(call, request):
+    port, _, _ = _free(call, request.board)
+    return (f"Sends the word help to {port}, and status once it answers. A Flipper gets one word.\n"
+            "If the board waits at a password prompt the app has not seen, each counts as a wrong "
+            "password, and the last one erases the board.\n"
+            f"If you are not sure, first: {RESET_BOARD}")
+
+
+@PANEL.action("boardGate.identify", WRITES, ERASES, label="Identify", menu=MENU, context=CONTEXT,
+              subjects=_free_subjects, review=_identify_review)
+def identify(call, request: OneBoard) -> Said:
+    port, _ = _checked(call, request)
+    status, data = _ask("api_device_identify", "/api/device/identify", port=port)
+    if status == 409 and ("gated" in data or "sent" in data):
+        # A line may have gone, so this is not a refusal. The route's words say what did.
+        return Said(data["error"])
+    if status in REFUSALS:
+        raise _refused(status, data)
+    if status != 200:
+        raise Uncertain()
+    note = data["note"]
+    if data["identified"]:
+        words = f"{port} runs {_named(data['firmware']) or data['firmware']}."
+    elif not data["alive"]:
+        words = f"No answer from {port}."
+    else:
+        words = (f"{port} answered." if note else
+                 f"{port} answered, but not with a name the app knows.")
+    return Said(f"{words} {note}".strip())
+
+
+def _set_firmware(port: str, firmware: str) -> Said:
+    status, data = _ask("api_device_firmware", "/api/device/firmware", port=port, firmware=firmware)
+    if status in REFUSALS:
+        raise _refused(status, data)
+    if status != 200:
+        raise Uncertain()
+    return Said(data["message"])
+
+
+def _name_review(call, request):
+    port, _, _ = _free(call, request.board)
+    name = FIRMWARE_WORDS[request.firmware.value]
+    return (f"The app will speak to {port} as {name}. A command in the wrong dialect may do nothing "
+            "or something else. A board at a password prompt can count a wrong line as a wrong "
+            "password. The name is your word, not the board's.\n"
+            f"STOP ALL sends it the stop line of {name}. The app cannot tell whether the board "
+            "stopped.\n"
+            "Routing rules and anything else the app sends by itself wait until the board is "
+            "identified.\n"
+            "It may restart the board.")
+
+
+@PANEL.action("boardGate.name", WRITES, label="Name by hand", menu=MENU, context=CONTEXT,
+              subjects=_free_subjects, review=_name_review)
+def name_by_hand(call, request: Name) -> Said:
+    port, _ = _checked(call, request)
+    return _set_firmware(port, request.firmware.value)
+
+
+def _take_back_review(call, request):
+    return ("The name from before comes back if this is still the same connection. Otherwise the "
+            "board has no name, and STOP ALL skips it.\nIt may restart the board.")
+
+
+@PANEL.action("boardGate.takeBack", WRITES, label="Take back my choice", menu=MENU, context=CONTEXT,
+              subjects=_free_subjects, review=_take_back_review)
+def take_back(call, request: OneBoard) -> Said:
+    port, _ = _checked(call, request)
+    return _set_firmware(port, "")
+
+
 def _note(call, request) -> tuple[str, str, Subject]:
     port, words, can = _notes(call).get(request.note, ("", "", False))
     if not can:
@@ -367,16 +564,20 @@ def put_aside(call, request: PutAside) -> Said:
     return Said(f"The note on {port} is gone. Nothing was sent to the board.")
 
 
-# Declared after the actions, so that the password field stands above the tables.
+# Declared after the actions, so that their fields stand above the tables.
 @PANEL.query("boardGate.read", label="Reload", menu=MENU, context=CONTEXT, load="open")
 def read(call, request: Empty) -> Reply[Boards]:
     manager = call.services.field.device_manager
     acts = call.access.role == "operator"
-    waiting, said = [], []
+    waiting, said, unproven, left_out = [], [], [], []
+    plan = _stop_plan()
     for key, device in _boards(call):
         port = device.port
         watch = manager.gate(port)
         if watch is None:
+            if found := _unproven(call, key, device, plan):
+                unproven.append(found[0])
+                left_out += filter(None, found[1:])
             continue
         shows, takes = _shows(port, watch)
         waiting.append(Waiting(key, port, shows, watch.attempts_left, unlock.offer(
@@ -388,4 +589,4 @@ def read(call, request: Empty) -> Reply[Boards]:
                           put_aside.offer(note=key, label=f"I checked {port}")
                           if acts and can else None))
         words.append(told if port in told else f"{port}: {told}")
-    return Reply(Boards(waiting, said, notes, words), again=2)
+    return Reply(Boards(waiting, said, unproven, left_out, notes, words), again=2)
