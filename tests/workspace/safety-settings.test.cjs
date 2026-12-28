@@ -62,16 +62,23 @@ test("operators review one choice and see changes from this and other pages", as
 
   await page.setViewportSize({width: 390, height: 844});
   await stop.tap();
-  await dialog(page).getByText(/For a lab you control/).waitFor();
+  await dialog(page).getByText(/These no longer ask/).waitFor();
+  assert.doesNotMatch(await dialog(page).innerText(), /own risk|lab you control/i);
   await choose(page, "Cancel");
   await dialog(page).waitFor({state: "hidden"});
-  assert.deepEqual(invokes.filter(r => r.id === "safety.set").map(r => r.status), [428]);
+  await button(page, "Suppress warnings").tap();
+  await dialog(page).getByText(
+    /Use at your own risk\. Once the first-use notice is accepted: These no longer ask/).waitFor();
+  assert.doesNotMatch(await dialog(page).innerText(), /lab you control|lab-only|remain responsible/i);
+  await choose(page, "Cancel");
+  await dialog(page).waitFor({state: "hidden"});
+  assert.deepEqual(invokes.filter(r => r.id === "safety.set").map(r => r.status), [428, 428]);
   await stop.tap();
   await choose(page, "Confirm");
   await button(page, "Ask before dangerous commands").waitFor();
   await panel.getByText("Do not ask.", {exact: true}).waitFor();
   const writes = invokes.filter(r => r.id === "safety.set");
-  assert.deepEqual(writes.map(r => r.status), [428, 428, 200]);
+  assert.deepEqual(writes.map(r => r.status), [428, 428, 428, 200]);
   assert.deepEqual(writes.at(-1).request, {choice: "confirm:off"});
   await tell("elsewhere");
   await button(page, "Stop connecting on arrival").waitFor();

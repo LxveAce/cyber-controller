@@ -24,11 +24,11 @@ from tests.workspace.test_wire_appearance import workspace
 READ, CHANGE = "safety.read", "safety.set"
 PREFIX = ("Write or change stored data or device state.\n"
           "Change administrative settings or access.\n\n")
-SILENT = ("For a lab you control. These no longer ask: commands typed on the older pages or in "
-          "the console, macros, actions on a target, labeled Nmap scans, and LoRa messages after "
-          "the first. A broadcast needs no consent tick. An automatic rule also sends a dangerous "
-          "command it was not armed for. A name that comes from the air is still checked. "
-          "Board network scans still ask. This window still reviews everything it sends.")
+SILENT = ("These no longer ask: commands typed on the older pages or in the console, macros, "
+          "actions on a target, labeled Nmap scans, and LoRa messages after the first. A broadcast "
+          "needs no consent tick. An automatic rule also sends a dangerous command it was not "
+          "armed for. A name that comes from the air is still checked. Board network scans still "
+          "ask. This window still reviews everything it sends.")
 ARMED = "Automatic rules armed while warnings were off stay armed."
 BLOCKED = ("Set up the access gate first, on the older Settings page under Access Gate. "
            "Without it nothing can be encrypted.")
@@ -37,8 +37,8 @@ CHOICES = {
                 "A command labeled lab-only or illegal to transmit asks before it is sent, "
                 "unless warnings are suppressed below.", SILENT),
     "suppress": ("safety", "suppress_all_warnings", "Suppress warnings", "Stop suppressing",
-                 "Once the first-use notice is accepted: " + SILENT,
-                 "“Confirm dangerous commands” decides."),
+                 "Use at your own risk. Once the first-use notice is accepted: " + SILENT,
+                 "Use at your own risk. “Confirm dangerous commands” decides."),
     "arrival": ("safety", "connect_on_arrival", "Connect on arrival", "Stop connecting on arrival",
                 "A board is connected as soon as it is plugged in. Opening the port restarts some "
                 "boards. Boards already present stay as they are.",
@@ -130,6 +130,25 @@ def test_review_explains_other_switches_and_gate_consequences(desk):
         offer = read(bench)[which][wanted]
         words = turn_on + "?\n" + on if wanted == "on" else turn_off + "?\n" + off
         assert bench.send(offer, confirm=False).review == PREFIX + words + "\n" + extra
+
+
+def test_the_warning_switches_say_only_use_at_your_own_risk(desk):
+    bench, _, _, _ = desk
+    for confirm, suppress in ((True, False), (False, False), (False, True), (True, True)):
+        settings.patch_settings({"safety": {"confirm_dangerous": confirm,
+                                            "suppress_all_warnings": suppress}})
+        view = read(bench)
+        suppression = [view["suppress"]["means"], bench.send(
+            view["suppress"]["off" if suppress else "on"], confirm=False).review]
+        asking = [view["confirm"]["means"], bench.send(
+            view["confirm"]["off" if confirm else "on"], confirm=False).review]
+        for words in suppression:
+            assert words.count("Use at your own risk.") == 1 and "lab-only" not in words
+        assert "own risk" not in "".join(asking)
+        assert "lab-only" not in asking[1 if confirm else 0]
+        everything = (json.dumps(view) + "".join(suppression + asking)).lower()
+        assert "lab you control" not in everything
+        assert "remain responsible" not in everything
 
 
 def test_suppression_waits_for_the_notice_and_encryption_waits_for_the_gate(desk):

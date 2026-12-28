@@ -27,11 +27,11 @@ panel = Panel("preferences", "safety", "Safety", note=(
 MENU = ("Tools", "Settings", "Safety")
 BLOCKED = ("Set up the access gate first, on the older Settings page under Access Gate. "
            "Without it nothing can be encrypted.")
-SILENT = ("For a lab you control. These no longer ask: commands typed on the older pages or in "
-          "the console, macros, actions on a target, labeled Nmap scans, and LoRa messages after "
-          "the first. A broadcast needs no consent tick. An automatic rule also sends a dangerous "
-          "command it was not armed for. A name that comes from the air is still checked. "
-          "Board network scans still ask. This window still reviews everything it sends.")
+SILENT = ("These no longer ask: commands typed on the older pages or in the console, macros, "
+          "actions on a target, labeled Nmap scans, and LoRa messages after the first. A broadcast "
+          "needs no consent tick. An automatic rule also sends a dangerous command it was not "
+          "armed for. A name that comes from the air is still checked. Board network scans still "
+          "ask. This window still reviews everything it sends.")
 
 
 @dataclass(frozen=True)
@@ -60,8 +60,10 @@ SWITCHES = {
         Option("Stop asking", SILENT)),
     "suppress": Switch(
         "safety", "suppress_all_warnings",
-        Option("Suppress warnings", "Once the first-use notice is accepted: " + SILENT),
-        Option("Stop suppressing", "“Confirm dangerous commands” decides.")),
+        Option("Suppress warnings",
+               "Use at your own risk. Once the first-use notice is accepted: " + SILENT),
+        Option("Stop suppressing",
+               "Use at your own risk. “Confirm dangerous commands” decides.")),
     "arrival": Switch(
         "safety", "connect_on_arrival",
         Option("Connect on arrival",
