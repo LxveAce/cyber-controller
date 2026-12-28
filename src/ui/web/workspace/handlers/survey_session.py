@@ -45,6 +45,7 @@ CLOSING = "The application is closing."
 UNAVAILABLE = "Survey or drive service unavailable. Reopen Evidence."
 FEED_TAKEN = "Another session owns the board feed."
 NO_NODE = "No scanner node is ready. Open one in Scanner nodes."
+INTERRUPTED = "Final save failed. Drive interrupted. Check recovery in Drive."
 LATE = "Not in this survey. Stop it and start again to include it."
 KEPT = ("Alerts are written, and when the survey began and ended. The device list is kept until "
         "the next survey or until the app closes.")
@@ -345,12 +346,14 @@ def _save_drive(field, drive, record, stopped):
     # The local stop path saves without offering files to an upload queue.
     drive.cancel_all()
     if recorder.session.state != "stopped":
-        if stopped():
-            return "Final save failed. Drive interrupted. Check recovery in Drive."
         try:
-            drive.resume(record)
+            drive.resume(record, stopped=stopped)
         except (OSError, RuntimeError, ValueError):
-            return "Final save failed. Drive interrupted. Check recovery in Drive."
+            return INTERRUPTED
+        # STOP ALL passes over a drive that does not run yet while an earlier stop is at work.
+        if stopped():
+            drive.cancel_all()
+            return INTERRUPTED
         return "Final save failed. Drive resumed. Check local storage."
     return ""
 

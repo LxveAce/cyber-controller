@@ -12,6 +12,7 @@ from hashlib import sha256
 from threading import RLock
 
 from src.config.settings_schema import rejected_in
+from src.core import safety
 from src.core.aircraft.files import write_drive_files
 from src.core.alerts.notices import tell
 from src.core.field import drive_sources, streams
@@ -508,7 +509,7 @@ class DriveService:
                 return self._active.recorder.session
             return self._begin(request)
 
-    def resume(self, id: str) -> DriveSession:
+    def resume(self, id: str, *, stopped=None) -> DriveSession:
         with self._lock:
             if self._active:
                 if self._active.recorder.session.id != id:
@@ -532,6 +533,8 @@ class DriveService:
                     options = spec.resumed(session.sources)
                     if options:
                         request[spec.name] = options
+            if stopped is not None and stopped():
+                raise ValueError(safety.STOPPED_FIRST.format("Drive"))
             return self._begin(request, session)
 
     @staticmethod

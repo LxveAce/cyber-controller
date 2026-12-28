@@ -16,6 +16,7 @@ from src.core.alerts.evidence_log import EvidenceLog
 from src.core.alerts.recon import Plan, ReconMode
 from src.core.field.observation import FrameEvent
 from src.core.field.source import SourceRef
+from src.core.hostradio.service import radio_control
 from src.protocols.dragon_detector import NAME as DETECTOR
 from src.protocols.dragon_detector import DragonDetectorProtocol
 from tests import survey_rig
@@ -443,8 +444,8 @@ def test_a_stop_all_while_the_survey_is_made_refuses_the_start(ctx, recon, monke
 def test_a_stop_all_between_two_sources_starts_no_more(ctx, recon, monkeypatch):
     begin = engine._Boards.start
 
-    def pressed(source):
-        looks = begin(source)
+    def pressed(source, stopped):
+        looks = begin(source, stopped)
         # The count goes up first. Each service, this one too, is told only after that.
         ctx.stops += 1
         return looks
@@ -458,6 +459,85 @@ def test_a_stop_all_between_two_sources_starts_no_more(ctx, recon, monkeypatch):
     assert state["why"] == "stop_all"
     assert ctx.radios.lookups == 0 and not ctx.services["hostradio"].running()
     assert not ctx.services["boards"].running()
+    wifi = held(recon)["wifi"]
+    assert (wifi["state"], wifi["reason"]) == ("released", "It was not started.")
+
+
+@pytest.mark.parametrize("name, plan", [
+    ("boards", BOARD), ("hostradio", Plan(hostradio=RADIOS)),
+    ("scanners", Plan(nodes=(NODE,), scan={"country": "US"}))])
+def test_a_stop_all_right_before_a_source_starts_leaves_it_off(ctx, recon, monkeypatch, name, plan):
+    ctx.nodes(NODE)
+    service = ctx.service
+
+    def pressed(asked):
+        if asked == name and threading.current_thread().name == "recon-survey":
+            ctx.stops += 1
+        return service(asked)
+
+    monkeypatch.setattr(ctx, "service", pressed)
+    answer = recon.start(plan)
+
+    assert answer["ok"] is False and answer["reason"].startswith("STOP ALL was pressed before this ")
+    until(lambda: not recon.running())
+    assert not ctx.links.calls and not ctx.services["hostradio"]._workers
+    assert ctx.services["boards"]._run is None
+    row, = recon.state()["refused"]["inputs"]
+    assert row["reason"] == answer["reason"]
+
+
+def test_a_stop_all_that_reaches_no_service_ends_the_survey(ctx, recon):
+    # A second STOP ALL passes over a service that is still busy with the first one.
+    recon.start(BOARD)
+    ctx.stops += 1
+
+    until(lambda: not recon.running())
+    assert recon.state()["why"] == "stop_all" and not ctx.services["boards"].running()
+
+
+def test_a_stop_all_while_the_radios_wait_their_turn_leaves_them_off(ctx):
+    radios, stopped, said = ctx.services["hostradio"], ctx.admit(), []
+    start = threading.Thread(target=lambda: said.append(radios.start(
+        "late", {"wifi": True, "ble": True, "deep_scan": True}, stopped=stopped)))
+    with radio_control:
+        start.start()
+        ctx.stops += 1
+    start.join(5)
+
+    assert said == [{"ok": False, "reason": (
+        "STOP ALL was pressed before this radio scan could start. It was not started and sent nothing.")}]
+    assert not radios.running() and not ctx.services["host_ble"].running() and not ctx.radios.captures
+
+
+def test_a_stop_all_while_the_adapters_are_listed_leaves_the_radios_off(ctx):
+    radios, stopped, said = ctx.services["hostradio"], ctx.admit(), []
+    ctx.radios.lookup.clear()
+    start = threading.Thread(target=lambda: said.append(radios.start("late", RADIOS, stopped=stopped)))
+    start.start()
+    until(lambda: ctx.radios.lookups)
+    ctx.stops += 1
+    ctx.radios.lookup.set()
+    start.join(5)
+
+    assert said[0]["ok"] is False and said[0]["reason"].startswith("STOP ALL was pressed")
+    assert not radios.running() and not radios._workers
+
+
+def test_a_stop_all_between_two_radios_ends_the_first(ctx, monkeypatch):
+    radios, bluetooth, stopped = ctx.services["hostradio"], ctx.services["host_ble"], ctx.admit()
+    begin = bluetooth.start
+
+    def pressed():
+        said = begin()
+        ctx.stops += 1
+        return said
+
+    monkeypatch.setattr(bluetooth, "start", pressed)
+    said = radios.start("late", {"wifi": True, "ble": True, "deep_scan": True}, stopped=stopped)
+
+    assert said == {"ok": False, "reason": (
+        "STOP ALL was pressed while the radios started. They were told to stop.")}
+    assert not radios.running() and not bluetooth.running() and not ctx.radios.captures
 
 
 def test_a_closed_engine_starts_nothing(ctx, recon):

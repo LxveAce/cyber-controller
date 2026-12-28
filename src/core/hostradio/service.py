@@ -372,7 +372,17 @@ class HostRadioService:
                 deep_records=[row.status() for row in self._deep_records.values()],
             )
 
-    def start(self, session_id: str | None, request: dict) -> dict:
+    def _overtaken(self, stopped):
+        """The refusal of a start that STOP ALL came after, or None."""
+        if stopped is None or not stopped():
+            return None
+        if not self._owned:
+            return {"ok": False, "reason": safety.STOPPED_FIRST.format("radio scan")}
+        self.stop()
+        return {"ok": False, "reason": ("STOP ALL was pressed while the radios started. "
+                                        "They were told to stop.")}
+
+    def start(self, session_id: str | None, request: dict, *, stopped=None) -> dict:
         with radio_control:
             if self._closed:
                 return {"ok": False, "reason": "Host radio service is closed."}
@@ -438,6 +448,10 @@ class HostRadioService:
                     if key == "deepscan":
                         reserved = _listener_radios(adapters, result)
                     continue
+                # The list of adapters and each start can take seconds, while STOP ALL waits
+                # for this lock.
+                if refusal := self._overtaken(stopped):
+                    return refusal
                 args = () if key == "host_ble" else (options.get("deep_scan_plan", "balanced"), inventory)
                 try:
                     result = service.start(*args)
@@ -462,6 +476,8 @@ class HostRadioService:
                     if not isinstance(result, dict) or "listeners" not in result:
                         result = service.status()
                     reserved = _listener_radios(adapters, result)
+            if refusal := self._overtaken(stopped):
+                return refusal
             with self._lock:
                 self._options = options
                 self._session_id = session_id

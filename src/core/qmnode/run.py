@@ -6,6 +6,7 @@ import re
 import threading
 import time
 
+from src.core import safety
 from src.core.device_manager import Origin
 from src.core.qmnode import planner, wire
 
@@ -25,8 +26,9 @@ class ScannerRun:
         self._plans = {}
         self._states = {}
         self._running = False
+        self._stopped = None
 
-    def start(self, session_id: str | None, request: dict) -> dict:
+    def start(self, session_id: str | None, request: dict, *, stopped=None) -> dict:
         if not isinstance(request, dict):
             return {"ok": False, "reason": "Invalid scanner request"}
         with self._lock:
@@ -44,6 +46,9 @@ class ScannerRun:
                 return {"ok": False, "reason": "Invalid bands"}
             if not isinstance(request.get("country", "US"), str) or type(request.get("ble", False)) is not bool:
                 return {"ok": False, "reason": "Invalid scanner options"}
+            if stopped is not None and stopped():
+                return {"ok": False, "reason": safety.STOPPED_FIRST.format("scanner run")}
+            self._stopped = stopped
             self._request = dict(request)
             self._session_id = session_id
             self._running = True
@@ -69,6 +74,10 @@ class ScannerRun:
             if not self._halt.is_set():
                 self._reconcile()
 
+    def _overtaken(self):
+        # STOP ALL waits for the lock that a round over all the nodes holds.
+        return self._stopped is not None and self._stopped()
+
     def _reconcile(self):
         with self._lock:
             if not self._running or self._halt.is_set():
@@ -86,6 +95,8 @@ class ScannerRun:
             except (TypeError, ValueError):
                 return
             for node_id, plan in plans.items():
+                if self._overtaken():
+                    return
                 health = next(node["health"] for node in ready if node["id"] == node_id)
                 if health["plan_version"] == plan.version and health["plan_state"] == "accepted":
                     if self._states.get(node_id, {}).get("run_state") == "idle":
@@ -113,6 +124,8 @@ class ScannerRun:
                 self._start_node(node_id)
 
     def _start_node(self, node_id):
+        if self._overtaken():
+            return
         started = self._links.send(node_id, "START", origin=Origin.STEP)
         outcome = started.wait(3.0)
         self._states.setdefault(node_id, {})["run_state"] = (

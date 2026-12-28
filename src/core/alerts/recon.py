@@ -173,12 +173,12 @@ class _Radios(_Source):
     def families(entry):
         return ((_RADIOS[entry.kind][0], None),)
 
-    def start(self):
+    def start(self, stopped):
         service = self.ctx.service("hostradio")
         if service is None:
             return _all(self.inputs, "refused", _unavailable(self.ctx, "hostradio"))
         self.begun = True
-        result = service.start(self.id, dict(self.options))
+        result = service.start(self.id, dict(self.options), stopped=stopped)
         if result.get("ok") is False:
             return _all(self.inputs, "refused", result.get("reason") or "This computer's radios did not start.")
         looks = self.look()
@@ -263,10 +263,12 @@ class _Boards(_Source):
     def families(entry):
         return (("board", entry.key),)
 
-    def start(self):
+    def start(self, stopped):
         feed = self.ctx.service("boards")
         if feed is None:
             return _all(self.inputs, "refused", _unavailable(self.ctx, "boards"))
+        if stopped():
+            return _all(self.inputs, "refused", safety.STOPPED_FIRST.format("board feed"))
         self.begun = True
         result = feed.start(self.id, {"ports": list(self.ports)})
         if not result.get("running") or result.get("session_id") != self.id:
@@ -308,7 +310,7 @@ class _Detectors(_Source):
     def families(entry):
         return (("dragon", entry.key),)
 
-    def start(self):
+    def start(self, stopped):
         self.begun = True
         return {entry: _Look("refused", look.reason) if look.state == "lost" else look
                 for entry, look in self.look().items()}
@@ -334,12 +336,12 @@ class _Nodes(_Source):
     def families(entry):
         return (("qm_node", entry.key),)
 
-    def start(self):
+    def start(self, stopped):
         run = self.ctx.service("scanners")
         if run is None:
             return _all(self.inputs, "refused", _unavailable(self.ctx, "scanners"))
         self.begun = True
-        result = run.start(self.id, {**(self.scan or {}), "nodes": list(self.nodes)})
+        result = run.start(self.id, {**(self.scan or {}), "nodes": list(self.nodes)}, stopped=stopped)
         if result.get("ok") is False:
             reason = result.get("reason") or "The scanner nodes did not start."
             if reason == "Already running":
@@ -595,8 +597,8 @@ class ReconMode:
                     self._ask(survey, "stop_all")
                 if survey.halt.is_set():
                     break
-                self._settle(survey, self._asked(source, source.start, "refused",
-                                                 "This input could not start."))
+                self._settle(survey, self._asked(source, lambda source=source: source.start(survey.stopped),
+                                                 "refused", "This input could not start."))
             self._listen(survey)
         except Exception:
             log.exception("The survey %s stopped by itself", survey.id)
@@ -644,6 +646,10 @@ class ReconMode:
     def _listen(self, survey):
         look = time.monotonic() + LOOK_SECONDS
         while not survey.halt.is_set() and not self._hopeless(survey):
+            # STOP ALL can pass over a service that is still busy with the stop before it.
+            if survey.stopped():
+                self._ask(survey, "stop_all")
+                return
             now = time.monotonic()
             if survey.limit is not None and now >= survey.limit:
                 self._ask(survey, "limit")
@@ -712,7 +718,8 @@ class ReconMode:
                 survey.why = survey.why or "itself"
                 survey.state = "ended"
                 survey.forget_addresses()
-                if all(entry.state == "refused" for entry in survey.inputs) and survey.started is None:
+                if (survey.started is None and not survey.halt.is_set()
+                        and all(entry.state == "refused" for entry in survey.inputs)):
                     self._refused = {"id": survey.id, "at": ended, "inputs": [
                         {"input": entry.name, "reason": entry.reason} for entry in survey.inputs]}
                     self._survey = survey.previous
@@ -722,6 +729,10 @@ class ReconMode:
     def _release(self, survey):
         for source in reversed(survey.sources):
             if not source.begun:
+                with self._changed:
+                    for entry in source.inputs:
+                        if entry.state == "starting":
+                            entry.state, entry.reason = "released", "It was not started."
                 continue
             looks = self._asked(source, source.stop, "unconfirmed", "The stop failed.")
             with self._changed:

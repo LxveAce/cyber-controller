@@ -11,7 +11,7 @@ import sys
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Thread
+from threading import Event, Thread
 from time import time
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -438,11 +438,46 @@ def test_a_stop_all_between_the_save_and_the_admission_starts_no_survey(desk):
 def test_a_stop_all_during_a_save_that_fails_leaves_the_drive_stopped(desk):
     desk.drives()
     desk.hear(1, name="")
-    with stop_all_in_the_save(desk), saving_fails("stopped"):
+    with (stop_all_in_the_save(desk), saving_fails("stopped"),
+          patch.object(desk.boards, "start", wraps=desk.boards.start) as started):
         failed = desk.bench.send(START, **form(**SWITCH))
     assert failed.reason == "Final save failed. Drive interrupted. Check recovery in Drive."
+    started.assert_not_called()
     until(lambda: not desk.drive.running() and not desk.boards.running())
     assert not desk.engine.running()
+
+
+def test_a_stop_all_while_the_drive_resumes_leaves_it_stopped(desk):
+    desk.drives()
+    desk.hear(1, name="")
+    resume, earlier = desk.drive.resume, Event()
+    # A STOP ALL passes over a service whose earlier stop is at work and that runs nothing yet.
+    busy = Thread(target=earlier.wait, daemon=True)
+    busy.start()
+
+    def pressed(*args, **more):
+        desk.field._stopping["drive"] = [busy]
+        resumed = resume(*args, **more)
+        with patch.object(desk.drive, "running", lambda: False):
+            desk.field.ask_to_stop()
+        return resumed
+
+    with patch.object(desk.drive, "resume", pressed), saving_fails("stopped"):
+        failed = desk.bench.send(START, **form(**SWITCH))
+    earlier.set()
+    assert failed.reason == "Final save failed. Drive interrupted. Check recovery in Drive."
+    assert not desk.drive.running() and not desk.boards.running() and not desk.engine.running()
+
+
+def test_a_drive_is_not_resumed_after_a_stop_all(desk):
+    record = desk.drives()
+    desk.drive.stop(record, keep=True)
+    stopped = desk.field.admit()
+    desk.field.ask_to_stop()
+    with pytest.raises(ValueError, match="STOP ALL was pressed before this Drive could start"):
+        desk.drive.resume(record, stopped=stopped)
+    assert not desk.drive.running() and not desk.boards.running()
+    assert desk.drive.resume(record, stopped=desk.field.admit()).id == record
 
 
 def test_detector_only_and_external_feed_ownership(desk):

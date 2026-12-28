@@ -154,3 +154,33 @@ def test_channels_can_be_read_while_the_run_is_waiting():
         reader.start()
         reader.join(1)
         assert got == [(1, 6)] and run.channels("b") is None
+
+
+def test_a_stop_all_before_a_run_registers_sends_no_node_anything():
+    links = Links()
+    run = ScannerRun(links, real_registry("001122334455"), None)
+    said = run.start("late", {"country": "US"}, stopped=lambda: True)
+    assert (said["ok"], said["reason"]) == (False, (
+        "STOP ALL was pressed before this scanner run could start. It was not started and sent nothing."))
+    assert not run.running() and links.calls == [] and links.callback is None
+    assert run.start("next", {"country": "US"}, stopped=lambda: False)["ok"]
+    run.stop()
+
+
+def test_a_stop_all_during_a_plan_sends_no_start_and_no_other_plan():
+    first, second = "001122334455", "aabbccddeeff"
+    pressed = threading.Event()
+
+    class Pressed(Links):
+        def send(self, ident, command, *args, origin):
+            if command == "PLAN":
+                pressed.set()
+            return super().send(ident, command, *args, origin=origin)
+
+    links = Pressed()
+    run = ScannerRun(links, real_registry(first, second), None)
+    run.start("survey", {"country": "US"}, stopped=pressed.is_set)
+    run._reconcile()
+    assert [(ident, command) for ident, command, _, _ in links.calls] == [(first, "PLAN")]
+    run.stop()
+    assert "START" not in [command for _, command, _, _ in links.calls]
