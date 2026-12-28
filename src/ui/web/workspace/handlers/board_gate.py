@@ -230,19 +230,27 @@ def _stop_plan() -> BroadcastPlan | None:
     return hub.broadcast.plan(BroadcastVerb.STOP_ALL) if hub is not None else None
 
 
+def _owes(call, port: str) -> str:
+    """What waits for the board on *port* of a STOP ALL another run held back, or nothing. It
+    waits whatever name the board has, so a plan by its name does not tell."""
+    manager = call.services.field.device_manager
+    bound = manager.bind(port)
+    if bound is None or manager.pending_stop_id(port, bound) is None:
+        return ""
+    return f"An earlier STOP ALL still waits for {port}."
+
+
 def _stop_words(device: Device, name: str | None, through: bool,
-                plan: BroadcastPlan | None) -> tuple[str, str]:
+                plan: BroadcastPlan | None, owes: str) -> tuple[str, str]:
     """What STOP ALL does with *device* by its own *plan*, for the row, and a sentence when it
-    sends nothing. *through* is for a board reached over a node."""
+    sends nothing. *through* is for a board reached over a node, *owes* what still waits for
+    it (:func:`_owes`)."""
     port = device.port
     quiet = f"{port} may still be transmitting."
     if plan is None:
         return "Not known", f"The app cannot say what STOP ALL would send {port}."
-    # A plan lists such a board among those it sends to, and the press then skips it.
-    if port in plan.pending:
-        return "Already owes it a stop line", (
-            f"The stop line of an earlier STOP ALL still waits for {port}. Another press sends "
-            f"nothing more. {quiet}")
+    if owes:
+        return "Already owes it a stop line", f"{owes} Another press sends nothing more. {quiet}"
     if any(command.port == port for command in plan.concrete):
         return f"Sends the stop line of {name}", ""
     kind = plan.kinds.get(port)
@@ -274,7 +282,7 @@ def _unproven(call, key: str, device: Device, plan) -> tuple[Unproven, str] | No
     # A node link writes through its gateway's port. Its board is named by its own answer only.
     through = bool(getattr(manager.get_connection(port), "gateway_port", None))
     node = through or resolve_protocol_name(device.firmware) == "lxvenode"
-    stop, said = _stop_words(device, name, through, plan)
+    stop, said = _stop_words(device, name, through, plan, _owes(call, port))
     acts = call.access.role == "operator"
     return Unproven(
         key, port, name,
@@ -354,9 +362,8 @@ def _stop_after(call, port: str) -> str:
     plan = _stop_plan()
     if name is None or plan is None:
         return "STOP ALL skips it until it has a name. Press Identify in a few seconds."
-    if port in plan.pending:
-        return ("The stop line of an earlier STOP ALL still waits for it, and another press sends "
-                "nothing more. Press Identify to check its name.")
+    if owes := _owes(call, port):
+        return f"{owes} Another press sends nothing more. Press Identify to check its name."
     whose = "the name you gave it" if device.firmware_forced else "the name the app remembers"
     if any(command.port == port for command in plan.concrete):
         return f"STOP ALL sends it the stop line of {name}, {whose}. Press Identify to check it."
@@ -418,11 +425,18 @@ def _free_subjects(call, request):
     return (_free(call, request.board)[2],)
 
 
-def _checked(call, request) -> tuple[str, Device]:
-    port, device, subject = _free(call, request.board)
-    if subject.encode() not in call.subjects:
+def _naming_subjects(call, request):
+    """A name decides which stop line a waiting STOP ALL sends, so its review ends when one
+    begins to wait or goes out."""
+    port, _, subject = _free(call, request.board)
+    return subject, Subject("board-stop", request.board, (("owes", _owes(call, port)),))
+
+
+def _checked(call, request, subjects=_free_subjects) -> str:
+    port = _free(call, request.board)[0]
+    if any(subject.encode() not in call.subjects for subject in subjects(call, request)):
         raise Refused("stale", CHANGED)
-    return port, device
+    return port
 
 
 def _identify_review(call, request):
@@ -436,7 +450,7 @@ def _identify_review(call, request):
 @PANEL.action("boardGate.identify", WRITES, ERASES, label="Identify", menu=MENU, context=CONTEXT,
               subjects=_free_subjects, review=_identify_review)
 def identify(call, request: OneBoard) -> Said:
-    port, _ = _checked(call, request)
+    port = _checked(call, request)
     status, data = _ask("api_device_identify", "/api/device/identify", port=port)
     if status == 409 and ("gated" in data or "sent" in data):
         # A line may have gone, so this is not a refusal. The route's words say what did.
@@ -468,33 +482,44 @@ def _set_firmware(port: str, firmware: str) -> Said:
 def _name_review(call, request):
     port, _, _ = _free(call, request.board)
     name = FIRMWARE_WORDS[request.firmware.value]
+    owes = _owes(call, port)
+    stop = (f"{owes} When the port is free it gets the stop line of {name}." if owes else
+            f"STOP ALL sends it the stop line of {name}.")
     return (f"The app will speak to {port} as {name}. A command in the wrong dialect may do nothing "
             "or something else. A board at a password prompt can count a wrong line as a wrong "
             "password. The name is your word, not the board's.\n"
-            f"STOP ALL sends it the stop line of {name}. The app cannot tell whether the board "
-            "stopped.\n"
+            f"{stop} The app cannot tell whether the board stopped.\n"
             "Routing rules and anything else the app sends by itself wait until the board is "
             "identified.\n"
             "It may restart the board.")
 
 
 @PANEL.action("boardGate.name", WRITES, label="Name by hand", menu=MENU, context=CONTEXT,
-              subjects=_free_subjects, review=_name_review)
+              subjects=_naming_subjects, review=_name_review)
 def name_by_hand(call, request: Name) -> Said:
-    port, _ = _checked(call, request)
+    port = _checked(call, request, _naming_subjects)
     return _set_firmware(port, request.firmware.value)
 
 
+def _still_goes(call, port: str) -> str:
+    owes = _owes(call, port)
+    return f"{owes} It goes out when the port is free." if owes else ""
+
+
 def _take_back_review(call, request):
-    return ("The name from before comes back if this is still the same connection. Otherwise the "
-            "board has no name, and STOP ALL skips it.\nIt may restart the board.")
+    port, _, _ = _free(call, request.board)
+    return "\n".join(filter(None, (
+        "The name from before comes back if this is still the same connection. Otherwise the "
+        "board has no name, and STOP ALL skips it.",
+        _still_goes(call, port), "It may restart the board.")))
 
 
 @PANEL.action("boardGate.takeBack", WRITES, label="Take back my choice", menu=MENU, context=CONTEXT,
-              subjects=_free_subjects, review=_take_back_review)
+              subjects=_naming_subjects, review=_take_back_review)
 def take_back(call, request: OneBoard) -> Said:
-    port, _ = _checked(call, request)
-    return _set_firmware(port, "")
+    port = _checked(call, request, _naming_subjects)
+    said = _set_firmware(port, "")
+    return Said(f"{said.words} {_still_goes(call, port)}".strip())
 
 
 def _note(call, request) -> tuple[str, str, Subject]:

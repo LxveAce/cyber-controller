@@ -693,11 +693,70 @@ def test_a_stop_already_owed_is_not_said_to_go_out_again(desk, through):
         assert stop_all(desk) == {}
         assert stop() == "Already owes it a stop line"
         assert rows(desk.page(), "openSaid")[-1] == (
-            f"The stop line of an earlier STOP ALL still waits for {port}. Another press sends "
-            f"nothing more. {port} may still be transmitting.")
+            f"An earlier STOP ALL still waits for {port}. Another press sends nothing more. "
+            f"{port} may still be transmitting.")
         assert stop_all(desk) == {}
     assert len(conn.written) == 1
     assert stop() == "Sends the stop line of ESP32 Marauder"
+
+
+@contextmanager
+def owed(desk, port="COM7"):
+    """A STOP ALL that waits because another run holds *port*, until the block ends."""
+    desk.page()
+    with (patch("src.core.broadcast.WAIT_SECONDS", 0.0),
+          desk.manager.hold(port, desk.manager.bind(port))):
+        assert stop_all(desk) == {}
+        yield
+
+
+def test_a_name_given_while_a_stop_is_owed_gets_the_stop_of_that_name(desk):
+    conn = desk.plug(board=Silent(), firmware="marauder")
+    with owed(desk):
+        page = desk.page()
+        done = page.send(row(page, name="open")["name"], firmware="ghost-esp")
+        assert done.state == "done", done
+        assert ("An earlier STOP ALL still waits for COM7. When the port is free it gets the stop "
+                "line of Ghost ESP. The app cannot tell whether the board stopped.") in done.review
+        assert "STOP ALL sends it" not in done.review
+        assert conn.written == []
+        assert row(desk.page(), name="open")["stop"] == "Already owes it a stop line"
+    assert conn.written == ["stop\n"]
+    found, = desk.manager.owed_stops()
+    assert (found["state"], found["firmware"], found["firmware_chosen"], found["lines"]) == (
+        "sent", "ghost-esp", True, ("stop",))
+    assert stop_all(desk) == {"COM7": ["stop\n"]}
+
+
+def test_a_name_taken_back_while_a_stop_is_owed_does_not_lose_the_stop(desk):
+    conn = desk.plug(board=Silent())
+    page = desk.page()
+    assert page.send(row(page, name="open")["name"], firmware="ghost-esp").state == "done"
+    with owed(desk):
+        page = desk.page()
+        done = page.send(row(page, name="open")["takeBack"])
+        assert done.state == "done", done
+        assert ("An earlier STOP ALL still waits for COM7. It goes out when the port is free."
+                ) in done.review
+        assert done.result["words"].endswith(
+            "An earlier STOP ALL still waits for COM7. It goes out when the port is free.")
+        found = row(desk.page(), name="open")
+        assert (found["named"], found["stop"]) == ("Nobody", "Already owes it a stop line")
+    assert conn.written == ["stop\n"]
+    assert desk.manager.owed_stops()[0]["firmware"] == "ghost-esp"
+
+
+def test_a_stop_that_went_out_after_the_review_ends_the_review_of_a_name(desk):
+    conn = desk.plug(board=Silent(), firmware="marauder")
+    running = owed(desk)
+    running.__enter__()
+    page = desk.page()
+    offer = row(page, name="open")["name"]
+    desk.between_confirm_and_act(lambda: running.__exit__(None, None, None))
+    done = page.send(offer, firmware="ghost-esp")
+    assert (done.state, done.reason) == ("refused", board_gate.CHANGED)
+    assert conn.written == ["stopscan\n"]
+    assert desk.manager.get_device("COM7").firmware == "marauder"
 
 
 def test_the_name_from_before_comes_back(desk):
