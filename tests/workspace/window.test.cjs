@@ -148,7 +148,7 @@ test("a touch can back out or stop a review, and two confirmations send once", a
   await dialog.waitFor({state: "hidden"});
   assert.equal(stops, 1);
   assert.equal(calls.filter(([verb]) => verb === "end-now").length, 1);
-  assert.deepEqual(calls.slice(-2), [["status", {}], ["end-now", {confirm: "end-this-work"}]]);
+  assert.deepEqual(calls.slice(-2), [["status", {}], ["end-now", {confirm: "end-this-work", work: [board]}]]);
 });
 
 test("a late answer cannot end work after fallback permission is withdrawn", async t => {
@@ -358,7 +358,7 @@ test("the review keeps Yes focused as jobs end, but a changed job needs another 
   }
   await page.keyboard.press("Space");
   await dialog.waitFor({state: "hidden"});
-  assert.deepEqual(calls.slice(-2), [["status", {}], ["end-now", {confirm: "end-this-work"}]]);
+  assert.deepEqual(calls.slice(-2), [["status", {}], ["end-now", {confirm: "end-this-work", work: [board]}]]);
   assert.match(await page.locator(".ws-window-status").textContent(), /Closing Cyber Controller/);
 });
 
@@ -596,7 +596,8 @@ test("offline shell handles busy and native close, focus, failure, host changes 
       await button("Check status").click();
       await button("End this work").click();
       await button("Yes, end").click();
-      assert.deepEqual((await calls()).filter(c => c[0] === "end-now"), [["end-now", { confirm: "end-this-work" }]]);
+      assert.deepEqual((await calls()).filter(c => c[0] === "end-now"), [["end-now", { confirm: "end-this-work",
+        work: [{ ...image, target: "<img>changed", relation: "on" }] }]]);
       assert.equal(await dialog.isVisible(), false);
 
       await page.evaluate(idle => { responses.status = idle; responses.request = null; return change({ host: "qtwebengine" }); }, idle);

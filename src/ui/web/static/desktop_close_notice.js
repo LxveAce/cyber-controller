@@ -160,7 +160,7 @@
   confirmEnd.addEventListener("click", function () {
     generation += 1;
     confirmEnd.disabled = true;
-    return ask("end-now", { confirm: "end-this-work" }).then(render).catch(function () {
+    return ask("end-now", { confirm: "end-this-work", work: current.work }).then(render).catch(function () {
       status.textContent = "Could not send the close request. The app is still open.";
       confirmEnd.disabled = false;
     });

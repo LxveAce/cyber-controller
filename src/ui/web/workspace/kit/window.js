@@ -60,9 +60,9 @@
     return host === "webview" || host === "qtwebengine";
   }
 
-  async function postClose(context, action, event) {
+  async function postClose(context, action, event, reviewed) {
     const url = "/api/desktop-close/" + action;
-    const body = action === "end-now" ? { confirm: "end-this-work" } : {};
+    const body = action === "end-now" ? { confirm: "end-this-work", work: reviewed } : {};
     if (context.post) return decision(await context.post(url, body, event));
     const response = await context.fetch(url, {
       method: "POST", credentials: "same-origin",
@@ -414,6 +414,7 @@
         }
       }
       try {
+        let reviewed;
         if (ending) {
           const latest = await postClose(current, "status", resolve("window.quit", "global"));
           if (id !== generation) return;
@@ -425,8 +426,9 @@
             return;
           }
           review = undefined;
+          reviewed = latest.work;
         }
-        const next = await postClose(current, action, event);
+        const next = await postClose(current, action, event, reviewed);
         if (id !== generation) return;
         if (action === "status" && (!warning || warning === changedWarning) && (dialog.open || !next.requested) &&
             JSON.stringify(next) === JSON.stringify(answer)) return;

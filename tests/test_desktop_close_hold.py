@@ -246,14 +246,15 @@ def test_explicit_close_asks_stop_and_reaches_teardown_once_with_held_port():
                     "The erase may still be running on the chip.", False)
     begun, stopped, teardown = [], [], []
     hold = DesktopCloseHold(lambda: (row,), lambda: begun.append(True),
-                            stop_now=lambda: stopped.append("board A"))
+                            stop_now=stopped.append)
     hold.on_safe(lambda: teardown.append(True))
     assert not hold.request().may_close
-    assert hold.end_now().may_close
+    reviewed = frozenset({("erase", "board A")})
+    assert hold.end_now(reviewed).may_close
     assert hold.request().may_close
     assert hold.end_now().may_close
     assert begun == [True]
-    assert stopped == ["board A"]
+    assert stopped == [reviewed]
     assert teardown == [True]
 
 

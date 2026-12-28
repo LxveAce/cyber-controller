@@ -5432,13 +5432,13 @@ def create_app(
         work.close(server_lifecycle.STOP_WAIT_SECONDS, max(0, deadline - time.monotonic()))
         flash_engine.wait_for_close(max(0, deadline - time.monotonic()))
 
-    def _stop_for_explicit_close():
+    def _stop_for_explicit_close(reviewed):
         failed = []
-        for row in flash_engine.close_work():
-            if row["over"]:
-                continue
+        for row in server_lifecycle.tracked_board_work(work, flash_engine):
             try:
-                flash_engine.cancel(row["port"], meant=True)
+                # The engine decides under its own lock, so a job that has just begun to write
+                # is left to finish unless the person was told that it writes.
+                flash_engine.cancel(row.target, meant=(row.kind, row.target) in reviewed)
             except Exception as exc:
                 failed.append(exc)
         try:
@@ -5521,11 +5521,12 @@ def create_app(
     @requires_auth
     @requires_csrf
     def desktop_close_end_now():
-        confirm = _json_body().get("confirm")
+        body = _json_body()
         _desktop_close_only(window=True, ending=True)
-        if confirm != "end-this-work":
+        if body.get("confirm") != "end-this-work":
             return jsonify({"error": "confirm the work that may be left incomplete"}), 400
-        return _close_answer(close_hold.end_now)
+        reviewed = server_lifecycle.reviewed_writes(body.get("work"))
+        return _close_answer(lambda: close_hold.end_now(reviewed))
 
     app.extensions["cc_begin_close"] = _begin_close
     app.extensions["cc_finish_close"] = _finish_close

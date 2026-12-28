@@ -170,7 +170,9 @@ test('only a click on the second yes sends the explicit close', async () => {
   await view.element('desktop-close-confirm-end').click();
   const explicit = view.requests.filter((entry) => entry.url.endsWith('/end-now'));
   assert.equal(explicit.length, 1);
-  assert.equal(JSON.parse(explicit[0].options.body).confirm, 'end-this-work');
+  assert.deepEqual(JSON.parse(explicit[0].options.body), { confirm: 'end-this-work', work: [
+    { kind: 'erase', target: 'board A', phase: 'writing', consequence: 'Erase may continue.' },
+  ] });
 });
 
 test('a stale status response does not reopen a dismissed request', async () => {

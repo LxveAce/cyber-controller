@@ -68,6 +68,18 @@ def close_work_facts(kind: str, phase: str) -> tuple[str, bool]:
     return "This work can stop before writing to the board.", True
 
 
+def reviewed_writes(rows: Any) -> frozenset[tuple[str, str]]:
+    """The kind and target of each write that a page's review of ending work named.
+
+    A row that cannot be read names nothing, so no write is cut on its word."""
+    if not isinstance(rows, list):
+        return frozenset()
+    return frozenset(
+        (row["kind"], row["target"]) for row in rows
+        if isinstance(row, dict) and row.get("phase") in ("writing", "unknown")
+        and isinstance(row.get("kind"), str) and isinstance(row.get("target"), str))
+
+
 class FallbackClose:
     """A safe notification can arrive before the request that triggered it has replied."""
 
@@ -107,7 +119,7 @@ class DesktopCloseHold:
                  begin_close: Callable[[], None],
                  before_request: Callable[[], list[str]] = lambda: [],
                  wait: Callable[[], None] | None = None,
-                 stop_now: Callable[[], None] = lambda: None):
+                 stop_now: Callable[[frozenset[tuple[str, str]]], None] = lambda reviewed: None):
         self._active = active
         self._begin_close = begin_close
         self._before_request = before_request
@@ -225,7 +237,9 @@ class DesktopCloseHold:
                                  daemon=True).start()
             return self._decision()
 
-    def end_now(self) -> CloseDecision:
+    def end_now(self, reviewed: frozenset[tuple[str, str]] = frozenset()) -> CloseDecision:
+        """Close without waiting for work to be safe. Only the *reviewed* writes may be cut: one
+        that began after the person was asked goes on, and teardown waits for it."""
         with self._lock:
             if self._forced:
                 return self._decision()
@@ -233,7 +247,7 @@ class DesktopCloseHold:
             self._stopped = ()
             self._begin()
             try:
-                self._stop_now()
+                self._stop_now(reviewed)
             except Exception as exc:
                 self._error = str(exc)
             self._forced = True

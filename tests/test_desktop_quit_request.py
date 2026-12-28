@@ -353,7 +353,7 @@ class World:
         self.gate = threading.Event()
         self.wait_done = threading.Event()
         self.hold = DesktopCloseHold(self.work, self.begin, self.before_request,
-                                     wait=self.wait, stop_now=lambda: None)
+                                     wait=self.wait, stop_now=lambda reviewed: None)
         original = self.hold._wait_and_report
 
         def wait_and_report():

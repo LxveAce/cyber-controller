@@ -1,12 +1,121 @@
 """The desktop runtime wires its close hold to the live web work tracker."""
 
+import sys
 import threading
 
 import pytest
 from test_web_close_path import desktop as desktop_fixture  # noqa: F401
 from test_web_close_path import isolated_auth  # noqa: F401
 
+from src.core import tool_process
 from src.core.os_work import _Job
+from src.ui.web import field_wiring
+
+SLOW_TOOL = """import time
+for block in range(20):
+    print("wrote block", block, flush=True)
+    time.sleep(0.1)
+print("all written", flush=True)
+"""
+
+
+class SlowFlash:
+    """A flash whose tool is a real child process, held short of its write until ``write``."""
+
+    def __init__(self, live, port="COM_LATE"):
+        self.engine, self.port = live.engine, port
+        self.lines, self.code = [], None
+        self.reserved, self.go, self.writing = (threading.Event() for _ in range(3))
+        self.release = live.app.extensions["cc_runtime_work"].reserve(
+            "flash", must_finish=True, kind="flash", target=port)
+        self.thread = threading.Thread(target=self.run, daemon=True)
+        self.thread.start()
+        assert self.reserved.wait(5)
+
+    def run(self):
+        try:
+            with self.engine._port_guard(self.port, "flash"):
+                self.reserved.set()
+                self.go.wait(20)
+                mark = self.engine._writing()
+                if mark is not None:
+                    self.code = tool_process.run(
+                        tool_process.Command([sys.executable, "-c", SLOW_TOOL], mark), self.said,
+                        echo="flash", name="tool", silence=20)
+        finally:
+            self.release()
+
+    def said(self, line):
+        self.lines.append(str(line))
+        if "wrote block" in line:
+            self.writing.set()
+
+    def write(self):
+        self.go.set()
+        assert self.writing.wait(10)
+
+
+def end_reviewed(live, work):
+    answer = live.post("/api/desktop-close/end-now", {"confirm": "end-this-work", "work": work})
+    assert answer.status_code == 200 and answer.json["may_close"]
+
+
+@pytest.mark.parametrize("began", ["after the last status", "while the close begins", "new job"])
+def test_end_lets_a_write_finish_that_began_after_the_review(request, monkeypatch, began):
+    live = request.getfixturevalue("desktop_fixture")()
+    live.app.extensions["cc_close_hold"].on_safe(lambda: None)
+    path = "/api/desktop-close/"
+    held = live.app.extensions["cc_runtime_work"].reserve(
+        "erase", must_finish=True, kind="erase", target="board A")
+    try:
+        flash = None if began == "new job" else SlowFlash(live)
+        assert live.post(path + "request", {}).json["requested"]
+        work = live.post(path + "status", {}).json["work"]
+        assert [(row["target"], row["phase"]) for row in work] == [
+            ("board A", "unknown")] + ([] if flash is None else [("COM_LATE", "reading")])
+        if began == "while the close begins":
+            stop_all = field_wiring.FieldContext.stop_all
+
+            def slow_stop(context):
+                flash.write()
+                return stop_all(context)
+
+            monkeypatch.setattr(field_wiring.FieldContext, "stop_all", slow_stop)
+        else:
+            flash = flash or SlowFlash(live)
+            flash.write()
+        end_reviewed(live, work)
+    finally:
+        held()
+    live.server.close()
+    assert flash.lines[-1] == "all written" and flash.code == 0
+
+
+def test_end_stops_a_reviewed_write_and_a_job_that_has_not_begun_to_write(request):
+    live = request.getfixturevalue("desktop_fixture")()
+    live.app.extensions["cc_close_hold"].on_safe(lambda: None)
+    path = "/api/desktop-close/"
+    writing, reading = SlowFlash(live), SlowFlash(live, "COM_READING")
+    writing.write()
+    assert live.post(path + "request", {}).json["requested"]
+    end_reviewed(live, live.post(path + "status", {}).json["work"])
+    reading.go.set()
+    for job in (writing, reading):
+        job.thread.join(10)
+        assert not job.thread.is_alive()
+    assert writing.code == tool_process.CANCELLED and "all written" not in writing.lines
+    assert reading.code is None and reading.lines == []
+
+
+@pytest.mark.parametrize("work", [None, "COM_LATE", [None, "x", {"phase": "writing"},
+                                  {"kind": [], "target": {}, "phase": "writing"}]])
+def test_end_cuts_no_write_when_the_reviewed_rows_cannot_be_read(request, work):
+    live = request.getfixturevalue("desktop_fixture")()
+    live.app.extensions["cc_close_hold"].on_safe(lambda: None)
+    with live.engine._port_guard("COM_LATE", "flash"):
+        assert live.engine._writing()
+        end_reviewed(live, work)
+        assert not live.engine._busy_ports["COM_LATE"].stop.is_set()
 
 
 @pytest.mark.parametrize("action", ["request", "when-safe", "end-now"])
@@ -51,7 +160,8 @@ def test_wait_does_not_interrupt_a_write_and_only_confirmed_end_asks_it_to_stop(
         assert live.post(path + "status", {}).json["work"][0]["phase"] == "writing"
         assert live.post(path + "end-now", {}).status_code == 400
         assert calls == [] and closed == []
-        answer = live.post(path + "end-now", {"confirm": "end-this-work"}).json
+        work = live.post(path + "status", {}).json["work"]
+        answer = live.post(path + "end-now", {"confirm": "end-this-work", "work": work}).json
         assert answer["may_close"] and "could not be asked to stop" in answer["error"]
         assert answer["work"][0]["phase"] == "writing"
         assert calls == [("board A", True)] and closed == [True]
@@ -182,8 +292,7 @@ def test_end_now_asks_a_board_write_to_stop_as_meant(request):
     with live.engine._port_guard("board A", "erase"):
         assert live.engine._writing()
         assert not hold.request().may_close
-        response = live.post("/api/desktop-close/end-now", {"confirm": "end-this-work"})
-        assert response.status_code == 200
+        end_reviewed(live, live.post("/api/desktop-close/status", {}).json["work"])
         assert live.engine._busy_ports["board A"].stop.is_set()
 
 
