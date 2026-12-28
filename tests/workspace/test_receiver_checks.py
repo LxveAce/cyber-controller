@@ -19,6 +19,7 @@ from src.config import settings
 from src.core import tool_process
 from src.core.sdr import calibration, discovery, programs, runner
 from src.core.sdr.owner import ReceiverOwner
+from tests.workspace.bench import Bench
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
 
 PAGE = "/work/devices/receivers"
@@ -50,7 +51,7 @@ class Samples:
         running = False
         if index != 2147483647:
             self.started.append(argv)
-            if self.mode == "mismatch":
+            if self.mode in ("mismatch", "uncertain-clock"):
                 info = listing.replace(SERIALS[index], "other")
             info += f"Using device {index}: RTL\nFound R820T tuner\n"
             if "-p" in argv:
@@ -66,12 +67,12 @@ class Samples:
                 if self.mode == "loss":
                     text += "lost at least 28 bytes\n"
         tree.process = SimpleNamespace(poll=lambda: None if running else 0, returncode=0)
-        tree.gone = lambda: not running
+        tree.gone = lambda: not running and (self.mode != "uncertain-clock" or "-p" not in argv)
 
         def end():
             self.ended.set()
             self.release.wait()
-            return self.mode != "uncertain"
+            return self.mode != "uncertain" and not (self.mode == "uncertain-clock" and "-p" in argv)
 
         def stdout():
             yield text.encode()
@@ -87,7 +88,7 @@ class Samples:
 
 
 @contextmanager
-def desktop(folder):
+def desktop(folder, baseline=7):
     samples = Samples()
     owner = ReceiverOwner()
     pipes = SimpleNamespace(read=lambda fd, size: next(fd), path=os.path)
@@ -114,7 +115,8 @@ def desktop(folder):
         app.config["WORKSPACE_ENABLED"] = True
         app.extensions["cc_field"]._services["receiver_owner"] = owner
         client, headers = sign_in(app)
-        settings.patch_settings({"sdr": {"receivers": {IDS[0]: {"ppm_applied": 7}}}})
+        if baseline is not None:
+            settings.patch_settings({"sdr": {"receivers": {IDS[0]: {"ppm_applied": baseline}}}})
         try:
             yield client, headers, samples, owner
         finally:
@@ -191,6 +193,122 @@ def test_clock_review_only(desk, mode, index, estimate):
     assert [calibration.applied_ppm(identity) for identity in IDS] == [7, 0]
 
 
+@pytest.mark.parametrize("baseline", [7, None])
+def test_completed_clock_survives_leaving_without_a_progress_poll(tmp_path, baseline):
+    with desktop(tmp_path, baseline) as (client, headers, samples, owner):
+        other = {"ppm_applied": -9, "gain": 6}
+        settings.patch_map_entry("sdr", "receivers", IDS[0], {"gain": 3})
+        settings.patch_map_entry("sdr", "receivers", IDS[1], other)
+        send = document(client, headers)
+        request = request_for(send, "clock")
+        released = Event()
+        release = owner.release
+
+        def done(claim):
+            release(claim)
+            released.set()
+
+        with patch.object(owner, "release", done):
+            send("start", **request)
+            assert released.wait(10)
+        assert not owner.owner_of(IDS[0])
+        bench = Bench(client, "receivers")
+        key = request["receiver"]
+        read = "receivers.diagnostics"
+        with patch.object(discovery, "list_receivers", forbidden):
+            report = bench.send(read, receiver=key)
+            assert report.state == "done", report
+            row = report.result
+            assert (row["current"], row["estimate"], row["readings"]) == (baseline or 0, 12, 6), row
+            change = dict(receiver=key, current=row["current"], report=row["report"], ppm=12)
+            field = client.application.extensions["cc_field"]
+            with patch.object(field, "audit") as audit:
+                cancelled = bench.send(read + ".replace", **change, confirm=False)
+                assert cancelled.status == 428 and key in cancelled.review
+                assert calibration.applied_ppm(IDS[0]) == (baseline or 0)
+                assert all(c.args != ("sdr_correction",) for c in audit.call_args_list)
+                saved = bench.send(read + ".replace", **change)
+                assert saved.state == "done" and saved.result["current"] == 12
+                assert sum(c.args == ("sdr_correction",) for c in audit.call_args_list) == 1
+            assert bench.send(read, receiver=key).result["estimate"] is None
+            assert bench.send(read + ".replace", **change).status == 409
+        prefs = settings.load_settings()["sdr"]["receivers"]
+        assert prefs[IDS[0]] == {"gain": 3, "ppm_applied": 12}
+        assert prefs[IDS[1]] == other
+        assert len(samples.started) == 1
+
+
+def test_stop_after_six_samples_keeps_history_but_invalidates_review(tmp_path):
+    with desktop(tmp_path) as (client, headers, samples, owner):
+        send = document(client, headers)
+        first = request_for(send, "clock")
+        finish(send, first)
+        bench = Bench(client, "receivers")
+        read = "receivers.diagnostics"
+        key = first["receiver"]
+        old = bench.send(read, receiver=key).result
+        samples.mode = "hold"
+        request = request_for(send, "clock")
+        send("start", **request)
+        assert samples.waiting.wait(10)
+        assert send("progress", after=-1, ticket=request["ticket"])["readings"] == 6
+        send("stop", ticket=request["ticket"])
+        row = send("progress", after=6, ticket=request["ticket"])
+        assert row["cancelled"] and row["state"] == "released"
+        assert not owner.owner_of(IDS[0])
+        current = bench.send(read, receiver=key).result
+        assert current["report"] != old["report"]
+        assert current["estimate"] == 12 and "again" in current["reason"]
+        for report in (old, current):
+            assert bench.send(read + ".replace", receiver=key, report=report["report"],
+                              current=7, ppm=12).status == 409
+
+
+def test_failed_clock_start_keeps_old_report_as_history(tmp_path):
+    with desktop(tmp_path) as (client, headers, _, owner):
+        send = document(client, headers)
+        first = request_for(send, "clock")
+        original = finish(send, first)["clock"]
+        with patch.object(calibration, "measure", side_effect=OSError):
+            failure = finish(send, request_for(send, "clock"))
+        assert not owner.owner_of(IDS[0])
+        assert failure["clock"] == original and failure["message"]
+        bench = Bench(client, "receivers")
+        row = bench.send("receivers.diagnostics", receiver=first["receiver"]).result
+        assert row["estimate"] == 12 and "again" in row["reason"]
+        assert bench.send("receivers.diagnostics.replace", receiver=first["receiver"],
+                          report=row["report"], current=7, ppm=12).status == 409
+
+
+def test_late_clock_cannot_undo_reset_at_same_ppm(tmp_path):
+    with desktop(tmp_path, None) as (client, headers, samples, owner):
+        send = document(client, headers)
+        request = request_for(send, "clock")
+        ready, finish_run = Event(), Event()
+        measure = calibration.measure
+
+        def paused(*args, **kwargs):
+            result = measure(*args, **kwargs)
+            ready.set()
+            assert finish_run.wait(15)
+            return result
+
+        with patch.object(calibration, "measure", paused):
+            send("start", **request)
+            try:
+                assert ready.wait(10)
+                reset = client.post(f"/api/sdr/receivers/{IDS[0]}/correction", headers=headers,
+                                    json={"ppm": 0})
+                assert reset.status_code == 200, reset.json
+            finally:
+                finish_run.set()
+            row = send("progress", ticket=request["ticket"], after=6)
+            assert row["state"] == "released" and row["clock"] is None
+            assert "again" in row["message"]
+        report = Bench(client, "receivers").send("receivers.diagnostics", receiver=request["receiver"])
+        assert report.result["current"] == 0 and report.result["estimate"] is None
+
+
 def test_stop_waits_for_release_and_rejects_stale_or_foreign_stop(desk):
     send, samples, owner, reopen = desk
     samples.mode = "hold"
@@ -242,6 +360,15 @@ def test_stop_health_keeps_previous_result(desk):
     row = send("progress", ticket=request["ticket"], after=0)
     assert row["state"] == "released" and row["cancelled"]
     assert row["health"] == previous and owner.owner_of(IDS[1]) is None
+
+
+def test_unconfirmed_clock_with_a_bad_serial_keeps_claim(desk):
+    send, samples, owner, _ = desk
+    request = request_for(send, "clock")
+    samples.mode = "uncertain-clock"
+    row = finish(send, request)
+    assert row["state"] == "unknown" and row["clock"] is None
+    assert owner.owner_of(IDS[0]) == request["ticket"]
 
 
 def test_unconfirmed_exit_does_not_offer_another_check(desk):

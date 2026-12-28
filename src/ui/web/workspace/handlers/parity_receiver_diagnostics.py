@@ -5,15 +5,17 @@ from dataclasses import dataclass, field
 from time import monotonic
 from uuid import uuid4
 
-from flask import abort, request, request_finished, session
+from flask import abort, session
 
 from src.config import settings
 from src.config.settings_schema import rejected_in
 from src.core.sdr import calibration
 from src.core.sdr.owner import Busy
 
+from ..kit.web_context import Service
 from .wire_spectrum_live import _receiver
 
+REPORTS = Service("cc_receiver_reports", "receiver report store")
 _READ = "receivers.diagnostics"
 _REPLACE = _READ + ".replace"
 _RESET = _READ + ".reset"
@@ -26,6 +28,7 @@ class Report:
     check: dict | None = None
     measurement: dict | None = None
     measured: float = 0
+    needs_clock: bool = False
     revision: str = field(default_factory=lambda: uuid4().hex)
 
     def snapshot(self, identity):
@@ -37,6 +40,8 @@ class Report:
         estimate = measurement.get("ppm_pending")
         if not rtl:
             reason = "Clock correction requires an RTL-SDR."
+        elif self.needs_clock:
+            reason = "No new clock result. Measure the clock again."
         elif not measurement:
             reason = "No clock estimate cached."
         elif stale:
@@ -47,6 +52,8 @@ class Report:
             reason = "The last self-check failed. Check the receiver again."
         elif measurement["ppm_applied"] != current:
             reason = "The correction changed. Measure the clock again."
+        elif type(estimate) is not int or not -200 <= estimate <= 200:
+            reason = "Invalid estimate. Measure the clock again."
         elif estimate == current:
             reason = "The current correction matches the estimate."
         else:
@@ -61,27 +68,58 @@ class Reports:
     def __init__(self, field):
         self.field = field
         self.rows: dict[str, Report] = {}
-        # The inventory view probes USB. Observe only completed local diagnostic requests.
-        request_finished.connect(self.observe)
 
-    def observe(self, sender, response, **extra):
-        if (self.field is None or sender.extensions.get("cc_field") is not self.field
-                or response.status_code != 200
-                or request.endpoint not in {"sdr_check", "sdr_calibrate", "sdr_correction"}):
-            return
-        identity = request.view_args["receiver_id"]
-        data = response.get_json()
+    def begin(self, claim, check):
+        # Revoke pending reviews before starting. A previous clock stays visible as history.
         with settings._WRITE_LOCK:
-            row = self.rows.setdefault(identity, Report())
+            row = self.rows.setdefault(claim.receiver_id, Report())
             row.revision = uuid4().hex
-            if request.endpoint == "sdr_check":
-                detail = data["detail"].replace(identity.partition(":")[2], "[receiver]")
+            if check == "clock":
+                row.needs_clock = True
+            return row.revision
+
+    def finish(self, claim, release, revision, check, data):
+        if data and data["detail"] == "The check may still be running.":
+            return "unknown"
+        completed = monotonic()
+        identity = claim.receiver_id
+        with settings._WRITE_LOCK:
+            # Release settles concurrent stops. Readers and the next check wait for publication.
+            release(claim)
+            row = self.rows[identity]
+            if row.revision != revision:
+                return "discarded"
+            if not data or claim.cancel.is_set():
+                if not data and not row.check and not row.measurement:
+                    self.rows.pop(identity)
+                return "discarded"
+            if check == "health":
+                serial = identity.partition(":")[2]
+                detail = data["detail"].replace(serial, "[receiver]") if serial else data["detail"]
                 row.check = dict(data, detail=detail)
-            elif request.endpoint == "sdr_calibrate":
-                row.measurement = data
-                row.measured = monotonic()
             else:
-                row.measurement = None
+                row.measurement = data
+                row.measured = completed
+                row.needs_clock = False
+            row.revision = uuid4().hex
+            return "completed"
+
+    def check(self, identity):
+        row = self.rows.get(identity)
+        return row.check if row else None
+
+    def measurement(self, identity):
+        row = self.rows.get(identity)
+        if not row or not row.measurement:
+            return None
+        current = row.snapshot(identity)
+        if current["reason"]:
+            choices = list(dict.fromkeys((0, current["current"])))
+            return dict(row.measurement, ppm_pending=None, choices=choices, detail=current["reason"])
+        return row.measurement
+
+    def corrected(self, identity):
+        self.rows[identity] = Report(check=self.check(identity))
 
     def preferences(self):
         view = settings.load_settings()
@@ -98,7 +136,10 @@ class Reports:
                     and re.fullmatch(r"rtlsdr:[A-Za-z0-9_.-]{1,57}", identity)
                     and isinstance(prefs, dict) and type(prefs.get("ppm_applied")) is int):
                 self.rows[identity] = Report()
-        return {_receiver(identity): identity for identity in sorted(self.rows)}
+        choices = {_receiver(identity): identity for identity in sorted(self.rows)}
+        if len(choices) != len(self.rows):
+            abort(409, "Receiver identity is ambiguous.")
+        return choices
 
     def result(self, key, *, changed=False):
         choices = self.choices()
@@ -136,19 +177,17 @@ class Reports:
         settings.patch_map_entry("sdr", "receivers", identity, {"ppm_applied": ppm},
                                  patch=self.field.patch_settings)
         self.field.audit("sdr_correction")
-        self.rows[identity] = Report(check=self.rows[identity].check)
+        self.corrected(identity)
 
 
 def bind(services):
-    reports = Reports(getattr(services, "field", None))
-
     def read(call):
         with settings._WRITE_LOCK:
-            return reports.result(call.request["receiver"])
+            return services.get(REPORTS).result(call.request["receiver"])
 
     def subjects(call):
         with settings._WRITE_LOCK:
-            return (_receiver(reports.selected(call)),)
+            return (_receiver(services.get(REPORTS).selected(call)),)
 
     def review(call):
         data = call.request
@@ -157,6 +196,7 @@ def bind(services):
                 f"{data['current']} ppm to {data['ppm']} ppm. Cancel keeps the current value.")
 
     def change(call):
+        reports = services.get(REPORTS)
         owner = services.field.service("receiver_owner")
         if owner is None:
             abort(503, "Receiver access unavailable.")
@@ -167,6 +207,8 @@ def bind(services):
             except Busy:
                 abort(409, "Receiver in use. Review again when it is idle.")
             try:
+                if call.stopped():
+                    abort(409, "STOP ALL cancelled the change.")
                 reports.save(identity, call.request["ppm"])
                 result = reports.result(call.request["receiver"], changed=True)
                 if result["current"] != call.request["ppm"]:

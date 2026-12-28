@@ -13,14 +13,13 @@ from src.core.sdr import calibration, discovery
 from src.core.sdr.owner import Busy, Claim
 
 from .parity_hardware_changes import _stable
+from .parity_receiver_diagnostics import REPORTS
 from .wire_input_state import _state
 from .wire_spectrum_live import _receiver
 
 _PREFIX = "receivers.checks."
 _BUSY = "A diagnostic still holds the receiver. Wait for release."
 _STALE = "The receiver selection changed. Find receivers again."
-_UNCERTAIN = {"The check may still be running.",
-              "Clock measurement ended with incomplete output."}
 
 
 @dataclass
@@ -61,14 +60,16 @@ def bind(services):
         inventory = _state("sdr_receivers", "/api/sdr/receivers")
         if inventory["dropped"] or len(inventory["rows"]) >= 500:
             abort(409, "Receiver inventory incomplete. Find receivers again.")
+        seen = set()
         receivers = {}
         devices = []
         for device in inventory["rows"]:
             if device["kind"] not in ("rtlsdr", "hackrf"):
                 continue
             key = _receiver(device["id"])
-            if key in receivers:
+            if key in seen:
                 abort(409, "Receiver identity is ambiguous.")
+            seen.add(key)
             stable = _stable(device)
             busy = bool(device["owner"])
             devices.append(dict(key=key, index=device["index"], busy=busy, stable=stable,
@@ -90,7 +91,7 @@ def bind(services):
             abort(409, _STALE)
         return row
 
-    def run(row, owner, check):
+    def run(row, owner, check, reports, revision, stopped):
         claim = row.claim
         identity = claim.receiver_id
 
@@ -101,7 +102,7 @@ def bind(services):
 
         report = None
         message = ""
-        uncertain = False
+        completed = None
         try:
             with tool_process.for_work(claim.cancel):
                 if check == "clock":
@@ -111,11 +112,10 @@ def bind(services):
                 else:
                     device = calibration.select_receiver(identity)
                     report = discovery.check(device)
-                uncertain = report["detail"] in _UNCERTAIN
                 if check == "health" and report["ok"]:
                     names = tuple(key.partition(":")[2] for key in row.receivers.values())
                     report["detail"] = redact(report["detail"], Known(device_names=names)).text
-                report["receiver"] = _receiver(identity)
+                completed = report
         except Busy:
             message = "Receiver busy. Check the driver and other users."
         except ValueError:
@@ -124,26 +124,31 @@ def bind(services):
             message = "Could not read the receiver."
         finally:
             with changed:
-                if uncertain:
+                if stopped():
+                    claim.cancel.set()
+                outcome = reports.finish(claim, owner.release, revision, check, completed)
+                if outcome == "unknown":
                     row.state = "unknown"
                     row.message = "Tool exit unconfirmed. Receiver release unknown."
                 else:
-                    owner.release(claim)
                     row.state = "released"
                     if not claim.cancel.is_set():
-                        if report is None:
+                        if completed is None:
                             row.message = message or "Diagnostic interrupted. Result unknown."
+                        elif outcome == "discarded":
+                            row.message = "Correction changed. Review cached reports again."
                         elif check == "clock":
-                            row.clock = report
+                            row.clock = dict(report, receiver=_receiver(identity))
                         else:
-                            row.health = report
+                            row.health = dict(report, receiver=_receiver(identity))
                 changed.notify_all()
 
     def start(call):
         data = call.request
         check = data["check"]
+        reports = services.get(REPORTS)
         with services.field.starting() as ready, changed:
-            if not ready:
+            if not ready or call.stopped():
                 abort(503, "The app is closing.")
             row = selected(call)
             identity = row.receivers.get(data["receiver"])
@@ -157,9 +162,11 @@ def bind(services):
                 row.claim = owner.claim(identity, row.ticket)
             except Busy:
                 abort(409, "Receiver in use. Find receivers again when it is idle.")
+            revision = reports.begin(row.claim, check)
             row.state = "running"
             try:
-                Thread(target=run, args=(row, owner, check), daemon=True).start()
+                args = (row, owner, check, reports, revision, call.stopped)
+                Thread(target=run, args=args, daemon=True).start()
             except RuntimeError:
                 owner.release(row.claim)
                 row.state = "released"

@@ -17,6 +17,7 @@ from src.core.field.sdr import Receiver
 from src.core.sdr import calibration, discovery, programs, runner
 from src.core.sdr.owner import ReceiverOwner
 from src.core.storage import paths
+from tests.workspace.bench import Bench
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
 
 PAGE = "/work/devices/receivers"
@@ -162,9 +163,12 @@ def test_expired_estimate_and_changed_settings_void_review(desk):
     with patch(clock, return_value=10) as now:
         replay(0, 9)
         key, = read(send)["receivers"]
-        data = action(read(send, key))
+        now.return_value += 299
+        row = read(send, key)
+        assert row["age"] == 299
+        data = action(row)
         decision = review(send, REPLACE, data)
-        now.return_value += 300
+        now.return_value += 1
         assert send(REPLACE, data, decision).status_code == 409
         assert "stale" in read(send, key)["reason"].lower()
         assert calibration.applied_ppm(STICKS[0].id) == 0
@@ -216,6 +220,127 @@ def test_temporary_correction_is_identified_on_readback(desk):
         assert calibration.applied_ppm(STICKS[1].id) == -7
     assert read(send, key)["run_only"] and calibration.applied_ppm(STICKS[0].id) == 12
     assert read(send, other)["current"] == -7
+
+
+def test_mixed_results_share_age_health_and_receiver(tmp_path):
+    from tests.workspace.test_receiver_checks import IDS, document, finish, request_for
+    from tests.workspace.test_receiver_checks import desktop as streams
+
+    with streams(tmp_path) as (client, headers, samples, owner):
+        send = document(client, headers)
+        bench = Bench(client, "receivers")
+        key = request_for(send)["receiver"]
+        url = f"/api/sdr/receivers/{IDS[0]}/"
+
+        def cached():
+            return bench.send(READ, receiver=key).result
+
+        with patch("src.ui.web.workspace.handlers.parity_receiver_diagnostics.monotonic",
+                   return_value=100) as now:
+            assert client.post(url + "calibrate", headers=headers).status_code == 200
+            initial = cached()
+            assert initial["estimate"] == 12
+            now.return_value += 250
+            samples.mode = "loss"
+            finish(send, request_for(send))
+            failed = cached()
+            assert not failed["check"]["ok"] and "self-check" in failed["reason"]
+            assert failed["age"] == 250 and failed["report"] != initial["report"]
+            samples.mode = "normal"
+            assert client.post(url + "check", headers=headers).status_code == 200
+            assert not cached()["reason"] and cached()["age"] == 250
+            finish(send, request_for(send, "clock"))
+            good = cached()
+            assert good["age"] == 0 and good["estimate"] == 12 and good["check"]["ok"]
+            assert bench.send(REPLACE, **action(initial)).status == 409
+            claim = owner.claim(IDS[0], "busy")
+            try:
+                assert bench.send(REPLACE, **action(good)).status == 409
+            finally:
+                owner.release(claim)
+            samples.mode = "drift"
+            assert client.post(url + "calibrate", headers=headers).status_code == 200
+            bad = cached()
+            assert bad["estimate"] is None and "drift" in bad["reason"]
+            assert bench.send(REPLACE, **action(good)).status == 409
+
+
+def test_late_legacy_response_cannot_publish_over_newer_clock(tmp_path):
+    with desktop(tmp_path) as (client, headers, replay):
+        bench = Bench(client, "receivers")
+
+        def newer(response):
+            if response.is_json and response.json.get("ppm_pending") == 4:
+                replay(0, 16)
+            return response
+
+        with patch.dict(client.application.after_request_funcs, {None: [newer]}):
+            replay(0, 4)
+        key, = bench.send(READ, receiver="").result["receivers"]
+        assert bench.send(READ, receiver=key).result["estimate"] == 16
+
+
+def test_revision_cannot_cross_app_or_ambiguous_receiver(tmp_path):
+    with desktop(tmp_path) as (client, _, replay):
+        replay(0, 4)
+        bench = Bench(client, "receivers")
+        key, = bench.send(READ, receiver="").result["receivers"]
+        change = action(bench.send(READ, receiver=key).result)
+        replay(1, 5)
+        with patch("src.ui.web.workspace.handlers.parity_receiver_diagnostics._receiver", return_value=key):
+            assert bench.send(READ, receiver=key).status == 409
+    with desktop(tmp_path) as (client, _, replay):
+        bench = Bench(client, "receivers")
+        assert bench.send(READ, receiver="").result["receivers"] == []
+        replay(0, 4)
+        assert bench.send(REPLACE, **change).status == 409
+
+
+def test_local_viewer_and_saved_document_cannot_replace(tmp_path):
+    with desktop(tmp_path) as (client, _, replay):
+        replay(0, 12)
+        bench = Bench(client, "receivers")
+        key, = bench.send(READ, receiver="").result["receivers"]
+        data = action(bench.send(READ, receiver=key).result)
+        with patch("src.ui.web.gate_api.state", return_value={"locked": True}):
+            assert bench.send(READ, receiver=key).result["estimate"] == 12
+            assert bench.send(REPLACE, **data).state == "refused"
+        event = dict(id=REPLACE, request=data, documentId=bench.document,
+                     revision=bench.boot["revision"], registryRevision=bench.snapshot()["revision"])
+        with client.session_transaction() as session:
+            session["workspace"][bench.document][2]["file"] = "saved"
+            session.modified = True
+        assert client.post(INVOKE, json=event, headers={"X-CSRF-Token": bench.csrf}).status_code in (403, 404, 409)
+        assert calibration.applied_ppm(STICKS[0].id) == 0
+
+
+def test_older_reset_voids_review_and_match_offers_no_change(tmp_path):
+    with desktop(tmp_path) as (client, headers, replay):
+        replay(0, 0)
+        bench = Bench(client, "receivers")
+        key, = bench.send(READ, receiver="").result["receivers"]
+        match = bench.send(READ, receiver=key).result
+        assert "matches" in match["reason"]
+        assert bench.send(REPLACE, **action(match)).status == 409
+        replay(0, 5)
+        data = action(bench.send(READ, receiver=key).result)
+        event = dict(id=REPLACE, request=data, documentId=bench.document,
+                     revision=bench.boot["revision"], registryRevision=bench.snapshot()["revision"])
+        pending = client.post(INVOKE, json=event, headers=headers)
+        assert pending.status_code == 428
+        url = f"/api/sdr/receivers/{STICKS[0].id}/correction"
+        assert client.post(url, headers=headers, json={"ppm": 0}).status_code == 200
+        confirm = {"X-Workspace-Decision": pending.json["decision"], "X-Workspace-Confirm": "true"}
+        assert client.post(INVOKE, json=event, headers=headers | confirm).status_code == 409
+        assert bench.send(READ, receiver=key).result["estimate"] is None
+
+
+def test_failed_lookup_never_adds_an_unknown_receiver(tmp_path):
+    with desktop(tmp_path) as (client, headers, replay):
+        bench = Bench(client, "receivers")
+        response = client.post("/api/sdr/receivers/not-a-receiver/calibrate", headers=headers)
+        assert response.status_code == 400
+        assert bench.send(READ, receiver="").result["receivers"] == []
 
 
 if __name__ == "__main__":

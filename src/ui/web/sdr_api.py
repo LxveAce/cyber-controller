@@ -1,8 +1,7 @@
 """Receive-only radio controls, decoder jobs and saved spectrum checks."""
 
-from contextlib import contextmanager
 from copy import deepcopy
-from functools import wraps
+from functools import partial, wraps
 from threading import Lock
 from time import time
 from uuid import uuid4
@@ -61,15 +60,15 @@ def _page(rows):
 
 
 class _Operations:
-    def __init__(self, ctx):
+    def __init__(self, ctx, reports):
         self.ctx = ctx
+        self.reports = reports
         self.lock = Lock()
         self.running = {}
         self.receivers = ()
         self._listed_at = None
         self._has_serial = ()
         self.checks = {}
-        self.measurements = {}
 
     def owner(self):
         owner = self.ctx.service("receiver_owner")
@@ -86,19 +85,30 @@ class _Operations:
                 self.running[job_id] = (kind, claim)
             return claim
 
-    def release(self, claim):
-        self.owner().release(claim)
+    def release(self, claim, *, owner=None):
+        (owner or self.owner()).release(claim)
         with self.lock:
             self.running.pop(claim.job_id)
 
-    @contextmanager
     def diagnostic(self, receiver_id, kind):
         claim = self.claim(receiver_id, uuid4().hex, kind=kind)
+        check = "health" if kind == "check" else "clock"
+        revision = self.reports.begin(claim, check)
+        release = partial(self.release, owner=self.owner())
+        report = None
         try:
             with tool_process.for_work(claim.cancel):
-                yield claim
+                if check == "health":
+                    report = discovery.check(calibration.select_receiver(receiver_id))
+                    with self.lock:
+                        self.checks[receiver_id] = report
+                else:
+                    report = calibration.measure(receiver_id, should_cancel=claim.cancel.is_set)
         finally:
-            self.release(claim)
+            outcome = self.reports.finish(claim, release, revision, check, report)
+        if outcome == "discarded":
+            raise Busy("Check cancelled or superseded. Check the receiver again.")
+        return report
 
     def state(self):
         with self.lock:
@@ -138,17 +148,17 @@ class _Operations:
             self._has_serial = tuple(bool(device.serial) for device in devices)
             self._listed_at = time()
             checks = self.checks.copy()
-            measurements = self.measurements.copy()
         rows = []
         for device in devices:
             row = device.to_json()
             row["owner"] = owner.owner_of(device.id) or device.owner
             row["last_check"] = checks.get(device.id, device.last_check)
             if device.kind == "rtlsdr":
-                row["ppm_applied"] = calibration.applied_ppm(device.id)
-                row["measurement"] = measurements.get(device.id)
-                if row["measurement"]:
-                    row["ppm_pending"] = row["measurement"]["ppm_pending"]
+                with settings._WRITE_LOCK:
+                    row["ppm_applied"] = calibration.applied_ppm(device.id)
+                    row["measurement"] = self.reports.measurement(device.id)
+                    if row["measurement"]:
+                        row["ppm_pending"] = row["measurement"]["ppm_pending"]
             rows.append(row)
         return rows
 
@@ -177,7 +187,10 @@ _program_changes = Lock()
 
 
 def register(app, ctx):
-    ops = _Operations(ctx)
+    from .workspace.handlers.parity_receiver_diagnostics import REPORTS, Reports
+
+    reports = app.extensions[REPORTS.extension] = Reports(ctx)
+    ops = _Operations(ctx, reports)
     app.extensions["cc_receiver_leases"] = ops.lease_summary
     app.extensions["cc_receiver_checks"] = ops.cached_checks
 
@@ -242,11 +255,7 @@ def register(app, ctx):
     @_refusals
     def sdr_check(receiver_id):
         asked_here()
-        with ops.diagnostic(receiver_id, "check"):
-            report = discovery.check(calibration.select_receiver(receiver_id))
-            with ops.lock:
-                ops.checks[receiver_id] = report
-            return report
+        return ops.diagnostic(receiver_id, "check")
 
     @app.route("/api/sdr/receivers/<receiver_id>/calibrate", methods=["POST"])
     @ctx.requires_auth
@@ -254,11 +263,7 @@ def register(app, ctx):
     @_refusals
     def sdr_calibrate(receiver_id):
         asked_here()
-        with ops.diagnostic(receiver_id, "calibrate") as claim:
-            report = calibration.measure(receiver_id, should_cancel=claim.cancel.is_set)
-            with ops.lock:
-                ops.measurements[receiver_id] = report
-            return report
+        return ops.diagnostic(receiver_id, "calibrate")
 
     @app.route("/api/sdr/receivers/<receiver_id>/correction", methods=["POST"])
     @ctx.requires_auth
@@ -267,14 +272,12 @@ def register(app, ctx):
     def sdr_correction(receiver_id):
         asked_here()
         ppm = codec.integer(_body("ppm").get("ppm"), -200, 200)
-        with ops.lock:
-            measurement = ops.measurements.get(receiver_id, {})
-        if ppm not in (0, calibration.applied_ppm(receiver_id), measurement.get("ppm_pending")):
-            raise ValueError("Choose zero, the current correction or the new measurement.")
-        calibration.apply(receiver_id, ppm)
-        with ops.lock:
-            if ops.measurements.get(receiver_id) is measurement and measurement["ppm_pending"] == ppm:
-                ops.measurements.pop(receiver_id)
+        with settings._WRITE_LOCK:
+            measurement = reports.measurement(receiver_id) or {}
+            if ppm not in (0, calibration.applied_ppm(receiver_id), measurement.get("ppm_pending")):
+                raise ValueError("Choose zero, the current correction or the new measurement.")
+            calibration.apply(receiver_id, ppm)
+            reports.corrected(receiver_id)
         ctx.audit("sdr_correction")
         return {"ppm_applied": ppm, "run_only": not settings.last_change_written()}
 

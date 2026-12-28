@@ -118,7 +118,9 @@ def measure(receiver_id: str, *, should_cancel=lambda: False, on_progress=None) 
     receive(b"\n")
     values = readings.items()
     latest = values[len(values) - 1] if values else None
-    if not end.seen_gone or stdout.dropped or end.dropped or (
+    if not end.seen_gone:
+        failure = "The check may still be running."
+    elif stdout.dropped or end.dropped or (
         not end.ok and end.code is not tool_process.CANCELLED
     ):
         failure = failure or "Clock measurement ended with incomplete output."

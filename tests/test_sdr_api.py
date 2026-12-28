@@ -100,7 +100,8 @@ def test_correction_is_a_separate_choice_on_an_idle_receiver(radio, monkeypatch)
     path = "/api/sdr/receivers/" + STICK.id
     apply = Mock()
     monkeypatch.setattr(calibration, "apply", apply)
-    monkeypatch.setattr(calibration, "measure", lambda key, **kw: {"ok": True, "ppm_pending": -4})
+    monkeypatch.setattr(calibration, "measure", lambda key, **kw: {
+        "ok": True, "ppm_applied": 0, "ppm_pending": -4, "readings": 6, "detail": "Stable."})
     claim = owner.claim(STICK.id, "listen")
     assert client.post(path + "/calibrate").status_code == 409
     assert client.get("/api/sdr/receivers").json["rows"][0]["owner"] == "listen"
@@ -113,6 +114,21 @@ def test_correction_is_a_separate_choice_on_an_idle_receiver(radio, monkeypatch)
     assert client.post(path + "/correction", json={"ppm": -4}).status_code == 200
     apply.assert_called_once_with(STICK.id, -4)
     assert client.get("/api/sdr/receivers").json["rows"][0]["ppm_pending"] is None
+
+
+def test_legacy_completion_does_not_resolve_services_under_settings_lock(radio, monkeypatch):
+    client, ctx, owner, _ = radio
+    service = ctx.service
+
+    def resolve(name):
+        assert not settings._WRITE_LOCK._is_owned()
+        return service(name)
+
+    monkeypatch.setattr(ctx, "service", resolve)
+    monkeypatch.setattr(calibration, "measure", lambda *a, **kw: {
+        "ok": False, "detail": "Short.", "ppm_pending": None})
+    assert client.post("/api/sdr/receivers/" + STICK.id + "/calibrate").status_code == 200
+    assert owner.owner_of(STICK.id) is None
 
 
 def test_decoder_job_pages_and_export(radio):
