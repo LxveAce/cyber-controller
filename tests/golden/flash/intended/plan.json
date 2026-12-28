@@ -1,0 +1,371 @@
+[
+  {
+    "case": "marauder/esp32c5/16MB/full/esp32_marauder_v1_21_1_20261201_dual_mini_c5.bin/a whole image for an app",
+    "field": "starts[0].args[21]",
+    "old": "<whole image>",
+    "new": "<app>",
+    "reason": "The release lists an app and serves a whole image. The record names the file by what is in it. The plan says what it has to be, and the check of the file refuses this one."
+  },
+  {
+    "case": "marauder/esp32c5/16MB/full/esp32_marauder_v1_21_1_20261201_dual_mini_c5.bin/a whole image for an app",
+    "field": "files[3].role",
+    "old": "whole image",
+    "new": "app",
+    "reason": "The release lists an app and serves a whole image. The record names the file by what is in it. The plan says what it has to be, and the check of the file refuses this one."
+  },
+  {
+    "case": "marauder/esp32c5/size not read/full/esp32_marauder_v1_21_1_20261201_dual_mini_c5.bin/backup first",
+    "field": "starts",
+    "old": [
+      {
+        "program": [
+          "<python>",
+          "-m",
+          "esptool"
+        ],
+        "args": [
+          "--chip",
+          "esp32c5",
+          "--port",
+          "PORTX",
+          "--baud",
+          "921600",
+          "read_flash",
+          "0x0",
+          "0x400000",
+          "<backup>"
+        ],
+        "touches": "board read"
+      }
+    ],
+    "new": [],
+    "reason": "No write follows a backup that may be cut short, and without the size of the flash every backup may be. The old path reads 4 MB first and then refuses."
+  },
+  {
+    "case": "marauder/esp32c5/size not read/full/esp32_marauder_v1_21_1_20261201_dual_mini_c5.bin/backup first",
+    "field": "refused.message",
+    "old": "Pre-flash backup did not pass: The size of the flash could not be read, so 4 MB were read. If the board has more, this backup is cut short. Nothing was written.",
+    "new": "Nothing was written. The board did not say how much flash it has, so the app cannot tell whether the partition table of a full flash fits it, and a table that reaches past the end of the flash leaves a board that does not start. Reconnect the board and try again, or flash the app alone to a board already running this firmware.",
+    "reason": "No write follows a backup that may be cut short, and without the size of the flash every backup may be. The old path reads 4 MB first and then refuses."
+  },
+  {
+    "case": "marauder/esp32c5/size not read/full/esp32_marauder_v1_21_1_20261201_dual_mini_c5.bin/backup first",
+    "field": "refused.try_mode",
+    "old": "",
+    "new": "app",
+    "reason": "No write follows a backup that may be cut short, and without the size of the flash every backup may be. The old path reads 4 MB first and then refuses."
+  },
+  {
+    "case": "airtag_scanner/esp32/size not read/full/CYD-AirTag-Scanner.bin/backup first",
+    "field": "starts",
+    "old": [
+      {
+        "program": [
+          "<python>",
+          "-m",
+          "esptool"
+        ],
+        "args": [
+          "--chip",
+          "esp32",
+          "--port",
+          "PORTX",
+          "--baud",
+          "921600",
+          "read_flash",
+          "0x0",
+          "0x400000",
+          "<backup>"
+        ],
+        "touches": "board read"
+      }
+    ],
+    "new": [],
+    "reason": "No write follows a backup that may be cut short, and without the size of the flash every backup may be. The old path reads 4 MB first and then refuses."
+  },
+  {
+    "case": "airtag_scanner/esp32/size not read/full/CYD-AirTag-Scanner.bin/backup first",
+    "field": "refused.message",
+    "old": "Pre-flash backup did not pass: The size of the flash could not be read, so 4 MB were read. If the board has more, this backup is cut short. Nothing was written.",
+    "new": "Nothing was written. The board did not say how much flash it has, so a backup before the flash could be cut short. Reconnect the board and try again, or flash without the backup.",
+    "reason": "No write follows a backup that may be cut short, and without the size of the flash every backup may be. The old path reads 4 MB first and then refuses."
+  },
+  {
+    "case": "cyt_ng/chip not read/full/no build named/backup first",
+    "field": "refused.message",
+    "old": "Pre-flash backup did not pass: No backup was made. The board did not answer, so its chip is not known. Hold BOOT while you start it again, and check the cable and the port. Nothing was written.",
+    "new": "Nothing was written. The board did not answer, so its chip is not known. Hold BOOT while you press Flash, and check the cable and the port.",
+    "reason": "The board is read once, before the backup, so the words are those for a board that could not be read."
+  },
+  {
+    "case": "cyt_ng/esp32/size not read/full/CYT-NG-firmware-v1.2.0.bin/backup first",
+    "field": "starts",
+    "old": [
+      {
+        "program": [
+          "<python>",
+          "-m",
+          "esptool"
+        ],
+        "args": [
+          "--chip",
+          "esp32",
+          "--port",
+          "PORTX",
+          "--baud",
+          "921600",
+          "read_flash",
+          "0x0",
+          "0x400000",
+          "<backup>"
+        ],
+        "touches": "board read"
+      }
+    ],
+    "new": [],
+    "reason": "No write follows a backup that may be cut short, and without the size of the flash every backup may be. The old path reads 4 MB first and then refuses."
+  },
+  {
+    "case": "cyt_ng/esp32/size not read/full/CYT-NG-firmware-v1.2.0.bin/backup first",
+    "field": "refused.message",
+    "old": "Pre-flash backup did not pass: The size of the flash could not be read, so 4 MB were read. If the board has more, this backup is cut short. Nothing was written.",
+    "new": "Nothing was written. The board did not say how much flash it has, so a backup before the flash could be cut short. Reconnect the board and try again, or flash without the backup.",
+    "reason": "No write follows a backup that may be cut short, and without the size of the flash every backup may be. The old path reads 4 MB first and then refuses."
+  },
+  {
+    "case": "flock_you/esp32s3/8MB/full/esp32",
+    "field": "starts",
+    "old": [
+      {
+        "program": [
+          "<python>",
+          "-m",
+          "esptool"
+        ],
+        "args": [
+          "--chip",
+          "esp32s3",
+          "--port",
+          "PORTX",
+          "--baud",
+          "921600",
+          "--before",
+          "default_reset",
+          "--after",
+          "hard_reset",
+          "write_flash",
+          "-z",
+          "--flash_size",
+          "detect",
+          "0x0",
+          "<whole image>"
+        ],
+        "touches": "board write"
+      }
+    ],
+    "new": [],
+    "reason": "The name of a chip is that chip and no other. The word also stands in the name of an ESP32-S3's file."
+  },
+  {
+    "case": "flock_you/esp32s3/8MB/full/esp32",
+    "field": "files",
+    "old": [
+      {
+        "place": "0x0",
+        "role": "whole image",
+        "name": "flock-you-esp32-s3.bin",
+        "source": "https://github.com/colonelpanichacks/flock-you/releases/download/v1.4/flock-you-esp32-s3.bin",
+        "pin": ""
+      }
+    ],
+    "new": [],
+    "reason": "The name of a chip is that chip and no other. The word also stands in the name of an ESP32-S3's file."
+  },
+  {
+    "case": "flock_you/esp32s3/8MB/full/esp32",
+    "field": "refused",
+    "old": null,
+    "new": {
+      "message": "Nothing was written. esp32 is not a build for an ESP32-S3, which is what this board is. Choose a build for it and press Flash again.",
+      "choose_from": [
+        "flock-you-esp32-s3.bin"
+      ],
+      "try_mode": ""
+    },
+    "reason": "The name of a chip is that chip and no other. The word also stands in the name of an ESP32-S3's file."
+  },
+  {
+    "case": "flock_you/esp32s3/8MB/full/no build named/source only",
+    "field": "refused.message",
+    "old": "",
+    "new": "This release has no firmware files, only source.",
+    "reason": "The old path ends with no word on why."
+  },
+  {
+    "case": "flock_you/esp32s3/size not read/full/flock-you-esp32-s3.bin/backup first",
+    "field": "starts",
+    "old": [
+      {
+        "program": [
+          "<python>",
+          "-m",
+          "esptool"
+        ],
+        "args": [
+          "--chip",
+          "esp32s3",
+          "--port",
+          "PORTX",
+          "--baud",
+          "921600",
+          "read_flash",
+          "0x0",
+          "0x400000",
+          "<backup>"
+        ],
+        "touches": "board read"
+      }
+    ],
+    "new": [],
+    "reason": "No write follows a backup that may be cut short, and without the size of the flash every backup may be. The old path reads 4 MB first and then refuses."
+  },
+  {
+    "case": "flock_you/esp32s3/size not read/full/flock-you-esp32-s3.bin/backup first",
+    "field": "refused.message",
+    "old": "Pre-flash backup did not pass: The size of the flash could not be read, so 4 MB were read. If the board has more, this backup is cut short. Nothing was written.",
+    "new": "Nothing was written. The board did not say how much flash it has, so a backup before the flash could be cut short. Reconnect the board and try again, or flash without the backup.",
+    "reason": "No write follows a backup that may be cut short, and without the size of the flash every backup may be. The old path reads 4 MB first and then refuses."
+  },
+  {
+    "case": "oui_spy/esp32s3/size not read/full/oui-spy-tdisplay-s3.bin/backup first",
+    "field": "starts",
+    "old": [
+      {
+        "program": [
+          "<python>",
+          "-m",
+          "esptool"
+        ],
+        "args": [
+          "--chip",
+          "esp32s3",
+          "--port",
+          "PORTX",
+          "--baud",
+          "921600",
+          "read_flash",
+          "0x0",
+          "0x400000",
+          "<backup>"
+        ],
+        "touches": "board read"
+      }
+    ],
+    "new": [],
+    "reason": "No write follows a backup that may be cut short, and without the size of the flash every backup may be. The old path reads 4 MB first and then refuses."
+  },
+  {
+    "case": "oui_spy/esp32s3/size not read/full/oui-spy-tdisplay-s3.bin/backup first",
+    "field": "refused.message",
+    "old": "Pre-flash backup did not pass: The size of the flash could not be read, so 4 MB were read. If the board has more, this backup is cut short. Nothing was written.",
+    "new": "Nothing was written. The board did not say how much flash it has, so a backup before the flash could be cut short. Reconnect the board and try again, or flash without the backup.",
+    "reason": "No write follows a backup that may be cut short, and without the size of the flash every backup may be. The old path reads 4 MB first and then refuses."
+  },
+  {
+    "case": "sky_spy/esp32c5/size not read/full/Sky-Spy_esp32c5.bin/backup first",
+    "field": "starts",
+    "old": [
+      {
+        "program": [
+          "<python>",
+          "-m",
+          "esptool"
+        ],
+        "args": [
+          "--chip",
+          "esp32c5",
+          "--port",
+          "PORTX",
+          "--baud",
+          "921600",
+          "read_flash",
+          "0x0",
+          "0x400000",
+          "<backup>"
+        ],
+        "touches": "board read"
+      }
+    ],
+    "new": [],
+    "reason": "No write follows a backup that may be cut short, and without the size of the flash every backup may be. The old path reads 4 MB first and then refuses."
+  },
+  {
+    "case": "sky_spy/esp32c5/size not read/full/Sky-Spy_esp32c5.bin/backup first",
+    "field": "refused.message",
+    "old": "Pre-flash backup did not pass: The size of the flash could not be read, so 4 MB were read. If the board has more, this backup is cut short. Nothing was written.",
+    "new": "Nothing was written. The board did not say how much flash it has, so a backup before the flash could be cut short. Reconnect the board and try again, or flash without the backup.",
+    "reason": "No write follows a backup that may be cut short, and without the size of the flash every backup may be. The old path reads 4 MB first and then refuses."
+  },
+  {
+    "case": "airtag_scanner/esp32s3/8MB/full/Scanner",
+    "field": "starts",
+    "old": [
+      {
+        "program": [
+          "<python>",
+          "-m",
+          "esptool"
+        ],
+        "args": [
+          "--chip",
+          "esp32s3",
+          "--port",
+          "PORTX",
+          "--baud",
+          "921600",
+          "--before",
+          "default_reset",
+          "--after",
+          "hard_reset",
+          "write_flash",
+          "-z",
+          "--flash_size",
+          "detect",
+          "0x0",
+          "<whole image>"
+        ],
+        "touches": "board write"
+      }
+    ],
+    "new": [],
+    "reason": "The word fits files of two chips, so the person is asked which one is meant."
+  },
+  {
+    "case": "airtag_scanner/esp32s3/8MB/full/Scanner",
+    "field": "files",
+    "old": [
+      {
+        "place": "0x0",
+        "role": "whole image",
+        "name": "ESP32-S3-AirTag-Scanner.bin",
+        "source": "https://github.com/MatthewKuKanich/ESP32-AirTag-Scanner/releases/download/v1.2.0/ESP32-S3-AirTag-Scanner.bin",
+        "pin": ""
+      }
+    ],
+    "new": [],
+    "reason": "The word fits files of two chips, so the person is asked which one is meant."
+  },
+  {
+    "case": "airtag_scanner/esp32s3/8MB/full/Scanner",
+    "field": "refused",
+    "old": null,
+    "new": {
+      "message": "Nothing was written. Scanner fits more than one build of this firmware. Choose one.",
+      "choose_from": [
+        "ESP32-S3-AirTag-Scanner.bin"
+      ],
+      "try_mode": ""
+    },
+    "reason": "The word fits files of two chips, so the person is asked which one is meant."
+  }
+]

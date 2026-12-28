@@ -1,0 +1,607 @@
+"""The plan of a flash against the record of what the old path hands its tools
+(``tests/golden/flash``), field by field, and what else a plan has to hold to.
+
+Three things of the record are not a plan's: the first read of the board, which comes before a
+plan can be made, the environment, which the runner sets, and the words ``mode`` and ``not_read``
+of a refusal, which ``pipeline.Result`` holds.
+"""
+from __future__ import annotations
+
+import builtins
+import collections
+import io
+import json
+import os
+import re
+import socket
+import subprocess
+from dataclasses import fields, is_dataclass, replace
+from functools import cache
+from pathlib import Path
+
+import pytest
+
+from src.core import firmware_file, flash_core, flash_engine
+from src.core.backends.sd_backend import DriveTarget
+from src.core.firmware import registry
+from src.core.firmware.backend import NoOptions, Planned, Program
+from src.core.firmware.backends import drive, esptool, uf2
+from src.core.firmware.outcome import Refused
+from src.core.firmware.plan import (
+    BoardRead,
+    Build,
+    CopyToVolume,
+    Expect,
+    File,
+    FileRef,
+    FromBoard,
+    Known,
+    Plan,
+    Port,
+    Release,
+    RunTool,
+    WriteDrive,
+    dry_run,
+    resolve,
+)
+from src.core.firmware.request import (
+    Confirm,
+    Erase,
+    Firmware,
+    FoundByTool,
+    OnDrive,
+    OnPort,
+    OnUf2Volume,
+    PiImage,
+    SystemImage,
+    TailsImage,
+    ask,
+)
+from src.core.firmware.schema import ChipMap, How
+from tests.golden.flash import cases as rules
+from tests.golden.flash import record
+
+FLASH = Path(__file__).parent / "golden" / "flash"
+FOLDERS = {"marauder": FLASH / "marauder", "kept": FLASH / "esptool" / "kept"}
+#: What no case of the record asks for and the plan answers in another way than the old path.
+OF_THEIR_OWN = {"kept": [rules.case_of(
+    "airtag_scanner", "airtag-scanner", rules.Board("esp32s3", 8),
+    rules.Request(build="Scanner"))]}
+INTENDED = json.loads((FLASH / "intended" / "plan.json").read_text(encoding="utf-8"))
+MARAUDER_C5 = "esp32_marauder_v1_21_1_20261201_dual_mini_c5.bin"
+MARAUDER_CYD = "esp32_marauder_v1_21_1_20261206_cyd_2432S024_guition.bin"
+
+#: What the old path refuses only after it has fetched, read or kept something, by the input of
+#: the case that brings it about: the words it then says, and how many cases there are in each
+#: folder.
+FOUND_OUT_LATER = {
+    "what a file holds": (
+        "Its SHA-256 differs|was built for an|is empty or cannot be read|is not an app alone"
+        "|does not match the SHA-256", 7, 12),
+    "what is kept on this computer": ("GitHub could not be reached", 2, 10),
+    "what the board's table holds": (
+        "partition table of the board on PORTX could not be read", 1, 0),
+    "how large the app is": ("and the partition .* of the board holds", 1, 0),
+    "how much flash the image asks for": (
+        "This build needs 4MB of flash and the board has 2MB", 20, 19),
+    "where a file may be fetched from": ("refusing URL to non-allowlisted host", 0, 2),
+}
+
+
+@cache
+def _registry() -> registry.Registry:
+    return registry.registry()
+
+
+@cache
+def _cases(folder: str) -> tuple[list, dict, dict]:
+    cases = [case for case in record.cases_of(FOLDERS[folder]) if case.request.job == "flash"]
+    stored, listings = record.read(FOLDERS[folder])[1], record.listings_of(FOLDERS[folder], cases)
+    for case in OF_THEIR_OWN.get(folder, ()):
+        cases.append(case)
+        stored[case.key] = record.run(case, rules.STORED, listings[case.listing])
+    return cases, stored, listings
+
+
+@cache
+def _builds(profile: str, listing: str, folder: str) -> tuple[Build, ...]:
+    listings = _cases(folder)[2]
+    listed = (listings[listing] if listing in listings else record._another_release(
+        listings[listing.removesuffix(rules.LATER)]))
+    return tuple(
+        Build(name=found["name"], chip=found["chip"], label=found.get("label", ""),
+              url=found["url"], release=listed.tag, size=found.get("size"),
+              digest=found.get("digest", ""), updated_at=found.get("updated_at", ""),
+              board=(found.get("boot_files") or {}).get("board", ""),
+              older_builds=found.get("older_builds", 0))
+        for found in record._release_of(profile, listed)._resolved())
+
+
+def _facts(folder: str, case, variant=rules.STORED):
+    """The request of *case* and what is known when its board has been read."""
+    asked, board = case.request, case.board
+    kept_later = case.computer.network == rules.KEPT_FROM_ANOTHER
+    builds = _builds(case.profile, case.listing + rules.LATER * kept_later, folder)
+    place = None
+    if board.chip and asked.mode == "app" and board.table != "unreadable":
+        place = firmware_file.app_place(
+            record._BOARD_TABLES[board.table],
+            board.flash_mb * record.MIB if board.flash_mb else None)
+    request = ask(
+        Firmware(case.profile, asked.build.strip(), mode=asked.mode,
+                 erase_first=asked.erase_first, pre_backup=asked.backup_first),
+        OnPort(record.PORT), work_id="w1", baud=asked.baud)
+    start = rules.PACKAGED_ESPTOOL if variant.packaged else rules.ESPTOOL
+    return request, Known(
+        _registry(),
+        board=BoardRead(board.chip, board.flash_mb, "" if board.chip else "no answer",
+                        place=place),
+        release=Release(builds),
+        programs={"esptool": Program(start, "bundled", f"{variant.major}.7.0")})
+
+
+def _starts(told: dict) -> list[dict]:
+    touches = {"reads board": "board read", "writes board": "board write"}
+    return [{"program": step["program"]["start"], "args": step["argv"],
+             "touches": touches[step["touches"]]} for step in (*told["reads"], told["write"])]
+
+
+def _handed(request, known) -> dict:
+    """What a run hands over by the plan of *request*, as the record holds it."""
+    answer = resolve(request, known)
+    if isinstance(answer, Refused):
+        starts = []
+        if known.board.place:
+            # The table was read by the plan that was made without it.
+            before = resolve(request, replace(known, board=replace(known.board, place=None)))
+            starts = _starts(before.describe())[:-1] if isinstance(before, Plan) else []
+        return {"starts": starts, "files": [], "refused": {
+            "message": answer.reason, "choose_from": [b.name for b in answer.choose_from],
+            "try_mode": answer.try_mode}}
+    told = answer.describe()
+    argv = told["write"]["argv"]
+    return {
+        "starts": _starts(told),
+        "files": [{"place": argv[argv.index(f"<{file['role']}>") - 1], "role": file["role"],
+                   "name": file["name"], "source": file["url"],
+                   "pin": file["expect"]["sha256"] or ""} for file in told["files"]],
+        "refused": None}
+
+
+def _recorded(handed) -> dict:
+    refused = handed.refused
+    return {
+        "starts": [{"program": list(start.program), "args": list(start.args),
+                    "touches": start.touches} for start in handed.starts
+                   if not {"flash_id", "flash-id"} & set(start.args)],
+        "files": [file._asdict() for file in handed.files],
+        "refused": None if refused is None else {
+            "message": refused.get("message") or "",
+            "choose_from": list(refused.get("choose_from") or ()),
+            "try_mode": refused.get("try_mode") or ""}}
+
+
+def _unlike(old, new, path: str = ""):
+    """Each place where *new* is not *old*, with both values."""
+    if isinstance(old, dict) and isinstance(new, dict):
+        for key in dict.fromkeys((*old, *new)):
+            yield from _unlike(old.get(key), new.get(key), f"{path}.{key}" if path else key)
+    elif isinstance(old, list) and isinstance(new, list) and len(old) == len(new):
+        for at, (one, other) in enumerate(zip(old, new)):
+            yield from _unlike(one, other, f"{path}[{at}]")
+    elif old != new:
+        yield path, old, new
+
+
+def _later(case) -> str:
+    """Which of ``FOUND_OUT_LATER`` *case* is about."""
+    if case.computer.served != "as listed":
+        return "what a file holds"
+    if case.computer.network in ("only the list kept", "nothing kept"):
+        return "what is kept on this computer"
+    if case.board.table == "unreadable":
+        return "what the board's table holds"
+    if case.board.table == "slots too small":
+        return "how large the app is"
+    if "example" in case.listing:
+        return "where a file may be fetched from"
+    if case.board.flash_mb == rules.TOO_SMALL_MB:
+        return "how much flash the image asks for"
+    return ""
+
+
+def _compared(folder: str, variant) -> tuple[list[tuple], collections.Counter]:
+    cases, stored, _listings = _cases(folder)
+    unlike, later = [], collections.Counter()
+    for case in cases:
+        request, known = _facts(folder, case, variant)
+        old = _recorded(rules.as_variant(stored[case.key], variant))
+        why = _later(case)
+        if why and old["refused"] and isinstance(resolve(request, known), Plan):
+            said = old["refused"]["message"]
+            assert re.search(FOUND_OUT_LATER[why][0], said), f"{case.key}: {said}"
+            later[why] += 1
+            continue
+        unlike += [(case.key, *found) for found in _unlike(old, _handed(request, known))]
+    return unlike, later
+
+
+@pytest.mark.parametrize("variant", rules.VARIANTS, ids=str)
+@pytest.mark.parametrize("folder", FOLDERS)
+def test_a_plan_is_what_the_old_path_hands_over(folder, variant):
+    unlike, _later_ones = _compared(folder, variant)
+    meant = {(one["case"], one["field"]): (one["old"], one["new"]) for one in INTENDED
+             if one["case"] in _cases(folder)[1]}
+    found = {(key, path): (old, new) for key, path, old, new in unlike}
+    told = [f"{key}: {path}: {old!r} is now {new!r}" for (key, path), (old, new) in found.items()
+            if variant == rules.STORED and meant.get((key, path)) != (old, new)
+            or (key, path) not in meant]
+    assert not told, "\n".join(told[:40])
+    assert not meant.keys() - found.keys(), "an intended difference that is none"
+
+
+def test_what_a_plan_cannot_know_is_counted():
+    counts = [_compared(folder, rules.STORED)[1] for folder in FOLDERS]
+    assert {why: tuple(count[why] for count in counts) for why in FOUND_OUT_LATER} == {
+        why: tuple(held) for why, (_words, *held) in FOUND_OUT_LATER.items()}
+
+
+def test_each_intended_difference_says_why():
+    assert INTENDED
+    known = {case.key for folder in FOLDERS for case in _cases(folder)[0]}
+    for one in INTENDED:
+        assert set(one) == {"case", "field", "old", "new", "reason"}
+        assert one["case"] in known and one["reason"] and one["old"] != one["new"]
+
+
+def _work_in(value) -> list:
+    if isinstance(value, (Plan, Planned, RunTool, WriteDrive, CopyToVolume, FileRef)):
+        return [value]
+    if is_dataclass(value):
+        return [each for field in fields(value) for each in _work_in(getattr(value, field.name))]
+    return [found for each in value for found in _work_in(each)] if isinstance(
+        value, (tuple, list)) else []
+
+
+def test_a_refusal_carries_nothing_that_could_run():
+    refused = 0
+    for folder in FOLDERS:
+        for case in _cases(folder)[0]:
+            answer = resolve(*_facts(folder, case))
+            if isinstance(answer, Refused):
+                refused += 1
+                assert not _work_in(answer), case.key
+                assert answer.reason and answer.why, case.key
+    assert refused > 300
+
+
+def _marauder(build=MARAUDER_CYD, *, chip="esp32", flash_mb=4, port="COM7", read=True, place=None,
+              release=None, known=None, asks=None, **job):
+    builds = _builds("marauder", "v1.21.1", "marauder") if release is None else release
+    request = ask(Firmware("marauder", build, **job), OnPort(port), work_id="w1", **(asks or {}))
+    return request, replace(Known(
+        _registry(), BoardRead(chip, flash_mb, place=place) if read else None, Release(builds),
+        programs={"esptool": Program(rules.ESPTOOL, "bundled", "5.3.0")}), **(known or {}))
+
+
+def _words(plan: Plan) -> list:
+    return plan.describe()["write"]["argv"]
+
+
+SLOTS = firmware_file.AppPlace("app0", 0x20000, 0x1E0000, 0xF000)
+ONE_APP = firmware_file.AppPlace("factory", 0x10000, 0x3F0000, None)
+
+
+def test_the_boards_table_fills_the_places_and_changes_nothing_else():
+    before = resolve(*_marauder(mode="app"))
+    after = resolve(*_marauder(mode="app", place=SLOTS))
+    assert FromBoard("app place") in before.write.argv
+    assert _words(before)[-4:] == ["<slot data place>", "<boot data>", "<app place>", "<app>"]
+    assert _words(after)[-4:] == ["0xf000", "<boot data>", "0x20000", "<app>"]
+    assert not any(isinstance(word, FromBoard) for word in after.write.argv)
+    assert replace(after, write=before.write) == before
+
+
+def test_a_board_with_one_app_gets_the_app_alone():
+    plan = resolve(*_marauder(mode="app", place=ONE_APP))
+    assert _words(plan)[-2:] == ["0x10000", "<app>"] and "<boot data>" not in _words(plan)
+    assert [file.role for file in plan.files] == ["app"]
+
+
+def test_a_backup_before_an_unread_board_waits_for_its_size():
+    before = resolve(*_marauder(read=False, pre_backup=True))
+    assert before.describe()["reads"][0]["argv"][-3:] == ["0x0", "<flash size>", "<backup>"]
+    after = resolve(*_marauder(pre_backup=True))
+    assert after.describe()["reads"][0]["argv"][-3:] == ["0x0", "0x400000", "<backup>"]
+    assert replace(after, reads=before.reads) == before
+
+
+def test_a_named_board_bounds_each_file_by_the_flash_it_declares():
+    board = 'ESP32 CYD 2.4" Guition'
+    declared = next(each for each in _registry().profiles["marauder"].boards
+                    if each.name == board).flash_chip
+    named, unnamed = (resolve(*_marauder(board=name)) for name in (board, ""))
+    assert [file.expect.fits_mb for file in named.files] == [declared.size_mb] * 4
+    assert [file.expect.fits_mb for file in unnamed.files] == [None] * 4
+    assert unnamed.declared is None and named.declared.flash_chip == declared
+    assert named.declared.size_bounds_image and named.declared.sent_to_tool == ()
+    # What the board declares is not sent to the tool: it finds the size itself.
+    assert _words(named) == _words(unnamed)
+    assert _words(named)[_words(named).index("--flash-size") + 1] == "detect"
+
+
+def test_a_board_that_is_not_the_named_one_is_refused():
+    answer = resolve(*_marauder(MARAUDER_C5, chip="esp32c5", flash_mb=8,
+                                board='ESP32 CYD 2.4" Guition'))
+    assert answer.why == "another board" and "ESP32-C5" in answer.reason
+    assert resolve(*_marauder(board="No such board")).why == "no board"
+
+
+def _with(build: Build, **changes) -> tuple[Build, ...]:
+    return tuple(replace(each, **changes) if each == build else each
+                 for each in _builds("marauder", "v1.21.1", "marauder"))
+
+
+CYD = next(build for build in _builds("marauder", "v1.21.1", "marauder")
+           if build.name == MARAUDER_CYD)
+CHANGES = {
+    "the file's digest": {"release": _with(CYD, digest="sha256:" + "0" * 64)},
+    "the file's size": {"release": _with(CYD, size=1)},
+    "the file's address": {"release": _with(CYD, url="https://github.com/a/b.bin")},
+    "the file's pin": {"release": _with(CYD, pin="0" * 64)},
+    "the release": {"release": _with(CYD, release="v2")},
+    "another build": {"build": "esp32_marauder_v1_21_1_20261206_mini.bin"},
+    "the port": {"port": "COM8"},
+    "the mode": {"mode": "app"},
+    "the erase": {"erase_first": True},
+    "the backup": {"pre_backup": True},
+    "the speed": {"asks": {"baud": 460800}},
+    "the network": {"asks": {"network": False}},
+    "the board": {"board": 'ESP32 CYD 2.4" Guition'},
+    "the tool": {"known": {"programs": {
+        "esptool": Program(rules.ESPTOOL, "bundled", "5.3.1")}}},
+}
+
+
+@pytest.mark.parametrize("change", CHANGES)
+def test_one_change_alone_is_another_plan(change):
+    before, after = resolve(*_marauder()), resolve(*_marauder(**CHANGES[change]))
+    assert isinstance(after, Plan)
+    assert after.describe() != before.describe()
+    assert after.digest() != before.digest()
+
+
+def test_a_second_press_is_a_yes_to_the_same_plan():
+    first, known = _marauder()
+    again = ask(first.job, OnPort("COM7", same_board=lambda: True), work_id="w2",
+                consent=[Confirm.UNPROVEN_TOOL], reviewed=resolve(first, known).digest())
+    assert resolve(again, known).describe() == resolve(first, known).describe()
+    assert resolve(again, known).digest() == again.reviewed
+
+
+def test_a_plan_shows_no_folder_of_this_computer():
+    program = Program((r"C:\Users\someone\python.exe", "-m", "esptool"), "bundled", "5.3.0")
+    plan = resolve(*_marauder(known={"programs": {"esptool": program}}))
+    assert plan.write.program.start == program.start
+    assert plan.describe()["write"]["program"]["start"] == ["python.exe", "-m", "esptool"]
+    assert "someone" not in json.dumps(plan.describe())
+
+
+DRIVE = DriveTarget(
+    device="drive one", name="A card", size=32_000_000_000, bus="USB", removable=True,
+    identity="one", medium_id="m", disk_id="d", system=False, boot=False, fixed=False, labels=(),
+    labels_known=True)
+SHA = "a" * 64
+
+
+@pytest.fixture
+def images(monkeypatch):
+    """A backend that writes the image it is given, as the part for drives will bring one."""
+    monkeypatch.setattr(drive, "plan_image", lambda asked: Planned(
+        (FileRef("image", Expect("disk image", sha256=asked.build.pin), asked.build.name),)
+        if asked.build else (), WriteDrive(File("image")) if asked.build else None),
+        raising=False)
+
+    def planned(job, target=DRIVE, consent=(Confirm.ERASES_DRIVE,), **image):
+        request = ask(job, OnDrive(target), work_id="w1", consent=list(consent))
+        return resolve(request, Known(
+            _registry(), file=Build(**{"name": "tails.img", "pin": SHA, **image})))
+    return planned
+
+
+def test_the_same_image_prepared_another_way_is_another_plan(images):
+    path = r"C:\Users\someone\tails.img"
+    catalogue, feed = images(SystemImage("tails", local=path)), images(TailsImage(local=path))
+    assert catalogue.files == feed.files and catalogue.write == feed.write
+    assert catalogue.describe() != feed.describe() and catalogue.digest() != feed.digest()
+    assert "someone" not in json.dumps((catalogue.describe(), feed.describe()))
+
+
+@pytest.mark.parametrize("changed", [
+    {"target": replace(DRIVE, identity="two")}, {"pin": "b" * 64},
+    {"job": TailsImage(read_back=False)}], ids=["the drive", "the file", "the check"])
+def test_one_change_of_an_image_is_another_plan(images, changed):
+    before = images(TailsImage())
+    after = images(changed.pop("job", TailsImage()), **changed)
+    assert before.write.drive == DRIVE and before.write.read_back
+    assert after.describe() != before.describe() and after.digest() != before.digest()
+
+
+def test_a_missing_yes_is_asked_for_and_can_be_given(images):
+    unsure = {"not_checked": "Nobody signed this image."}
+    given: list[Confirm] = []
+    for word in (Confirm.ERASES_DRIVE, Confirm.UNVERIFIED_IMAGE):
+        answer = images(TailsImage(), consent=given, **unsure)
+        assert answer.ask is word and answer.reason
+        given.append(word)
+    assert answer.reason == "Nobody signed this image."
+    assert isinstance(images(TailsImage(), consent=given, **unsure), Plan)
+
+
+def test_an_image_of_a_release_goes_by_its_name(images):
+    request = ask(PiImage("pwnagotchi", "one.img"), OnDrive(DRIVE), work_id="w1",
+                  consent=[Confirm.ERASES_DRIVE])
+    known = Known(_registry(), release=Release((Build("two.img"), Build("one.img"))))
+    assert resolve(request, known).build.name == "one.img"
+    answer = resolve(request, replace(known, release=Release((Build("two.img"),))))
+    assert [image.name for image in answer.choose_from] == ["two.img"]
+
+
+def test_erasing_a_board_is_asked_for_and_can_be_confirmed(monkeypatch):
+    monkeypatch.setattr(esptool, "plan_erase", lambda asked: Planned((), RunTool(
+        asked.program, ("--port", Port(), "erase-flash"), "writes board")), raising=False)
+    known = Known(_registry(), BoardRead("esp32", 4))
+    asked, yes = (resolve(ask(Erase(), OnPort("COM7"), work_id="w1", consent=consent), known)
+                  for consent in ([], [Confirm.ERASES_BOARD]))
+    assert asked.ask is Confirm.ERASES_BOARD and "COM7" in asked.reason
+    assert yes.write.argv == ("--port", Port("COM7"), "erase-flash")
+
+
+def _copied(monkeypatch, volumes, volume=None, consent=(Confirm.UNPROVEN_TOOL,), target=None):
+    """A firmware that is copied to a UF2 drive, by a stand-in for its backend."""
+    monkeypatch.setattr(uf2, "plan_flash", lambda asked: Planned(
+        (FileRef("uf2", Expect("uf2")),), CopyToVolume(File("uf2"))), raising=False)
+    profile = replace(_registry().profiles["marauder"], flash=How("uf2", NoOptions()), chip="")
+    shelf = registry.Registry({profile.id: profile}, (), frozenset())
+    return resolve(
+        ask(Firmware("marauder"), target or OnUf2Volume(volume), work_id="w1",
+            consent=list(consent)),
+        Known(shelf, release=Release((Build("one.uf2", "rp2040"),)), volumes=volumes))
+
+
+def test_a_copy_goes_to_the_one_drive_or_the_chosen_one(monkeypatch):
+    one, two = {"E:\\": "E:\\ (Board-ID: RP2)"}, {"E:\\": "E:\\ (a)", "F:\\": "F:\\ (b)"}
+    assert _copied(monkeypatch, one).write == CopyToVolume(File("uf2"), "E:\\")
+    chosen = [_copied(monkeypatch, two, drive_) for drive_ in two]
+    assert [plan.write.volume for plan in chosen] == list(two)
+    assert chosen[0].digest() != chosen[1].digest()
+    assert _copied(monkeypatch, {}).reason == flash_engine.NO_UF2_BOARD
+    assert "E:\\ (a), F:\\ (b)" in _copied(monkeypatch, two).reason
+    assert "no longer" in _copied(monkeypatch, one, "F:\\").reason
+
+
+def test_a_tool_no_board_has_shown_is_asked_for_and_can_be_confirmed(monkeypatch):
+    asked = _copied(monkeypatch, {"E:\\": ""}, consent=())
+    assert (asked.ask, asked.why) == (Confirm.UNPROVEN_TOOL, "not shown")
+    assert isinstance(_copied(monkeypatch, {"E:\\": ""}), Plan)
+
+
+def test_a_label_refuses_nothing():
+    profile = _registry().profiles["marauder"]
+    shelf = registry.Registry(
+        {profile.id: replace(profile, danger="illegal-tx")}, (), frozenset())
+    plan = resolve(*_marauder(known={"registry": shelf}))
+    assert plan.danger == "illegal-tx" and _words(plan) == _words(resolve(*_marauder()))
+
+
+def _of(changed_images=None, **changes) -> dict:
+    """The registry with marauder's profile changed."""
+    profile = _registry().profiles["marauder"]
+    if changed_images:
+        changes["images"] = replace(profile.images, **changed_images)
+    return {"registry": registry.Registry(
+        {profile.id: replace(profile, **changes)}, (), frozenset())}
+
+
+def test_a_boot_file_with_no_place_is_refused():
+    support = replace(_registry().profiles["marauder"].images.support_files,
+                      boot_app0_offset=None)
+    answer = resolve(*_marauder(known=_of({"support_files": support})))
+    assert "does not say where" in answer.reason and answer.try_mode == "app"
+    assert isinstance(resolve(*_marauder(mode="app", known=_of({"support_files": support}))), Plan)
+
+
+@pytest.mark.parametrize("rules_of", [None, ChipMap("fragments", rules=(("s3", "esp32s3"),))])
+def test_a_file_nothing_is_said_of_is_for_an_esp32(rules_of):
+    source = replace(_registry().profiles["marauder"].source, chip_map=rules_of)
+    unsaid = _with(CYD, chip="")
+    spec = {"strategy": "fragments", "rules": [["s3", "esp32s3"]]}
+    assert flash_core._chip_from_spec(spec, CYD.name, None) == "esp32"
+    plan = resolve(*_marauder(release=unsaid, known=_of(source=source)))
+    assert plan.chip == plan.build.chip == "esp32"
+    said = replace(source, chip_map=ChipMap("fragments", default="esp32s2"))
+    answer = resolve(*_marauder(release=unsaid, known=_of(source=said)))
+    assert "is not a build for an ESP32," in answer.reason
+
+
+def test_a_build_of_another_chip_is_not_offered():
+    builds = (Build("nautilus-s3.bin", "esp32s3"), Build("nautilus.bin", "esp32"))
+    for rule in ("all", "by_chip_else_all"):
+        known = _of({"variants_for_chip": rule})
+        assert resolve(*_marauder("", release=builds, known=known)).build.chip == "esp32"
+        answer = resolve(*_marauder("", release=builds[:1], known=known))
+        assert "no build for an ESP32," in answer.reason and not answer.choose_from
+
+
+def test_an_unread_board_is_planned_by_the_build():
+    plan = resolve(*_marauder(read=False))
+    assert plan.chip == "esp32" and _words(plan)[:2] == ["--chip", "esp32"]
+    answer = resolve(*_marauder("", read=False))
+    assert len(answer.choose_from) == len(_builds("marauder", "v1.21.1", "marauder"))
+
+
+@pytest.mark.parametrize("why, said", [
+    (flash_core.NO_ANSWER, ""), (flash_core.NO_PORT, "Access is denied."),
+    (flash_core.NO_PORT, ""), (flash_core.NO_TOOL, "No module named esptool"),
+    (flash_core.UNKNOWN_CHIP, "Unknown"), (flash_core.NOT_READ, "a line"),
+    (flash_core.ENDED, "The app ended it."), (flash_core.CANCELLED, "")])
+def test_an_unread_board_is_told_in_the_words_of_today(why, said):
+    answer = resolve(*_marauder(known={"board": BoardRead("", None, why, said)}))
+    board = flash_core.Board(None, None, why, said)
+    assert answer.reason == flash_engine._board_not_read("COM7", board)
+
+
+def test_what_is_not_known_is_said():
+    assert resolve(*_marauder(known={"release": None})).why == "no release"
+    not_asked = resolve(*_marauder(known={"release": Release(not_asked="GitHub is busy.")}))
+    assert not_asked.reason == "Nothing was written. GitHub is busy."
+    assert resolve(*_marauder(known={"programs": {}})).reason == (
+        flash_core.tool_not_started("esptool"))
+    known = _marauder()[1]
+    for name, words in (("no_such", "goes by no_such"), ("custom", "Choose a firmware file")):
+        assert words in resolve(ask(Firmware(name), OnPort("COM7"), work_id="w"), known).reason
+    by_tool = resolve(ask(Firmware("marauder", MARAUDER_CYD), FoundByTool(), work_id="w"), known)
+    assert "serial port" in by_tool.reason
+
+
+class _Opened(AssertionError):
+    pass
+
+
+@pytest.mark.parametrize("held", [False, True], ids=["unread", "read"])
+def test_a_dry_run_opens_nothing(monkeypatch, held):
+    request, known = _marauder(mode="app", read=held)
+    refused, _known = _marauder("no_such.bin", read=held)
+    facts = {"board": known.board, "release": known.release, "programs": known.programs}
+    expected = resolve(request, known)
+
+    def opened(*_args, **_kwargs):
+        raise _Opened
+
+    import serial
+    for owner, names in {
+            builtins: ("open",), io: ("open", "open_code"),
+            os: ("open", "stat", "listdir", "scandir", "system", "startfile", "popen"),
+            socket: ("socket", "create_connection", "getaddrinfo"),
+            subprocess: ("Popen", "run"), serial: ("Serial",)}.items():
+        for name in names:
+            monkeypatch.setattr(owner, name, opened, raising=False)
+    try:
+        with pytest.raises(_Opened):
+            open("a file")
+        told = dry_run(request, known.registry, **facts)
+        not_told = dry_run(refused, known.registry, **facts)
+    finally:
+        monkeypatch.undo()
+    assert told == {"refused": False, **expected.describe(), "digest": expected.digest()}
+    assert not_told["refused"] and not_told["choose_from"][0]["label"]
+    json.dumps((told, not_told))
+
+
+@pytest.mark.parametrize("packaged", [False, True])
+def test_the_installed_tool_is_named_without_a_start(monkeypatch, packaged):
+    monkeypatch.setattr("sys.frozen", packaged, raising=False)
+    monkeypatch.setattr(subprocess, "Popen", None)
+    program = esptool.installed()
+    assert program.version == flash_core.esptool_version()
+    assert [*program.start, "x"] == flash_core.esptool_argv("x")
