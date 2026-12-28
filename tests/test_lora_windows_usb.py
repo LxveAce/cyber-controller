@@ -7,7 +7,7 @@ from types import ModuleType, SimpleNamespace
 
 import pytest
 
-from src.core.lora import windows_usb
+from src.core.lora import radios, windows_usb
 
 STICK = r"USB\VID_1A86&PID_5512\AB12"
 PATH = "PCIROOT(0)#PCI(1400)#USBROOT(0)#USB(3)#USB(1)"
@@ -128,6 +128,20 @@ def test_two_listings_at_once_share_one_binding(pyserial):
     assert list(first) == [named]
     assert pyserial.setupapi.SetupDiGetDevicePropertyW.argtypes is declared
     assert pyserial.closed == [77, 77]
+
+
+def test_a_radio_is_listed_nameless_without_the_property_call(pyserial, monkeypatch):
+    pyserial.rows = [(STICK, PATH, (0x12, "MeshStick 1262"))]
+    pyserial.setupapi = SimpleNamespace()
+    with pytest.raises(OSError, match="SetupDiGetDevicePropertyW"):
+        windows_usb.described(0x1A86, 0x5512)
+    assert pyserial.closed == []
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(radios, "_names_failed", False)
+    monkeypatch.setattr(radios, "_usb_devices", lambda: [
+        SimpleNamespace(bus=2, address=7, port_numbers=(3, 1))])
+    row, = radios.list_radios()
+    assert (row["port"], row["product"], row["serial"]) == ("2-3.1", "", "")
 
 
 def test_a_refused_device_tree_is_a_read_failure(pyserial, monkeypatch):

@@ -33,8 +33,8 @@ USB_ATTRIBUTES = {
     "Structure", "POINTER", "WinError", "byref", "sizeof", "create_unicode_buffer",
     "c_ubyte", "c_void_p", "BOOL", "DWORD", "ULONG", "UUID", "bytes_le",
     "append", "findall", "fullmatch", "partition", "rpartition", "startswith", "upper"}
-USB_BUILTINS = {"ImportError", "OSError", "dict", "int", "len", "list", "map", "range", "str",
-                "tuple"}
+USB_BUILTINS = {"AttributeError", "ImportError", "OSError", "dict", "int", "len", "list", "map",
+                "range", "str", "tuple"}
 
 def _names_the_port_library(tree: ast.AST) -> bool:
     for node in ast.walk(tree):

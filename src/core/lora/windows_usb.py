@@ -59,10 +59,11 @@ def _present(enumerator: str) -> Iterator[tuple[str, str, str]]:
             SetupDiGetDeviceRegistryProperty,
             setupapi,
         )
-    except ImportError as exc:
-        raise OSError("pyserial does not give the Windows device calls") from exc
 
-    get_property = setupapi.SetupDiGetDevicePropertyW
+        get_property = setupapi.SetupDiGetDevicePropertyW
+    except (ImportError, AttributeError) as exc:
+        raise OSError(f"pyserial does not give the Windows device calls: {exc}") from exc
+
     # The function is shared, and two views can list at once.
     if get_property.argtypes is None:
         get_property.restype = wintypes.BOOL
