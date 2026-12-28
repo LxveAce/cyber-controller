@@ -70,7 +70,8 @@ test('the consequences precede an unticked confirmation and no choice posts with
 
 test('what a name does to a waiting stop is said before the tick and before the removal', () => {
   const said = 'A STOP ALL that waits for this board takes the stop line of the name the board has ' +
-    'when its port is free. ';
+    'when its port is free. If the board has no name then, or a name without a stop line of its own, ' +
+    'it takes the line it was given when STOP ALL was pressed. ';
   const choosing = template.indexOf(said + 'Choosing a name now can change that line.');
   const removing = template.indexOf(said + 'Removing your choice now can change that line.');
   assert.ok(choosing > template.indexOf('id="firmware-choice-form"'));
