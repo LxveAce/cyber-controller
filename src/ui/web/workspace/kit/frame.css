@@ -247,6 +247,8 @@ footer {
 #live-status > * { border-left: 1px solid var(--divider); padding-left: 12px; font-size: 12px; }
 dialog { border: 1px solid var(--secondary); padding: 16px; max-width: min(640px, 100%); }
 dialog .caption { position: sticky; top: 0; padding: 0 0 8px; }
+/* A review's warning must be readable without scrolling sideways. */
+dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 #evidence { padding: 12px 0; font-size: 14px; }
 .actions { flex-wrap: wrap; justify-content: end; }
 @media (max-width: 1120px) {

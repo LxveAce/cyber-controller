@@ -127,3 +127,25 @@ for (const [name, end] of Object.entries(ENDS)) {
     assert.deepEqual(view.errors, []);
   });
 }
+
+test("a review shows its whole text on a narrow page", {timeout: 60000}, async t => {
+  const view = await open(t);
+  const {page} = view;
+  await page.setViewportSize({width: 390, height: 800});
+  const request = {...LEAK, command: "words of a long line ".repeat(8) + "x".repeat(120)};
+  await page.evaluate(request => { window.sent = workspace.attempt("specimen.leak", request); }, request);
+  const dialog = page.locator("dialog[open]");
+  await dialog.waitFor();
+  assert.match(await dialog.textContent(), /words of a long line .*x{120}/);
+  assert.deepEqual(await dialog.evaluate(el => [el, ...el.querySelectorAll("pre")]
+    .filter(box => box.scrollWidth > box.clientWidth).map(box => box.textContent)), []);
+  const edge = await dialog.evaluate(el => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    return Math.max(...[...range.getClientRects()].map(rect => rect.right));
+  });
+  assert.ok(edge <= 390, `the text ends at ${edge}`);
+  await dialog.getByRole("button", {name: "Cancel", exact: true}).click();
+  assert.equal(await page.evaluate(async () => (await window.sent).state), "refused");
+  assert.deepEqual(view.errors, []);
+});

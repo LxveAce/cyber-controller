@@ -21,6 +21,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - In Devices > Inventory, unlock a board that waits at its password prompt. The review says how many tries are left, and one review sends one password.
 - In Devices > Inventory, unlock a board that waits at its password prompt. The review says how many tries are left, and one review sends one password. Boards without a proven firmware are listed beside it: identify one or name it by hand, and see what STOP ALL sends each.
 - In Devices > Inventory, unlock a board that waits at its password prompt. The review says how many tries are left, and one review sends one password. Boards without a proven firmware are listed beside it: identify one or name it by hand, and see what STOP ALL sends each. These replace the identity view and the note button that Inventory had.
+- Review dialogs wrap their text, so a warning is readable to its end on a narrow window.
 - Firmware Jobs shows masked tool output for the selected job. Find a line, pause scrolling or save the log with its verdict.
 
 - In Devices > Receivers, review a completed clock measurement in Receiver diagnostics, even after leaving the page. Measuring leaves the correction unchanged. Choose Replace correction and confirm to save it.

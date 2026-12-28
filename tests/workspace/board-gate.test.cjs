@@ -66,6 +66,17 @@ test("A wrong password costs one try, leaves no trace, and the right one starts 
   await page.locator("dialog[open]").waitFor();
   assert.deepEqual(holding(await page.locator("dialog[open]").evaluate(el => ({review: el.outerHTML})), marker), []);
   await picture(page, "review");
+  await page.setViewportSize({width: 390, height: 900});
+  const last = await page.locator("dialog[open]").getByText(/It may be the last/).evaluate(pre => {
+    const text = pre.firstChild;
+    const from = text.data.indexOf("It may be the last");
+    const range = document.createRange();
+    range.setStart(text, from);
+    range.setEnd(text, text.data.indexOf("after the last", from) + "after the last".length);
+    return Math.max(...[...range.getClientRects()].map(rect => rect.right));
+  });
+  assert.ok(last <= 390, `the warning ends at ${last}`);
+  await page.setViewportSize({width: 1280, height: 900});
   const cancelled = await review(page, "Cancel");
   assert.match(cancelled, /Send this password once to COM7/);
   assert.match(cancelled, /It may be the last/);
