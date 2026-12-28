@@ -44,6 +44,41 @@ def _key(identity):
     return "RTL-SDR " + hashlib.sha256(identity.encode()).hexdigest()[:16]
 
 
+def release_state(owner, receiver, run, *, stopping, terminal=False, stuck=False):
+    if owner is None:
+        return "unknown"
+    current = owner.owner_of(receiver)
+    lease = owner.leases().get(receiver)
+    if current != owner.owner_of(receiver) or bool(current) != bool(lease):
+        return "unknown"
+    if current is None:
+        return "released" if terminal and not stuck else "unknown"
+    if current != run:
+        return "occupied"
+    if stuck or terminal and not stopping:
+        return "held"
+    return "stopping" if stopping or lease[1] else "active"
+
+
+def decoder_release(owner, job):
+    return release_state(owner, job.receiver_id, job.id, stopping=job.state == "stopping",
+                         terminal=job.state in ("ended", "failed"))
+
+
+def audio_state(owner, snapshot):
+    release = release_state(owner, snapshot.receiver_id, snapshot.job_id,
+                            stopping=snapshot.cancelled, terminal=snapshot.cancelled,
+                            stuck=snapshot.stuck)
+    state = dict(snapshot.status, release=release, released=release == "released",
+                 stopping=release == "stopping", kind=snapshot.kind, squelch=snapshot.squelch)
+    if not snapshot.failed:
+        if release == "stopping":
+            state["progress"] = "Stopping."
+        elif release == "released" and state["finishing"]:
+            state["progress"] = "Receiver released. Finishing WAV."
+    return state
+
+
 def _inventory(endpoint, path):
     response = fixed_view(current_app, endpoint, path)
     result = response.get_json(silent=True) or {}
@@ -222,17 +257,26 @@ def bind(services):
         return dict(runId=run, tuned=result.state == "tuned", freq_hz=result.freq_hz,
                     state=result.state, file=result.file and result.file.wire(), reason=result.reason)
 
+    def owner_if_available():
+        try:
+            return services.field.loaded_service("receiver_owner")
+        except RuntimeError:
+            return None  # The release stays unknown even after a successful stop.
+
     def follow(call):
         run, decoder = call.request["runId"], call.request["decoder"]
         reader = _service(services, decoder)
         try:
+            owner = owner_if_available()
             if not decoder:
-                return dict(runId=run, decoder=False, **reader.status(run))
+                return dict(runId=run, decoder=False, **audio_state(owner, reader.snapshot(run)))
             job = reader.job(run)
             if job.decoder != "rtl_433":
                 abort(404, description="Choose a sensor decoder job.")
             page = reader.records(job.id, max(0, job.records - 100), 100)
+            release = decoder_release(owner, job)
             return dict(runId=job.id, decoder=True, mode=job.decoder, progress=job.state,
+                        release=release, released=release == "released",
                         freq_hz=job.options["frequency_hz"],
                         warning=redact(job.end_words, Known()).text,
                         records=job.records, dropped=page.dropped, next_cursor=page.next_cursor,
@@ -246,15 +290,18 @@ def bind(services):
         try:
             if decoder and reader.job(run).decoder != "rtl_433":
                 abort(404, description="Choose a sensor decoder job.")
-            result = reader.stop(run)
             if not decoder:
-                state = reader.status(run)
-                return dict(runId=run, halted=state["released"], **state)
+                stopped = reader.request_stop(run)
+                state = audio_state(owner_if_available(), reader.snapshot(run))
+                return dict(runId=run, halted=stopped, **state)
+            result = reader.stop(run)
+            release = decoder_release(owner_if_available(), result)
         except (KeyError, ValueError):
             abort(404, description="Unknown receiver run.")
         except RuntimeError as error:
             abort(409, description=redact(str(error), Known()).text)
-        return dict(runId=run, halted=True, progress=result.state)
+        return dict(runId=run, halted=True, progress=result.state, release=release,
+                    released=release == "released")
 
     retune.subjects = lambda call: tuning(call)[1]
     retune.review = review

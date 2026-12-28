@@ -17,7 +17,7 @@ from src.core import install, tool_process
 from src.core.field.codec import Page
 from src.core.field.sdr import DecoderJob, Receiver
 from src.core.sdr import calibration, discovery, programs, runner
-from src.core.sdr.audio import ListenService, TuneResult, TuneTarget
+from src.core.sdr.audio import ListenService, ListenSnapshot, TuneResult, TuneTarget
 from src.core.sdr.owner import ReceiverOwner
 from src.core.sdr.service import SdrService
 from src.ui.web.workspace.handlers.wire_listen_live import NOTICE
@@ -47,7 +47,7 @@ def desktop():
         owner = field._services["receiver_owner"] = ReceiverOwner()
         audio = field._services["listen"] = Mock()
         decoder = field._services["sdr"] = Mock()
-        status = {"freq_hz": 99500000, "mode": "wfm", "progress": "Receiving.",
+        status = {"gain": "auto", "freq_hz": 99500000, "mode": "wfm", "progress": "Receiving.",
                   "warning": "", "recording": False, "dropped": 0, "released": False}
         audio.status.return_value = status
         audio.pcm.side_effect = lambda job, cursor, size: (bytes(960), cursor + 960, 0.5, True)
@@ -61,7 +61,18 @@ def desktop():
             assert job == audio.claim.job_id
             audio.claim.cancel.set()
             owner.release(audio.claim)
-            status.update(progress="Stopped.", released=owner.owner_of(RTL.id) != job)
+            status.update(progress="Stopped.", released=owner.owner_of(RTL.id) is None)
+            return status["released"]
+
+        def snapshot(run):
+            return ListenSnapshot(run, RTL.id, status["released"], status["released"], False,
+                                  "auto", 0, "idle", None, not status["released"], None,
+                                  dict(status, phase="idle", audioReady=not status["released"],
+                                       finishing=False, record=None, file=None), None, None)
+
+        audio.snapshot.side_effect = snapshot
+        audio.snapshots.side_effect = lambda: [snapshot("playing")] if audio.start.called else []
+        audio.ended_dropped.return_value = 0
 
         audio.start.side_effect = open_audio
 
@@ -76,13 +87,25 @@ def desktop():
 
         audio.target.side_effect = target
         audio.tune.side_effect = tune
-        audio.stop.side_effect = stop_audio
+        audio.request_stop.side_effect = stop_audio
         job = DecoderJob(id="decoding", receiver_id=RTL.id, decoder="rtl_433", options={
             "frequency_hz": 433920000}, state="running", started_at=100, ended_at=None,
             end_words="", records=1, dropped=0, program="rtl_433")
-        decoder.start.return_value = decoder.job.return_value = job
+        def start_decoder(*args):
+            decoder.claim = owner.claim(RTL.id, job.id)
+            decoder.jobs.return_value = [job]
+            return job
+
+        def stop_decoder(run):
+            assert run == job.id
+            owner.release(decoder.claim)
+            decoder.jobs.return_value = [replace(job, state="ended", ended_at=101)]
+            return replace(job, state="stopping")
+
+        decoder.job.return_value = job
+        decoder.start.side_effect = start_decoder
         decoder.jobs.return_value = []
-        decoder.stop.return_value = replace(job, state="stopping")
+        decoder.stop.side_effect = stop_decoder
         decoder.records.return_value = Page([dict(
             seq=1, time_utc=101, frequency_hz=433920000, model="Weather", device_id="private-id",
             fields={"temperature_C": 24, "key": "private-value"}, rssi_db=-63, snr_db=14,
@@ -174,7 +197,7 @@ def test_live_audio_uses_local_consent_and_review_then_tunes_and_stops():
         assert state["freq_hz"] == 99600000
         assert state["released"] is False
         assert desk.send("listen.halt", target).status_code == 200
-        desk.audio.stop.assert_called_once_with(run)
+        desk.audio.request_stop.assert_called_once_with(run)
         assert desk.send("listen.follow", target).json["result"]["released"] is True
 
 
@@ -283,7 +306,7 @@ def browser_session():
         print(json.dumps(dict(html=desk.html, assets=assets)), flush=True)
         for line in sys.stdin:
             data = json.loads(line)
-            assert data["path"] in (COMMANDS, INVOKE)
+            assert data["path"] in (COMMANDS, INVOKE, "/api/work/describe?page=listen")
             if data["path"] == INVOKE:
                 assert data["json"]["id"].startswith("listen.")
             reply = desk.client.open(**data)
