@@ -145,7 +145,8 @@ def register(app, *, dm, requires_auth, requires_csrf, body: Callable[[], dict],
             overtaken = stopped.refusal(port, "command")
             return bool(overtaken)
 
-        with disarming.claim([port]) if step == "disarm" else nullcontext(True) as mine:
+        with (disarming.claim({port: dm.bind(port)}) if step == "disarm"
+              else nullcontext(True)) as mine:
             if not mine:
                 return jsonify({"status": "already_disarming", "step": step,
                                 "words": ALREADY_DISARMING.format(port=port)})

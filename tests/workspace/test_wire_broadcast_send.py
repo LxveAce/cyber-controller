@@ -549,9 +549,9 @@ def test_a_typed_line_with_a_board_at_its_gate_is_refused_before_the_route(ws):
     routed = []
     real = send.fixed_view
 
-    def route(app, endpoint, path, body=None):
+    def route(app, endpoint, path, body=None, **given):
         routed.append(json.loads(body))
-        return real(app, endpoint, path, body=body)
+        return real(app, endpoint, path, body=body, **given)
 
     with patch.object(send, "fixed_view", route):
         _, sent = ws.reviewed("broadcast.line", command="scanall", ports='["COM7", "COM9"]',
@@ -570,10 +570,10 @@ def gate_the_relinked_board_as_the_route_is_called(ws, port):
     ws.between_confirmation_and_send(lambda: later.append(ws.relink(port)))
     real = send.fixed_view
 
-    def route(app, endpoint, path, body=None):
+    def route(app, endpoint, path, body=None, **given):
         routed.append(json.loads(body))
         later[0].emit(PROMPT_LINE)
-        return real(app, endpoint, path, body=body)
+        return real(app, endpoint, path, body=body, **given)
     return later, routed, route
 
 
@@ -772,9 +772,9 @@ def test_a_typed_line_gives_the_route_the_connections_the_review_saw(ws):
     routed = []
     real = send.fixed_view
 
-    def route(app, endpoint, path, body=None):
+    def route(app, endpoint, path, body=None, **given):
         routed.append(json.loads(body))
-        return real(app, endpoint, path, body=body)
+        return real(app, endpoint, path, body=body, **given)
 
     with patch.object(send, "fixed_view", route):
         _, sent = ws.reviewed("broadcast.line", command="scanall", ports='["COM7", "COM9"]',

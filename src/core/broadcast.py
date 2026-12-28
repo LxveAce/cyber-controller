@@ -809,6 +809,9 @@ class BroadcastEngine:
                                   written, len(selected_lines), said, selected_lines, unproven,
                                   kind, forced and picked, picked and not identified,
                                   owed_id=owed_id, picked=picked)
+            if stop and status is not BroadcastStatus.SENT:
+                # A run that failed before the port told the order nothing.
+                self._dm.stop_order.undelivered(cc.port, STOP_ALL)
             # Use the summary lock so no event arrives after the summary that counts it.
             with lock:
                 if finalized:

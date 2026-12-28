@@ -500,6 +500,8 @@ def register(app, *, service: ReconService, requires_auth, requires_csrf, requir
                 if not open_for_work:
                     return jsonify({"error": "closing", "message":
                                     "Cyber Controller is closing, so this was not started."}), 503
+                if plan.board and not stopped() and stopped.on(plan.board):
+                    raise radio.RadioRefused(safety.STOPPED_BOARD.format(plan.board, "scan"))
                 if plan.engine == "nmap":
                     scan = service.start_nmap(plan.command, plan.nmap_targets, plan.label, nmap,
                                               admitted=admitted)

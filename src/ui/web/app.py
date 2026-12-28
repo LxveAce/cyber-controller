@@ -3842,8 +3842,7 @@ def create_app(
         connection or not at all, and not when *unless*, asked under the port's write lock right
         before the write, says so. A person's stopping line goes ahead of what waits for the
         port: a line asked for before a stop there, or before STOP ALL, is not sent after it.
-        *stopped* says when a person's line was asked for. A step of a run is asked for as it is
-        sent, and *stopped* tells it only of STOP ALL."""
+        *stopped* says when a person's line, or the survey a step belongs to, was asked for."""
         if device_manager.gate(port) is not None:
             return _none_of_it_went(_gated(port))
         danger = _danger_of(command, port)
@@ -3854,18 +3853,13 @@ def create_app(
         ends = safety.ends_something(command)
         if ends and origin is Origin.PERSON:
             device_manager.stop_order.ask([port])
-        asked = (device_manager.stop_order.admit() if stopped is None or origin is Origin.STEP
-                 else stopped)
+        asked = device_manager.stop_order.admit() if stopped is None else stopped
 
         def refuse_write() -> bool:
             nonlocal held
             if unless is not None and unless():
                 return True
-            if ends:
-                return False
-            if stopped is not None and stopped():
-                held = safety.STOPPED_FIRST.format("command")
-            else:
+            if not ends:
                 held = asked.refusal(port, "command")
             return bool(held)
 

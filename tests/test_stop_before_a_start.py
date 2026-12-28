@@ -471,6 +471,51 @@ def test_registered_job_cannot_write_after_stop(survey, monkeypatch, mode):
     assert result.message.startswith(REFUSED.format("command"))
 
 
+def stop_the_board(post):
+    post.answers.append(post.other.post(
+        INTENT, json={"verb": "stop_all", "ports": [PORT]}, headers=post.headers))
+    assert post.answers[-1].json["sent"] == 1
+
+
+@pytest.mark.parametrize("mode", ["wifi", "ping"])
+def test_a_job_older_than_a_stop_for_its_board_writes_no_start_line(survey, monkeypatch, mode):
+    post, service = survey.post, survey.service
+    if mode == "ping":
+        def quiet(*args):
+            stop_the_board(post)
+            return ""
+        monkeypatch.setattr(radio_net, "_quiet", quiet)
+    else:
+        launch = service._launch
+
+        def delaying(*args):
+            stop_the_board(post)
+            return launch(*args)
+        monkeypatch.setattr(service, "_launch", delaying)
+    request = dict(engine="radio", board=PORT, mode=mode, confirm=True)
+    answer = post.client.post(SCANS, json=request, headers=post.headers)
+    assert answer.status_code == 202, answer.json
+    scan = answer.json["scan"]["id"]
+    soon(lambda: scan not in service._live or len(survey.board.wire) > 2)
+    assert survey.board.wire == ["stopscan\n"] * (2 if mode == "ping" else 1)
+    result = service.get(scan)[0]
+    assert result.state == "failed"
+    assert result.message.startswith(safety.STOPPED_BOARD.format(PORT, "command"))
+
+
+def test_a_survey_whose_body_arrives_during_a_stop_for_its_board_is_not_started(survey):
+    post = survey.post
+    post._stop_all = lambda: stop_the_board(post)
+    request = dict(engine="radio", board=PORT, mode="wifi")
+    answer = post(SCANS, request, stopped=True)
+    assert (answer.status_code, answer.json) == (
+        409, {"error": "board", "message": safety.STOPPED_BOARD.format(PORT, "scan")})
+    assert not survey.service.list()
+    assert survey.board.wire == ["stopscan\n"]
+    assert post.client.post(SCANS, json=request, headers=post.headers).status_code == 202
+    soon(lambda: len(survey.board.wire) > 1)
+
+
 @pytest.mark.parametrize("how", ["global", "cancel", "close"])
 def test_survey_can_always_send_its_stop(survey, how, monkeypatch):
     post, service = survey.post, survey.service

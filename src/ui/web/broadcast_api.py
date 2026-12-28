@@ -482,8 +482,8 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
             plan.before_write = first
         plan.admission = stopped
         # Concurrent stops on the same port get an immediate reply.
-        ports = [board.port for board in plan.concrete]
-        with stopping.claim(ports) if stop else nullcontext(ports) as mine:
+        boards = {board.port: board.binding for board in plan.concrete}
+        with stopping.claim(boards) if stop else nullcontext(boards) as mine:
             results = _dispatched(found.broadcast, plan,
                                   [board for board in plan.concrete if board.port in mine])
         if not stop and first.refusal and not any(

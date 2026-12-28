@@ -2288,7 +2288,7 @@ class DeviceManager:
             # A frame is no line typed at the command line, so the DTR line says nothing of it.
             low = (own and not isinstance(what, bytes) and holds_dtr_for(dev.firmware)
                    and not conn.dtr_taken)
-            self.stop_order.writing(port, stop)
+            self.stop_order.writing(port, stop, self.bind(port))
             if unless is not None and unless():
                 raise SendRefused(
                     f"The run was stopped before its line to {port}. Nothing was sent.")
@@ -2328,6 +2328,8 @@ class DeviceManager:
         try:
             written = self._admitted(port, conn, origin, put, bound, stop)
         except Exception as failure:
+            if stop:
+                self.stop_order.undelivered(port, getattr(stop, "kind", ""))
             if began:
                 return _what_failed(failure, _receipt_on(failure), entered=True)
             # Nothing was handed to the connection, whatever the failure carries or says.
@@ -2335,6 +2337,8 @@ class DeviceManager:
                 return _what_failed(failure, _NO_RECEIPT)
             return Refused(Refusal.APP_FAILED, NOT_BEGUN, cause=failure)
         if not written:
+            if stop:
+                self.stop_order.undelivered(port, getattr(stop, "kind", ""))
             channel = "byte" if isinstance(what, bytes) else "text command"
             return _what_failed(SendRefused(NO_CHANNEL.format(port=port, channel=channel)),
                                 _NO_RECEIPT)

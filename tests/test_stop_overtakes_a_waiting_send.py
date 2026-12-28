@@ -8,7 +8,7 @@ import pytest
 from src.core import action_resolver, safety
 from src.core.broadcast import BroadcastVerb, broadcast_capability
 from src.core.device_manager import Origin
-from src.core.serial_handler import WriteDisposition
+from src.core.serial_handler import WriteDisposition, WriteErrorCode, WriteReceipt
 from src.ui.web import arm_api
 from tests.test_stop_before_a_start import COMMAND, PORT, REFUSED, typed
 from tests.test_stop_before_the_body import INTENT, WAIT, Sender, second_client, soon
@@ -436,3 +436,126 @@ def test_a_stop_all_sent_straight_through_the_engine_clears_what_waits(
     refused(waiting)
     assert board.wire == STOP_ALL
     assert desk.hub._route(PORT, "help") == ""
+
+
+@pytest.fixture
+def first_stop(desk, monkeypatch):  # noqa: F811
+    """Presses STOP ALL for the board on another page and keeps that request open once its
+    lines were sent, or failed, until the test ends."""
+    dispatch, done, resume = desk.hub.broadcast.dispatch, Event(), Event()
+
+    def slow(*args, **kwargs):
+        result = dispatch(*args, **kwargs)
+        if not done.is_set():
+            done.set()
+            assert resume.wait(WAIT)
+        return result
+    monkeypatch.setattr(desk.hub.broadcast, "dispatch", slow)
+    path, fields = STOPS["checked"]
+    with ThreadPoolExecutor(1) as pool:
+        def press():
+            client, headers = second_client(desk.app, desk.client)
+            reply = pool.submit(client.post, path, json=fields, headers=headers)
+            assert done.wait(WAIT)
+            return reply
+        try:
+            yield press
+        finally:
+            resume.set()
+
+
+def zero_bytes(_line):
+    failure = OSError("no byte went")
+    failure.receipt = WriteReceipt(
+        WriteDisposition.DEFINITELY_NOT_WRITTEN, 1, 0, WriteErrorCode.ZERO_WRITE)
+    raise failure
+
+
+def may_have_gone(_line):
+    raise OSError("the port went away")
+
+
+@pytest.mark.parametrize("fails", ["zero bytes", "not known", "last line", "before the port"])
+def test_a_stop_that_was_not_delivered_does_not_stand_in_for_the_next(
+        desk, board, first_stop, monkeypatch, fails):  # noqa: F811
+    write = board.write
+    with monkeypatch.context() as broken:
+        if fails == "before the port":
+            def no_run(*args, **given):
+                raise RuntimeError("the run failed")
+            broken.setattr(action_resolver, "send_chosen_stop", no_run)
+        else:
+            fail = may_have_gone if fails == "not known" else zero_bytes
+            broken.setattr(board, "write", lambda line: (
+                write(line) if fails == "last line" and not line.startswith(_LAST)
+                else fail(line)))
+        first_stop()
+    before = [line + "\n" for line in _BEFORE] if fails == "last line" else []
+    assert board.wire == before
+    path, fields = STOPS["checked"]
+    again = desk.client.post(path, json=fields, headers=desk.headers).json
+    assert (again["sent"], again["already_stopping"]) == (1, 0)
+    assert board.wire == before + STOP_ALL
+
+
+def test_a_stop_on_a_connection_that_ended_does_not_stand_in_for_the_next(
+        desk, board, first_stop):  # noqa: F811
+    first_stop()
+    assert board.wire == STOP_ALL
+    path, fields = STOPS["checked"]
+    replaced = desk.relink(PORT)
+    again = desk.client.post(path, json=fields, headers=desk.headers).json
+    assert (again["sent"], again["already_stopping"]) == (1, 0)
+    assert replaced.wire == STOP_ALL
+
+
+def test_a_stop_still_to_go_on_a_connection_that_ended_does_not_stand_in_either(
+        desk, board, monkeypatch):  # noqa: F811
+    dispatch, asked, resume = desk.hub.broadcast.dispatch, Event(), Event()
+
+    def late(*args, **kwargs):
+        if not asked.is_set():
+            asked.set()
+            assert resume.wait(WAIT)
+        return dispatch(*args, **kwargs)
+    monkeypatch.setattr(desk.hub.broadcast, "dispatch", late)
+    client, headers = second_client(desk.app, desk.client)
+    path, fields = STOPS["checked"]
+    with ThreadPoolExecutor(1) as pool:
+        first = pool.submit(client.post, path, json=fields, headers=headers)
+        try:
+            assert asked.wait(WAIT)
+            quiet = desk.client.post(path, json=fields, headers=desk.headers).json
+            assert (quiet["already_stopping"], board.wire) == (1, [])
+            replaced = desk.relink(PORT)
+            again = desk.client.post(path, json=fields, headers=desk.headers).json
+        finally:
+            resume.set()
+        assert first.result(WAIT).json["failed"] == 1
+    assert (again["sent"], again["already_stopping"]) == (1, 0)
+    assert (board.wire, replaced.wire) == ([], STOP_ALL)
+
+
+def test_a_disarm_on_a_connection_that_ended_does_not_stand_in_for_the_next(
+        desk, board, monkeypatch):  # noqa: F811
+    sent, resume = Event(), Event()
+
+    def held(*args):
+        if not sent.is_set():
+            sent.set()
+            assert resume.wait(WAIT)
+        return False
+    monkeypatch.setattr(arm_api, "answered_within", held)
+    client, headers = second_client(desk.app, desk.client)
+    path, fields = STOPS["disarm"]
+    with ThreadPoolExecutor(1) as pool:
+        first = pool.submit(client.post, path, json=fields, headers=headers)
+        try:
+            assert sent.wait(WAIT) and board.wire == ["disarm\n"]
+            replaced = desk.relink(PORT)
+            again = desk.client.post(path, json=fields, headers=desk.headers).json
+        finally:
+            resume.set()
+        assert first.result(WAIT).status_code == 200
+    assert again["status"] != "already_disarming"
+    assert replaced.wire == ["disarm\n"]
