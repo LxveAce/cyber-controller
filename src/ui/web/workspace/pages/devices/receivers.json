@@ -20,24 +20,6 @@
       "context": ["document"], "handler": "receivers.apply",
       "requestSchema": {"receiver_id": "string", "ppm": "integer"}, "confirmation": "required",
       "outputs": [{"type": "diagnostic", "redact": []}]
-    },
-    {
-      "id": "receivers.save", "label": "Save", "page": "receivers",
-      "menuPath": ["Tools", "Devices", "Receivers", "Save"], "shortcut": null,
-      "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "receivers.save",
-      "requestSchema": {"name": "string", "path": "string"}, "confirmation": "required",
-      "outputs": [{"type": "program", "redact": ["path"]}]
-    },
-    {
-      "id": "receivers.clear", "label": "Clear", "page": "receivers",
-      "menuPath": ["Tools", "Devices", "Receivers", "Clear"], "shortcut": null,
-      "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "receivers.clear",
-      "requestSchema": {"name": "string", "path": "string"}, "confirmation": "required",
-      "outputs": [{"type": "program", "redact": ["path"]}]
     }
   ]
 }

@@ -153,6 +153,36 @@ class _Operations:
         return rows
 
 
+def _operator(ctx):
+    state = gate_api.state()
+    return (not state["locked"] and state["vault"] != "corrupt"
+            and (state["state"] == "unconfigured" or
+                 (state["state"] == "configured" and ctx.vault() is not None)))
+
+
+def program_paths(ctx):
+    prefs = ctx.load_settings().get("sdr")
+    paths = prefs.get("program_paths") if isinstance(prefs, dict) else None
+    return paths if isinstance(paths, dict) else {}
+
+
+def change_program(ctx, name, path, *, expected=None):
+    gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "Receiver controls are available")
+    name = codec.choice(*programs.PROGRAM_NAMES)(name)
+    if path:
+        path = programs.verify(path, name).path
+    with _program_changes:
+        if expected is not None and program_paths(ctx).get(name, "") != expected:
+            raise ValueError("The saved choice changed. Refresh receiver programs.")
+        settings.patch_map_entry("sdr", "program_paths", name, path, patch=ctx.patch_settings)
+        run_only = not settings.last_change_written()
+    ctx.audit("sdr_program_path")
+    return {"name": name, "run_only": run_only}
+
+
+_program_changes = Lock()
+
+
 def register(app, ctx):
     ops = _Operations(ctx)
     app.extensions["cc_receiver_leases"] = ops.lease_summary
@@ -185,15 +215,14 @@ def register(app, ctx):
     @ctx.requires_auth
     @_refusals
     def sdr_programs():
-        page = _page(programs.status())
-        page["local"] = local()
-        if page["local"]:
-            prefs = ctx.load_settings().get("sdr")
-            paths = prefs.get("program_paths") if isinstance(prefs, dict) else None
-            for row in page["rows"]:
-                path = paths.get(row["name"]) if isinstance(paths, dict) else None
-                row["path"] = path if isinstance(path, str) else ""
-        return page
+        if not local() or not _operator(ctx):
+            rows = [dict(name=name, available=False, version="", status="Local operator only")
+                    for name in programs.PROGRAM_NAMES]
+            return {**_page(rows), "local": False}
+        rows = []
+        for name, saved, candidate, state in programs.locations(program_paths(ctx)):
+            rows.append(dict(name=name, path=saved, available=bool(candidate), version="", status=state))
+        return {**_page(rows), "local": True}
 
     @app.route("/api/sdr/programs", methods=["POST"])
     @ctx.requires_auth
@@ -201,14 +230,12 @@ def register(app, ctx):
     @_refusals
     def sdr_set_program():
         asked_here()
+        if not _operator(ctx):
+            return {"error": "denied", "message": "Unlock the access gate first."}, 403
         data = _body("name", "path")
         name = codec.choice(*programs.PROGRAM_NAMES)(data.get("name"))
         path = codec.text(data.get("path"), 4096).strip()
-        if path:
-            path = programs.verify(path, name).path
-        settings.patch_map_entry("sdr", "program_paths", name, path, patch=ctx.patch_settings)
-        ctx.audit("sdr_program_path")
-        return {"name": name, "run_only": not settings.last_change_written()}
+        return change_program(ctx, name, path)
 
     @app.route("/api/sdr/receivers")
     @ctx.requires_auth

@@ -10,6 +10,7 @@ from src.core import local_paths
 
 # Qt selects the first filter by default. Keep All files for unusual extensions.
 NATIVE_OPEN_PICKERS: dict[str, tuple[str, str]] = {
+    "receiver_program": ("Select receiver program", "Programs (*.exe);;All files (*)" if os.name == "nt" else "All files (*)"),
     "firmware": ("Select firmware image", "Firmware (*.bin *.zip *.uf2 *.hex);;All files (*)"),
     "wordlist": ("Select wordlist", "Wordlists (*.txt *.lst *.dic *.gz);;All files (*)"),
     "os_image": ("Select OS image", "Disk images (*.img *.iso *.gz *.xz *.zip);;All files (*)"),

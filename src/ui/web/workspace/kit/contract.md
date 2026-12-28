@@ -65,6 +65,7 @@ For a list of integer indices, `checks` maps a field path to `{rows: results => 
 Alongside `parts`, optional `steps` lists read families in order. Editing or sending an earlier step clears later results and offers and discards their pending replies.
 An entry may list alternatives, as in `["pick", ["map", "table"], "detail"]`. Choosing one also clears its peers and discards their pending replies.
 Optional `draft: {field, spent}` displays one Secret as multiline text with a byte count and in the local confirmation dialog. A true `spent(result)` clears the unchanged draft.
+Optional `localFile: {field, kind}` shows a Secret path as plain text for local entry. A native picker, where available, fills the draft only.
 Optional `privateResults: true` withholds the panel's results from Raw.
 Optional `says` maps command IDs to functions that take a completed result and return the outcome line in place of “Done.” or an empty string to omit it.
 Optional `unknown` maps command IDs to messages to show when the outcome is uncertain.

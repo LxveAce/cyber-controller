@@ -6,11 +6,11 @@ import pytest
 from src.core import tool_process
 from src.core.field.sdr import Receiver
 from src.core.sdr import discovery, owner, programs, runner
+from tests.receiver_binary import binary
 
 
 def test_program_requires_a_known_local_name_and_matching_banner(tmp_path, monkeypatch):
-    path = tmp_path / "rtl_test.exe"
-    path.touch()
+    path = binary(tmp_path)
     capture = Mock(return_value=tool_process.CaptureResult(1, "", "Usage: rtl_test -d index", True))
     monkeypatch.setattr(tool_process, "capture", capture)
     settings = {"sdr": {"program_paths": {"rtl_test": str(path)}}}

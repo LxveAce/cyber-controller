@@ -122,7 +122,7 @@
     sticks.root?.append(inventory, group("field-card", el("h3", "Receiver programs"), programs));
     function renderPrograms(data) {
       const rows = data.rows.map(p => {
-        const cells = [p.name, p.available ? p.version || "Ready" : "Missing"];
+        const cells = [p.name, p.status || (p.available ? p.version || "Ready" : "Missing")];
         if (data.local) {
           const input = el("input");
           input.placeholder = "Full local path";
@@ -138,7 +138,7 @@
         }
         return cells;
       });
-      programs.replaceChildren(table(data.local ? ["Program", "Version", "Location"] : ["Program", "Version"], rows));
+      programs.replaceChildren(table(data.local ? ["Program", "Next start", "Location"] : ["Program", "Next start"], rows));
     }
     function receiverCard(r) {
       const op = state.operations.find(o => o.receiver_id === r.id);

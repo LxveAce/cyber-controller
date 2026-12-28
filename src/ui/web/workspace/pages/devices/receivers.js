@@ -50,13 +50,10 @@
   function outcome(action, request, reply) {
     const unknown = 'Result unknown. Refresh to check.';
     if (action === 'refresh') return reply?.fixture?.synthetic === true ? 'Preview refreshed.' : unknown;
-    if (action === 'save' || action === 'clear') {
-      if (request.name !== reply?.name) return unknown;
-    } else if (action === 'apply') {
+    if (action === 'apply') {
       if (request.ppm !== reply?.ppm_applied) return unknown;
     }
     if (reply.run_only) return 'This change lasts until the app closes.';
-    if (request.name) return action === 'save' ? 'Program path saved.' : 'Automatic lookup restored.';
     return 'Applied ' + request.ppm + ' ppm.';
   }
 
@@ -127,7 +124,7 @@
       if (destroyed) return;
       const matches = controls.filter(c => c.action === action && (target == null || c.target === target));
       if (matches.length !== 1) {
-        result.textContent = 'Choose the action beside the receiver or program.';
+        result.textContent = 'Choose the action beside the receiver.';
         return;
       }
       const control = matches[0];
@@ -139,7 +136,7 @@
       const { registry, revision } = current;
       const { item, request, consequence, button } = control;
       const event = Object.freeze({ id: item.id, registryRevision: registry.revision, documentId, revision,
-        request: Object.freeze(typeof request === 'function' ? request() : request) });
+        request: Object.freeze(request) });
       if (registry.resolve(event, current).handler !== event.id) throw Error('Unexpected receiver handler');
       const title = [button.textContent, control.target].filter(Boolean).join(' · ');
       const focused = host.ownerDocument.activeElement === button;
@@ -151,7 +148,7 @@
           const confirmation = WorkspaceRoutes.confirmationSignal(host.ownerDocument);
           const approved = await confirm(item, event, consequence);
           if (pending !== event) return;
-          if (confirmation.aborted || approved !== true || (typeof request === 'function' && request().path !== event.request.path)) {
+          if (confirmation.aborted || approved !== true) {
             result.textContent = 'Cancelled. Review the current request.';
             return;
           }
@@ -220,30 +217,6 @@
       }
     }
 
-    function programs(data, local) {
-      add(details, 'h2', 'Receiver programs');
-      if (!data?.rows?.length) fact(details, 'Programs', 'Unavailable. Refresh to check.');
-      for (const program of data?.rows || []) {
-        const { name, path, available, version } = program;
-        const section = add(details, 'section');
-        fact(section, name, available ? version || 'Ready' : 'Missing', available ? '' : 'ws-warning');
-        if (!local || !data.local) continue;
-        fact(section, 'Location', path || 'Automatic', 'ws-data');
-        const form = add(section, 'div', null, 'rx-actions');
-        const label = add(form, 'label', name + ' path');
-        const input = add(label, 'input');
-        input.placeholder = 'Full local path';
-        input.maxLength = 4096;
-        input.autocomplete = 'off';
-        input.oninput = enable;
-        command(form, 'save', name, () => ({ name, path: input.value.trim() }),
-          () => !input.value.trim() && 'Enter a full local path.',
-          'Check and save the new local path for ' + name + '.');
-        command(form, 'clear', name, { name, path: '' }, !path && 'Already using automatic lookup.',
-          'Clear the configured path for ' + name + ' and use automatic lookup.');
-      }
-    }
-
     function adapters(radio) {
       add(details, 'h2', 'Host adapters');
       if (!radio?.available) {
@@ -294,7 +267,6 @@
       add(devices, 'h2', 'Receive support in this app');
       for (const [name, text] of support) fact(devices, name, text);
       adapters(hostradio);
-      programs(sdr.programs, local);
       enable();
     }
 

@@ -44,6 +44,7 @@
       draft: spec.draft,
       replaces: spec.replaces,
       stopOnLeave: spec.stopOnLeave,
+      localFile: spec.localFile,
       privateResults: !!spec.privateResults,
       says: Object.freeze({...spec.says}),
       unknown: Object.freeze({...spec.unknown})
@@ -830,6 +831,38 @@
             }
             return {node: wrap, read: () => box.value || undefined, focus: () => box.focus(),
               problem, completed, clear() {}};
+          }
+          const file = specs.get(key)?.localFile;
+          if (secret && file?.field === family.id + "." + path) {
+            const node = add(null, "div", null, "ws-row");
+            node.append(wrap);
+            const input = control("input", "text");
+            input.autocomplete = "off";
+            input.spellcheck = false;
+            input.maxLength = field.high;
+            const browse = add(node, "button", "Browse");
+            browse.type = "button";
+            const hint = add(node, "span", "Find the program in your file manager. Copy its full path and paste it here.");
+            let serial = 0;
+            function fill() {
+              input.disabled = !!context.registry?.reason?.(family.id, context);
+              browse.hidden = input.disabled || context.host !== "qtwebengine" || typeof win.ccbridge?.pick !== "function";
+              hint.hidden = !browse.hidden;
+              if (input.disabled) input.value = "";
+            }
+            win.addEventListener("ccbridge-ready", fill, {signal: listeners.signal});
+            fill();
+            browse.onclick = () => {
+              const ticket = ++serial, before = edited.get(family.id), version = revision;
+              win.ccbridge.pick(file.kind, value => {
+                if (closed || !value || input.disabled || ticket !== serial || version !== revision ||
+                    before !== edited.get(family.id)) return;
+                input.value = value;
+                changed();
+              });
+            };
+            return {node, fill, read: () => input.value || undefined, focus: () => input.focus(),
+              clear() { ++serial; }};
           }
           const text = control("input", secret ? "password" : "text");
           text.autocomplete = "off";

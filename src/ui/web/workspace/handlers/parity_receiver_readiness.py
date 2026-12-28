@@ -10,9 +10,10 @@ from uuid import uuid4
 
 from flask import abort, session
 
+from src.core.sdr import programs
+
 from .wire_input_state import _state
 from .wire_spectrum_live import _receiver
-
 
 DECODERS = {"readsb": ("readsb",), "dump1090": ("dump1090", "dump1090-fa"),
             "rtl_adsb": ("rtl_adsb",)}
@@ -34,7 +35,7 @@ def _classify(call):
 
 
 def _inventory():
-    tools = _state("sdr_programs", "/api/sdr/programs")["rows"]
+    tools = programs.status()
     devices = _state("sdr_receivers", "/api/sdr/receivers")["rows"]
     return dict(observedAt=time(), tools=[row["name"] for row in tools if row["available"]],
                 receivers=[dict(ref=_receiver(row["id"]), index=row["index"])

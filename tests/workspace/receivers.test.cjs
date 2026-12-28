@@ -13,7 +13,7 @@ const receivers = require(path.join(workspace, 'pages/devices/receivers.js'));
 
 const catalog = {
   pages: ['receivers'], roles: ['operator', 'viewer'], contexts: ['document'], capabilities: [],
-  handlers: ['refresh', 'save', 'clear', 'apply']
+  handlers: ['refresh', 'apply']
     .map(action => 'receivers.' + action),
 };
 const snapshot = { version: manifest.version, commands: manifest.commands, disabled: {}, revision: 'demo' };
@@ -56,7 +56,7 @@ test('radio routes to Receivers with classified, role-bound commands', () => {
     const viewer = { role: 'viewer', host: 'browser', context: 'document', capabilities: {} };
     assert.equal(!registry.reason(command.id, viewer), command.id === 'receivers.refresh');
     const action = command.id.split('.')[1];
-    const write = ['save', 'clear', 'apply'].includes(action);
+    const write = ['apply'].includes(action);
     assert.deepEqual(command.dangerClass, [write ? 'WRITES' : 'READ']);
     assert.equal(command.confirmation, write ? 'required' : 'none');
   }
@@ -125,11 +125,6 @@ test('offline shell handles keyboard, roles, revisions and overflow', async t =>
             calls.push(event);
             if (window.delay) return new Promise(resolve => { window.finish = resolve; });
             if (event.id === 'receivers.refresh') return { fixture };
-            if (event.request.name) {
-              const program = fixture.sdr.programs.rows.find(p => p.name === event.request.name);
-              program.path = event.request.path;
-              return { name: program.name, run_only: true, fixture };
-            }
             if ('ppm' in event.request) {
               if (window.applying) await new Promise(resolve => { window.applied = resolve; });
               const row = fixture.sdr.receivers.rows.find(r => r.id === event.request.receiver_id);
@@ -185,14 +180,7 @@ test('offline shell handles keyboard, roles, revisions and overflow', async t =>
       assert.match(await root.innerText(), /Applied 3 ppm · Pending none/);
       assert.equal((await calls()).at(-1).request.ppm, 3);
       assert.equal(await button('Stop').count(), 0);
-      await root.getByLabel('rtl_test path').fill(' C:/Sample/rtl_test.exe ');
-      await button('Save · WRITES').first().click();
-      assert.deepEqual((await calls()).at(-1).request, { name: 'rtl_test', path: 'C:/Sample/rtl_test.exe' });
-      assert.match(await root.innerText(), /until the app closes/);
-      assert.ok((await root.innerText()).includes('C:/Sample/rtl_test.exe'));
-      await button('Clear · WRITES').first().click();
-      assert.equal((await calls()).at(-1).request.path, '');
-      assert.ok(await button('Clear · WRITES').first().isDisabled());
+      assert.equal(await root.getByLabel('rtl_test path').count(), 0);
       const data = sample();
       data.sdr.receivers.rows[0].label = '<b>' + 'long'.repeat(30);
       data.sdr.receivers.rows[0].ppm_pending = 0;

@@ -9,6 +9,7 @@ from src.core import local_paths, tool_process
 from src.core.hostradio import deepscan
 from src.core.sdr import programs
 from src.ui.web import qm_import_api, scanners_api
+from tests.receiver_binary import binary
 
 SCANNER = "/api/scanners/firmware/folder"
 IMPORT = "/api/qm/import/folder"
@@ -147,7 +148,7 @@ def test_remote_folder_requests_stop_before_validation_or_storage(workspace):
 
 
 def test_valid_local_readers_still_need_matching_banners(monkeypatch, tmp_path):
-    rtl = tmp_path / "rtl_test.exe"
+    rtl = binary(tmp_path)
     tshark = str(tmp_path / "tshark.exe")
     monkeypatch.setattr(Path, "is_file", lambda path: path in (rtl, Path(tshark)))
     capture = Mock(return_value=tool_process.CaptureResult(1, "", "Usage: rtl_test", True))
