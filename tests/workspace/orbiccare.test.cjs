@@ -8,7 +8,7 @@ const {open} = require("./panel-page.cjs");
 const password = "Pass word/42+x";
 
 test("Orbic checks, reports and installation, with touch and keyboard", async t => {
-  const {page, errors, invokes, tell} = await open(t, {path: "/work/devices/accessories",
+  const {page, errors, invokes, hold, tell} = await open(t, {path: "/work/devices/accessories",
     server: "tests.workspace.test_orbiccare", hasTouch: true});
   const id = name => "accessories.orbic." + name;
   const panel = page.locator("section:has(> h2:text-is('Orbic / rayhunter'))");
@@ -60,6 +60,17 @@ test("Orbic checks, reports and installation, with touch and keyboard", async t 
       await page.screenshot({path: process.env.ORBIC_PROOF + "/390-report.png"});
     }
     await page.setViewportSize({width: 1280, height: 900});
+    const late = hold(entry => entry.id === id("report"));
+    await rows.nth(2).locator('[data-command="' + id("report") + '"]').tap();
+    await late.arrived;
+    await action("status").tap();
+    await result("status").getByText("Running", {exact: true}).waitFor();
+    late.release();
+    await action("snapshot").tap();
+    await rows.nth(2).waitFor();
+    assert.equal(await result("report").innerText(), "");
+    await rows.nth(1).locator('[data-command="' + id("report") + '"]').tap();
+    await result("report").locator('[data-command="' + id("export") + '"]').waitFor();
     await result("report").locator('[data-command="' + id("export") + '"]').tap();
     const save = result("export").getByRole("button", {name: "Download HTML"});
     await save.waitFor();
