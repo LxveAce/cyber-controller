@@ -1,0 +1,9 @@
+{
+  "src/core/host_shell.py": {
+    "HostShellSession.write": {
+      "reason": "NOT_DATA",
+      "counts": {"a slice kept": 1},
+      "why": "The bytes of a typed line that the shell's input has not taken yet, so that the next write goes on from there."
+    }
+  }
+}
