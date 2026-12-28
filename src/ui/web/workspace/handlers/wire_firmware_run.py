@@ -39,6 +39,8 @@ MODES = {
             "erase settings and user data. A missing boot chain is refused, and so is a full "
             "write to a board that does not report its flash size.",
 }
+# The labels of the page's Mode choice.
+MODE_NAMES = {"app": "App only", "full": "Full"}
 UPDATE_WRITES = ("Writes the build into the app partition that the board's own partition table "
                  "gives, and empties the data that says which slot to start, so the board starts "
                  "the new version, even one that last started another slot.")
@@ -282,7 +284,8 @@ def bind(services):
         return "build:" + json.dumps(dict(
             profile=row["name"], backend=row["backend"], firmware=_digest(row),
             variant=call.request["variant"],
-            mode=call.request["mode"], preBackup=call.request["preBackup"],
+            mode=call.request["mode"], writes=call.request["mode"] or row["mode"],
+            preBackup=call.request["preBackup"],
             unproven=call.request["unproven"]), sort_keys=True)
 
     def update_target(call):
@@ -415,8 +418,10 @@ def bind(services):
         body = {"port": port, "board": identity, "profile_id": call.request["profile"],
                 "variant": call.request["variant"], "pre_backup": call.request["preBackup"],
                 "unproven": call.request["unproven"]}
-        if call.request["mode"]:
-            body["mode"] = call.request["mode"]
+        # Without a mode the route takes the one the profile's file holds by then.
+        mode = _target(call, "build")["writes"]
+        if mode:
+            body["mode"] = mode
         return _started("flash", port, _post("api_flash", "/api/flash", body))
 
     def update(call):
@@ -456,10 +461,16 @@ def bind(services):
                                 WARNINGS])
         return review
 
+    def mode_words(item):
+        mode, writes = item["mode"], item["writes"]
+        if mode or not writes:
+            return MODES[mode]
+        return f"The profile chooses {MODE_NAMES[writes]}. {MODES[writes]}"
+
     def flash_words(call):
         words = [f"Flash {call.request['profile']}, build "
                  f"{call.request['variant'] or 'chosen by the board chip'}.",
-                 _danger(flash_row(call)), MODES[call.request["mode"]]]
+                 _danger(flash_row(call)), mode_words(_target(call, "build"))]
         if call.request["preBackup"]:
             words.append("First back up the board. A failed backup stops before flashing.")
         if call.request["unproven"]:
