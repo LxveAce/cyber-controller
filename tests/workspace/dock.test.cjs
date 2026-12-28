@@ -311,3 +311,176 @@ test("offline dock keyboard, layout and focus return", async t => {
     else fs.writeFileSync(file, proof, { flag: "wx" });
   }
 });
+
+const [first, second, third] = ["20261227-104500-ab12", "20261227-104733-ab12", "20261227-104733-cd34"];
+const surveys = [[first, "wifi"], [second, "wifi"], [third, "bluetooth"]];
+const scan = ["private scan", false, "scan", "private-target"];
+const backup = ["private backup", true, "backup", "COM5"];
+
+// The signed-in Wi-Fi page on the running clock, with its Tasks pane open.
+async function tasksPage(t, work) {
+  const {open} = require("./panel-page.cjs");
+  const view = await open(t, {server: "tests.workspace.tasks_shell", path: "/work/scan/wifi",
+    live: true, hasTouch: true});
+  const {page, invokes} = view;
+  const pane = page.locator("#dock-tab-tasks-pane");
+  const arrives = async value => {
+    await view.tell(value);
+    const reply = page.waitForResponse(response => response.url().endsWith("/api/work/status"));
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await reply;
+  };
+  const show = async (value, words) => {
+    await arrives(value);
+    await page.waitForFunction(expected => JSON.stringify([...document.querySelectorAll(
+      "#dock-tab-tasks-pane strong")].map(el => el.textContent)) === JSON.stringify(expected), words);
+  };
+  const stopped = () => invokes.filter(entry => /stop/i.test(entry.id)).map(entry => [entry.id, entry.request]);
+  const settled = () => page.evaluate(() => new Promise(resolve => setTimeout(resolve, 600)));
+  const finger = async () => {
+    const touch = await page.context().newCDPSession(page);
+    return {
+      async down(target) {
+        const box = await target.boundingBox();
+        await touch.send("Input.dispatchTouchEvent", {type: "touchStart",
+          touchPoints: [{x: box.x + box.width / 2, y: box.y + box.height / 2}]});
+      },
+      up: () => touch.send("Input.dispatchTouchEvent", {type: "touchEnd", touchPoints: []}),
+    };
+  };
+  await view.tell(work);
+  await page.locator("#dock-tab-tasks").tap();
+  return {...view, pane, arrives, show, stopped, settled, finger};
+}
+
+test("each survey's Stop asks for its own run, whatever arrives under the finger", async t => {
+  const wifi = run => "Wi-Fi survey " + run;
+  const order = [wifi(first), wifi(second), "Bluetooth survey " + third, "Scan"];
+  const turned = ["Bluetooth survey " + third, wifi(second), wifi(first), "Scan"];
+  const rows = [scan, scan, scan, scan];
+  const {page, pane, arrives, show, stopped, settled, finger, tell, errors} =
+    await tasksPage(t, {rows, surveys});
+  const stop = run => pane.getByRole("button", {name: "Stop " + wifi(run), exact: true});
+  await show({}, order);
+  assert.doesNotMatch(await page.locator("#dock").innerHTML(), /private/);
+  await show({surveys: surveys.toReversed()}, turned);
+  await stop(second).tap();
+  await pane.getByText("Stop sent. Waiting for the task to end.").waitFor();
+  assert.deepEqual(stopped(), [["wifi.stop", {runId: second}]]);
+  assert.deepEqual((await tell({})).cancelled, [second]);
+
+  // The list turns round between the touch and its click, and draws after it.
+  const touch = await finger();
+  await touch.down(stop(first));
+  await arrives({surveys});
+  await touch.up();
+  await pane.getByText("Stop sent. Waiting for the task to end.").nth(1).waitFor();
+  await show({}, order);
+  assert.deepEqual(stopped().slice(1), [["wifi.stop", {runId: first}]]);
+
+  // What the page can no longer stop is not stopped by a press that began before.
+  for (const [change, after, back] of [
+    [{surveys: surveys.slice(1)}, [wifi(second), "Bluetooth survey " + third, "Scan", "Scan"], {surveys}],
+    [{role: "viewer"}, ["Wi-Fi survey", "Wi-Fi survey", "Bluetooth survey", "Scan"], {role: "operator"}],
+    [{age: 60}, [], {age: 0}],
+    [{fail: true}, ["Scan", "Scan", "Scan", "Scan"], {fail: false}],
+  ]) {
+    await touch.down(stop(first));
+    await arrives(change);
+    await touch.up();
+    await settled();
+    await show({}, after);
+    if (after.length && !change.surveys) assert.equal(await pane.getByRole("button").count(), 0);
+    if (change.role) assert.doesNotMatch(await pane.innerHTML(), /ab12|cd34/);
+    if (change.fail) assert.match(await pane.textContent(), /More tasks may be running\./);
+    if (change.age) assert.match(await pane.textContent(), /Unknown/);
+    await show(back, order);
+    assert.equal(stopped().length, 2, JSON.stringify(change));
+  }
+  assert.deepEqual(errors, []);
+});
+
+test("a click on another control than the press began on does nothing", async t => {
+  const {page, pane, show, stopped, settled} = await tasksPage(t,
+    {rows: [scan, scan], surveys: surveys.slice(0, 2)});
+  await show({}, ["Wi-Fi survey " + first, "Wi-Fi survey " + second]);
+  await pane.evaluate(node => {
+    const [one, two] = node.querySelectorAll("button");
+    const event = (type, detail) => new PointerEvent(type, {bubbles: true, cancelable: true, detail});
+    one.dispatchEvent(event("pointerdown", 0));
+    two.dispatchEvent(event("click", 1));
+    node.querySelector("a").dispatchEvent(event("click", 1));
+  });
+  await settled();
+  assert.match(page.url(), /\/work\/scan\/wifi$/);
+  assert.deepEqual(stopped(), []);
+});
+
+test("a task's title opens its page by keyboard and by touch", async t => {
+  const words = ["Backup of COM5", "Wi-Fi survey " + first, "Wi-Fi survey " + second, "Scan"];
+  const {page, pane, show, invokes, errors} = await tasksPage(t,
+    {rows: [backup, scan, scan, scan], surveys: surveys.slice(0, 2)});
+  const link = pane.getByRole("link", {name: words[0], exact: true});
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({width, height: 900});
+    for (const size of ["normal", "largest"]) {
+      await show({}, words);
+      await page.locator("#workspace").evaluate((node, value) => node.dataset.textSize = value, size);
+      assert.equal(await link.getAttribute("href"), "/work/devices/firmware");
+      assert.equal(await pane.getByRole("link").count(), 3);
+      if (process.env.TASKS_PROOF) {
+        await page.screenshot({path: path.join(process.env.TASKS_PROOF, width + "-" + size + "-tasks.png")});
+      }
+      const wide = await pane.evaluate(node => [node.scrollWidth <= node.clientWidth,
+        document.documentElement.scrollWidth <= innerWidth]);
+      assert.deepEqual(wide, [true, true]);
+      await pane.focus();
+      await page.keyboard.press("Tab");
+      assert.ok(await link.evaluate(node => node === document.activeElement && node.matches(":focus-visible")));
+      // A poll that brings the same list leaves the link where the keyboard is.
+      await page.waitForResponse(response => response.url().endsWith("/api/work/status"), {timeout: 15000});
+      await show({}, words);
+      const sent = invokes.length;
+      await page.keyboard.press("Enter");
+      await page.waitForURL("**/work/devices/firmware");
+      await page.goBack();
+      await page.locator("#dock-tab-tasks").tap();
+      await show({}, words);
+      await link.tap();
+      await page.waitForURL("**/work/devices/firmware");
+      assert.ok(invokes.slice(sent).every(entry => !/backup|stop|start/i.test(entry.id)),
+        JSON.stringify(invokes.slice(sent).map(entry => entry.id)));
+      await page.goBack();
+      await page.locator("#dock-tab-tasks").tap();
+    }
+  }
+  assert.deepEqual(errors, []);
+});
+
+test("a title is a link only where the catalogue has its page and the router opens it", async t => {
+  const {page} = await tasksPage(t, {rows: [], surveys: []});
+  const drawn = await page.evaluate(() => {
+    const root = document.createElement("div");
+    document.body.append(root);
+    const manifest = {stages: [{id: "devices", pages: [{slug: "firmware"}, {slug: "older"}, {slug: "refused"}]}]};
+    const router = {resolve(address) {
+      if (address.endsWith("refused")) throw new Error("Unavailable");
+      return {href: address, fallback: address.endsWith("older") ? "/reform#older" : undefined};
+    }};
+    const at = Date.now() / 1000;
+    const value = ["firmware", "older", "refused", "missing", null]
+      .map(page => ({kind: "work", label: String(page), page}));
+    const show = context => {
+      const dock = CCDock.mount(root, {documentId: "probe", revision: 1, bindings: [], ...context});
+      dock.setStatus({instance: "test", at, revision: 1, jobs: {at, good_for: 30, complete: true, value}});
+      const found = [...root.querySelectorAll("strong")].map(el => [el.textContent,
+        el.closest("a")?.getAttribute("href") || null]);
+      dock.destroy();
+      return found;
+    };
+    return [show({manifest, router}), show({})];
+  });
+  const plain = ["firmware", "older", "refused", "missing", "null"].map(name => [name, null]);
+  assert.deepEqual(drawn, [[["firmware", "/work/devices/firmware"], ["older", "/reform#older"],
+    ...plain.slice(2)], plain]);
+});

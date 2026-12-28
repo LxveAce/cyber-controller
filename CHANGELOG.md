@@ -69,6 +69,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - Removed unavailable shortcuts from the workspace menus and command palette. Drive inputs now points to Drive when sources are unavailable.
 - Macros are checked when they load. A macro whose reply check the app cannot run, such as one that looks ahead, repeats a group by number or is too large, is refused on load with the reason and an example of what to write instead. Valid macros still load.
 - A macro step's reply check reads the last 1,024 characters of the reply and can no longer hold up the rest of the app, however its pattern is written. STOP ALL interrupts the search immediately. Even if the check finishes at the same time, the run ends as stopped. It used to report a reply mismatch.
+- Tasks in the dock names each job, such as "Backup of COM5", and gives every Wi-Fi or Bluetooth survey its run number, so you can tell which one a Stop is for. A title opens the job's page where it has one. Password recovery and tool installs no longer read "Background work". Someone without operator access sees the kind of job but not its port or run.
 - The safety lamp, the status line and the dock follow the app's readings every five seconds, even on a quiet page. If a status reply is lost, the app tries again five seconds later.
 - A second command that needs review is refused while the first still waits for its result. The message names the waiting command.
 - The Wi-Fi analyzer now identifies open networks the same way as the rest of the app.
@@ -80,6 +81,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 - Receiver checks now explain when STOP ALL cancels a check before it starts.
 - In Scanner nodes, you can make a wired board the hub again after unpairing it. Repeated pairing requests from the same board no longer cancel its review. Check board explains when the hub refuses to relay a request.
+- A status update could take the keyboard focus or a tap away from a Stop in Tasks. The list now stays put during a press, and a press never passes to another job.
 - Workspace tables no longer widen the page when you shrink the window or switch panes.
 - The Terminal link to exclude earlier serial lines now focuses the history field even when Help is already open. Reloading keeps that field in focus.
 - If a page clears a command's inputs while the palette or a menu is open, choosing the command now shows the page's instructions for completing it.

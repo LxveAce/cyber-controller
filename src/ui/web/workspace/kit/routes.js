@@ -2200,7 +2200,8 @@
       route: {...route, scope: initial.scope}, trigger, symbol: name => win.CCWorkspaceTokens.symbol(name)});
     composed.update(snapshot);
     views.push(composed);
-    dock = win.CCDock.mount(get("dock"), {...snapshot, pane: route.refs.pane, notices: frame.notices});
+    dock = win.CCDock.mount(get("dock"), {...snapshot, pane: route.refs.pane, manifest: catalog,
+      notices: frame.notices});
     views.push(dock);
     if (typeof frame.setStatus !== "function" || typeof dock.setStatus !== "function") {
       throw new TypeError("The workspace frame and dock must both implement setStatus.");

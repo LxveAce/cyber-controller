@@ -853,6 +853,8 @@
 
   function mount(root, context) {
     const doc = root.ownerDocument;
+    // The catalogue comes once. Later snapshots do not carry it.
+    const {router, manifest} = context;
     const shell = add(root, "section", "", "ws-dock");
     shell.setAttribute("aria-label", "Output dock");
     const handle = splitter(shell);
@@ -976,6 +978,89 @@
         sent && !Object.keys(stop.request || {}).length);
     }
 
+    function pageLink(slug) {
+      const stage = manifest?.stages.find(({pages}) => pages.some(page => page.slug === slug));
+      if (!stage) return null;
+      try {
+        const target = router.resolve("/work/" + stage.id + "/" + slug);
+        return target.fallback || target.href;
+      } catch {
+        return null; // The router refuses an address this app does not open.
+      }
+    }
+
+    function canStop(stop) {
+      const command = stop && snapshot.registry?.commands.find(item => item.id === stop.id);
+      return !!command?.dangerClass.includes("STOP") && !snapshot.registry.reason(stop.id, snapshot);
+    }
+
+    let drawn;
+    let hold;
+    let pressed;
+    const control = event => event.target.closest("a, button");
+
+    // A touch's click is a later event and lands on whatever is under the finger by then. The
+    // rows wait for it, and a click on another control than the press began on does nothing.
+    function holdTasks(delay) {
+      clearTimeout(hold);
+      hold = setTimeout(() => {
+        hold = 0;
+        summaries();
+      }, delay);
+    }
+    panes.tasks.addEventListener("pointerdown", event => {
+      pressed = control(event);
+      if (pressed) holdTasks(1000);
+    });
+    panes.tasks.addEventListener("click", event => {
+      if (event.detail && control(event) !== pressed) {
+        event.preventDefault();
+        event.stopPropagation();
+      } else if (hold) holdTasks(0);
+    }, true);
+
+    function drawTasks(tasks, unknown) {
+      const rows = (tasks || []).map(task =>
+        ({task, href: pageLink(task.page), stoppable: canStop(task.stop)}));
+      const complete = tasks && status.jobs.complete;
+      const note = !rows.length ? (complete ? "No tasks" : unknown)
+        : complete ? "" : "More tasks may be running.";
+      const drawing = JSON.stringify([rows, note]);
+      // Rows that read the same stay, so a poll takes neither the focus nor a press from them.
+      if (drawing !== drawn) {
+        drawn = drawing;
+        stopLines.clear();
+        panes.tasks.replaceChildren();
+        if (note) add(panes.tasks, "div", note);
+        for (const {task, href, stoppable} of rows) {
+          const row = add(panes.tasks, "div", "", "dock-line");
+          const title = href ? add(row, "a") : row;
+          if (href) title.href = href;
+          add(title, "strong", task.label);
+          add(row, "span", task.must_finish ? "Running · Must finish" : "Running");
+          if (task.progress != null) add(row, "span", task.progress + "%");
+          const stop = task.stop;
+          if (!stop) continue;
+          const key = stopKey(stop);
+          if (stoppable) {
+            button(row, "Stop " + task.label, () => {
+              const listed = doc.defaultView.WorkspaceFrame.current(status.jobs, Date.now())
+                ?.some(item => item.stop && stopKey(item.stop) === key);
+              if (listed && canStop(stop)) pressStop(stop);
+            });
+          }
+          // A stop that was pressed keeps its line even when the command list drops its button.
+          const line = add(row, "span");
+          line.setAttribute("role", "status");
+          stopLines.set(key, line);
+        }
+      }
+      for (const [key, line] of stopLines) {
+        const text = stops.get(key)?.text || "";
+        if (line.textContent !== text) line.textContent = text;
+      }
+    }
+
     function setStatus(next) {
       const changed = status?.instance !== next.instance || status.revision !== next.revision;
       // Another run of the app never received the stops this page sent.
@@ -1015,37 +1100,12 @@
       panes.log.replaceChildren();
       if (log?.length) add(panes.log, "pre", log.join("\n"));
       else add(panes.log, "div", log ? "No messages" : unknown("log"));
-      panes.tasks.replaceChildren();
-      if (!tasks || !tasks.length) {
-        add(panes.tasks, "div", tasks && status.jobs.complete ? "No tasks" : unknown("jobs"));
-      } else if (!status.jobs.complete) add(panes.tasks, "div", "More tasks may be running.");
-      stopLines.clear();
       // Only a whole current list shows that a task is gone.
       if (tasks && status.jobs.complete) {
         const listed = new Set(tasks.map(task => task.stop && stopKey(task.stop)));
         for (const key of stops.keys()) if (!listed.has(key)) stops.delete(key);
       }
-      for (const task of tasks || []) {
-        const row = add(panes.tasks, "div", "", "dock-line");
-        add(row, "strong", task.label);
-        add(row, "span", task.must_finish ? "Running · Must finish" : "Running");
-        if (task.progress != null) add(row, "span", task.progress + "%");
-        const stop = task.stop;
-        const command = stop && snapshot.registry?.commands.find(item => item.id === stop.id);
-        if (command?.dangerClass.includes("STOP") && !snapshot.registry.reason(stop.id, snapshot)) {
-          button(row, "Stop " + task.label, () => {
-            if (tasks === doc.defaultView.WorkspaceFrame.current(status.jobs, Date.now())) {
-              pressStop(stop);
-            }
-          });
-        }
-        // A stop that was pressed keeps its line even when the command list drops its button.
-        if (stop) {
-          const line = add(row, "span", stops.get(stopKey(stop))?.text || "");
-          line.setAttribute("role", "status");
-          stopLines.set(stopKey(stop), line);
-        }
-      }
+      if (!hold) drawTasks(tasks, unknown("jobs"));
       if (!context.notices) notices.draw(status?.alerts, !!status && !alerts);
     }
 
@@ -1162,6 +1222,7 @@
       },
       destroy() {
         clearTimeout(expiry);
+        clearTimeout(hold);
         notices.unsubscribe?.();
         doc.removeEventListener("openDock", openDock);
         terminalPane.invalidate();
