@@ -817,7 +817,7 @@ def test_a_restart_hands_the_update_over_once_and_the_close_hold_decides(home, r
                              "waiting": True, "work": [{
                                  "kind": "flash", "target": "PORT-A", "phase": "writing",
                                  "consequence": "The board may be left without working firmware.",
-                                 "stoppable": False, "relation": "on"}]}
+                                 "stoppable": False, "relation": "on", "job": ""}]}
     assert (hold.begun, hold.safe_calls) == (1, 0)
     assert started(rig)[-1] == ("update_handed_over", {"ip": "127.0.0.1", "tag": TAG})
     hold.free.set()
