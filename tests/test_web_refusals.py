@@ -902,7 +902,7 @@ def test_refusals(tmp_path, monkeypatch):
     assert FIELD <= BY_NAME.keys()
     assert Counter(r.admission for r in ROUTES if r.admission) == {"uploads": 5, "scans": 2, "macros": 1}
     assert Counter(r.token for r in ROUTES if r.token) == {
-        "header or body": 181, "header": 20, "header or body, after the place": 1}
+        "header or body": 180, "header": 21, "header or body, after the place": 1}
 
 
 def test_wrong_changes(tmp_path, monkeypatch):
