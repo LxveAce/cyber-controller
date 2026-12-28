@@ -333,7 +333,7 @@ def _review(call, request):
     return "\n".join(_chosen(call, request).says)
 
 
-def _save_drive(field, drive, record):
+def _save_drive(field, drive, record, stopped):
     # Drive releases inputs even on a write failure. Flush while they are
     # still attached, and refuse the switch if the recorder kept a retry batch.
     recorder = DriveRecorder.active(field.service("drive_store"), record)
@@ -345,6 +345,8 @@ def _save_drive(field, drive, record):
     # The local stop path saves without offering files to an upload queue.
     drive.cancel_all()
     if recorder.session.state != "stopped":
+        if stopped():
+            return "Final save failed. Drive interrupted. Check recovery in Drive."
         try:
             drive.resume(record)
         except (OSError, RuntimeError, ValueError):
@@ -368,10 +370,12 @@ def start(call, request: Inputs) -> Started:
         if call.stopped():
             raise Refused("conflict", safety.STOPPED_FIRST.format("survey"))
         if chosen.drive:
-            failure = _save_drive(field, drive, chosen.drive)
+            failure = _save_drive(field, drive, chosen.drive, call.stopped)
             if failure:
                 raise Refused("conflict", failure)
-        said = survey.admit(chosen.plan)
+            if call.stopped():
+                raise Refused("conflict", safety.STOPPED_FIRST.format("survey"))
+        said = survey.admit(chosen.plan, call.stopped)
         if not said["ok"]:
             raise Refused("unavailable" if said["reason"] == CLOSING else "conflict", said["reason"])
     if not survey.settled(said["id"])["ok"]:

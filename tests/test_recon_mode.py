@@ -408,6 +408,51 @@ def test_stop_all_is_named_even_when_a_source_was_told_first(ctx, recon):
     assert not recon.running() and recon.state()["why"] == "stop_all"
 
 
+def test_a_stop_all_before_the_admission_refuses_the_start(ctx, recon):
+    stopped = ctx.admit()
+    ctx.stops += 1
+
+    answer = recon.admit(BOARD, stopped)
+
+    assert answer == {"ok": False, "id": "", "reason": (
+        "STOP ALL was pressed before this survey could start. It was not started and sent nothing.")}
+    assert recon.state()["id"] == "" and not recon.running()
+    assert not ctx.services["boards"].running()
+
+
+def test_a_stop_all_while_the_survey_is_made_refuses_the_start(ctx, recon, monkeypatch):
+    build = engine._Boards
+
+    def pressed(*args):
+        ctx.stops += 1
+        return build(*args)
+
+    monkeypatch.setattr(engine, "_Boards", pressed)
+
+    assert recon.start(BOARD)["reason"].startswith("STOP ALL was pressed")
+    assert not recon.running() and not ctx.services["boards"].running()
+
+
+def test_a_stop_all_between_two_sources_starts_no_more(ctx, recon, monkeypatch):
+    begin = engine._Boards.start
+
+    def pressed(source):
+        looks = begin(source)
+        # The count goes up first. Each service, this one too, is told only after that.
+        ctx.stops += 1
+        return looks
+
+    monkeypatch.setattr(engine._Boards, "start", pressed)
+
+    recon.start(Plan(hostradio=RADIOS, boards=("COM7",)))
+
+    until(lambda: not recon.running())
+    state = recon.state()
+    assert state["why"] == "stop_all"
+    assert ctx.radios.lookups == 0 and not ctx.services["hostradio"].running()
+    assert not ctx.services["boards"].running()
+
+
 def test_a_closed_engine_starts_nothing(ctx, recon):
     recon.start(BOARD)
     recon.close()

@@ -13,7 +13,7 @@ from hashlib import blake2s
 from math import asin, cos, radians, sin, sqrt
 from secrets import token_bytes
 
-from src.core import install
+from src.core import install, safety
 from src.core.field.alert import Alert
 from src.core.field.files import BoundedTable, LiveRing
 from src.core.field.geo import freshness
@@ -445,7 +445,7 @@ class _Survey:
     """One survey from its admission on. `state`, `rows` and the counts are read and changed
     under the engine's lock. Only its own thread calls into a source."""
 
-    def __init__(self, ctx, id, plan, settings, previous):
+    def __init__(self, ctx, id, plan, settings, previous, stopped):
         self.id = id
         self.plan = plan
         self.settings = settings
@@ -455,7 +455,7 @@ class _Survey:
         self.limit = None
         self.why = ""
         self.halt = threading.Event()
-        self.stopped = ctx.admit()
+        self.stopped = stopped
         self.sources = []
         if plan.detectors:
             self.sources.append(_Detectors(ctx, plan.detectors))
@@ -541,9 +541,11 @@ class ReconMode:
         said = self.admit(plan)
         return self.settled(said["id"]) if said["ok"] else said
 
-    def admit(self, plan: Plan) -> dict:
+    def admit(self, plan: Plan, stopped=None) -> dict:
         """Take the plan and start its thread. A caller that holds a lock for the admission
-        frees it before it waits in `settled`."""
+        frees it before it waits in `settled`. *stopped* says whether STOP ALL was pressed since
+        the caller was asked, so that work done before this call hides no press."""
+        stopped = stopped or self._ctx.admit()
         if self._drive_running():
             return _no("Stop and save the drive before starting Recon.")
         loaded = self._ctx.load_settings()
@@ -553,9 +555,13 @@ class ReconMode:
                 return _no("The application is closing.")
             if self.running():
                 return _no(BUSY)
-            survey = _Survey(self._ctx, self._new_id(plan.full_log), plan, settings, self._survey)
+            survey = _Survey(self._ctx, self._new_id(plan.full_log), plan, settings, self._survey,
+                             stopped)
             if not survey.inputs:
                 return _no("Choose at least one input.")
+            # STOP ALL tells a survey that is there. This one is not there yet.
+            if stopped():
+                return _no(safety.STOPPED_FIRST.format("survey"))
             survey.worker = threading.Thread(target=self._run, args=(survey,),
                                              name="recon-survey", daemon=True)
             survey.worker.start()
@@ -584,6 +590,9 @@ class ReconMode:
                 subscriptions.append(self._ctx.hub.subscribe(
                     channel, lambda item, channel=channel: self._offer(survey, channel, item)))
             for source in survey.sources:
+                # The count of STOP ALL goes up before the services are told one by one.
+                if survey.stopped():
+                    self._ask(survey, "stop_all")
                 if survey.halt.is_set():
                     break
                 self._settle(survey, self._asked(source, source.start, "refused",

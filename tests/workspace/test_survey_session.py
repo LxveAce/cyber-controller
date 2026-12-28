@@ -24,6 +24,7 @@ from src.core.alerts.dragon import DragonLink
 from src.core.alerts.drive_watch import DriveWatch
 from src.core.alerts.recon import ReconMode
 from src.core.drive.board_feed import BoardSource
+from src.core.drive.recorder import DriveRecorder
 from src.core.drive.service import DriveService
 from src.core.drive.store import SessionStore
 from src.core.field.geo import Fix
@@ -394,6 +395,53 @@ def test_late_save_failure_restores_the_same_drive(desk):
     assert desk.boards.running() and not desk.engine.running()
     desk.hear(2, name="")
     until(lambda: desk.drive.state()["counts"]["ble"] == 2)
+
+
+@contextmanager
+def stop_all_in_the_save(desk):
+    save = DriveRecorder.checkpoint
+
+    def pressed(recorder):
+        save(recorder)
+        desk.field.ask_to_stop()
+
+    with patch.object(DriveRecorder, "checkpoint", pressed):
+        yield
+
+
+def test_a_stop_all_during_the_drive_save_starts_no_survey(desk):
+    record = desk.drives()
+    desk.hear(1, name="")
+    with stop_all_in_the_save(desk), patch.object(desk.engine, "admit") as admit:
+        failed = desk.bench.send(START, **form(**SWITCH))
+    assert failed.reason.startswith("STOP ALL was pressed before this survey could start.")
+    admit.assert_not_called()
+    assert desk.store.load(record).state == "stopped"
+    until(lambda: not desk.drive.running() and not desk.boards.running())
+
+
+def test_a_stop_all_between_the_save_and_the_admission_starts_no_survey(desk):
+    desk.drives()
+    admit = desk.engine.admit
+
+    def pressed(*args):
+        desk.field.ask_to_stop()
+        return admit(*args)
+
+    with patch.object(desk.engine, "admit", pressed):
+        failed = desk.bench.send(START, **form(**SWITCH))
+    assert failed.reason.startswith("STOP ALL was pressed before this survey could start.")
+    assert not desk.engine.running() and not desk.boards.running()
+
+
+def test_a_stop_all_during_a_save_that_fails_leaves_the_drive_stopped(desk):
+    desk.drives()
+    desk.hear(1, name="")
+    with stop_all_in_the_save(desk), saving_fails("stopped"):
+        failed = desk.bench.send(START, **form(**SWITCH))
+    assert failed.reason == "Final save failed. Drive interrupted. Check recovery in Drive."
+    until(lambda: not desk.drive.running() and not desk.boards.running())
+    assert not desk.engine.running()
 
 
 def test_detector_only_and_external_feed_ownership(desk):
