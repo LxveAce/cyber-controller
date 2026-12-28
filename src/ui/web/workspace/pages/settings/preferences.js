@@ -23,19 +23,16 @@
     return commands.createRegistry({ version, commands: items, revision: "preferences-v1", disabled: {} }, {
       pages: [slug], contexts: ["document", slug], roles: ["operator", "viewer"],
       capabilities: ["localOnly", "madeHere"],
-      handlers: ["preferences.reset"]
+      handlers: []
     });
   }
 
-  function validReply(reply, reset) {
+  function validReply(reply) {
     const s = reply?.settings;
     if (reply?.ok !== true || !s || (reply.run_only !== undefined && typeof reply.run_only !== "boolean") ||
         typeof s.security?.secure_container !== "boolean" ||
         !Object.keys(warnings).every(key => typeof s.safety?.[key] === "boolean")) return false;
-    if (!reset) return reply.reset !== true;
-    return reply.reset === true && Array.isArray(reply.removed) && reply.removed.length <= 64 &&
-      reply.removed.every(name => typeof name === "string") &&
-      Number.isSafeInteger(reply.removed_more) && reply.removed_more >= 0;
+    return reply.reset !== true;
   }
 
   function confirmsChanges(settings, changes) {
@@ -68,19 +65,13 @@
   }
 
   function render(host, context) {
-    const { registry, documentId, revision } = context;
+    const { revision } = context;
     const doc = host.ownerDocument;
-    const access = { ...context, context: context.context || "document" };
-    const reason = () => registry.reason("preferences.reset", access);
+    const reason = () => context.role === "operator" && context.capabilities?.madeHere &&
+      context.capabilities.localOnly && ["browser", "webview", "qtwebengine"].includes(context.host)
+      ? "" : "Use Preferences on this computer as an operator with remote access off.";
     const life = new AbortController();
     const { signal } = life;
-    function resolveReset() {
-      const id = "preferences.reset";
-      const item = registry.resolve({ id, documentId, revision, registryRevision: registry.revision, request: {} }, access);
-      if (item.page !== "preferences" || item.handler !== id) throw Error("Wrong command.");
-      return item;
-    }
-
     function add(parent, tag, text = "", className = "") {
       const node = doc.createElement(tag);
       node.textContent = text;
@@ -167,28 +158,14 @@
       return node;
     }
 
-    function action(parent, key, click) {
-      const item = registry.commands.find(entry => entry.id === "preferences." + key);
-      const node = button(parent, item?.menuPath.at(-1) || key, () => {
-        if (!reason()) click();
-      });
-      if (reason()) {
-        node.disabled = true;
-        node.setAttribute("aria-description", reason());
-      }
-      return node;
-    }
-
     const review = group(page, "Review saved choices");
     const toolbar = add(review, "div", "", "pref-actions");
     const saveLabel = "Save Settings · WRITES · ADMIN";
-    const save = button(toolbar, saveLabel, () => confirmChange(false));
+    const save = button(toolbar, saveLabel, confirmChange);
     const discard = button(toolbar, "Discard Changes", () => {
       fill(saved);
       show("Edits discarded.");
     });
-    const reset = action(toolbar, "reset", () => confirmChange(true));
-    reset.className = "ws-danger";
     const retry = button(toolbar, "Retry loading", () => exchange());
     toolbar.append(status);
     const recovery = note(review, "Check these values before saving. Defaults can replace choices from a damaged file.");
@@ -240,15 +217,12 @@
       phase = next;
       form.disabled = next !== "ready" || !!reason();
       save.disabled = form.disabled || !context.csrf || !context.stopAll;
-      reset.disabled = next !== "ready" || !!reason() || !context.csrf || !context.stopAll;
       discard.disabled = form.disabled || !!reason();
       retry.hidden = !["unavailable", "uncertain"].includes(next);
       retry.textContent = next === "uncertain" ? "Reload saved settings" : "Retry loading";
       retry.disabled = retry.hidden;
-      if (next === "ready") {
-        for (const node of [save, reset]) {
-          if (node.disabled) node.setAttribute("aria-description", reason() || "Reopen the workspace to make changes.");
-        }
+      if (next === "ready" && save.disabled) {
+        save.setAttribute("aria-description", reason() || "Reopen the workspace to make changes.");
       }
     }
 
@@ -281,14 +255,12 @@
       return { changes: JSON.stringify(body), lines };
     }
 
-    function confirmChange(isReset) {
+    function confirmChange() {
       if (phase !== "ready" || dialog) return;
-      const key = isReset ? "reset" : "save";
       const { changes, lines } = draft();
-      if (!isReset && !lines.length) return show("No changes to save.");
+      if (!lines.length) return show("No changes to save.");
       if (reason()) return deny();
-      const item = isReset ? resolveReset() : null;
-      const title = isReset ? "Reset settings to defaults?" : "Save Settings?";
+      const title = "Save Settings?";
       const panel = dialog = add(page, "dialog");
       panel.setAttribute("aria-label", title);
       panel.oncancel = event => {
@@ -301,40 +273,29 @@
         dismiss();
         context.stopAll();
       }).className = "emergency";
-      const danger = item ? item.dangerClass.join(" · ") : "WRITES · ADMIN";
-      add(panel, "p", danger + " · This computer · Revision " + revision, "ws-danger");
-      if (isReset) {
-        add(panel, "p", "This clears the WiGLE token, WDG Wars token, Wardrift key, RuView address and RuView token. You may lose keys and tokens without a separate copy.");
-        add(panel, "p", "It resets the GPS service address, Nmap path, tshark program selection, " +
-          "SDR program paths, Aircraft decoder folder, handheld log import folder, custom vault " +
-          "location and BlueJammer control-map path.");
-        add(panel, "p", "Saved choices, extra settings and unsaved edits will be lost. Files and remote recordings remain.");
-      } else {
-        const list = add(panel, "ul");
-        for (const line of lines) add(list, "li", line);
-        for (const [id, node] of Object.entries(switches)) {
-          if (node.checked !== saved.safety[id] && node.checked) add(panel, "p", warnings[id][1], "ws-warning");
-        }
+      add(panel, "p", "WRITES · ADMIN · This computer · Revision " + revision, "ws-danger");
+      const list = add(panel, "ul");
+      for (const line of lines) add(list, "li", line);
+      for (const [id, node] of Object.entries(switches)) {
+        if (node.checked !== saved.safety[id] && node.checked) add(panel, "p", warnings[id][1], "ws-warning");
       }
       const buttons = add(panel, "div", "", "pref-actions");
       button(buttons, "Cancel", dismiss).autofocus = true;
-      button(buttons, item ? item.menuPath.at(-1) : saveLabel, () => {
+      button(buttons, saveLabel, () => {
         if (dialog !== panel || !panel.open) return;
         dismiss();
         if (phase !== "ready" || draft().changes !== changes || reason()) {
           return show("Choices changed. Review them again.", true);
         }
-        if (isReset) resolveReset();
-        exchange(key, isReset ? JSON.stringify({ reset: true }) : changes);
+        exchange(changes);
       });
       panel.showModal();
     }
 
-    async function exchange(key, body) {
-      const resetRequest = key === "reset";
+    async function exchange(body) {
       if (!body && reason()) return deny();
       lock("busy");
-      show(!body ? "Loading settings…" : resetRequest ? "Resetting settings…" : "Saving settings…");
+      show(!body ? "Loading settings…" : "Saving settings…");
       const init = { method: "GET", credentials: "same-origin", cache: "no-store", redirect: "error", signal };
       if (body) {
         init.method = "POST";
@@ -356,21 +317,15 @@
         }
         const reply = await response.json();
         if (signal.aborted) return;
-        if (!response.ok || !validReply(reply, resetRequest)) throw Error();
-        if (key === "save" && !confirmsChanges(reply.settings, JSON.parse(body))) throw Error();
+        if (!response.ok || !validReply(reply)) throw Error();
+        if (body && !confirmsChanges(reply.settings, JSON.parse(body))) throw Error();
         saved = reply.settings;
         rejected = new Set(reply.rejected || []);
         runOnly = reply.run_only === true || reply.recovery?.state === "run_only";
         fill(saved);
         lock("ready");
-        let result = !body ? "Settings loaded." : resetRequest ? "Settings reset." : "Settings saved.";
-        if (reply.run_only) result = resetRequest ? "Reset for this run only." : "Changes were not written to disk.";
-        if (resetRequest) {
-          const fields = reply.removed.map(name => name.endsWith(".folder") ? "Saved folder location" : name);
-          result += fields.length ? " Fields reset or removed · " + fields.join(", ") :
-            " No saved fields changed.";
-          if (reply.removed_more) result += " Plus " + reply.removed_more + " more.";
-        }
+        let result = body ? "Settings saved." : "Settings loaded.";
+        if (reply.run_only) result = "Changes were not written to disk.";
         const notice = [reply.recovery?.message || reply.problem, reply.invalid].filter(Boolean).join(" ");
         recovery.textContent = notice ||
           "Check these values before saving. Defaults can replace choices from a damaged file.";

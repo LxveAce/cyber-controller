@@ -21,43 +21,19 @@ const settings = {
   vault: { dir: "sample/archive" }, updates: { enabled: true }
 };
 
-test("Preferences uses the Settings route and checks the operator, host and local access", () => {
+test("the standalone form leaves Reset to the reviewed workspace panel", () => {
   const stage = routes.stages.find(group => group.id === "settings");
   assert.equal(stage.pages.find(page => page.slug === manifest.slug).label, "Preferences");
-  const registry = preferences.createRegistry(manifest);
-  const here = { role: "operator", host: "browser", context: "document",
-    capabilities: { localOnly: true, madeHere: true, picker: true } };
-  for (const command of registry.commands) {
-    assert.equal(command.handler, command.id);
-    assert.ok(registry.reason(command.id, { ...here, role: "guest" }));
-    assert.ok(registry.reason(command.id, { ...here, host: "unknown" }));
-  }
-  for (const host of ["browser", "webview", "qtwebengine"]) {
-    const current = { ...here, host };
-    assert.equal(registry.reason("preferences.reset", current), null);
-    assert.ok(registry.reason("preferences.reset", { ...current, role: "viewer" }));
-    assert.ok(!registry.commands.some(command => ["preferences.save", "preferences.discard"].includes(command.id)));
-    for (const key of ["localOnly", "madeHere"]) {
-      const capabilities = { ...here.capabilities, [key]: false };
-      assert.ok(registry.reason("preferences.reset", { ...current, capabilities }));
-    }
-    assert.ok(!registry.commands.some(command => command.id === "preferences.browse"));
-  }
-  const reset = registry.commands.find(command => command.id === "preferences.reset");
-  assert.ok(reset.dangerClass.includes("ERASES"));
-  assert.equal(reset.confirmation, "required");
+  assert.deepEqual(preferences.createRegistry(manifest).commands, []);
 });
 
-test("partial replies, unconfirmed resets and invalid removal counts cannot replace a draft", () => {
+test("partial replies and unexpected resets cannot replace a draft", () => {
   const reply = { ok: true, settings };
-  const reset = { ...reply, reset: true, removed: ["serial.default_port"], removed_more: 0 };
-  assert.ok(preferences.validReply(reply, false));
-  assert.ok(preferences.validReply(reset, true));
-  assert.equal(preferences.validReply(reply, true), false);
-  for (const bad of [null, { ...reset, removed_more: -1 }, { ...reset, removed: Array(65).fill("x") },
-    { ...reset, settings: { ...settings, security: {} } }, { ...reset, run_only: "false" },
-    { ...reset, settings: { ...settings, safety: { ...settings.safety, confirm_dangerous: 0 } } }]) {
-    assert.equal(preferences.validReply(bad, true), false);
+  assert.ok(preferences.validReply(reply));
+  for (const bad of [null, { ...reply, reset: true, removed: [], removed_more: 0 },
+    { ...reply, settings: { ...settings, security: {} } }, { ...reply, run_only: "false" },
+    { ...reply, settings: { ...settings, safety: { ...settings.safety, confirm_dangerous: 0 } } }]) {
+    assert.equal(preferences.validReply(bad), false);
   }
 });
 
@@ -174,7 +150,7 @@ test("keyboard, review, access and stale replies in the offline shell", async t 
     const focused = el => el.evaluate(node => node === document.activeElement);
     const posts = () => page.evaluate(() => calls.filter(call => call.method === "POST"));
     const press = key => page.keyboard.press(key);
-    const reset = button(/^Reset to Defaults/);
+    assert.equal(await root.getByRole("button", {name: /Reset/}).count(), 0);
     const save = button(/^Save Settings/);
     await bounds(page);
     assert.ok(await root.evaluate(node => {
@@ -201,15 +177,15 @@ test("keyboard, review, access and stale replies in the offline shell", async t 
     await field("Touch-friendly controls").check();
     await page.setViewportSize({ width: 512, height: 384 });
     await bounds(page);
-    await reset.focus();
+    await arrival.check();
+    await save.focus();
     await press("Enter");
     assert.ok(await focused(button(/^Cancel$/)));
-    assert.match(await dialog.innerText(), /Wardrift key/);
-    assert.match(await dialog.innerText(), /handheld log import folder/);
-    assert.match(await dialog.innerText(), /ERASES/);
+    assert.match(await dialog.innerText(), /Connect boards when they arrive/);
+    assert.match(await dialog.innerText(), /WRITES/);
     await bounds(page);
     await press("Escape");
-    assert.ok(await focused(reset));
+    assert.ok(await focused(save));
     await press("Enter");
     await press("Control+Shift+F12");
     assert.equal(await dialog.count(), 0);
@@ -232,27 +208,22 @@ test("keyboard, review, access and stale replies in the offline shell", async t 
     await root.getByText(/until the app closes/).first().waitFor();
     assert.deepEqual(await posts(), [{ method: "POST", url: "/api/settings", csrf: "sample",
       body: { safety: { connect_on_arrival: true } } }]);
-    await reset.click();
-    await dialog.getByRole("button", { name: /^Reset to Defaults/ }).click();
-    assert.deepEqual((await posts())[1].body, { reset: true });
+    await arrival.uncheck();
+    await save.click();
+    await page.evaluate(() => {
+      window.respond = () => Response.json({ ok: true, reset: true, removed_more: 0,
+        removed: ["serial.default_baud"], settings: sample.settings });
+    });
+    await dialog.getByRole("button", { name: /^Save Settings/ }).click();
     await root.getByText(/unknown/i).first().waitFor();
-    assert.ok(await arrival.isChecked());
-    assert.ok(await reset.isDisabled());
+    assert.ok(!await arrival.isChecked());
+    assert.ok(await save.isDisabled());
     await page.evaluate(() => {
       window.respond = () => Response.json({ ok: true, settings: sample.settings });
     });
     await button(/Reload saved settings/).click();
-    await reset.click();
-    await page.evaluate(() => {
-      window.respond = () => Response.json({ ok: true, reset: true, removed_more: 2,
-        removed: ["serial.default_baud", "sample_import.folder"], settings: sample.settings });
-    });
-    await dialog.getByRole("button", { name: /^Reset to Defaults/ }).click();
-    const result = root.getByText(/serial.default_baud/).first();
-    await result.waitFor();
-    assert.match(await result.innerText(), /Saved folder location/);
-    assert.doesNotMatch(await result.innerText(), /sample_import/);
-    assert.equal((await posts()).length, 3);
+    await save.waitFor();
+    assert.equal((await posts()).length, 2);
     await page.evaluate(() => {
       window.respond = () => Response.json({ ok: true, settings: sample.settings });
     });

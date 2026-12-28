@@ -128,7 +128,7 @@ def test_runtime_change_after_confirmation_opens_no_fence(workspace):
 
 def test_run_only_settings_and_browser_refuse_close(workspace):
     invoke, runtime, _, _, closed = workspace
-    with patch.dict(settings._PENDING_EDITS, {paths.file("settings"): ({}, False)}):
+    with patch.dict(settings._PENDING_EDITS, {paths.file("settings"): settings._Pending()}):
         plan = invoke().json["result"]
         assert "settings" in str(plan["blocked"]).lower()
         assert invoke(plan["proof"]).status_code == 409

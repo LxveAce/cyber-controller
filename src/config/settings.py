@@ -111,8 +111,22 @@ _NOT_TO_WRITE: dict[Path, str] = {}
 #: The last raw object read or committed. Never save a view padded with defaults.
 _LAST_SETTINGS: dict[Path, dict[str, Any]] = {}
 
-#: Edits made while a file was refused, and whether they replace its saved values.
-_PENDING_EDITS: dict[Path, tuple[dict[str, Any], bool]] = {}
+
+@dataclass
+class _Pending:
+    changes: dict[str, Any] = dataclass_field(default_factory=dict)
+    replace: bool = False
+    # Until a failed replacement can be checked, only later edits are owed in both outcomes.
+    if_reset_saved: tuple[bytes, dict[str, Any]] | None = None
+
+    def add(self, changes: dict[str, Any]) -> None:
+        self.changes = _deep_merge(self.changes, copy.deepcopy(changes), pending=True)
+        if self.if_reset_saved is not None:
+            expected, later = self.if_reset_saved
+            self.if_reset_saved = expected, _deep_merge(later, copy.deepcopy(changes), pending=True)
+
+
+_PENDING_EDITS: dict[Path, _Pending] = {}
 
 # A later refusal to read the file does not undo a completed write.
 _WRITTEN: set[Path] = set()
@@ -201,8 +215,8 @@ def _with_edits(settings_file: Path, *, preserve_saved: bool = False) -> dict[st
     raw = settled(_LAST_SETTINGS.get(settings_file, {}))
     if settings_file not in _PENDING_EDITS:
         return raw
-    changes, reset = _PENDING_EDITS[settings_file]
-    return _deep_merge({} if reset and not preserve_saved else raw, changes)
+    edits = _PENDING_EDITS[settings_file]
+    return _deep_merge({} if edits.replace and not preserve_saved else raw, edits.changes)
 
 
 def _reading(settings_file: Path) -> Reading:
@@ -211,7 +225,7 @@ def _reading(settings_file: Path) -> Reading:
     saved = set()
     digests = {}
     refused = settings_file in _NOT_TO_WRITE
-    known = _PENDING_EDITS.get(settings_file, ({}, False))[0] if refused else raw
+    known = _PENDING_EDITS.get(settings_file, _Pending()).changes if refused else raw
     for row in SETTINGS:
         fields = raw.get(row.section, {}) if row.section else raw
         if not isinstance(fields, dict):
@@ -260,6 +274,14 @@ def read_settings() -> Reading:
                 saved = None if _set_aside() else _REFUSED
         if saved is not _REFUSED:
             _NOT_TO_WRITE.pop(settings_file, None)
+            edits = _PENDING_EDITS.get(settings_file)
+            if edits and edits.if_reset_saved is not None:
+                expected, later = edits.if_reset_saved
+                edits.if_reset_saved = None
+                if isinstance(saved, dict) and _digest(saved) == expected:
+                    _remember_write(settings_file, saved)
+                    if later:
+                        _PENDING_EDITS[settings_file] = _Pending(later)
             _LAST_SETTINGS[settings_file] = saved or {}
         return _reading(settings_file)
 
@@ -376,9 +398,9 @@ def patch_settings(changes: dict[str, Any], *, follow: Iterable[str] = (),
         if settings_file in _NOT_TO_WRITE:
             if following:
                 raise SettingsHeld("The settings file could not be opened. Try again.")
-            previous, previous_reset = _PENDING_EDITS.get(settings_file, ({}, False))
-            held = _deep_merge({} if reset else previous, copy.deepcopy(changes), pending=True)
-            _PENDING_EDITS[settings_file] = (held, reset or previous_reset)
+            edits = _Pending(replace=True) if reset else _PENDING_EDITS.get(settings_file, _Pending())
+            edits.add(changes)
+            _PENDING_EDITS[settings_file] = edits
         else:
             raw = {} if reset else _with_edits(settings_file)
             committed = _deep_merge(raw, changes, follow=following)
@@ -423,13 +445,15 @@ def _reset_rows(raw: dict[str, Any]) -> tuple[Setting, ...]:
     return tuple(rows)
 
 
-def _reset_input(path: Path) -> dict[str, Any]:
+def _reset_input(path: Path) -> tuple[dict[str, Any], tuple[Setting, ...], bytes]:
+    saved = _LAST_SETTINGS.get(path, {})
     if path in _PENDING_EDITS:
         # A pending edit could conceal a malformed section on disk or vice versa.
-        _reset_rows(_LAST_SETTINGS.get(path, {}))
-        _reset_rows(_PENDING_EDITS[path][0])
-    # A replacement held during a refusal must not hide saved keys from a reset.
-    return _with_edits(path, preserve_saved=True)
+        _reset_rows(saved)
+        _reset_rows(_PENDING_EDITS[path].changes)
+    raw = _with_edits(path, preserve_saved=True)
+    # A held edit can mask a newer key on disk. Bind the review to both versions.
+    return raw, _reset_rows(raw), _digest((saved, raw))
 
 
 def reset_state() -> bytes:
@@ -439,9 +463,8 @@ def reset_state() -> bytes:
         path = paths.file("settings")
         if path in _NOT_TO_WRITE:
             raise SettingsHeld(RESET_HELD)
-        raw = _reset_input(path)
-        _reset_rows(raw)
-        return _digest(raw)
+        _, _, state = _reset_input(path)
+        return state
 
 
 def _hold_reset(path: Path, rows: tuple[Setting, ...]) -> None:
@@ -449,10 +472,10 @@ def _hold_reset(path: Path, rows: tuple[Setting, ...]) -> None:
     if path in _LAST_SETTINGS:
         _LAST_SETTINGS[path] = _deep_merge(settled(_LAST_SETTINGS[path]), {}, follow=rows)
     if path in _PENDING_EDITS:
-        edits, _ = _PENDING_EDITS.pop(path)
-        kept = _deep_merge(edits, {}, follow=rows)
+        edits = _PENDING_EDITS.pop(path)
+        kept = _deep_merge(edits.changes, {}, follow=rows)
         if kept:
-            _PENDING_EDITS[path] = kept, False
+            _PENDING_EDITS[path] = _Pending(kept)
     _WRITTEN.discard(path)
 
 
@@ -471,6 +494,8 @@ def _commit_reset(path: Path, committed: dict[str, Any]) -> None:
                 raise ResetFailed() from None
             if _digest(after) == _digest(committed):
                 _remember_write(path, committed)
+        elif after is _REFUSED and path in _PENDING_EDITS:
+            _PENDING_EDITS[path].if_reset_saved = _digest(committed), {}
         raise
 
 
@@ -481,15 +506,14 @@ def reset_settings(
     with _WRITE_LOCK:
         current = load_settings()
         path = paths.file("settings")
-        raw = _reset_input(path)
-        rows = _reset_rows(raw)
+        raw, rows, state = _reset_input(path)
         if path in _NOT_TO_WRITE:
             if check is not None:
                 raise SettingsHeld(RESET_HELD)
             _hold_reset(path, rows)
         else:
             if check is not None:
-                check(_digest(raw))
+                check(state)
             if not rows and path not in _PENDING_EDITS and not older(_LAST_SETTINGS[path]):
                 return current, [], 0
             _commit_reset(path, _deep_merge(raw, {}, follow=rows))

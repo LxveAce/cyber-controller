@@ -4,6 +4,7 @@
 # frozen build import them by these names.
 DECLARED = (
     "calculator", "machine_settings", "specimen", "update_upkeep", "update_install", "upload_keys",
+    "reset_settings",
     "readiness", "drivefiles", "positioning", "scanner_nodes", "scanner_boards", "notices",
     "problemreport", "boardfiles", "meshradio", "usb_listener", "flippercare", "logimport", "receiverprograms",
 )

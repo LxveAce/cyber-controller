@@ -127,3 +127,16 @@
 }
 .preferences dialog .pref-actions:last-child { justify-content: end; }
 .preferences dialog ul { margin: 0; padding-inline-start: var(--ws-list-indent); }
+
+body:has([data-command="preferences.reset"]) > dialog > pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+body:has([data-command="preferences.reset"]) > dialog > pre:first-of-type {
+  max-block-size: max(8em, calc(100dvh - 12em));
+  overflow-y: auto;
+  font: inherit;
+  line-height: 1.35;
+}
