@@ -209,7 +209,6 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - Drive refuses a survey download if every saved row it needs is unreadable. A drive with no rows still exports normally.
 - Recovery reads valid rows from a damaged drive journal, reports unreadable rows and keeps the original journal in a local .bak file.
 - STOP ALL now prevents pending LoRa messages, Wi-Fi sweeps, board commands and board scans from starting. You can still send a stop or disarm a board. A line of one to three Ctrl+C presses goes out without a line ending.
-- A stop for one board, such as a disarm, a typed stop command or Stop checked devices, now cancels commands, arm steps and rule actions still waiting for that board's port. They used to go out once the port was free, even after the stop. STOP ALL cancels waiting arm steps too. Neither cancels another stop or a disarm that is waiting.
 - When the app cannot confirm that a flash tool exited, the result now says the board's contents are unknown and warns if the tool may still hold the port.
 - Settings names unreadable choices and uses their defaults. If the encryption choice is damaged, new macros require the access gate until you choose again.
 - Reset settings now warns that it clears alert lists, the drive ignore list and LoRa networks. It also tells you that your Bluetooth history storage choice stays.
