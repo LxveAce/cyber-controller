@@ -40,8 +40,8 @@ def _kind(product):
 
 
 def _row(port, bus, address, product, serial):
-    product = product.strip().upper()[:64]
-    return {"port": port, "bus": bus, "address": address, "product": product,
+    product = product.strip().upper()
+    return {"port": port, "bus": bus, "address": address, "product": product[:64],
             "serial": serial.strip()[:32], "kind": _kind(product)}
 
 
