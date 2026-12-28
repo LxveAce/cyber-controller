@@ -29,6 +29,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -1312,10 +1313,28 @@ class _Neighbour(ctypes.Structure):
                 ("flags", ctypes.c_ubyte), ("reached", ctypes.c_uint32)]
 
 
-def _hardware_address(admin_ip: str, source: str, api=None) -> Optional[str]:
-    if os.name != "nt":
-        from src.core.recon.neighbours import read_neighbours
-        return read_neighbours().get(admin_ip)
+def _linux_hardware_address(admin_ip: str, adapter: str) -> Optional[str]:
+    """Linux keeps the address of a device that has gone, and marks it REACHABLE only after an
+    answer. A packet to an old entry starts the check, which waits 5 seconds before it asks."""
+    try:
+        socket.create_connection((admin_ip, 80), timeout=2).close()
+    except OSError:
+        pass
+    for _ in range(10):
+        entry = subprocess.run(["ip", "-4", "neigh", "show", "to", admin_ip, "dev", adapter],
+                               capture_output=True, text=True, timeout=5).stdout.split()
+        if entry[:2] == [admin_ip, "lladdr"] and "REACHABLE" in entry[3:]:
+            return entry[2].lower()
+        time.sleep(1)
+    return None
+
+
+def _hardware_address(admin_ip: str, source: str, adapter: str, api=None) -> Optional[str]:
+    """The address of the device that answers now, never one the system only remembers."""
+    if platform.system() == "Linux":
+        return _linux_hardware_address(admin_ip, adapter)
+    if platform.system() != "Windows":
+        return None  # macOS lists what it remembers without saying when a device last answered.
     api = api or ctypes.WinDLL("iphlpapi")
     there, here = socket.inet_aton(admin_ip), socket.inet_aton(source)
 
@@ -1333,13 +1352,15 @@ def _hardware_address(admin_ip: str, source: str, api=None) -> Optional[str]:
     if api.ResolveIpNetEntry2(ctypes.byref(found), ctypes.byref(socket_address(here))):
         return None
     octets = found.physical[:6]
-    return ":".join(f"{octet:02x}" for octet in octets) if found.length == 6 and any(octets) else None
+    if found.state != 5 or found.length != 6 or not any(octets):  # 5 is NlnsReachable
+        return None
+    return ":".join(f"{octet:02x}" for octet in octets)
 
 
 def orbic_device(admin_ip: str = "192.168.1.1", *, source_of=_source_address,
                  adapters=psutil.net_if_addrs, mac_of=_hardware_address) -> Optional[OrbicDevice]:
     """The device a password sent to *admin_ip* would reach now. None when it is not on a network
-    of this computer's own, or its hardware address cannot be read. The address alone names no
+    of this computer's own, or does not answer for its hardware address now. The address alone names no
     device: many home routers have the same one."""
     try:
         source = source_of(admin_ip)
@@ -1347,10 +1368,9 @@ def orbic_device(admin_ip: str = "192.168.1.1", *, source_of=_source_address,
                 if entry.family == socket.AF_INET and entry.netmask and ipaddress.ip_address(admin_ip)
                 in ipaddress.ip_interface(f"{entry.address}/{entry.netmask}").network]
         used = [name for name, address in near if address == source != admin_ip]
-        # Outside Windows the table read does not say which adapter an entry is from.
-        if len(used) != 1 or (os.name != "nt" and len(near) > 1):
+        if len(used) != 1:
             return None
-        mac = mac_of(admin_ip, source)
-    except (OSError, ValueError, psutil.Error):
+        mac = mac_of(admin_ip, source, used[0])
+    except (OSError, ValueError, psutil.Error, subprocess.SubprocessError):
         return None
     return OrbicDevice(used[0], source, mac) if mac else None

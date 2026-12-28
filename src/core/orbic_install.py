@@ -15,6 +15,7 @@ from hashlib import new, sha256
 from typing import Any, Iterable, List, Optional
 from urllib.parse import quote, quote_plus
 
+from src.core import host_platform
 from src.core.backends import adb_backend
 
 DEFAULT = "192.168.1.1"
@@ -74,8 +75,10 @@ def network_words(found: Optional[dict], address: str = DEFAULT) -> str:
 def plan(address: str = DEFAULT, username: str = "admin") -> Plan:
     networks, device = adb_backend.orbic_networks(address), adb_backend.orbic_device(address)
     if device is None:
-        raise Refused(409, f"No device could be identified at {address}. Connect to the Orbic over "
-                           f"USB or Wi-Fi, then try again. {NOT_STARTED}")
+        advice = ("This app cannot confirm a device on macOS. Use rayhunter's own installer there."
+                  if host_platform.system() == "Darwin" else
+                  "Connect to the Orbic over USB or Wi-Fi, then try again.")
+        raise Refused(409, f"No device could be identified at {address}. {advice} {NOT_STARTED}")
     network = network_words(networks, address)
     ready = adb_backend.find_installer() is not None
     review = "\n".join((

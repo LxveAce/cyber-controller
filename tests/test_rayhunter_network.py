@@ -149,33 +149,32 @@ def test_the_device_is_named_by_its_route_and_hardware_address(monkeypatch):
     def found(adapters, source=HERE, mac=mac):
         return a.orbic_device(THERE, source_of=lambda ip: source, adapters=lambda: adapters, mac_of=mac)
 
+    def silent(*ask):
+        raise a.subprocess.TimeoutExpired("ip", 5)
+
     alone = {"Wi-Fi": adapter(HERE), "Ethernet": adapter("10.0.0.2")}
     both = {"Wi-Fi": adapter(HERE), "Ethernet": adapter("192.168.1.60")}
-    monkeypatch.setattr(a.os, "name", "nt")
     assert found(alone) == a.OrbicDevice("Wi-Fi", HERE, "02:00:00:00:00:01")
     assert found(both, "192.168.1.60").adapter == "Ethernet"
-    assert asked == [(THERE, HERE), (THERE, "192.168.1.60")]
+    assert asked == [(THERE, HERE, "Wi-Fi"), (THERE, "192.168.1.60", "Ethernet")]
     # Through a gateway, through a tunnel, to this computer itself, and with no answer.
     assert found(alone, "10.0.0.2") is None
     assert found({"VPN": adapter(HERE, "255.255.255.255")}) is None
     assert found({"Wi-Fi": adapter(THERE)}, THERE) is None
-    assert found(alone, mac=lambda *ask: None) is None
+    assert found(alone, mac=lambda *ask: None) is None and found(alone, mac=silent) is None
     assert len(asked) == 2
 
     def no_route(ip):
         raise OSError("no route")
 
     assert a.orbic_device(THERE, source_of=no_route, adapters=dict, mac_of=mac) is None
-    # The table read outside Windows does not say which adapter an entry is from.
-    monkeypatch.setattr(a.os, "name", "posix")
-    assert found(alone).adapter == "Wi-Fi" and found(both) is None
 
 
 class Iphlpapi:
     """Windows' two calls, answering in the structures they are handed."""
 
-    def __init__(self, *, direct=True, code=0, mac=b"\x02\0\0\0\0\x01"):
-        self.direct, self.code, self.mac, self.asked = direct, code, mac, []
+    def __init__(self, *, direct=True, code=0, mac=b"\x02\0\0\0\0\x01", state=5):
+        self.direct, self.code, self.mac, self.state, self.asked = direct, code, mac, state, []
 
     def GetBestRoute(self, to, source, route):
         self.asked.append((to.value.to_bytes(4, "little"), source.value.to_bytes(4, "little")))
@@ -186,19 +185,64 @@ class Iphlpapi:
         found = row._obj
         self.asked.append((found.interface, bytes(found.address)[:8], bytes(source._obj)[:8]))
         found.physical[:len(self.mac)] = self.mac
-        found.length = len(self.mac)
+        found.length, found.state = len(self.mac), self.state
         return self.code
 
 
 def test_the_hardware_address_is_asked_of_the_network_on_the_route_in_use(monkeypatch):
     monkeypatch.setattr(a.os, "name", "nt")
+    monkeypatch.setattr(a.platform, "system", lambda: "Windows")
     api = Iphlpapi()
     assert a.ctypes.sizeof(a._Neighbour) == 88
-    assert a._hardware_address(THERE, HERE, api) == "02:00:00:00:00:01"
+    assert a._hardware_address(THERE, HERE, "Wi-Fi", api) == "02:00:00:00:00:01"
     there, here = bytes([192, 168, 1, 1]), bytes([192, 168, 1, 50])
     assert api.asked == [(there, here), (7, b"\x02\0\0\0" + there, b"\x02\0\0\0" + here)]
     for other in (Iphlpapi(direct=False), Iphlpapi(code=67), Iphlpapi(mac=bytes(6)), Iphlpapi(mac=b"")):
-        assert a._hardware_address(THERE, HERE, other) is None
+        assert a._hardware_address(THERE, HERE, "Wi-Fi", other) is None
+    # Unreachable, incomplete, probe, delay, stale and permanent.
+    for state in (0, 1, 2, 3, 4, 6):
+        assert a._hardware_address(THERE, HERE, "Wi-Fi", Iphlpapi(state=state)) is None
+
+
+ENTRY = "192.168.1.1 lladdr 02:00:00:00:00:01"
+
+
+@pytest.mark.parametrize("answers,mac", [
+    (["REACHABLE"], "02:00:00:00:00:01"),
+    # The first packet to an old entry makes the system ask the device again after a few seconds.
+    (["STALE", "DELAY", "DELAY", "PROBE", "REACHABLE"], "02:00:00:00:00:01"),
+    (["STALE"], None), (["DELAY"], None), (["PROBE"], None), (["PERMANENT"], None), (["NOARP"], None),
+    (["PROBE", "FAILED"], None)])
+def test_a_device_the_linux_table_only_remembers_is_not_taken(monkeypatch, answers, mac):
+    commands, contacts, left = [], [], list(answers)
+
+    def contact(address, timeout):
+        contacts.append(address)
+        raise ConnectionRefusedError
+
+    def run(command, **how):
+        commands.append(command)
+        state = left.pop(0) if len(left) > 1 else left[0]
+        line = "192.168.1.1 FAILED" if state == "FAILED" else f"{ENTRY} {state}"
+        return SimpleNamespace(stdout=line + "\n", returncode=0)
+
+    monkeypatch.setattr(a.os, "name", "posix")
+    monkeypatch.setattr(a.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(a.socket, "create_connection", contact)
+    monkeypatch.setattr(a.subprocess, "run", run)
+    monkeypatch.setattr(a, "time", SimpleNamespace(sleep=lambda seconds: None), raising=False)
+    assert a._hardware_address(THERE, HERE, "wlan0") == mac
+    assert contacts == [(THERE, 80)]
+    assert set(map(tuple, commands)) == {
+        ("ip", "-4", "neigh", "show", "to", THERE, "dev", "wlan0")}
+
+
+def test_a_system_that_cannot_confirm_a_device_names_none(monkeypatch):
+    monkeypatch.setattr(a.os, "name", "posix")
+    monkeypatch.setattr(a.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr("src.core.recon.neighbours.read_neighbours",
+                        lambda: {THERE: "02:00:00:00:00:01"})
+    assert a._hardware_address(THERE, HERE, "en0") is None
 
 
 @pytest.mark.parametrize("allow", [True, False])

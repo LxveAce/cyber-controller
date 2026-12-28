@@ -59,6 +59,8 @@ def test_an_install_waits_for_the_review_it_confirms(orbic, monkeypatch):
     monkeypatch.setattr(adb_backend, "orbic_device", lambda address: None, raising=False)
     gone = orbic.post(ROUTE, BODY)
     assert gone.status_code == 409 and "192.168.1.1" in gone.get_json()["error"]
+    monkeypatch.setattr(adb_backend.platform, "system", lambda: "Darwin")
+    assert "rayhunter's own installer" in orbic.post(ROUTE, BODY).get_json()["error"]
 
 
 def test_a_device_changed_during_the_download_gets_no_password(orbic, monkeypatch):
