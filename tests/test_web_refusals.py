@@ -495,7 +495,7 @@ def _gate(desk, check):
             _pair(desk, row, check, "place + field", client=far, body=bad, status=403)
         if row.endpoint in LATE_FIELDS:
             _pair(desk, row, check, "gate + late field", body=body | LATE_FIELDS[row.endpoint],
-                  attempts=1, status=403)
+                  status=409 if row.endpoint == "gate_password" else 400)
 
 
 def _closing(desk, check):
@@ -913,7 +913,7 @@ def test_wrong_changes(tmp_path, monkeypatch):
         policy = BY_NAME["gate_policy"]
         node = BY_NAME["api_nodes_attach"]
         trail = BY_NAME["api_map_trail_save"]
-        invalid = {"policy": "missing-policy", "current": "not-the-test-answer"}
+        wrong = {"policy": "either", "current": "not-the-test-answer"}
 
         def rejected(row, fault, **kwargs):
             answer = desk.ask(row, **kwargs)
@@ -921,7 +921,7 @@ def test_wrong_changes(tmp_path, monkeypatch):
                 _compare(book, row, fault, answer)
 
         with patch.object(gate_api, "asked_here", return_value=None):
-            rejected(policy, "network", client=far, body=invalid, attempts=1)
+            rejected(policy, "network", client=far, body=wrong, attempts=1)
 
         with patch.object(desk.limit, "allow", return_value=True):
             rejected(node, "limit", limited=True, body={})
@@ -929,7 +929,7 @@ def test_wrong_changes(tmp_path, monkeypatch):
         with (patch.object(gate_api, "proved", return_value=None),
               patch.object(access_gate, "open_vault_for_change", return_value=None),
               patch.object(gate_admin, "set_policy", side_effect=ValueError("Unknown policy")) as change):
-            rejected(policy, "gate", body=invalid)
+            rejected(policy, "gate", body=wrong)
             change.assert_called_once()
 
         auth = desk.app.view_functions[trail.endpoint]
@@ -942,7 +942,7 @@ def test_wrong_changes(tmp_path, monkeypatch):
             gate_api.proved(request.get_json())
 
         with patch.object(gate_api, "asked_here", gate_first):
-            rejected(policy, "place + gate", client=far, body=invalid, attempts=1)
+            rejected(policy, "place + gate", client=far, body=wrong, attempts=1)
 
         answer = desk.ask(policy, client=far)
         name = book["own"][_label(policy)]["network"]

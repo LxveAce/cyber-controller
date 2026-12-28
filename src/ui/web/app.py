@@ -4242,25 +4242,32 @@ def create_app(
             raise ValueError("node_id out of range (0–65535)")
         return nid
 
-    def node_change(view):
-        @gate_api.refusals
-        @functools.wraps(view)
-        def checked():
-            local_request("Wireless node settings and links are changed")
-            if not cmd_limiter.allow(_client_ip()):
-                return jsonify({"error": "rate limited"}), 429
-            data = _json_body()
-            try:
-                nid = _node_id_arg(data)
-            except ValueError as exc:
-                return jsonify({"error": str(exc)}), 400
-            current = data.pop("current", None)
-            if current is not None and not isinstance(current, str):
-                return jsonify({"error": "current must be text"}), 400
-            gate_api.proved({"current": current})
-            return view(nid, data)
+    def node_change(fields=lambda data: {}):
+        """*fields* gives the view's keyword arguments from the body, or raises ValueError with
+        the words of the refusal. It runs before the gate, so a mistake in a field is no attempt
+        at it, and must judge nothing that takes the vault or a board to know."""
+        def decorate(view):
+            @gate_api.refusals
+            @functools.wraps(view)
+            def checked():
+                local_request("Wireless node settings and links are changed")
+                if not cmd_limiter.allow(_client_ip()):
+                    return jsonify({"error": "rate limited"}), 429
+                data = _json_body()
+                try:
+                    nid = _node_id_arg(data)
+                    current = data.pop("current", None)
+                    if current is not None and not isinstance(current, str):
+                        raise ValueError("current must be text")
+                    taken = fields(data)
+                except ValueError as exc:
+                    return jsonify({"error": str(exc)}), 400
+                gate_api.proved({"current": current})
+                return view(nid, **taken)
 
-        return checked
+            return checked
+
+        return decorate
 
     def _node_action(fn, expose: str | None = None):
         """Run a controller change. Only a boolean selected by *expose* can leave the controller
@@ -4285,29 +4292,34 @@ def create_app(
             payload[expose] = bool(result)  # Keep controller objects out of responses.
         return jsonify(payload)
 
+    def _provision_fields(data: dict) -> dict:
+        label = str(data.get("label", ""))
+        if len(label) > _MAX_LABEL_LEN:
+            raise ValueError("label too long")
+        return {"role": str(data.get("role", "host")), "label": label}
+
     @app.route("/api/nodes/provision", methods=["POST"])
     @requires_auth
     @requires_csrf
-    @node_change
-    def api_nodes_provision(nid, data):
-        role = str(data.get("role", "host"))
-        label = str(data.get("label", ""))
-        if len(label) > _MAX_LABEL_LEN:
-            return jsonify({"error": "label too long"}), 400
+    @node_change(_provision_fields)
+    def api_nodes_provision(nid, role, label):
         _audit("node_provision", user=session.get("user"), node_id=nid, role=role)
         return _node_action(lambda: nodes.provision(nid, role=role, label=label))
+
+    def _pair_fields(data: dict) -> dict:
+        label = data.get("label", "")
+        rotate = data.get("rotate", False)
+        if not isinstance(label, str) or len(label) > _MAX_LABEL_LEN:
+            raise ValueError("invalid label")
+        if not isinstance(rotate, bool):
+            raise ValueError("rotate must be a boolean")
+        return {"label": label, "rotate": rotate}
 
     @app.route("/api/nodes/pair", methods=["POST"])
     @requires_auth
     @requires_csrf
-    @node_change
-    def api_nodes_pair(nid, data):
-        label = data.get("label", "")
-        rotate = data.get("rotate", False)
-        if not isinstance(label, str) or len(label) > _MAX_LABEL_LEN:
-            return jsonify({"error": "invalid label"}), 400
-        if not isinstance(rotate, bool):
-            return jsonify({"error": "rotate must be a boolean"}), 400
+    @node_change(_pair_fields)
+    def api_nodes_pair(nid, label, rotate):
         if rotate:
             _audit("node_rotate", user=session.get("user"), node_id=nid, pairing=True)
         else:
@@ -4318,8 +4330,8 @@ def create_app(
     @app.route("/api/nodes/status", methods=["POST"])
     @requires_auth
     @requires_csrf
-    @node_change
-    def api_nodes_request_status(nid, data):
+    @node_change()
+    def api_nodes_request_status(nid):
         def record_status(port, failure):
             # The challenge belongs only on the sealed link.
             if failure is None:
@@ -4335,35 +4347,38 @@ def create_app(
     @app.route("/api/nodes/rotate", methods=["POST"])
     @requires_auth
     @requires_csrf
-    @node_change
-    def api_nodes_rotate(nid, data):
+    @node_change()
+    def api_nodes_rotate(nid):
         _audit("node_rotate", user=session.get("user"), node_id=nid)
         return _node_action(lambda: nodes.rotate(nid))
 
     @app.route("/api/nodes/deprovision", methods=["POST"])
     @requires_auth
     @requires_csrf
-    @node_change
-    def api_nodes_deprovision(nid, data):
+    @node_change()
+    def api_nodes_deprovision(nid):
         _audit("node_deprovision", user=session.get("user"), node_id=nid)
         return _node_action(lambda: nodes.deprovision(nid), expose="removed")
+
+    def _attach_fields(data: dict) -> dict:
+        port = str(data.get("gateway_port", ""))
+        if not port:
+            raise ValueError("gateway_port is required")
+        return {"port": port}
 
     @app.route("/api/nodes/attach", methods=["POST"])
     @requires_auth
     @requires_csrf
-    @node_change
-    def api_nodes_attach(nid, data):
-        port = str(data.get("gateway_port", ""))
-        if not port:
-            return jsonify({"error": "gateway_port is required"}), 400
+    @node_change(_attach_fields)
+    def api_nodes_attach(nid, port):
         _audit("node_attach", user=session.get("user"), node_id=nid, port=port)
         return _node_action(lambda: nodes.attach_via_port(nid, port))
 
     @app.route("/api/nodes/detach", methods=["POST"])
     @requires_auth
     @requires_csrf
-    @node_change
-    def api_nodes_detach(nid, data):
+    @node_change()
+    def api_nodes_detach(nid):
         _audit("node_detach", user=session.get("user"), node_id=nid)
         return _node_action(lambda: nodes.detach(nid), expose="detached")
 

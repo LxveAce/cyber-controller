@@ -13,7 +13,10 @@ its count of failures.
 
 A gate that is set is asked again before it is changed: the current admin password, the key in
 its drive, or the recovery code. A wrong answer is a failed attempt for the gate's cooldown. It
-does not count toward the duress wipe, because the session is already open.
+does not count toward the duress wipe, because the session is already open. What can be judged
+from the request alone is judged before the gate is asked, so a mistake in a field is no attempt.
+What only the gate's settings or the vault can answer is judged after, so that nobody learns it
+without the proof.
 
 No secret is logged or put into an address. The activity log gets its record of a change where
 the change is made (``src/security/gate_admin.py``), and of a wrong answer to the gate's question
@@ -103,6 +106,11 @@ class _Refused(Exception):
     def __init__(self, status: int, error: str, message: str) -> None:
         super().__init__(message)
         self.status, self.body = status, {"error": error, "message": message}
+
+
+def _sentence(error: ValueError) -> str:
+    said = str(error)
+    return said[:1].upper() + said[1:] + "."
 
 
 def refusals(view):
@@ -242,6 +250,12 @@ def register(app, *, requires_auth, requires_csrf, local_only: bool,
         except gate_admin.Unfinished as unfinished:
             raise _Refused(409, "unfinished", str(unfinished)) from None
 
+    def judged(make: Callable[[], Any], words: Callable[[ValueError], str] = str) -> None:
+        try:
+            make()
+        except ValueError as unusable:
+            raise _Refused(400, "invalid", words(unusable)) from None
+
     def yes(data: dict, field: str) -> bool:
         """The user's answer to a price the app told them. Only the word yes is one."""
         return data.get(field) == "yes"
@@ -266,6 +280,7 @@ def register(app, *, requires_auth, requires_csrf, local_only: bool,
         new = data.get("new")
         if not new:
             raise _Refused(400, "invalid", "Type the new admin password.")
+        change(lambda: gate_admin.usable_password(new))
         current = proved(data)
         change(lambda: gate_admin.change_password(new, vault_for(current),
                                                   alone=yes(data, "alone")))
@@ -299,13 +314,11 @@ def register(app, *, requires_auth, requires_csrf, local_only: bool,
     def gate_policy():
         here()
         data = sent("policy", "current", "without_code")
+        judged(lambda: pk.check_policy_name(data.get("policy")))
         current = proved(data)
-        try:
-            change(lambda: gate_admin.set_policy(
-                data.get("policy"), vault_for(current), password=current,
-                without_code=yes(data, "without_code")))
-        except ValueError as unusable:
-            raise _Refused(400, "invalid", str(unusable)) from None
+        judged(lambda: change(lambda: gate_admin.set_policy(
+            data.get("policy"), vault_for(current), password=current,
+            without_code=yes(data, "without_code"))))
         return done()
 
     @app.route("/api/gate/duress")
@@ -329,12 +342,9 @@ def register(app, *, requires_auth, requires_csrf, local_only: bool,
         if threshold and data.get("again") != typed:
             raise _Refused(400, "invalid", "Type the number a second time to turn the wipe on. "
                            "The two were not the same.")
+        judged(lambda: pk.check_wipe_threshold(threshold), _sentence)
         proved(data)
-        try:
-            change(lambda: gate_admin.set_duress_wipe(threshold))
-        except ValueError as unusable:
-            said = str(unusable)
-            raise _Refused(400, "invalid", said[:1].upper() + said[1:] + ".") from None
+        judged(lambda: change(lambda: gate_admin.set_duress_wipe(threshold)), _sentence)
         return done(duress=duress())
 
     @app.route("/api/gate/recovery-code", methods=["POST"])

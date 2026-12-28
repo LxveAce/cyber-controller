@@ -392,6 +392,13 @@
       "challenge": null,
       "audit": []
     },
+    "POST /api/gate/duress gate + late field": {
+      "status": 400,
+      "type": "application/json",
+      "body": "{\"error\":\"invalid\",\"message\":\"The wipe threshold is 0 for off, or 3 or more: one slip at the prompt, or two, must not destroy everything.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
     "POST /api/gate/duress field + gate": {
       "status": 400,
       "type": "application/json",
@@ -406,10 +413,24 @@
       "challenge": null,
       "audit": []
     },
+    "POST /api/gate/password gate + late field": {
+      "status": 409,
+      "type": "application/json",
+      "body": "{\"error\":\"refused\",\"message\":\"That cannot be the password: password is longer than 1024 characters. Nothing was changed.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
     "POST /api/gate/password field + gate": {
       "status": 400,
       "type": "application/json",
       "body": "{\"error\":\"invalid\",\"message\":\"Send only: new, current, alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/gate/policy gate + late field": {
+      "status": 400,
+      "type": "application/json",
+      "body": "{\"error\":\"invalid\",\"message\":\"policy must be one of ('both', 'either', 'password', 'key')\"}\n",
       "challenge": null,
       "audit": []
     },
@@ -599,6 +620,27 @@
       "status": 400,
       "type": "application/json",
       "body": "{\"error\":\"current must be text\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/nodes/attach gate + late field": {
+      "status": 400,
+      "type": "application/json",
+      "body": "{\"error\":\"gateway_port is required\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/nodes/pair gate + late field": {
+      "status": 400,
+      "type": "application/json",
+      "body": "{\"error\":\"rotate must be a boolean\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/nodes/provision gate + late field": {
+      "status": 400,
+      "type": "application/json",
+      "body": "{\"error\":\"label too long\"}\n",
       "challenge": null,
       "audit": []
     },
@@ -1989,7 +2031,6 @@
     "closing": "closing",
     "session + place": "no session",
     "limit": "limit",
-    "gate + late field": "gate",
     "token + limit": "no token",
     "limit + node": "limit",
     "node + current": "node + current",
@@ -2386,7 +2427,8 @@
       "no Host": "GET /api/gate/drives relayed",
       "network": "GET /api/gate/drives behind a trusted proxy",
       "place + gate": "GET /api/gate/drives behind a trusted proxy",
-      "field + gate": "POST /api/gate/duress field + gate"
+      "field + gate": "POST /api/gate/duress field + gate",
+      "gate + late field": "POST /api/gate/duress gate + late field"
     },
     "POST /api/gate/key": {
       "behind a trusted proxy": "GET /api/gate/drives behind a trusted proxy",
@@ -2406,7 +2448,8 @@
       "no Host": "GET /api/gate/drives relayed",
       "network": "GET /api/gate/drives behind a trusted proxy",
       "place + gate": "GET /api/gate/drives behind a trusted proxy",
-      "field + gate": "POST /api/gate/password field + gate"
+      "field + gate": "POST /api/gate/password field + gate",
+      "gate + late field": "POST /api/gate/password gate + late field"
     },
     "POST /api/gate/policy": {
       "behind a trusted proxy": "GET /api/gate/drives behind a trusted proxy",
@@ -2416,7 +2459,8 @@
       "no Host": "GET /api/gate/drives relayed",
       "network": "GET /api/gate/drives behind a trusted proxy",
       "place + gate": "GET /api/gate/drives behind a trusted proxy",
-      "field + gate": "POST /api/gate/policy field + gate"
+      "field + gate": "POST /api/gate/policy field + gate",
+      "gate + late field": "POST /api/gate/policy gate + late field"
     },
     "POST /api/gate/recovery-code": {
       "behind a trusted proxy": "GET /api/gate/drives behind a trusted proxy",
@@ -2578,7 +2622,8 @@
       "no Host": "POST /api/nodes/attach relayed",
       "network": "POST /api/nodes/attach behind a trusted proxy",
       "place + gate": "POST /api/nodes/attach behind a trusted proxy",
-      "field + gate": "POST /api/nodes/attach field + gate"
+      "field + gate": "POST /api/nodes/attach field + gate",
+      "gate + late field": "POST /api/nodes/attach gate + late field"
     },
     "POST /api/nodes/deprovision": {
       "behind a trusted proxy": "POST /api/nodes/attach behind a trusted proxy",
@@ -2611,7 +2656,8 @@
       "no Host": "POST /api/nodes/attach relayed",
       "network": "POST /api/nodes/attach behind a trusted proxy",
       "place + gate": "POST /api/nodes/attach behind a trusted proxy",
-      "field + gate": "POST /api/nodes/attach field + gate"
+      "field + gate": "POST /api/nodes/attach field + gate",
+      "gate + late field": "POST /api/nodes/pair gate + late field"
     },
     "POST /api/nodes/provision": {
       "behind a trusted proxy": "POST /api/nodes/attach behind a trusted proxy",
@@ -2622,7 +2668,8 @@
       "no Host": "POST /api/nodes/attach relayed",
       "network": "POST /api/nodes/attach behind a trusted proxy",
       "place + gate": "POST /api/nodes/attach behind a trusted proxy",
-      "field + gate": "POST /api/nodes/attach field + gate"
+      "field + gate": "POST /api/nodes/attach field + gate",
+      "gate + late field": "POST /api/nodes/provision gate + late field"
     },
     "POST /api/nodes/rotate": {
       "behind a trusted proxy": "POST /api/nodes/attach behind a trusted proxy",
