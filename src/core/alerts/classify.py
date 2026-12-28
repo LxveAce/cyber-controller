@@ -5,6 +5,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from typing import NamedTuple
 
+from src.core.ble_beacon import structures
 from src.core.ble_numbers import lookup_company
 from src.core.field.codec import advertisement_hex
 from src.core.field.mesh import MeshPacket
@@ -135,25 +136,15 @@ class _Advertisement(NamedTuple):
 
 
 def _advertisement(raw: str) -> _Advertisement | None:
-    data = bytes.fromhex(raw)
+    pairs = structures(bytes.fromhex(raw))
+    if pairs is None:
+        return None
     name = ""
     services: set[int] = set()
     long_services: set[bytes] = set()
     service_data: dict[int, bytes] = {}
     makers: dict[int, bytes] = {}
-    offset = 0
-    while offset < len(data):
-        size = data[offset]
-        offset += 1
-        if size == 0:
-            if any(data[offset:]):
-                return None
-            break
-        if offset + size > len(data):
-            return None
-        kind = data[offset]
-        body = data[offset + 1:offset + size]
-        offset += size
+    for kind, body in pairs:
         if kind in (0x08, 0x09):
             name = body.decode("utf-8", errors="replace")[:64]
         elif kind in (0x02, 0x03):

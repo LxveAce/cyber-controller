@@ -9,10 +9,24 @@ from functools import lru_cache
 from typing import Annotated, Literal
 
 from src.core import oui, safety
-from src.core.alerts.finder import WORDS, Following, Radio
+from src.core.alerts.finder import WORDS, Following, Marker, Radio
 from src.core.redaction import Known, redact
 
-from ..kit.commands import READ, STOP, Limit, Offer, Panel, Refused, Reply, Shown, Text
+from ..kit.commands import (
+    READ,
+    STOP,
+    Key,
+    Limit,
+    Offer,
+    Paged,
+    Panel,
+    Refused,
+    Reply,
+    Shown,
+    Sift,
+    Text,
+)
+from ..kit.listing import listed
 
 log = logging.getLogger(__name__)
 
@@ -31,6 +45,9 @@ ADDRESS = re.compile(r"[0-9a-f]{2}([:-]?)[0-9a-f]{2}(?:\1[0-9a-f]{2}){4}|(?:[0-9
                      re.IGNORECASE)
 KINDS = {"wifi": "Wi-Fi", "bluetooth": "Bluetooth"}
 
+#: The farthest of each band in metres. A signal gives no exact distance, so the page names none.
+BANDS = ((1.5, "Near"), (8, "A few metres"), (float("inf"), "Far"))
+
 Condition = Literal["Running", "Idle", "Off", "Failed"]
 
 
@@ -47,6 +64,17 @@ class Choice:
 
 
 @dataclass(frozen=True)
+class Ask:
+    sift: Sift | None
+
+
+@dataclass(frozen=True)
+class Pinned:
+    radio: Annotated[Key, re.compile(r"bluetooth:(public|random)?:[0-9A-F]{2}(:[0-9A-F]{2}){5}"),
+                     Shown(hidden=True)]
+
+
+@dataclass(frozen=True)
 class Meter:
     name: Annotated[str, Shown(empty="No name")]
     address: str
@@ -58,6 +86,21 @@ class Meter:
     peak: Annotated[int | None, Shown(unit="dBm", empty="No reading.")]
     trend: Annotated[str | None, Shown(empty="Not enough readings yet.")]
     scale: str
+    range: str
+
+
+@dataclass(frozen=True)
+class Point:
+    age: Annotated[float, Shown(unit="s")]
+    dbm: Annotated[float, Shown(unit="dBm")]
+
+
+@dataclass(frozen=True)
+class Graph:
+    points: list[Point]
+    level: int | None
+    word: str | None
+    smoothed: Annotated[int | None, Shown(unit="dBm")]
 
 
 @dataclass(frozen=True)
@@ -89,12 +132,40 @@ class Source:
 
 
 @dataclass(frozen=True)
+class Moment:
+    id: int
+    time: str
+    age: Annotated[int, Shown(unit="s")]
+    source: str
+    reading: Annotated[int | None, Shown(unit="dBm")]
+    smoothed: Annotated[int | None, Shown(unit="dBm")]
+
+
+@dataclass(frozen=True)
+class Lookalike:
+    id: str
+    address: str
+    follow: Annotated[Offer, Shown(label="Follow this one")]
+    name: str
+    kind: str
+    first: Annotated[str, Shown(label="First heard")]
+    age: Annotated[int, Shown(unit="s")]
+    signal: Annotated[int, Shown(unit="dBm")]
+
+
+@dataclass(frozen=True)
 class Reading:
     says: Annotated[str, Shown(label="Status")]
     meter: Annotated[Meter | None, Shown(empty="No reading.")]
+    graph: Annotated[Graph | None, Shown(view="finder-meter")]
     nearby: Annotated[list[Near], Shown(label="Heard in the last minute",
                                         empty="Devices heard are listed here while no hunt runs.")]
     sources: list[Source]
+    history: Annotated[Paged[Moment], Shown(label="History, last 30 seconds",
+                                            empty="No reading in the last 30 seconds.")]
+    dropped: Annotated[int, Shown(label="Readings dropped")]
+    compared: Annotated[str, Shown(label="Name and maker")]
+    lookalikes: list[Lookalike]
 
 
 def _engine(call):
@@ -177,7 +248,10 @@ def _clean(text):
 
 def _masked(look):
     """What a viewer gets of a hunt: the readings, and nothing that tells whose device it is."""
-    return replace(look, name=look.name and HIDDEN, radio=look.radio and replace(look.radio, address=HIDDEN))
+    history = tuple(replace(row, value=HIDDEN) if isinstance(row, Marker) and row.what == "address" else row
+                    for row in look.history)
+    return replace(look, name=look.name and HIDDEN, history=history,
+                   radio=look.radio and replace(look.radio, address=HIDDEN))
 
 
 def _utc(stamp):
@@ -233,16 +307,72 @@ def _dbm(value):
     return None if value is None else round(value)
 
 
+def _word(look):
+    return None if look.level is None else f"{WORDS[look.level]}, {look.level + 1} of {len(WORDS)}"
+
+
+def _range(look):
+    if look.smoothed is None:
+        return "Unavailable. No reading."
+    if look.reference is None:
+        return "Unavailable. This device states no reference power."
+    stated = look.reference.stated
+    metres = 10 ** ((stated.at_1m - look.smoothed) / 20)
+    band = next(name for most, name in BANDS if metres <= most)
+    return (f"{band}. From the power this beacon states ({stated.kind}, {stated.at_1m} dBm at 1 m), read by "
+            f"{look.reference.source}, in open space. Walls and bodies change it.")
+
+
+def _graph(look):
+    if look.radio is None:
+        return None
+    points = [Point(round(max(0.0, look.as_of - row.at), 2), round(row.smoothed, 1))
+              for row in look.history if not isinstance(row, Marker)]
+    return Graph(points, look.level, _word(look), _dbm(look.smoothed))
+
+
+def _marked(marker):
+    return {"reset": "Peak reset", "scale": f"Scale {marker.value} dB",
+            "address": f"Address changed to {marker.value}"}[marker.what]
+
+
+def _moment(look, row):
+    numbers = (None, None) if isinstance(row, Marker) else (_dbm(row.raw), _dbm(row.smoothed))
+    return Moment(row.n, _utc(row.at), _ago(look, row.at),
+                  _marked(row) if isinstance(row, Marker) else row.source, *numbers)
+
+
+def _compared(look):
+    if look.radio is None:
+        return NO_HUNT
+    if look.radio.kind == "wifi":
+        return "Only Bluetooth devices are compared."
+    if not look.comparable:
+        return "This device gives no name and maker to compare."
+    others = len(look.candidates)
+    if others > 1:
+        return f"{others} other devices have this name and maker."
+    return f"{others or 'No'} other device has this name and maker."
+
+
+def _lookalikes(look):
+    return [Lookalike(
+        id=other.radio.id, address=other.radio.address,
+        follow=pin.offer(radio=Key(other.radio.id), label="Follow this one"), name=_clean(other.name),
+        kind=_kind(other.radio), first=_utc(other.first_at), age=_ago(look, other.at), signal=_dbm(other.rssi))
+        for other in look.candidates]
+
+
 def _meter(look):
     if look.radio is None:
         return None
     held = look.level is not None
     return Meter(
         name=_clean(look.name), address=look.radio.address, kind=_kind(look.radio), since=_utc(look.started),
-        level=f"{WORDS[look.level]}, {look.level + 1} of {len(WORDS)}" if held else None,
+        level=_word(look),
         smoothed=_dbm(look.smoothed), last=_dbm(look.raw), peak=_dbm(look.peak),
         trend=look.trend.capitalize() if held and look.trend != "--" else None,
-        scale=f"{look.trim:+d} dB")
+        scale=f"{look.trim:+d} dB", range=_range(look))
 
 
 def _near(look):
@@ -350,11 +480,28 @@ def _sources(field, look):
 
 
 @finder.query("finder.read", label="Refresh", load="open", menu=PLACE, context=("document",))
-def read(call, request: Empty) -> Reply[Reading]:
+def read(call, request: Ask) -> Reply[Reading]:
     look = _engine(call).look()
     operator = call.access.role == "operator"
     if not operator:
         look = _masked(look)
     says = _says(look) if operator else f"{_says(look)} {VIEWER}"
-    return Reply(Reading(says=says, meter=_meter(look), nearby=_near(look) if operator and look.radio is None else [],
-                         sources=_sources(call.services.field, look)), again=1, expires=5)
+    return Reply(Reading(
+        says=says, meter=_meter(look), graph=_graph(look),
+        nearby=_near(look) if operator and look.radio is None else [],
+        sources=_sources(call.services.field, look),
+        history=listed([_moment(look, row) for row in reversed(look.history)], request.sift),
+        dropped=look.dropped, compared=_compared(look), lookalikes=_lookalikes(look) if operator else []), again=1, expires=5)
+
+
+@finder.query("finder.pin", label="Follow this one", menu=PLACE, context=("document",),
+              roles=("operator",))
+def pin(call, request: Pinned) -> Empty:
+    engine = _engine(call)
+    try:
+        engine.pin(request.radio)
+    except LookupError:
+        _hunting(engine.look())
+        address = request.radio.split(":", 2)[2]
+        raise Refused("missing", f"{address} was not heard in the last 30 seconds.") from None
+    return Empty()

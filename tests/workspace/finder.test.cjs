@@ -53,7 +53,7 @@ test("a person picks a device, follows it to the end and gets the list back", as
   assert.equal(await address.evaluate(input => input.selectionStart), 3);
   await grid.waitFor({state: "hidden"});
   for (const rssi of [-49, -48, -49, -48, -49, -48]) await tell({advertise: [tag(rssi)]});
-  await panel.getByText(/VERY HOT, 6 of 7|HOLY MOLY!, 7 of 7/).waitFor();
+  await panel.getByText(/^(VERY HOT, 6|HOLY MOLY!, 7) of 7$/).waitFor();
   await shot("hunt");
 
   await address.fill(KEYS);
@@ -160,5 +160,50 @@ test("keys alone start and stop a hunt on a narrow screen", async t => {
   });
   await shot("narrow-last-column");
   assert.deepEqual(pinned, [true, true]);
+  await view.quiet();
+});
+
+test("the last seconds grow in place, and a lookalike is followed", async t => {
+  const view = await finder(t);
+  const {page, panel, row, button, tell, tag, shot} = view;
+  await tell({advertise: [tag(-80)]});
+  await row(TAG).getByRole("button", {name: "Start"}).click();
+  const history = panel.getByRole("grid", {name: "History, last 30 seconds"});
+  const rows = history.locator("tbody tr[data-path]");
+  const line = panel.getByRole("img", {name: "Smoothed signal over the last 30 seconds"}).locator("path");
+  const xs = async () => (await line.getAttribute("d")).match(/L[\d.]+/g).map(step => Number(step.slice(1)));
+  await rows.first().waitFor();
+  await history.getByRole("button", {name: /^Reading/}).click();
+  for (const rssi of [-70, -62, -56, -50, -50, -50]) await tell({advertise: [tag(rssi), tag(rssi + 1)]});
+  await page.waitForFunction(() => /[67] of 7/.test(document.querySelector("section [role=status].ws-secondary")?.textContent));
+  assert.ok(await rows.count() > 5);
+  assert.match(await rows.first().innerText(), /-80 dBm/);
+  await history.locator("th[aria-sort=ascending]").filter({hasText: "Reading"}).waitFor();
+  const drawn = await xs();
+  assert.deepEqual(drawn, [...drawn].sort((a, b) => a - b));
+  await history.getByRole("button", {name: /^Reading/}).click();
+  await history.locator("th[aria-sort=descending]").filter({hasText: "Reading"}).waitFor();
+  const turned = await xs();
+  assert.deepEqual(turned, [...turned].sort((a, b) => a - b));
+
+  await button("Reset peak").click();
+  await history.getByText("Peak reset", {exact: true}).waitFor();
+  await shot("graph");
+
+  await panel.getByText("No other device has this name and maker.").waitFor();
+  await tell({advertise: [{address: KEYS, name: "Beacon", rssi: -70}]});
+  await panel.getByText("1 other device has this name and maker.").waitFor();
+  await shot("lookalikes");
+  await button("Follow this one").click();
+  await history.getByText("Address changed to " + KEYS, {exact: true}).waitFor();
+  await panel.locator(".ws-fact").filter({hasText: "Address"}).filter({hasText: KEYS}).first().waitFor();
+
+  await page.setViewportSize({width: 360, height: 800});
+  await line.scrollIntoViewIfNeeded();
+  await shot("narrow-graph");
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await button("Stop").click();
+  await line.waitFor({state: "detached"});
+  await panel.getByText("No hunt is running.").waitFor();
   await view.quiet();
 });

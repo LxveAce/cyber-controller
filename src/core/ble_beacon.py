@@ -9,6 +9,7 @@ against golden vectors, and they never author or advertise a frame (decode only)
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
 
 # The iBeacon manufacturer-specific data, as it sits in a BLE advertisement's AD type-0xFF payload:
 #   company_id[2 LE] | type[1] | length[1] | uuid[16] | major[2 BE] | minor[2 BE] | power[1]
@@ -54,6 +55,46 @@ def parse_ibeacon(mfg_data: bytes) -> "IBeacon | None":
         minor=int.from_bytes(b[22:24], "big"),
         tx_power=int.from_bytes(b[24:25], "big", signed=True),
     )
+
+
+@dataclass(frozen=True)
+class Calibration:
+    """The power a beacon states for a receiver one metre away, in dBm."""
+
+    kind: Literal["iBeacon", "Eddystone"]
+    at_1m: int
+
+
+def structures(payload: bytes) -> list[tuple[int, bytes]] | None:
+    """The type and body pairs of an advertisement, or None when one runs past its end."""
+    pairs = []
+    offset = 0
+    while offset < len(payload):
+        size = payload[offset]
+        offset += 1
+        if size == 0:
+            return None if any(payload[offset:]) else pairs
+        if offset + size > len(payload):
+            return None
+        pairs.append((payload[offset], payload[offset + 1:offset + size]))
+        offset += size
+    return pairs
+
+
+#: What free space takes from a signal over the first metre at 2.4 GHz, in dB.
+_FIRST_METRE = 41
+
+
+def calibration(payload: bytes) -> Calibration | None:
+    """What an advertisement states of its own power. Telemetry frames state nothing."""
+    for kind, body in structures(payload) or ():
+        if kind == 0xFF and (beacon := parse_ibeacon(body)):
+            return Calibration("iBeacon", beacon.tx_power)
+        if kind == 0x16 and body[:2] == b"\xaa\xfe":
+            frame = parse_eddystone(body[2:]) or {}
+            if "tx_power" in frame:
+                return Calibration("Eddystone", frame["tx_power"] - _FIRST_METRE)
+    return None
 
 
 # Google's Eddystone service data (UUID 0xFEAA) starts with the frame type.

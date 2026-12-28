@@ -1,5 +1,10 @@
 {
   "src/core/alerts/finder.py": {
+    "_History.add": {
+      "reason": "WORKING_STATE",
+      "counts": {"popleft": 2},
+      "why": "The page looks back over the last 30 seconds of a hunt, so older rows leave, and a reading that leaves sooner because 900 are held is counted on the page."
+    },
     "_Lately.add": {
       "reason": "WORKING_STATE",
       "counts": {"popleft": 1},

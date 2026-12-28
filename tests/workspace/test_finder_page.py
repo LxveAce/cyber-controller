@@ -8,6 +8,8 @@ from unittest.mock import patch
 import pytest
 
 from src.core.alerts import finder as engine
+from src.core.field.observation import Observation
+from src.core.field.source import SourceRef
 from src.core.hostradio import ble_host
 from src.core.safety import STOPPED_FIRST
 from src.ui.web.workspace.handlers import finder as handler
@@ -20,6 +22,7 @@ VIEWER = ("Only an operator can start or stop a hunt here. STOP ALL ends it for 
 NO_RADIO = ("Finder starts no radio. Start Passive survey on this page, start a drive, or open a "
             "scanner node's port.")
 PRESSES = ("finder.stop", "finder.reset", "finder.colder", "finder.hotter", "finder.start")
+PIN = "finder.pin"
 
 
 class Desk:
@@ -111,7 +114,8 @@ def test_a_person_picks_a_device_follows_it_and_stops(desk):
     assert page["says"] == "Heard 2 s ago." and page["nearby"] == []
     assert page["meter"] == {
         "name": "Beacon", "address": TAG, "kind": "Bluetooth, random address", "since": utc(begun),
-        "level": "HOT, 5 of 7", "smoothed": -61, "last": -61, "peak": -61, "trend": None, "scale": "+0 dB"}
+        "level": "HOT, 5 of 7", "smoothed": -61, "last": -61, "peak": -61, "trend": None, "scale": "+0 dB",
+        "range": "Unavailable. This device states no reference power."}
     for _ in range(2):
         assert desk.page.send("finder.hotter").state == "done"
     assert desk.read()["meter"]["scale"] == "+8 dB" and desk.read()["meter"]["level"] == "VERY HOT, 6 of 7"
@@ -350,7 +354,7 @@ def test_a_new_app_shows_no_hunt():
 def test_the_presses_stand_in_the_order_a_person_meets_them(desk):
     panels = desk.page.description()["panels"]
     drawn, = (panel for panel in panels if panel["name"] == "finder")
-    assert [command["id"] for command in drawn["commands"]] == [*PRESSES, "finder.read"]
+    assert [command["id"] for command in drawn["commands"]] == [*PRESSES, "finder.read", PIN]
     assert drawn["note"] == ("Follow a device you own or have permission to test. Finder only listens. "
                              "It sends nothing.")
 
@@ -400,3 +404,110 @@ def test_what_a_receiver_says_and_a_device_calls_itself_is_cleaned(desk):
     assert page["nearby"][0]["name"] == "Shed <mac>"
     reason = next(row["reason"] for row in page["sources"] if row["source"] == "host_wifi:wlan0")
     assert reason.startswith("Lost <mac>") and "hunter2222" not in reason
+
+
+IBEACON = "1aff4c000215" + "11" * 16 + "00010002c5"
+
+
+def tag(desk, rssi=-60, address=TAG, type="random", payload=None, source=SourceRef("board", "COM7")):
+    desk.publish(replace(Observation.ble(
+        address=address, address_type=type, name="Beacon", rssi=rssi, heard_at=desk.clock[0],
+        received_at=desk.clock[0], source=source, mfgr_id=76), advertisement_hex=payload))
+
+
+def test_the_last_seconds_are_read_as_a_graph_and_a_table(desk):
+    page = desk.read()
+    assert page["graph"] is None and page["history"]["rows"] == [] and page["dropped"] == 0
+    tag(desk, -61)
+    desk.start()
+    desk.pass_time(2)
+    tag(desk, -63)
+    desk.page.send("finder.hotter")
+    desk.page.send("finder.reset")
+    page = desk.read()
+    first = utc(desk.clock[0] - 2)
+    now = utc(desk.clock[0])
+    columns = ("id", "time", "age", "source", "reading", "smoothed")
+    assert [tuple(row[name] for name in columns) for row in page["history"]["rows"]] == [
+        (4, now, 0, "Peak reset", None, None), (3, now, 0, "Scale +4 dB", None, None),
+        (2, now, 0, "board:COM7", -63, page["meter"]["smoothed"]), (1, first, 2, "board:COM7", -61, -61)]
+    assert [point["age"] for point in page["graph"]["points"]] == [2, 0]
+    assert (page["graph"]["level"], page["graph"]["word"]) == (4, page["meter"]["level"])
+    assert page["graph"]["smoothed"] == page["meter"]["smoothed"]
+
+
+def test_a_long_history_is_sorted_here_and_says_what_it_lost(desk):
+    desk.start()
+    start = desk.clock[0]
+    for number in range(1000):
+        desk.clock[0] = start + number / 40
+        tag(desk, -60 - number % 7)
+    asked = {"sort": "reading", "down": False, "find": ""}
+    page = desk.page.send("finder.read", sift=asked).result
+    assert (len(page["history"]["rows"]), page["history"]["total"], page["dropped"]) == (500, 900, 100)
+    assert page["history"]["rows"][0]["reading"] == -66
+    assert len(page["graph"]["points"]) == 900
+
+
+def test_the_range_is_a_band_and_what_it_rests_on(desk):
+    tag(desk)
+    desk.start()
+    assert desk.read()["meter"]["range"] == "Unavailable. This device states no reference power."
+    for rssi, band in ((-60, "Near"), (-73, "A few metres"), (-95, "Far")):
+        desk.page.send("finder.stop")
+        desk.pass_time(11)
+        tag(desk, rssi, type="public", payload=IBEACON)
+        desk.start()
+        assert desk.read()["meter"]["range"] == (
+            f"{band}. From the power this beacon states (iBeacon, -59 dBm at 1 m), read by board:COM7, in open "
+            "space. Walls and bodies change it."), rssi
+    desk.pass_time(13)
+    assert desk.read()["meter"]["range"] == "Unavailable. No reading."
+
+
+def test_a_lookalike_is_followed_by_its_offer(desk):
+    assert desk.read()["compared"] == "No hunt is running."
+    tag(desk)
+    desk.start()
+    assert desk.read()["compared"] == "No other device has this name and maker."
+    tag(desk, -70, OTHER)
+    page = desk.read()
+    row, = page["lookalikes"]
+    follow = row.pop("follow")
+    assert row == {"id": f"bluetooth:random:{OTHER}", "address": OTHER, "name": "Beacon",
+                   "kind": "Bluetooth, random address", "first": utc(desk.clock[0]), "age": 0, "signal": -70}
+    assert page["compared"] == "1 other device has this name and maker."
+    assert desk.page.send(follow).state == "done"
+    page = desk.read()
+    assert page["meter"]["address"] == OTHER
+    assert page["history"]["rows"][1]["source"] == f"Address changed to {OTHER}"
+    tag(desk, -70, "A4:C1:38:0B:22:81")
+    assert desk.read()["compared"] == "2 other devices have this name and maker."
+    gone = desk.read()["lookalikes"]
+    desk.pass_time(31)
+    refused = desk.page.send(gone[0]["follow"])
+    assert (refused.code, refused.reason) == ("missing", f"{gone[0]['address']} was not heard in the last 30 seconds.")
+    desk.page.send("finder.stop")
+    refused = desk.page.send(gone[0]["follow"])
+    assert (refused.code, refused.reason) == ("missing", "No hunt is running.")
+
+
+def test_what_cannot_be_compared_says_why(desk):
+    desk.start(kind="Wi-Fi", address=OTHER)
+    assert desk.read()["compared"] == "Only Bluetooth devices are compared."
+    desk.page.send("finder.stop")
+    desk.start()
+    assert desk.read()["compared"] == "This device gives no name and maker to compare."
+
+
+def test_a_viewer_reads_the_history_and_no_device(desk):
+    viewer = second_session(desk, HTTP_X_FORWARDED_FOR="192.0.2.1")
+    tag(desk)
+    desk.start()
+    tag(desk, -70, OTHER)
+    desk.page.send(desk.read()["lookalikes"][0]["follow"])
+    page = desk.read(viewer)
+    assert page["lookalikes"] == [] and page["compared"] == "1 other device has this name and maker."
+    assert "Address changed to (hidden)" in [row["source"] for row in page["history"]["rows"]]
+    assert len(page["graph"]["points"]) == 2
+    assert not [text for text in everything(page) if TAG in text or OTHER in text or "Beacon" in text]
