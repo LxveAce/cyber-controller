@@ -2,6 +2,7 @@
 
 CCPanel.arrange("library", "archive", {
   steps: ["library.archivePreview"],
+  says: {"library.archivePreview": () => "", "library.archiveRecover": () => ""},
   unknown: {"library.archiveRecover": "Save unconfirmed. Check Library before retrying."},
   parts: [
     {text: () => "Choose interrupted .aircraft.json.part journals (up to 16 MiB each) and matching CSV or JSON.gz files. " +
