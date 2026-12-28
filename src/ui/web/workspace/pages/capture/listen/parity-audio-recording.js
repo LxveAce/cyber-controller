@@ -8,7 +8,7 @@ WorkspaceRoutes.registerExtension("listen", "parity-audio-recording", (root, ini
   const labels = { recording: "Recording", finishing: "Finishing", partial: "Partial",
     closed: "Closed", removed: "Removed", failed: "Failed", silent: "Empty" };
   let context = initial, run = "", frequency, busy = false, rows = [], unavailable = 0;
-  let recordable = () => false, live, unfinished = [];
+  let recordable = () => false, live, refreshed, unfinished = [];
 
   function add(parent, tag, text, cls = "") {
     const node = doc.createElement(tag);
@@ -36,7 +36,9 @@ WorkspaceRoutes.registerExtension("listen", "parity-audio-recording", (root, ini
   const status = add(panel, "div", "", "listen-line listen-monitor");
   status.setAttribute("role", "status");
 
-  function publish(message = "") {
+  let note = "";
+  function publish(message = note) {
+    note = message;
     const row = rows.find(item => item.record === files.value);
     const active = rows.find(item => item.runId === run && item.record === live?.record);
     const target = row && { runId: row.runId, record: row.record };
@@ -50,14 +52,14 @@ WorkspaceRoutes.registerExtension("listen", "parity-audio-recording", (root, ini
       if (node.disabled) delete context.requests[id];
       else context.requests[id] = request;
     }
-    bind(list, { runId: run });
+    bind(list, { runId: frequency ? run : "" });
     const acknowledged = run && frequency ? recordable(frequency) : null;
     bind(begin, { runId: run, freq_hz: frequency, ...acknowledged }, !run || !frequency ?
       "Start an audio receiver first." : live?.record ? "Finish the current recording first." :
         !live?.audioReady ? "Wait for receiver audio before recording." :
           !acknowledged && "Acknowledge the listening notice for this frequency first.");
-    bind(finish, target, (row?.state !== "recording" ||
-      (row.runId === run && live?.phase === "finishing")) && "Select an active recording.");
+    const recording = live?.phase === "recording" && live.kind === "session" && live.record;
+    bind(finish, {runId: run, record: live?.record}, !recording && "Select an active recording.");
     bind(remove, target, row?.state !== "closed" && "Only a completed file can be removed.");
     bind(undo, target, row?.state !== "removed" && "Select a removed file to restore.");
     files.disabled = busy || !rows.length;
@@ -84,6 +86,9 @@ WorkspaceRoutes.registerExtension("listen", "parity-audio-recording", (root, ini
     } else if (live?.runId === run && live.file) {
       details.push(live.file.says);
     } else details.push("Refresh to check session files.");
+    if (!rows.length && !frequency && !live?.file && message === "No session files found.") {
+      details.push("No saved receipt. File outcome unknown.");
+    }
     if (unfinished.length) details.push("Unfinished when the app ended: " +
       unfinished.join(", ") + ". They stay in the recordings folder.");
     if (unavailable) details.push(unavailable + " unavailable. Check the recording folder.");
@@ -91,6 +96,7 @@ WorkspaceRoutes.registerExtension("listen", "parity-audio-recording", (root, ini
   }
 
   function show(result) {
+    if (result.file) refreshed = result.file.record;
     const selected = result.selected || files.value;
     rows = !run && result.session ?
       [...result.rows, ...rows.filter(item => item.runId !== result.session)] : result.rows;
@@ -106,7 +112,7 @@ WorkspaceRoutes.registerExtension("listen", "parity-audio-recording", (root, ini
   }
 
   async function submit(id, background = false) {
-    const request = context.requests[id];
+    const request = background ? {runId: run} : context.requests[id];
     if (!request) return;
     const current = context;
     if (!background) {
@@ -118,7 +124,7 @@ WorkspaceRoutes.registerExtension("listen", "parity-audio-recording", (root, ini
     if (background && busy) return;
     busy = false;
     if (outcome.state === "done") {
-      if (!run || outcome.result.session === run) show(outcome.result);
+      if (!run || outcome.result.session === run || !outcome.result.session) show(outcome.result);
       else publish("Session changed. Refresh audio files.");
     } else {
       const reason = outcome.reason && "Refused. " + outcome.reason;
@@ -133,20 +139,8 @@ WorkspaceRoutes.registerExtension("listen", "parity-audio-recording", (root, ini
 
   function heard({ detail }) {
     if (detail?.kind === "sessionAudio") {
-      if (!busy && (!run || detail.session === run)) show(detail);
+      if (!busy && (!run || detail.session === run || !detail.session)) show(detail);
       return;
-    }
-    if (detail?.started) {
-      run = detail.decoder ? "" : detail.runId;
-      frequency = detail.freq_hz;
-      show({ rows: [], unavailable: 0, message: "Ready." });
-    } else if (run && detail?.runId === run) {
-      if (detail.freq_hz) frequency = detail.freq_hz;
-      const active = rows.some(row => ["recording", "finishing"].includes(row.state));
-      if (detail.halted || detail.stopping || detail.released) frequency = null;
-      if (!busy && (active || detail.recording || detail.finishing ||
-          (detail.file && !rows.some(row => row.record === detail.file.record)))) submit(list, true);
-      else if (!busy && (detail.tuned || !frequency)) publish();
     }
   }
 
@@ -159,7 +153,24 @@ WorkspaceRoutes.registerExtension("listen", "parity-audio-recording", (root, ini
   host.addEventListener("listen-controls", ({ detail }) => {
     recordable = detail.recordable;
     live = detail.target;
-    if (!busy) publish();
+    const next = live?.runId || "";
+    frequency = live?.release === "active" ? live.freq_hz : null;
+    if (run !== next) {
+      run = next;
+      refreshed = null;
+      rows = [];
+      files.replaceChildren();
+      unfinished = [];
+      unavailable = 0;
+      note = "";
+    }
+    if (busy) return;
+    publish();
+    const file = live?.file;
+    if (file && file.kind !== "plain" && refreshed !== file.record && context.requests[list]) {
+      refreshed = file.record;
+      submit(list, true);
+    }
   }, { signal: life.signal });
   function update(next) {
     context = next;

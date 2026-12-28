@@ -5,7 +5,7 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
   const host = root.closest("#document");
   const life = new AbortController();
   let context = initial;
-  let run, pending, timer, stream, latest, tuneNote = "";
+  let run, pending, timer, stream, latest, tuneNote = "", refusal = "";
 
   function add(parent, tag, text = "", cls = "") {
     const node = doc.createElement(tag);
@@ -75,45 +75,72 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
   monitor.hidden = true;
   const previous = add(panel, "div", "", "listen-line");
   const found = new Map();
-  function results(label, columns) {
-    const table = add(panel, "div", "", "listen-table");
-    table.hidden = true;
-    let rows = [];
-    const fields = columns.map(([id, label, type = "number"]) => ({
-      id, label, type, cardinality: "one", unit: null, nullable: id !== columns[0][0],
-      pinned: id === columns[0][0]
-    }));
-    const grid = CCGrid.mount(table, { documentId: initial.documentId, revision: initial.revision,
-      schemaVersion: 1, table: "listen." + columns[0][0], label, rowKey: columns[0][0],
-      fields, emit() {}, async post(url, request) {
-        const order = request.sort[0];
-        const page = [...rows];
-        if (order) page.sort((a, b) => {
-          const x = a[order.id], y = b[order.id];
-          const delta = typeof x === "number" && typeof y === "number" ? x - y :
-            String(x).localeCompare(String(y), undefined, { numeric: true });
-          return delta * (order.direction === "desc" ? -1 : 1);
-        });
-        return { valid: true, revision: request.revision, page, matched: page.length,
-          total: page.length, nextCursor: null };
-      } });
-    return {
-      show(next) {
-        table.hidden = !next.length;
-        rows = next;
-        grid.load();
-      },
-      destroy: () => grid.destroy()
-    };
+  const leaving = add(panel, "div", "", "listen-line");
+  const keep = add(add(leaving, "label", "Keep running when I leave "), "input");
+  keep.type = "checkbox";
+  keep.parentNode.prepend(keep);
+  const explanation = add(leaving, "span");
+  const age = add(panel, "p", "", "ws-warning");
+  const readiness = add(panel, "p", "", "listen-line");
+  const devices = new Map();
+  const stopped = new Set();
+  const checked = new Set();
+  const listening = {signal: life.signal};
+  const reasons = {
+    active: "Stop this run first.",
+    stopping: "The last run still holds this receiver.",
+    held: "Tool exit unconfirmed. Receiver still held.",
+    occupied: "A different job has this receiver.",
+    unknown: "Receiver status unavailable. Refresh to check."
+  };
+  let targets = [], sequence = 0, complete = true, chosen = false, check, blocked = "";
+  let beforeTake, starting, recording, lastGood, ready = "";
+
+  function updateKeep() {
+    leaving.hidden = !run || run.decoder;
+    if (leaving.hidden) return;
+    const take = recording || latest.phase === "recording";
+    if (take && beforeTake === undefined) {
+      beforeTake = keep.checked;
+      keep.checked = true;
+    } else if (!take && beforeTake !== undefined) {
+      keep.checked = beforeTake;
+      beforeTake = undefined;
+    }
+    explanation.textContent = keep.checked ?
+      (take ? "Recording goes on at " + latest.freq_hz + " Hz until you finish it, stop the receiver " +
+        "or it reaches 64 MiB, about 23 minutes of heard audio. " : "") +
+        "The receiver stays in use until you stop it." :
+      "Leaving or reloading this page stops the receiver" +
+        (take ? " and ends this recording. Its WAV is finished." : ".");
+  }
+  keep.onchange = updateKeep;
+
+  function staleTimer() {
+    clearTimeout(timer);
+    if (doc.hidden || life.signal.aborted || !(starting || run || latest || found.size)) return;
+    lastGood ??= Date.now();
+    timer = setTimeout(() => {
+      age.textContent = "No status since " + new Date(lastGood).toLocaleTimeString() +
+        ". The receiver may still be running.";
+      complete = false;
+      publish();
+    }, Math.max(0, lastGood + 5000 - Date.now()));
+  }
+  doc.addEventListener("visibilitychange", staleTimer, listening);
+
+  function activeFor(key) {
+    return targets.find(row => row.receiver === key && row.release !== "released" &&
+      row.release !== "occupied") || targets.find(row => row.receiver === key);
   }
 
-  const state = results("Receiver state", [["runId", "Run", "string"], ["mode", "Mode", "string"],
-    ["freq_hz", "Frequency (Hz)"], ["progress", "Status", "string"], ["gain", "Gain (dB)"],
-    ["dropped", "Dropped"]]);
-  const observations = results("Latest 100 observations", [
-    ["seq", "#"], ["model", "Sensor", "string"], ["readings", "Weather readings", "string"],
-    ["time_utc", "UTC (epoch s)"], ["frequency_hz", "Frequency (Hz)"], ["rssi_db", "RSSI (dB)"],
-    ["snr_db", "SNR (dB)"]]);
+  function unavailable() {
+    const device = devices.get(receiver.value);
+    const conflict = targets.find(row => row.receiver === receiver.value && row.release !== "released");
+    return (run && reasons[latest?.release || "active"]) || reasons[conflict?.release] ||
+      blocked || (!complete && reasons.unknown) || (device?.busy && reasons.active) ||
+      (device?.ambiguous && device.hint) || "";
+  }
 
   function acknowledgement() {
     return accept.checked ? { notice: words, acknowledgedHz, acknowledgedMode } : null;
@@ -121,7 +148,7 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
 
   // The recording panels ask here and send what it returns, so the pair is judged in one place.
   function recordable(hz) {
-    return !!run && !run.decoder && accept.checked && hz === acknowledgedHz &&
+    return complete && latest?.release === "active" && !latest.decoder && !frequency.dataset.preview && accept.checked && hz === acknowledgedHz &&
       latest?.mode === acknowledgedMode ? acknowledgement() : null;
   }
 
@@ -139,7 +166,9 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
     const invalid = frequency.validationMessage || (!Number.isInteger(hz) || !frequency.validity.valid ?
       "Enter a frequency between 24 and 1766 MHz." : "");
     const wait = pending ? "Waiting for the receiver command." : "";
-    const active = run ? "Stop this run first." : "";
+    const active = unavailable();
+    updateKeep();
+    readiness.textContent = active || ready;
     function bind(button, id, data, reason) {
       button.title = context.registry.reason(id, context) ||
         (context.connected === false && button !== stop ? "Reconnect to use the receiver." : reason) || "";
@@ -147,12 +176,12 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
       if (button.disabled) delete requests[id];
       else requests[id] = data;
     }
-    bind(refresh, "listen.discover", {}, active || wait);
+    bind(refresh, "listen.discover", {}, run && reasons.active || wait);
     const decoder = mode.value === "rtl_433";
     const gated = !decoder && mode.value !== "wfm";
     const threshold = gated ? Number(squelch.value) : 0;
     const custom = !decoder && (gain.value !== "auto" || threshold !== 0);
-    start.dataset.command = custom ? "listen.receive" : "listen.start";
+    start.dataset.startCommand = start.dataset.command = custom ? "listen.receive" : "listen.start";
     delete requests[custom ? "listen.start" : "listen.receive"];
     const options = custom ? {gain: gain.value, squelch: threshold} : {};
     bind(start, start.dataset.command, { receiver: receiver.value, freq_hz: hz, mode: mode.value,
@@ -165,12 +194,14 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
       wait || invalid || (!run || run.decoder ? "Start audio to tune." : "") ||
       (latest?.phase === "finishing" && "Still finishing. Review Tune again when the file is ready.") ||
       (!accept.checked && "Acknowledge the notice first."));
-    bind(stop, "listen.halt", run, run ? "" : "No active receiver.");
+    const exact = run || found.get(latest?.runId)?.target ||
+      devices.get(receiver.value)?.active;
+    bind(stop, "listen.halt", exact, exact ? "" : "No active receiver.");
     gate.hidden = !run || !gated;
     bind(gate, "listen.gate", {runId: run?.runId, squelch: threshold},
       wait || (gate.hidden && "Start AM or narrow FM first.") ||
       (latest?.squelch === threshold && "This threshold is already active."));
-    if (run) requests["listen.follow"] = run;
+    if (exact) requests["listen.follow"] = exact;
     else delete requests["listen.follow"];
     receiver.disabled = mode.disabled = serial.disabled = !!run || !!pending;
     accept.disabled = !!pending;
@@ -180,7 +211,7 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
     volume.disabled = mute.disabled = decoder;
     frequency.disabled = !!pending || !!run?.decoder;
     host.dispatchEvent(new CustomEvent("listen-controls",
-      {detail: {frequency, mode, publish, recordable, target: latest?.decoder ? null : latest}}));
+      {detail: {frequency, mode, publish, recordable, target: context.denied || latest?.decoder ? null : latest || null}}));
   }
 
   function adjust() {
@@ -272,158 +303,269 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
     }
   }
 
-  function schedule() {
-    clearTimeout(timer);
-    if (!run || life.signal.aborted || context.denied || context.connected === false) return;
-    timer = setTimeout(async () => {
-      if (pending || frequency.dataset.preview) return schedule();
-      const target = run;
-      const result = await context.invoke("listen.follow", target);
-      if (!result && run === target && !life.signal.aborted) {
-        status.textContent = "Receiver status unknown. Trying again.";
-        schedule();
-      }
-    }, 1000);
-  }
-
   function showStatus() {
     const hz = latest.freq_hz + " Hz";
-    const receiving = latest.audioReady && latest.progress === "Receiving.";
-    const progress = receiving ? "Receiving " + hz + "." :
+    const progress = latest.audioReady ? "Receiving " + hz + "." :
       "Requested " + hz + " · " + latest.progress;
-    const finishing = latest.phase === "finishing";
-    status.textContent = [latest.label, latest.mode, progress, latest.warning, tuneNote,
-      finishing && "Finishing WAV at " + hz + ". Frequency unchanged.",
+    status.textContent = [latest.label || latest.receiver, latest.mode, progress, latest.warning, tuneNote, refusal,
+      latest.phase === "finishing" && "Finishing WAV at " + hz + ". Frequency unchanged.",
+      latest.record && (latest.phase === "finishing" ? "Finishing " : "Recording ") +
+        latest.record + ". Dropped blocks " + (latest.dropped ?? 0),
+      latest.record && latest.acceptedFrames != null && latest.acceptedFrames + " frames accepted",
       latest.file && (latest.record ? "Previous " : "") + latest.file.says,
-      latest.released && "Receiver released.",
-      !latest.decoder && "Requested gain " + gainText(latest.requestedGain),
-      latest.gain != null && "Reported gain " + gainText(latest.gain),
-      latest.rows &&
-      (latest.records + " records, " + latest.rows.length + " shown, " + latest.dropped + " dropped")]
+      latest.release === "released" && "Receiver released.",
+      latest.requestedGain != null && "Requested gain " + gainText(latest.requestedGain),
+      latest.gain && latest.gain !== "Unknown" && "Reported gain " + gainText(latest.gain)]
       .filter(Boolean).join(" · ");
   }
 
-  function heard({ detail: report }) {
-    if (report?.receivers) {
-      serial.value = "";
-      gain.replaceChildren();
-      for (const value of report.gains) {
-        add(gain, "option", value === "auto" ? "Automatic" : value + " dB").value = value;
-      }
-      previous.replaceChildren();
-      found.clear();
-      receiver.replaceChildren();
-      for (const row of report.receivers) {
-        const option = add(receiver, "option", row.label + (row.busy ? " (in use)" : ""));
-        option.value = row.key;
-        option.disabled = row.busy || row.ambiguous;
-        option.dataset.hint = row.hint;
-        option.dataset.serialId = row.serialId;
-        if (row.active && row.active.runId !== run?.runId) {
-          const kind = row.active.decoder ? "decoder" : "audio";
-          const end = add(previous, "button", "Stop " + kind + " on " + row.label);
-          found.set(row.active.runId, { target: row.active, end });
-          end.onclick = () => context.attempt("listen.halt", row.active);
-        }
-      }
-      receiver.value = report.receivers.find(row => !row.busy && !row.ambiguous)?.key || "";
-      showIdentity();
-      hint.textContent = report.receivers.filter(row => row.hint)
-        .map(row => row.label + " · " + row.hint).join(" ");
+  function remember(target) {
+    const {runId, decoder, receiver: key} = target;
+    if (run?.runId === runId) return;
+    const label = "Stop " + (decoder ? "decoder" : "audio") + " on " + (devices.get(key)?.label || key);
+    if (found.has(runId)) {
+      found.get(runId).end.textContent = label;
+      return;
+    }
+    const end = add(previous, "button", label);
+    const request = {runId, decoder};
+    found.set(runId, {target: request, end});
+    end.onclick = () => halt(request);
+  }
+
+  function inventory(report) {
+    const prior = receiver.value;
+    const savedGain = gain.value;
+    devices.clear();
+    receiver.replaceChildren();
+    gain.replaceChildren();
+    for (const value of report.gains) {
+      add(gain, "option", value === "auto" ? "Automatic" : value + " dB").value = value;
+    }
+    if (report.gains.includes(savedGain)) gain.value = savedGain;
+    for (const row of report.receivers) {
+      devices.set(row.key, row);
+      const option = add(receiver, "option", row.label + (row.busy ? " (in use)" : ""));
+      option.value = row.key;
+      option.disabled = row.ambiguous;
+      option.dataset.hint = row.hint;
+      option.dataset.serialId = row.serialId;
+      if (row.active) remember({...row.active, receiver: row.key});
+    }
+    const first = report.receivers.find(row => row.active) ||
+      devices.get(targets.find(row => row.phase === "finishing")?.receiver) ||
+      report.receivers.find(row => !row.busy && !row.ambiguous);
+    receiver.value = prior || first?.key || "";
+    const current = devices.get(receiver.value);
+    if (current?.active && !latest) {
+      latest = {...current.active, receiver: current.key, release: "active"};
+    }
+    staleTimer();
+    showIdentity();
+    hint.textContent = report.receivers.filter(row => row.hint)
+      .map(row => row.label + " · " + row.hint).join(" ");
+    blocked = prior && !devices.has(prior) ? "Receiver missing. Refresh or choose another receiver." : "";
+    if (!run && !prior) {
       status.textContent = report.reason || (receiver.value ? "Receiver available." :
         "No unambiguous free receiver. Check driver access and other programs.");
-    } else if (report?.runId && found.has(report.runId)) {
-      const previousRun = found.get(report.runId);
-      if (report.stopping || report.finishing) {
-        status.textContent = report.progress;
-        previousRun.end.disabled = true;
-        setTimeout(() => {
-          if (!life.signal.aborted && found.get(report.runId) === previousRun) {
-            context.invoke("listen.follow", previousRun.target);
-          }
-        }, 1000);
-      } else if (report.halted || report.released) {
-        previousRun.end.remove();
-        found.delete(report.runId);
-        status.textContent = [report.progress, report.file?.says,
-          "Refresh receivers to check availability."].filter(Boolean).join(" ");
-      }
-    } else if (report?.started) {
+    }
+    reconcile();
+  }
+
+  function invalidate() {
+    if (check) {
+      check.cancelled = true;
+      blocked = "Refresh receivers to check availability.";
+    }
+    accept.checked = false;
+  }
+
+  async function checkFree(target) {
+    const key = target.receiver;
+    if (checked.has(target.runId) || !key || key !== receiver.value) return;
+    checked.add(target.runId);
+    invalidate();
+    if (context.denied || !context.connected || !complete || stopped.has(target.runId)) {
+      blocked = "Refresh receivers to check availability.";
+      return;
+    }
+    const ticket = check = {};
+    blocked = "Checking the same receiver…";
+    publish();
+    const answer = await context.attempt("listen.discover", {});
+    if (check !== ticket || life.signal.aborted) return;
+    check = null;
+    if (ticket.cancelled || receiver.value !== key || latest?.runId !== target.runId ||
+        latest.release !== "released") return;
+    const rows = answer.result?.receivers?.filter(row => row.key === key);
+    const row = rows?.[0];
+    if (!row || rows.length !== 1 || row.ambiguous || row.busy) {
+      blocked = answer.reason || (!row ? "Receiver missing. Refresh or choose another receiver." :
+        row.busy ? reasons.occupied : "Ambiguous receiver. Refresh receivers.");
+    } else {
+      devices.set(key, row);
+      receiver.selectedOptions[0].textContent = row.label;
+      showIdentity();
+      blocked = "";
+      accept.checked = false;
+      ready = "Receiver free. Check settings and acknowledge to start.";
+    }
+    publish();
+  }
+
+  function actual(next) {
+    const same = next.runId === latest?.runId;
+    const old = same && latest.release;
+    if (next.release === "active" && old !== "active" && !run) {
+      invalidate();
+      ready = "";
+    }
+    if (same && next.release === "active" && next.freq_hz !== latest.freq_hz && stream) beginAudio(stream.cursor);
+    latest = same ? {...latest, ...next} : next;
+    if (latest.audioReady && latest.tuned) {
+      latest.tuned = false;
       tuneNote = "";
-      run = { runId: report.runId, decoder: report.decoder };
-      latest = { ...report, progress: "Starting", label: selected.textContent };
-      state.show([latest]);
-      observations.show([]);
-      audioNote.textContent = "";
-      status.textContent = latest.label + " · Requested " + report.mode + " at " + report.freq_hz + " Hz.";
-      if (pending?.cancelled || context.denied || context.connected === false) return halt();
-      if (!run.decoder) {
-        beginAudio();
-        context.invoke("listen.follow", run);
+    }
+    if (next.release !== "active") {
+      if (next.release !== old) {
+        invalidate();
+        ready = "";
       }
-      schedule();
-    } else if (run && report?.session === run.runId && (report.rows || report.logs)) {
-      if (report.file) {
+      tuneNote = "";
+      silence();
+      monitor.hidden = true;
+      audioNote.textContent = "";
+    }
+    if (next.phase === "recording" || next.phase === "finishing") recording = false;
+    if (next.release === "released" || next.release === "occupied") {
+      const device = devices.get(next.receiver);
+      if (device?.active?.runId === next.runId) device.active = null;
+      found.get(next.runId)?.end.remove();
+      found.delete(next.runId);
+      if (run?.runId === next.runId) run = null;
+      if (old && old !== "released" && next.release === "released") {
+        targets = targets.map(item => item.runId === next.runId ? latest : item);
+        checkFree(latest);
+      }
+    }
+    showStatus();
+  }
+
+  function reconcile() {
+    for (const row of targets) {
+      if (row.release === "released" || row.release === "occupied") {
+        found.get(row.runId)?.end.remove();
+        found.delete(row.runId);
+      } else remember(row);
+    }
+    const key = receiver.value;
+    const current = run ? targets.find(row => row.runId === run.runId) : activeFor(key);
+    if (current && current.receiver === key) actual(current);
+    else if (sequence && latest && latest.receiver === key && latest.release !== "released") {
+      if (latest.release !== "unknown") invalidate();
+      latest.release = "unknown";
+      complete = false;
+    }
+    publish();
+  }
+
+  doc.addEventListener("listen-state", ({detail}) => {
+    if (detail.sequence <= sequence || context.denied || context.connected === false) return;
+    sequence = detail.sequence;
+    lastGood = Date.now();
+    age.textContent = "";
+    complete = detail.complete;
+    targets = detail.targets;
+    if (!chosen && !run && !latest) {
+      const busy = targets.find(row => devices.has(row.receiver) &&
+        (row.phase === "finishing" || ["active", "stopping", "held"].includes(row.release)));
+      if (busy) {
+        receiver.value = busy.receiver;
+        showIdentity();
+      }
+    }
+    reconcile();
+    staleTimer();
+  }, listening);
+
+  function heard({detail: report}) {
+    if (report?.receivers) {
+      if (!check) inventory(report);
+      return;
+    }
+    if (report?.started) {
+      const cancelled = starting?.cancelled || pending?.cancelled;
+      starting = null;
+      if (cancelled && stopped.has(report.runId)) return;
+      chosen = true;
+      keep.checked = false;
+      recording = beforeTake = undefined;
+      refusal = tuneNote = blocked = ready = "";
+      run = {runId: report.runId, decoder: report.decoder};
+      found.get(run.runId)?.end.remove();
+      found.delete(run.runId);
+      latest = {...report, release: "active", phase: "idle", progress: "Starting", label: selected.textContent};
+      showStatus();
+      staleTimer();
+      if (cancelled || context.denied || context.connected === false) return halt(run);
+      if (!run.decoder) beginAudio();
+    } else if (report?.session && report.session === latest?.runId && (report.logs || report.rows)) {
+      const row = (report.logs || report.rows).find(item => item.runId === report.session &&
+        ["recording", "finishing"].includes(item.state.toLowerCase()));
+      if (row && (recording || ("file" in report && row.record === latest.record))) {
+        latest.phase = row.state.toLowerCase();
+        latest.kind = report.logs ? "logged" : latest.kind || "session";
+        latest.record = row.record;
+        latest.dropped = row.dropped;
+        latest.acceptedFrames = null;
+        recording = false;
+        tuneNote = "";
+      } else if (report.file && report.file.record === latest.record) {
         latest.file = report.file;
         latest.phase = "idle";
-        latest.record = null;
-        showStatus();
-      } else {
-        const active = (report.rows || report.logs).find(row => row.runId === run.runId &&
-          ["recording", "finishing"].includes(row.state.toLowerCase()));
-        if (!active) return;
-        latest.phase = active.state.toLowerCase();
-        latest.record = active.record;
-        tuneNote = "";
-      }
-    } else if (report?.runId && report.runId === run?.runId) {
-      if (report.rows) observations.show(report.rows);
-      if (report.freq_hz && report.freq_hz !== latest.freq_hz && !run.decoder) {
-        latest.progress = "Retuning.";
-        latest.audioReady = false;
-        latest.warning = "";
-        latest.gain = null;
-        if (stream) beginAudio(stream.cursor);
-      }
+        latest.record = latest.kind = null;
+      } else return;
+      showStatus();
+    } else if (report?.runId && found.has(report.runId) && !latest &&
+        devices.get(receiver.value)?.active?.runId === report.runId) {
+      latest = {...report, receiver: receiver.value, release: "active"};
+      actual(report);
+    } else if (report?.runId && report.runId === latest?.runId) {
+      const next = {...latest, ...report};
       if ("tuned" in report) {
         tuneNote = report.reason;
         if (report.state !== "same") {
-          latest.phase = report.state === "finishing" ? "finishing" : "idle";
-          if (latest.phase === "idle") latest.record = null;
+          next.phase = report.state === "finishing" ? "finishing" : "idle";
+          if (next.phase === "idle") next.record = next.kind = null;
         }
-        if (!report.file) report = {...report, file: latest.file};
-      } else if (report.audioReady && latest.tuned) {
-        tuneNote = "";
-        latest.tuned = false;
+        next.file ||= latest.file;
+        if (report.tuned) {
+          next.progress = "Retuning.";
+          next.audioReady = false;
+          next.warning = "";
+          next.gain = null;
+        }
       }
-      const released = !run.decoder && report.released;
-      if (released || report.stopping) tuneNote = "";
-      latest = { ...latest, ...report, released };
-      state.show([latest]);
-      showStatus();
-      if (released || report.stopping || (run.decoder && ["ended", "failed"].includes(report.progress))) {
-        if (!report.stopping && !report.finishing && !report.recording) run = null;
-        silence();
-        audioNote.textContent = "Audio stopped.";
-        monitor.hidden = true;
-      }
-      schedule();
+      actual(next);
     } else return;
     publish();
   }
 
   function gainText(value) {
-    return value === "auto" ? "automatic" : value + " dB";
+    if (value === "auto" || value === "Automatic") return "automatic";
+    return typeof value === "number" ? value + " dB" : value;
   }
 
   async function submit(id) {
     const request = context.requests[id];
     if (!request) return;
+    refusal = "";
     pending = {};
     publish();
     const result = await context.attempt(id, request);
     if (life.signal.aborted) return;
     pending = null;
+    if (result.state === "unknown" && starts(id)) return publish();
     if (result.state === "unknown" && id === "listen.retune" && run?.runId === request.runId) {
       tuneNote = "Tune outcome unknown. Check receiver and file before trying again.";
       latest.audioReady = false;
@@ -432,18 +574,28 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
     } else if (result.state === "unknown") {
       status.textContent = "Receiver state unknown. Check Receivers.";
     } else if (result.state === "refused") {
-      status.textContent = result.reason || "Command cancelled.";
+      refusal = result.reason || "Command cancelled.";
+      if (latest) showStatus();
+      else status.textContent = refusal;
     }
     publish();
   }
 
-  async function halt() {
-    if (pending) pending.cancelled = true;
-    if (!run) return;
-    silence();
-    const result = await context.attempt("listen.halt", run);
+  const stopping = new Set();
+  async function halt(target) {
+    if (!target || stopping.has(target.runId)) return;
+    if (target.runId === run?.runId) {
+      if (pending) pending.cancelled = true;
+      silence();
+    }
+    refusal = "";
+    stopping.add(target.runId);
+    const result = await context.attempt("listen.halt", target);
+    stopping.delete(target.runId);
     if (!life.signal.aborted && result.state !== "done") {
-      status.textContent = "Stop not confirmed. Check Receivers.";
+      refusal = result.reason || "Stop not confirmed. A recording may still be running.";
+      if (latest) showStatus();
+      else status.textContent = refusal;
     }
   }
 
@@ -454,6 +606,9 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
   adjust();
   serial.oninput = async () => {
     context.emit("cancelConfirmation");
+    invalidate();
+    chosen = true;
+    latest = null;
     const value = serial.value.trim();
     receiver.value = "";
     showIdentity();
@@ -477,28 +632,72 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
     selected.textContent = choice ? choice.textContent + " · Serial ID " + choice.dataset.serialId : "";
   }
   receiver.onchange = () => {
+    invalidate();
+    chosen = true;
+    refusal = blocked = ready = "";
+    latest = activeFor(receiver.value);
+    if (latest) showStatus();
+    else status.textContent = "Receiver available.";
     serial.value = "";
     showIdentity();
     hint.textContent = receiver.selectedOptions[0]?.dataset.hint || "";
     publish();
   };
   tune.onclick = () => submit("listen.retune");
-  stop.onclick = halt;
+  stop.onclick = () => halt(context.requests["listen.halt"]);
   mode.onchange = () => {
     if (mode.value === "rtl_433") frequency.value = "433920000";
     else if (frequency.value === "433920000") frequency.value = "99500000";
     publish();
   };
   panel.oninput = event => {
-    if (event.target === volume || event.target === mute || event.target === serial) return;
+    if (event.target === keep || event.target === volume || event.target === mute || event.target === serial) return;
     context.emit("cancelConfirmation");
     publish();
   };
-  host.addEventListener("result", heard, { signal: life.signal });
+  host.addEventListener("result", heard, listening);
+  const starts = id => id === "listen.start" || id === "listen.receive";
+  const records = id => id === "listen.beginAudio" || id === "listen.logAudio";
+  host.addEventListener("workspaceCommandSent", ({detail: id}) => {
+    if (starts(id)) {
+      starting = {};
+      staleTimer();
+    }
+    if (run && records(id)) {
+      recording = true;
+      updateKeep();
+    }
+  }, listening);
+  host.addEventListener("workspaceCommandRefused", ({detail: id}) => {
+    if (starts(id)) starting = null;
+    if (records(id)) {
+      recording = false;
+      updateKeep();
+    }
+  }, listening);
+  host.addEventListener("workspaceCommandUnknown", ({detail: id}) => {
+    if (starts(id)) {
+      blocked = "Start outcome unknown. Check running receivers.";
+      status.textContent = blocked;
+      publish();
+    }
+    if (records(id)) {
+      recording = false;
+      complete = false;
+    }
+  }, listening);
   doc.addEventListener("stopRequested", () => {
-    halt();
-    for (const { target } of found.values()) context.attempt("listen.halt", target);
-  }, { signal: life.signal });
+    invalidate();
+    if (pending) pending.cancelled = true;
+    if (starting) starting.cancelled = true;
+    silence();
+    for (const target of [run, ...Array.from(found.values(), item => item.target)]) {
+      if (!target) continue;
+      stopped.add(target.runId);
+      halt(target);
+    }
+    publish();
+  }, listening);
   publish();
   if (refresh.disabled) status.textContent = refresh.title;
   else {
@@ -508,25 +707,26 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
   return {
     update(next) {
       context = next;
+      invalidate();
       if (next.denied || next.connected === false) {
+        if (starting) starting.cancelled = true;
         silence();
-        found.clear();
-        previous.replaceChildren();
+        complete = false;
         status.textContent = "Receiver status unknown. Reconnect to check.";
-        state.show([]);
-        observations.show([]);
       }
-      schedule();
       publish();
     },
     unmount() {
       life.abort();
       clearTimeout(timer);
       silence();
-      state.destroy();
-      observations.destroy();
-      for (const key of Object.keys(context.requests)) {
-        if (key.startsWith("listen.")) delete context.requests[key];
+      if (run && !run.decoder && !keep.checked && !stopping.has(run.runId) && !stopped.has(run.runId)) {
+        const leaving = run;
+        context.stopOnLeave("listen.halt", leaving, result =>
+          result?.runId === leaving.runId && result.released === true);
+      }
+      for (const id of ["discover", "start", "receive", "retune", "follow", "halt", "gate"]) {
+        delete context.requests["listen." + id];
       }
       root.replaceChildren();
     }

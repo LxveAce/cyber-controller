@@ -4,7 +4,7 @@ WorkspaceRoutes.registerExtension("listen", "audio-files", (root, initial) => {
   const begin = "listen.logAudio", finish = "listen.finishLoggedAudio", list = "listen.audioGaps";
   const life = new AbortController();
   const actions = new Map();
-  let context, run, frequency, active, busy, recordable = () => false, live;
+  let context, run, frequency, refreshed, busy, recordable = () => false, live;
 
   function add(parent, tag, text, cls = "") {
     const node = root.ownerDocument.createElement(tag);
@@ -40,6 +40,7 @@ WorkspaceRoutes.registerExtension("listen", "audio-files", (root, initial) => {
     }
     const acknowledged = frequency ? recordable(frequency) : null;
     const file = live?.file;
+    const active = live?.kind === "logged" && live.record ? live : null;
     outcomeNote.textContent = live?.phase === "finishing" && live.record === active?.record ?
       "Finishing " + active.record + "." : file?.kind === "logged" ? file.says : "";
     bind(begin, {runId: run, freq_hz: frequency, ...acknowledged},
@@ -47,15 +48,14 @@ WorkspaceRoutes.registerExtension("listen", "audio-files", (root, initial) => {
         !frequency ? "Start an audio receiver first." :
         !live?.audioReady ? "Wait for receiver audio before recording." : !acknowledged && "Acknowledge the listening notice for this frequency first.");
     bind(finish, active && {runId: active.runId, record: active.record},
-      active?.state === "Finishing" || live?.phase === "finishing" ? "The WAV is finishing." :
+      live?.phase === "finishing" ? "The WAV is finishing." :
         !active && "No active logged WAV. Check the gap logs.");
-    bind(list, {runId: run});
+    bind(list, {runId: frequency ? run : ""});
   }
 
   function show(result) {
     const pending = result.logs.filter(row => ["Recording", "Finishing"].includes(row.state));
-    active = pending.find(row => row.runId === run && row.record === live?.record) ||
-      pending.find(row => row.runId === run);
+    if (result.file) refreshed = result.file.record;
     history.replaceChildren();
     const notes = [result.logs.length ? "Sample offsets start at zero. " + result.rate +
       " samples per second." : "No gap logs found."];
@@ -82,8 +82,7 @@ WorkspaceRoutes.registerExtension("listen", "audio-files", (root, initial) => {
     publish();
   }
 
-  async function submit(id) {
-    const request = context.requests[id];
+  async function submit(id, request = context.requests[id]) {
     if (!request) return;
     const current = context;
     busy = true;
@@ -103,7 +102,7 @@ WorkspaceRoutes.registerExtension("listen", "audio-files", (root, initial) => {
   }
 
   function reset() {
-    active = null;
+    refreshed = null;
     busy = false;
     history.replaceChildren();
     publish();
@@ -113,17 +112,7 @@ WorkspaceRoutes.registerExtension("listen", "audio-files", (root, initial) => {
 
   function heard({detail}) {
     if (detail?.kind === "audioGaps") {
-      if (!run || detail.session === run) show(detail);
-    } else if (detail?.started) {
-      run = detail.decoder ? "" : detail.runId;
-      frequency = run && detail.freq_hz;
-      reset();
-    } else if (run && detail?.runId === run) {
-      if (detail.freq_hz) frequency = detail.freq_hz;
-      if (detail.released || detail.halted) frequency = null;
-      if (active && !busy && (detail.tuned || detail.halted || detail.recording === false)) {
-        submit(list);
-      } else publish();
+      if (!run || detail.session === run || !detail.session) show(detail);
     }
   }
 
@@ -132,7 +121,19 @@ WorkspaceRoutes.registerExtension("listen", "audio-files", (root, initial) => {
   host.addEventListener("listen-controls", ({detail}) => {
     recordable = detail.recordable;
     live = detail.target;
-    if (!busy) publish();
+    const next = live?.runId || "";
+    frequency = live?.release === "active" ? live.freq_hz : null;
+    if (next !== run) {
+      run = next;
+      reset();
+    }
+    if (busy) return;
+    publish();
+    const file = live?.file;
+    if (file?.kind === "logged" && file.record !== refreshed && context.requests[list]) {
+      refreshed = file.record;
+      submit(list, {runId: run});
+    }
   }, {signal: life.signal});
   function update(next) {
     const contextReady = !!context;
