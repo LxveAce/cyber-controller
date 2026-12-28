@@ -110,6 +110,7 @@ def test_a_deep_body_on_every_changing_route(tmp_path, monkeypatch, web_inputs):
     scans.save_again.return_value = None
     radio = Mock()
     radio.status.return_value = {}
+    radio.stop.return_value = {"ok": True}
     bus = EventBus()
     app, _ = webapp.create_app(
         devices, FlashEngine(), bus, TargetPool(bus), host_shell_loopback=True,

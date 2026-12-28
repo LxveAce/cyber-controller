@@ -38,7 +38,7 @@ def chat(monkeypatch):
     monkeypatch.setattr(outgoing, "_packet_id", lambda: 1)
     radio = Mock(_max_dbm=10)
     radio.transmit.return_value = {"sent": True}
-    monkeypatch.setattr(session, "_open", lambda *args: (radio, "simulated", None))
+    monkeypatch.setattr(session, "_open", lambda *args, **options: (radio, "simulated", None))
     monkeypatch.setattr(session, "Thread", lambda **kwargs: Mock(is_alive=lambda: False))
 
     def start():
