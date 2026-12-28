@@ -254,16 +254,7 @@ def test_the_window_is_started_with_the_existing_pages_whatever_the_runner_sets(
     assert handed[0]["CC_WORKSPACE"] == "0"
 
 
-def desktop_is_there(name: str) -> bool:
-    opened = USER32.OpenDesktopW(name, 0, False, DESKTOP_READOBJECTS)
-    if opened:
-        USER32.CloseDesktop(opened)
-    return bool(opened)
-
-
-@pytest.mark.alone(
-    "On a loaded machine a desktop was seen still there after its app had ended and its last "
-    "handle was closed. Windows says nothing of when it goes, and gives no way to wait for it.")
+@pytest.mark.alone("This check keeps a second desktop handle open through shutdown.")
 @pytest.mark.parametrize("wrong", [
     "",
     "nowindow",
@@ -272,13 +263,32 @@ def desktop_is_there(name: str) -> bool:
     "dies",
     "error",
 ])
-def test_the_app_and_its_desktop_are_gone_after_every_run(run, handed, wrong):
+def test_the_app_and_its_desktop_are_gone_after_every_run(run, handed, wrong, monkeypatch, request):
+    opened, closed = [], []
+
+    def close_desktop(handle):
+        result = USER32.CloseDesktop(handle)
+        if result:
+            closed.append(handle)
+        return result
+
+    def start(*args, **kwargs):
+        process = handed.start(*args, **kwargs)
+        opened.append(process._desktop)
+        monkeypatch.setattr(process._u, "CloseDesktop", close_desktop)
+        # Another reference can keep the desktop name alive after the app exits.
+        observer = USER32.OpenDesktopW(process.desktop, 0, False, DESKTOP_READOBJECTS)
+        assert observer
+        request.addfinalizer(lambda: USER32.CloseDesktop(observer))
+        return process
+
+    monkeypatch.setattr(smoke_window.smoke_web, "start", start)
     report = run(wrong)
 
     assert report["exit_code"] is not None, "the check did not stop the app"
     assert KERNEL32.WaitForSingleObject(handed.handles[-1], 0) == 0, "the app is still running"
     assert handed.processes[-1].desktop.startswith("cc-smoke-")
-    assert not desktop_is_there(handed.processes[-1].desktop), "the app's desktop is still there"
+    assert closed == opened, "the check did not release its desktop handle"
 
 
 def test_a_run_reads_its_own_log_and_not_the_one_of_the_run_before(run):
