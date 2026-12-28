@@ -77,7 +77,7 @@ class RunRow:
 
 
 @dataclass(frozen=True)
-class Observation:
+class ObservationRow:
     id: str
     run_id: str
     seq: int
@@ -100,7 +100,7 @@ class Changes:
 class Watch:
     says: Annotated[str, Shown(label="")]
     runs: Annotated[list[RunRow], Shown(empty="")]
-    observations: Annotated[list[Observation], Shown(empty="")]
+    observations: Annotated[list[ObservationRow], Shown(empty="")]
     changes: Annotated[Changes, Shown(view="listen-state", label="")]
     withheld: int
     observations_withheld: int
@@ -128,7 +128,7 @@ class Readings:
                     expected = min(100, job.records)
                     if window is None:
                         page = decoder.records(job.id, max(0, job.records - 100), 100)
-                        window = [Observation(f"{job.id}:{row['seq']}", job.id, **_observation(row))
+                        window = [ObservationRow(f"{job.id}:{row['seq']}", job.id, **_observation(row))
                                   for row in page.rows[:expected]]
                     if len(window) == expected:
                         keep[key] = window
