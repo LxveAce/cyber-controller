@@ -138,5 +138,5 @@ body:has([data-command="preferences.reset"]) > dialog > pre:first-of-type {
   max-block-size: max(8em, calc(100dvh - 12em));
   overflow-y: auto;
   font: inherit;
-  line-height: 1.35;
+  line-height: 1.25;
 }

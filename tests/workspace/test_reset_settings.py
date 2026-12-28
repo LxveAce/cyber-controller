@@ -230,14 +230,26 @@ def legacy(bench, headers):
 def test_reset_review_precedes_any_change(desktop):
     bench, _, _ = desktop
     path = paths.file("settings")
-    settings.patch_settings(KEPT | {"updates": {"enabled": False}})
+    kept = KEPT | {"ble_history": {"mode": "persistent", "plaintext_ack": True}}
+    settings.patch_settings(settings._deep_merge(kept, {
+        "alerts": {"watch": ["watch-marker"], "skip": ["skip-marker"], "mute": ["mute-marker"]},
+        "drive": {"ignore": ["ignore-marker"]},
+        "lora": {"country": "FR", "networks": ["net-marker"], "sending": True},
+        "updates": {"enabled": False},
+    }))
     before = path.read_bytes()
     review = bench.send(RESET, confirm=False)
     assert review.status == 428 and "Keep the WiGLE token" in review.review
     assert "Reset turns off encryption for new macros." in review.review
+    keep, reset = review.review.split("Reset the GPS service address")
+    assert "Bluetooth history storage choice" in keep
+    for label in ("My alerts", "Silenced", "muted categories", "drive ignore list",
+                  "LoRa country, networks and sending"):
+        assert label in reset
+    assert "-marker" not in review.review
     assert path.read_bytes() == before
     assert bench.send(RESET).result == "Settings reset."
-    assert json.loads(path.read_bytes()) == KEPT
+    assert json.loads(path.read_bytes()) == kept
 
 
 def test_ambiguous_section_refuses_both_doors(desktop):

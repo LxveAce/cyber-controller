@@ -1,6 +1,7 @@
 """Keep the reset question in step with saved secret and location fields."""
 
 import ast
+import json
 import re
 from pathlib import Path
 
@@ -8,6 +9,7 @@ import pytest
 from reform_views import scripts
 
 from src.config import settings
+from src.ui.web.workspace.handlers.reset_settings import REVIEW
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 PRIVATE_NAME = re.compile(
@@ -106,9 +108,46 @@ def _extra_fields_saved_in_source():
 def _question():
     source = scripts()["views/settings.js"]
     reset = source[source.index('getElementById("set-reset")'):]
-    match = re.search(r'window\.confirm\("([^"\n]+)"\)', reset)
+    match = re.search(r'window\.confirm\(("[^"\n]+")\)', reset)
     assert match, "Find the reset question in views/settings.js"
-    return match.group(1)
+    return json.loads(match.group(1))
+
+
+def test_both_reset_questions_cover_each_section_on_the_correct_side():
+    assert _question() == REVIEW
+    kept, reset = REVIEW.split("\n\n", 1)
+    keep_words = {
+        "_disclaimer_ack": "disclaimer acknowledgement",
+        "lora": "LoRa names and node ID",
+        "ruview": "RuView address and RuView token",
+        "scanners": "scanner boards",
+        "sdr": "receiver corrections",
+        "uploads": "Wardrift key and reporting identity",
+    }
+    reset_words = {
+        "_interface_mode_ack": "mode acknowledgement",
+        "aircraft": "Aircraft decoder folder",
+        "alerts": "alert sounds",
+        "drive": "drive ignore list",
+        "flash": "flash",
+        "gps": "GPS service address",
+        "hostradio": "tshark program",
+        "interface": "display",
+        "listen": "listening",
+        "lora": "LoRa country, networks and sending",
+        "safety": "safety switches",
+        "scanners": "scanner country and bands",
+        "sdr": "SDR program paths",
+        "security": "encryption for new macros",
+        "serial": "serial",
+        "updates": "Update checks turn on",
+        "uploads": "Automatic uploads turn off",
+    }
+    for keep, words, paragraph in ((True, keep_words, kept), (False, reset_words, reset)):
+        assert set(words) == {row.section or row.key for row in settings.SETTINGS
+                              if row.keep_on_reset == keep}
+        missing = [label for label in words.values() if label not in paragraph]
+        assert not missing
 
 
 def _check_question(defaults, extra, question):

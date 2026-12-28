@@ -122,7 +122,12 @@ test("reset question names what stays, what changes and the effect on new macros
     assert.ok(question.includes(field), field);
   }
   assert.match(question, /Keep the WiGLE token.*Wardrift key.*scanner boards/);
+  assert.match(question, /Keep .*Bluetooth history storage choice/);
   assert.match(question, /Reset the GPS service address/);
+  for (const choice of ["My alerts", "Silenced", "muted categories", "alert sounds",
+    "drive ignore list", "drive logging", "LoRa country, networks and sending"]) {
+    assert.ok(question.includes(choice), choice);
+  }
   assert.match(question, /Reset turns off encryption for new macros/);
   assert.match(question, /files.*remain|files.*stay/i);
   assert.match(question, /remote recordings.*remain|remote recordings.*stay/i);
