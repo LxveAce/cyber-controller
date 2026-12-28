@@ -16,7 +16,8 @@ from tests.test_target_action_run import Bench, Board
 from tests.test_web_send_gate import Audit
 
 PORT = "TEST_PORT"
-NOTHING_NEW = " A new press of STOP ALL will send this board nothing until it has a name. "
+NOTHING_NEW = (" While the board has no name, a new press of STOP ALL sends it nothing. The board "
+               "may still be transmitting. ")
 
 
 class LineBoard(Board):
@@ -81,7 +82,8 @@ def test_clear_restores_earlier_name_without_its_proof(monkeypatch, tmp_path):
     assert cleared.status_code == 200
     assert cleared.get_json()["firmware"] == "marauder"
     assert cleared.get_json()["port_state"] == PortState.UNKNOWN.value
-    assert "STOP ALL" in cleared.get_json()["message"]
+    assert (" While the board has this name, STOP ALL sends it only the stop line of marauder. "
+            ) in cleared.get_json()["message"]
     assert [cc.port for cc in BroadcastEngine(bench.dm, _Bus()).plan(
         BroadcastVerb.STOP_ALL).concrete] == [PORT]
     assert board.wire == []
@@ -96,8 +98,8 @@ def test_clear_says_stop_all_has_no_line_for_the_restored_name(monkeypatch, tmp_
 
     assert cleared.status_code == 200
     assert cleared.get_json()["firmware"] == "bruce"
-    assert (" A new press of STOP ALL will send this board nothing because bruce has no STOP ALL "
-            "line. ") in cleared.get_json()["message"]
+    assert (" While the board has this name, a new press of STOP ALL sends it nothing: bruce has "
+            "no STOP ALL line. The board may still be transmitting. ") in cleared.get_json()["message"]
     assert plan.concrete == []
     assert "STOP ALL sent this board nothing" in plan.skipped[0][2]
     assert "may still be transmitting" in plan.skipped[0][2]
@@ -191,6 +193,18 @@ def test_a_name_says_what_a_waiting_stop_sends_now(
     assert board.wire == wire
     assert choose(client, "ghost-esp").get_json()["message"] == plain
     assert choose(client, "").get_json()["message"] == cleared.partition(" A STOP ALL pressed")[0]
+
+
+def test_a_board_that_leaves_while_a_stop_waits_was_promised_none(
+        monkeypatch, tmp_path, joined_to_the_end):  # noqa: F811
+    bench, board, client = connected(monkeypatch, tmp_path)
+    assert choose(client, "ghost-esp").status_code == 200
+    with a_waiting_stop(monkeypatch, bench.dm):
+        message = choose(client, "").get_json()["message"]
+        bench.dm.close_connection(PORT)
+    assert board.wire == []
+    assert "STOP ALL sends it only the stop line of marauder." in message
+    assert "will send" not in message
 
 
 def test_earlier_name_does_not_follow_choice_to_a_new_connection(monkeypatch, tmp_path):

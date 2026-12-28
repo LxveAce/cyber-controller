@@ -5,7 +5,13 @@ from typing import Callable
 
 from flask import jsonify, session
 
-from src.core.broadcast import BroadcastVerb, broadcast_capability, only_stop_of, waiting_stop_sends
+from src.core.broadcast import (
+    BroadcastVerb,
+    broadcast_capability,
+    only_stop_of,
+    stop_lines,
+    waiting_stop_sends,
+)
 from src.core.device_manager import DeviceManager, PortState, can_choose_firmware
 from src.protocols import PROTOCOLS, resolve_protocol_name
 
@@ -35,9 +41,9 @@ def register(app, *, dm: DeviceManager, requires_auth, requires_csrf,
         if name and not can_choose_firmware(name):
             _, stop_row = broadcast_capability(name, BroadcastVerb.STOP_ALL)
             if stop_row is None:
-                return jsonify({"error": "This firmware has no STOP ALL line, so STOP ALL could "
-                                         "not reach a board chosen as it. Press Identify to name "
-                                         "the board."}), 400
+                return jsonify({"error": "This firmware has no STOP ALL line, so a press of STOP "
+                                         "ALL would send nothing to a board chosen as it. Press "
+                                         "Identify to name the board."}), 400
             return jsonify({"error": "This firmware needs its own answer. Press Identify to "
                                      "name the board."}), 400
         if name and getattr(dm.get_connection(port), "gateway_port", None):
@@ -86,11 +92,11 @@ def register(app, *, dm: DeviceManager, requires_auth, requires_csrf,
                        "at a Dead Man's Switch gate the app has not seen.")
         else:
             if name:
-                _, stop_row = broadcast_capability(name, BroadcastVerb.STOP_ALL)
-                stop_words = (f"STOP ALL will send {name}'s stop lines to this board."
-                              if stop_row is not None else
-                              "A new press of STOP ALL will send this board nothing because "
-                              f"{name} has no STOP ALL line. The board may still be transmitting.")
+                stop_words = "While the board has this name, " + (
+                    f"STOP ALL sends it {only_stop_of(name, lines)}."
+                    if (lines := stop_lines(name)) else
+                    f"a new press of STOP ALL sends it nothing: {name} has no STOP ALL line. "
+                    "The board may still be transmitting.")
                 proved = state is PortState.IDENTIFIED
                 proof_words = ("It is still identified on this connection." if proved else
                                "Press Identify to check what it runs. "
@@ -98,8 +104,8 @@ def register(app, *, dm: DeviceManager, requires_auth, requires_csrf,
                 message = (f"Firmware choice cleared for {port}. The earlier name {name} is back"
                            f"{'.' if proved else ', unproven.'} {stop_words} {proof_words}")
             else:
-                message = (f"Firmware choice cleared for {port}. A new press of STOP ALL "
-                           "will send this board nothing until it has a name. "
+                message = (f"Firmware choice cleared for {port}. While the board has no "
+                           "name, a new press of STOP ALL sends it nothing. "
                            "The board may still be transmitting. "
                            "The app has not proved what this board runs.")
         if (waits := waiting_stop_sends(dm, port)) is not None:

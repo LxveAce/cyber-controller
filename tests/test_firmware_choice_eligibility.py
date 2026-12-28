@@ -98,8 +98,8 @@ def test_bruce_scan_table_does_not_allow_a_hand_choice_without_a_stop_line(monke
 
     assert response.status_code == 400
     assert response.get_json()["error"] == (
-        "This firmware has no STOP ALL line, so STOP ALL could not reach a board chosen "
-        "as it. Press Identify to name the board.")
+        "This firmware has no STOP ALL line, so a press of STOP ALL would send nothing to a board "
+        "chosen as it. Press Identify to name the board.")
     assert device.firmware == "marauder" and not device.firmware_forced
     assert bench.dm.port_state(PORT) is PortState.IDENTIFIED
     assert board.wire == []

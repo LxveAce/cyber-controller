@@ -109,13 +109,14 @@ test("A wrong password costs one try, leaves no trace, and the right one starts 
 test("A name given by hand changes what STOP ALL sends, and can be taken back", {timeout: 120000}, async t => {
   const view = await boards(t);
   const {page} = view;
-  await page.getByText("STOP ALL sends COM8 nothing until it has a name.", {exact: false}).first().waitFor();
-  assert.match(await row(page, "COM8").innerText(), /Nobody[\s\S]*Skips it/);
+  await page.getByText("While COM8 has no name, a new press of STOP ALL sends it nothing.", {exact: false}).first().waitFor();
+  assert.match(await row(page, "COM8").innerText(), /Nobody[\s\S]*Nothing without a name/);
+  assert.match(await region(page).innerText(), /STOP ALL plan/i);
   await field(page, ["name", "firmware"]).selectOption({label: "Ghost ESP"});
   await button(row(page, "COM8"), "Name by hand").tap();
-  assert.match(await review(page, "Confirm"), /STOP ALL sends it the stop line of Ghost ESP/);
+  assert.match(await review(page, "Confirm"), /While COM8 has this name, STOP ALL sends it only the stop line of Ghost ESP\./);
   await row(page, "COM8").filter({hasText: "You, not proven"}).waitFor();
-  assert.match(await row(page, "COM8").innerText(), /Sends the stop line of Ghost ESP/);
+  assert.match(await row(page, "COM8").innerText(), /The stop line of Ghost ESP/);
   await picture(page, "named");
   await button(row(page, "COM8"), "Take back my choice").tap();
   // A name changes the page's list of boards, so the page reads it again before the next review.

@@ -64,7 +64,7 @@ def test_choose_and_clear_firmware_without_board_write(workspace):
     assert body["firmware"] == ""
     assert body["firmware_forced"] is False
     assert body["port_state"] == PortState.UNKNOWN.value
-    assert ("A new press of STOP ALL will send this board nothing until it has a name."
+    assert ("While the board has no name, a new press of STOP ALL sends it nothing."
             in body["message"])
     assert connection.writes == []
 

@@ -2,6 +2,8 @@
 in the words of the name the board has when the port is let go."""
 from __future__ import annotations
 
+from contextlib import nullcontext
+
 import pytest
 
 from src.core import broadcast
@@ -92,6 +94,28 @@ def test_what_a_waiting_stop_writes_under_every_name(
     assert {why[name] for name in NODE} == {"The port belongs to a node now. Nothing was sent."}
     assert {why[name] for name in TAKES_NO_TEXT} == {
         f"The device on {PORT} has no text command channel. Nothing was sent."}
+
+
+@pytest.mark.parametrize("held", [False, True], ids=["port free", "port held"])
+def test_what_a_new_press_writes_under_every_name(
+        monkeypatch, joined_to_the_end, held):  # noqa: F811
+    """The row, the reviews and the route say this of a press of STOP ALL, read at the wire."""
+    monkeypatch.setattr(broadcast, "WAIT_SECONDS", 0.0)
+    wire, left = {}, {}
+    for name in dict.fromkeys((*PROTOCOLS, *NODE, "", "never-heard-of")):
+        bench = Bench(monkeypatch)
+        board = bench.plug(PORT, name, board=LineBoard(PORT), known=False)
+        monkeypatch.setattr(bench.dm, "wait_for_answer", lambda _binding: None)
+        engine = BroadcastEngine(bench.dm, _Bus(), answer_seconds=0)
+        with bench.dm.hold(PORT, bench.dm.bind(PORT)) if held else nullcontext():
+            engine.dispatch(engine.plan(BroadcastVerb.STOP_ALL), origin=Origin.PERSON)
+            assert not (held and board.wire)
+            left[name] = waiting_stop_sends(bench.dm, PORT) is not None
+        wire[name] = [line.decode() if isinstance(line, bytes) else line for line in board.wire]
+        bench.dm.close_connection(PORT)
+
+    assert {name: lines for name, lines in wire.items() if lines} == OWN
+    assert {name for name, waits in left.items() if waits} == (set(OWN) if held else set())
 
 
 @pytest.mark.parametrize("before, after, forced, wire, whose", [

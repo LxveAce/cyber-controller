@@ -121,7 +121,7 @@ class Unproven:
     firmware: Annotated[str | None, Shown(empty="Not known")]
     named: Annotated[Literal["Nobody", "Remembered, not proven", "You, not proven", "You, proven"],
                      Shown(label="Named by")]
-    stop: Annotated[str, Shown(label="STOP ALL")]
+    stop: Annotated[str, Shown(label="STOP ALL plan")]
     identify: Offer | None
     name: Offer | None
     take_back: Offer | None
@@ -235,13 +235,13 @@ def _stop_plan() -> BroadcastPlan | None:
 
 
 def _owes(call, port: str) -> str:
-    """What waits for the board on *port* of a STOP ALL another run held back, or nothing. It
-    waits whatever name the board has, so a plan by its name does not tell."""
+    """Says that a STOP ALL for the board on *port* waits or is going out, or nothing. It is
+    there whatever name the board has, so a plan by its name does not tell."""
     manager = call.services.field.device_manager
     bound = manager.bind(port)
     if bound is None or manager.pending_stop_id(port, bound) is None:
         return ""
-    return f"An earlier STOP ALL still waits for {port}."
+    return f"An earlier STOP ALL for {port} has not ended."
 
 
 def _only(sends: tuple[str, tuple[str, ...]]) -> str:
@@ -259,31 +259,34 @@ def _waiting_words(port: str, by_name: str) -> str:
 
 def _stop_words(device: Device, name: str | None, through: bool,
                 plan: BroadcastPlan | None, owes: str) -> tuple[str, str]:
-    """What STOP ALL does with *device* by its own *plan*, for the row, and a sentence when it
-    sends nothing. *through* is for a board reached over a node, *owes* what still waits for
-    it (:func:`_owes`)."""
+    """What STOP ALL's own *plan* has for *device*, for the row, and a sentence when that is
+    nothing. *through* is for a board reached over a node, *owes* says that an earlier one has
+    not ended (:func:`_owes`)."""
     port = device.port
     quiet = f"{port} may still be transmitting."
     if plan is None:
         return "Not known", f"The app cannot say what STOP ALL would send {port}."
     if owes:
-        return "A STOP ALL already waits", f"{owes} Another press sends nothing more. {quiet}"
+        return "An earlier one has not ended", (
+            f"{owes} Until it ends, another press sends {port} nothing more. {quiet}")
     for command in plan.concrete:
         if command.port == port:
-            return f"Sends {stop_of(name, command.lines)}", ""
+            words = stop_of(name, command.lines)
+            return words[0].upper() + words[1:], ""
     kind = plan.kinds.get(port)
     if through or kind == KIND_BEHIND_NODE:
-        return "Sends nothing through a node", (
-            f"STOP ALL sends nothing through {port}. The board behind it may still be "
-            "transmitting: stop it at the board itself.")
+        return "Nothing through a node", (
+            f"STOP ALL sends nothing through {port} while it is a node's port. The board behind it "
+            "may still be transmitting: stop it at the board itself.")
     if kind == KIND_UNSUPPORTED:
-        return "Has no stop line for it", f"STOP ALL has no stop line for {name}. {quiet}"
+        return "Nothing: no stop line for it", f"STOP ALL has no stop line for {name}. {quiet}"
     if kind == KIND_FLASHING:
-        return "Skips it", f"STOP ALL skips {port} while a flash uses it."
+        return "Nothing while a flash uses it", f"STOP ALL skips {port} while a flash uses it."
     if kind == KIND_FIRMWARE_UNKNOWN:
-        return "Skips it", (f"STOP ALL sends {port} nothing until it has a name. It may still be "
-                            "transmitting.")
-    return "Skips it", f"STOP ALL sends {port} nothing now. {quiet}"
+        return "Nothing without a name", (
+            f"While {port} has no name, a new press of STOP ALL sends it nothing. It may still be "
+            "transmitting.")
+    return "Nothing now", f"STOP ALL plans nothing for {port} now. {quiet}"
 
 
 def _unproven(call, key: str, device: Device, plan) -> tuple[Unproven, str] | None:
@@ -374,22 +377,6 @@ def _refused(status: int, data: dict) -> Refused:
     return Refused(REFUSALS.get(status, "unavailable"), data.get("error") or "Refused.")
 
 
-def _stop_after(call, port: str) -> str:
-    device = call.services.field.device_manager.get_device(port)
-    name = _named(device.firmware) if device is not None else None
-    plan = _stop_plan()
-    if name is None or plan is None:
-        return "STOP ALL skips it until it has a name. Press Identify in a few seconds."
-    if owes := _owes(call, port):
-        return f"{owes} Another press sends nothing more. Press Identify to check its name."
-    whose = "the name you gave it" if device.firmware_forced else "the name the app remembers"
-    for command in plan.concrete:
-        if command.port == port:
-            return (f"STOP ALL sends it {stop_of(name, command.lines)}, {whose}. Press Identify to "
-                    "check it.")
-    return f"STOP ALL sends it nothing as {name}, {whose}. Press Identify to check it."
-
-
 def _unlock_words(call, port: str, status: int, data: dict) -> str:
     said = data.get("status")
     if status == 502 and said == "unknown":
@@ -397,7 +384,12 @@ def _unlock_words(call, port: str, status: int, data: dict) -> str:
     if status in (400, 401, 403, 404, 409, 429, 500):
         raise _refused(status, data)
     if status == 200 and said == "unlocked":
-        return f"{port} took the password and starts its firmware. {_stop_after(call, port)}"
+        device = call.services.field.device_manager.get_device(port)
+        then = ("While it has no name, a new press of STOP ALL sends it nothing. Press Identify in "
+                "a few seconds.")
+        if device is not None and _named(device.firmware):
+            then = "Press Identify to check its name."
+        return f"{port} took the password and starts its firmware. {then}"
     if status == 200 and said == "refused":
         return f"{port} refused the password. {_tries((data.get('gate') or {}).get('attempts_left'))}"
     if status == 200 and said == "no-answer":
@@ -505,7 +497,8 @@ def _name_review(call, request):
     manager = call.services.field.device_manager
     now = waiting_stop_sends(manager, port)
     then = waiting_stop_sends(manager, port, request.firmware.value)
-    stop = f"STOP ALL sends it {stop_of(name, stop_lines(request.firmware.value))}."
+    stop = (f"While {port} has this name, STOP ALL sends it "
+            f"{only_stop_of(name, stop_lines(request.firmware.value))}.")
     if now and then:
         named = _named(device.firmware)
         before, after = _only(now), _only(then)
