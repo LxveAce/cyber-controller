@@ -1565,56 +1565,6 @@ def _fetch_flashfile(rel_path: str, dest: str, on_line: Line) -> str:
     raise RuntimeError(f"could not fetch {rel_path}: {last}")
 
 
-# A lone local image defaults to a merged binary at zero. A multi-file flash needs an explicit
-# offset-to-path map for the support files.
-
-class CustomLocalProfile(FirmwareProfile):
-    id = "custom"
-    label = "Custom / local .bin"
-    repo = None
-    supports_suicide = False
-    image_model = IMAGE_MERGED
-
-    def latest_release(self) -> Tuple[str, List[Dict]]:
-        return ("local", [])
-
-    def variants_for_chip(self, assets: List[Dict], chip: str) -> List[Dict]:
-        return list(assets)
-
-    def default_variant(self, assets: List[Dict], chip: str) -> Optional[Dict]:
-        return assets[0] if assets else None
-
-    def support_files(self, chip: str, cache: str, on_line: Line) -> Optional[Dict[str, str]]:
-        return None
-
-    @staticmethod
-    def local_asset(path: str, chip: Optional[str] = None,
-                    offset: str = "0x0", merged: bool = True) -> Dict:
-        """Build an asset dict for a local .bin (no download needed; flash_local uses path)."""
-        return {
-            "name": os.path.basename(path),
-            "url": None,
-            "path": path,
-            "chip": chip or "esp32",
-            "label": f"Local: {os.path.basename(path)}",
-            "offset": offset,
-            "merged": merged,
-        }
-
-    def flash_local(self, port: str, chip: str, app_path: str, on_line: Line,
-                    app_offset: str = "0x0", baud: int = 921600,
-                    support: Optional[Dict[str, str]] = None,
-                    flash_freq: Optional[str] = None,
-                    extra_args: Optional[List[str]] = None, *, mark: WriteMark) -> int:
-        """Flash local file(s). `support` (offset->path) is optional for a full flash; the
-        app image goes at `app_offset` (0x0 for a merged blob, 0x10000 for app-only).
-        `extra_args` are extra esptool write_flash options (forwarded to flash_assets)."""
-        mode = "full" if support else "app"
-        return self.flash_assets(port, chip, app_path, on_line, mode=mode, baud=baud,
-                                 support=support, app_offset=app_offset, flash_freq=flash_freq,
-                                 extra_args=extra_args, mark=mark)
-
-
 def _qflipper_install(app_path: str, on_line: Line, mark: WriteMark) -> int:
     """Write the firmware.dfu *app_path* to a Flipper with qFlipper-cli, for Momentum,
     Unleashed and generic profiles (``qflipper_tool.write_firmware``). The GUI lacks
@@ -2208,9 +2158,17 @@ class GenericProfile(FirmwareProfile):
         already taken out of its package (``_qflipper_install``)."""
         return _qflipper_install(app_path, on_line, mark)
 
-    def flash_local(self, *args, **kwargs):
-        """Delegate custom files to CustomLocalProfile."""
-        return CustomLocalProfile().flash_local(*args, **kwargs)
+    def flash_local(self, port: str, chip: str, app_path: str, on_line: Line,
+                    app_offset: str = "0x0", baud: int = 921600,
+                    support: Optional[Dict[str, str]] = None,
+                    flash_freq: Optional[str] = None,
+                    extra_args: Optional[List[str]] = None, *, mark: WriteMark) -> int:
+        """Write a local image at zero by default, after any supplied support files."""
+        mode = "full" if support else "app"
+        # Local files must bypass the profile's frequency defaults and qFlipper installer.
+        return super().flash_assets(port, chip, app_path, on_line, mode=mode, baud=baud,
+                                    support=support, app_offset=app_offset, flash_freq=flash_freq,
+                                    extra_args=extra_args, mark=mark)
 
 
 def _validate_profile_urls(cfg: Dict) -> None:

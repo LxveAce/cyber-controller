@@ -7,7 +7,7 @@
   "boards": [],
   "default_baud": 921600,
   "firmware_urls": {},
-  "note": "No GitHub repo — the user points at local files via the bespoke flash_local()/local_asset() surface. latest_release() returns (\"local\", []); the engine has a dedicated custom branch.",
+  "note": "The engine passes local files to flash_local(). No release download is needed.",
   "repo": null,
   "core_id": "custom",
   "danger": "",
