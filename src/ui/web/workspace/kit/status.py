@@ -460,13 +460,15 @@ def register(app, bp, services, requires_auth, enabled):
     app.extensions["cc_workspace_status"] = sources
 
     def payload():
+        status = snapshot(sources, details=True)
+        # Asked after the sample, because the gate can lock while the sources are read.
         operator = services.role() == "operator"
-        status = snapshot(sources, details=operator)
         drive = status.drive
         if drive.value:
             drive = replace(drive, value=DriveLine(drive.value.active, drive.value.state,
                                                   warnings=drive.value.warnings))
         if not operator:
+            status = _without_details(status)
             restricted = Reading(None, None, unknown_because="Local operator access required.")
             jobs = status.jobs
             if jobs.value:

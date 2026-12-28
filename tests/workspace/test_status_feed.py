@@ -518,6 +518,55 @@ def test_only_the_operator_reads_which_board_and_which_run():
         peer.disconnect()
 
 
+@pytest.mark.parametrize("source", ["work", "log"])
+def test_a_gate_that_locks_during_a_read_withholds_what_was_read(monkeypatch, source):
+    from src.ui.web import gate_api
+    from src.ui.web.server_lifecycle import TrackedWork
+
+    with factory() as app:
+        app.config["WORKSPACE_ENABLED"] = True
+        client, headers = sign_in(app)
+        sources = app.extensions["cc_workspace_status"]
+        opened = gate_api.state()
+        gate = Mock(return_value=opened)
+        monkeypatch.setattr(gate_api, "state", gate)
+        reads = dict(work=(TrackedWork("private", True, "backup", "COM5"),
+                           TrackedWork("private", False, "scan", "private")),
+                     log=("private line",))
+        sources.surveys = lambda: {WIFI_RUN: "wifi"}
+        sources.stoppable = lambda: {"COM5": "1234abcd"}
+        for name, value in reads.items():
+            setattr(sources, name, Mock(return_value=value))
+        socket = app.extensions["socketio"]
+        socket.start_background_task = Mock()
+        peer = socket.test_client(app, flask_test_client=client,
+                                  auth={"csrf": headers["X-CSRF-Token"]})
+        peer.emit("watch_workspace_status")
+        before = peer.get_received()[0]["args"][0]
+        assert before["operator"] and [row["stop"] for row in before["jobs"]["value"]] == [
+            {"id": "firmware-jobs.stop", "request": {"port": "COM5", "work": "1234abcd"}},
+            {"id": "wifi.stop", "request": {"runId": WIFI_RUN}}]
+        watch, = socket.start_background_task.call_args.args
+
+        def lock():
+            gate.return_value = {**opened, "locked": True}
+            return reads[source]
+
+        getattr(sources, source).side_effect = lock
+        got = client.get(PATH).json
+        gate.return_value = opened
+        watch(wait=Mock(side_effect=[False, True]))
+        pushed = peer.get_received()[0]["args"][0]
+        for reply in (got, pushed):
+            assert reply["operator"] is False
+            assert [(row["label"], row["stop"]) for row in reply["jobs"]["value"]] == [
+                ("Backup", None), ("Wi-Fi survey", None)]
+            assert reply["log"]["value"] is None and reply["alerts"]["value"] is None
+            for private in ("COM5", WIFI_RUN, "1234abcd", "private"):
+                assert private not in str(reply)
+        peer.disconnect()
+
+
 @pytest.mark.parametrize("route, data, kind, title", [
     ("/api/crack/run", {"capture_key": "saved"}, "crack", "Password recovery"),
     ("/api/crack/file", {}, "crack", "Password recovery"),
