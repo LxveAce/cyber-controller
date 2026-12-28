@@ -4,12 +4,16 @@ import csv
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from hashlib import sha256
-from itertools import chain
+from io import BytesIO
 from pathlib import Path
 from stat import S_ISREG
 from typing import Annotated
+from xml.etree.ElementTree import ParseError
+
+from defusedxml import ElementTree as safe_xml
 
 from src.core import map_logs, wardrive_import
+from src.core.field.codec import latitude, longitude
 from src.core.field.source import FileKind
 from src.core.geo import place_kml
 
@@ -205,32 +209,76 @@ def save(call, request) -> Saved:
     return Saved(kind, name, f"Saved {name} in the app's map-exports folder.")
 
 
+# A preview needs only the positions. Styles, links, labels and extension data
+# must neither supply coordinates nor veto a placemark because of their text.
+_CONTAINERS = {"Document", "Folder", "Placemark"}
+_SHAPES = {"Point", "LineString", "MultiGeometry", "gx:Track", "gx:MultiTrack"}
+_MAP_CHILDREN = {
+    "kml": _CONTAINERS, "Document": _CONTAINERS, "Folder": _CONTAINERS,
+    "Placemark": _SHAPES, "MultiGeometry": _SHAPES,
+    "Point": {"coordinates"}, "LineString": {"coordinates"},
+    "gx:MultiTrack": {"gx:Track"}, "gx:Track": {"gx:coord"},
+}
+
+
+def _kml_locations(body):
+    if len(body) > place_kml.MAX_BYTES:
+        raise ValueError("KML too large")
+    events = safe_xml.iterparse(BytesIO(body), events=("start", "end"),
+                                forbid_dtd=True, forbid_entities=True, forbid_external=True)
+    stack = []
+    points = {}
+    elements = marks = vertices = skipped = 0
+    mark_start = 0
+    for event, node in events:
+        if event == "start":
+            elements += 1
+            if elements > place_kml.MAX_ROWS * 10 or len(stack) >= place_kml.MAX_DEPTH:
+                raise ValueError("Excessive KML")
+            tag = node.tag.removeprefix("{" + place_kml._KML + "}")
+            if tag.startswith("{" + place_kml._GX + "}"):
+                tag = "gx:" + tag.partition("}")[2]
+            if not stack and tag != "kml":
+                raise ValueError("Expected KML")
+            if stack and tag not in _MAP_CHILDREN.get(stack[-1], ()):
+                tag = None
+            stack.append(tag)
+            if tag == "Placemark":
+                marks += 1
+                if marks > place_kml.MAX_ROWS:
+                    raise ValueError("Too many placemarks")
+                mark_start = vertices
+            continue
+
+        tag = stack.pop()
+        if tag == "Placemark" and vertices == mark_start:
+            skipped += 1
+        if tag in ("coordinates", "gx:coord"):
+            text = (node.text or "").strip()
+            track = tag == "gx:coord"
+            tokens = (text,) if track and text else text.split(None, wardrive_import.POINT_LIMIT)
+            if len(node) or (stack[-1] == "Point" and len(tokens) != 1):
+                raise ValueError("Invalid coordinates")
+            # Count all vertices against the reader limit before merging duplicates.
+            vertices += len(tokens)
+            if vertices > wardrive_import.POINT_LIMIT:
+                raise Refused("invalid", f"File exceeds the {wardrive_import.POINT_LIMIT}-point limit.")
+            for token in tokens:
+                (lon, lat), _ = place_kml._coordinate(token, None if track else ",")
+                points[latitude(lat), longitude(lon)] = None
+        node.clear()
+    return list(points), skipped
+
+
 def _overlay(body):
     try:
-        review = place_kml.read_kml(body)
-    except ValueError:
+        points, skipped = _kml_locations(body)
+    except (ValueError, LookupError, ParseError):
         raise Refused("invalid", "Choose a readable KML (up to 8 MiB) or WiGLE CSV.") from None
-    points = []
-    skipped = sum(review.losses.get(key, 0) for key in ("null_geometry", "misaligned_track", "empty_tracks"))
-    for item in review.items:
-        for feature in getattr(item, "vertices", (item,)):
-            shape = feature.position.geometry
-            if not shape or shape.type not in ("Point", "MultiPoint", "LineString", "MultiLineString"):
-                skipped += 1
-                continue
-            locations = shape.coordinates
-            if shape.type == "Point":
-                locations = (locations,)
-            elif shape.type == "MultiLineString":
-                locations = chain.from_iterable(locations)
-            for lon, lat in locations:
-                points.append((lat, lon))
-                if len(points) > wardrive_import.POINT_LIMIT:
-                    raise Refused("invalid", f"File exceeds the {wardrive_import.POINT_LIMIT}-point limit.")
     if not points:
         raise Refused("invalid", "No mappable points in this KML.")
     return dict(ok=True, format="kml", points=points, rejected=skipped,
-                message="Only point locations are shown. Other KML details are omitted.")
+                message="Repeated locations are shown once. Other KML details are omitted.")
 
 
 def browse(call, key, analyze) -> Preview:
