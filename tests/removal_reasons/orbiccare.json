@@ -1,0 +1,11 @@
+{
+  "src/ui/web/workspace/handlers/orbiccare.py": {
+    "_sample": {
+      "reason": "NOT_DATA",
+      "counts": {
+        "popitem(last=False)": 1
+      },
+      "why": "Only the time of an open page's last answered check is forgotten. The recordings stay on the Orbic."
+    }
+  }
+}

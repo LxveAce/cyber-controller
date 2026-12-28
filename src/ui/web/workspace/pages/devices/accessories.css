@@ -6,7 +6,7 @@
 }
 
 .accessories [hidden],
-.accessories :empty:is(p, .acc-log, .acc-notice, .ws-data) { display: none; }
+.accessories :empty:is(p, .ws-data) { display: none; }
 
 .accessories button { white-space: normal; }
 .accessories p { margin: 0; }
@@ -40,10 +40,6 @@
   padding: var(--ws-gap-xs) var(--ws-pane-inset);
 }
 
-.accessories .acc-heading h2 { margin-inline-end: auto; }
-.accessories .acc-heading span { font-weight: var(--ws-heading-weight); }
-.accessories .acc-heading select { min-width: 0; max-width: 100%; }
-
 .accessories .acc-body {
   display: grid;
   gap: var(--ws-gap-md);
@@ -52,20 +48,8 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
-.accessories .acc-body strong { font-weight: var(--ws-heading-weight); }
 .accessories .acc-body button:enabled:not(.ws-danger),
 .accessories .acc-heading button:enabled { border-color: var(--ws-focus); }
-
-.accessories .acc-log, .accessories .acc-notice {
-  padding: var(--ws-gap-xs) var(--ws-pane-inset);
-  min-height: var(--ws-status-height);
-  background: var(--ws-chrome);
-}
-
-.accessories .acc-log {
-  margin-top: auto;
-  border-top: var(--ws-divider-width) solid var(--ws-row-line);
-}
 
 .accessories dl {
   display: flex;
@@ -90,9 +74,10 @@
   font: var(--ws-heading-weight) var(--ws-heading-size) var(--ws-font-data);
 }
 
+/* What an install or an erase changes has to be readable before it is confirmed. */
+dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+
 .accessories .ws-data { line-height: var(--ws-raw-line); }
-.accessories .run-bar { height: auto; }
-.accessories .run-bar .rb-output { max-height: var(--ws-list-min); }
 
 @media (max-width: 980px) {
   .accessories .acc-panels { grid-template-columns: minmax(0, 1fr); }

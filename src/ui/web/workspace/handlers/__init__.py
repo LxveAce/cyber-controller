@@ -7,7 +7,7 @@ DECLARED = (
     "update_upkeep", "update_install", "upload_keys",
     "reset_settings",
     "readiness", "drivefiles", "positioning", "scanner_nodes", "scanner_boards", "notices",
-    "problemreport", "boardfiles", "meshradio", "usb_listener", "flippercare", "logimport", "receiverprograms",
+    "problemreport", "boardfiles", "meshradio", "usb_listener", "flippercare", "orbiccare", "logimport", "receiverprograms",
     "listen_watch",
     "survey_session", "recon_history",
 )

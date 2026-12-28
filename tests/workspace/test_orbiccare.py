@@ -1,0 +1,424 @@
+"""Orbic checks, reports and installation against a stand-in hotspot. No socket or tool is used."""
+
+import html
+import json
+import secrets
+import sys
+from base64 import b64encode
+from contextlib import contextmanager
+from io import BytesIO
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+import pytest
+
+from src.core import tool_process
+from src.core.backends import adb_backend
+from tests.workspace.bench import Bench
+from tests.workspace.test_dispatch import factory, sign_in
+
+PREFIX = "accessories.orbic."
+PASSWORD = "Pass word/42+x"
+CLEAR = {"conflict": False, "orbic_iface": "Remote NDIS Device", "other_ifaces": []}
+CONFLICT = dict(CLEAR, conflict=True, other_ifaces=["Home Ethernet"])
+UNKNOWN = "Device state unknown. Reconnect and check before retrying."
+
+
+def ndjson(*rows):
+    return "\n".join(row if isinstance(row, str) else json.dumps(row) for row in rows).encode()
+
+
+def observation(level):
+    return {"packet_timestamp": "2026-01-01T00:01:00Z",
+            "events": [{"event_type": level, "message": "private-observation"}]}
+
+
+HEADER = {"report_version": 2, "analyzers": [{"name": "<b>cell</b>"}]}
+FULL = ndjson(HEADER, observation("High"), observation("Low"), {"skipped_message_reason": "x"})
+
+
+def replies():
+    return {
+        "/api/system-stats": {
+            "runtime_metadata": {"rayhunter_version": "0.12.0"},
+            "battery_status": {"level": 87, "is_plugged_in": True},
+            "disk_stats": {"available_size": "120M", "total_size": "200M"}},
+        "/api/qmdl-manifest": {
+            "entries": [
+                {"name": "100", "start_time": "2026-01-01T00:00:00+00:00",
+                 "last_message_time": "2026-01-01T01:00:00+00:00", "qmdl_size_bytes": 5},
+                {"name": "200", "start_time": "2026-01-01T02:00:00+00:00",
+                 "last_message_time": "2026-01-01T03:00:00+00:00", "qmdl_size_bytes": 9}],
+            "current_entry": {"name": "300", "start_time": "2026-01-01T04:00:00+00:00"}},
+        "/api/analysis": {"running": None, "queued": ["100"], "finished": []},
+        "/api/analysis-report/200": FULL,
+        "/api/analysis-report/300": ndjson(HEADER, "malformed", observation("Medium")),
+    }
+
+
+@contextmanager
+def opened():
+    state = SimpleNamespace(replies=replies(), asked=[], networks=dict(CLEAR), starts=[], holds=[],
+                            code=0, gone=True, lines=[])
+
+    def get(url, *, timeout, allow_redirects, stream):
+        prefix = "http://192.168.1.1:8080"
+        assert url.startswith(prefix) and not allow_redirects and stream
+        path = url.removeprefix(prefix)
+        state.asked.append(path)
+        if path not in state.replies:
+            raise ConnectionError(path)
+        body = state.replies[path]
+        if isinstance(body, int):
+            return SimpleNamespace(status_code=body, close=lambda: None)
+        body = body if isinstance(body, bytes) else json.dumps(body).encode()
+        raw = BytesIO(body)
+        return SimpleNamespace(status_code=200, close=lambda: None, raw=SimpleNamespace(
+            read=lambda size, decode_content: raw.read(size)))
+
+    def run(argv, heard, *, echo, name, silence):
+        state.starts.append(list(argv))
+        state.holds.append(app.extensions["cc_runtime_work"].snapshot())
+        heard(tool_process.CommandEcho(echo))
+        for line in state.lines:
+            heard(line)
+        if not state.gone:
+            heard(tool_process.RunnerNotice("[note] " + tool_process.NOT_SEEN_GONE))
+        return state.code
+
+    with (
+        patch.dict("os.environ", CC_WEB_USER="test", CC_WEB_PASS=secrets.token_urlsafe()),
+        patch("socket.socket.connect", side_effect=AssertionError),
+        patch("serial.Serial.open", side_effect=AssertionError),
+        patch("subprocess.Popen", side_effect=AssertionError),
+        patch.object(adb_backend.requests, "get", get),
+        patch.object(adb_backend, "orbic_networks", lambda address: state.networks),
+        patch.object(adb_backend, "find_installer", return_value="C:/private/installer.exe") as state.find,
+        patch.object(adb_backend, "provision_installer",
+                     return_value="C:/private/installer.exe") as state.provision,
+        patch.object(tool_process, "run", run),
+        factory() as app,
+    ):
+        app.config.update(WORKSPACE_ENABLED=True, TESTING=True)
+        state.audit = app.extensions["cc_field"].audit = Mock()
+        state.app = app
+        state.client, state.headers = sign_in(app)
+        state.bench = Bench(state.client, "accessories")
+        yield state
+
+
+@pytest.fixture
+def desk():
+    with opened() as state:
+        yield state
+
+
+def read(desk, op, **fields):
+    reply = desk.bench.send(op if isinstance(op, dict) else PREFIX + op, **fields)
+    assert reply.state == "done", reply
+    return reply.result
+
+
+def install(desk, **options):
+    return desk.bench.send(PREFIX + "install", **{"admin_password": PASSWORD, **options})
+
+
+def test_catalogue_keeps_names_places_and_access(desk):
+    items = {c["id"]: c for c in desk.bench.snapshot()["commands"]}
+    labels = {"status": "Check status", "refresh": "Check again", "dashboard": "open dashboard",
+              "snapshot": "Live view", "report": "Report", "export": "Export HTML",
+              "install": "Install rayhunter"}
+    for op, label in labels.items():
+        item = items[PREFIX + op]
+        assert item["label"] == label
+        assert item["menuPath"] == ["Tools", "Devices", "Accessories", "Orbic / rayhunter", label]
+        assert item["dangerClass"] == (["ADMIN", "WRITES"] if op == "install" else ["READ"])
+        assert item["roles"] == (["operator"] if op in ("install", "dashboard")
+                                 else ["operator", "viewer"])
+        assert item["hosts"] == ["browser", "webview", "qtwebengine"]
+        assert item["context"] == ["document"] and item["prerequisites"] == []
+        assert not {"name", "admin_ip", "address"} & item["requestSchema"].keys()
+    assert not desk.asked and not desk.starts
+
+
+def test_a_viewer_reads_but_cannot_install_or_open_the_dashboard(desk):
+    with patch("src.ui.web.gate_api.made_here", return_value=False):
+        rows = desk.bench.send(PREFIX + "snapshot").result["recordings"]
+        assert desk.bench.send(rows[1]["report"]).result["listed"] is True
+        desk.asked.clear()
+        for op, fields in (("dashboard", {}), ("install", {"admin_password": PASSWORD})):
+            assert desk.bench.send(PREFIX + op, **fields).state == "refused"
+    assert not desk.asked and not desk.starts
+
+
+@pytest.mark.parametrize("op", ["status", "refresh"])
+def test_status_names_each_fact_apart(desk, op):
+    found = read(desk, op)
+    assert found["address"] == "192.168.1.1" and found["reach"] == "Answers"
+    assert found["service"] == "Running" and found["version"] == "0.12.0"
+    assert found["installer"] == "Ready on this computer"
+    assert "No conflict found" in found["network"] and "does not prove" in found["note"]
+    assert found["again"]["$offer"] == PREFIX + "refresh"
+    assert desk.asked == ["/api/system-stats"]
+
+    desk.networks = CONFLICT
+    assert "Home Ethernet" in read(desk, op)["network"] and "different device" in read(desk, op)["network"]
+    desk.networks = None
+    assert read(desk, op)["network"].startswith("Unknown.")
+    desk.networks = dict(CLEAR, orbic_iface=None)
+    assert read(desk, op)["network"].startswith("No adapter")
+    desk.networks = dict(CLEAR, orbic_iface=None, other_ifaces=["Wi-Fi"])
+    assert "Make sure it is the Orbic's own network" in read(desk, op)["network"]
+    desk.networks = dict(CLEAR, orbic_iface=None, other_ifaces=["Wi-Fi", "Home Ethernet"])
+    assert read(desk, op)["network"].startswith("Conflict.")
+
+    desk.replies["/api/system-stats"] = 404
+    desk.find.return_value = None
+    other = read(desk, op)
+    assert other["reach"] == "Answers" and other["service"].startswith("Not confirmed")
+    assert other["version"] == "Unknown" and other["installer"] == "Downloads on first install"
+
+
+def test_a_failed_read_dates_the_last_sample_and_offers_nothing(desk):
+    assert read(desk, "snapshot")["last"]
+    desk.replies.clear()
+    for op in ("status", "refresh", "snapshot"):
+        assert "UTC" in read(desk, op)["last"]
+    gone = read(desk, "snapshot")
+    assert gone["transport"] == "No answer" and gone["recordings"] == []
+    assert {gone[key] for key in ("recording", "analysis", "battery", "storage", "version")} == {"Unknown"}
+    down = read(desk, "status")
+    assert down["reach"] == "No answer" and down["service"] == down["version"] == "Unknown"
+    assert Bench(desk.client, "accessories").send(PREFIX + "status").result["last"] is None
+
+
+def test_live_view_lists_recordings_newest_first(desk):
+    live = read(desk, "snapshot")
+    assert live["transport"] == "Answers" and live["recording"] == "300"
+    assert live["battery"] == "87%, plugged in" and live["storage"] == "120M free of 200M"
+    assert live["analysis"] == "Idle, 1 waiting" and "UTC" in live["read"]
+    rows = live["recordings"]
+    assert [(row["name"], row["status"]) for row in rows] == [
+        ("300", "Recording now"), ("200", "Finished"), ("100", "Finished")]
+    assert rows[0]["ended"] == "Still recording" and rows[0]["size"] is None
+    assert rows[1]["started"] == "2026-01-01 02:00:00 UTC" and rows[1]["size"] == 9
+
+
+def test_missing_and_odd_live_facts_stay_unknown(desk):
+    del desk.replies["/api/qmdl-manifest"]
+    partial = read(desk, "snapshot")
+    assert "Missing recording list" in partial["transport"]
+    assert partial["recording"] == "Unknown" and partial["recordings"] == []
+    assert partial["battery"] == "87%, plugged in"
+    desk.replies["/api/system-stats"] = {"battery_status": {"level": True}, "disk_stats": [1],
+                                         "runtime_metadata": {"rayhunter_version": ["x"]}}
+    desk.replies["/api/analysis"] = {}
+    desk.replies["/api/qmdl-manifest"] = {"entries": [
+        {"name": "../secret"}, {"name": "400", "start_time": "0001-01-01T00:00:00+23:00",
+                                "last_message_time": 7, "qmdl_size_bytes": -1}], "current_entry": None}
+    odd = read(desk, "snapshot")
+    assert {odd[key] for key in ("battery", "storage", "version", "analysis")} == {"Unknown"}
+    assert odd["recording"] == "Not recording"
+    row, = odd["recordings"]
+    assert (row["name"], row["started"], row["ended"], row["size"]) == ("400", "Unknown", "Unknown", None)
+
+
+def test_a_long_list_says_how_many_are_left_out(desk):
+    desk.replies["/api/qmdl-manifest"] = {"entries": [{"name": str(n)} for n in range(250)]}
+    live = read(desk, "snapshot")
+    assert len(live["recordings"]) == 200 and live["recordings"][0]["name"] == "249"
+    assert "newest 200 of 250" in live["note"]
+
+
+def test_reports_show_counts_coverage_and_gaps_without_messages(desk):
+    live, done, _ = read(desk, "snapshot")["recordings"]
+    full = read(desk, done["report"])
+    assert full["coverage"] == "Complete" and full["recording"] == "200"
+    assert (full["high"], full["medium"], full["low"], full["skipped"], full["rows"]) == (1, 0, 1, 1, 3)
+    assert full["gaps"] == ["Nothing was recorded from 2026-01-01 01:00:00 UTC to 2026-01-01 02:00:00 UTC."]
+    assert "heuristic" in full["note"] and full["export"]["$offer"] == PREFIX + "export"
+    partial = read(desk, live["report"])
+    assert partial["coverage"].startswith("Incomplete") and partial["medium"] == 1
+    assert "Unreadable lines are not counted." in partial["gaps"]
+    assert any("still running" in gap for gap in partial["gaps"])
+    assert "private-observation" not in str((full, partial))
+
+
+def test_export_is_escaped_redacted_and_carries_its_digest(desk):
+    _, done, _ = read(desk, "snapshot")["recordings"]
+    desk.asked.clear()
+    made = read(desk, done["export"])
+    assert desk.asked == ["/api/qmdl-manifest", "/api/analysis-report/200", "/api/system-stats"]
+    text = made["file"]["html"]
+    assert made["file"]["name"] == "rayhunter-200.html"
+    assert made["file"]["digest"] in text and made["file"]["size"] == len(text.encode())
+    assert html.escape("<b>cell</b>") in text and "<b>cell</b>" not in text
+    assert "private-observation" not in text and "(redacted)" in text
+    assert "Complete coverage" in made["outcome"]
+    desk.audit.assert_any_call("rayhunter_export", workspace_command=PREFIX + "export",
+                               scope="accessories", subjects=(), detailed=False)
+
+
+@pytest.mark.parametrize("op", ["report", "export"])
+def test_a_recording_is_found_again_before_it_is_read(desk, op):
+    _, done, older = read(desk, "snapshot")["recordings"]
+    other = Bench(desk.client, "accessories").send(done[op])
+    assert other.result["listed"] is False
+    assert desk.bench.send(PREFIX + op, key="name").state == "refused"
+    assert desk.bench.send(PREFIX + op, key="0" * 64).result["listed"] is False
+    assert not any("report/" in path for path in desk.asked)
+
+    assert read(desk, older[op])["listed"] is True
+    assert "No report arrived" in str(read(desk, older[op]))
+
+    desk.replies["/api/qmdl-manifest"]["entries"][1]["start_time"] = "2027-01-01T00:00:00Z"
+    desk.asked.clear()
+    changed = read(desk, done[op])
+    assert changed["listed"] is False and "no longer lists" in str(changed)
+    desk.replies.clear()
+    gone = read(desk, done[op])
+    assert gone["listed"] is False and "last sample was" in str(gone)
+    assert not any("report/" in path for path in desk.asked)
+
+
+def test_dashboard_links_only_a_running_service(desk):
+    assert read(desk, "dashboard")["address"] == "http://192.168.1.1:8080"
+    desk.replies["/api/system-stats"] = 302
+    refused = desk.bench.send(PREFIX + "dashboard")
+    assert refused.state == "refused" and "192.168.1.1" in refused.reason
+
+
+def test_install_review_names_the_device_and_what_changes(desk):
+    desk.networks = CONFLICT
+    review = install(desk, confirm=False)
+    assert review.status == 428 and not desk.starts
+    for words in ("RC400L", "192.168.1.1", "Conflict.", "Home Ethernet", "already on this computer",
+                  "restarts it", "process argument"):
+        assert words in review.review
+    desk.find.return_value = None
+    assert "Downloads the official rayhunter installer" in install(desk, confirm=False).review
+    assert not desk.provision.called
+    assert "private" not in review.review and PASSWORD not in review.review
+
+
+def test_install_holds_the_close_and_keeps_the_password_out_of_everything(desk):
+    desk.lines = ["Connecting", f"login {PASSWORD}", f"login {PASSWORD.upper()}",
+                  "encoded " + b64encode(PASSWORD.encode()).decode(), "url Pass%20word%2F42%2Bx",
+                  r"wrote C:\private\file", "Rebooting"]
+    done = install(desk)
+    assert done.state == "done"
+    argv, = desk.starts
+    assert argv[argv.index("--admin-password") + 1] == PASSWORD
+    assert argv[argv.index("--admin-ip") + 1] == "192.168.1.1"
+    assert [item.target for item in desk.holds[0]] == ["the Orbic at 192.168.1.1"]
+    assert not desk.app.extensions["cc_runtime_work"].snapshot()
+    result = done.result
+    assert "does not prove" in result["outcome"] and "Check again" in result["nextCheck"]
+    assert result["exit"] == 0 and result["again"]["$offer"] == PREFIX + "refresh"
+    assert result["log"][0] == "Connecting" and result["log"][-1] == "Rebooting"
+    assert len(result["log"]) == 3 and "private" not in str(result)
+    kept = str((done.review, result, desk.audit.call_args_list, desk.bench.unseen(),
+                desk.bench.get("/api/activity").get_data(as_text=True)))
+    for form in (PASSWORD, PASSWORD.upper(), "Pass%20word", b64encode(PASSWORD.encode()).decode()):
+        assert form not in kept
+    assert "--admin-password" not in kept
+
+
+@pytest.mark.parametrize("code,gone,exit", [
+    (2, True, 2), (0, False, 1), (tool_process.TIMED_OUT, True, None), (tool_process.SILENT, False, None)])
+def test_an_unclear_end_is_never_called_unchanged_or_repeated(desk, code, gone, exit):
+    desk.code, desk.gone = code, gone
+    result = install(desk).result
+    assert result["outcome"] == UNKNOWN and result["wrote"] is None
+    assert result["exit"] == exit and len(desk.starts) == 1
+
+
+def test_a_failed_download_and_a_missing_tool_change_nothing(desk):
+    desk.find.return_value = None
+    desk.provision.side_effect = OSError(r"SHA-256 mismatch in C:\private\file.zip")
+    failed = install(desk).result
+    assert failed["wrote"] is False and failed["exit"] is None
+    assert "The Orbic was not changed" in failed["outcome"]
+    assert "SHA-256 mismatch" in str(failed["log"]) and "private" not in str(failed)
+    assert not desk.starts and not desk.app.extensions["cc_runtime_work"].snapshot()
+    desk.find.return_value = "installer.exe"
+    desk.code = tool_process.NOT_STARTED
+    assert "did not start" in install(desk).result["outcome"]
+
+
+def test_a_second_install_and_a_closing_app_are_refused(desk):
+    assert adb_backend._INSTALL_HOLD.acquire(blocking=False)
+    try:
+        busy = install(desk).result
+    finally:
+        adb_backend._INSTALL_HOLD.release()
+    assert busy["wrote"] is False and "already under way" in str(busy["log"])
+
+    def close_begins():
+        desk.app.extensions["cc_begin_close"]()
+        return "C:/private/installer.exe"
+
+    closing = after_the_review(desk, lambda: setattr(desk.find, "side_effect", close_begins))
+    assert closing.state == "refused" and "application is closing" in closing.reason
+    assert not desk.starts and not desk.app.extensions["cc_runtime_work"].snapshot()
+
+
+def after_the_review(desk, change):
+    post = desk.client.post
+
+    def press(*args, **kwargs):
+        reply = post(*args, **kwargs)
+        if reply.status_code == 428:
+            change()
+        return reply
+
+    with patch.object(desk.client, "post", press):
+        return install(desk)
+
+
+def test_a_network_changed_after_the_review_cancels_it(desk):
+    answer = after_the_review(desk, lambda: setattr(desk, "networks", CONFLICT))
+    assert answer.review and answer.state == "refused" and not desk.starts
+
+
+@pytest.mark.parametrize("change", ["network", "stop"])
+def test_a_change_or_stop_during_the_download_prevents_the_start(desk, change):
+    desk.find.return_value = None
+
+    def download(on_line):
+        if change == "stop":
+            desk.app.extensions["cc_field"].ask_to_stop()
+        else:
+            desk.networks = None
+        return "installer.exe"
+
+    desk.provision.side_effect = download
+    reply = install(desk)
+    assert reply.state == "refused" and "did not start" in reply.reason
+    assert ("STOP ALL" in reply.reason) == (change == "stop")
+    assert not desk.starts and not desk.app.extensions["cc_runtime_work"].snapshot()
+    assert adb_backend._INSTALL_HOLD.acquire(blocking=False)
+    adb_backend._INSTALL_HOLD.release()
+
+
+if __name__ == "__main__":
+    with opened() as state:
+        for line in sys.stdin:
+            message = json.loads(line)
+            if "tell" in message:
+                told = message["tell"]
+                if told == "gone":
+                    state.replies.clear()
+                elif told == "back":
+                    state.replies.update(replies())
+                elif told == "conflict":
+                    state.networks = CONFLICT
+                else:
+                    assert told == "failing"
+                    state.code, state.lines = 2, ["Login failed", f"sent {PASSWORD}"]
+                print("{}", flush=True)
+                continue
+            message["data"] = message.pop("body")
+            response = state.client.open(**message)
+            print(json.dumps(dict(status=response.status_code, contentType=response.content_type,
+                                  body=response.get_data(as_text=True))), flush=True)
