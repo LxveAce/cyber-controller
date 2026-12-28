@@ -32,7 +32,6 @@ from ..kit.commands import (
 from ..kit.listing import listed
 from ..kit.web_context import Service
 
-PREFIX = "accessories.flipper."
 CHANNEL = "release"
 MENU = ("Tools", "Devices", "Accessories", "Flipper Zero")
 LOCAL = (Need("local", "Use this computer with remote access off."),)
@@ -178,7 +177,7 @@ def _copies():
             yield _copy(folder)
 
 
-@panel.query(PREFIX + "backups", label="Refresh backups", menu=MENU, load="open",
+@panel.query("accessories.flipper.backups", label="Refresh backups", menu=MENU, load="open",
              roles=("operator",), context=("document",), needs=LOCAL)
 def backups(call, request: Browse) -> Backups:
     try:
@@ -210,7 +209,7 @@ def _selected(call, request):
 
 
 def _op(call):
-    return call.command["id"].removeprefix(PREFIX)
+    return call.command["id"].rpartition(".")[2]
 
 
 def _words(op, copy):
@@ -371,36 +370,43 @@ def _perform(call, request):
     return Operation(op, "Tool finished.", exit_code, answer["wrote"], check, log)
 
 
-def _action(op, label, danger=WRITES):
-    return panel.action(PREFIX + op, danger, label=label, menu_path=(*MENU, label),
-                        context=("document",), needs=LOCAL, subjects=_subjects, review=_review)
-
-
-@_action("install", "Get qFlipper-cli")
+@panel.action("accessories.flipper.install", WRITES, label="Get qFlipper-cli",
+              menu_path=(*MENU, "Get qFlipper-cli"), context=("document",), needs=LOCAL,
+              subjects=_subjects, review=_review)
 def install(call, request: Empty) -> Operation:
     return _perform(call, request)
 
 
-@_action("update", "Update/Repair (official firmware)")
+@panel.action("accessories.flipper.update", WRITES, label="Update/Repair (official firmware)",
+              menu_path=(*MENU, "Update/Repair (official firmware)"), context=("document",), needs=LOCAL,
+              subjects=_subjects, review=_review)
 def update(call, request: Empty) -> Operation:
     return _perform(call, request)
 
 
-@_action("backup", "Backup internal storage")
+@panel.action("accessories.flipper.backup", WRITES, label="Backup internal storage",
+              menu_path=(*MENU, "Backup internal storage"), context=("document",), needs=LOCAL,
+              subjects=_subjects, review=_review)
 def backup(call, request: Empty) -> Operation:
     return _perform(call, request)
 
 
-@_action("restore", "Restore internal storage")
+@panel.action("accessories.flipper.restore", WRITES, label="Restore internal storage",
+              menu_path=(*MENU, "Restore internal storage"), context=("document",), needs=LOCAL,
+              subjects=_subjects, review=_review)
 def restore(call, request: Pick) -> Operation:
     return _perform(call, request)
 
 
-@_action("erase", "Erase internal storage", ERASES)
+@panel.action("accessories.flipper.erase", ERASES, label="Erase internal storage",
+              menu_path=(*MENU, "Erase internal storage"), context=("document",), needs=LOCAL,
+              subjects=_subjects, review=_review)
 def erase(call, request: Empty) -> Operation:
     return _perform(call, request)
 
 
-@_action("wipe", "Wipe MCU flash", ERASES)
+@panel.action("accessories.flipper.wipe", ERASES, label="Wipe MCU flash",
+              menu_path=(*MENU, "Wipe MCU flash"), context=("document",), needs=LOCAL,
+              subjects=_subjects, review=_review)
 def wipe(call, request: Empty) -> Operation:
     return _perform(call, request)
