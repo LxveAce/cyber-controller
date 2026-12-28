@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import builtins
 import collections
+import hashlib
 import io
 import json
 import os
@@ -45,6 +46,7 @@ from src.core.firmware.plan import (
     resolve,
 )
 from src.core.firmware.request import (
+    Backup,
     Confirm,
     Erase,
     Firmware,
@@ -52,12 +54,15 @@ from src.core.firmware.request import (
     OnDrive,
     OnPort,
     OnUf2Volume,
+    OwnFile,
     PiImage,
+    Probe,
+    Restore,
     SystemImage,
     TailsImage,
     ask,
 )
-from src.core.firmware.schema import ChipMap, How
+from src.core.firmware.schema import ChipMap, How, NotFixed
 from tests.golden.flash import cases as rules
 from tests.golden.flash import record
 
@@ -371,6 +376,21 @@ def test_one_change_alone_is_another_plan(change):
     assert after.digest() != before.digest()
 
 
+def test_the_digest_is_of_all_that_is_described():
+    plan = resolve(*_marauder())
+    told = json.dumps(plan.describe(), sort_keys=True, separators=(",", ":"))
+    assert plan.digest() == hashlib.sha256(told.encode()).hexdigest()
+
+
+def test_two_jobs_that_come_to_the_same_step_are_two_plans(monkeypatch):
+    for name in ("plan_erase", "plan_probe"):
+        monkeypatch.setattr(esptool, name, lambda asked: Planned((), None), raising=False)
+    erase, probe = (resolve(
+        ask(job, OnPort("COM7"), work_id="w1", consent=list(Confirm)), Known(_registry()))
+        for job in (Erase(), Probe()))
+    assert erase.describe()["job"] == {"kind": "Erase"} and erase.digest() != probe.digest()
+
+
 def test_a_second_press_is_a_yes_to_the_same_plan():
     first, known = _marauder()
     again = ask(first.job, OnPort("COM7", same_board=lambda: True), work_id="w2",
@@ -605,3 +625,84 @@ def test_the_installed_tool_is_named_without_a_start(monkeypatch, packaged):
     program = esptool.installed()
     assert program.version == flash_core.esptool_version()
     assert [*program.start, "x"] == flash_core.esptool_argv("x")
+
+
+def test_a_boot_file_is_looked_for_on_each_branch():
+    boots = resolve(*_marauder()).files[:-1]
+    assert [len(file.else_from) for file in boots] == [1, 1, 1]
+    assert boots[0].else_from[0] == boots[0].url.replace("/master/", "/main/")
+
+
+def test_the_speed_of_the_flash_goes_with_the_chip():
+    how = How("esptool", esptool.Options(freq_by_chip={"esp32": "40m"}))
+    argv = _words(resolve(*_marauder(known=_of(flash=how))))
+    assert argv[argv.index("--flash-freq") + 1] == "40m"
+    other = _marauder(MARAUDER_C5, chip="esp32c5", flash_mb=8, known=_of(flash=how))
+    assert "--flash-freq" not in _words(resolve(*other))
+
+
+def test_a_build_in_an_archive_brings_its_own_boot_files():
+    whole = Build(
+        "board", "esp32c61", url="https://github.com/a/parts.zip", member="b/app.bin",
+        offset=0x20000,
+        support_members=(("b/bootloader.bin", 0), ("partitions.bin", 0x8000)))
+    plan = resolve(*_marauder("", chip="esp32c61", release=(whole,),
+                              known=_of({"support_files": None})))
+    assert _words(plan)[-6:] == ["0x0", "<bootloader>", "0x8000", "<partition table>", "0x20000",
+                                 "<app>"]
+    assert [(file.name, file.member) for file in plan.files] == [
+        ("parts_bootloader.bin", "b/bootloader.bin"), ("parts_partitions.bin", "partitions.bin"),
+        ("parts_app.bin", "b/app.bin")]
+
+
+def test_a_place_that_is_still_to_come_is_no_place():
+    answer = resolve(*_marauder(known=_of({"app_offset": NotFixed("verify: 0x10000")})))
+    assert "still to be confirmed" in answer.reason
+
+
+def test_a_backup_first_needs_a_board_esptool_reads(monkeypatch):
+    monkeypatch.setattr(uf2, "plan_flash", lambda asked: Planned((), None), raising=False)
+    request, known = _marauder(pre_backup=True, asks={"consent": [Confirm.UNPROVEN_TOOL]},
+                               known=_of(flash=How("uf2", NoOptions())))
+    assert resolve(request, known).reason == (
+        "A pre-flash backup needs an esptool serial port. Nothing was written.")
+
+
+def test_a_build_with_a_way_of_its_own_is_flashed_that_way(monkeypatch):
+    monkeypatch.setattr(uf2, "plan_flash", lambda asked: Planned(
+        (), CopyToVolume(File("uf2"))), raising=False)
+    plan = resolve(*_marauder("", release=(Build("one.uf2", "esp32", backend="uf2"),),
+                              asks={"consent": [Confirm.UNPROVEN_TOOL]},
+                              known={"volumes": {"E:\\": ""}}))
+    assert (plan.backend, plan.write.volume, plan.mode) == ("uf2", "E:\\", "")
+
+
+@pytest.mark.parametrize("job, others", [
+    (Firmware("marauder"), []),
+    (OwnFile("own.bin", SHA), []),
+    (OwnFile("own.bin", SHA, 0x10000), [Confirm.WRITES_AT_A_PLACE]),
+    (Restore("backup.bin", SHA), [Confirm.ERASES_BOARD]),
+], ids=["a firmware", "an own file", "an own file at a place", "a backup"])
+def test_what_was_not_checked_is_asked_of_every_job_that_writes_it(monkeypatch, job, others):
+    for name in ("plan_file", "plan_restore"):
+        monkeypatch.setattr(esptool, name, lambda asked: Planned((), RunTool(
+            asked.program, ("--port", Port(), "write-flash"), "writes board")), raising=False)
+    unsure = Build("a.bin", "esp32", not_checked="Nobody signed this file.")
+    known = replace(_marauder(release=(unsure,))[1], file=unsure)
+
+    def answer(*consent):
+        return resolve(ask(job, OnPort("COM7"), work_id="w1", consent=list(consent)), known)
+    asked = answer(*others)
+    assert isinstance(asked, Refused) and asked.ask is Confirm.UNVERIFIED_IMAGE
+    assert (asked.reason, asked.why) == ("Nobody signed this file.", "not confirmed")
+    assert isinstance(answer(*others, Confirm.UNVERIFIED_IMAGE), Plan)
+
+
+@pytest.mark.parametrize("job, planner, consent", [
+    (Backup(), "plan_backup", []), (Erase(), "plan_erase", [Confirm.ERASES_BOARD])],
+    ids=["a backup", "an erase"])
+def test_a_job_that_writes_no_file_asks_nothing_about_one(monkeypatch, job, planner, consent):
+    monkeypatch.setattr(esptool, planner, lambda asked: Planned((), None), raising=False)
+    known = replace(_marauder()[1], file=Build("a.bin", not_checked="Nobody signed this file."))
+    plan = resolve(ask(job, OnPort("COM7"), work_id="w1", consent=consent), known)
+    assert isinstance(plan, Plan) and plan.build is None

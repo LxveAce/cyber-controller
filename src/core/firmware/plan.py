@@ -336,7 +336,8 @@ def resolve(request: Request, known: Known) -> Plan | Refused:
     else:
         name = "sd" if isinstance(request.target, OnDrive) else "esptool"
         how = How(name, backends()[name].options())
-        build = _image_named(job, known.release) if isinstance(job, PiImage) else known.file
+        build = (_image_named(job, known.release) if isinstance(job, PiImage)
+                 else None if isinstance(job, (Backup, Erase)) else known.file)
 
     record = backends()[how.with_]
     if unsaid := _to_confirm(request, record, build):
@@ -439,11 +440,12 @@ def _to_confirm(request: Request, record: Backend, build: object) -> Refused | N
                 "detection, flash working firmware again.")
         case PiImage() | SystemImage() | TailsImage():
             asks[Confirm.ERASES_DRIVE] = "This overwrites the entire selected drive."
-            if isinstance(build, Build) and build.not_checked:
-                asks[Confirm.UNVERIFIED_IMAGE] = build.not_checked
-    why = "not shown" if isinstance(job, Firmware) else "not confirmed"
-    return next((Refused(words, why, ask=word) for word, words in asks.items()
-                 if word not in request.consent), None)
+    # Outside the cases, so that no job can write an unchecked file without the question.
+    if isinstance(build, Build) and build.not_checked:
+        asks[Confirm.UNVERIFIED_IMAGE] = build.not_checked
+    return next((
+        Refused(words, "not shown" if word is Confirm.UNPROVEN_TOOL else "not confirmed", ask=word)
+        for word, words in asks.items() if word not in request.consent), None)
 
 
 def _choose(asked_for: str, chip: str, profile: Profile, release: Release | None,
