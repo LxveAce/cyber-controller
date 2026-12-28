@@ -157,6 +157,29 @@ def test_superseded_or_cross_receiver_report_cannot_change_either_value(desk, co
     assert [calibration.applied_ppm(s.id) for s in STICKS] == [4, 4]
 
 
+def test_stop_all_after_claim_prevents_confirmed_write(tmp_path):
+    with desktop(tmp_path) as (client, _, replay):
+        replay(0, 12)
+        bench = Bench(client, "receivers")
+        key, = bench.send(READ, receiver="").result["receivers"]
+        change = action(bench.send(READ, receiver=key).result)
+        field = client.application.extensions["cc_field"]
+        owner = field.service("receiver_owner")
+        claim = owner.claim
+
+        def stop_after_claim(*args, **kwargs):
+            held = claim(*args, **kwargs)
+            field.ask_to_stop()
+            return held
+
+        with patch.object(owner, "claim", stop_after_claim), patch.object(field, "audit") as audit:
+            reply = bench.send(REPLACE, **change)
+        assert reply.review and reply.status == 409 and "STOP ALL" in reply.reason
+        assert not owner.leases() and calibration.applied_ppm(STICKS[0].id) == 0
+        assert all(c.args != ("sdr_correction",) for c in audit.call_args_list)
+        assert bench.send(READ, receiver=key).result["estimate"] == 12
+
+
 def test_expired_estimate_and_changed_settings_void_review(desk):
     send, replay = desk
     clock = "src.ui.web.workspace.handlers.parity_receiver_diagnostics.monotonic"

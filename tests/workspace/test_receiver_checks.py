@@ -4,7 +4,7 @@ import json
 import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, redirect_stderr
+from contextlib import contextmanager, nullcontext, redirect_stderr
 from io import StringIO
 from itertools import count
 from pathlib import Path
@@ -236,6 +236,54 @@ def test_completed_clock_survives_leaving_without_a_progress_poll(tmp_path, base
         assert prefs[IDS[0]] == {"gain": 3, "ppm_applied": 12}
         assert prefs[IDS[1]] == other
         assert len(samples.started) == 1
+
+
+def test_stop_all_after_admission_refuses_start(tmp_path):
+    with desktop(tmp_path) as (client, _, samples, owner):
+        bench = Bench(client, "receivers")
+        options = bench.send(PREFIX + "find").result
+        field = client.application.extensions["cc_field"]
+        admit = field.admit
+
+        def stop_after_admission():
+            stopped = admit()
+            field.ask_to_stop()
+            return stopped
+
+        request = dict(ticket=options["ticket"], receiver=options["devices"][0]["key"], check="clock")
+        with patch.object(field, "admit", stop_after_admission), patch.object(owner, "claim", forbidden):
+            reply = bench.send(PREFIX + "start", **request)
+        assert reply.status == 409 and "STOP ALL" in reply.reason
+        with patch.object(field, "starting", lambda: nullcontext(False)):
+            closing = bench.send(PREFIX + "start", **request)
+        assert closing.status == 503 and "closing" in closing.reason
+        assert not samples.started and not owner.leases()
+
+
+def test_stop_all_at_clock_completion_prevents_publication(tmp_path):
+    with desktop(tmp_path) as (client, headers, _, owner):
+        send = document(client, headers)
+        request = request_for(send, "clock")
+        field = client.application.extensions["cc_field"]
+        measure = calibration.measure
+        estimates = []
+
+        def stop_after_measurement(*args, **kwargs):
+            result = measure(*args, **kwargs)
+            estimates.append(result["ppm_pending"])
+            # The result can arrive before the asynchronous cancellation reaches the claim.
+            with patch.object(owner, "cancel_all"):
+                field.ask_to_stop()
+            return result
+
+        with patch.object(calibration, "measure", stop_after_measurement):
+            row = finish(send, request)
+        assert estimates == [12]
+        assert row["state"] == "released" and row["cancelled"] and row["clock"] is None
+        assert not owner.leases()
+        bench = Bench(client, "receivers")
+        report = bench.send("receivers.diagnostics", receiver=request["receiver"]).result
+        assert report["estimate"] is None and "again" in report["reason"]
 
 
 def test_stop_after_six_samples_keeps_history_but_invalidates_review(tmp_path):

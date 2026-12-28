@@ -148,8 +148,10 @@ def bind(services):
         check = data["check"]
         reports = services.get(REPORTS)
         with services.field.starting() as ready, changed:
-            if not ready or call.stopped():
+            if not ready:
                 abort(503, "The app is closing.")
+            if call.stopped():
+                abort(409, "STOP ALL cancelled the receiver check.")
             row = selected(call)
             identity = row.receivers.get(data["receiver"])
             if (row.state != "ready" or not identity or check not in ("health", "clock")
