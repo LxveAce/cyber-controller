@@ -617,9 +617,9 @@ REMOVALS = {
         "_write": Removal(WRITES_ITS_NEW_COPY, {"unlink": 1},
                           "The temp file of a new copy of the count of refused sign-ins, when "
                           "the write failed."),
-        "record_success": Removal(WORKING_STATE, {"a slice kept": 1},
-                                  "The sign-in count keeps the last sixteen addresses that "
-                                  "signed in, and the oldest drops off as a new one signs in."),
+        "_give_back": Removal(WORKING_STATE, {"a slice kept": 1},
+                              "The sign-in count keeps the last sixteen addresses that "
+                              "signed in, and the oldest drops off as a new one signs in."),
     },
     "src/ui/packaged_smoke.py": {
         "_emit": Removal(NOT_DATA, {"a slice kept": 1},

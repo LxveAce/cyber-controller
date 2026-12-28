@@ -13,6 +13,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import os
+import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -48,10 +49,22 @@ class NotReplaced(LockNotHeld):
     WORDS = "The file is in use by another program. Try again in a moment."
 
 
+class NotRead(LockNotHeld):
+    """A file that is there could not be read, so the change that needs what it holds was not
+    made. Written from nothing, the file would lose all of it."""
+
+    WORDS = NotReplaced.WORDS
+
+
 def _refused_for_a_moment(exc: OSError) -> bool:
     """Whether Windows refused because another program has the file open: access denied, a
-    sharing violation or a lock violation. No other system sets the field."""
-    return isinstance(exc, PermissionError) and getattr(exc, "winerror", None) in (5, 32, 33)
+    sharing violation or a lock violation. Opening a file goes through the C library, which
+    drops the Windows number and leaves a bare "permission denied". On any other system that
+    is about the file's mode, and waiting does not change it."""
+    if not isinstance(exc, PermissionError):
+        return False
+    number = getattr(exc, "winerror", None)
+    return number in (5, 32, 33) or number is None and sys.platform == "win32"
 
 
 def _when_free(step: Callable):

@@ -30,7 +30,7 @@ from pathlib import Path
 
 from src.security import physical_key as pk
 from src.security.encrypted_storage import parse_bounded_json
-from src.security.file_lock import NotReplaced, read_when_free, replace_when_free
+from src.security.file_lock import NotRead, NotReplaced, read_when_free, replace_when_free
 from src.security.win_acl import owner_only, secure_dir
 
 log = logging.getLogger(__name__)
@@ -83,14 +83,18 @@ def _count(kept: object) -> dict | None:
 
 def _read() -> tuple[dict[str, dict], list[str]]:
     """The counts by slot and the addresses that signed in last, newest first. Both empty when
-    there is no file, or one that is not what this app writes."""
+    there is no file, or one that is not what this app writes. NotRead when the file is there and
+    could not be read: an empty table written over it would end a guesser's lock."""
     path = _path()
     try:
         if path.stat().st_size > _MAX_BYTES:
             return {}, []
         kept = parse_bounded_json(read_when_free(path))
-    except (OSError, ValueError):
+    except (FileNotFoundError, ValueError):
         return {}, []
+    except OSError as why:
+        log.warning("The web sign-in count could not be read: %s", why)
+        raise NotRead(path, why) from why
     if type(kept) is not dict:
         return {}, []
     counts, known = kept.get("counts"), kept.get("known", [])
@@ -143,9 +147,13 @@ def _status(count: dict, slot: str) -> dict:
 
 def status(address: str) -> dict:
     """``{"failed_attempts", "locked", "remaining_secs", "shared"}`` for sign-ins from
-    *address*; ``shared`` is true for an address counted with every other new one."""
+    *address*; ``shared`` is true for an address counted with every other new one. A count that
+    cannot be read shows as none: no password is judged on this, :func:`take_attempt` refuses."""
     with _LOCK:
-        table, known = _read()
+        try:
+            table, known = _read()
+        except NotRead:
+            table, known = {}, []
         slot = _slot(address, known)
         count = _current(table, slot)
         if count["last_failure_ts"] > pk._now():
@@ -161,7 +169,8 @@ def status(address: str) -> dict:
 def take_attempt(address: str) -> dict:
     """Count a sign-in from *address* before its password is checked, unless its count is
     locked. Returns the status the sign-in met: ``locked`` true when it is refused and nothing
-    was counted, false when its attempt was counted."""
+    was counted, false when its attempt was counted. NotRead or NotReplaced when the count could
+    not be read or written: the password is then not to be judged."""
     with _LOCK:
         table, known = _read()
         slot = _slot(address, known)
@@ -177,6 +186,14 @@ def take_attempt(address: str) -> dict:
 def record_success(address: str) -> None:
     """A sign-in from *address* had the right password. Its own count starts again, or the
     shared count gets back the one attempt it took, and the address is known from now on."""
+    try:
+        _give_back(address)
+    except (NotRead, NotReplaced):
+        # The password was right and stays right. The attempt it took is left standing.
+        log.exception("the web sign-in count could not be reset after a sign-in")
+
+
+def _give_back(address: str) -> None:
     with _LOCK:
         table, known = _read()
         before = (json.dumps(table, sort_keys=True), known)
@@ -192,8 +209,4 @@ def record_success(address: str) -> None:
             known = [client, *(k for k in known if k != client)][:_MAX_KNOWN]
         table = {k: v for k, v in table.items() if k in (_OTHERS, _HERE, *known)}
         if (json.dumps(table, sort_keys=True), known) != before:
-            try:
-                _write(table, known)
-            except NotReplaced:
-                # The password was right and stays right. The attempt it took is left standing.
-                log.exception("the web sign-in count could not be reset after a sign-in")
+            _write(table, known)

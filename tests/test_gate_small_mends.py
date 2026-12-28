@@ -146,9 +146,11 @@ def test_a_file_that_stays_held_is_named_in_the_log_and_not_to_the_person(
 @pytest.mark.parametrize("error", [
     lambda: PermissionError(errno.EACCES, "Permission denied"),
     lambda: OSError(errno.ENOSPC, "No space left on device")])
-def test_a_refusal_that_waiting_does_not_cure_is_raised_at_once(tmp_path, replaces, error):
+def test_a_refusal_that_waiting_does_not_cure_is_raised_at_once(
+        tmp_path, replaces, monkeypatch, error):
     origin = tmp_path / "new"
     origin.write_bytes(b"new")
+    monkeypatch.setattr(sys, "platform", "linux")
     refusing = replaces(GATE, ALWAYS, error=error)
 
     with pytest.raises(OSError) as refused:
@@ -190,27 +192,99 @@ def test_a_right_web_password_signs_in_when_its_count_cannot_be_reset(
     assert left_over(home) == []
 
 
-def test_a_gate_file_held_for_a_moment_is_not_a_damaged_one(home, reads):
+on_windows = pytest.mark.skipif(sys.platform != "win32",
+                                reason="only Windows refuses a file another program has open")
+
+
+class Holder:
+    """Another program's handle on a file, shared with nobody unless *share* says so."""
+
+    def __init__(self, path, share=0):
+        import ctypes
+        from ctypes import wintypes
+        self._system = ctypes.WinDLL("kernel32", use_last_error=True)
+        self._system.CreateFileW.restype = wintypes.HANDLE
+        self._system.CreateFileW.argtypes = [
+            wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD,
+            wintypes.DWORD, wintypes.HANDLE]
+        self._system.CloseHandle.argtypes = [wintypes.HANDLE]
+        read, open_existing = 0x80000000, 3
+        self._handle = self._system.CreateFileW(str(path), read, share, None, open_existing, 0,
+                                                None)
+        assert self._handle != wintypes.HANDLE(-1).value, ctypes.get_last_error()
+
+    def let_go(self, *_args):
+        if self._handle is not None:
+            self._system.CloseHandle(self._handle)
+            self._handle = None
+
+
+@pytest.fixture
+def hold():
+    holders = []
+
+    def take(path, share=0):
+        holders.append(Holder(path, share))
+        return holders[-1]
+    yield take
+    for holder in holders:
+        holder.let_go()
+
+
+@pytest.fixture
+def hold_until_waited_for(hold, monkeypatch):
+    """A real handle that is let go at the first wait, so that no test depends on a clock."""
+    def take(path, share=0):
+        holder = hold(path, share)
+        monkeypatch.setattr(file_lock.time, "sleep", holder.let_go)
+        return holder
+    return take
+
+
+def with_key_and_code(home) -> dict:
+    home.with_key()
+    pk.stage_recovery(b"r" * 16)
+    pk.promote_recovery()
+    before = kept(home.gate_file)
+    assert before["key"] and before["recovery"]
+    return before
+
+
+@on_windows
+def test_an_answer_is_counted_after_a_real_program_lets_the_gate_file_go(
+        home, hold_until_waited_for):
     home.with_password()
-    refusing = reads(GATE, 1)
+    hold_until_waited_for(home.gate_file, share=1)
+
+    assert "failed: 1" in pk.check_access(password="wrong", drives=[])[1]
+
+    assert kept(home.gate_file)["failed_attempts"] == 1
+
+
+@on_windows
+def test_a_gate_file_held_for_a_moment_is_not_a_damaged_one(home, hold_until_waited_for):
+    home.with_password()
+    hold_until_waited_for(home.gate_file)
 
     assert pk.config_state() == "configured"
-    assert refusing.calls == 2
 
 
-def test_a_gate_file_that_stays_held_is_closed(home, reads, short_wait):
+@on_windows
+def test_a_gate_file_that_stays_held_is_closed(home, hold, short_wait):
     home.with_password()
-    reads(GATE, ALWAYS)
+    hold(home.gate_file)
 
     assert pk.config_state() == "corrupt"
     assert pk.check_access(password="p0", drives=[])[0] is False
 
 
-def test_a_refusal_to_read_that_waiting_does_not_cure_is_raised_at_once(tmp_path, reads):
+def test_a_refusal_to_read_is_raised_at_once_where_files_are_not_held(
+        tmp_path, reads, monkeypatch):
     path = tmp_path / GATE
     path.write_bytes(b"kept")
     refusing = reads(GATE, ALWAYS,
                      error=lambda: PermissionError(errno.EACCES, "Permission denied"))
+    monkeypatch.setattr(sys, "platform", "linux")
 
     with pytest.raises(PermissionError):
         file_lock.read_when_free(path)
@@ -218,52 +292,140 @@ def test_a_refusal_to_read_that_waiting_does_not_cure_is_raised_at_once(tmp_path
     assert refusing.calls == 1
 
 
-def test_a_new_password_keeps_the_key_and_the_code_of_a_file_held_for_a_moment(home, reads):
-    home.with_key()
-    pk.stage_recovery(b"r" * 16)
-    pk.promote_recovery()
-    before = kept(home.gate_file)
-    reads(GATE, 1)
+@on_windows
+def test_a_new_password_keeps_the_key_and_the_code_of_a_file_held_for_a_moment(
+        home, hold_until_waited_for):
+    before = with_key_and_code(home)
+    hold_until_waited_for(home.gate_file)
 
     pk.set_admin_password("a new password")
 
     after = kept(home.gate_file)
-    assert before["key"] and after.get("key") == before["key"]
-    assert before["recovery"] and after.get("recovery") == before["recovery"]
+    assert after["key"] == before["key"] and after["recovery"] == before["recovery"]
     assert after["password"]
 
 
-def test_a_key_file_held_for_a_moment_is_still_the_key(home, reads):
+CHANGES = {
+    "password": lambda: pk.set_admin_password("a new password"),
+    "policy": lambda: pk.set_policy("either"),
+    "wipe number": lambda: pk.set_wipe_on_failures(20),
+    "gate off": lambda: pk.remove_factors(),
+}
+
+
+@on_windows
+@pytest.mark.parametrize("change", CHANGES.values(), ids=CHANGES)
+def test_a_change_of_a_gate_file_that_stays_held_is_refused_and_writes_nothing(
+        home, hold, short_wait, monkeypatch, change):
+    with_key_and_code(home)
+    before = home.gate_file.read_bytes()
+    holder, save = hold(home.gate_file), pk.save_config
+
+    def free_by_the_time_it_is_written(cfg):
+        holder.let_go()
+        save(cfg)
+    monkeypatch.setattr(pk, "save_config", free_by_the_time_it_is_written)
+
+    with pytest.raises(file_lock.LockNotHeld) as refused:
+        change()
+
+    holder.let_go()
+    assert home.gate_file.read_bytes() == before
+    assert str(home.state) not in str(refused.value)
+
+
+def test_a_change_of_a_gate_file_the_disk_fails_to_read_is_refused(home, reads):
+    with_key_and_code(home)
+    before = home.gate_file.read_text(encoding="utf-8")
+    reads(GATE, ALWAYS, error=lambda: OSError(errno.EIO, "Input/output error"))
+
+    with pytest.raises(file_lock.NotRead):
+        pk.set_admin_password("a new password")
+
+    assert home.gate_file.read_text(encoding="utf-8") == before
+
+
+def test_a_gate_file_that_was_read_and_is_damaged_is_still_written_over(home):
+    home.with_password()
+    home.gate_file.write_bytes(b'{"version": 1, "pol')
+
+    pk.set_admin_password("a new password")
+
+    assert pk.config_state() == "configured"
+
+
+def test_the_mark_of_a_wipe_is_put_over_a_gate_file_that_cannot_be_read(home, reads):
+    home.with_password()
+    reads(GATE, ALWAYS, error=lambda: OSError(errno.EIO, "Input/output error"))
+
+    pk.mark_wiped()
+
+    assert "wiped" in kept(home.gate_file)
+
+
+@on_windows
+def test_a_key_file_held_for_a_moment_is_still_the_key(home, hold_until_waited_for):
     home.with_key()
-    refusing = reads(pk.KEY_FILENAME, 1)
+    hold_until_waited_for(home.stick / pk.KEY_FILENAME)
 
     assert pk.key_present(home.drives) is True
-    assert refusing.calls == 2
 
 
-def test_the_right_key_costs_no_attempt_when_its_file_is_held_for_a_moment(home, reads):
+@on_windows
+def test_the_right_key_costs_no_attempt_when_its_file_is_held_for_a_moment(
+        home, hold_until_waited_for):
     home.with_key()
-    reads(pk.KEY_FILENAME, 1)
+    hold_until_waited_for(home.stick / pk.KEY_FILENAME)
 
     assert pk.check_access(drives=home.drives)[0] is True
 
     assert kept(home.gate_file)["failed_attempts"] == 0
 
 
-def test_a_web_lock_and_the_known_addresses_outlast_a_file_held_for_a_moment(
-        home, reads, monkeypatch):
+@pytest.fixture
+def web_locked(home, monkeypatch):
+    """The web count with one known address and the shared count locked."""
     monkeypatch.setattr(pk, "_LOCKOUT_AFTER", 5)
     web_lockout.take_attempt(OWNER)
     web_lockout.record_success(OWNER)
     for _ in range(5):
         web_lockout.take_attempt(STRANGER)
-    before = kept(home.state / WEB)
-    reads(WEB, 1)
+    path = home.state / WEB
+    assert kept(path)["known"] == [OWNER] and web_lockout.status(STRANGER)["locked"]
+    return path
+
+
+@on_windows
+def test_a_web_lock_and_the_known_addresses_outlast_a_file_held_for_a_moment(
+        web_locked, hold_until_waited_for):
+    before = web_locked.read_bytes()
+    hold_until_waited_for(web_locked)
 
     assert web_lockout.take_attempt(STRANGER)["locked"] is True
 
-    assert web_lockout.status(STRANGER)["locked"] is True
-    assert kept(home.state / WEB) == before and before["known"] == [OWNER]
+    assert web_locked.read_bytes() == before
+
+
+@on_windows
+def test_a_web_count_that_stays_held_is_not_written_over(
+        web_locked, hold, short_wait, monkeypatch, caplog):
+    before = web_locked.read_bytes()
+    holder, write = hold(web_locked), web_lockout._write
+
+    def free_by_the_time_it_is_written(table, known):
+        holder.let_go()
+        write(table, known)
+    monkeypatch.setattr(web_lockout, "_write", free_by_the_time_it_is_written)
+
+    assert web_lockout.status(STRANGER)["failed_attempts"] == 0
+    with pytest.raises(file_lock.LockNotHeld):
+        web_lockout.take_attempt(STRANGER)
+    with caplog.at_level(logging.WARNING):
+        web_lockout.record_success(OWNER)
+
+    holder.let_go()
+    assert web_locked.read_bytes() == before
+    assert "after a sign-in" in caplog.text
 
 
 @pytest.fixture

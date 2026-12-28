@@ -42,7 +42,13 @@ from src.core.storage import paths
 from src.security import audit_trail, recovery_code
 from src.security.encrypted_storage import fixed_hex as _hex
 from src.security.encrypted_storage import parse_bounded_json
-from src.security.file_lock import LockNotHeld, read_when_free, replace_when_free, required_lock
+from src.security.file_lock import (
+    LockNotHeld,
+    NotRead,
+    read_when_free,
+    replace_when_free,
+    required_lock,
+)
 from src.security.win_acl import owner_only, secure_dir
 
 log = logging.getLogger(__name__)
@@ -186,11 +192,14 @@ def _defaults() -> dict:
     return {"version": 1, "policy": DEFAULT_POLICY, "password": None, "key": None}
 
 
-def _read_config() -> tuple[str, dict]:
+def _read_config(*, to_change: bool = False) -> tuple[str, dict]:
     """The gate file as ``(state, config)``. The state is ``absent``, ``ok`` or ``corrupt``.
 
     A corrupt file gives the defaults with the ``__corrupt__`` mark, which every caller reads as
     a gate that is configured and cannot be passed.
+
+    With *to_change* a file that is there and could not be read at all raises NotRead: nobody
+    has seen that it is damaged, and the defaults written over it would drop the factors.
     """
     path = _config_path()
     try:
@@ -200,6 +209,10 @@ def _read_config() -> tuple[str, dict]:
             raise ValueError("the gate file is too large to be one")
         return "ok", _admit_config(parse_bounded_json(read_when_free(path)))
     except (OSError, ValueError) as why:
+        if to_change and isinstance(why, OSError):
+            log.warning("The access gate's settings could not be read, so they are not "
+                        "changed: %s", why)
+            raise NotRead(path, why) from why
         # Not the unconfigured default: that would turn a gate the owner set into no gate.
         if (str(path), str(why)) not in _SAID_CORRUPT:
             # Once for each reason: the file is read many times a minute while the app runs.
@@ -282,7 +295,7 @@ def _config_file_lock():
     return required_lock(_config_path().with_suffix(".lock"))
 
 
-def _locked_config_update(mutate, *, skip_if_corrupt: bool = False):
+def _locked_config_update(mutate, *, skip_if_corrupt: bool = False, over_unread: bool = False):
     """Atomically load→mutate→save the gate config under both locks. `mutate(cfg)` edits cfg in
     place; if it returns False the write is skipped (nothing changed). Returns mutate's value.
 
@@ -294,10 +307,14 @@ def _locked_config_update(mutate, *, skip_if_corrupt: bool = False):
     data-loss lockout). record_failed_attempt is reachable PRE-AUTH from the web remote on any wrong
     credential, so it must be inert on a corrupt config. Authoritative reconfigure writers (set
     password/key/policy) leave this False so the OWNER can still recover by overwriting a corrupt
-    config. Returns None when the update is skipped for a corrupt config."""
+    config. Returns None when the update is skipped for a corrupt config.
+
+    That recovery is for content that was read and rejected. A file that could not be read raises
+    NotRead and is left as it is, for every writer but one that sets *over_unread*: the mark of a
+    wipe, which takes nothing over from the file and must not be held off by whoever holds it."""
     with _STATE_LOCK:
         with _config_file_lock():
-            cfg = load_config()
+            cfg = _read_config(to_change=not over_unread)[1]
             if skip_if_corrupt and (cfg.get("__corrupt__") or cfg.get("wiped")):
                 return None
             result = mutate(cfg)
@@ -589,7 +606,7 @@ def mark_wiped() -> Optional[Path]:
                       "they are replaced and not overwritten")
         cfg.clear()
         cfg.update({"version": 1, "wiped": {"at": _now(), "after_failures": after}})
-    _locked_config_update(mark)
+    _locked_config_update(mark, over_unread=True)
     return named[0] if named else None
 
 
