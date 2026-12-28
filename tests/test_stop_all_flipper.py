@@ -14,7 +14,7 @@ from src.core import broadcast
 from src.core.action_resolver import send_held
 from src.core.broadcast import BroadcastEngine, BroadcastVerb
 from src.core.deadman_auth import GateWatch
-from src.core.device_manager import CTRL_C, DeviceManager, SendRefused
+from src.core.device_manager import CTRL_C, DeviceManager, Presses, SendRefused
 from src.core.wardrive import scan_commands_for
 from src.models.device import BoardType, Device
 from src.protocols import flipper
@@ -588,16 +588,45 @@ def test_the_line_as_the_write_went_says_whether_the_command_line_was_open(durin
     assert conn.dtr_taken is after and len(port.written) == 1
 
 
+@pytest.mark.parametrize("moves_back", [False, True], ids=["and stays", "and moves back after it"])
 @pytest.mark.parametrize("at_write", [False, True], ids=["it fell", "it rose"])
-def test_a_line_that_moves_just_before_the_write_is_read_as_the_write_went(at_write):
+def test_a_line_that_moves_just_before_the_write_is_read_as_the_write_went(at_write, moves_back):
     conn = real_connection()
-    dm = managed(conn)
+    dm, port = managed(conn), conn._serial
     conn.set_dtr(not at_write)
     dm.on_command_writing(lambda _port, _line: conn.set_dtr(at_write))
+    write = port.write
+
+    def and_the_line_moves_back(payload):
+        size = write(payload)
+        conn.set_dtr(not at_write)
+        return size
+    if moves_back:
+        port.write = and_the_line_moves_back
 
     run = send_held(dm, conn.port, dm.bind(conn.port), ("subghz rx",), PERSON)
 
     assert run == ("sent", 1, "" if at_write else line_low_words("COM-TEST"))
+    assert conn.dtr_taken is (at_write is not moves_back)
+
+
+@pytest.mark.parametrize("what", ["subghz rx", Presses(3)], ids=["a typed line", "three presses"])
+@pytest.mark.parametrize("during", [False, True], ids=["low at the write", "high at the write"])
+def test_a_line_sent_by_the_confirmation_does_not_answer_for_the_one_it_confirms(during, what):
+    conn = real_connection()
+    dm = managed(conn)
+    conn.set_dtr(during)
+    inner = []
+
+    def confirm():
+        conn.set_dtr(not during)
+        inner.append(dm.send(conn.port, "help", origin=PERSON))
+
+    outer = dm.send(conn.port, what, origin=PERSON, before_write=lambda: confirm)
+
+    assert (outer.delivered, outer.line_open) == (True, during)
+    assert [(result.delivered, result.line_open) for result in inner] == [(True, not during)]
+    assert len(conn._serial.written) == 2
 
 
 class HandedIn:

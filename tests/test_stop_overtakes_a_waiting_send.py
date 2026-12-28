@@ -811,6 +811,51 @@ def test_only_the_line_while_a_stop_goes_out_says_whether_a_flipper_could_read_i
     assert port.written == [b"\x03\x03\x03"] * (1 if during else 2)
 
 
+@pytest.mark.parametrize("during", [False, True], ids=["high, low, high", "low, high, low"])
+def test_a_line_that_moves_for_one_stop_alone_says_whether_that_stop_was_read(during):
+    conn = real_connection(PORT)
+    dm, port = managed(conn), conn._serial
+    conn.set_dtr(not during)
+    write = port.write
+
+    def and_the_line_moves_back(payload):
+        size = write(payload)
+        conn.set_dtr(not during)
+        return size
+    port.write = and_the_line_moves_back
+    since = dm.stop_order.admit().place
+
+    sent = dm.send(PORT, Presses(3), origin=Origin.PERSON, stop=Stop(EVERYTHING, since=since),
+                   before_write=lambda: conn.set_dtr(during))
+
+    assert (sent.delivered, sent.line_open) == (True, during)
+    assert dm.stop_order.covered(PORT, EVERYTHING, dm.bind(PORT), since) is during
+
+
+@pytest.mark.parametrize("during, after, then, covered", [
+    (True, False, Presses(3), True), (False, True, "subghz rx", False),
+    (True, True, "subghz rx", False)],
+    ids=["a stop on a low line leaves the cover", "a start on a high line makes none",
+         "a start undoes the cover"])
+def test_what_the_confirmation_of_a_stop_sends_comes_after_that_stop(during, after, then, covered):
+    conn = real_connection(PORT)
+    dm = managed(conn)
+    conn.set_dtr(during)
+    since = dm.stop_order.admit().place
+
+    def confirm():
+        conn.set_dtr(after)
+        stop = Stop(EVERYTHING) if isinstance(then, Presses) else False
+        assert dm.send(PORT, then, origin=Origin.PERSON, stop=stop).delivered
+
+    sent = dm.send(PORT, Presses(3), origin=Origin.PERSON, stop=Stop(EVERYTHING, since=since),
+                   before_write=lambda: confirm)
+
+    assert (sent.delivered, sent.line_open) == (True, during)
+    assert len(conn._serial.written) == 2
+    assert dm.stop_order.covered(PORT, EVERYTHING, dm.bind(PORT), since) is covered
+
+
 def test_a_line_that_was_refused_does_not_undo_the_stop_before_it(
         desk, board, monkeypatch):  # noqa: F811
     placed, go = first_press_waits(desk, monkeypatch, "checked")

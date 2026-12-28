@@ -2427,6 +2427,10 @@ class DeviceManager:
                 began = True
                 # Recorded before the confirmation runs: a line that went is never taken back.
                 written = self._put(conn, dev, what)
+                # A confirmation may send on this port itself, which moves what is read here.
+                line_open = not needs_high or conn.dtr_at_write
+                if written and line_open and on is not None and stop.last:
+                    self.stop_order.reached(port, stop.kind, on)
                 if written and confirm_write is not None:
                     try:
                         confirm_write()
@@ -2444,9 +2448,6 @@ class DeviceManager:
                             except Exception as failure:
                                 log.error("take-back of a line to %s failed (%s)", port,
                                           type(failure).__name__)
-            line_open = not needs_high or conn.dtr_at_write
-            if written and line_open and on is not None and stop.last:
-                self.stop_order.reached(port, stop.kind, on)
             return written
 
         try:
