@@ -61,6 +61,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - In Devices > Scanner nodes, identify or restart a board, stop a wired board immediately, manage radio hub pairing and check a local firmware folder.
 - In Tools > Settings > Safety, review when commands ask first, how boards connect and whether new macros are encrypted.
 - Identify a CYD display in Firmware > Jobs or follow the link from Files. Detection overwrites the board's firmware. Install working firmware again separately.
+- In Capture > Listen, choose whether to keep the receiver running when you leave. Recording turns this on automatically. Return to finish the same take or stop the receiver, and see when the receiver is free even if the WAV is still saving.
 
 ### Changed
 
