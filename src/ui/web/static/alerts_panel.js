@@ -239,31 +239,15 @@
 
   const view = select({ flagged: "Flagged", all: "All devices" }, "flagged");
   const sort = select({ threat: "Threat", signal: "Signal", recent: "Most recent" }, "threat");
-  const activity = el("p", "", "field-note");
   const devices = el("div", null, "alerts-devices");
   const detail = el("div");
-  const sources = { hostradio: check(false), boards: check(false), scanners: check(false) };
-  let running = false, offset = 0;
-  const start = button("Start Recon", async () => {
-    const selected = Object.keys(sources).filter(key => sources[key].checked);
-    if (!running && !selected.length) throw new Error("Select a source first.");
-    await request("recon", running ? { action: "stop" } : { action: "start", sources: selected });
-    offset = 0;
-    nextStatus = 0;
-    detail.className = "";
-    detail.replaceChildren();
-    refresh();
-  });
+  let offset = 0;
   const previous = button("Previous", () => { offset = Math.max(0, offset - 50); refresh(); });
   const next = button("Next", () => { offset += 50; refresh(); });
   previous.disabled = next.disabled = true;
   const position = el("span");
   for (const control of [view, sort]) control.addEventListener("change", () => { offset = 0; refresh(); });
-  const sourceCard = el("div", null, "field-card");
-  sourceCard.append(row(label("This computer", sources.hostradio), label("Boards", sources.boards),
-    label("Scanner nodes", sources.scanners), start),
-    el("p", "Use authorized sources only. Active scans can send ordinary station traffic.", "field-note"), activity);
-  recon.append(sourceCard, row(label("Show", view), label("Order", sort), previous, position, next),
+  recon.append(row(label("Show", view), label("Order", sort), previous, position, next),
     detail, devices, exportForm("recon"));
 
   function renderDevices(data) {
@@ -453,17 +437,6 @@
         const data = await request("recon/devices?" + query);
         if (ticket !== version) return;
         renderDevices(data);
-        if (Date.now() >= nextStatus) {
-          const state = await request("recon/state");
-          if (ticket !== version) return;
-          nextStatus = Date.now() + 1900;
-          running = state.running;
-          start.textContent = running ? "Stop Recon" : "Start Recon";
-          for (const control of Object.values(sources)) control.disabled = running;
-          activity.textContent = (running ? "Running" : "Stopped") + " · " + state.devices + " devices · " +
-            state.flagged + " flagged · " + state.logged + " logged · " + state.dropped + " retired · " +
-            state.log_errors + " log errors " + state.errors.join(" ");
-        }
       }
     } catch (error) {
       if (ticket === version) message(active, error.message, true);
@@ -471,12 +444,10 @@
     if (ticket === version && active !== prefs) timer = browser.setTimeout(refresh, 1000);
   }
 
-  let nextStatus = 0;
   function syncVisibility() {
     const visible = !doc.hidden && doc.querySelector("#view-alerts.on .sub.on .alerts-panel");
     if (visible === active) return;
     active = visible;
-    nextStatus = 0;
     refresh();
     banner()?.syncVisibility();
   }

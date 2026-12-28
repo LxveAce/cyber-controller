@@ -12,6 +12,8 @@ const workspaceRoute = require("./workspace-route.cjs");
 const origin = "https://workspace.invalid";
 const path = "/work/analyze/evidence";
 const invoke = "/api/work/invoke";
+const describe = "/api/work/describe";
+const surveyId = "surveySession.state";
 const commands = "/api/work/commands";
 const exportId = "evidence.exportHistory";
 const reconId = "reconHistory.refresh";
@@ -39,8 +41,8 @@ test("Evidence reads the selected history once, clears refused reads and unmount
   await workspaceRoute(page, origin, async route => {
     const req = route.request();
     const url = new URL(req.url());
-    if (url.origin !== origin || url.search || !(url.pathname.startsWith("/work/assets/") ||
-        [path, commands, invoke].includes(url.pathname))) {
+    if (url.origin !== origin || (url.search && url.pathname !== describe) || !(url.pathname.startsWith("/work/assets/") ||
+        [path, commands, describe, invoke].includes(url.pathname))) {
       errors.push(url.pathname);
       return route.abort();
     }
@@ -50,20 +52,22 @@ test("Evidence reads the selected history once, clears refused reads and unmount
     const event = url.pathname === invoke ? req.postDataJSON() : null;
     if (event) {
       assert.equal(req.method(), "POST");
-      assert.ok(["evidence.history", exportId, reconId].includes(event.id));
+      assert.ok(["evidence.history", exportId, reconId, surveyId].includes(event.id));
       assert.ok(headers["x-csrf-token"]);
       assert.equal(event.documentId, headers["x-workspace-document"]);
       assert.equal(event.registryRevision, snapshot.revision);
-      if (refusal === 403) headers.Forwarded = "for=192.0.2.1";
-      if (refusal === 409) event.revision++;
+      if (event.id === surveyId) {
+        // The Recon panel reads itself again by the clock, beside what this test presses.
+      } else if (refusal === 403) headers.Forwarded = "for=192.0.2.1";
+      else if (refusal === 409) event.revision++;
     }
     const data = event ? JSON.stringify(event) : null;
-    app.stdin.write(JSON.stringify({method: req.method(), path: url.pathname, headers, data}) + "\n");
+    app.stdin.write(JSON.stringify({method: req.method(), path: url.pathname + url.search, headers, data}) + "\n");
     const line = await lines.next();
     assert.ok(!line.done, url.pathname);
     const response = JSON.parse(line.value);
     if (url.pathname === commands) snapshot = JSON.parse(response.body);
-    if (event) posts.push({event, status: response.status, reply: JSON.parse(response.body)});
+    if (event && event.id !== surveyId) posts.push({event, status: response.status, reply: JSON.parse(response.body)});
     if (loseReceipt && event?.id === exportId && headers["x-workspace-confirm"]) {
       loseReceipt = false;
       return route.abort();
@@ -92,10 +96,12 @@ test("Evidence reads the selected history once, clears refused reads and unmount
       await page.keyboard.press("Enter");
     }
   }
+  const answered = () => page.waitForResponse(r => r.url() === origin + invoke &&
+    r.request().postDataJSON().id !== surveyId);
   async function run(action, status = 200) {
     refusal = status;
     const count = posts.length;
-    const pending = page.waitForResponse(r => r.url() === origin + invoke);
+    const pending = answered();
     await action();
     assert.equal((await pending).status(), status);
     const {event, reply} = posts.at(-1);
@@ -226,7 +232,7 @@ test("Evidence reads the selected history once, clears refused reads and unmount
   const exported = await confirm(flagged);
   await t.test("a duplicate export keeps the reviewed rows and explains the refusal", async () => {
     const reviewed = await run(() => button.click());
-    const pending = page.waitForResponse(r => r.url() === origin + invoke);
+    const pending = answered();
     await save.click();
     assert.equal((await pending).status(), 409);
     const reason = "This export already exists. No file was replaced.";

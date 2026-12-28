@@ -847,8 +847,6 @@ FIELD = [
     field_row("aircraft_viewer", "POST", "/api/aircraft/viewer"),
     field_row("aircraft_download", "GET", "/api/aircraft/captures/sample/csv"),
     field_row("aircraft_delete", "DELETE", "/api/aircraft/captures/sample"),
-    field_row("alerts_recon", "POST", "/api/alerts/recon",
-              {"action": "start", "sources": ["boards"]}),
     field_row("drive_start", "POST", "/api/drive/sessions", {"boards": {"device": "test"}}),
     field_row("drive_file", "GET", "/api/drive/sessions/sample/files/export/sample.csv"),
     field_row("drive_file_delete", "DELETE", "/api/drive/sessions/sample/files/export/sample.csv"),

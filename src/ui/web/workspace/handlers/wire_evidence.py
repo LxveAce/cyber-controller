@@ -191,6 +191,11 @@ def _alert(alert, categories, networks, kind, event=None):
                 priority=alert.priority, flagged=alert.confidence != "none", state=alert.state)
 
 
+def _survey_warning(state):
+    return bool(state["lost"] or state["unread"]
+                or any(row["state"] in ("refused", "lost") for row in state["inputs"]))
+
+
 def _review(services, call):
     criteria = {key: call.request[key] for key in ("record", "flagged", "order")}
     record = criteria["record"]
@@ -242,7 +247,7 @@ def _review(services, call):
             abort(503, "Survey history unavailable.")
         state = survey.state()
         gaps.update(historyDropped=state["history_dropped"], writeErrors=state["log_errors"],
-                    surveyWarning=bool(state["errors"]))
+                    surveyWarning=_survey_warning(state))
         notices = [Alert.from_json(row) for row in state["history"]]
 
     networks = {}

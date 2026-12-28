@@ -16,12 +16,13 @@ import pytest
 from src.config import settings
 from src.core import install
 from src.core.alerts.drive_watch import DriveWatch
-from src.core.alerts.recon import ReconMode
+from src.core.alerts.recon import Plan, ReconMode
 from src.core.drive.recorder import DriveRecorder
 from src.core.drive.service import DriveService, _Drive
 from src.core.drive.store import SessionStore
 from src.core.field import files
 from src.core.field.alert import Alert
+from tests.survey_rig import Feed
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap
 from tests.workspace.test_wire_appearance import workspace
 
@@ -33,9 +34,10 @@ def replay(field, folder, stack):
     drive = DriveService(field)
     watch = DriveWatch(field.hub, field.load_settings, folder)
     survey = ReconMode(field)
-    field._services.update(drive=drive, alert_watch=watch, recon=survey)
-    for source, ident in ((watch, "drive"), (survey, "survey")):
-        source._history.add(Alert(
+    field._services.update(drive=drive, alert_watch=watch, recon=survey, boards=Feed("COM7"))
+    assert survey.start(Plan(boards=("COM7",)))["ok"]
+    for history, ident in ((watch._history, "drive"), (survey._survey.history, "survey")):
+        history.add(Alert(
             id=ident, time_utc=1, category="flock", label="Camera", confidence="high",
             evidence=(), transport="wifi", key="sample", name="", vendor="", rssi_peak=None,
             count=1, first_seen=1, last_seen=1, sources=(), receiver=None, priority=1,

@@ -4,13 +4,27 @@ import json
 import shutil
 import stat
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 
 from src.core.field.alert import Alert
+from src.core.field.codec import csv_field
 from src.core.field.files import LineBuffer, append_private_lines
 
-
 _MAX_LINE = 65536
+_ENTRY_END = b'"session_id":null}\n'
+CSV_COLUMNS = ("time_utc", "category", "label", "confidence", "transport", "key", "name",
+               "vendor", "rssi_peak", "count", "first_seen", "last_seen", "evidence", "state",
+               "lat", "lon")
+CSV_HEAD = ",".join(CSV_COLUMNS)
+
+
+def free_bytes(folder: Path) -> int:
+    """The free space where *folder* is or would be made."""
+    probe = Path(folder)
+    while probe != probe.parent and not probe.exists():
+        probe = probe.parent
+    return shutil.disk_usage(probe).free
 
 
 class EvidenceLog:
@@ -19,6 +33,7 @@ class EvidenceLog:
         self.errors = 0
         self.dropped = 0
         self.saved = 0
+        self.last_error = ""
 
     def _size(self) -> int:
         try:
@@ -29,44 +44,136 @@ class EvidenceLog:
             raise ValueError("expected a private evidence file")
         return info.st_size
 
+    def _piece(self, offset: int, length: int) -> bytes:
+        # The Windows writer needs exclusive access while a reader pauses between rows.
+        with self.path.open("rb") as stream:
+            stream.seek(offset)
+            return stream.read(length)
+
     def entries(self) -> Iterator[Alert]:
         """Read complete records in append order, including after an interrupted write."""
         size = self._size()
         lines = LineBuffer(_MAX_LINE)
         for offset in range(0, size, _MAX_LINE):
-            # The Windows writer needs exclusive access while a reader pauses between rows.
-            with self.path.open("rb") as stream:
-                stream.seek(offset)
-                chunk = stream.read(min(_MAX_LINE, size - offset))
-            for line in lines.feed(chunk):
+            for line in lines.feed(self._piece(offset, min(_MAX_LINE, size - offset))):
                 try:
                     yield Alert.from_json(json.loads(line))
                 except (ValueError, RecursionError):
                     continue
 
+    def _back(self, end: int | None) -> Iterator[tuple[int, bytes]]:
+        """Each whole line before *end*, the last one first, with the offset it starts at."""
+        at = self._size() if end is None else end
+        rest = None  # the end of a line whose start is not read yet, None before any line end
+        skipping = False
+        while at:
+            length = min(_MAX_LINE, at)
+            at -= length
+            piece = self._piece(at, length)
+            cut = len(piece)
+            while True:
+                newline = piece.rfind(b"\n", 0, cut)
+                part = piece[newline + 1:cut]
+                if rest is not None and len(part) + len(rest) > _MAX_LINE + 1:
+                    skipping, rest = True, b""
+                if newline == -1:
+                    if rest is not None and not skipping:
+                        rest = part + rest
+                    break
+                if rest is not None and not skipping:
+                    yield at + newline + 1, part + rest
+                rest, skipping, cut = b"", False, newline
+        if rest is not None and not skipping:
+            yield 0, rest
+
+    def tail(self, end: int | None, rows: int) -> tuple[list[Alert], int | None]:
+        """Up to *rows* entries before the byte offset *end*, newest first, and the offset the
+        older ones end at, or None when there are none. The file only grows, so an offset stays
+        true and no entry is given twice or missed when lines arrive between two calls."""
+        found: list[Alert] = []
+        oldest = None
+        for start, line in self._back(end):
+            try:
+                alert = Alert.from_json(json.loads(line))
+            except (ValueError, RecursionError):
+                continue
+            if len(found) == rows:
+                return found, oldest
+            found.append(alert)
+            oldest = start
+        return found, None
+
+    def count(self, end: int | None = None) -> int:
+        """How many entries stand before *end* in a log whose entries name no drive session.
+        Every such entry ends alike, which a mark or a torn line does not."""
+        size = self._size() if end is None else end
+        total = 0
+        kept = b""
+        for offset in range(0, size, _MAX_LINE):
+            data = kept + self._piece(offset, min(_MAX_LINE, size - offset))
+            total += data.count(_ENTRY_END)
+            kept = data[-(len(_ENTRY_END) - 1):]
+        return total
+
+    def line_starts(self, offset: int) -> bool:
+        """Whether a line starts at *offset*, for an offset that came back from a page."""
+        if not 0 < offset <= self._size():
+            return False
+        return self._piece(offset - 1, 1) == b"\n"
+
+    def marks(self) -> tuple[dict | None, dict | None]:
+        """The marks of a survey's start and end, each None when it was not written."""
+        size = self._size()
+        if not size:
+            return None, None
+        first = self._piece(0, min(_MAX_LINE, size)).split(b"\n", 1)
+        last = next((line for _, line in self._back(None)), b"")
+        if self._piece(size - 1, 1) != b"\n":
+            last = b""
+        return _mark(first[0] if len(first) == 2 else b"", "start"), _mark(last, "end")
+
     def append(self, alert: Alert) -> bool:
+        written = self._write(alert.to_json())
+        self.saved += written
+        return written
+
+    def mark(self, name: str, **facts) -> bool:
+        """Write a line that is no alert, so that `entries` passes over it."""
+        return self._write({"mark": name, **facts})
+
+    def _write(self, row: dict) -> bool:
         try:
-            directory = self.path.parent
-            probe = directory
-            while probe != probe.parent and not probe.exists():
-                probe = probe.parent
-            if shutil.disk_usage(probe).free < 32 * 1024 * 1024:
+            if free_bytes(self.path.parent) < 32 * 1024 * 1024:
                 self.dropped += 1
                 return False
-            line = json.dumps(alert.to_json(), ensure_ascii=True, allow_nan=False, separators=(",", ":"))
+            line = json.dumps(row, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
             if len(line) > _MAX_LINE:
                 raise ValueError("evidence line too large")
-            if self._size():
-                with self.path.open("rb") as stream:
-                    stream.seek(-1, 2)
-                    if stream.read(1) != b"\n":
-                        line = "\n" + line
+            size = self._size()
+            if size and self._piece(size - 1, 1) != b"\n":
+                line = "\n" + line
             append_private_lines(self.path, [line])
-            self.saved += 1
             return True
-        except (OSError, TypeError, ValueError):
+        except (OSError, TypeError, ValueError) as error:
             self.errors += 1
+            # The text of an OSError names the file, and its strerror does not.
+            words = error.strerror if isinstance(error, OSError) else str(error)
+            self.last_error = words or "The log could not be written."
             return False
+
+
+def _mark(line: bytes, name: str) -> dict | None:
+    try:
+        row = json.loads(line)
+    except (ValueError, RecursionError):
+        return None
+    return row if isinstance(row, dict) and row.get("mark") == name else None
+
+
+def redacted(alert: Alert) -> Alert:
+    """What a survey's log keeps of an alert when addresses were not asked for."""
+    return replace(alert, key="redacted", name="", sources=(), receiver=None,
+                   evidence=("redacted",), vendor="")
 
 
 def read_jsonl(text: str) -> list[Alert]:
@@ -82,15 +189,18 @@ def read_jsonl(text: str) -> list[Alert]:
     return rows
 
 
+def export_line(alert: Alert, *, csv: bool = False, addresses: bool = False) -> str:
+    """One entry of a saved file, without its line end."""
+    row = alert.to_json()
+    if not addresses:
+        row.update(key="redacted", name="", receiver=None, sources=[], evidence=["redacted"])
+    if not csv:
+        return json.dumps(row, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
+    row.update(row["receiver"] or {"lat": "", "lon": ""}, evidence=" | ".join(row["evidence"]))
+    # The guard against formulas would turn a negative number into text.
+    return ",".join(str(cell) if isinstance(cell, (int, float)) else csv_field(cell)
+                    for cell in map(row.get, CSV_COLUMNS))
+
+
 def export_redacted(rows: list[Alert], keep_addresses: bool = False) -> str:
-    lines = []
-    for alert in rows:
-        row = alert.to_json()
-        if not keep_addresses:
-            row["key"] = "redacted"
-            row["name"] = ""
-            row["receiver"] = None
-            row["sources"] = []
-            row["evidence"] = ["redacted"]
-        lines.append(json.dumps(row, ensure_ascii=True, allow_nan=False, separators=(",", ":")))
-    return "\n".join(lines) + ("\n" if lines else "")
+    return "".join(export_line(alert, addresses=keep_addresses) + "\n" for alert in rows)

@@ -1,0 +1,9 @@
+{
+  "src/core/alerts/evidence_log.py": {
+    "EvidenceLog.count": {
+      "reason": "NOT_DATA",
+      "counts": {"a slice kept": 1},
+      "why": "The last bytes read are carried to the next piece to count an entry that crosses both, and the log file is only read."
+    }
+  }
+}

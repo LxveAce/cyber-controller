@@ -1,6 +1,7 @@
 """Offline evidence through the authenticated application and its local recording store."""
 
 import json
+import os
 import sys
 from contextlib import contextmanager
 from dataclasses import replace
@@ -15,7 +16,7 @@ import pytest
 from src.core.alerts.dragon import DragonLink
 from src.core.alerts.drive_watch import DriveWatch
 from src.core.alerts.evidence_log import EvidenceLog
-from src.core.alerts.recon import ReconMode
+from src.core.alerts.recon import Plan, ReconMode
 from src.core.drive.recorder import DriveRecorder, drive_evidence
 from src.core.field.alert import Alert
 from src.core.field.mesh import MeshPacket
@@ -26,6 +27,7 @@ from src.core.toolkit.reference_index import ReferenceIndex
 from src.protocols.dragon_detector import DragonDetectorProtocol
 from src.ui.web.workspace.handlers import wire_evidence
 from src.ui.web.workspace.kit import dispatch
+from tests.survey_rig import Feed
 from tests.test_alert_classify import observation
 from tests.test_field_scaffold import assert_owner_only
 from tests.test_log_files import _a_link_to_a_folder
@@ -34,6 +36,7 @@ from tests.workspace.test_wire_drive_live import opened
 
 PAGE = "/work/analyze/evidence"
 COMMAND = "evidence.history"
+DESCRIBE = "/api/work/describe"
 EXPORT = "evidence.exportHistory"
 BASE = 1_735_689_600
 BOARD = SourceRef("board", "private-board", via="", hops=None, air=False)
@@ -84,7 +87,10 @@ def workspace(root):
         with (patch.object(wire_evidence, "build_event_review", wraps=build_event_review) as engine,
               patch.object(watch, "start", side_effect=AssertionError),
               patch.object(survey, "start", side_effect=AssertionError)):
-            yield client, headers, field, engine, (first, second)
+            try:
+                yield client, headers, field, engine, (first, second)
+            finally:
+                survey.close()
             ingestor.add_event_observer.assert_not_called()
 
 
@@ -327,10 +333,13 @@ def test_saved_watch_totals_survive_checkpoint_and_resume(tmp_path):
 
 def travel(field, root):
     survey = field.service("recon")
-    survey._log = EvidenceLog(root / "survey.jsonl")
+    field._services["boards"] = Feed("COM7")
+    with (patch.dict(os.environ, CC_ALERTS_DIR=str(root)),
+          patch.object(survey, "_drive_running", return_value=False)):
+        assert survey.settled(survey.admit(Plan(boards=("COM7",)))["id"])["ok"]
     for i in range(3):
-        survey._process("observation", observation(name="Axon-private", lat=1 + i / 100,
-                                                   lon=2, heard_at=BASE + i * 305))
+        survey._process(survey._survey, "observation", observation(
+            name="Axon-private", lat=1 + i / 100, lon=2, heard_at=BASE + i * 305))
 
 
 def test_detector_and_tentative_travel(tmp_path):
@@ -477,15 +486,18 @@ def serve(root):
         for line in sys.stdin:
             message = json.loads(line)
             path = message["path"]
-            assert path.startswith("/work/assets/") or path in {PAGE, COMMANDS, INVOKE}
+            assert path.startswith("/work/assets/") or path.partition("?")[0] in {
+                PAGE, COMMANDS, DESCRIBE, INVOKE}
             before = engine.call_count
             if path == INVOKE:
                 command = json.loads(message["data"])["id"]
-                assert command in (COMMAND, EXPORT, "reconHistory.refresh")
+                assert command in (COMMAND, EXPORT, "reconHistory.refresh", "surveySession.state")
             response = client.open(**message)
             if path == INVOKE and command == "reconHistory.refresh":
                 assert response.status_code == 200 and response.json["result"]["kind"] == "reconHistory"
                 assert engine.call_count == before
+            elif path == INVOKE and command == "surveySession.state":
+                assert response.status_code == 200 and engine.call_count == before
             elif path == INVOKE and command == EXPORT:
                 if response.status_code == 200:
                     check_export(root, response.json["result"])

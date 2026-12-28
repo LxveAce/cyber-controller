@@ -1,4 +1,16 @@
 [
   {"id": "calculator.calculate", "field": "handler",
-   "why": "The command is answered by its declared server handler, not by the page alone."}
+   "why": "The command is answered by its declared server handler, not by the page alone."},
+  {"id": "surveySession.start", "field": "menuPath",
+   "why": "The menu names what a start does now: scans and nodes are sent to."},
+  {"id": "surveySession.start", "field": "dangerClass",
+   "why": "A start can use this computer's radios and scanner nodes, which send."},
+  {"id": "surveySession.start", "field": "requestSchema",
+   "why": "The person ticks each input instead of confirming a digest of all."},
+  {"id": "surveySession.start", "field": "outputs",
+   "why": "The reply says what started, not a view of the whole survey."},
+  {"id": "surveySession.stop", "field": "requestSchema",
+   "why": "Stop asks for nothing, so it works from a stale tab and another computer."},
+  {"id": "surveySession.stop", "field": "outputs",
+   "why": "The reply names each input's release."}
 ]

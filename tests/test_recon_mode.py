@@ -1,122 +1,603 @@
+"""One survey from its start to its last released input, over the real sources."""
+
+import json
+import subprocess
+import sys
+import threading
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
+from src.core.alerts import recon as engine
 from src.core.alerts.classify import Verdict
-from src.core.alerts.recon import ReconMode
+from src.core.alerts.evidence_log import EvidenceLog
+from src.core.alerts.recon import Plan, ReconMode
+from src.core.field.observation import FrameEvent
+from src.core.field.source import SourceRef
+from src.protocols.dragon_detector import NAME as DETECTOR
+from src.protocols.dragon_detector import DragonDetectorProtocol
+from tests import survey_rig
+from tests.survey_rig import NODE, OTHER_NODE, Context, considered, sighting, until
+
+BOARD = Plan(boards=("COM7",))
+RADIOS = {"wifi": True, "ble": False, "deep_scan": False}
+HIT = Verdict("camera", "Camera", "high", "Camera signature")
 
 
-class Hub:
-    def __init__(self):
-        self.listeners = {}
-        self.alerts = []
-
-    def subscribe(self, channel, callback):
-        self.listeners[channel] = callback
-        return lambda: self.listeners.pop(channel, None)
-
-    def publish(self, channel, item):
-        if channel == "alert":
-            self.alerts.append(item)
+@pytest.fixture
+def ctx(tmp_path, monkeypatch):
+    monkeypatch.setenv("CC_ALERTS_DIR", str(tmp_path))
+    monkeypatch.setattr(engine, "LOOK_SECONDS", 0.05)
+    ctx = Context(monkeypatch)
+    ctx.attach()
+    ctx.folder = tmp_path / "recon"
+    yield ctx
+    ctx.close()
 
 
-class Source:
-    def __init__(self):
-        self.started = []
-        self.stopped = 0
-
-    def status(self):
-        return {"running": False}
-
-    def start(self, session, request):
-        self.started.append((session, request))
-        return {"ok": True}
-
-    def stop(self):
-        self.stopped += 1
+@pytest.fixture
+def recon(ctx):
+    mode = ReconMode(ctx)
+    ctx.services["recon"] = mode
+    yield mode
+    ctx.radios.lookup.set()
+    mode.close()
 
 
-class Context:
-    def __init__(self, sources=None, drive=None):
-        self.hub = Hub()
-        self.sources = sources or {}
-        self.drive = drive
-
-    def service(self, name):
-        if name == "drive":
-            return self.drive
-        return self.sources.get(name)
-
-    def load_settings(self):
-        return {"alerts": {"recon_categories": ["camera"], "recon_display_min": "low",
-                           "recon_alert_min": "medium"}}
+def lines(path):
+    return [json.loads(line) for line in Path(path).read_text().splitlines()]
 
 
-def test_running_drive_refuses_without_starting_source():
-    source = Source()
-    ctx = Context({"hostradio": source}, SimpleNamespace(state=lambda: {"state": "running"}))
-    recon = ReconMode(ctx)
-
-    result = recon.start({"sources": ["hostradio"]})
-
-    assert result["ok"] is False
-    assert source.started == []
+def logs(ctx):
+    return sorted(ctx.folder.glob("*.jsonl"))
 
 
-def test_alert_evidence_and_source_ownership(tmp_path, monkeypatch):
-    monkeypatch.setattr("src.core.alerts.recon.install.alerts_dir", lambda: tmp_path)
-    source = Source()
-    ctx = Context({"hostradio": source})
-    recon = ReconMode(ctx)
-    assert recon.start({"sources": ["hostradio"]})["running"]
-    sighting = SimpleNamespace(kind="ble", address="AA:BB:CC:DD:EE:FF", address_type="public",
-                               name="Camera", rssi=-45, heard_at=time.time(), source=None,
-                               lat=None, lon=None, auth="", channel=None, frequency_mhz=None, band="",
-                               advertisement_hex=None, mfgr_id=0x0C19)
+def held(recon):
+    return {row["id"]: row for row in recon.state()["inputs"]}
 
-    ctx.hub.listeners["observation"](sighting)
+
+def reaches(recon, input, state):
+    return until(lambda: (row := held(recon).get(input)) and row["state"] == state and row)
+
+
+def quick(ask):
+    """The answer of *ask* and that nothing held it up."""
+    began = time.monotonic()
+    answer = ask()
+    assert time.monotonic() - began < 0.1
+    return answer
+
+
+def timed_stop(recon):
+    done = []
+    thread = threading.Thread(target=lambda: done.append(recon.stop()))
+    thread.start()
+    return thread, done
+
+
+def frame(address, heard_at, id="usb1"):
+    return FrameEvent.from_json(dict(
+        rule="deauth", address=address, bssid=None, count=1, detail={}, heard_at=heard_at, rssi=-40,
+        channel=None, frequency_mhz=None, source=SourceRef("deepscan", id).to_json()))
+
+
+def test_running_drive_refuses_without_starting_source(ctx, recon):
+    ctx.services["drive"] = SimpleNamespace(state=lambda: {"state": "running"})
+
+    result = recon.start(Plan(hostradio=RADIOS))
+
+    assert result == {"ok": False, "reason": "Stop and save the drive before starting Recon.", "id": ""}
+    assert ctx.radios.lookups == 0
+    assert not ctx.services["hostradio"].running()
+
+
+def test_alert_evidence_and_source_ownership(ctx, recon):
+    ctx.radios.networks = 1
+    assert recon.start(Plan(hostradio=RADIOS))["ok"]
+    assert ctx.services["hostradio"].status()["session_id"] == recon.state()["id"]
+    ctx.hub.publish("observation", sighting(1, "host_wifi", "wifi0", name="Bodyworn"))
     recon.stop()
 
     state = recon.state()
     assert state["flagged"] == state["alerts"] == 1
-    assert recon.devices()[0]["category"] == "camera"
-    assert len(ctx.hub.alerts) == 1
-    assert len(list((tmp_path / "recon").glob("recon_*.jsonl"))) == 1
-    assert source.started == [(None, {"sources": ["hostradio"]})]
-    assert source.stopped == 1
+    flagged, = recon.devices()
+    assert flagged["category"] == "axon"
+    assert len(ctx.alerts) == 1
+    assert [path.name for path in logs(ctx)] == [state["id"] + ".jsonl"]
+    assert not ctx.services["hostradio"].running()
 
 
-def test_device_limit_prefers_retiring_unflagged(tmp_path, monkeypatch):
-    monkeypatch.setattr("src.core.alerts.recon.install.alerts_dir", lambda: tmp_path)
-    ctx = Context({"hostradio": Source()})
-    recon = ReconMode(ctx)
-    recon.start({"sources": ["hostradio"]})
-    recon._log.append = lambda alert: True
-    hit = Verdict("camera", "Camera", "high", "Camera signature")
-    recon._consider("ble", "AA:BB:CC:00:00:00", "public", "Camera", -50, time.time(), None,
-                    None, "", None, None, "", [hit])
+def test_device_limit_prefers_retiring_unflagged(ctx, recon):
+    recon.start(BOARD)
+    survey = recon._survey
+    recon._consider(survey, considered(0, [HIT]))
     for index in range(1, 3001):
-        recon._consider("ble", f"AA:BB:CC:{index >> 16:02X}:{index >> 8 & 255:02X}:{index & 255:02X}",
-                        "public", "", -80, time.time(), None, None, "", None, None, "", [])
+        recon._consider(survey, considered(index))
     recon.stop()
 
     assert recon.state()["devices"] == 3000
-    assert recon.state()["dropped"] == 1
+    assert recon.state()["retired"] == 1
     assert recon.detail("ble:public:AA:BB:CC:00:00:00")["flagged"]
 
 
-def test_co_travel_stays_tentative(tmp_path, monkeypatch):
-    monkeypatch.setattr("src.core.alerts.recon.install.alerts_dir", lambda: tmp_path)
-    ctx = Context({"hostradio": Source()})
-    recon = ReconMode(ctx)
-    recon.start({"sources": ["hostradio"]})
-    recon._log.append = lambda alert: True
-    hit = Verdict("camera", "Camera", "high", "Camera signature")
+def test_co_travel_stays_tentative(ctx, recon):
+    recon.start(BOARD)
+    survey = recon._survey
     start = time.time()
     for seconds, lat in ((0, 40.0), (300, 40.004), (700, 40.009)):
-        recon._consider("ble", "AA:BB:CC:DD:EE:FF", "public", "Camera", -55,
-                        start + seconds, None, {"lat": lat, "lon": -74.0}, "", None, None, "", [hit])
+        recon._consider(survey, considered(1, [HIT], start + seconds, {"lat": lat, "lon": -74.0}))
     recon.stop()
 
-    assert recon.detail("ble:public:AA:BB:CC:DD:EE:FF")["follow"] is True
+    assert recon.detail("ble:public:AA:BB:CC:00:00:01")["follow"] is True
     assert recon.state()["alerts"] == 2
     assert "Possible co-travel" in recon.state()["history"][0]["evidence"][1]
+
+
+# The faults of the engine that this replaced, one test for each.
+
+
+def test_each_source_gets_its_own_options(ctx, recon):
+    ctx.nodes(NODE, OTHER_NODE)
+    plan = Plan(hostradio=RADIOS, boards=("COM7",), nodes=(NODE,), scan={"country": "DE"})
+
+    assert recon.start(plan)["ok"]
+
+    until(lambda: all(row["state"] == "running" for row in recon.state()["inputs"]))
+    assert list(held(recon)) == ["board:COM7", "wifi", f"node:{NODE}"]
+    assert ctx.services["boards"].status()["ports"] == ("COM7",)
+    sent = [(ident, args[1]) for ident, command, args, _ in ctx.links.calls if command == "PLAN"]
+    assert sent == [(NODE, "DE")]
+
+
+def test_refused_start_keeps_the_last_survey(ctx, recon):
+    recon.start(BOARD)
+    ctx.hear(1, name="Bodyworn")
+    until(lambda: recon.state()["alerts"] == 1)
+    recon.stop()
+    before, rows = recon.state(), recon.devices("all")
+    ctx.radios.adapters = []
+
+    answer = recon.start(Plan(hostradio=RADIOS))
+
+    assert answer == {"ok": False, "reason": "No Wi-Fi adapter found.", "id": ""}
+    after = recon.state()
+    refused = after.pop("refused")
+    assert before.pop("refused") is None
+    assert after == before and recon.devices("all") == rows
+    assert refused["inputs"] == [{"input": "Wi-Fi", "reason": "No Wi-Fi adapter found."}]
+    assert abs(refused["at"] - time.time()) < 5
+    assert len(logs(ctx)) == 1
+    recon.start(BOARD)
+    assert recon.state()["refused"] is None
+
+
+def test_a_source_that_raises_does_not_end_the_others(ctx, recon, monkeypatch):
+    def broken(*args):
+        raise OSError("private words")
+
+    monkeypatch.setattr(ctx.services["boards"], "start", broken)
+
+    assert recon.start(Plan(hostradio=RADIOS, boards=("COM7",)))["ok"]
+
+    assert reaches(recon, "wifi", "running")
+    assert held(recon)["board:COM7"]["state"] == "refused"
+    assert held(recon)["board:COM7"]["reason"] == "This input could not start."
+
+
+def test_the_state_answers_while_a_source_starts_or_stops(ctx, recon):
+    ctx.radios.lookup.clear()
+    starting = threading.Thread(target=recon.start, args=(Plan(hostradio=RADIOS),))
+    starting.start()
+    until(lambda: ctx.radios.lookups)
+
+    assert quick(recon.state)["state"] == "starting"
+    assert quick(recon.running)
+
+    stopping, answers = timed_stop(recon)
+    until(lambda: recon.state()["state"] == "stopping")
+    ctx.stops += 1
+    second = quick(recon.stop)
+    assert second["state"] == "stopping"
+    assert quick(recon.state)["state"] == "stopping"
+    time.sleep(0.3)
+    ctx.radios.lookup.set()
+    stopping.join(20)
+    starting.join(20)
+    assert answers[0]["state"] == "ended"
+    assert not ctx.services["hostradio"].running()
+    assert recon.state()["why"] == "person"
+
+
+def test_a_source_that_raises_in_its_stop_leaves_the_others_released(ctx, recon, monkeypatch):
+    recon.start(Plan(hostradio=RADIOS, boards=("COM7",)))
+    reaches(recon, "wifi", "running")
+    boards = ctx.services["boards"]
+    stop = boards.stop
+
+    def broken():
+        raise OSError("private words")
+
+    monkeypatch.setattr(boards, "stop", broken)
+
+    answer = recon.stop()
+
+    assert answer["state"] == "ended"
+    assert {row["input"]: row["state"] for row in answer["inputs"]} == {
+        "COM7": "unconfirmed", "Wi-Fi": "released"}
+    assert not ctx.services["hostradio"].running()
+    monkeypatch.setattr(boards, "stop", stop)
+    ended = recon.state()["ended"]
+    again = recon.stop()
+    assert [row["state"] for row in again["inputs"]] == ["released", "released"]
+    assert recon.state()["ended"] == ended and recon.state()["why"] == "person"
+    assert recon.stop() == {"id": "", "state": "ended", "inputs": []}
+
+
+def test_a_drive_can_start_right_after_a_survey(ctx, recon, tmp_path):
+    from src.core.drive.service import DriveService
+
+    ctx.health = lambda: {}
+    ctx.services["drive_store"] = SimpleNamespace(root=tmp_path / "drives")
+    drive = DriveService(ctx)
+    words = "Stop Recon before starting a drive."
+    recon.start(BOARD)
+    ctx.hear(1)
+    until(lambda: recon.state()["observations"])
+    assert words in drive.preflight({"boards": {}})["reasons"]
+    recon.stop()
+
+    assert words not in drive.preflight({"boards": {}})["reasons"]
+
+
+def test_co_travel_reaches_the_boards_of_this_computer(ctx, recon):
+    recon.start(BOARD)
+    survey = recon._survey
+    start = time.time()
+    for seconds, lat in ((0, 40.0), (300, 40.004), (700, 40.009)):
+        at = start + seconds
+        ctx.position.fix = SimpleNamespace(quality="3d", lat=lat, lon=-74.0, sure=True, time_utc=at)
+        recon._process(survey, "observation", sighting(1, name="Bodyworn", heard_at=at))
+    ctx.position.fix.time_utc = start
+    recon._process(survey, "observation", sighting(2, name="Bodyworn", heard_at=start + 700))
+
+    followed, unplaced = sorted(recon.devices(), key=lambda row: row["address"])
+    assert followed["follow"] and followed["receiver"] == {"lat": 40.009, "lon": -74.0}
+    assert unplaced["receiver"] is None
+
+
+def test_a_frame_keeps_what_a_listing_said(ctx, recon):
+    recon.start(Plan(hostradio=dict(RADIOS, wifi=False, deep_scan=True)))
+    now = time.time()
+    seen = sighting(1, "deepscan", "usb1", kind="wifi", name="Lab", auth="WPA2", band="5", channel=36,
+                    frequency_mhz=5180)
+    ctx.hub.publish("observation", seen)
+    ctx.hub.publish("frame", frame(seen.address, now))
+    until(lambda: recon.state()["observations"] == 2)
+
+    row, = recon.devices("all")
+    assert (row["count"], row["security"], row["band"], row["channel"], row["frequency_mhz"]) == (
+        2, "WPA2", "5", 36, 5180)
+
+
+def test_lost_and_unreadable_reports_are_counted(ctx, recon, monkeypatch, caplog):
+    recon.start(BOARD)
+    hold, entered = threading.Event(), threading.Event()
+
+    def unreadable(sight):
+        entered.set()
+        assert hold.wait(20)
+        raise ValueError("private words")
+
+    monkeypatch.setattr(engine, "classify_ble", unreadable)
+    ctx.hub.publish("observation", sighting(1))
+    assert entered.wait(20)
+    for number in range(4100):
+        ctx.hub.publish("observation", sighting(number))
+    assert recon.state()["lost"] == 4
+    hold.set()
+    until(lambda: recon.state()["unread"] == 4097)
+    assert recon.state()["observations"] == 4097
+    assert sum("could not be read" in record.message for record in caplog.records) == 1
+
+
+def test_reports_without_an_address_are_counted(ctx, recon):
+    recon.start(BOARD)
+    ctx.hub.publish("observation", sighting(1))
+    from dataclasses import replace
+    ctx.hub.publish("observation", replace(sighting(2), address=None, label="tag"))
+    until(lambda: recon.state()["observations"] == 2)
+    recon.stop()
+
+    state = recon.state()
+    assert (state["unaddressed"], state["devices"]) == (1, 1)
+    assert sum(row["reports"] for row in state["inputs"]) == state["observations"]
+
+
+# What an end is, and what comes back.
+
+
+def test_stop_during_a_start_that_blocks(ctx, recon):
+    ctx.radios.lookup.clear()
+    said = []
+    starting = threading.Thread(target=lambda: said.append(recon.start(Plan(hostradio=RADIOS, boards=()))))
+    starting.start()
+    until(lambda: ctx.radios.lookups)
+    began = time.monotonic()
+    stopping, answers = timed_stop(recon)
+    until(lambda: recon.state()["state"] == "stopping")
+    while time.monotonic() - began < 3:
+        assert quick(recon.state)["state"] == "stopping"
+        assert quick(recon.stop)["state"] == "stopping"
+        time.sleep(0.2)
+    ctx.radios.lookup.set()
+    stopping.join(20)
+    starting.join(20)
+    assert answers[0]["state"] == "ended"
+    assert recon.state()["started"] is None
+    assert logs(ctx) == []
+
+
+def test_the_time_limit_ends_a_survey(ctx, recon, monkeypatch):
+    recon.start(Plan(boards=("COM7",), minutes=1))
+    state = recon.state()
+    assert state["ends"] == state["started"] + 60
+    recon._survey.limit = time.monotonic()
+    until(lambda: not recon.running())
+    assert recon.state()["why"] == "limit"
+    assert lines(logs(ctx)[0])[-1]["why"] == "limit"
+    assert not ctx.services["boards"].running()
+
+
+def test_two_starts_in_one_second_have_two_logs(ctx, recon, monkeypatch):
+    class Clock(engine.datetime):
+        @classmethod
+        def now(cls, zone):
+            return cls(2026, 12, 25, 14, 2, 11, tzinfo=zone)
+
+    monkeypatch.setattr(engine, "datetime", Clock)
+    ids = []
+    for full in (False, False, True):
+        ids.append(recon.start(Plan(boards=("COM7",), full_log=full))["id"])
+        recon.stop()
+    stem = "recon_20261225-140211"
+    assert ids == [stem, stem + "-1", stem + "-2_full"]
+    assert {path.stem for path in logs(ctx)} == set(ids)
+
+
+def test_a_lost_input_goes_on_when_it_is_back(ctx, recon):
+    ctx.attach("COM8")
+    recon.start(Plan(boards=("COM7", "COM8")))
+    until(lambda: all(row["state"] == "running" for row in recon.state()["inputs"]))
+    ctx.detach("COM7")
+    lost = reaches(recon, "board:COM7", "lost")
+    assert lost["reason"] == "COM7 is not connected." and lost["lost_at"] and lost["back_at"] is None
+    ctx.hear(1, "COM8")
+    until(lambda: held(recon)["board:COM8"]["reports"] == 1)
+    assert held(recon)["board:COM8"]["state"] == "running"
+    ctx.detach("COM8")
+    reaches(recon, "board:COM8", "lost")
+    assert recon.running()
+    ctx.attach("COM7")
+    back = reaches(recon, "board:COM7", "running")
+    assert back["lost_at"] == lost["lost_at"] and back["back_at"] >= back["lost_at"]
+    ctx.hear(2, "COM7")
+    until(lambda: held(recon)["board:COM7"]["reports"] == 1)
+
+
+def test_a_dead_radio_ends_a_survey_that_has_no_other_input(ctx, recon):
+    recon.start(Plan(hostradio=dict(RADIOS, wifi=False, deep_scan=True)))
+    reaches(recon, "deep_scan", "running")
+    assert held(recon)["deep_scan"]["about"] == "usb1, balanced plan"
+    ctx.radios.capture_died.set()
+    until(lambda: not recon.running())
+    assert recon.state()["why"] == "no_input"
+
+
+def test_stop_all_is_named_even_when_a_source_was_told_first(ctx, recon):
+    recon.start(Plan(hostradio=RADIOS))
+    reaches(recon, "wifi", "running")
+    ctx.stops += 1
+    ctx.services["hostradio"].cancel_all()
+    until(lambda: not recon.running())
+    assert recon.state()["why"] == "stop_all"
+
+    recon.start(BOARD)
+    recon.cancel_all()
+    assert not recon.running() and recon.state()["why"] == "stop_all"
+
+
+def test_a_closed_engine_starts_nothing(ctx, recon):
+    recon.start(BOARD)
+    recon.close()
+    assert recon.state()["why"] == "closed"
+    assert recon.start(BOARD)["reason"] == "The application is closing."
+
+
+def test_an_error_in_the_worker_releases_the_inputs(ctx, recon, monkeypatch):
+    recon.start(BOARD)
+
+    def broken(survey):
+        raise RuntimeError("private words")
+
+    monkeypatch.setattr(recon, "_hopeless", broken)
+    until(lambda: not recon.running())
+    assert recon.state()["why"] == "itself"
+    assert held(recon)["board:COM7"]["state"] == "released"
+    assert not ctx.services["boards"].running()
+    monkeypatch.undo()
+
+
+def test_an_unplugged_node_is_lost_though_its_run_goes_on(ctx, recon):
+    ctx.nodes(NODE)
+    recon.start(Plan(nodes=(NODE,), scan={"country": "US"}))
+    reaches(recon, f"node:{NODE}", "running")
+    ctx.links.unplugged.add(NODE)
+    lost = reaches(recon, f"node:{NODE}", "lost")
+    assert lost["reason"] == "The node is not connected."
+    assert ctx.services["scanners"].status()["nodes"][NODE]["run_state"] == "run"
+    ctx.links.unplugged.clear()
+    reaches(recon, f"node:{NODE}", "running")
+    ctx.hub.publish("observation", sighting(1, "qm_node", NODE))
+    ctx.hub.publish("observation", sighting(2, "qm_node", OTHER_NODE))
+    until(lambda: held(recon)[f"node:{NODE}"]["reports"] == 1)
+    assert recon.state()["observations"] == 1
+
+
+def test_a_node_that_rejects_its_plan_is_refused_beside_one_that_runs(ctx, recon):
+    from tests.test_qm_run import Ticket
+    ctx.links.answers[OTHER_NODE, "PLAN"] = Ticket("err", "country")
+    ctx.nodes(NODE, OTHER_NODE)
+    recon.start(Plan(nodes=(NODE, OTHER_NODE), scan={"country": "US"}))
+    reaches(recon, f"node:{NODE}", "running")
+    refused = reaches(recon, f"node:{OTHER_NODE}", "refused")
+    assert refused["reason"] == "The node refused its plan: country."
+
+
+def test_a_node_that_does_not_confirm_is_asked_by_its_health(ctx, recon):
+    from tests.test_qm_run import Ticket
+    ctx.links.answers[NODE, "STOP"] = Ticket("unanswered")
+    ctx.nodes(NODE)
+    recon.start(Plan(nodes=(NODE,), scan={"country": "US"}))
+    reaches(recon, f"node:{NODE}", "running")
+    first, = recon.stop()["inputs"]
+    assert first["state"] == "unconfirmed"
+    # Its health still reads idle from its HELLO, and its link is there.
+    second, = recon.stop()["inputs"]
+    assert second["state"] == "released"
+
+
+def test_the_detector_link_is_left_alone(ctx, recon):
+    ctx.attach("COM9", DETECTOR, DragonDetectorProtocol())
+    recon.start(Plan(boards=("COM7",), detectors=("COM9",)))
+    reaches(recon, "detector:COM9", "running")
+    ctx.detach("COM9")
+    reaches(recon, "detector:COM9", "lost")
+    assert held(recon)["board:COM7"]["state"] == "running"
+    ctx.attach("COM9", DETECTOR, DragonDetectorProtocol())
+    reaches(recon, "detector:COM9", "running")
+    assert {row["state"] for row in recon.stop()["inputs"]} == {"released"}
+    assert "COM9" in ctx.devices
+
+
+def test_two_radios_of_which_one_does_not_confirm_its_stop(ctx, recon):
+    ctx.radios.restores = False
+    recon.start(Plan(hostradio={"wifi": True, "ble": True, "deep_scan": True}))
+    until(lambda: all(row["state"] == "running" for row in recon.state()["inputs"]))
+    assert {row["input"]: row["state"] for row in recon.stop()["inputs"]} == {
+        "Wi-Fi": "released", "Bluetooth": "released", "Deep scan": "unconfirmed"}
+
+
+def test_one_refused_radio_takes_the_other_two_with_it(ctx, recon):
+    ctx.radios.bluetooth = False
+    recon.start(Plan(hostradio={"wifi": True, "ble": True, "deep_scan": False}, boards=("COM7",)))
+    until(lambda: held(recon)["ble"]["state"] == "refused")
+    rows = held(recon)
+    assert rows["wifi"]["state"] == "refused"
+    assert rows["wifi"]["reason"] == rows["ble"]["reason"] == "Bluetooth LE is switched off."
+    assert rows["board:COM7"]["state"] == "running"
+
+
+def test_a_report_from_an_input_not_chosen_is_not_counted(ctx, recon):
+    ctx.attach("COM8")
+    recon.start(BOARD)
+    for id in ("COM8", "COM7"):
+        ctx.hub.publish("observation", sighting(1, "board", id))
+    ctx.hub.publish("observation", sighting(2, "host_ble", "default"))
+    ctx.hub.publish("frame", frame("02:00:00:00:00:09", time.time()))
+    recon.stop()
+    assert recon.state()["observations"] == 1
+
+
+def test_a_failed_write_is_told_without_its_path(ctx, recon, monkeypatch):
+    from src.core.alerts import evidence_log
+    recon.start(BOARD)
+
+    def full(path, rows):
+        raise OSError(28, "No space left on device", str(path))
+
+    monkeypatch.setattr(evidence_log, "append_private_lines", full)
+    ctx.hear(1, name="Bodyworn")
+    until(lambda: recon.state()["log_errors"])
+    state = recon.state()
+    assert state["log_error"] == "No space left on device"
+    assert (state["logged"], state["alerts"]) == (0, 1)
+
+
+def test_low_space_is_counted_apart(ctx, recon, monkeypatch):
+    from src.core.alerts import evidence_log
+    recon.start(BOARD)
+    monkeypatch.setattr(evidence_log, "free_bytes", lambda folder: 1024)
+    ctx.hear(1, name="Bodyworn")
+    until(lambda: recon.state()["low_space"])
+    assert recon.state()["log_errors"] == 0
+
+
+@pytest.mark.parametrize("full", [False, True])
+def test_the_log_holds_two_marks_and_an_address_only_when_asked(ctx, recon, full):
+    recon.start(Plan(boards=("COM7",), full_log=full))
+    ctx.hear(1, name="Bodyworn")
+    until(lambda: recon.state()["logged"])
+    recon.stop()
+    path, = logs(ctx)
+    start, entry, end = lines(path)
+    state = recon.state()
+    assert start == {"mark": "start", "time_utc": state["started"]}
+    assert end["mark"] == "end" and end["why"] == "person"
+    assert state["logged"] == 1
+    assert ("02:00:00:00:00:01" in path.read_text()) is full
+    assert ("Bodyworn" in path.read_text()) is full
+    assert bool(entry["sources"]) is full
+    assert path.stem.endswith("_full") is full
+    assert len(list(EvidenceLog(path).entries())) == 1
+
+
+def test_distinct_addresses_stop_at_the_limit_and_leave_no_hash(ctx, recon, monkeypatch):
+    monkeypatch.setattr(engine, "DISTINCT_LIMIT", 20)
+    recon.start(BOARD)
+    for number in [*range(30), *range(30)]:
+        ctx.hub.publish("observation", sighting(number))
+    until(lambda: recon.state()["observations"] == 60)
+    assert recon.state()["distinct"] == {"ble": 20}
+    recon.stop()
+    assert recon.state()["distinct"] == {"ble": 20}
+    assert recon._survey.seen == {} and recon._survey.salt == b""
+
+
+def test_a_minute_waits_for_a_few_seconds(ctx, recon, monkeypatch):
+    recon.start(BOARD)
+    ctx.hub.publish("observation", sighting(1))
+    until(lambda: recon.state()["observations"])
+    monkeypatch.setattr(engine, "LOOK_SECONDS", 5)
+    assert held(recon)["board:COM7"]["a_minute"] is None
+    recon._survey.inputs[0].since -= 30
+    assert held(recon)["board:COM7"]["a_minute"] == pytest.approx(2, abs=0.3)
+    recon.stop()
+    assert held(recon)["board:COM7"]["a_minute"] is None
+
+
+@pytest.mark.parametrize("point", ["start", "middle", "stop"])
+def test_an_app_that_was_killed_leaves_no_end(tmp_path, monkeypatch, point):
+    child = subprocess.Popen([sys.executable, "-m", survey_rig.__name__, str(tmp_path), point],
+                             stdout=subprocess.PIPE, text=True, cwd=Path(__file__).parents[1])
+    try:
+        assert child.stdout.readline().strip() == "ready"
+    finally:
+        child.kill()
+        child.wait(20)
+        child.stdout.close()
+    monkeypatch.setenv("CC_ALERTS_DIR", str(tmp_path))
+    ctx = Context(monkeypatch)
+    try:
+        state = ReconMode(ctx).state()
+        assert (state["state"], state["id"]) == ("idle", "")
+        found = list((tmp_path / "recon").glob("*")) if (tmp_path / "recon").exists() else []
+        if point == "start":
+            assert found == []
+        else:
+            rows = lines(*found)
+            assert rows[0]["mark"] == "start"
+            assert len(rows) == 4 and not any("mark" in row for row in rows[1:])
+    finally:
+        ctx.close()

@@ -1,9 +1,0 @@
-{
-  "version": 1,
-  "bindings": [
-    {"scope":"evidence","id":"surveySession.check","handler":"surveySession.check","classes":["READ"]},
-    {"scope":"evidence","id":"surveySession.start","handler":"surveySession.start","classes":["WRITES"]},
-    {"scope":"evidence","id":"surveySession.switch","handler":"surveySession.switch","classes":["WRITES"]},
-    {"scope":"evidence","id":"surveySession.stop","handler":"surveySession.stop","classes":["STOP"],"freeText":["record"]}
-  ]
-}

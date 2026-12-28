@@ -102,13 +102,10 @@ def test_personal_lists_and_preferences_are_bounded(web):
 
 def test_device_views_use_existing_services_and_reject_invalid_controls(web):
     client, headers, _ = web
-    assert client.get("/api/alerts/recon/state").json["running"] is False
     assert client.get("/api/alerts/recon/devices?view=all&sort=signal").json["rows"] == []
     assert client.get("/api/alerts/recon/devices/missing").status_code == 404
     assert client.get("/api/alerts/finder").json["state"] == "listening"
     assert client.post("/api/alerts/finder", json={"action": "trim", "amount": True},
-                       headers=headers).status_code == 400
-    assert client.post("/api/alerts/recon", json={"action": "start", "sources": ["unknown"]},
                        headers=headers).status_code == 400
 
 

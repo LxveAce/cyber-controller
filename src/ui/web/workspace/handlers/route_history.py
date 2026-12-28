@@ -11,21 +11,24 @@ from src.core.field.alert import Alert
 
 PAGE_SIZE = 5
 STEPS = {"reconHistory.newer": -1, "reconHistory.older": 1}
-DIAGNOSTICS = {
-    "Recon observations were dropped.": "Recon dropped incoming observations.",
-    "Recon observation could not be processed.": "Recon could not process an observation.",
-}
+
+
+def _errors(state):
+    words = [f"{row['input']} was lost." for row in state["inputs"] if row["state"] == "lost"]
+    for key, what in (("lost", "lost before Recon read them"), ("unread", "not readable")):
+        if state[key]:
+            words.append(f"Reports {what}: {state[key]}.")
+    return words
 
 
 def _snapshot(field):
     engine = field.service("recon")
     if engine is None:
         abort(503, "Recon is unavailable. Reopen Evidence.")
-    # Low-space skips are separate from write errors and reset with the same session.
-    with engine._lock:
-        state = engine.state()
-        state["low_space"] = engine._log.dropped if engine._log else 0
-        state["as_of"] = time.time()
+    state = engine.state()
+    # The page draws these under the names it always had.
+    state.update(as_of=time.time(), active=state["heard_now"], flagged_active=state["flagged_now"],
+                 dropped=state["retired"], errors=_errors(state))
     labels = {item["key"]: item["label"] for item in load_categories()}
     rows = []
     for index, data in enumerate(state["history"]):
@@ -63,9 +66,7 @@ def bind(services):
             "as_of", "running", "active", "flagged", "flagged_active", "alerts", "dropped",
             "history_dropped", "logged", "log_errors", "low_space",
         )}
-        errors = [DIAGNOSTICS.get(error, "A Recon source could not start.")
-                  for error in state["errors"]]
-        return dict(counts, kind="reconHistory", errors=errors, retained=retained,
+        return dict(counts, kind="reconHistory", errors=state["errors"], retained=retained,
                     revision=revision, page=page, pages=pages,
                     rows=report["rows"][start:start + PAGE_SIZE])
 

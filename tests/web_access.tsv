@@ -25,10 +25,8 @@ POST	/api/alerts/lists	alerts_save_lists	signed in	header or body
 GET	/api/alerts/prefs	alerts_prefs	signed in							
 POST	/api/alerts/prefs	alerts_save_prefs	signed in	header or body						
 POST	/api/alerts/quiet	alerts_quiet	signed in	header or body						
-POST	/api/alerts/recon	alerts_recon	signed in	header or body	asked in the view: a start; after the source is read					
 GET	/api/alerts/recon/devices	alerts_devices	signed in							
 GET	/api/alerts/recon/devices/<key>	alerts_device	signed in							
-GET	/api/alerts/recon/state	alerts_recon_state	signed in							
 GET	/api/alerts/sounds	alerts_sounds	signed in							
 POST	/api/alerts/sounds	alerts_add_sound	signed in	header						
 DELETE	/api/alerts/sounds/<name>	alerts_remove_sound	signed in	header or body						

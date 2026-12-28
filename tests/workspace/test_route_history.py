@@ -12,8 +12,8 @@ import pytest
 from src.core.alerts import evidence_log
 from src.core.alerts.classify import Verdict
 from src.core.alerts.drive_watch import DriveWatch
-from src.core.alerts.recon import ReconMode
-from tests.test_recon_mode import Context
+from src.core.alerts.recon import Plan, ReconMode
+from tests.survey_rig import Context, Feed, considered
 from tests.workspace.script_lines import lines_of
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
 
@@ -22,6 +22,7 @@ NOW = 1_800_000_000
 
 
 def replay(engine, first, end):
+    survey = engine._survey
     with (patch.object(evidence_log.shutil, "disk_usage") as space,
           patch.object(evidence_log, "append_private_lines") as write):
         for number in range(first, end + 1):
@@ -29,38 +30,40 @@ def replay(engine, first, end):
             write.side_effect = OSError if number == 11 else None
             kind, grade = ("camera", "high") if number % 2 else ("tile", "medium")
             hit = Verdict(kind, "private-label", grade, "private-evidence", "private-vendor")
-            engine._consider("ble", f"private-key-{number}", "", "private-name", -60,
-                             NOW - 120 + number * 2, None, {"lat": 3.25, "lon": 4.125},
-                             "", None, None, "", [hit])
+            engine._consider(survey, considered(number, [hit], NOW - 120 + number * 2,
+                                                {"lat": 3.25, "lon": 4.125}, "private-name"))
 
 
 @pytest.fixture
-def desktop(tmp_path):
+def desktop(tmp_path, monkeypatch):
+    monkeypatch.setenv("CC_ALERTS_DIR", str(tmp_path))
     with (patch("socket.socket.connect", side_effect=AssertionError),
           patch("serial.Serial.open", side_effect=AssertionError),
-          patch("src.core.alerts.recon.time", SimpleNamespace(time=lambda: NOW)),
+          patch("src.core.alerts.recon.time.time", lambda: NOW),
           patch("src.ui.web.workspace.handlers.route_history.time",
                 SimpleNamespace(time=lambda: NOW)),
           factory() as app):
         app.config["WORKSPACE_ENABLED"] = True
-        ctx = Context()
+        ctx = Context(monkeypatch)
+        ctx.settings["alerts"].update(recon_categories=["camera", "tile"], recon_alert_min="medium")
+        ctx.services["boards"] = Feed("private-board")
         engine = ReconMode(ctx)
-        engine._log = evidence_log.EvidenceLog(tmp_path / "private-log.jsonl")
-        engine._errors = ["private-source", "Recon observations were dropped."]
+        engine.start(Plan(boards=("private-board",)))
+        engine._survey.lost = engine._survey.unread = 1
         for index in range(2944):
-            engine._consider("ble", f"old-{index}", "", "", -80, NOW - 600, None,
-                             None, "", None, None, "", [])
+            engine._consider(engine._survey, considered(10_000 + index, heard_at=NOW - 600))
         replay(engine, 1, 57)
         drive = DriveWatch(ctx.hub, lambda: {}, tmp_path)
-        drive._history.add(ctx.hub.alerts[0])
-        drive.dismiss(ctx.hub.alerts[0].id)
+        drive._history.add(ctx.alerts[0])
+        drive.dismiss(ctx.alerts[0].id)
         before = drive.feed()
         field = app.extensions["cc_field"]
         field._services.update(recon=engine, alert_watch=drive)
         client, headers = sign_in(app)
         yield client, headers, engine
         assert drive.feed() == before
-        assert engine.state()["unseen_alerts"] == len(ctx.hub.alerts)
+        engine.close()
+        ctx.close()
 
 
 def command(client, name="refresh", **data):
@@ -137,7 +140,7 @@ def test_reviewed_export_only_the_retained_set(desktop):
 
 
 def test_access_bounds_empty_and_missing_source(desktop):
-    client, headers, _ = desktop
+    client, headers, engine = desktop
     event = command(client)
     assert client.application.test_client().post(INVOKE, json=event).status_code == 401
     assert client.post(INVOKE, json=event).status_code == 403
@@ -151,7 +154,7 @@ def test_access_bounds_empty_and_missing_source(desktop):
                    request={"page": page, "record": view["revision"]})
         assert client.post(INVOKE, json=bad, headers=headers).status_code == 400
     field = client.application.extensions["cc_field"]
-    field._services["recon"] = ReconMode(Context())
+    field._services["recon"] = ReconMode(engine._ctx)
     empty = client.post(INVOKE, json=event, headers=headers).json["result"]
     assert empty["rows"] == [] and empty["retained"] == 0
     export = dict(event, id="reconHistory.export", request={"record": empty["revision"]})

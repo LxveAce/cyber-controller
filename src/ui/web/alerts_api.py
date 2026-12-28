@@ -15,11 +15,10 @@ from src.config import settings as app_settings
 from src.config.settings_schema import rejected_in
 from src.core import install
 from src.core.alerts.categories import load_categories
-from src.core.alerts.evidence_log import export_redacted
+from src.core.alerts.evidence_log import CSV_HEAD, export_line
 from src.core.field import files
 from src.core.field.alert import Alert
-from src.core.field.codec import csv_field
-from src.ui.web import gate_api, incident_workspace_api
+from src.ui.web import incident_workspace_api
 
 MAX_WAV = 2 * 1024 * 1024
 PERSONAL_LISTS = {"watch": ("My alerts", 8, 32), "skip": ("Silenced", 32, 64)}
@@ -217,22 +216,16 @@ def _check_prefs(data):
 
 def _export(rows):
     form = request.args.get("format", "jsonl")
-    keep = request.args.get("addresses") == "1"
-    data = export_redacted([Alert.from_json(row) for row in rows], keep_addresses=keep)
-    media = "application/x-ndjson"
-    if form == "csv":
-        columns = ("time_utc", "category", "label", "confidence", "transport", "key", "name",
-                   "vendor", "rssi_peak", "count", "first_seen", "last_seen", "evidence", "state")
-        lines = [",".join(columns)]
-        for line in data.splitlines():
-            row = json.loads(line)
-            row["evidence"] = " | ".join(row["evidence"])
-            lines.append(",".join(csv_field(row[key]) for key in columns))
-        data = "\r\n".join(lines) + "\r\n"
-        media = "text/csv"
-    elif form != "jsonl":
+    if form not in ("jsonl", "csv"):
         _fail("Choose JSON lines or CSV.")
-    return Response(data, mimetype=media, headers={
+    csv = form == "csv"
+    lines = [export_line(Alert.from_json(row), csv=csv,
+                         addresses=request.args.get("addresses") == "1") for row in rows]
+    if csv:
+        data = "\r\n".join([CSV_HEAD, *lines]) + "\r\n"
+    else:
+        data = "".join(line + "\n" for line in lines)
+    return Response(data, mimetype="text/csv" if csv else "application/x-ndjson", headers={
         "Content-Disposition": f'attachment; filename="alerts.{form}"', "Cache-Control": "no-store"})
 
 
@@ -407,31 +400,6 @@ def register(app, ctx):
             except OSError:
                 _fail("Could not save assignments or remove the sound. Reload to check your choices.", 503)
         return {"ok": True}
-
-    @app.route("/api/alerts/recon/state")
-    @ctx.requires_auth
-    def alerts_recon_state():
-        return service("recon").state()
-
-    @app.route("/api/alerts/recon", methods=["POST"])
-    @ctx.requires_auth
-    @ctx.requires_csrf
-    @gate_api.refusals
-    def alerts_recon():
-        data = _body()
-        if data.get("action") == "stop":
-            return service("recon").stop()
-        sources = data.get("sources")
-        if (data.get("action") != "start" or not isinstance(sources, list) or not sources
-                or any(s not in ("hostradio", "boards", "scanners") for s in sources)
-                or len(set(sources)) != len(sources)):
-            _fail("Choose at least one available source.")
-        gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "Device monitoring starts")
-        with ctx.starting() as ready:
-            if not ready:
-                _fail("Workspace is closing.", 503)
-            result = service("recon").start({"sources": sources})
-        return result, 200 if result.get("ok") else 409
 
     @app.route("/api/alerts/recon/devices")
     @ctx.requires_auth

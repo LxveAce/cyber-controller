@@ -1150,20 +1150,6 @@
       "challenge": null,
       "audit": []
     },
-    "conditional place": {
-      "status": 403,
-      "type": "application/json",
-      "body": "{\"error\":\"not_here\",\"message\":\"Device monitoring starts only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
-      "challenge": null,
-      "audit": []
-    },
-    "other branch": {
-      "status": 400,
-      "type": "application/json",
-      "body": "{\"error\":\"Choose at least one available source.\"}\n",
-      "challenge": null,
-      "audit": []
-    },
     "disarm": {
       "status": 200,
       "type": "application/json",
@@ -2314,10 +2300,6 @@
       "relayed": "POST /api/aircraft/viewer relayed",
       "no Host": "POST /api/aircraft/viewer relayed",
       "network": "POST /api/aircraft/viewer behind a trusted proxy"
-    },
-    "POST /api/alerts/recon": {
-      "conditional place": "conditional place",
-      "other branch": "other branch"
     },
     "POST /api/alerts/sounds": {
       "body only": "no token"

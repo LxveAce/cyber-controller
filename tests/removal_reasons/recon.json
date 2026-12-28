@@ -1,0 +1,9 @@
+{
+  "src/core/alerts/recon.py": {
+    "_Input._forget": {
+      "reason": "WORKING_STATE",
+      "counts": {"popleft": 1},
+      "why": "Seconds older than a minute leave the rate shown for an input, whose total of reports stays."
+    }
+  }
+}

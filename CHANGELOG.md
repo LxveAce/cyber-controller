@@ -16,6 +16,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 ### Added
 
+- In Analyze > Evidence, tick the inputs of a Recon survey: this computer's Wi-Fi, Bluetooth and deep scan, each board, each detector and the ready scanner nodes. The table shows how fast each one reports, which one was lost and when it came back. Stop after a set time, by hand or with STOP ALL. A Recon log keeps addresses and names only if you ask for it.
 - Firmware Jobs shows masked tool output for the selected job. Find a line, pause scrolling or save the log with its verdict.
 
 - In Devices > Receivers, review a completed clock measurement in Receiver diagnostics, even after leaving the page. Measuring leaves the correction unchanged. Choose Replace correction and confirm to save it.
@@ -65,6 +66,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 ### Changed
 
+- Recon starts and stops in the workspace, under Analyze > Evidence. The Recon tab of the older Alerts page keeps its device list and export.
 - Choose Larger text or Smaller text in the desktop View menu. Preferences shows the same saved text size.
 - Removed unavailable shortcuts from the workspace menus and command palette. Drive inputs now points to Drive when sources are unavailable.
 - Macros are checked when they load. A macro whose reply check the app cannot run, such as one that looks ahead, repeats a group by number or is too large, is refused on load with the reason and an example of what to write instead. Valid macros still load.
@@ -83,6 +85,9 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - Receiver checks now explain when STOP ALL cancels a check before it starts.
 - In Scanner nodes, you can make a wired board the hub again after unpairing it. Repeated pairing requests from the same board no longer cancel its review. Check board explains when the hub refuses to relay a request.
 - A status update could take the keyboard focus or a tap away from a Stop in Tasks. The list now stays put during a press, and a press never passes to another job.
+- One input that refuses, fails or is unplugged no longer ends a Recon survey for the others, and a start that is refused keeps the results of the last one.
+- A drive can start as soon as a Recon survey has stopped. It was refused for up to a minute.
+- Recon checks for a device that travels with you in what this computer's radios and boards hear, not only in what scanner nodes hear.
 - Workspace tables no longer widen the page when you shrink the window or switch panes.
 - The Terminal link to exclude earlier serial lines now focuses the history field even when Help is already open. Reloading keeps that field in focus.
 - If a page clears a command's inputs while the palette or a menu is open, choosing the command now shows the page's instructions for completing it.
