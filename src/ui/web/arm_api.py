@@ -8,10 +8,11 @@ disarm. Then it waits a moment for the board to say its state.
 connected board, or remove a warning kept after a board's connection ended.
 
 The board is the gate. No step asks for consent: none transmits, and a disarm must never wait.
-A disarm is never refused by the limit on requests, and one disarm at a time goes to a port. A
-disarm is a stop. Like every write it goes to no board at its Dead Man's Switch prompt. Held
-back at a gate the app is not sure of, it says why. A stop goes ahead of what waits: any other
-step is not sent once STOP ALL, or a stop for that board, came while it waited.
+A disarm is never refused by the limit on requests. One disarm at a time goes to a port, unless
+a line went there after the first one did. A disarm is a stop. Like every write it goes to no
+board at its Dead Man's Switch prompt. Held back at a gate the app is not sure of, it says why.
+A stop goes ahead of what waits: any other step is not sent once STOP ALL, or a stop for that
+board, came after it was asked for.
 
 An attack sent to an armed board starts its 2 minutes again, so each line the app sends to a
 board is noted for its arm gate.
@@ -19,17 +20,16 @@ board is noted for its arm gate.
 from __future__ import annotations
 
 import logging
-import threading
 import time
-from collections.abc import Iterator
-from contextlib import contextmanager, nullcontext
+from contextlib import nullcontext
 from typing import Callable
 
 from flask import jsonify, request, session
 
-from src.core import arm_gate, safety
+from src.core import arm_gate
 from src.core.action_resolver import FailedWrite, failed_write
 from src.core.device_manager import Origin, PortGated, SendRefused, Stop, stop_held
+from src.core.stop_order import StopsUnderWay
 from src.protocols import resolve_protocol_name
 from src.protocols.lxveos import ANSWER_WAIT_S
 from src.ui.web import field_wiring
@@ -91,22 +91,7 @@ def register(app, *, dm, requires_auth, requires_csrf, body: Callable[[], dict],
             arm_gate.note_sent(device, command, time.monotonic())
     dm.on_command_sent(noted)
 
-    disarming: set[str] = set()
-    disarming_lock = threading.Lock()
-
-    @contextmanager
-    def first_disarm(port: str) -> Iterator[bool]:
-        """Whether no other disarm is being sent to *port* now. If none is, the port is held as
-        being disarmed until the block ends, however it ends."""
-        with disarming_lock:
-            mine = port not in disarming
-            disarming.add(port)
-        try:
-            yield mine
-        finally:
-            if mine:
-                with disarming_lock:
-                    disarming.discard(port)
+    disarming = StopsUnderWay(dm.stop_order)
 
     @app.route("/api/arm")
     @requires_auth
@@ -152,19 +137,15 @@ def register(app, *, dm, requires_auth, requires_csrf, body: Callable[[], dict],
             known = resolve_protocol_name(device.firmware) is not None
             return jsonify({"error": NO_GATE if known else UNKNOWN_FIRMWARE}), 400
         if step == "disarm":
-            dm.stop_asked(port)
-        stops = dm.stops_asked(port)
+            dm.stop_order.ask([port])
         overtaken = ""
 
         def refuse_write() -> bool:
             nonlocal overtaken
-            if stopped():
-                overtaken = safety.STOPPED_FIRST.format("command")
-            elif dm.stops_asked(port) != stops:
-                overtaken = safety.STOPPED_BOARD.format(port, "command")
+            overtaken = stopped.refusal(port, "command")
             return bool(overtaken)
 
-        with first_disarm(port) if step == "disarm" else nullcontext(True) as mine:
+        with disarming.claim([port]) if step == "disarm" else nullcontext(True) as mine:
             if not mine:
                 return jsonify({"status": "already_disarming", "step": step,
                                 "words": ALREADY_DISARMING.format(port=port)})

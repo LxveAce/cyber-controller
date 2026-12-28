@@ -19,6 +19,7 @@ pytest.importorskip("flask")
 
 from flask import current_app, request, session
 
+from src.core import safety
 from src.core.macro_recorder import STOPPED_BEFORE_START, Macro, MacroRecorder, MacroStep
 from src.core.recon.scan_store import ScanStore
 from src.core.recon.service import ReconService, ReconStopped
@@ -199,6 +200,20 @@ def test_a_macro_asked_for_while_the_recorder_is_busy_is_not_played_after_a_stop
 
     assert answers[0].status_code == 409
     assert answers[0].get_json() == {"error": STOPPED_BEFORE_START}
+    assert not macro.recorder.is_playing and macro.board.wire == ["stopscan\n"]
+
+
+def test_a_macro_whose_body_arrives_during_a_stop_for_its_board_is_not_played(macro):
+    def checked():
+        macro.send.answers.append(macro.send.other.post(
+            INTENT, json={"verb": "stop_all", "ports": [macro.run["port"]]},
+            headers=macro.send.headers))
+    macro.send._stop_all = checked
+    answer = macro.send(MACROS, macro.run, stopped=True)
+
+    assert macro.send.answers[0].status_code == 200
+    assert (answer.status_code, answer.get_json()) == (
+        409, {"error": safety.STOPPED_BOARD.format(macro.run["port"], "macro")})
     assert not macro.recorder.is_playing and macro.board.wire == ["stopscan\n"]
 
 

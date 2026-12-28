@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import pytest
@@ -3176,6 +3177,27 @@ def first_wait_holds(monkeypatch):
 
 ALREADY = {"status": "already_disarming", "step": "disarm",
            "words": "Disarm is already being sent to COM7."}
+
+
+def test_a_second_disarm_goes_when_the_board_was_armed_after_the_first(ws, monkeypatch):
+    board = ws.lxveos()
+    ws.start()
+    holding, go = first_wait_holds(monkeypatch)
+    with ThreadPoolExecutor(1) as pool:
+        first = pool.submit(page(ws).post, "/api/arm", json={"port": "COM7", "step": "disarm"},
+                            headers=HDR)
+        try:
+            handed(holding, "the first disarm never waited for its answer")
+            assert step(ws, "disarm").get_json() == ALREADY
+            step(ws, "request")
+            step(ws, "confirm", code=CODE)
+            assert board.state == "armed"
+            second = step(ws, "disarm")
+        finally:
+            go.set()
+        assert first.result(HAND_OVER_S).status_code == 200
+    assert second.get_json()["status"] == "sent"
+    assert board.state == "safe"
 
 
 def test_disarm_pressed_three_times_at_once_reaches_the_board_once(ws, monkeypatch):

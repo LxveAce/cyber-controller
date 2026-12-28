@@ -35,6 +35,7 @@ from src.core.device_manager import (
     as_shown,
     stop_held,
 )
+from src.core.stop_order import Admission
 from src.models.action import ActionCategory
 from src.models.target import TargetType
 
@@ -131,6 +132,8 @@ class BroadcastPlan:
     confidence: dict[str, dict[str, bool]] = field(default_factory=dict)
     pending: dict[str, int] = field(default_factory=dict)
     before_write: BeforeWrite | None = field(default=None, repr=False, compare=False)
+    #: When the action was asked for. A board stopped since gets no line of it.
+    admission: Admission | None = field(default=None, repr=False, compare=False)
 
     @property
     def worst_danger(self) -> str:
@@ -737,7 +740,8 @@ class BroadcastEngine:
                         else:
                             outcome, written, detail = send_held(
                                 self._dm, cc.port, cc.binding, cc.lines, origin, wait=wait,
-                                before_write=plan.before_write)
+                                before_write=plan.before_write if plan.admission is None
+                                else plan.admission.before_write(cc.port, plan.before_write))
                         if listen and outcome == "sent" and not detail:
                             listener.heard.wait(self._answer_seconds)
                     finally:

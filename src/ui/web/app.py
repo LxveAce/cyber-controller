@@ -706,7 +706,7 @@ def create_app(
         confirmed=lambda data: _confirmed(data),
         confirm_body=lambda danger, text, error: _confirm_body(danger, text, error),
         gated=lambda port: _gated(port), max_line=_MAX_COMMAND_LEN,
-        danger_of=lambda line, port: _danger_of(line, port))
+        danger_of=lambda line, port: _danger_of(line, port), admit=lambda: field_ctx.admit())
 
     from src.ui.web import relay_api
     relay_api.register(
@@ -784,7 +784,8 @@ def create_app(
         load_settings=lambda: app_settings.load_settings(),
         confirmed=lambda data: _confirmed(data),
         confirm_body=lambda danger, text, error: _confirm_body(danger, text, error),
-        gate_body=lambda port: _gate_body(port), stop_scans=_stop_network_scans,
+        gate_body=lambda port: _gate_body(port), stop_order=device_manager.stop_order,
+        admit=lambda: field_ctx.admit(), stop_scans=_stop_network_scans,
         stop_work=_stop_app_work, record_stops=_record_app_stops)
 
     # The SAFE lamp and send confirmations share the board's reported arm state.
@@ -3840,7 +3841,9 @@ def create_app(
         a line to several boards (*origin*). A line *bound* to a connection is written on that
         connection or not at all, and not when *unless*, asked under the port's write lock right
         before the write, says so. A person's stopping line goes ahead of what waits for the
-        port: a line that was waiting when a stop was asked for there is not sent."""
+        port: a line asked for before a stop there, or before STOP ALL, is not sent after it.
+        *stopped* says when a person's line was asked for. A step of a run is asked for as it is
+        sent, and *stopped* tells it only of STOP ALL."""
         if device_manager.gate(port) is not None:
             return _none_of_it_went(_gated(port))
         danger = _danger_of(command, port)
@@ -3850,8 +3853,9 @@ def create_app(
         held = ""
         ends = safety.ends_something(command)
         if ends and origin is Origin.PERSON:
-            device_manager.stop_asked(port)
-        stops = device_manager.stops_asked(port)
+            device_manager.stop_order.ask([port])
+        asked = (device_manager.stop_order.admit() if stopped is None or origin is Origin.STEP
+                 else stopped)
 
         def refuse_write() -> bool:
             nonlocal held
@@ -3861,8 +3865,8 @@ def create_app(
                 return False
             if stopped is not None and stopped():
                 held = safety.STOPPED_FIRST.format("command")
-            elif device_manager.stops_asked(port) != stops:
-                held = safety.STOPPED_BOARD.format(port, "command")
+            else:
+                held = asked.refusal(port, "command")
             return bool(held)
 
         try:
@@ -4131,10 +4135,12 @@ def create_app(
     app.extensions["cc_macro_recording"] = lambda: macro_recorder.is_recording
     app.extensions["cc_stoppable_jobs"] = lambda: flash_engine.stoppable_jobs()
 
+    field_wiring.admitted_on_arrival(app, "api_broadcast", "stopped", lambda: field_ctx.admit())
+
     @app.route("/api/broadcast", methods=["POST"])
     @requires_auth
     @requires_csrf
-    def api_broadcast():
+    def api_broadcast(*, stopped=field_wiring.not_admitted):
         """OPERATE Broadcast fan-out: send ONE command to MANY connected ports at once, through the
         same gate and send as a single command. The danger is the worst the command has on any
         selected board, and a dangerous command needs consent:true (or confirm:true) unless the
@@ -4183,6 +4189,8 @@ def create_app(
             return jsonify(_confirm_body(
                 danger, command,
                 "This command transmits. Confirm authorized use to broadcast it.")), 403
+        if safety.ends_something(command):
+            device_manager.stop_order.ask(ports)
 
         results = []
         sent = unknown = 0
@@ -4211,7 +4219,7 @@ def create_app(
                     continue
             # The batch was gated above on its worst danger, so each board's send is confirmed.
             status, body = _send(port, command, True, origin=Origin.BROADCAST, bound=bound,
-                                 before_write=first)
+                                 before_write=first, stopped=stopped)
             if first.refusal and not unknown:
                 return jsonify(first.refusal), 409
             if status == 200:
@@ -4565,11 +4573,12 @@ def create_app(
     # here: an app that plays no macro is made with a recorder that has none.
     field_wiring.admitted_on_arrival(app, "api_macros_run", "playback",
                                      lambda: macro_recorder.admit())
+    field_wiring.admitted_on_arrival(app, "api_macros_run", "stopped", lambda: field_ctx.admit())
 
     @app.route("/api/macros/run", methods=["POST"])
     @requires_auth
     @requires_csrf
-    def api_macros_run(*, playback):
+    def api_macros_run(*, playback, stopped=field_wiring.not_admitted):
         # Resolve all placeholders before classifying steps for the connected firmware.
         # The filled values can change the danger level. Playback uses the same send checks
         # as individual commands, including consent when required by the Safety settings.
@@ -4668,6 +4677,7 @@ def create_app(
         # Report steps sent while the board's command line was closed once, after playback.
         line_low: list[str] = []
         refused: list[str] = []
+        begun = False
 
         def _complete(ok: bool, msg: str) -> None:
             # Playback reports from its own thread. A synchronous refusal is already in
@@ -4687,13 +4697,24 @@ def create_app(
         def _send_step(text: str) -> None:
             # The user authorized this connection. Stop if another board takes the same
             # port between steps. A step that waited for the port while STOP ALL was written
-            # to it is not sent after it.
+            # to it is not sent after it. A stop for this board alone keeps a run asked for
+            # earlier from starting, and leaves one that plays to its own stop.
+            nonlocal begun
             if replies is not None:
                 replies.clear()
-            if not device_manager.send_text(port, text, origin=Origin.STEP, bound=bound,
-                                            unless=lambda: playback.stop_asked):
+
+            def refuse_write() -> bool:
+                return playback.stop_asked or (
+                    not begun and not playback.sending_stops and stopped.on(port))
+
+            heard = device_manager.send_text(port, text, origin=Origin.STEP, bound=bound,
+                                             unless=refuse_write)
+            begun = True
+            if not heard:
                 line_low[:] = [FLIPPER_LINE_LOW.format(port=port)]
 
+        if stopped.on(port):
+            return jsonify({"error": safety.STOPPED_BOARD.format(port, "macro")}), 409
         with _start_lock:
             if _closing.is_set():
                 return _closing_answer()

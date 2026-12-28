@@ -373,6 +373,31 @@ def test_only_a_literal_true_confirms_a_run(ws, said):
     assert conn.wire == []
 
 
+@pytest.mark.parametrize("ports", [None, ["COM7"]])
+def test_a_run_whose_body_arrives_during_a_stop_is_not_sent(ws, ports):
+    from tests.test_stop_before_the_body import Sender
+
+    conn = ws.board()
+    ws.start()
+    body = run_body(ws.found(), confirm=True)
+    asked = ws.post("/api/targets/action", run_body(body["target"]))
+    assert asked.status_code == 403
+    send = Sender(ws.app, ws.client)
+
+    def stop():
+        send.answers.append(send.other.post(
+            "/api/broadcast/intent", headers=send.headers,
+            json={"verb": "stop_all", **({"ports": ports} if ports else {})}))
+    send._stop_all = stop
+    answer = send("/api/targets/action", body, stopped=True)
+
+    assert send.answers[0].status_code == 200
+    said = (safety.STOPPED_BOARD.format("COM7", "command") if ports
+            else safety.STOPPED_FIRST.format("command"))
+    assert (answer.status_code, answer.get_json()["error"]) == (400, said)
+    assert conn.wire == ["stopscan\n"]
+
+
 @pytest.mark.parametrize("word", ["confirm", "consent"])
 def test_a_confirmed_run_writes_every_line_with_the_firmware_s_terminator(ws, word):
     conn = ws.board()

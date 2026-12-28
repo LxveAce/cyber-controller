@@ -334,7 +334,7 @@ def test_the_hooks_and_replacements_are_exact(ordinary):
     assert counts == {row[:3]: row.most for row in HOOKS}
     assert len(counts) == len(HOOKS)
     app.url_value_preprocessors["other"].append(app.url_value_preprocessors[None][0])
-    with pytest.raises(Undeclared, match="url_value_preprocessors.*admit.*most=15"):
+    with pytest.raises(Undeclared, match="url_value_preprocessors.*admit.*most=19"):
         app.end_setup(sockets)
 
 

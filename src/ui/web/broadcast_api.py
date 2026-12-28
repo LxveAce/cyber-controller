@@ -22,8 +22,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections import Counter
-from collections.abc import Iterator
-from contextlib import contextmanager, nullcontext
+from contextlib import nullcontext
 from dataclasses import replace
 from typing import Any, Callable
 
@@ -39,6 +38,8 @@ from src.core.broadcast import (
     ConcreteCommand,
 )
 from src.core.device_manager import Origin, SendRefused, as_shown, gates_refusal
+from src.core.stop_order import StopOrder, StopsUnderWay
+from src.ui.web import field_wiring
 
 log = logging.getLogger(__name__)
 
@@ -264,6 +265,7 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
              load_settings: Callable[[], dict], confirmed: Callable[[dict], bool],
              confirm_body: Callable[[str, str, str], dict],
              gate_body: Callable[[str], dict | None],
+             stop_order: StopOrder, admit: Callable[[], field_wiring.Stopped],
              stop_scans: Callable[[], list[str]] = list,
              stop_work: Callable[[], dict] = dict,
              record_stops: Callable[[dict], None] = lambda said: None) -> None:
@@ -272,14 +274,15 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
     commands share, and *known_ports* which of the ports named the app knows. *confirmed*
     reads the consent of a request and *confirm_body* says what is asked, as every web send
     does. *gate_body* is what a board at its Dead Man's Switch prompt has said, as every
-    refusal at a gate gives it. *stop_scans* asks this app's network scans to stop and gives
-    the IDs of those it asked: STOP ALL calls it before anything else, boards or none.
+    refusal at a gate gives it. *stop_order* is where a stop of the checked boards takes its
+    place, and *admit* gives a request its own as it arrives. *stop_scans* asks this app's
+    network scans to stop and gives the IDs of those it asked: STOP ALL calls it before anything
+    else, boards or none.
     *stop_work* then asks the rest of this app's own work to stop without waiting for any of it
     and gives what the receipt says of it. Neither writes the activity log: *record_stops* is
     given what the receipt says of the app's work once the boards were sent their stop, or
     refused, and records it. The log's file lock and its flush to disk never hold up a board."""
-    stopping: set[str] = set()
-    stopping_lock = threading.Lock()
+    stopping = StopsUnderWay(stop_order)
     hooked: set[int] = set()
 
     def scans_stopped() -> dict:
@@ -347,19 +350,6 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
 
         found.dm.set_owed_stop_changed(changed)
 
-    @contextmanager
-    def first_stops(plan: BroadcastPlan) -> Iterator[list[ConcreteCommand]]:
-        """The boards of the STOP ALL *plan* that no other STOP ALL is being sent to now. They
-        are held as being stopped until the block ends, however it ends."""
-        with stopping_lock:
-            mine = [board for board in plan.concrete if board.port not in stopping]
-            stopping.update(board.port for board in mine)
-        try:
-            yield mine
-        finally:
-            with stopping_lock:
-                stopping.difference_update(board.port for board in mine)
-
     def stop_outcomes(bus, plan: BroadcastPlan, results: list[BroadcastResult]) -> list[dict]:
         """Include boards without command records and publish the skips from planning."""
         outcomes = []
@@ -423,10 +413,12 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
             return jsonify({"error": NO_HUB}), 503
         return jsonify([_intent(found.broadcast.plan(verb, ports)) for verb in BROADCAST_ACTIONS])
 
+    field_wiring.admitted_on_arrival(app, "api_broadcast_intent", "stopped", admit)
+
     @app.route("/api/broadcast/intent", methods=["POST"])
     @requires_auth
     @requires_csrf
-    def api_broadcast_intent():
+    def api_broadcast_intent(*, stopped=field_wiring.not_admitted):
         data = body()
         # STOP ALL must remain available even when the rate limit is exhausted.
         stop = data.get("verb") == BroadcastVerb.STOP_ALL.value
@@ -435,18 +427,23 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
         # Only the global STOP ALL, which names no board, stops this app's own work. A stop of
         # the checked boards leaves it, and its receipt says nothing of it.
         if not (stop and data.get("ports") is None):
-            return sent_intent(data, stop, {})
+            return sent_intent(data, stop, {}, stopped)
         app_work = app_stopped()
         try:
-            return sent_intent(data, stop, app_work)
+            return sent_intent(data, stop, app_work, stopped)
         finally:
             note_app_stops(app_work)
 
-    def sent_intent(data: dict, stop: bool, app_work: dict):
-        """Send the intent of *data* and answer with its receipt, *app_work* in it."""
+    def sent_intent(data: dict, stop: bool, app_work: dict, stopped: field_wiring.Stopped):
+        """Send the intent of *data* and answer with its receipt, *app_work* in it. A board that
+        was *stopped* since an action was asked for gets none of its lines."""
         wrong = send_wrong(data, known_ports)
         if wrong:
             return jsonify({"error": wrong, **app_work}), 400
+        if stop and data.get("ports") is not None:
+            # Before the plan and before a stop already under way answers for this one. STOP ALL
+            # took its place when the app's own work was stopped.
+            stop_order.ask(data["ports"])
         found = hub()
         if found is None:
             return jsonify({"error": NO_HUB, **app_work}), 503
@@ -483,9 +480,12 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
             ports.extend(port for port, _, _ in plan.skipped)
             first = FirstWrite(ports + also_checked(data, ports), gate_body, "any board")
             plan.before_write = first
+            plan.admission = stopped
         # Concurrent stops on the same port get an immediate reply.
-        with first_stops(plan) if stop else nullcontext(plan.concrete) as boards:
-            results = _dispatched(found.broadcast, plan, boards)
+        ports = [board.port for board in plan.concrete]
+        with stopping.claim(ports) if stop else nullcontext(ports) as mine:
+            results = _dispatched(found.broadcast, plan,
+                                  [board for board in plan.concrete if board.port in mine])
         if not stop and first.refusal and not any(
                 result.written or result.status == "unknown" for result in results):
             return jsonify(first.refusal), 409

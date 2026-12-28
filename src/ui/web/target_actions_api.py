@@ -40,6 +40,7 @@ from src.core.action_resolver import (
     run_target_action,
 )
 from src.core.device_manager import Origin
+from src.ui.web import field_wiring
 
 MAX_KEY = 300
 MAX_LINES = 8
@@ -138,12 +139,14 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
              load_settings: Callable[[], dict], confirmed: Callable[[dict], bool],
              confirm_body: Callable[[str, str, str], dict],
              gated: Callable[[str], tuple[int, dict]], max_line: int,
-             danger_of: Callable[[str, str], str]) -> None:
+             danger_of: Callable[[str, str], str],
+             admit: Callable[[], field_wiring.Stopped]) -> None:
     """*hub* gives the device layer, or ``None``. *audit_command* records what went to a board,
     without a password in it. *busy* says whether a flash holds a port. *confirmed* reads
     the consent of a request, *confirm_body* says what is asked, and *gated* answers for a
     board at its Dead Man's Switch prompt, as every web send does. *danger_of* gives the
-    consent reading for a line and port."""
+    consent reading for a line and port. *admit* gives a request its place among the stops as it
+    arrives: a board stopped since gets nothing."""
 
     asked = AskedWords()
 
@@ -196,10 +199,12 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
         # A sent run has words only when the board's command line was not open for it.
         return jsonify({**sent, "note": run.reason} if run.reason else sent), 200
 
+    field_wiring.admitted_on_arrival(app, "api_target_action", "stopped", admit)
+
     @app.route("/api/targets/action", methods=["POST"])
     @requires_auth
     @requires_csrf
-    def api_target_action():
+    def api_target_action(*, stopped=field_wiring.not_admitted):
         if limited():
             return jsonify({"error": "rate limited"}), 429
         data = body()
@@ -220,7 +225,7 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
             confirmed=confirmed(data),
             acknowledged_doubt=data.get("acknowledge_number_doubt") is True,
             settings=load_settings(), asked=asked, busy=busy,
-            bus=found.bus, hear=found.ingestor)
+            bus=found.bus, hear=found.ingestor, before_write=stopped.before_write(port))
         # A write with no receipt may have reached the board. Keep it separate from
         # confirmed writes. Log the initial check even if the action never ran.
         if run.check:

@@ -34,6 +34,7 @@ from src.core.alerts import notices
 from src.core.backends import sd_backend
 from src.core.device_manager import DeviceManager
 from src.core.sdr import discovery, programs
+from src.core.stop_order import StopOrder
 from src.models.device import Device
 from src.security import access_gate, audit_trail, gate_admin, physical_key, web_lockout, win_acl
 from src.ui.web import app as web
@@ -70,8 +71,8 @@ HEADER = {"X-CSRF-Token": TOKEN}
 PEER = Form("network", {}, peer="192.0.2.7")
 LAN = Form("open to network", {"host_shell_loopback": False})
 PLACES = (FORWARDED, BEHIND_A_PROXY, RELAYED, HEADERLESS, PEER, LAN)
-FIELD = {"api_arm_step", "api_command", "hostradio_sweep", "lora_send", "recon_start",
-         "workspace.invoke"}
+FIELD = {"api_arm_step", "api_broadcast", "api_broadcast_intent", "api_command", "api_macros_run",
+         "api_target_action", "hostradio_sweep", "lora_send", "recon_start", "workspace.invoke"}
 
 
 def _block(name):
@@ -244,7 +245,7 @@ class Desk:
         self.field.notices = notices.NoticeBook(clock=itertools.count().__next__)
         self.field.ask_to_stop = Mock(return_value=["test"])
         self.field._services["uploads"] = self.uploads
-        self.field.admit = lambda: self._admit("field") or (lambda: False)
+        self.field.admit = lambda: self._admit("field") or StopOrder().admit()
         self.field.patch_settings = _block("patch_settings")
         self.limit = getclosurevars(self.field.limited).nonlocals["cmd_limiter"]
         self.limit.allow = self._allow

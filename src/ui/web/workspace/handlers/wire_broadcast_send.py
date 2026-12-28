@@ -64,8 +64,9 @@ def _interrupted():
     abort(make_response({"error": "Interrupted. State unknown.", "interrupted": True}, 503))
 
 
-def _post(endpoint, path, body):
-    response = fixed_view(current_app, endpoint, path, body=json.dumps(body).encode())
+def _post(endpoint, path, body, stopped):
+    response = fixed_view(current_app, endpoint, path, body=json.dumps(body).encode(),
+                          stopped=stopped)
     data = response.get_json(silent=True)
     if response.status_code >= 400:
         reason = data.get("error") if isinstance(data, dict) else None
@@ -261,7 +262,7 @@ def bind(services):
         if not changed or any(plan.kinds.get(port) == KIND_AT_GATE for port in ports):
             return _post("api_broadcast_intent", "/api/broadcast/intent", {
                 "verb": verb.value, "signature": call.request["signature"], "ports": ports,
-                "consent": consent})
+                "consent": consent}, call.stopped)
         rest = [port for port in ports if port not in changed]
         result = {"verb": verb.value, "label": plan.action.label, "sent": 0, "held": 0,
                   "failed": 0, "unknown": 0, "already_stopping": 0, "skipped": 0,
@@ -273,7 +274,7 @@ def bind(services):
             # Every checked board still decides the gate, the changed ones too.
             result = _post("api_broadcast_intent", "/api/broadcast/intent", {
                 "verb": verb.value, "signature": again.signature, "ports": rest,
-                "checked": ports, "consent": consent})
+                "checked": ports, "consent": consent}, call.stopped)
         result["skipped"] = result.get("skipped", 0) + len(changed)
         firmware = {port: json.loads(now[port][6:])["firmware"] for port in changed}
         return with_changed(result, ports, changed, lambda port: {
@@ -294,7 +295,7 @@ def bind(services):
                 "connections": {port: json.loads(reviewed[port][6:])["connection"]
                                 for port in rest}}
         if rest:
-            result = _post("api_broadcast", "/api/broadcast", body)
+            result = _post("api_broadcast", "/api/broadcast", body, call.stopped)
         else:
             result = {"command": command, "offensive": bool(line_danger(command, ports)),
                       "sent": 0, "unknown": 0, "failed": 0, "results": []}

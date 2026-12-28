@@ -781,6 +781,7 @@ def run_target_action(
     busy: Callable[[str], bool] | None = None,
     bus: EventBus | None = None,
     hear: TargetIngestor | None = None,
+    before_write: BeforeWrite | None = None,
 ) -> ActionRun:
     """Run *name* only if the board still offers it for *target* with the exact *lines*
     shown. Check for a flash, a live connection and another run holding the port before
@@ -801,7 +802,8 @@ def run_target_action(
     Send each line as *origin* through :meth:`DeviceManager.send_text` on the same
     connection. Stop on the first refusal or failed write. On an unidentified board,
     :meth:`DeviceManager.wait_for_answer` gives each line time to trigger a Dead Man's
-    Switch prompt that stops the rest. Only refusal or a serial receipt showing zero
+    Switch prompt that stops the rest. *before_write* is asked before each line and may refuse
+    it. Only refusal or a serial receipt showing zero
     bytes proves nothing went. Any other failure leaves the write uncertain.
 
     Publish ``action.executed`` once on *bus* if any line may have reached the board.
@@ -864,7 +866,7 @@ def run_target_action(
                                wait=getattr(get_protocol_module(firmware), "NUMBER_CHECK_WAIT_S",
                                             NUMBER_CHECK_WAIT_S),
                                ask_doubt=ask_doubt,
-                               acknowledged_doubt=accepted_doubt)
+                               acknowledged_doubt=accepted_doubt, before_write=before_write)
         except PortRunning as running:
             if words:
                 asked.ask(question, words)
@@ -877,7 +879,8 @@ def run_target_action(
         words = ask_words(offered) if must_ask else ""
         if words and (confirmed is not True or not asked.take(question, words)):
             return ask(words)
-        outcome, written, reason = send_held(dm, port, binding, offered.lines, origin)
+        outcome, written, reason = send_held(dm, port, binding, offered.lines, origin,
+                                             before_write=before_write)
         if words and outcome in ("busy", "refused"):
             # Nothing was written, so the confirmation still stands.
             asked.ask(question, words)
@@ -899,7 +902,8 @@ def run_target_action(
 def _checked_run(dm: DeviceManager, binding: ConnectionBinding, target: Target,
                  offered: OfferedAction, port: str, *, origin: Origin,
                  hear: TargetIngestor | None, wait: float, ask_doubt: bool,
-                 acknowledged_doubt: DoubtStamp | None) -> ActionRun:
+                 acknowledged_doubt: DoubtStamp | None,
+                 before_write: BeforeWrite | None = None) -> ActionRun:
     """Run *offered*, an action on a number of the board's list. Ask the board which
     network it holds at that number, then write the action if no other line went to the port.
 
@@ -952,7 +956,7 @@ def _checked_run(dm: DeviceManager, binding: ConnectionBinding, target: Target,
     try:
         with dm.hold(port, binding):
             sent, stop, uncertain, _open = _write_lines(
-                dm, port, binding, (offered.check,), origin, None)
+                dm, port, binding, (offered.check,), origin, None, before_write)
             watching = bool(sent)
         if uncertain:
             return run("not_sure", CHECK_NOT_KNOWN.format(

@@ -5,7 +5,7 @@ from threading import Event
 
 import pytest
 
-from src.core import safety
+from src.core import action_resolver, safety
 from src.core.broadcast import BroadcastVerb, broadcast_capability
 from src.core.device_manager import Origin
 from src.core.serial_handler import WriteDisposition
@@ -15,7 +15,7 @@ from tests.test_stop_before_the_body import INTENT, WAIT, Sender, second_client,
 from tests.test_web_target_actions import _creds, safety_settings  # noqa: F401
 from tests.workspace.test_wire_terminal import LAB, desk  # noqa: F401
 
-ARM = "/api/arm"
+ARM, BATCH, OTHER = "/api/arm", "/api/broadcast", "COM8"
 _BEFORE, _LAST = broadcast_capability("lxveos", BroadcastVerb.STOP_ALL)[1]
 STOP_ALL = [line + "\n" for line in (*_BEFORE, _LAST)]
 OVERTAKEN = safety.STOPPED_BOARD.format(PORT, "command")
@@ -50,10 +50,10 @@ class Queue:
         assert not reply.done(), reply.result().json
         return reply
 
-    def stop_board(self):
+    def stop_board(self, **every):
         client, headers = second_client(self.desk.app, self.desk.client)
         reply = self.pool.submit(client.post, INTENT, headers=headers,
-                                 json={"verb": "stop_all", "ports": [PORT]})
+                                 json=every or {"verb": "stop_all", "ports": [PORT]})
         soon(lambda: self.desk.dm._stopping.get(PORT) or reply.done())
         assert not reply.done(), reply.result().json
         return reply
@@ -199,3 +199,191 @@ def test_the_apps_own_line_clears_nothing(desk, board, monkeypatch):  # noqa: F8
     own.result(WAIT)
     assert waiting.result(WAIT).status_code == 200
     assert sorted(board.wire) == ["arm\n", "disarm\n"]
+
+
+STOPS = {"checked": (INTENT, {"verb": "stop_all", "ports": [PORT]}),
+         "typed": (COMMAND, {"port": PORT, "command": "disarm"}),
+         "disarm": (ARM, {"port": PORT, "step": "disarm"}),
+         "batch": (BATCH, {"ports": [PORT], "command": "disarm"})}
+
+
+def while_the_body_arrives(desk, stop):  # noqa: F811
+    """A sender whose body is read only once the *stop* for one board has its answer."""
+    sender = Sender(desk.app, desk.client)
+    path, fields = STOPS[stop]
+
+    def ask():
+        with ThreadPoolExecutor(1) as pool:
+            sender.answers.append(pool.submit(
+                sender.other.post, path, json=fields, headers=sender.headers).result(WAIT))
+    sender._stop_all = ask
+    return sender
+
+
+@pytest.mark.parametrize("stop", STOPS)
+@pytest.mark.parametrize("path, fields", [
+    (ARM, {"port": PORT, "step": "request"}), (COMMAND, {"port": PORT, "command": "help"})])
+def test_a_request_whose_body_arrives_during_a_stop_for_its_board_is_not_sent(
+        desk, board, path, fields, stop):  # noqa: F811
+    post = while_the_body_arrives(desk, stop)
+    answer = post(path, fields, stopped=True)
+    assert post.answers[0].status_code == 200
+    assert board.wire == (STOP_ALL if stop == "checked" else ["disarm\n"])
+    refused_now = (answer.status_code, answer.json["error"])
+    assert refused_now == (409, OVERTAKEN)
+    assert post.client.post(path, json=fields, headers=post.headers).status_code == 200
+
+
+@pytest.mark.parametrize("stop", ["checked", "all"])
+def test_a_line_for_several_boards_whose_body_arrives_during_a_stop_is_not_sent(
+        desk, board, stop):  # noqa: F811
+    post = Sender(desk.app, desk.client) if stop == "all" else while_the_body_arrives(desk, stop)
+    answer = post(BATCH, {"ports": [PORT], "command": "help"}, stopped=True)
+    said = REFUSED.format("command") if stop == "all" else OVERTAKEN
+    assert board.wire == STOP_ALL
+    assert answer.json["results"] == [{"port": PORT, "error": said}]
+
+
+def ready_action(desk, verb):  # noqa: F811
+    plans = desk.client.get("/api/broadcast/intents?ports=" + PORT).json
+    return next(plan for plan in plans if plan["verb"] == verb)["signature"]
+
+
+@pytest.mark.parametrize("stop", ["checked", "all"])
+def test_a_ready_action_whose_body_arrives_during_a_stop_is_not_sent(desk, stop):  # noqa: F811
+    board = desk.board(PORT)
+    desk.start()
+    fields = {"verb": "ble_scan", "ports": [PORT], "signature": ready_action(desk, "ble_scan"),
+              "confirm": True}
+    post = Sender(desk.app, desk.client) if stop == "all" else while_the_body_arrives(desk, stop)
+    answer = post(INTENT, fields, stopped=True)
+    assert board.wire == ["stopscan\n"]
+    said = REFUSED.format("command") if stop == "all" else OVERTAKEN
+    assert [row["detail"] for row in answer.json["results"]] == [said]
+    again = post.client.post(INTENT, json=fields, headers=post.headers)
+    assert again.json["sent"] == 1 and len(board.wire) > 1
+
+
+def test_what_is_asked_after_stop_all_goes_while_its_boards_are_still_waited_for(
+        desk, board, monkeypatch):  # noqa: F811
+    planned, resume, plan = Event(), Event(), desk.hub.broadcast.plan
+
+    def slow(*args, **kwargs):
+        planned.set()
+        assert resume.wait(WAIT)
+        return plan(*args, **kwargs)
+    monkeypatch.setattr(desk.hub.broadcast, "plan", slow)
+    client, headers = second_client(desk.app, desk.client)
+    with held_port(desk, monkeypatch) as queue:
+        early = queue.waits(ARM, step="request")
+        stop = queue.pool.submit(client.post, INTENT, json={"verb": "stop_all"}, headers=headers)
+        try:
+            assert planned.wait(WAIT)
+            late = [queue.waits(COMMAND, command="help"), queue.waits(ARM, step="request")]
+        finally:
+            resume.set()
+        soon(lambda: desk.dm._stopping.get(PORT) or stop.done())
+    assert stop.result(WAIT).json["sent"] == 1
+    assert [reply.result(WAIT).status_code for reply in late] == [200, 200]
+    answer = early.result(WAIT)
+    assert (answer.status_code, answer.json["error"]) == (409, REFUSED.format("command"))
+
+
+def test_a_rules_line_does_not_go_once_stop_all_was_pressed(
+        desk, board, monkeypatch):  # noqa: F811
+    desk.dm.get_device(PORT).firmware_forced = True
+    planned, resume, plan = Event(), Event(), desk.hub.broadcast.plan
+
+    def slow(*args, **kwargs):
+        planned.set()
+        assert resume.wait(WAIT)
+        return plan(*args, **kwargs)
+    monkeypatch.setattr(desk.hub.broadcast, "plan", slow)
+    with ThreadPoolExecutor(1) as pool:
+        try:
+            with held_port(desk, monkeypatch) as queue:
+                routed = queue.pool.submit(desk.hub._route, PORT, "help")
+                soon(lambda: queue.at_port or routed.done())
+                assert not routed.done()
+                client, headers = second_client(desk.app, desk.client)
+                stop = pool.submit(client.post, INTENT, json={"verb": "stop_all"}, headers=headers)
+                assert planned.wait(WAIT)
+        finally:
+            resume.set()
+        assert stop.result(WAIT).json["sent"] == 1
+    assert routed.result(WAIT) == REFUSED.format("command")
+    assert board.wire == STOP_ALL
+
+
+@pytest.mark.parametrize("owed", [False, True])
+def test_a_second_checked_stop_clears_what_waits_though_the_first_still_does(
+        desk, board, monkeypatch, owed):  # noqa: F811
+    if owed:
+        chosen = action_resolver.send_chosen_stop
+        monkeypatch.setattr(action_resolver, "send_chosen_stop",
+                            lambda *args, **given: chosen(*args, **{**given, "wait": 0.0}))
+    path, fields = STOPS["checked"]
+    with held_port(desk, monkeypatch) as queue:
+        if owed:
+            first = desk.client.post(path, json=fields, headers=desk.headers)
+            assert first.json["owed"] == 1
+        else:
+            first = queue.stop_board()
+        waiting = queue.waits(ARM, step="request")
+        again = desk.client.post(path, json=fields, headers=desk.headers).json["results"][0]
+        assert again["status"] == ("owed" if owed else "already_stopping")
+    refused(waiting)
+    assert board.wire == STOP_ALL
+
+
+def test_a_second_stop_goes_when_a_line_went_after_the_first(
+        desk, board, monkeypatch):  # noqa: F811
+    dispatch, done, resume = desk.hub.broadcast.dispatch, Event(), Event()
+
+    def slow(*args, **kwargs):
+        result = dispatch(*args, **kwargs)
+        if not done.is_set():
+            done.set()
+            assert resume.wait(WAIT)
+        return result
+    monkeypatch.setattr(desk.hub.broadcast, "dispatch", slow)
+    client, headers = second_client(desk.app, desk.client)
+    path, fields = STOPS["checked"]
+    with ThreadPoolExecutor(1) as pool:
+        first = pool.submit(client.post, path, json=fields, headers=headers)
+        try:
+            assert done.wait(WAIT) and board.wire == STOP_ALL
+            quiet = desk.client.post(path, json=fields, headers=desk.headers).json
+            assert quiet["already_stopping"] == 1 and board.wire == STOP_ALL
+            desk.client.post(ARM, json={"port": PORT, "step": "request"}, headers=desk.headers)
+            again = desk.client.post(path, json=fields, headers=desk.headers).json
+        finally:
+            resume.set()
+        assert first.result(WAIT).json["sent"] == 1
+    assert again["sent"] == 1
+    assert board.wire == [*STOP_ALL, "arm\n", *STOP_ALL]
+
+
+def test_a_later_board_of_a_batch_stopped_meanwhile_gets_nothing(
+        desk, monkeypatch):  # noqa: F811
+    board, other = desk.board(PORT, "lxveos"), desk.board(OTHER, "lxveos")
+    desk.start()
+    with held_port(desk, monkeypatch) as queue:
+        batch = queue.waits(BATCH, ports=[PORT, OTHER], command="help")
+        stop = desk.client.post(INTENT, json={"verb": "stop_all", "ports": [OTHER]},
+                                headers=desk.headers)
+        assert stop.json["sent"] == 1
+    assert batch.result(WAIT).json["sent"] == 1
+    assert (board.wire, other.wire) == (["help\n"], STOP_ALL)
+
+
+def test_a_stop_typed_to_several_boards_clears_what_waits_on_each(
+        desk, monkeypatch):  # noqa: F811
+    board, other = desk.board(PORT, "lxveos"), desk.board(OTHER, "lxveos")
+    desk.start()
+    with held_port(desk, monkeypatch) as queue:
+        waiting = queue.waits(ARM, step="request")
+        batch = queue.waits(BATCH, ports=[PORT, OTHER], command="disarm")
+    refused(waiting)
+    assert batch.result(WAIT).json["sent"] == 2
+    assert board.wire == other.wire == ["disarm\n"]

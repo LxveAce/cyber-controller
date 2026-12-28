@@ -12,16 +12,15 @@ from typing import Any
 from flask import current_app, has_request_context, request
 
 from src.core.alerts.notices import NoticeBook
+from src.core.stop_order import Admission, StopOrder
 
 log = logging.getLogger(__name__)
 
 RETRY_SECONDS = 30
-Stopped = Callable[[], bool]
+Stopped = Admission
 
-
-def not_admitted() -> bool:
-    """A view entered by name without the original request's admission."""
-    return True
+#: For a view entered by name without the original request's admission. Every stop overtook it.
+not_admitted = Admission(StopOrder(), -1)
 
 
 SERVICE_MODULES = {
@@ -111,11 +110,14 @@ class FieldContext:
     _stopping: dict[str, list[threading.Thread]] = field(init=False, default_factory=dict)
     _stop_lock: threading.Lock = field(init=False, default_factory=threading.Lock)
     _before_uploads: object = field(init=False, default_factory=object)
-    _stops: object = field(init=False, default_factory=object)
+    _order: StopOrder = field(init=False)
+
+    def __post_init__(self) -> None:
+        # A context without boards keeps an order of its own for the app's work.
+        self._order = StopOrder() if self.device_manager is None else self.device_manager.stop_order
 
     def admit(self) -> Stopped:
-        before = self._stops
-        return lambda: self._stops is not before
+        return self._order.admit()
 
     def service_error(self, name: str) -> str | None:
         with self._lock:
@@ -186,7 +188,7 @@ class FieldContext:
 
         A service is named when its ``running()`` said so before it was told. One without
         ``running()`` is told all the same and not named."""
-        self._stops = object()
+        self._order.ask()
         self._before_uploads = object()
         services = self._services.copy()
         named, told = [], True
