@@ -247,6 +247,9 @@ def _reading(settings_file: Path) -> Reading:
             defaults = DEFAULTS[row.section] if row.section else DEFAULTS
             target[row.key] = (True if row.name == "security.secure_container"
                                else copy.deepcopy(defaults[row.key]))
+        if refused and row.section == "safety" and row.key not in edits:
+            # A remembered choice cannot be confirmed now, so it must not silence a warning.
+            target[row.key] = DEFAULTS["safety"][row.key]
     rejected = frozenset(digests)
     if refused and settings_file not in _LAST_SETTINGS:
         values = UnconfirmedSettings(values)

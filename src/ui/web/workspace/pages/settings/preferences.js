@@ -126,7 +126,8 @@
     const toolbar = add(review, "div", "", "pref-actions");
     const retry = button(toolbar, "Retry loading", () => exchange());
     toolbar.append(status);
-    const recovery = note(review, "Check these values before saving. Defaults can replace choices from a damaged file.");
+    const recovery = add(review, "p", "", "ws-status ws-warning");
+    recovery.hidden = true;
     const form = add(page, "fieldset", "", "pref-columns");
     form.setAttribute("aria-label", "Saved choices");
     const display = group(form, "Display");
@@ -180,12 +181,13 @@
         if (!response.ok || !validReply(reply)) throw Error();
         runOnly = reply.run_only === true || reply.recovery?.state === "run_only";
         lock("ready");
-        const result = "Settings loaded.";
-        const notice = [reply.recovery?.message || reply.problem, reply.invalid].filter(Boolean).join(" ");
-        recovery.textContent = notice ||
-          "Check these values before saving. Defaults can replace choices from a damaged file.";
-        recovery.className = notice ? "ws-status ws-warning" : "ws-status ws-secondary";
-        show(result, reply.run_only);
+        const message = reply.recovery?.state === "defaults"
+          ? "The damaged settings file was kept. The app loaded default settings."
+          : reply.recovery?.message || reply.problem;
+        const notice = [message, reply.invalid].filter(Boolean).join(" ");
+        recovery.textContent = notice;
+        recovery.hidden = !notice;
+        show("Settings loaded.", reply.run_only);
       } catch {
         if (signal.aborted) return;
         lock("unavailable");

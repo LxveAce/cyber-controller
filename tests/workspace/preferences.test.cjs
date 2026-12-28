@@ -204,6 +204,8 @@ test("keyboard, review, access and stale replies in the offline shell", async t 
     await press("Enter");
     assert.ok(await focused(touch));
     assert.ok(!await touch.isChecked());
+    assert.doesNotMatch(await root.innerText(), /before saving|unsaved edits/i);
+    await bounds(page);
     await press("Escape");
     await press("Enter");
     assert.ok(await touch.isChecked());
@@ -277,4 +279,33 @@ test("keyboard, review, access and stale replies in the offline shell", async t 
     assert.equal(await page.locator(".preferences").count(), 0);
   });
   if (process.env.PREFERENCES_PROOF) fs.writeFileSync(process.env.PREFERENCES_PROOF, png);
+});
+
+test("Preferences shows a recovery notice only when the settings reply supplies one", async t => {
+  const { chromium } = require("playwright-core");
+  const browser = await chromium.launch({ channel: "chrome", headless: true,
+    args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
+  t.after(() => browser.close());
+  await withOfflinePage(browser, { viewport: { width: 390, height: 844 } }, shell(), async page => {
+    const root = page.locator(".preferences");
+    await page.evaluate(() => {
+      window.respond = () => new Promise(resolve => { window.finish = resolve; });
+      view.update({ documentId: "choices", revision: 2 });
+    });
+    await root.getByText("Loading settings…").waitFor();
+    assert.doesNotMatch(await root.innerText(), /before saving/i);
+    await page.evaluate(async () => {
+      finish(Response.json({ ok: true, settings: sample.settings, recovery: { state: "defaults",
+        message: "The damaged settings file was kept. Defaults are shown below for review before saving." } }));
+      await view.ready;
+    });
+    assert.match(await root.innerText(), /The damaged settings file was kept\. The app loaded default settings\./);
+    assert.doesNotMatch(await root.innerText(), /before saving/i);
+    await page.evaluate(async () => {
+      window.respond = null;
+      view.update({ documentId: "choices", revision: 3 });
+      await view.ready;
+    });
+    assert.doesNotMatch(await root.innerText(), /before saving|damaged (settings )?file/i);
+  });
 });

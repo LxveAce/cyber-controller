@@ -243,21 +243,50 @@ def test_refused_file_holds_only_this_runs_choices(desk):
     assert raw() == {"updates": {"enabled": False}}
 
 
-def test_a_refusal_after_a_good_read_never_misstates_whether_commands_ask(desk):
+@pytest.mark.parametrize("choice", [{"confirm_dangerous": False}, {"suppress_all_warnings": True}])
+def test_a_refusal_after_a_good_read_restores_safety_defaults(desk, choice):
     bench, _, _, _ = desk
-    settings.patch_settings({"safety": {"confirm_dangerous": False, "identify_on_connect": True}})
-    with patch.object(settings, "open", create=True, side_effect=PermissionError("busy")):
-        view = read(bench)
+    settings.patch_settings({"_disclaimer_ack": True, "serial": {"default_baud": 9600},
+                             "safety": {**choice, "identify_on_connect": True, "connect_on_arrival": True}})
+    before = paths.file("settings").read_bytes()
+    assert read(bench)["asking"] == "Do not ask."
+    with patch.object(settings, "open", create=True, side_effect=PermissionError("busy")) as opening:
         active = settings.load_settings()
-        asks = safety.confirmation_required(safety.LAB_ONLY, active)
-        assert view["asking"] == ("Ask first." if asks else "Do not ask.")
-        for name in ("confirm", "identify"):
+        opening.assert_called_once()
+        assert safety.confirmation_required(safety.LAB_ONLY, active)
+        assert active["serial"]["default_baud"] == 9600 and active["_disclaimer_ack"] is True
+        view = read(bench)
+        assert view["asking"] == "Ask first."
+        for name in ("confirm", "suppress", "arrival", "identify"):
             row = view[name]
             _, key, _, _, on, off = CHOICES[name]
-            assert row["now"].startswith("Unknown.") and row["on"] and row["off"]
-            assert row["means"] == (on if active["safety"][key] else off)
-        assert bench.send(view["confirm"]["on"]).result.startswith("Only until")
-        assert read(bench)["asking"] == "Ask first."
+            expected = name == "confirm"
+            assert active["safety"][key] is expected
+            effect = "on" if expected else "off"
+            assert row["now"] == f"Unknown. Treated as {effect} until you choose."
+            assert row["means"] == (on if expected else off)
+            assert row["on"] and row["off"]
+    assert paths.file("settings").read_bytes() == before
+    assert read(bench)["asking"] == "Do not ask."
+
+
+def test_a_refusal_after_a_good_read_honors_only_explicit_run_only_choices(desk):
+    bench, _, _, _ = desk
+    settings.patch_settings({"_disclaimer_ack": True, "safety": {"suppress_all_warnings": True,
+                                                                "identify_on_connect": True}})
+    before = paths.file("settings").read_bytes()
+    assert read(bench)["asking"] == "Do not ask."
+    with patch.object(settings, "open", create=True, side_effect=PermissionError("busy")):
+        assert bench.send(read(bench)["confirm"]["on"]).result.startswith("Only until")
+        view = read(bench)
+        assert view["asking"] == "Ask first." and view["confirm"]["now"] == "On."
+        assert view["suppress"]["now"] == "Unknown. Treated as off until you choose."
+        assert bench.send(view["confirm"]["off"]).result.startswith("Only until")
+        view = read(bench)
+        assert view["asking"] == "Do not ask." and view["confirm"]["now"] == "Off."
+        assert settings.load_settings()["safety"]["identify_on_connect"] is False
+    assert paths.file("settings").read_bytes() == before
+    assert settings.load_settings()["safety"]["identify_on_connect"] is True
 
 
 def seed_private_macro(opened):

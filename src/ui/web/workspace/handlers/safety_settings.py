@@ -138,8 +138,8 @@ def _states(reading, outcome):
             policy = secure_store.policy(reading)
             states[name] = State("off" if policy == "off" else "on", policy == "unsure")
         else:
-            # On a later refusal the app still uses its last good read. Offer both repairs
-            # without promising a warning the older send paths won't give.
+            # A default used during a refusal is still unknown. Offer both choices until
+            # the operator selects one for this run.
             unknown = (not reading.rejected.isdisjoint((field, switch.section))
                        or (run_only and field not in reading.saved))
             value = reading.values[switch.section][switch.key]
