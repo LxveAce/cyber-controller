@@ -402,41 +402,49 @@ def fetch_report(admin_ip: str, name: str, *, manifest: Optional[Dict[str, Any]]
 
 
 #: Why a report can still change, as the loss that then marks its coverage.
-RECORDING, REBUILDING, UNPROVEN = "recording-active", "analysis-active", "analysis-unknown"
+RECORDING, REBUILDING = "recording-active", "analysis-active"
+CHANGED, UNPROVEN = "analysis-changed", "analysis-unknown"
 
 
 def _names(value: Any) -> bool:
     return isinstance(value, list) and all(isinstance(name, str) for name in value)
 
 
-def _analysis_loss(admin_ip: str, name: str) -> Optional[str]:
-    """The device lists each recording as finished from its start or from the recording's end, and
-    queues it again for a new analysis. A state that does not say so proves nothing."""
+def _analysis(admin_ip: str, name: str) -> Tuple[Optional[str], int]:
+    """Why the device's analysis state leaves this report unproven, and how often it lists the
+    recording as finished. It lists each once from its start or from the recording's end, and once
+    more for every new analysis."""
     state = fetch_json(admin_ip, "/api/analysis") or {}
     queued, finished, running = state.get("queued"), state.get("finished"), state.get("running", "")
     if not (_names(queued) and _names(finished)
             and (running is None or (isinstance(running, str) and running))):
-        return UNPROVEN
+        return UNPROVEN, 0
     if name == running or name in queued:
-        return REBUILDING
-    return None if name in finished else UNPROVEN
+        return REBUILDING, 0
+    times = finished.count(name)
+    return (None if times else UNPROVEN), times
 
 
 def read_report(admin_ip: str, name: str, manifest: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    """``fetch_report``, incomplete while the report can still change, with the reason under
+    """``fetch_report``, incomplete unless it is all of one finished analysis, with the reason under
     ``unsettled``. A new analysis empties the file and fills it again, and the device serves what
     is there, so the state is read on both sides of the report."""
     current = manifest.get("current_entry", "") if isinstance(manifest, dict) else ""
-    loss = None
+    loss, before = None, 0
     if any(entry["name"] == name and live for entry, live in recordings(manifest)):
         loss = RECORDING
     elif current is not None and not isinstance(current, dict):
         loss = UNPROVEN
-    loss = loss or _analysis_loss(admin_ip, name)
+    else:
+        loss, before = _analysis(admin_ip, name)
     parsed = fetch_report(admin_ip, name, manifest=manifest)
     if parsed is None:
         return None
-    parsed["unsettled"] = loss = loss or _analysis_loss(admin_ip, name)
+    if not loss:
+        loss, after = _analysis(admin_ip, name)
+        if not loss and after != before:
+            loss = CHANGED
+    parsed["unsettled"] = loss
     if loss:
         known = [] if parsed["complete"] else parsed["coverage"].split(",")
         parsed.update(complete=False, coverage=",".join(sorted([loss, *known])))

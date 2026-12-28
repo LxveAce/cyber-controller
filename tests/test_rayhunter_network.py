@@ -204,37 +204,48 @@ def test_the_hardware_address_is_asked_of_the_network_on_the_route_in_use(monkey
         assert a._hardware_address(THERE, HERE, "Wi-Fi", Iphlpapi(state=state)) is None
 
 
-ENTRY = "192.168.1.1 lladdr 02:00:00:00:00:01"
+OLD_MAC, NEW_MAC = "02:00:00:00:00:01", "02:00:00:00:00:02"
+DIRECT = "192.168.1.1 from 192.168.1.50 dev wlan0 uid 1000"
 
 
-@pytest.mark.parametrize("answers,mac", [
-    (["REACHABLE"], "02:00:00:00:00:01"),
-    # The first packet to an old entry makes the system ask the device again after a few seconds.
-    (["STALE", "DELAY", "DELAY", "PROBE", "REACHABLE"], "02:00:00:00:00:01"),
-    (["STALE"], None), (["DELAY"], None), (["PROBE"], None), (["PERMANENT"], None), (["NOARP"], None),
-    (["PROBE", "FAILED"], None)])
-def test_a_device_the_linux_table_only_remembers_is_not_taken(monkeypatch, answers, mac):
-    commands, contacts, left = [], [], list(answers)
+@pytest.mark.parametrize("answers,entries,route,mac", [
+    # Every frame of the exchange went to the listed address, however old the entry is.
+    ([True, True], [f"{OLD_MAC} STALE", f"{OLD_MAC} DELAY"], DIRECT, OLD_MAC),
+    ([True, True], [f"{OLD_MAC} REACHABLE"] * 2, DIRECT, OLD_MAC),
+    # The system can call a device that has gone reachable for some time.
+    ([False], [f"{OLD_MAC} REACHABLE"], DIRECT, None),
+    ([True, False], [f"{OLD_MAC} REACHABLE"], DIRECT, None),
+    ([True, True], [f"{OLD_MAC} STALE", f"{NEW_MAC} REACHABLE"], DIRECT, None),
+    ([True], [""], DIRECT, None),
+    ([], [], "192.168.1.1 from 192.168.1.50 via 192.168.1.9 dev wlan0 uid 1000", None),
+    ([], [], "192.168.1.1 from 192.168.1.50 dev tun0 uid 1000", None),
+    ([], [], "", None),
+])
+def test_on_linux_the_device_must_answer_this_check(monkeypatch, answers, entries, route, mac):
+    asked, answers, entries = [], list(answers), list(entries)
 
-    def contact(address, timeout):
-        contacts.append(address)
-        raise ConnectionRefusedError
+    def contact(address, timeout, source_address=None):
+        asked.append((address, source_address))
+        if not answers.pop(0):
+            # A refusal can come from this computer's own firewall.
+            raise ConnectionRefusedError
+        return SimpleNamespace(close=lambda: None)
 
     def run(command, **how):
-        commands.append(command)
-        state = left.pop(0) if len(left) > 1 else left[0]
-        line = "192.168.1.1 FAILED" if state == "FAILED" else f"{ENTRY} {state}"
-        return SimpleNamespace(stdout=line + "\n", returncode=0)
+        if command[2] == "route":
+            assert command == ["ip", "-4", "route", "get", THERE, "from", HERE]
+            return SimpleNamespace(stdout=route + "\n    cache\n" if route else "")
+        assert command == ["ip", "-4", "neigh", "show", "to", THERE, "dev", "wlan0"]
+        entry = entries.pop(0)
+        return SimpleNamespace(stdout=f"192.168.1.1 lladdr {entry}\n" if entry else "192.168.1.1 FAILED\n")
 
     monkeypatch.setattr(a.os, "name", "posix")
     monkeypatch.setattr(a.platform, "system", lambda: "Linux")
     monkeypatch.setattr(a.socket, "create_connection", contact)
     monkeypatch.setattr(a.subprocess, "run", run)
-    monkeypatch.setattr(a, "time", SimpleNamespace(sleep=lambda seconds: None), raising=False)
-    assert a._hardware_address(THERE, HERE, "wlan0") == mac
-    assert contacts == [(THERE, 80)]
-    assert set(map(tuple, commands)) == {
-        ("ip", "-4", "neigh", "show", "to", THERE, "dev", "wlan0")}
+    found = a.orbic_device(THERE, source_of=lambda ip: HERE, adapters=lambda: {"wlan0": adapter(HERE)})
+    assert found == (mac and a.OrbicDevice("wlan0", HERE, mac))
+    assert answers == [] and set(asked) <= {((THERE, 80), (HERE, 0))}
 
 
 def test_a_system_that_cannot_confirm_a_device_names_none(monkeypatch):

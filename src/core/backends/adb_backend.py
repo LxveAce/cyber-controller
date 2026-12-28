@@ -29,7 +29,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -1313,26 +1312,32 @@ class _Neighbour(ctypes.Structure):
                 ("flags", ctypes.c_ubyte), ("reached", ctypes.c_uint32)]
 
 
-def _linux_hardware_address(admin_ip: str, adapter: str) -> Optional[str]:
-    """Linux keeps the address of a device that has gone, and marks it REACHABLE only after an
-    answer. A packet to an old entry starts the check, which waits 5 seconds before it asks."""
-    try:
-        socket.create_connection((admin_ip, 80), timeout=2).close()
-    except OSError:
-        pass
-    for _ in range(10):
-        entry = subprocess.run(["ip", "-4", "neigh", "show", "to", admin_ip, "dev", adapter],
-                               capture_output=True, text=True, timeout=5).stdout.split()
-        if entry[:2] == [admin_ip, "lladdr"] and "REACHABLE" in entry[3:]:
-            return entry[2].lower()
-        time.sleep(1)
-    return None
+def _linux_hardware_address(admin_ip: str, source: str, adapter: str) -> Optional[str]:
+    """The listed address of a device that just completed two connections here. Linux can list one
+    that has gone, even as reachable, but then nothing answers what is sent to it. The first
+    connection settles the entry, and the second went to the address listed before and after it."""
+    def said(*command: str) -> list[str]:
+        return subprocess.run(["ip", "-4", *command], capture_output=True, text=True,
+                              timeout=5).stdout.split()
+
+    route = said("route", "get", admin_ip, "from", source)
+    if "via" in route or "dev" not in route or route[route.index("dev") + 1:][:1] != [adapter]:
+        return None  # The exchange would prove a gateway, or a device on another adapter.
+    listed = []
+    for _ in range(2):
+        # The installer signs in on this port. A refusal is no proof, since a firewall here can send it.
+        socket.create_connection((admin_ip, 80), timeout=4, source_address=(source, 0)).close()
+        entry = said("neigh", "show", "to", admin_ip, "dev", adapter)
+        if len(entry) < 3 or entry[:2] != [admin_ip, "lladdr"]:
+            return None
+        listed.append(entry[2].lower())
+    return listed[0] if listed[0] == listed[1] else None
 
 
 def _hardware_address(admin_ip: str, source: str, adapter: str, api=None) -> Optional[str]:
     """The address of the device that answers now, never one the system only remembers."""
     if platform.system() == "Linux":
-        return _linux_hardware_address(admin_ip, adapter)
+        return _linux_hardware_address(admin_ip, source, adapter)
     if platform.system() != "Windows":
         return None  # macOS lists what it remembers without saying when a device last answered.
     api = api or ctypes.WinDLL("iphlpapi")

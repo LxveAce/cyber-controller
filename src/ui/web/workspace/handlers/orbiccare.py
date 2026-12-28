@@ -57,6 +57,7 @@ FINAL = {
     None: "Yes",
     rayhunter_monitor.RECORDING: "No. The recording is still running.",
     rayhunter_monitor.REBUILDING: "No. A new analysis of this recording is waiting or running.",
+    rayhunter_monitor.CHANGED: "No. A new analysis finished during the read. Read the report again.",
     rayhunter_monitor.UNPROVEN: "Unknown. The device did not say that the analysis has finished, so the "
                                 "report may be partial.",
 }
@@ -337,7 +338,7 @@ def _gap(older, entry):
 
 
 #: The file itself may be half written then, which a file sent on would not show.
-REDONE = (rayhunter_monitor.REBUILDING, rayhunter_monitor.UNPROVEN)
+REDONE = (rayhunter_monitor.REBUILDING, rayhunter_monitor.CHANGED, rayhunter_monitor.UNPROVEN)
 NO_REPORT = "No report arrived. Its analysis may be missing. Choose Live view before trying again."
 
 

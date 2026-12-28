@@ -292,19 +292,79 @@ def test_a_report_of_a_running_recording_is_not_complete(desk):
     assert found["final"] == "No. The recording is still running."
     made = read(desk, live["export"])
     assert "Incomplete coverage (recording-active)" in made["file"]["html"]
-    assert made["outcome"].startswith("Incomplete coverage.")
+    assert made["outcome"].startswith("Incomplete coverage. The recording was still running.")
+    settled = read(desk, read(desk, "snapshot")["recordings"][1]["export"])
+    assert "still running" not in settled["outcome"]
 
 
 @pytest.mark.parametrize("state", [
     {"queued": DONE, "running": None, "finished": [DONE]}, {"queued": [], "running": None},
     {"queued": [], "running": 7, "finished": [DONE]}, {"queued": [[DONE]], "running": None, "finished": [DONE]},
-    {"queued": [], "running": "", "finished": [DONE]}, {"queued": {}, "running": None, "finished": [DONE]}])
+    {"queued": [], "running": "", "finished": [DONE]}, {"queued": {}, "running": None, "finished": [DONE]},
+    {"queued": [], "running": None, "finished": [OLD]}, {"queued": [], "running": None, "finished": []},
+    {"queued": [], "running": None, "finished": [DONE, 7]},
+    {"queued": [], "running": None, "finished": [DONE, None]}])
 def test_a_malformed_analysis_state_proves_nothing(desk, state):
     _, done, _ = read(desk, "snapshot")["recordings"]
     desk.replies["/api/analysis"] = state
     found = read(desk, done["report"])
     assert found["final"].startswith("Unknown") and found["coverage"] != "Complete"
     assert found["export"] is None and read(desk, done["export"])["file"] is None
+    older = older_page(desk, "report", DONE)
+    assert older["complete"] is False and "analysis-unknown" in older["coverage"]
+
+
+def older_page(desk, what, name):
+    answer = desk.client.get("/api/rayhunter/" + what, query_string={"name": name})
+    assert answer.status_code == 200
+    return answer.get_json()
+
+
+def test_the_older_page_reads_and_exports_a_finished_report(desk):
+    found = older_page(desk, "report", DONE)
+    assert found["complete"] is True and found["coverage"] == "complete"
+    assert found["counts"]["by_level"] == {"Informational": 0, "Low": 1, "Medium": 0, "High": 1}
+    assert (found["total_rows"], found["counts"]["skipped"]) == (3, 1)
+    made = older_page(desk, "export", DONE)
+    assert made["json"]["complete"] is True and made["json"]["selected_recording"] == DONE
+    assert "Incomplete coverage" not in made["html"] and made["digest"] in made["html"]
+    assert "private-observation" not in str(made)
+
+    desk.replies["/api/analysis-report/" + LIVE] = ndjson(HEADER, row(observation("Low"), None))
+    assert older_page(desk, "report", LIVE)["coverage"] == "recording-active"
+    running = older_page(desk, "export", LIVE)
+    assert running["json"]["complete"] is False
+    assert "Incomplete coverage (recording-active)" in running["html"]
+
+
+def test_an_analysis_that_finishes_during_the_read_is_seen(desk):
+    _, done, _ = read(desk, "snapshot")["recordings"]
+    path = "/api/analysis-report/" + DONE
+
+    class Rebuilt(dict):
+        def __getitem__(self, key):
+            if key != path:
+                return super().__getitem__(key)
+            # As the daemon does: the name joins the finished list again each time it is analyzed.
+            state = self["/api/analysis"]
+            self["/api/analysis"] = {**state, "finished": [*state["finished"], DONE]}
+            return ndjson(HEADER)
+
+    desk.replies = Rebuilt(desk.replies)
+    found = read(desk, done["report"])
+    assert found["rows"] == 0 and found["coverage"].startswith("Incomplete")
+    assert found["final"].startswith("No. A new analysis") and found["export"] is None
+    made = read(desk, done["export"])
+    assert made["file"] is None and "Read the report again" in made["outcome"]
+    older = older_page(desk, "report", DONE)
+    assert older["complete"] is False and older["coverage"] == "analysis-changed"
+    assert "Incomplete coverage (analysis-changed)" in older_page(desk, "export", DONE)["html"]
+
+
+def test_a_recording_analyzed_again_before_the_read_is_final(desk):
+    _, done, _ = read(desk, "snapshot")["recordings"]
+    desk.replies["/api/analysis"]["finished"] = [OLD, DONE, DONE]
+    assert read(desk, done["report"])["final"] == "Yes"
 
 
 def test_an_analysis_that_starts_during_the_read_is_seen(desk):
