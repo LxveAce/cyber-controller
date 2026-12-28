@@ -6,11 +6,19 @@ manual choice limits the probe to that firmware. The Marauder reply follows v1.2
 """
 from __future__ import annotations
 
+from contextlib import nullcontext
+
 import pytest
 
+from src.core import broadcast
+from src.core.broadcast import BroadcastEngine, BroadcastVerb
+from src.core.device_manager import Origin
 from src.models.device import Device
 from tests.support.sim_marauder import HELP
+from tests.test_broadcast import _Bus
+from tests.test_firmware_choice_stop_lock import LineBoard
 from tests.test_identify_names_no_firmware_without_a_command_line import PORT, asked, row
+from tests.test_target_action_run import Bench
 
 #: A whole line of another firmware with a command line, as a name with line ends writes it,
 #: the firmware and the name a person reads for it.
@@ -27,9 +35,9 @@ MARAUDER = "ESP32 Marauder"
 def two(first: str, second: str) -> str:
     """What a board not known yet is told when *first* and *second* both claim its lines."""
     return (f"{PORT} printed lines that name both {first} and {second}. A device nearby can send "
-            "a name that looks like a firmware's own line, so the app took neither. STOP ALL "
-            "sends this board nothing until it is named. Identify can name it when its answer "
-            "names one firmware.")
+            "a name that looks like a firmware's own line, so the app took neither. While it "
+            "has no name, a new press of STOP ALL sends it nothing. Identify can name it when its "
+            "answer names one firmware.")
 
 
 def kept(first: str, second: str, had: str) -> str:
@@ -55,6 +63,22 @@ def test_lines_that_outnumber_the_board_s_own_name_neither_and_say_so(line, firm
     assert (result.identified, result.firmware, result.banner) == (False, "", "")
     assert (result.not_sure, result.note) == ("two", two(display, MARAUDER))
     assert device.firmware == ""
+
+
+@pytest.mark.parametrize("held", [False, True], ids=["port free", "port held"])
+@pytest.mark.parametrize("had", ["", "generic", "raw", "unknown"])
+def test_a_board_told_that_a_press_sends_it_nothing_gets_nothing(monkeypatch, had, held):
+    """These are the names under which a board is told so. Any other name is kept, and said."""
+    result, _ = asked(Device(port=PORT, firmware=had), "ready", *HELP)
+    assert result.note == two(MARAUDER, "ESP-AT (Espressif)")
+    monkeypatch.setattr(broadcast, "WAIT_SECONDS", 0.0)
+    bench = Bench(monkeypatch)
+    board = bench.plug(PORT, had, board=LineBoard(PORT), known=False)
+    engine = BroadcastEngine(bench.dm, _Bus(), answer_seconds=0)
+    with bench.dm.hold(PORT, bench.dm.bind(PORT)) if held else nullcontext():
+        engine.dispatch(engine.plan(BroadcastVerb.STOP_ALL), origin=Origin.PERSON)
+        assert bench.dm.waiting_stop(PORT) is None
+    assert board.wire == []
 
 
 def test_a_tie_names_the_first_firmware_in_the_registry_first():

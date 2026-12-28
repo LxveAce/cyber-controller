@@ -99,8 +99,8 @@ def test_every_kept_answer_names_what_it_named_before():
                     ". A device nearby can send a name that looks like a firmware's own line, so "
                     + ("the app took neither and kept ESP32 Marauder. This answer does not prove "
                        "it." if had else
-                       "the app took neither. STOP ALL sends this board nothing until it is "
-                       "named. Identify can name it when its answer names one firmware.")), where
+                       "the app took neither. While it has no name, a new press of STOP ALL "
+                       "sends it nothing. Identify can name it when its answer names one firmware.")), where
                 assert device.firmware == had, where
             else:
                 kinds["kept"] += 1
