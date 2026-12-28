@@ -38,7 +38,7 @@ from src.core.broadcast import (
     ConcreteCommand,
 )
 from src.core.device_manager import Origin, SendRefused, as_shown, gates_refusal
-from src.core.stop_order import StopOrder, StopsUnderWay
+from src.core.stop_order import STOP_ALL, StopOrder, StopsUnderWay
 from src.ui.web import field_wiring
 
 log = logging.getLogger(__name__)
@@ -282,7 +282,7 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
     and gives what the receipt says of it. Neither writes the activity log: *record_stops* is
     given what the receipt says of the app's work once the boards were sent their stop, or
     refused, and records it. The log's file lock and its flush to disk never hold up a board."""
-    stopping = StopsUnderWay(stop_order)
+    stopping = StopsUnderWay(stop_order, STOP_ALL)
     hooked: set[int] = set()
 
     def scans_stopped() -> dict:
@@ -480,7 +480,7 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
             ports.extend(port for port, _, _ in plan.skipped)
             first = FirstWrite(ports + also_checked(data, ports), gate_body, "any board")
             plan.before_write = first
-            plan.admission = stopped
+        plan.admission = stopped
         # Concurrent stops on the same port get an immediate reply.
         ports = [board.port for board in plan.concrete]
         with stopping.claim(ports) if stop else nullcontext(ports) as mine:

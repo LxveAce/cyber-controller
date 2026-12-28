@@ -11,6 +11,13 @@ import threading
 from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from src.core.device_manager import Stop
+
+#: The kinds of stop that are kept from being sent twice.
+STOP_ALL, DISARM = "stop all", "disarm"
 
 
 class StopOrder:
@@ -20,9 +27,10 @@ class StopOrder:
         #: The place of the last STOP ALL, and of the last stop for one board, by port.
         self._everywhere = 0
         self._on: dict[str, int] = {}
-        #: The place of the last line that went to a port, and of the last stop line, by port.
+        #: The place of the last line that went to a port, by port, and of the last line of each
+        #: kind of stop, by port and kind.
         self._line_at: dict[str, int] = {}
-        self._stop_at: dict[str, int] = {}
+        self._stop_at: dict[tuple[str, str], int] = {}
 
     def ask(self, ports: Collection[str] | None = None) -> None:
         """A person asks for a stop on *ports*, or on every board. Call it once for one stop,
@@ -38,19 +46,23 @@ class StopOrder:
         """The place of a request asked for now. It waits for no lock."""
         return Admission(self, self._place)
 
-    def writing(self, port: str, stop: bool) -> None:
-        """A line is about to be written to *port*. Call it under the port's write lock and
-        before the line asks whether a stop overtook it: a stop that the line did not see then
-        sees the line."""
+    def writing(self, port: str, stop: Stop | bool) -> None:
+        """A line is about to be written to *port*, of *stop* when it is one. Call it under the
+        port's write lock and before the line asks whether a stop overtook it: a stop that the
+        line did not see then sees the line."""
         with self._lock:
             self._place += 1
-            (self._stop_at if stop else self._line_at)[port] = self._place
+            if stop:
+                self._stop_at[port, getattr(stop, "kind", "")] = self._place
+            else:
+                self._line_at[port] = self._place
 
-    def _covers(self, port: str, since: int) -> bool:
-        """Whether the stop under way on *port* since *since* does for one asked for now: its
-        line is still to go, or nothing went after it."""
+    def _covers(self, kind: str, port: str, since: int) -> bool:
+        """Whether the stop of *kind* under way on *port* since *since* does for one asked for
+        now: its line is still to go, or nothing went after it. A stop of another kind says
+        nothing of it: a disarm leaves running what STOP ALL ends."""
         with self._lock:
-            stopped = self._stop_at.get(port, 0)
+            stopped = self._stop_at.get((port, kind), 0)
             return stopped <= since or self._line_at.get(port, 0) < stopped
 
 
@@ -88,11 +100,12 @@ class Admission:
 
 
 class StopsUnderWay:
-    """The stops of one kind being sent now. A second one for the same board is not sent while
-    the first does for it."""
+    """The stops of one *kind* being sent now, as ``Stop.kind`` names it on their lines. A
+    second one for the same board is not sent while the first does for it."""
 
-    def __init__(self, order: StopOrder) -> None:
+    def __init__(self, order: StopOrder, kind: str) -> None:
         self._order = order
+        self._kind = kind
         self._lock = threading.Lock()
         self._since: dict[str, Admission] = {}
 
@@ -104,7 +117,7 @@ class StopsUnderWay:
         with self._lock:
             for port in ports:
                 first = self._since.get(port)
-                if first is None or not self._order._covers(port, first.place):
+                if first is None or not self._order._covers(self._kind, port, first.place):
                     mine[port] = self._since[port] = self._order.admit()
         try:
             yield set(mine)

@@ -29,7 +29,7 @@ from flask import jsonify, request, session
 from src.core import arm_gate
 from src.core.action_resolver import FailedWrite, failed_write
 from src.core.device_manager import Origin, PortGated, SendRefused, Stop, stop_held
-from src.core.stop_order import StopsUnderWay
+from src.core.stop_order import DISARM, StopsUnderWay
 from src.protocols import resolve_protocol_name
 from src.protocols.lxveos import ANSWER_WAIT_S
 from src.ui.web import field_wiring
@@ -91,7 +91,7 @@ def register(app, *, dm, requires_auth, requires_csrf, body: Callable[[], dict],
             arm_gate.note_sent(device, command, time.monotonic())
     dm.on_command_sent(noted)
 
-    disarming = StopsUnderWay(dm.stop_order)
+    disarming = StopsUnderWay(dm.stop_order, DISARM)
 
     @app.route("/api/arm")
     @requires_auth
@@ -150,7 +150,7 @@ def register(app, *, dm, requires_auth, requires_csrf, body: Callable[[], dict],
                 return jsonify({"status": "already_disarming", "step": step,
                                 "words": ALREADY_DISARMING.format(port=port)})
             before = device.arm_said
-            stopping = Stop()
+            stopping = Stop(DISARM)
             try:
                 dm.send_text(port, line, origin=Origin.PERSON,
                              stop=stopping if step == "disarm" else None,

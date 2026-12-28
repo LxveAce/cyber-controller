@@ -1034,7 +1034,8 @@ def _checked_run(dm: DeviceManager, binding: ConnectionBinding, target: Target,
                     said += " " + ROW_SENT.format(port=port, index=index)
                 if bare_addresses:
                     said += " " + BARE_SENT.format(network=network, bare_line=bare_line)
-                went = _write_lines(dm, port, binding, offered.lines, origin, None)
+                went = _write_lines(dm, port, binding, offered.lines, origin, None,
+                                    before_write)
         except PortRunning:
             if other_wrote:
                 return run("not_sure", OTHER_WRITE.format(port=port, check=offered.check))

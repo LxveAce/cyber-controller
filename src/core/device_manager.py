@@ -191,6 +191,9 @@ class Stop:
     Switch gate, in doubt (``GateWatch.doubt``) or sure: a real gate erases the board after as
     few as one wrong line. What differs is what the run says of a board it held back."""
 
+    #: ``stop_order.STOP_ALL`` or ``stop_order.DISARM``. A stop that does not say stands in for
+    #: neither.
+    kind: str = ""
     #: What the gate's doubt named when a line of the run was held back at it, else empty.
     held: tuple[str, ...] = ()
 
@@ -2236,7 +2239,7 @@ class DeviceManager:
 
     def send(self, port: str, what: str | Presses | bytes, *, origin: Origin,
              bound: ConnectionBinding | None = None, only_on: object | None = None,
-             stop: bool = False, unless: Callable[[], bool] | None = None,
+             stop: Stop | bool = False, unless: Callable[[], bool] | None = None,
              before_write: BeforeWrite | None = None) -> WriteResult:
         """Write *what* to the board on *port*, if *origin* may write there now.
 
@@ -2390,7 +2393,7 @@ class DeviceManager:
                     raise
             return confirm
 
-        result = self.send(port, what, stop=stop is not None,
+        result = self.send(port, what, stop=stop or False,
                            before_write=keeping_failure if asked is not None else None, **given)
         if stop is not None and result.refused and result.refusal is Refusal.GATE:
             stop.held = result.doubt

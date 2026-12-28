@@ -35,7 +35,7 @@ from src.core.device_manager import (
     as_shown,
     stop_held,
 )
-from src.core.stop_order import Admission
+from src.core.stop_order import STOP_ALL, Admission
 from src.models.action import ActionCategory
 from src.models.target import TargetType
 
@@ -132,7 +132,8 @@ class BroadcastPlan:
     confidence: dict[str, dict[str, bool]] = field(default_factory=dict)
     pending: dict[str, int] = field(default_factory=dict)
     before_write: BeforeWrite | None = field(default=None, repr=False, compare=False)
-    #: When the action was asked for. A board stopped since gets no line of it.
+    #: When the action was asked for. A board stopped since gets no line of it. A STOP ALL that
+    #: holds one has taken its place among the stops already.
     admission: Admission | None = field(default=None, repr=False, compare=False)
 
     @property
@@ -396,7 +397,7 @@ class BroadcastEngine:
 
         try:
             sent = send_chosen_stop(self._dm, port, binding, lines_for, Origin.BROADCAST,
-                                    wait=0.0, stopping=Stop(),
+                                    wait=0.0, stopping=Stop(STOP_ALL),
                                     before_write=listener.before_write)
             if listen and sent.outcome == "sent" and not sent.detail:
                 listener.heard.wait(self._answer_seconds)
@@ -644,6 +645,9 @@ class BroadcastEngine:
                                     plan.worst_danger)]
         stop = plan.action.verb is BroadcastVerb.STOP_ALL
         wait = WAIT_SECONDS if stop else 0.0
+        if stop and plan.admission is None:
+            self._dm.stop_order.ask([*(cc.port for cc in plan.concrete),
+                                     *(port for port, _, _ in plan.skipped)])
 
         self._publish("broadcast.started", {
             "verb": plan.action.verb.value, "label": plan.action.label,
@@ -683,7 +687,7 @@ class BroadcastEngine:
                         f"{cc.port} is not the connection this was planned on. Nothing was sent.")
                 else:
                     sending = True
-                    stopping = Stop()
+                    stopping = Stop(STOP_ALL)
                     module = None
                     conn = cc.binding.conn
                     listen = False

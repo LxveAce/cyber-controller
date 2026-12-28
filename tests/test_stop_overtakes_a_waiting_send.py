@@ -387,3 +387,52 @@ def test_a_stop_typed_to_several_boards_clears_what_waits_on_each(
     refused(waiting)
     assert batch.result(WAIT).json["sent"] == 2
     assert board.wire == other.wire == ["disarm\n"]
+
+
+def test_a_disarm_after_a_stop_all_does_not_stand_in_for_the_next_one(
+        desk, board, monkeypatch):  # noqa: F811
+    dispatch, done, resume = desk.hub.broadcast.dispatch, Event(), Event()
+
+    def slow(*args, **kwargs):
+        result = dispatch(*args, **kwargs)
+        if not done.is_set():
+            done.set()
+            assert resume.wait(WAIT)
+        return result
+    monkeypatch.setattr(desk.hub.broadcast, "dispatch", slow)
+    client, headers = second_client(desk.app, desk.client)
+    path, fields = STOPS["checked"]
+    with ThreadPoolExecutor(1) as pool:
+        first = pool.submit(client.post, path, json=fields, headers=headers)
+        try:
+            assert done.wait(WAIT) and board.wire == STOP_ALL
+            for step, sent in ((COMMAND, {"command": "help"}), (ARM, {"step": "disarm"})):
+                reply = desk.client.post(step, json=dict(sent, port=PORT), headers=desk.headers)
+                assert reply.status_code == 200
+            again = desk.client.post(path, json=fields, headers=desk.headers).json
+        finally:
+            resume.set()
+        assert first.result(WAIT).json["sent"] == 1
+    assert again["sent"] == 1
+    assert board.wire == [*STOP_ALL, "help\n", "disarm\n", *STOP_ALL]
+
+
+@pytest.mark.parametrize("ports", [None, [PORT]])
+def test_a_stop_all_sent_straight_through_the_engine_clears_what_waits(
+        desk, board, monkeypatch, ports):  # noqa: F811
+    desk.dm.get_device(PORT).firmware_forced = True
+    engine = desk.hub.broadcast
+    with held_port(desk, monkeypatch) as queue:
+        routed = queue.pool.submit(desk.hub._route, PORT, "help")
+        soon(lambda: queue.at_port or routed.done())
+        assert not routed.done()
+        waiting = queue.waits(ARM, step="request")
+        stop = queue.pool.submit(engine.dispatch, engine.plan(BroadcastVerb.STOP_ALL, ports),
+                                 confirmed=True, origin=Origin.PERSON)
+        soon(lambda: desk.dm._stopping.get(PORT) or stop.done())
+        assert not stop.done()
+    assert [result.status for result in stop.result(WAIT)] == ["sent"]
+    assert routed.result(WAIT) == OVERTAKEN
+    refused(waiting)
+    assert board.wire == STOP_ALL
+    assert desk.hub._route(PORT, "help") == ""

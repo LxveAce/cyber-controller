@@ -398,6 +398,24 @@ def test_a_run_whose_body_arrives_during_a_stop_is_not_sent(ws, ports):
     assert conn.wire == ["stopscan\n"]
 
 
+@pytest.mark.parametrize("ports", [None, ["COM7"]])
+def test_a_stop_asked_for_while_the_board_is_asked_its_number_keeps_the_action_back(
+        ws, monkeypatch, ports):
+    conn = ws.board()
+    ws.start()
+    # The stop has taken its place and its own line has not gone to the board yet.
+    monkeypatch.setattr(action_resolver, "time", types.SimpleNamespace(
+        sleep=lambda _seconds: ws.dm.stop_order.ask(ports)))
+
+    answer = ws.run(run_body(ws.found()))
+
+    assert conn.wire == [ASKED]
+    said = (safety.STOPPED_BOARD.format("COM7", "command") if ports
+            else safety.STOPPED_FIRST.format("command"))
+    assert answer.status_code == 400
+    assert said in answer.get_json()["error"]
+
+
 @pytest.mark.parametrize("word", ["confirm", "consent"])
 def test_a_confirmed_run_writes_every_line_with_the_firmware_s_terminator(ws, word):
     conn = ws.board()
