@@ -304,6 +304,8 @@
       const id = el.dataset.command;
       const data = { bindingId: selected };
       if (el === send) data.line = term.draft;
+      // A preview has no connection for a shell to belong to.
+      else data.socket = "";
       const event = Object.freeze({ ...identity(current()), id, registryRevision: registry.revision,
         request: Object.freeze(data) });
       const descriptor = registry.resolve(event, {
@@ -718,6 +720,291 @@
     };
   }
 
+  // The dock's shell on the computer the app runs on. It is opened by one reviewed act and each
+  // line is another. What the app says of the shell comes as a status or as the answer to an
+  // act. What the shell prints is drawn as text and decides nothing.
+  function hostTerminal(panel, adapter, current, showDraft) {
+    const doc = panel.ownerDocument;
+    const LIMIT = 20000;
+    const OPEN = "terminal.reopen", RUN = "terminal.run";
+    showDraft?.(RUN, "line");
+    const head = add(panel, "div", "", "dock-line");
+    const link = add(head, "span", "", "ws-secondary");
+    link.setAttribute("role", "status");
+    const open = button(head, "", () => openShell());
+    const clear = button(head, "Clear", () => {
+      text = "";
+      removed = 0;
+      draw();
+    });
+    const note = add(head, "span", "", "ws-warning");
+    const message = add(head, "span");
+    message.setAttribute("role", "status");
+    const view = add(panel, "pre", "", "dock-history");
+    view.tabIndex = 0;
+    view.setAttribute("role", "log");
+    view.setAttribute("aria-label", "Output of the shell on this computer");
+    const form = add(panel, "div", "", "dock-line ws-command");
+    const input = add(form, "input");
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    input.dataset.terminal = "";
+    input.setAttribute("aria-label", "Line for this computer");
+    const run = button(form, "", () => sendLine());
+    let offer = "Reading whether this app offers a shell.";
+    let binding = "";
+    let text = "";
+    let removed = 0;
+    let ended = "";
+    let asking = null;
+    let sending = false;
+    let drawing = 0;
+    let closed = false;
+
+    function blocked() {
+      const now = current();
+      if (now.role !== "operator") return "Local operator access required.";
+      if (offer) return offer;
+      if (now.capabilities?.hostShell !== true) {
+        return "The host shell opens only at this computer: in the app's own window, or in a browser on it.";
+      }
+      return now.registry?.reason(OPEN, now) || "";
+    }
+
+    function label(words, id) {
+      const item = current().registry?.commands.find(command => command.id === id);
+      return [words, ...(item?.dangerClass || []), ...(item?.qualifiers || [])].join(" · ");
+    }
+
+    function draw() {
+      if (closed) return;
+      const why = blocked();
+      link.textContent = binding ? "Shell open. It ends when this page closes."
+        : asking ? asking.answered ? "Waiting for the shell." : "Waiting for the review and the reply."
+        : ended || why || (adapter.socketId() ? "No shell open." : "Waiting for a connection.");
+      open.textContent = label(binding ? "Replace shell" : "Open shell", OPEN);
+      run.textContent = label("Run", RUN);
+      disable(open, why || (!adapter.socketId() && "Waiting for a connection.")
+        || ((sending || asking && !asking.answered) && "Waiting for the reply."));
+      const idle = !binding && (why || "Open a shell first.");
+      disable(input, idle);
+      input.readOnly = sending;
+      disable(run, idle || ((sending || asking) && "Waiting for the reply.") ||
+        (!input.value.trim() && "Type a line."));
+      disable(clear, !text && "No output.");
+      note.textContent = removed ? "Older output removed · " + removed + " characters" : "";
+      const following = view.scrollTop + view.clientHeight >= view.scrollHeight - 2;
+      const shown = text.replace(/\r\n?/g, "\n");
+      if (view.textContent !== shown) view.textContent = shown;
+      if (following) view.scrollTop = view.scrollHeight;
+    }
+
+    // A shell can print faster than the page can draw.
+    function drawSoon() {
+      drawing ||= doc.defaultView.requestAnimationFrame(() => {
+        drawing = 0;
+        draw();
+      });
+    }
+
+    function print(chunk) {
+      const all = text + chunk;
+      text = all.slice(-LIMIT);
+      removed += all.length - text.length;
+      drawSoon();
+    }
+
+    // The page lets its shell go. A line typed for it is dropped with it.
+    function letGo(words) {
+      binding = "";
+      input.value = "";
+      ended = words;
+    }
+
+    function forget(words) {
+      letGo(words);
+      asking = null;
+      text = message.textContent = "";
+      removed = 0;
+      draw();
+    }
+
+    // The app names a new shell to its socket, and the answer to the act says whose act it was.
+    // Either can come first, and the shell is this page's only once both have.
+    function settle() {
+      if (!asking?.answered || !asking.binding) return;
+      const {binding: next, output, over} = asking;
+      asking = null;
+      letGo(over);
+      if (!over) binding = next;
+      text = "";
+      removed = 0;
+      print(output);
+      draw();
+    }
+
+    async function attempt(id, request) {
+      try {
+        return await current().attempt(id, request);
+      } catch (error) {
+        doc.defaultView.console.error("The act ended without an outcome.", error);
+        return {state: "unknown"};
+      }
+    }
+
+    function refusal(outcome, words) {
+      // A sign-out in another tab is seen only by asking.
+      readOffer();
+      return !outcome.reason ? words
+        : /\bNothing was (sent|started)\.$/.test(outcome.reason) ? outcome.reason
+        : words + " " + outcome.reason;
+    }
+
+    async function openShell() {
+      const socket = adapter.socketId();
+      if (open.disabled || !socket) return draw();
+      const ask = asking = {socket, answered: false, binding: "", output: "", over: ""};
+      message.textContent = "";
+      draw();
+      const outcome = await attempt(OPEN, {socket, bindingId: binding});
+      if (asking !== ask) return;
+      if (outcome.state === "done" || outcome.state === "unknown") {
+        ask.answered = true;
+        if (outcome.state === "unknown") message.textContent = "Outcome unknown. A shell may have started.";
+        settle();
+      } else {
+        asking = null;
+        message.textContent = refusal(outcome, "Not started.");
+      }
+      draw();
+    }
+
+    async function sendLine() {
+      if (run.disabled) return;
+      const line = input.value;
+      const to = binding;
+      sending = true;
+      message.textContent = "";
+      draw();
+      const outcome = await attempt(RUN, {bindingId: to, line});
+      sending = false;
+      if (closed) return;
+      if (outcome.state === "done") {
+        message.textContent = "Sent to the shell.";
+        if (binding === to && input.value === line) input.value = "";
+      } else if (outcome.state === "unknown") {
+        message.textContent = "The line may have reached the shell. Read its output before sending it again.";
+      } else message.textContent = refusal(outcome, "Not sent.");
+      draw();
+    }
+
+    async function readOffer() {
+      try {
+        const {status, enabled, reason} = await adapter.hostShell();
+        if (closed) return;
+        if (status === 401) {
+          offer = "Signed out. Reopen the page to sign in again.";
+          forget("");
+        } else offer = enabled === true ? "" : reason || "Host shell unavailable.";
+      } catch {
+        // A shell already open is judged by its own status, not by this read.
+        if (!binding) offer = "Could not read whether this app offers a shell. Choose This computer again.";
+      }
+      draw();
+    }
+
+    input.oninput = draw;
+    input.onkeydown = e => {
+      if (e.key !== "Enter" || e.repeat || e.isComposing || e.altKey || e.metaKey || e.ctrlKey ||
+          e.shiftKey) return;
+      e.preventDefault();
+      sendLine();
+    };
+    const off = adapter.on({
+      connect: draw,
+      disconnect() {
+        if (binding || asking) {
+          forget("Connection lost. The app ends this page's shell with it. This page cannot confirm that.");
+        } else draw();
+      },
+      host_shell_status(data) {
+        const id = data?.bindingId;
+        if (typeof id !== "string" || !id) return;
+        if (data.open === true) {
+          if (!asking || adapter.socketId() !== asking.socket) return;
+          Object.assign(asking, {binding: id, output: "", over: ""});
+          settle();
+        } else {
+          const words = "Shell ended" + (Number.isInteger(data.code) ? " (code " + data.code + ")." : ".");
+          if (id === asking?.binding) asking.over = words;
+          else if (id === binding) letGo(words);
+          draw();
+        }
+      },
+      host_shell_output(data) {
+        const id = data?.bindingId;
+        if (!id || typeof data.text !== "string") return;
+        if (id === binding) print(data.text);
+        else if (id === asking?.binding) asking.output = (asking.output + data.text).slice(-LIMIT);
+      }
+    });
+    draw();
+
+    return {
+      display() {
+        readOffer();
+        draw();
+      },
+      update(next) {
+        if ((binding || asking) && (next.role !== "operator" || next.capabilities?.hostShell !== true)) {
+          forget("Access changed. This page let its shell go.");
+        } else draw();
+      },
+      destroy() {
+        off();
+        forget("");
+        closed = true;
+        doc.defaultView.cancelAnimationFrame(drawing);
+      }
+    };
+  }
+
+  // One place in the dock for two kinds of target. Only a press on a target changes where the
+  // next line goes, and each target keeps its own draft and output.
+  function terminalTargets(panel, context, current) {
+    const choice = add(panel, "div", "", "dock-targets");
+    choice.setAttribute("role", "group");
+    choice.setAttribute("aria-label", "Lines go to");
+    const targets = {};
+    for (const [name, title] of [["board", "Board"], ["computer", "This computer"]]) {
+      targets[name] = {press: button(choice, title, () => choose(name)),
+        root: add(panel, "div", "", "dock-target")};
+    }
+    const board = liveTerminal(targets.board.root, context.live, current);
+    const computer = hostTerminal(targets.computer.root, context.live, current, context.showDraft);
+    let chosen;
+
+    function choose(name) {
+      if (chosen === name) return;
+      chosen = name;
+      for (const [key, {press, root}] of Object.entries(targets)) {
+        press.setAttribute("aria-pressed", String(key === name));
+        root.hidden = key !== name;
+      }
+      if (name === "computer") computer.display();
+    }
+    choose("board");
+
+    return {
+      ...board, choose,
+      update: next => computer.update(next),
+      destroy() {
+        board.destroy();
+        computer.destroy();
+      }
+    };
+  }
+
   function splitter(panel) {
     const handle = add(panel, "div", "", "dock-split");
     handle.tabIndex = 0;
@@ -726,14 +1013,14 @@
     handle.setAttribute("aria-orientation", "horizontal");
     const style = getComputedStyle(panel);
     const pixels = name => parseFloat(style.getPropertyValue("--ws-" + name));
-    const min = pixels("dock-open");
-    const step = pixels("splitter-step");
     let origin;
 
     function resize(value) {
+      const min = pixels("dock-open");
       const max = Math.max(min, panel.ownerDocument.documentElement.clientHeight - pixels("pane-min"));
       const size = Math.round(Math.max(min, Math.min(max, value)));
-      // The shell can mount before the workspace sizing tokens are available.
+      // The shell can mount before the workspace sizing tokens are available. Each later call
+      // reads them again.
       if (!Number.isFinite(size)) return;
       handle.setAttribute("aria-valuemin", min);
       handle.setAttribute("aria-valuemax", max);
@@ -742,7 +1029,8 @@
     }
     handle.onkeydown = e => {
       const height = panel.offsetHeight;
-      const sizes = { ArrowUp: height + step, ArrowDown: height - step, Home: min, End: Infinity };
+      const step = pixels("splitter-step");
+      const sizes = { ArrowUp: height + step, ArrowDown: height - step, Home: 0, End: Infinity };
       if (Object.hasOwn(sizes, e.key)) {
         e.preventDefault();
         resize(sizes[e.key]);
@@ -755,8 +1043,8 @@
     handle.onpointermove = e => {
       if (handle.hasPointerCapture(e.pointerId)) resize(origin - e.clientY);
     };
-    handle.ondblclick = () => resize(min);
-    resize(min);
+    handle.ondblclick = () => resize(0);
+    resize(0);
     return handle;
   }
 
@@ -894,7 +1182,7 @@
     for (const name of names) addPane(name, labels[name]);
     const notices = alertList(panes.alerts, tabs.alerts, context.notices);
     // With the app's board list and stream the terminal is live. A preview keeps its bindings.
-    const terminalPane = context.live ? liveTerminal(panes.terminal, context.live, () => snapshot)
+    const terminalPane = context.live ? terminalTargets(panes.terminal, context, () => snapshot)
       : terminal(panes.terminal, context, () => snapshot);
 
     function find() {
@@ -1170,8 +1458,9 @@
       else terminalPane.invalidate();
     }
 
-    function open(name, from) {
+    function open(name, from, target) {
       if (!names.includes(name)) return;
+      if (target) terminalPane.choose?.(target);
       endSearch();
       if (from && !shell.contains(from)) opener = from;
       active = name;

@@ -119,6 +119,30 @@
   overflow-anchor: none;
 }
 
+/* The choice of target shares the first line, so that it takes no height from the output. */
+.dock-pane:not([hidden]):has(> .dock-targets) {
+  display: grid;
+  grid-template:
+    [targets head] auto [tools] auto [status] auto
+    [output] minmax(var(--ws-raw-line), 1fr) [line] auto / auto minmax(0, 1fr);
+  column-gap: var(--ws-gap-md);
+}
+.dock-targets { grid-area: targets / 1; display: flex; align-items: center; gap: var(--ws-gap-sm); }
+.dock-target { display: contents; }
+.dock-target > * { grid-column: 1 / -1; min-inline-size: 0; }
+.dock-target > .dock-line:first-child { grid-area: head / 2; }
+.dock-target > .dock-history { grid-row: output; }
+.dock-target > .dock-line:first-child + .dock-history { grid-row: tools / line; }
+.dock-target > .ws-command { grid-row: line; }
+@media (max-width: 640px) {
+  .dock-pane:not([hidden]):has(> .dock-targets) {
+    grid-template:
+      [targets] auto [head] auto [tools] auto [status] auto
+      [output] minmax(var(--ws-raw-line), 1fr) [line] auto / minmax(0, 1fr);
+  }
+  .dock-target > .dock-line:first-child { grid-area: head / 1; }
+}
+
 .dock-pane .ws-command {
   min-block-size: var(--ws-command-height);
   border: none;

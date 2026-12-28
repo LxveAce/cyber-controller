@@ -20,7 +20,7 @@ const bindings = [
 const serial = { type: "serial_output", bindingId: "a", port: "demo-A", line: "First" };
 const host = { type: "host_shell_output", bindingId: "c", text: "Local" };
 const catalog = {
-  pages: ["inventory"], roles: ["operator"], contexts: ["terminal"],
+  pages: ["context"], roles: ["operator"], contexts: ["terminal"],
   capabilities: ["serial", "hostShell", "localOnly"],
   handlers: manifest.commands.map(item => item.handler),
 };
@@ -272,7 +272,7 @@ test("offline dock keyboard, layout and focus return", async t => {
     assert.equal(await select.inputValue(), "");
     assert.doesNotMatch(await pane.innerText(), /First/);
     await select.selectOption("c");
-    await button("Reopen shell · ADMIN").click();
+    await button("Open shell · ADMIN").click();
     assert.equal(await page.evaluate(() => review.event.id), "terminal.reopen");
     await press("a");
     assert.match(await pane.innerText(), /Reader link lost/);

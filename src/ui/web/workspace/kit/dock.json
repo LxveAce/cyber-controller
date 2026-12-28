@@ -24,24 +24,24 @@
   "review": "The dialog receives a frozen registry event, descriptor, validity check, opener and optional consequence. Revalidate before accepting. The dock never executes a request.",
   "commands": [
     {
-      "id": "terminal.run", "label": "Run", "page": "inventory",
+      "id": "terminal.run", "label": "Run", "page": "context",
       "menuPath": ["Run", "Run host command"], "shortcut": null,
       "dangerClass": ["ADMIN"], "qualifiers": [],
       "prerequisites": [{"capability": "hostShell", "equals": true, "reason": "Host shell unavailable."}],
       "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["terminal"], "handler": "terminal.host",
+      "context": ["global"], "handler": "terminal.host",
       "requestSchema": {"bindingId": "string", "line": "string"},
-      "confirmation": "required", "outputs": [{"type": "host_shell_output", "redact": ["line"]}]
+      "confirmation": "required", "outputs": [{"type": "host_shell_output", "redact": ["bindingId", "line"]}]
     },
     {
-      "id": "terminal.reopen", "label": "Reopen shell", "page": "inventory",
-      "menuPath": ["Run", "Reopen shell"], "shortcut": null,
+      "id": "terminal.reopen", "label": "Open shell", "page": "context",
+      "menuPath": ["Run", "Open shell"], "shortcut": null,
       "dangerClass": ["ADMIN"], "qualifiers": [],
       "prerequisites": [{"capability": "hostShell", "equals": true, "reason": "Host shell unavailable."}],
       "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["terminal"], "handler": "terminal.reopen",
-      "requestSchema": {"bindingId": "string"},
-      "confirmation": "required", "outputs": [{"type": "host_shell_status", "redact": []}]
+      "context": ["global"], "handler": "terminal.reopen",
+      "requestSchema": {"socket": "string", "bindingId": "string"},
+      "confirmation": "required", "outputs": [{"type": "host_shell_status", "redact": ["socket", "bindingId"]}]
     }
   ]
 }

@@ -232,9 +232,10 @@ def register(app, bp, book, services, requires_auth, authorize):
             abort(409)
         scope = PAGES[page][1].get("panes", {}).get(refs.get("pane")) or page
         local = made_here(services.field.behind_proxy)
+        local_only = local and services.field.local_only
         capabilities = {**document.capabilities, "madeHere": local,
-                        "localOnly": services.field.local_only,
-                        "local": local and services.field.local_only}
+                        "localOnly": services.field.local_only, "local": local_only,
+                        "hostShell": local_only and "cc_host_shell" in app.extensions}
         capabilities.pop("fixture", None)
         host = services.host()
         granted = fallback_role() if host == "browser" else None

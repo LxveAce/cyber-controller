@@ -642,6 +642,12 @@
     return {
       state, choose, refresh, subscribe, door: lineDoor(win.document),
       connected: () => !!socket?.connected,
+      // The name of this page's connection, which the app resolves for itself.
+      socketId: () => socket?.connected ? socket.id : null,
+      async hostShell() {
+        const response = await fetch("/api/host-shell");
+        return {...(response.ok ? await response.json() : {}), status: response.status};
+      },
       requestStatus() {
         if (!socket?.connected) return false;
         socket.emit("watch_workspace_status");
@@ -886,6 +892,8 @@
       }
       if (/^console\.send(Lab|Illegal)?$/.test(id)) return "Choose a board and enter the line in Console.";
       if (/^terminal\.line(Lab|Illegal)?$/.test(id)) return "Choose a board and enter the line in Terminal.";
+      if (id === "terminal.reopen") return "Choose This computer in Terminal and open the shell there.";
+      if (id === "terminal.run") return "Choose This computer in Terminal and enter the line there.";
     }
     let pending;
     const reads = CCTickets.createReads();
@@ -2201,7 +2209,7 @@
     composed.update(snapshot);
     views.push(composed);
     dock = win.CCDock.mount(get("dock"), {...snapshot, pane: route.refs.pane, manifest: catalog,
-      notices: frame.notices});
+      notices: frame.notices, showDraft: (id, field) => drafts.set(id, field)});
     views.push(dock);
     if (typeof frame.setStatus !== "function" || typeof dock.setStatus !== "function") {
       throw new TypeError("The workspace frame and dock must both implement setStatus.");
@@ -2301,7 +2309,7 @@
       if (!["portChange", "terminal"].includes(result?.kind)) return;
       await live.refresh(result.action === "connect" && result.web_owned ? result.port : null);
       if (result.kind === "terminal" && !signal.aborted && live.choose(result.port)) {
-        dock.open("terminal", doc.activeElement);
+        dock.open("terminal", doc.activeElement, "board");
       }
     }, {signal});
 
