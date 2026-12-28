@@ -6,6 +6,7 @@ import errno
 import json
 import logging
 import os
+from pathlib import Path
 
 import pytest
 from support.gate_home import GateHome
@@ -58,6 +59,15 @@ def replaces(monkeypatch):
     def refuse(name, times, **how):
         refusing = Refusing(os.replace, name, times, which=1, **how)
         monkeypatch.setattr(os, "replace", refusing)
+        return refusing
+    return refuse
+
+
+@pytest.fixture
+def reads(monkeypatch):
+    def refuse(name, times, **how):
+        refusing = Refusing(Path.read_bytes, name, times, **how)
+        monkeypatch.setattr(Path, "read_bytes", lambda path: refusing(path))
         return refusing
     return refuse
 
@@ -163,3 +173,79 @@ def test_a_right_web_password_signs_in_when_its_count_cannot_be_reset(
     assert web_lockout.status(OWNER)["failed_attempts"] == 1
     assert "after a sign-in" in caplog.text and "Access is denied" in caplog.text
     assert left_over(home) == []
+
+
+def test_a_gate_file_held_for_a_moment_is_not_a_damaged_one(home, reads):
+    home.with_password()
+    refusing = reads(GATE, 1)
+
+    assert pk.config_state() == "configured"
+    assert refusing.calls == 2
+
+
+def test_a_gate_file_that_stays_held_is_closed(home, reads, short_wait):
+    home.with_password()
+    reads(GATE, ALWAYS)
+
+    assert pk.config_state() == "corrupt"
+    assert pk.check_access(password="p0", drives=[])[0] is False
+
+
+def test_a_refusal_to_read_that_waiting_does_not_cure_is_raised_at_once(tmp_path, reads):
+    path = tmp_path / GATE
+    path.write_bytes(b"kept")
+    refusing = reads(GATE, ALWAYS,
+                     error=lambda: PermissionError(errno.EACCES, "Permission denied"))
+
+    with pytest.raises(PermissionError):
+        file_lock.read_when_free(path)
+
+    assert refusing.calls == 1
+
+
+def test_a_new_password_keeps_the_key_and_the_code_of_a_file_held_for_a_moment(home, reads):
+    home.with_key()
+    pk.stage_recovery(b"r" * 16)
+    pk.promote_recovery()
+    before = kept(home.gate_file)
+    reads(GATE, 1)
+
+    pk.set_admin_password("a new password")
+
+    after = kept(home.gate_file)
+    assert before["key"] and after.get("key") == before["key"]
+    assert before["recovery"] and after.get("recovery") == before["recovery"]
+    assert after["password"]
+
+
+def test_a_key_file_held_for_a_moment_is_still_the_key(home, reads):
+    home.with_key()
+    refusing = reads(pk.KEY_FILENAME, 1)
+
+    assert pk.key_present(home.drives) is True
+    assert refusing.calls == 2
+
+
+def test_the_right_key_costs_no_attempt_when_its_file_is_held_for_a_moment(home, reads):
+    home.with_key()
+    reads(pk.KEY_FILENAME, 1)
+
+    assert pk.check_access(drives=home.drives)[0] is True
+
+    assert kept(home.gate_file)["failed_attempts"] == 0
+
+
+def test_a_web_lock_and_the_known_addresses_outlast_a_file_held_for_a_moment(
+        home, reads, monkeypatch):
+    monkeypatch.setattr(pk, "_LOCKOUT_AFTER", 5)
+    web_lockout.take_attempt(OWNER)
+    web_lockout.record_success(OWNER)
+    for _ in range(5):
+        web_lockout.take_attempt(STRANGER)
+    before = kept(home.state / WEB)
+    reads(WEB, 1)
+
+    assert web_lockout.take_attempt(STRANGER)["locked"] is True
+
+    assert web_lockout.status(STRANGER)["locked"] is True
+    assert kept(home.state / WEB) == before and before["known"] == [OWNER]

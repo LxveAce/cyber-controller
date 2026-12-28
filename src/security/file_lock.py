@@ -4,7 +4,8 @@ For a read, change and write of one small file that more than one process may ma
 settings (the app and a gate command in a terminal) and the activity log (the same two, and a
 second window). The lock is advisory, which is enough between copies of this app. It does not
 keep a virus scanner or a backup tool away, and Windows refuses to replace a file such a program
-has open: :func:`replace_when_free` waits a moment for it.
+has open, or to read one it holds: :func:`replace_when_free` and :func:`read_when_free` wait a
+moment for it.
 """
 
 from __future__ import annotations
@@ -76,6 +77,12 @@ def replace_when_free(origin: str | os.PathLike[str], target: Path) -> None:
             raise
         log.warning("%s could not be replaced: %s", target, exc)
         raise NotReplaced(target, exc) from exc
+
+
+def read_when_free(path: Path) -> bytes:
+    """path.read_bytes(), tried again the same way. The last refusal is raised when the wait is
+    over; any other OSError at once."""
+    return _when_free(path.read_bytes)
 
 
 def _lock(fh, *, wait: bool) -> None:

@@ -42,7 +42,7 @@ from src.core.storage import paths
 from src.security import audit_trail, recovery_code
 from src.security.encrypted_storage import fixed_hex as _hex
 from src.security.encrypted_storage import parse_bounded_json
-from src.security.file_lock import LockNotHeld, replace_when_free, required_lock
+from src.security.file_lock import LockNotHeld, read_when_free, replace_when_free, required_lock
 from src.security.win_acl import owner_only, secure_dir
 
 log = logging.getLogger(__name__)
@@ -198,7 +198,7 @@ def _read_config() -> tuple[str, dict]:
             return "absent", _defaults()
         if path.stat().st_size > _MAX_CONFIG_BYTES:
             raise ValueError("the gate file is too large to be one")
-        return "ok", _admit_config(parse_bounded_json(path.read_bytes()))
+        return "ok", _admit_config(parse_bounded_json(read_when_free(path)))
     except (OSError, ValueError) as why:
         # Not the unconfigured default: that would turn a gate the owner set into no gate.
         if (str(path), str(why)) not in _SAID_CORRUPT:
@@ -870,7 +870,7 @@ def _read_key_secret(key_file: Path) -> Optional[bytes]:
     try:
         if key_file.stat().st_size > _MAX_KEY_FILE_BYTES:
             return None
-        data = parse_bounded_json(key_file.read_bytes())
+        data = parse_bounded_json(read_when_free(key_file))
     except (OSError, ValueError):
         return None
     return _hex(data.get("secret"), _SECRET_BYTES) if type(data) is dict else None

@@ -30,7 +30,7 @@ from pathlib import Path
 
 from src.security import physical_key as pk
 from src.security.encrypted_storage import parse_bounded_json
-from src.security.file_lock import NotReplaced, replace_when_free
+from src.security.file_lock import NotReplaced, read_when_free, replace_when_free
 from src.security.win_acl import owner_only, secure_dir
 
 log = logging.getLogger(__name__)
@@ -88,7 +88,7 @@ def _read() -> tuple[dict[str, dict], list[str]]:
     try:
         if path.stat().st_size > _MAX_BYTES:
             return {}, []
-        kept = parse_bounded_json(path.read_bytes())
+        kept = parse_bounded_json(read_when_free(path))
     except (OSError, ValueError):
         return {}, []
     if type(kept) is not dict:
