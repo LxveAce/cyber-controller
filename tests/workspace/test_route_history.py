@@ -220,7 +220,10 @@ def test_a_locked_gate_opens_a_full_log_without_what_identifies(desk, monkeypatc
     with monkeypatch.context() as locked:
         locked.setattr(gate_api, "state", lambda: {"locked": True})
         locked_desk = bench.Bench(desk.client, "evidence")
-        row, = locked_desk.send(REFRESH).result["logs"]["rows"]
+        listed = locked_desk.send(REFRESH).result
+        assert listed["storage"]["folder"] is None
+        assert json.dumps(str(desk.folder.parent))[1:-1] not in json.dumps(listed)
+        row, = listed["logs"]["rows"]
         reply = locked_desk.send(row["open"])
         detector, shown = reply.result["entries"]["rows"]
         assert (shown["address"], shown["name"], shown["maker"], shown["reasons"]) == ("Redacted",) * 4

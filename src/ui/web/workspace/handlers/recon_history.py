@@ -201,7 +201,7 @@ def refresh(call, request: Browse) -> History:
     running = state["id"] if state["state"] in LIVE else ""
     with _readable():
         logs = sorted(_logs(), key=lambda log: (log[1].st_mtime, log[0].name), reverse=True)
-    return History(log_state(state), listed([_saved(*log, running) for log in logs], request.sift))
+    return History(log_state(call, state), listed([_saved(*log, running) for log in logs], request.sift))
 
 
 def _entry(alert, number):

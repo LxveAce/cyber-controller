@@ -951,6 +951,8 @@ def test_a_locked_gate_shows_an_input_by_name_without_its_address_or_serial(desk
 
 @pytest.mark.parametrize("port, serial, name", [
     ("/dev/cu.Feather-SER67890", "ser67890", "/dev/cu.Feather-(hidden)"),
+    ("/dev/cu.Feather-00A1", "00a1", "/dev/cu.Feather-(hidden)"),
+    ("/dev/cu.Feather-0", "0", "/dev/cu.Feather-(hidden)"),
     ("/dev/cu.usbmodemSER67890", "", "/dev/cu.usbmodem(hidden)"),
     ("/dev/cu.wchusbserialSER67890", "", "/dev/cu.wchusbserial(hidden)"),
     ("/dev/serial/by-id/usb-Lab_SER67890-if00", "", "/dev/serial/by-id/(hidden)")])
@@ -965,15 +967,19 @@ def test_a_locked_gate_shows_no_serial_of_a_board_that_left_the_app(desk, monkey
         locked.setattr(gate_api, "state", lambda: {"locked": True})
         page = bench.Bench(desk.client, "evidence")
         for reply in (page.send(STATE), page.send(STOP), page.send(STATE)):
-            assert "ser67890" not in json.dumps(reply.result).lower()
+            assert port.lower() not in json.dumps(reply.result).lower()
+            assert "(hidden)" in json.dumps(reply.result)
+        # The serial may be one digit. The times and counts beside the port are left whole.
+        assert re.search(r"Read at \d\d:\d\d:\d\d UTC\.$", reply.result["says"])
         assert name in [row["input"] for row in reply.result["inputs"]]
 
 
-def test_a_locked_gate_shows_no_serial_of_a_board_whose_start_was_refused(desk, monkeypatch):
-    port = "/dev/cu.Feather-SER67890"
+@pytest.mark.parametrize("serial", ["SER67890", "00A1"])
+def test_a_locked_gate_shows_no_serial_of_a_board_whose_start_was_refused(desk, monkeypatch, serial):
+    port = f"/dev/cu.Feather-{serial}"
     desk.plug(port)
     devices = desk.field.device_manager._devices
-    devices[port].serial_number = "ser67890"
+    devices[port].serial_number = serial.lower()
     with patch.object(desk.boards, "start", lambda *args: {"reason": f"{port} is not connected."}):
         assert desk.bench.send(START, **form(boards=[port])).state == "refused"
     del devices[port]
@@ -982,6 +988,17 @@ def test_a_locked_gate_shows_no_serial_of_a_board_whose_start_was_refused(desk, 
         locked.setattr(gate_api, "state", lambda: {"locked": True})
         says = bench.Bench(desk.client, "evidence").send(STATE).result["says"]
     assert "/dev/cu.Feather-(hidden) is not connected." in says
+
+
+def test_a_locked_gate_shows_no_folder(desk, monkeypatch):
+    desk.start(**BOARD)
+    assert desk.read()["log"]["folder"] == str(desk.folder)
+    with monkeypatch.context() as locked:
+        locked.setattr(gate_api, "state", lambda: {"locked": True})
+        reply = bench.Bench(desk.client, "evidence").send(STATE)
+    log = reply.result["log"]
+    assert log["folder"] is None and log["file"] == desk.engine.state()["id"] + ".jsonl"
+    assert json.dumps(str(desk.folder.parent))[1:-1] not in json.dumps(reply.result)
 
 
 def test_a_locked_gate_shows_no_address_in_the_status(desk, monkeypatch):

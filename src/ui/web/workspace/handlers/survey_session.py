@@ -125,7 +125,7 @@ class LogState:
     last_error: str | None
     low_space: Annotated[int, Shown(label="Skipped for low space")]
     free: Annotated[int | None, Shown(label="Free space", unit="MB", empty="Not known")]
-    folder: Annotated[str, Shown(width=120)]
+    folder: Annotated[str | None, Shown(width=120, empty="Not shown to a viewer")]
     says: Annotated[str, Shown(label="What is kept")]
 
 
@@ -229,6 +229,12 @@ def _asks_gpsd(field, settings):
     return source in ("auto", "gpsd")
 
 
+def _without(port, serials):
+    """The name of *port* without the serial numbers of the boards that were on it."""
+    held = sorted(map(re.escape, serials), key=len, reverse=True)
+    return re.sub("|".join((*held, _PRIVATE)), "(hidden)", port, flags=re.IGNORECASE)
+
+
 def _names_only(call, inputs=()):
     """What a text of this panel says to this person. A locked gate leaves a viewer, who may see
     an input's name but no address or serial number that it holds."""
@@ -240,14 +246,18 @@ def _names_only(call, inputs=()):
     if registry is not None:
         nodes.update(node.id for node in registry.snapshot())
     survey = field.service("recon")
-    serials = {device.serial_number for device in field.device_manager.list_connected()}
-    if survey is not None:
-        serials |= survey.serials()
-    # A shorter one could stand in any time or count.
-    said = {serial.lower(): "(hidden)" for serial in serials if len(serial) > 5}
+    ports = survey.serials() if survey is not None else {}
+    for device in field.device_manager.list_connected():
+        if device.serial_number:
+            ports.setdefault(device.port, set()).add(device.serial_number)
+    # A short serial number could stand in any time or count, so it is taken out of the port that
+    # holds it, and the whole port is looked for.
+    said = {port.lower(): _without(port, serials) for port, serials in ports.items()}
+    whole = [re.escape(port) + r"(?!\w)" for port in sorted(said, key=len, reverse=True)]
     said |= {node.lower(): str(number) for number, node in enumerate(sorted(nodes), 1)}
-    known = sorted(map(re.escape, said), key=len, reverse=True)
-    private = re.compile("|".join((*known, _PRIVATE)), re.IGNORECASE)
+    long = {serial for serials in ports.values() for serial in serials if len(serial) > 5}
+    known = sorted(map(re.escape, (*nodes, *long)), key=len, reverse=True)
+    private = re.compile("|".join((*whole, *known, _PRIVATE)), re.IGNORECASE)
     return lambda text: private.sub(lambda found: said.get(found[0].lower(), "(hidden)"), text)
 
 
@@ -665,8 +675,9 @@ def _transports(state):
         yield Transport(key, TRANSPORTS.get(key, key), distinct, held["listed"], held["flagged"])
 
 
-def log_state(state):
-    """The survey's log and the room for it, as this panel and Recon history show it."""
+def log_state(call, state):
+    """The survey's log and the room for it, as this panel and Recon history show it. The folder
+    names the person whose computer this is, so a locked gate, which leaves a viewer, hides it."""
     folder = install.alerts_dir() / "recon"
     try:
         free = free_bytes(folder) // (1024 * 1024)
@@ -674,7 +685,8 @@ def log_state(state):
         free = None
     kind = None if not state["log"] else "Full" if state["id"].endswith("_full") else "Redacted"
     return LogState(state["log"] or None, kind, state["logged"], state["log_errors"],
-                    state["log_error"] or None, state["low_space"], free, str(folder), KEPT)
+                    state["log_error"] or None, state["low_space"], free,
+                    str(folder) if call.access.role == "operator" else None, KEPT)
 
 
 def _rules(field, state, position):
@@ -701,5 +713,5 @@ def read(call, request: Empty) -> Reply[Survey]:
         rows = [replace(row, id=str(number), input=shown(row.input), note=shown(row.note))
                 for number, row in enumerate(rows)]
     return Reply(Survey(shown(_says(state)), rows, list(_transports(state)), counts,
-                        log_state(state), _rules(field, state, drive.state()["position"])),
+                        log_state(call, state), _rules(field, state, drive.state()["position"])),
                  again=2, expires=10)

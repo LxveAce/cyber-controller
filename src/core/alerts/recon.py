@@ -523,7 +523,7 @@ class ReconMode:
         self._changed = threading.Condition(self._lock)
         self._survey: _Survey | None = None
         self._refused = None
-        self._serials: set[str] = set()
+        self._serials: dict[str, set[str]] = {}
         self._last_stem = ""
         self._stem_suffix = 0
         self._closed = False
@@ -561,8 +561,9 @@ class ReconMode:
         loaded = self._ctx.load_settings()
         settings = loaded.get("alerts", {}) if isinstance(loaded, dict) else {}
         ports = {*plan.boards, *plan.detectors}
-        serials = {device.serial_number for device in self._ctx.device_manager.list_connected()
-                   if device.port in ports} if ports else set()
+        serials = [(device.port, device.serial_number)
+                   for device in self._ctx.device_manager.list_connected()
+                   if device.port in ports and device.serial_number] if ports else []
         with self._changed:
             if self._closed:
                 return _no("The application is closing.")
@@ -576,7 +577,8 @@ class ReconMode:
             with stop_gate.beginning(stopped) as late:
                 if late:
                     return _no(safety.STOPPED_FIRST.format("survey"))
-                self._serials |= serials
+                for port, serial in serials:
+                    self._serials.setdefault(port, set()).add(serial)
                 survey.worker = threading.Thread(target=self._run, args=(survey,),
                                                  name="recon-survey", daemon=True)
                 survey.worker.start()
@@ -995,11 +997,11 @@ class ReconMode:
     def _rows(self):
         return self._survey.rows.rows() if self._survey is not None else []
 
-    def serials(self) -> frozenset[str]:
-        """The serial numbers of the boards given to a survey since the app started, for a view
-        that must hide them. A board can leave the app while its port still stands here."""
+    def serials(self) -> dict[str, set[str]]:
+        """The serial numbers of the boards given to a survey since the app started, by port, for
+        a view that must hide them. A board can leave the app while its port still stands here."""
         with self._lock:
-            return frozenset(self._serials)
+            return {port: set(serials) for port, serials in self._serials.items()}
 
     def running(self) -> bool:
         """Whether a survey is on, from its admission until the last input has answered. Takes
