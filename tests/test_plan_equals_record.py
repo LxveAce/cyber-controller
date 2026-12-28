@@ -367,6 +367,9 @@ def _refusals() -> dict[str, dict]:
         "no build named": {"build": ""},
         "no release": {"known": {"release": Release(not_asked="GitHub is busy.")}},
         "no tool": {"known": {"programs": {}}},
+        "no tool for an app alone": {"mode": "app", "known": {"programs": {}}},
+        "no tool for a whole image": {
+            "known": {"programs": {}, **_of({"model": "merged-single-bin"})}},
         "no chip of the boot files": {"build": "", "chip": "esp32c61",
                                       "release": (Build("one.bin", "esp32c61"),)},
         "a whole image as an app": {"mode": "app",
