@@ -1091,6 +1091,11 @@ class FirmwareProfile:
         )
 
 
+def write_mode(value: object) -> str:
+    """The mode an esptool flash is written in: *value* where it is "app" or "full", else "full"."""
+    return value if value in ("app", "full") else "full"
+
+
 def supported_boards_text(profile: FirmwareProfile) -> str:
     """List each supported board's name and esptool chip id for the tooltip. Return an
     empty string for profiles without boards, such as custom or non-ESP images, so the
@@ -1737,7 +1742,7 @@ class FlashEngine:
             on_line("[error] no flash-core profile for this firmware and no local .bin provided")
             return unwritten
         core = flash_core.get_profile(core_id)
-        mode = profile.flash_mode if profile.flash_mode in ("app", "full") else "full"
+        mode = write_mode(profile.flash_mode)
         if mode == "app" and self._erases_the_flash(profile):
             return self._refused(
                 progress, _NO_ERASE_FOR_AN_APP, chip=chip,

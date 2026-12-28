@@ -14,6 +14,7 @@ from conftest import PROFILES_DIR
 from src.core import flash_backends, flash_badges, profile_loader
 from src.core.flash_backends import BACKENDS
 from src.core.flash_badges import Row, categories, profiles, rows
+from src.core.flash_engine import write_mode
 
 
 def _no_tools(_backend):
@@ -277,7 +278,7 @@ def test_a_row_as_data_has_every_field_a_route_sends(shipped_rows):
 
     assert list(data) == ["id", "name", "cat", "backend", "label", "danger", "reason", "why",
                           "key", "tool", "tool_found", "port", "file", "boards",
-                          "requirements"]
+                          "requirements", "mode"]
     assert data["id"] == "marauder" and data["tool_found"] is None
     assert json.loads(json.dumps(data))["boards"][0] == {"name": row.boards[0]["name"],
                                                          "chip": row.boards[0]["chip"]}
@@ -345,6 +346,26 @@ def _built(tmp_path, monkeypatch, **profiles_by_id):
                                               encoding="utf-8")
     monkeypatch.setattr(flash_badges, "PROFILES_DIR", tmp_path)
     return _by_id(rows(_all_tools))
+
+
+@pytest.mark.parametrize("profile, mode", [({"flash_mode": "app"}, "app"),
+                                           ({"flash_mode": "full"}, "full"),
+                                           ({}, "full"), ({"flash_mode": "dio"}, "full")])
+def test_a_row_says_the_mode_its_flash_is_written_in_when_none_is_named(
+        tmp_path, monkeypatch, profile, mode):
+    built = _built(tmp_path, monkeypatch, fw=profile, flipper={**profile, "backend": "qflipper"})
+
+    assert (built["fw"].mode, built["flipper"].mode) == (mode, "")
+    assert write_mode(profile.get("flash_mode")) == mode
+
+
+def test_a_profile_file_that_cannot_be_read_has_no_mode(tmp_path, monkeypatch):
+    (tmp_path / "broken.json").write_text("{ not json", encoding="utf-8")
+    monkeypatch.setattr(flash_badges, "PROFILES_DIR", tmp_path)
+
+    (row,) = rows(_all_tools)
+
+    assert (row.why, row.mode) == ("unreadable", "")
 
 
 def test_every_row_says_the_kind_of_its_reason_in_one_word(shipped_rows):

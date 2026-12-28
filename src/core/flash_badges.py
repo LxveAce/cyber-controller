@@ -13,7 +13,7 @@ from typing import Any, Callable, Mapping
 from src.core import flash_backends, flash_inventory, profile_loader, qflipper_tool
 from src.core.backends import adb_backend, rtl8720_backend
 from src.core.flash_backends import BACKENDS, Backend
-from src.core.flash_engine import FirmwareProfile
+from src.core.flash_engine import FirmwareProfile, write_mode
 from src.core.resources import resource_path
 
 PROFILES_DIR = resource_path("src", "config", "profiles")
@@ -234,6 +234,9 @@ class Row:
     #: Each board of the profile, as ``{"name", "chip"}``.
     boards: tuple[dict[str, str], ...]
     requirements: dict[str, Any] = field(default_factory=dict)
+    #: The mode an esptool flash of the profile is written in when the request names none:
+    #: "app" or "full". Empty for every other backend and for a file that cannot be read.
+    mode: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -294,6 +297,7 @@ def _row(name: str, path: Path, installed: Callable[[str], bool], build: str) ->
         boards=tuple({"name": str(board.get("name") or ""), "chip": str(board.get("chip") or "")}
                      for board in profile_loader.list_boards(profile) if isinstance(board, dict)),
         requirements=requirements,
+        mode=write_mode(profile.get("flash_mode")) if backend == "esptool" else "",
     )
 
 
