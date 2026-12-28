@@ -96,7 +96,7 @@ def test_a_write_that_raised_after_handover_has_an_uncertain_result():
         handed.append((port, command))
         raise OSError("the write raised after bytes were handed out")
 
-    hub = SimpleNamespace(dm=SimpleNamespace(send_text=send_text))
+    hub = SimpleNamespace(dm=SimpleNamespace(send_text=send_text, stops_asked=lambda port: 0))
     outcome = CrossCommHub._route(hub, "BOARD", "channel 6")
 
     assert handed == [("BOARD", "channel 6")]

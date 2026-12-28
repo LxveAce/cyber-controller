@@ -866,6 +866,8 @@ class DeviceManager:
         self._hold_on_stop: dict[str, Callable[[], None]] = {}
         # How many STOP ALL requests are in progress for a port, by port.
         self._stopping: dict[str, int] = {}
+        # How many stops a person has asked for on a port, by port.
+        self._stops_asked: dict[str, int] = {}
         self._owed_stops: dict[str, dict] = {}
         self._owed_id = 0
         self._owed_sender: Callable[[dict], dict] | None = None
@@ -1860,6 +1862,19 @@ class DeviceManager:
         return (self._stopping.get(port, 0) > 0
                 or (owed is not None and owed["state"] in ("owed", "sending")))
 
+    def stop_asked(self, port: str) -> None:
+        """Count a stop a person asks for on *port*. Call it before the stop waits for the port:
+        a request already waiting there then sees it (:meth:`stops_asked`), whichever of the two
+        the port lets in first."""
+        with self._lock:
+            self._stops_asked[port] = self._stops_asked.get(port, 0) + 1
+
+    def stops_asked(self, port: str) -> int:
+        """How many stops were asked for on *port*. A request that may start something reads it
+        before it waits and again right before its write, and does not go if it changed."""
+        with self._lock:
+            return self._stops_asked.get(port, 0)
+
     @staticmethod
     def _tell(port: str, on_stop: Callable[[], None]) -> None:
         try:
@@ -1874,6 +1889,7 @@ class DeviceManager:
     def preparing_owed_stop(self, port: str, binding: ConnectionBinding,
                             firmware: str, lines: tuple[str, ...],
                             audit: dict[str, str]) -> Iterator[None]:
+        self.stop_asked(port)
         self._stop_request.candidate = (port, binding, firmware, lines, audit)
         self._stop_request.created = False
         self._stop_request.owed_id = None

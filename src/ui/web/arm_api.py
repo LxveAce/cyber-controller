@@ -10,7 +10,8 @@ connected board, or remove a warning kept after a board's connection ended.
 The board is the gate. No step asks for consent: none transmits, and a disarm must never wait.
 A disarm is never refused by the limit on requests, and one disarm at a time goes to a port. A
 disarm is a stop. Like every write it goes to no board at its Dead Man's Switch prompt. Held
-back at a gate the app is not sure of, it says why.
+back at a gate the app is not sure of, it says why. A stop goes ahead of what waits: any other
+step is not sent once STOP ALL, or a stop for that board, came while it waited.
 
 An attack sent to an armed board starts its 2 minutes again, so each line the app sends to a
 board is noted for its arm gate.
@@ -26,11 +27,12 @@ from typing import Callable
 
 from flask import jsonify, request, session
 
-from src.core import arm_gate
+from src.core import arm_gate, safety
 from src.core.action_resolver import FailedWrite, failed_write
 from src.core.device_manager import Origin, PortGated, SendRefused, Stop, stop_held
 from src.protocols import resolve_protocol_name
 from src.protocols.lxveos import ANSWER_WAIT_S
+from src.ui.web import field_wiring
 
 log = logging.getLogger(__name__)
 
@@ -75,11 +77,13 @@ def answered_within(said: Callable[[], bool], seconds: float) -> bool:
 def register(app, *, dm, requires_auth, requires_csrf, body: Callable[[], dict],
              audit: Callable[..., None], limited: Callable[[], bool],
              known_port: Callable[[str], bool], busy: Callable[[str], bool],
-             gated: Callable[[str], tuple[int, dict]]) -> None:
+             gated: Callable[[str], tuple[int, dict]],
+             admit: Callable[[], field_wiring.Stopped]) -> None:
     """*dm* is the device manager. *audit* records a step sent, never its code. *limited* says
     whether a request is over the limit that typed commands share, *known_port* whether the
     app knows a port, and *busy* whether a flash holds one. *gated* answers for a board at
-    its Dead Man's Switch prompt, as every web send does."""
+    its Dead Man's Switch prompt, as every web send does. *admit* gives, for a request as it
+    arrives, whether STOP ALL came since."""
     def noted(port: str, command: str) -> None:
         # Include sends from rules and other routes when tracking the board's activity.
         device = dm.get_device(port)
@@ -115,10 +119,12 @@ def register(app, *, dm, requires_auth, requires_csrf, body: Callable[[], dict],
             return jsonify({"error": NO_BOARD}), 404
         return jsonify(arm_gate.view(device, time.monotonic()))
 
+    field_wiring.admitted_on_arrival(app, "api_arm_step", "stopped", admit)
+
     @app.route("/api/arm", methods=["POST"])
     @requires_auth
     @requires_csrf
-    def api_arm_step():
+    def api_arm_step(*, stopped=field_wiring.not_admitted):
         data = body()
         step = data.get("step")
         # Rate limits must never block a disarm.
@@ -145,6 +151,19 @@ def register(app, *, dm, requires_auth, requires_csrf, body: Callable[[], dict],
         if not arm_gate.supports_arm(device.firmware):
             known = resolve_protocol_name(device.firmware) is not None
             return jsonify({"error": NO_GATE if known else UNKNOWN_FIRMWARE}), 400
+        if step == "disarm":
+            dm.stop_asked(port)
+        stops = dm.stops_asked(port)
+        overtaken = ""
+
+        def refuse_write() -> bool:
+            nonlocal overtaken
+            if stopped():
+                overtaken = safety.STOPPED_FIRST.format("command")
+            elif dm.stops_asked(port) != stops:
+                overtaken = safety.STOPPED_BOARD.format(port, "command")
+            return bool(overtaken)
+
         with first_disarm(port) if step == "disarm" else nullcontext(True) as mine:
             if not mine:
                 return jsonify({"status": "already_disarming", "step": step,
@@ -153,7 +172,8 @@ def register(app, *, dm, requires_auth, requires_csrf, body: Callable[[], dict],
             stopping = Stop()
             try:
                 dm.send_text(port, line, origin=Origin.PERSON,
-                             stop=stopping if step == "disarm" else None)
+                             stop=stopping if step == "disarm" else None,
+                             unless=None if step == "disarm" else refuse_write)
             except PortGated:
                 status, said = gated(port)
                 if stopping.held:
@@ -162,6 +182,8 @@ def register(app, *, dm, requires_auth, requires_csrf, body: Callable[[], dict],
             except Exception as failure:  # noqa: BLE001 - the line may be on the wire
                 end = failed_write(failure)
                 if end is FailedWrite.REFUSED:
+                    if overtaken:
+                        return jsonify({"error": overtaken}), 409
                     # Only SendRefused is safe to quote. Other errors may include the code.
                     words = (str(failure) if isinstance(failure, SendRefused)
                              else REFUSED.format(port=port))

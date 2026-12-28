@@ -504,12 +504,26 @@ class CrossCommHub:
         Returns ``""`` when the command was written, a reason when it was refused, or
         ``RouteUncertain`` when the write raised and delivery cannot be known. This runs on a
         device's reader thread, so refusals and uncertain writes are logged, not raised.
+
+        A line that still waited for the port when a person asked for a stop there is refused,
+        unless it is a stop itself.
         """
+        from src.core import safety
+
+        stops, overtaken = self.dm.stops_asked(port), False
+
+        def refuse_write() -> bool:
+            nonlocal overtaken
+            overtaken = (self.dm.stops_asked(port) != stops
+                         and not safety.ends_something(command))
+            return overtaken
+
         try:
-            self.dm.send_text(port, command, origin=Origin.AUTOMATIC)
+            self.dm.send_text(port, command, origin=Origin.AUTOMATIC, unless=refuse_write)
         except SendRefused as refusal:
-            log.warning("send_to_port: %s", refusal)
-            return str(refusal)
+            why = safety.STOPPED_BOARD.format(port, "command") if overtaken else str(refusal)
+            log.warning("send_to_port: %s", why)
+            return why
         except Exception:
             log.exception("send_to_port %s raised; delivery is not known", port)
             return RouteUncertain(f"the write to {port} raised and may have reached the board")

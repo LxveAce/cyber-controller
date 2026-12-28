@@ -48,6 +48,8 @@ log = logging.getLogger(__name__)
 
 STOPPED_FIRST = ("STOP ALL was pressed before this {} could start. It was not started "
                  "and sent nothing.")
+STOPPED_BOARD = ("A stop for {} came while this {} was waiting for the port. It was not started "
+                 "and sent nothing.")
 
 #: No confirmation required.
 SAFE: str = ""

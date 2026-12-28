@@ -795,7 +795,7 @@ def create_app(
         body=lambda: _json_body(), audit=_audit,
         limited=lambda: not cmd_limiter.allow(_client_ip()),
         known_port=lambda port: _known_port(port), busy=flash_engine.is_port_busy,
-        gated=lambda port: _gated(port))
+        gated=lambda port: _gated(port), admit=lambda: field_ctx.admit())
 
     # Refresh the SAFE lamp on reports and link changes. Aging alone needs no event.
     lamp_told: dict = {}
@@ -3839,27 +3839,36 @@ def create_app(
         low. A survey's line is sent as a step of the run a person started, and a broadcast's as
         a line to several boards (*origin*). A line *bound* to a connection is written on that
         connection or not at all, and not when *unless*, asked under the port's write lock right
-        before the write, says so."""
+        before the write, says so. A person's stopping line goes ahead of what waits for the
+        port: a line that was waiting when a stop was asked for there is not sent."""
         if device_manager.gate(port) is not None:
             return _none_of_it_went(_gated(port))
         danger = _danger_of(command, port)
         if _needs_confirm(danger) and not confirmed:
             return _none_of_it_went((403, _confirm_body(
                 danger, command, "This command is dangerous. Confirm it to send it.", port)))
-        held = False
+        held = ""
+        ends = safety.ends_something(command)
+        if ends and origin is Origin.PERSON:
+            device_manager.stop_asked(port)
+        stops = device_manager.stops_asked(port)
 
         def refuse_write() -> bool:
             nonlocal held
             if unless is not None and unless():
                 return True
-            held = stopped is not None and stopped() and not safety.ends_something(command)
-            return held
+            if ends:
+                return False
+            if stopped is not None and stopped():
+                held = safety.STOPPED_FIRST.format("command")
+            elif device_manager.stops_asked(port) != stops:
+                held = safety.STOPPED_BOARD.format(port, "command")
+            return bool(held)
 
         try:
             # Every path through here starts at a person's own request.
             check = {"before_write": before_write} if before_write is not None else {}
-            if unless is not None or stopped is not None:
-                check["unless"] = refuse_write
+            check["unless"] = refuse_write
             presses = presses_in(command) if origin is Origin.PERSON else 0
             if presses:
                 result = device_manager.send(port, Presses(presses), origin=origin, bound=bound,
@@ -3877,7 +3886,7 @@ def create_app(
                 return _none_of_it_went(_gated(port))
             if end is FailedWrite.REFUSED:
                 if held:
-                    return 409, {"error": safety.STOPPED_FIRST.format("command"),
+                    return 409, {"error": held,
                                  "disposition": WriteDisposition.DEFINITELY_NOT_WRITTEN}
                 # Pre-write refusals identify the problem without exposing command text.
                 return 400, {"error": str(failure),

@@ -550,7 +550,7 @@ def test_a_refusal_of_the_device_layer_is_said_in_its_words(ws, waits, monkeypat
     board = ws.lxveos()
     ws.start()
 
-    def refuse(port, command, *, origin, bound=None, stop=None):
+    def refuse(port, command, *, origin, bound=None, stop=None, unless=None):
         raise dm_module.SendRefused(f"The device on {port} has no text command channel.")
     monkeypatch.setattr(ws.dm, "send_text", refuse)
 
@@ -598,7 +598,7 @@ MAY_HAVE_GONE = ("The app failed while sending to COM7. It cannot tell whether t
 
 
 def _refused_by_the_device_layer(ws, _board, monkeypatch):
-    def refuse(port, command, *, origin, bound=None, stop=None):
+    def refuse(port, command, *, origin, bound=None, stop=None, unless=None):
         raise dm_module.SendRefused(f"The device on {port} has no text command channel.")
     monkeypatch.setattr(ws.dm, "send_text", refuse)
 

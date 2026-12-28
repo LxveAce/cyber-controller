@@ -70,7 +70,8 @@ HEADER = {"X-CSRF-Token": TOKEN}
 PEER = Form("network", {}, peer="192.0.2.7")
 LAN = Form("open to network", {"host_shell_loopback": False})
 PLACES = (FORWARDED, BEHIND_A_PROXY, RELAYED, HEADERLESS, PEER, LAN)
-FIELD = {"api_command", "hostradio_sweep", "lora_send", "recon_start", "workspace.invoke"}
+FIELD = {"api_arm_step", "api_command", "hostradio_sweep", "lora_send", "recon_start",
+         "workspace.invoke"}
 
 
 def _block(name):
