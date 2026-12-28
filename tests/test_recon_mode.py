@@ -5,6 +5,7 @@ import subprocess
 import sys
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -587,6 +588,32 @@ def test_a_node_that_rejects_its_plan_is_refused_beside_one_that_runs(ctx, recon
     assert refused["reason"] == "The node refused its plan: country."
 
 
+@pytest.mark.parametrize("answer, reason", [
+    ("err", "The node refused its start."), ("unsent", "The start was not sent to the node.")])
+def test_a_node_whose_start_fails_is_refused_beside_one_that_runs(ctx, recon, answer, reason):
+    from tests.test_qm_run import Ticket
+    ctx.links.answers[OTHER_NODE, "START"] = Ticket(answer, "busy")
+    ctx.nodes(NODE, OTHER_NODE)
+    recon.start(Plan(nodes=(NODE, OTHER_NODE), scan={"country": "US"}))
+    reaches(recon, f"node:{NODE}", "running")
+    assert reaches(recon, f"node:{OTHER_NODE}", "refused")["reason"] == reason
+
+
+def test_a_refused_node_that_takes_a_later_plan_runs(ctx, recon):
+    from tests.test_qm_run import Ticket
+    ctx.links.answers[OTHER_NODE, "PLAN"] = Ticket("err", "country")
+    ctx.nodes(NODE, OTHER_NODE)
+    recon.start(Plan(nodes=(NODE, OTHER_NODE), scan={"country": "US"}))
+    reaches(recon, f"node:{OTHER_NODE}", "refused")
+    ctx.links.unplugged.add(OTHER_NODE)
+    looked(recon)
+    assert held(recon)[f"node:{OTHER_NODE}"]["state"] == "refused"
+    del ctx.links.answers[OTHER_NODE, "PLAN"]
+    ctx.links.unplugged.clear()
+    ctx.services["node_registry"].set_plan_state(OTHER_NODE, 0, "accepted")
+    reaches(recon, f"node:{OTHER_NODE}", "running")
+
+
 def test_a_node_that_does_not_confirm_is_asked_by_its_health(ctx, recon):
     from tests.test_qm_run import Ticket
     ctx.links.answers[NODE, "STOP"] = Ticket("unanswered")
@@ -629,6 +656,52 @@ def test_one_refused_radio_takes_the_other_two_with_it(ctx, recon):
     assert rows["wifi"]["state"] == "refused"
     assert rows["wifi"]["reason"] == rows["ble"]["reason"] == "Bluetooth LE is switched off."
     assert rows["board:COM7"]["state"] == "running"
+
+
+def looked(recon):
+    """Wait for two whole looks at the inputs."""
+    survey, looks = recon._survey, []
+    settle = recon._settle
+    recon._settle = lambda *args: (settle(*args), looks.append(args))
+    until(lambda: len(looks) > 2 * len(survey.sources))
+    recon._settle = settle
+
+
+def test_an_input_that_refused_is_never_lost(ctx, recon):
+    ctx.radios.bluetooth = False
+    recon.start(Plan(hostradio={"wifi": True, "ble": True, "deep_scan": False}, boards=("COM7",),
+                     detectors=("COM9",)))
+    reaches(recon, "wifi", "refused")
+    looked(recon)
+    rows = held(recon)
+    for id, reason in (("wifi", "Bluetooth LE is switched off."), ("ble", "Bluetooth LE is switched off."),
+                       ("detector:COM9", "COM9 is not connected as a detector.")):
+        assert (rows[id]["state"], rows[id]["reason"], rows[id]["lost_at"]) == ("refused", reason, None)
+
+
+def test_a_refused_radio_does_not_take_the_reports_of_another_session(ctx, recon):
+    assert ctx.services["hostradio"].start("drive", {"wifi": False, "ble": True})["ok"]
+    recon.start(Plan(hostradio={"wifi": False, "ble": True, "deep_scan": False}, boards=("COM7",)))
+    assert reaches(recon, "ble", "refused")["reason"] == "Host radio is in use."
+    looked(recon)
+    ctx.hub.publish("observation", sighting(1, "host_ble", "default"))
+    ctx.hub.publish("observation", sighting(2, "board", "COM7"))
+    until(lambda: held(recon)["board:COM7"]["reports"] == 1)
+    assert (held(recon)["ble"]["state"], held(recon)["ble"]["reports"]) == ("refused", 0)
+
+
+def test_a_transport_stays_when_its_last_device_leaves_the_list(ctx, recon, monkeypatch):
+    table = engine.BoundedTable
+    monkeypatch.setattr(engine, "BoundedTable", lambda size, first: table(2, first))
+    recon.start(BOARD)
+    survey = recon._survey
+    recon._consider(survey, considered(0))
+    for number in (1, 2):
+        recon._consider(survey, replace(considered(number), transport="wifi"))
+
+    state = recon.state()
+    assert state["retired"] == 1 and state["distinct"] == {"ble": 1, "wifi": 2}
+    assert state["transports"] == {"ble": {"listed": 0, "flagged": 0}, "wifi": {"listed": 2, "flagged": 0}}
 
 
 def test_a_report_from_an_input_not_chosen_is_not_counted(ctx, recon):

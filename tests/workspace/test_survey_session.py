@@ -35,6 +35,7 @@ from src.core.qmnode.run import ScannerRun
 from src.core.target_ingest import TargetIngestor
 from src.models.device import Device
 from src.protocols.dragon_detector import NAME, DragonDetectorProtocol
+from src.ui.web import gate_api
 from src.ui.web.workspace.kit.decisions import Decisions
 from tests.survey_rig import NODE, OTHER_NODE, SPARE, NodeLinks, Radios, until
 from tests.test_qm_run import Ticket, real_registry
@@ -918,6 +919,90 @@ def test_stop_works_from_a_stale_tab_and_tells_a_remote_viewer_little(desk):
     assert desk.ask(STOP, revision=99).status_code == 200
     assert not desk.engine.running()
     assert desk.ask(STOP).json["error"] == "No survey is running."
+
+
+def test_a_locked_gate_shows_an_input_by_name_without_its_address_or_serial(desk, monkeypatch):
+    desk.nodes(NODE, OTHER_NODE)
+    desk.radios.adapters[1] = dict(SPARE, interface="wlx001122334455", label="")
+    ports = ["/dev/cu.usbserial-SER12345", "/dev/cu.usbmodemSER67890"]
+    for port in ports:
+        desk.plug(port)
+    desk.field.device_manager._devices[ports[1]].serial_number = "ser67890"
+    desk.plug("/dev/cu.Feather-SER24680")
+    desk.field.device_manager._devices["/dev/cu.Feather-SER24680"].serial_number = "SER24680"
+    private = (NODE, OTHER_NODE, "001122334455", "SER12345", "SER67890", "SER24680")
+    with monkeypatch.context() as locked:
+        desk.start(deepScan=True, scanners=True, boards=["USB-A", *ports])
+        until(lambda: desk.rows()["deep_scan"]["state"] == "Running", every=0.1)
+        assert all(word in json.dumps(desk.read()) for word in private)
+        locked.setattr(gate_api, "state", lambda: {"locked": True})
+        page = bench.Bench(desk.client, "evidence")
+        for reply in (page.send(STATE), page.send(RADIOS), page.send(STOP), page.send(STATE)):
+            assert reply.state == "done"
+            assert not [word for word in private if word.lower() in json.dumps(reply.result).lower()]
+            if "inputs" in reply.result and isinstance(reply.result["inputs"][0], dict):
+                names = [row["input"] for row in reply.result["inputs"]]
+                assert {"USB-A", "/dev/cu.usbserial-(hidden)", "/dev/cu.usbmodem(hidden)",
+                        "scanner node 1", "scanner node 2"} <= set(names)
+                ids = [row["id"] for row in reply.result["inputs"]]
+                assert len(set(ids)) == len(ids)
+    assert f"node:{NODE}" in desk.rows()
+
+
+@pytest.mark.parametrize("port, serial, name", [
+    ("/dev/cu.Feather-SER67890", "ser67890", "/dev/cu.Feather-(hidden)"),
+    ("/dev/cu.usbmodemSER67890", "", "/dev/cu.usbmodem(hidden)"),
+    ("/dev/cu.wchusbserialSER67890", "", "/dev/cu.wchusbserial(hidden)"),
+    ("/dev/serial/by-id/usb-Lab_SER67890-if00", "", "/dev/serial/by-id/(hidden)")])
+def test_a_locked_gate_shows_no_serial_of_a_board_that_left_the_app(desk, monkeypatch, port, serial, name):
+    desk.plug(port)
+    devices = desk.field.device_manager._devices
+    devices[port].serial_number = serial
+    desk.start(boards=["USB-A", port])
+    del devices[port]
+    desk.reaches(f"board:{port}", "Lost")
+    with monkeypatch.context() as locked:
+        locked.setattr(gate_api, "state", lambda: {"locked": True})
+        page = bench.Bench(desk.client, "evidence")
+        for reply in (page.send(STATE), page.send(STOP), page.send(STATE)):
+            assert "ser67890" not in json.dumps(reply.result).lower()
+        assert name in [row["input"] for row in reply.result["inputs"]]
+
+
+def test_a_locked_gate_shows_no_serial_of_a_board_whose_start_was_refused(desk, monkeypatch):
+    port = "/dev/cu.Feather-SER67890"
+    desk.plug(port)
+    devices = desk.field.device_manager._devices
+    devices[port].serial_number = "ser67890"
+    with patch.object(desk.boards, "start", lambda *args: {"reason": f"{port} is not connected."}):
+        assert desk.bench.send(START, **form(boards=[port])).state == "refused"
+    del devices[port]
+    assert port in desk.read()["says"]
+    with monkeypatch.context() as locked:
+        locked.setattr(gate_api, "state", lambda: {"locked": True})
+        says = bench.Bench(desk.client, "evidence").send(STATE).result["says"]
+    assert "/dev/cu.Feather-(hidden) is not connected." in says
+
+
+def test_a_locked_gate_shows_no_address_in_the_status(desk, monkeypatch):
+    desk.nodes(NODE, OTHER_NODE)
+    desk.start(scanners=True)
+    desk.links.unplugged.update((NODE, OTHER_NODE))
+    until(lambda: f"Waiting for scanner node {NODE}, scanner node {OTHER_NODE} to" in desk.read()["says"],
+          every=0.1)
+    with monkeypatch.context() as locked:
+        locked.setattr(gate_api, "state", lambda: {"locked": True})
+        says = bench.Bench(desk.client, "evidence").send(STATE).result["says"]
+    assert "Waiting for scanner node 1, scanner node 2 to come back." in says
+
+
+def test_a_transport_whose_devices_left_the_list_keeps_its_count(desk):
+    desk.start(**BOARD)
+    desk.hear(1)
+    until(lambda: desk.engine.state()["devices"] == 1)
+    desk.engine._survey.rows = engine.BoundedTable(2, engine._retire_first)
+    row, = desk.read()["transports"]
+    assert (row["transport"], row["distinct"], row["listed"]) == ("Bluetooth", "1", 0)
 
 
 def test_stop_all_ends_a_survey_and_a_start_after_it_is_refused(desk):

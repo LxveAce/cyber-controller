@@ -1,9 +1,10 @@
 """Start, watch and stop a survey of what this computer's inputs hear."""
 
 import json
+import re
 import sys
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from hashlib import sha256
 from typing import Annotated
@@ -57,6 +58,13 @@ NONE = {"board": ("Boards", "No board with a report feed is connected. Connect o
 STATES = {"starting": "Starting", "running": "Running", "refused": "Refused", "lost": "Lost",
           "released": "Released", "unconfirmed": "Not confirmed"}
 TRANSPORTS = {"wifi": "Wi-Fi", "ble": "Bluetooth", "dragon": "Detector"}
+
+
+# A MAC address, also as Linux writes it into an adapter's name, and the serial number that a
+# system writes into the name of a port.
+_PRIVATE = (r"(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}|[0-9a-f]{12}(?![0-9a-f])"
+            r"|(?<=/by-id/)[^\s,;]*[^\s,;.]|(?<=usbmodem)[\w-]+|(?<=usbserial-)[\w-]+"
+            r"|(?<=usbserial)\w+")
 
 
 @dataclass(frozen=True)
@@ -219,6 +227,28 @@ def _asks_gpsd(field, settings):
     # The first question of a survey starts the reader that the settings name.
     source = settings.get("gps", {}).get("source", "auto") if mode == "idle" else mode
     return source in ("auto", "gpsd")
+
+
+def _names_only(call, inputs=()):
+    """What a text of this panel says to this person. A locked gate leaves a viewer, who may see
+    an input's name but no address or serial number that it holds."""
+    if call.access.role == "operator":
+        return str
+    field = call.services.field
+    registry, _ = _loaded(field, "node_registry")
+    nodes = {row["key"] for row in inputs if row["kind"] == "node"}
+    if registry is not None:
+        nodes.update(node.id for node in registry.snapshot())
+    survey = field.service("recon")
+    serials = {device.serial_number for device in field.device_manager.list_connected()}
+    if survey is not None:
+        serials |= survey.serials()
+    # A shorter one could stand in any time or count.
+    said = {serial.lower(): "(hidden)" for serial in serials if len(serial) > 5}
+    said |= {node.lower(): str(number) for number, node in enumerate(sorted(nodes), 1)}
+    known = sorted(map(re.escape, said), key=len, reverse=True)
+    private = re.compile("|".join((*known, _PRIVATE)), re.IGNORECASE)
+    return lambda text: private.sub(lambda found: said.get(found[0].lower(), "(hidden)"), text)
 
 
 # The start.
@@ -410,7 +440,8 @@ def stop(call, request: Empty) -> Stopped:
     lines = [] if not call.access.capabilities.get("local") else [
         f"{row['input']}: " + ". ".join(filter(None, (STATES[row["state"]], row["reason"])))
         for row in said["inputs"]]
-    return Stopped(says, [line if line.endswith(".") else line + "." for line in lines])
+    shown = _names_only(call, survey.state()["inputs"])
+    return Stopped(says, [shown(line if line.endswith(".") else line + ".") for line in lines])
 
 
 @recon.query("surveySession.radios", label="Check radios", menu=VIEW, context=CONTEXT, needs=LOCAL)
@@ -426,7 +457,7 @@ def radios(call, request: Empty) -> Checked:
         host.adapters(refresh=True)
     at, rows = host.cached_adapters()
     found = _adapters(rows) or wifi_inventory.missing_reason()
-    return Checked(f"Checked at {_clock(at)} UTC. {found}")
+    return Checked(_names_only(call)(f"Checked at {_clock(at)} UTC. {found}"))
 
 
 # The page.
@@ -665,6 +696,10 @@ def read(call, request: Empty) -> Reply[Survey]:
     state = survey.state()
     counts = Counts(state["observations"], state["alerts"], state["lost"], state["unread"],
                     state["unaddressed"], state["retired"])
-    return Reply(Survey(_says(state), _input_rows(field, state), list(_transports(state)), counts,
+    shown, rows = _names_only(call, state["inputs"]), _input_rows(field, state)
+    if call.access.role != "operator":
+        rows = [replace(row, id=str(number), input=shown(row.input), note=shown(row.note))
+                for number, row in enumerate(rows)]
+    return Reply(Survey(shown(_says(state)), rows, list(_transports(state)), counts,
                         log_state(state), _rules(field, state, drive.state()["position"])),
                  again=2, expires=10)

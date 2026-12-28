@@ -369,8 +369,13 @@ class _Nodes(_Source):
         plan = node.get("plan_state") or ""
         if plan.startswith("rejected:"):
             return _Look("refused", f"The node refused its plan: {plan.partition(':')[2]}.")
-        if node.get("run_state") == "run":
+        run = node.get("run_state")
+        if run == "run":
             return _Look("running")
+        if run == "err":
+            return _Look("refused", "The node refused its start.")
+        if run == "unsent":
+            return _Look("refused", "The start was not sent to the node.")
         return _Look("starting", "The node has not confirmed its start.")
 
     def stop(self):
@@ -481,6 +486,7 @@ class _Survey:
         self.salt = token_bytes(32)
         self.seen: dict[str, set] = {}
         self.distinct: dict[str, int] = {}
+        self.transports: set[str] = set()
 
     def owner(self, sources):
         for ref in sources:
@@ -516,6 +522,7 @@ class ReconMode:
         self._changed = threading.Condition(self._lock)
         self._survey: _Survey | None = None
         self._refused = None
+        self._serials: set[str] = set()
         self._last_stem = ""
         self._stem_suffix = 0
         self._closed = False
@@ -552,6 +559,9 @@ class ReconMode:
             return _no("Stop and save the drive before starting Recon.")
         loaded = self._ctx.load_settings()
         settings = loaded.get("alerts", {}) if isinstance(loaded, dict) else {}
+        ports = {*plan.boards, *plan.detectors}
+        serials = {device.serial_number for device in self._ctx.device_manager.list_connected()
+                   if device.port in ports} if ports else set()
         with self._changed:
             if self._closed:
                 return _no("The application is closing.")
@@ -564,6 +574,7 @@ class ReconMode:
             # STOP ALL tells a survey that is there. This one is not there yet.
             if stopped():
                 return _no(safety.STOPPED_FIRST.format("survey"))
+            self._serials |= serials
             survey.worker = threading.Thread(target=self._run, args=(survey,),
                                              name="recon-survey", daemon=True)
             survey.worker.start()
@@ -621,6 +632,10 @@ class ReconMode:
         with self._changed:
             now = time.time()
             for entry, look in looks.items():
+                # What refused never ran, so it is not lost, and what another session runs is not
+                # this survey's. Only a node is sent its plan and start again.
+                if entry.state == "refused" and (entry.kind != "node" or look.state == "lost"):
+                    continue
                 if look.state == "lost" and entry.state != "lost":
                     entry.lost_at, entry.back_at = now, None
                 elif look.state == "running":
@@ -812,6 +827,7 @@ class ReconMode:
         transport, address, heard_at, receiver = (
             report.transport, report.address, report.heard_at, report.receiver)
         with self._lock:
+            survey.transports.add(transport)
             if transport != "dragon":
                 survey.count_address(report)
             key = (transport, report.address_type, address)
@@ -919,9 +935,9 @@ class ReconMode:
             rows = survey.rows.rows()
             now = time.time()
             live = survey.state in LIVE
-            transports = {}
+            transports = {key: {"listed": 0, "flagged": 0} for key in sorted(survey.transports)}
             for row in rows:
-                held = transports.setdefault(row["transport"], {"listed": 0, "flagged": 0})
+                held = transports[row["transport"]]
                 held["listed"] += 1
                 held["flagged"] += row["flagged"]
             return {
@@ -974,6 +990,12 @@ class ReconMode:
 
     def _rows(self):
         return self._survey.rows.rows() if self._survey is not None else []
+
+    def serials(self) -> frozenset[str]:
+        """The serial numbers of the boards given to a survey since the app started, for a view
+        that must hide them. A board can leave the app while its port still stands here."""
+        with self._lock:
+            return frozenset(self._serials)
 
     def running(self) -> bool:
         """Whether a survey is on, from its admission until the last input has answered. Takes
