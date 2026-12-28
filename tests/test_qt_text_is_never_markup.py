@@ -411,6 +411,37 @@ def test_every_entry_says_why_in_words_the_list_knows():
     assert {entry[3] for entry in KNOWN} <= {APP_OWN, *KINDS.values()}
 
 
+def _shows_a_port(text: str) -> bool:
+    return any(isinstance(node, (ast.Name, ast.Attribute)) and _name(node).strip("_") == "port"
+               or isinstance(node, ast.Constant) and node.value == "port"
+               for node in ast.walk(ast.parse(text, mode="eval")))
+
+
+def misattributed(known) -> list[tuple]:
+    """The entries that show a port under a reason that is false. A port's name is given by the
+    board, the system or the person, so it is never the app's own words."""
+    true = {KINDS["BOARD"], KINDS["ERROR"], KINDS["TYPED"]}
+    return [entry for entry in known if _shows_a_port(entry[2]) and entry[3] not in true]
+
+
+def test_a_port_is_text_from_a_board_wherever_it_is_shown():
+    assert misattributed(KNOWN) == []
+
+
+@pytest.mark.parametrize("value", ["port", "self._port", "device.port", "row['port']",
+                                   "row.get('port', '')", "f'Port {port} is busy'",
+                                   "'Port ' + str(port)"])
+def test_a_port_called_the_apps_own_words_is_named(value):
+    false = [(TAB, "T.f", value, why) for why in (APP_OWN, KINDS["AIR"], KINDS["TOOL"])]
+    true = [(TAB, "T.f", value, KINDS[why]) for why in ("BOARD", "ERROR", "TYPED")]
+
+    assert misattributed(false + true) == false
+
+
+def test_a_value_that_shows_no_port_keeps_its_reason():
+    assert misattributed([(TAB, "T.f", "report", APP_OWN), (TAB, "T.f", "'port 1'", APP_OWN)]) == []
+
+
 #: The files of the packaging that name a module to start.
 PACKAGING = ("pyproject.toml", "build.py")
 
