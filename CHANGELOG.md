@@ -60,6 +60,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - See kept downloads in Firmware > Files, remove a build or check for updates. You can see which firmware will be checked before the app asks GitHub.
 - In Devices > Scanner nodes, identify or restart a board, stop a wired board immediately, manage radio hub pairing and check a local firmware folder.
 - In Tools > Settings > Safety, review when commands ask first, how boards connect and whether new macros are encrypted.
+- Identify a CYD display in Firmware > Jobs or follow the link from Files. Detection overwrites the board's firmware. Install working firmware again separately.
 
 ### Changed
 
