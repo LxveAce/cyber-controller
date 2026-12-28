@@ -356,6 +356,30 @@ def test_a_closed_shell_s_end_is_not_told_after_the_next_one_opened(older, held_
     assert _events(older.sio) == [OPEN, SHUT, OPEN]
 
 
+def test_a_close_that_ends_late_says_nothing_of_the_next_shell(older, monkeypatch):
+    kill = host_shell.HostShellSession.kill
+    reached, go_on = threading.Event(), threading.Event()
+
+    def slow_at_first(session):
+        if not reached.is_set():
+            reached.set()
+            assert go_on.wait(5)
+        kill(session)
+
+    monkeypatch.setattr(host_shell.HostShellSession, "kill", slow_at_first)
+    older.sio.emit("host_shell_open")
+    late = threading.Thread(target=older.sio.emit, args=("host_shell_close",), daemon=True)
+    late.start()
+    assert reached.wait(5)
+    older.sio.emit("host_shell_close")
+    older.sio.emit("host_shell_open")
+    go_on.set()
+    _done([late])
+    assert older.started[1].poll() is None
+    assert [event for event in _events(older.sio) if event[0] == "host_shell_status"] == [
+        OPEN, SHUT, OPEN]
+
+
 def test_a_page_found_gone_as_its_shell_speaks_holds_up_no_other(older, monkeypatch):
     """Engine.IO runs the disconnect on the thread whose send finds the page gone."""
     older.sio.emit("host_shell_open")
