@@ -10,4 +10,5 @@ DECLARED = (
     "problemreport", "boardfiles", "meshradio", "usb_listener", "flippercare", "orbiccare", "logimport", "receiverprograms",
     "listen_watch",
     "survey_session", "recon_history",
+    "board_gate",
 )

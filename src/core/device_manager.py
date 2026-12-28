@@ -360,6 +360,10 @@ class Uncertain(WriteResult):
     cause: BaseException | None = None
 
 
+#: How a person gets a board's prompt back without spending a try, and what that risks.
+RESET_BOARD = (
+    "Press the board's reset button: its prompt comes back and no try is used. If it has an "
+    "arming switch, leave that armed, or the board erases itself as it starts.")
 #: Why nothing was sent to a board whose Dead Man's Switch gate is in doubt (``GateWatch.doubt``).
 GATE_IN_DOUBT = IN_DOUBT + " " + TAKEN_AWAY
 #: A gate that is up with no prompt the app read on the link as it is: what the app knows of it,
@@ -491,9 +495,14 @@ def _erase_refusal(port: str, *, relay: bool = False) -> SendRefused:
         "because it would erase the board. Restart the board to get its unlock prompt back.")
 
 
-def _not_showing_refusal(port: str, *, relay: bool = False) -> SendRefused:
+def _not_showing_refusal(port: str, *, relay: bool = False,
+                         unseen: bool = False) -> SendRefused:
+    """*unseen* is for a gate the app knows from a refusal alone: the board waits there."""
     if relay:
         return SendRefused(RELAY_NOT_SHOWING.format(port=port))
+    if unseen:
+        return SendRefused(f"{port} refused a line as a wrong password, but the app has not seen "
+                           f"its prompt, so the password was not sent. {RESET_BOARD}")
     return SendRefused(f"{port} is not waiting at a Dead Man's Switch prompt.")
 
 
@@ -2163,7 +2172,9 @@ class DeviceManager:
                 raise SendRefused(GATE_MASK_UNCERTAIN.format(port=wire.watch.port)) from None
             if wire.watch.awaiting_link_prompt:
                 raise SendRefused(GATE_LINK_CHANGED.format(port=wire.watch.port)) from None
-            raise _not_showing_refusal(port, relay=wire.watch.relay) from None
+            raise _not_showing_refusal(
+                port, relay=wire.watch.relay,
+                unseen=wire.watch.gated and not wire.watch.prompt) from None
         except EraseAsked:
             raise _erase_refusal(port, relay=wire.watch.relay) from None
         except Exception as failure:

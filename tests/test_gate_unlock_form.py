@@ -369,6 +369,22 @@ def test_the_manager_writes_nothing_to_a_board_that_asks_to_confirm_an_erase(plu
     assert manager.gate("SIM1").erase_asked is True
 
 
+def test_a_gate_known_from_a_refusal_alone_is_not_said_to_be_away(plug):
+    manager, conn, _behind = plug("hunter2")
+    conn.typed(b"help\n")
+    manager._wires["SIM1"].watch.prompt = ""
+
+    with pytest.raises(SendRefused) as refused:
+        unlock(manager, "hunter2")
+
+    assert str(refused.value) == (
+        "SIM1 refused a line as a wrong password, but the app has not seen its prompt, so the "
+        "password was not sent. Press the board's reset button: its prompt comes back and no try "
+        "is used. If it has an arming switch, leave that armed, or the board erases itself as it "
+        "starts.")
+    assert conn.written == [] and conn.board.attempts_spent == 1
+
+
 def test_a_wipe_typed_in_the_terminal_before_the_gate_was_known_stops_at_the_question(plug):
     # The board booted before the port opened, so the app never saw the prompt and the port is
     # not gated. A person can type anything into it.

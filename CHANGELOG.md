@@ -18,6 +18,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 - In Analyze > Evidence, tick the inputs of a Recon survey: this computer's Wi-Fi, Bluetooth and deep scan, each board, each detector and the ready scanner nodes. The table shows how fast each one reports, which one was lost and when it came back. Stop after a set time, by hand or with STOP ALL. A Recon log keeps addresses and names only if you ask for it.
 - Analyze > Evidence > Recon history lists the log of every survey, when it ended and why. Open one to read it from the newest entry back, and save up to 16 MiB of it as JSON lines or CSV. Addresses, names, makers, places and evidence are left out unless you tick them, and are not shown while the app is locked.
+- In Devices > Inventory, unlock a board that waits at its password prompt. The review says how many tries are left, and one review sends one password.
 - Firmware Jobs shows masked tool output for the selected job. Find a line, pause scrolling or save the log with its verdict.
 
 - In Devices > Receivers, review a completed clock measurement in Receiver diagnostics, even after leaving the page. Measuring leaves the correction unchanged. Choose Replace correction and confirm to save it.

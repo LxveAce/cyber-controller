@@ -308,6 +308,13 @@ class GateWatch:
         with self._changed:
             return self._await_link_prompt
 
+    @property
+    def password_sent(self) -> bool:
+        """Whether a password went out on this connection. It is masked in what the board
+        prints since."""
+        with self._changed:
+            return bool(self._echoes)
+
     def redact_text(self, line: str) -> str:
         """Mask retained password echoes without treating decoded text as a gate line."""
         with self._changed:
