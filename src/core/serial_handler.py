@@ -1721,7 +1721,7 @@ class SerialConnection:
                         ManagedSerialUnavailable("Managed serial changed before write"),
                         NotSentReason.CHANGED, self._changed_under_it(), transaction.requested)
 
-            self.dtr_at_write = self.dtr_taken
+            self.dtr_at_write = self._dtr_set == (serial_handle, True)
             # The marker precedes the helper call. A control exception before actual adapter entry
             # is conservatively uncertain; the call opcode remains protected by this ``with`` so an
             # exception escaping any nested helper header still releases the non-reentrant lock.

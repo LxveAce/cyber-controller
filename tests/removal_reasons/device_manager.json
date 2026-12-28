@@ -1,0 +1,4 @@
+{"src/core/device_manager.py": {"DeviceManager._record_ended_stops": {
+    "reason": "WORKING_STATE", "counts": {"pop(0)": 1},
+    "why": "A stop this thread has sent leaves its list as its outcome goes to the activity log."
+}}}
