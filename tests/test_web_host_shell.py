@@ -252,7 +252,7 @@ def older(monkeypatch):
         return _sio(app, socketio, token, c)
 
     sio = page()
-    yield SimpleNamespace(started=started, socketio=socketio, sio=sio, page=page)
+    yield SimpleNamespace(app=app, started=started, socketio=socketio, sio=sio, page=page)
     for process in started:
         process.stubborn = False
         process.closes_its_output()
@@ -319,6 +319,23 @@ def test_an_ended_shell_says_nothing_once_the_socket_has_another(older):
     assert not any("late" in data.get("text", "") for _, data in heard)
 
 
+@pytest.fixture
+def held_end(monkeypatch):
+    """Holds a shell's end between its mark and its words, until go_on is set."""
+    words = host_shell.exit_words
+    end = SimpleNamespace(threads=[], reached=threading.Event(), go_on=threading.Event())
+
+    def held(*args, **options):
+        end.threads.append(threading.current_thread())
+        end.reached.set()
+        assert end.go_on.wait(5)
+        return words(*args, **options)
+
+    monkeypatch.setattr(host_shell, "exit_words", held)
+    yield end
+    end.go_on.set()
+
+
 def test_the_end_of_a_shell_that_ends_at_once_never_comes_before_its_opening(older, monkeypatch):
     said, told = [], threading.Event()
     send = older.socketio.emit
@@ -338,42 +355,34 @@ def test_the_end_of_a_shell_that_ends_at_once_never_comes_before_its_opening(old
     assert _status(said) == [OPEN, ("host_shell_status", {"open": False, "code": 0})]
 
 
-def test_a_shell_that_ended_before_the_answer_is_never_called_open(older, monkeypatch):
+def test_a_shell_that_ended_before_the_answer_is_never_called_open(older, monkeypatch, held_end):
     begin = host_shell.HostShellSession.start
 
     def over_at_once(session):
         begin(session)
         older.started[0].leaves(3)
-        _done(_readers())
+        assert held_end.reached.wait(5)
 
     with monkeypatch.context() as during:
         during.setattr(host_shell.HostShellSession, "start", over_at_once)
         older.sio.emit("host_shell_open")
-    heard = _events(older.sio)
-    assert OPEN not in heard
-    assert ("host_shell_output", {"text": "\r\n[host shell exited (code 3)]\r\n"}) in heard
+    held_end.go_on.set()
+    _done(held_end.threads)
+    assert _events(older.sio) == [
+        ("host_shell_status", {"open": False}),
+        ("host_shell_output", {"text": "\r\n[host shell exited (code 3)]\r\n"}),
+        ("host_shell_status", {"open": False, "code": 3})]
     older.sio.emit("host_shell_open")
     assert _events(older.sio) == [OPEN]
 
 
-def test_a_closed_shell_s_end_is_not_told_after_the_next_one_opened(older, monkeypatch):
-    words = host_shell.exit_words
-    ends, go_on = [], threading.Event()
-
-    def held(*args, **options):
-        ends.append(threading.current_thread())
-        assert go_on.wait(5)
-        return words(*args, **options)
-
-    monkeypatch.setattr(host_shell, "exit_words", held)
+def test_a_closed_shell_s_end_is_not_told_after_the_next_one_opened(older, held_end):
     older.sio.emit("host_shell_open")
     older.sio.emit("host_shell_close")
-    until = time.time() + 5
-    while not ends and time.time() < until:
-        time.sleep(0.01)
+    assert held_end.reached.wait(5)
     older.sio.emit("host_shell_open")
-    go_on.set()
-    _done(ends)
+    held_end.go_on.set()
+    _done(held_end.threads)
     assert _events(older.sio) == [OPEN, ("host_shell_status", {"open": False}), OPEN]
 
 
@@ -382,7 +391,13 @@ def test_a_page_found_gone_as_its_shell_speaks_holds_up_no_other(older, monkeypa
     older.sio.emit("host_shell_open")
     reader = _readers()
     other = older.page()
-    opens = threading.Thread(target=other.emit, args=("host_shell_open",), daemon=True)
+
+    def asks_and_opens():
+        with older.app.test_request_context(environ_base={"REMOTE_ADDR": "127.0.0.1"}):
+            assert older.app.extensions["cc_host_shell"].state("another") is False
+        other.emit("host_shell_open")
+
+    opens = threading.Thread(target=asks_and_opens, daemon=True)
     send = older.socketio.emit
 
     def finds_it_gone(event, data=None, **where):
