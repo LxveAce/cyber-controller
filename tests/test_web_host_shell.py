@@ -204,8 +204,28 @@ def test_an_ended_shell_whose_process_lives_on_is_ended_too(monkeypatch):
     sio = _sio(app, socketio, token, c)
     sio.emit("host_shell_open")
     _events(sio)
-    started[0]._output.put(b"")  # The program closes its output and goes on.
+    started[0].closes_its_output()
     heard = _events(sio, lambda events: any(name == "host_shell_status" for name, _ in events))
     assert ("host_shell_status", {"open": False, "code": None}) in heard
     assert started[0].poll() is not None
+    sio.disconnect()
+
+
+def test_an_end_is_told_although_the_process_will_not_go(monkeypatch):
+    monkeypatch.setenv("CC_WEB_HOST_SHELL", "1")
+    started = stand_in(monkeypatch)
+    app, socketio = _make(loopback=True)
+    c, token = _http(app)
+    sio = _sio(app, socketio, token, c)
+    sio.emit("host_shell_open")
+    _events(sio)
+    started[0].stubborn = True
+    started[0].closes_its_output()
+    ended = ("host_shell_status", {"open": False, "code": None})
+    assert ended in _events(sio, lambda events: ended in events)
+    sio.emit("host_shell_input", {"data": "echo late\n"})
+    late = ("host_shell_output", {"text": "[host shell not open]\r\n"})
+    assert late in _events(sio, lambda events: late in events)
+    assert started[0].typed == b""
+    started[0].stubborn = False
     sio.disconnect()

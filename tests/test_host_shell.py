@@ -198,6 +198,34 @@ def test_a_shell_that_stops_reading_can_still_be_ended(monkeypatch):
     assert wrote == [Wrote.UNCERTAIN]
 
 
+def test_a_line_that_waited_is_judged_again_before_it_is_written(monkeypatch):
+    started = stand_in(monkeypatch)
+    sess = HostShellSession(lambda _text: None)
+    sess.start()
+    shell, = started
+    writing, go_on = threading.Event(), threading.Event()
+    whole, allowed, wrote = shell.stdin.write, [True], []
+
+    def slow(data):
+        writing.set()
+        go_on.wait(10)
+        return whole(data)
+
+    shell.stdin.write = slow
+    first = threading.Thread(target=lambda: wrote.append(sess.send_line("first")))
+    first.start()
+    assert writing.wait(5)
+    second = threading.Thread(target=lambda: wrote.append(
+        sess.send_line("second", still=lambda: allowed[0])))
+    second.start()
+    allowed[0] = False
+    go_on.set()
+    first.join(5)
+    second.join(5)
+    assert wrote == [Wrote.WRITTEN, Wrote.CLOSED] and shell.lines == ["first"]
+    sess.kill()
+
+
 @pytest.mark.parametrize("told", [True, False])
 def test_the_end_is_told_once_as_a_code_or_as_words(monkeypatch, told):
     started = stand_in(monkeypatch)

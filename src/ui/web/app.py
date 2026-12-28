@@ -5331,13 +5331,19 @@ def create_app(
                 socketio.emit("host_shell_output", {"text": text, **named}, to=sid)
 
             def ended(code: int | None) -> None:
-                _close_host_shell(sid, expected_session=sess)
+                with _host_shells_lock:
+                    shell.ended = True
+                try:
+                    _close_host_shell(sid, expected_session=sess)
+                except Exception:  # noqa: BLE001 -- the page is told of the end all the same
+                    log.exception("The host shell's process outlived its output")
                 # The words carry no binding: a page that has one is told by the status.
                 socketio.emit("host_shell_output", {"text": host_shell.exit_words(code)}, to=sid)
                 socketio.emit("host_shell_status", {"open": False, "code": code, **named}, to=sid)
 
             sess = host_shell.HostShellSession(said, on_exit=ended)
-            _host_shells[sid] = SimpleNamespace(session=sess, binding=binding, owner=owner)
+            shell = SimpleNamespace(session=sess, binding=binding, owner=owner, ended=False)
+            _host_shells[sid] = shell
             _host_shell_starting.add(sid)
 
         def _start_host_shell(sid: str) -> bool:
@@ -5369,30 +5375,36 @@ def create_app(
             if not gate_api.made_here(behind_proxy):
                 abort(403, description=gate_api.only_here("The host shell opens", behind_proxy))
 
-        def _shell_owner() -> tuple:
-            return tuple(session.get(key) for key in ("user", "cred_gen", "csrf"))
+        def _shell_owner(signed_in=session) -> tuple:
+            return tuple(signed_in.get(key) for key in ("user", "cred_gen", "csrf"))
 
         def _socket_of_this_sign_in(sid: str) -> bool:
-            """A page names its socket. The name is taken only for a live socket of the
-            request's own credential generation. Called under _sids_lock."""
-            return (socketio.taken(sid) and not socketio.gone(sid)
-                    and csrf_valid(_connected_sids.get(sid), session.get("cred_gen")))
+            """A page names its socket. The name is taken only for a live socket whose handshake
+            was made by the request's own sign-in. Called under _sids_lock."""
+            environ = socketio.server.get_environ(sid)
+            if (environ is None or not socketio.taken(sid) or socketio.gone(sid)
+                    or not csrf_valid(_connected_sids.get(sid), session.get("cred_gen"))):
+                return False
+            handshake = app.request_class(environ, populate_request=False)
+            return _shell_owner(app.session_interface.open_session(app, handshake)) == _shell_owner()
 
         def _running_shell(sid: str) -> SimpleNamespace | None:
             """The socket's shell while it starts or runs. Called under _host_shells_lock."""
             shell = _host_shells.get(sid)
-            up = shell is not None and (sid in _host_shell_starting or shell.session.is_alive)
+            up = shell is not None and not shell.ended and (
+                sid in _host_shell_starting or shell.session.is_alive)
             return shell if up else None
 
         def _own_shell(binding: str) -> SimpleNamespace | None:
-            """The running shell *binding* names, for the sign-in that opened it. Called under
-            _host_shells_lock."""
-            for sid, shell in _host_shells.items():
-                if binding and shell.binding == binding:
-                    ours = (shell.owner == _shell_owner() and shell.session.is_alive
-                            and sid not in _host_shell_close_requested
-                            and socketio.taken(sid) and not socketio.gone(sid))
-                    return shell if ours else None
+            """The running shell *binding* names, for the sign-in that opened it."""
+            with _sids_lock, _host_shells_lock:
+                for sid, shell in _host_shells.items():
+                    if binding and shell.binding == binding:
+                        ours = (shell.owner == _shell_owner() and not shell.ended
+                                and shell.session.is_alive
+                                and sid not in _host_shell_close_requested
+                                and _socket_of_this_sign_in(sid))
+                        return shell if ours else None
             return None
 
         connection_changed = "This page's connection changed. Nothing was started."
@@ -5408,8 +5420,7 @@ def create_app(
 
         def host_shell_state(binding: str) -> bool:
             _shell_asked_here()
-            with _host_shells_lock:
-                return _own_shell(binding) is not None
+            return _own_shell(binding) is not None
 
         def open_host_shell(socket: str, replaces: str) -> None:
             _shell_asked_here()
@@ -5436,20 +5447,24 @@ def create_app(
                 _register_host_shell(socket, binding, _shell_owner())
             # Told before the start: the page draws only the output of a binding it was given.
             socketio.emit("host_shell_status", {"open": True, "bindingId": binding}, to=socket)
+            started = False
             try:
-                _start_host_shell(socket)
-            except BaseException:
-                socketio.emit("host_shell_status", {"open": False, "bindingId": binding}, to=socket)
-                raise
+                started = _start_host_shell(socket)
+            finally:
+                if not started:
+                    socketio.emit("host_shell_status", {"open": False, "bindingId": binding},
+                                  to=socket)
+            if not started:
+                abort(409, description="The shell was closed before it was ready. No shell is open.")
 
         def host_shell_line(binding: str, line: str) -> host_shell.Wrote:
             _shell_asked_here()
-            with _host_shells_lock:
-                shell = _own_shell(binding)
+            shell = _own_shell(binding)
             if shell is None:
                 return host_shell.Wrote.CLOSED
             _audit_counted("host_shell_input", user=session.get("user"))
-            return shell.session.send_line(line)
+            # The page can leave while the audit is written or an earlier line is.
+            return shell.session.send_line(line, still=lambda: _own_shell(binding) is shell)
 
         app.extensions["cc_host_shell"] = SimpleNamespace(
             seat=seat_host_shell, state=host_shell_state, open=open_host_shell,
@@ -5467,8 +5482,11 @@ def create_app(
                 if sid not in _connected_sids:
                     return
                 with _host_shells_lock:
-                    if sid in _host_shells:
-                        emit("host_shell_status", {"open": sid not in _host_shell_close_requested})
+                    held = _host_shells.get(sid)
+                    if held is not None:
+                        # A shell the workspace opened is not this event's to use.
+                        emit("host_shell_status", {"open": not (
+                            held.binding or held.ended or sid in _host_shell_close_requested)})
                         return
                     _register_host_shell(sid)
             emit("host_shell_status", {"open": _start_host_shell(sid)})
@@ -5486,7 +5504,8 @@ def create_app(
                 return
             with _host_shells_lock:
                 shell = _host_shells.get(request.sid)
-            if shell is None:
+            # A shell with a binding takes only the lines that were reviewed.
+            if shell is None or shell.binding or shell.ended:
                 emit("host_shell_output", {"text": "[host shell not open]\r\n"})
                 return
             _audit_counted("host_shell_input", user=session.get("user"))

@@ -4,6 +4,7 @@ The shell, the socket and the door are the app's own. Only the program is missin
 runs anywhere.
 """
 
+import contextlib
 import json
 from unittest.mock import patch
 
@@ -134,10 +135,14 @@ def listing(page):
              if name in {"terminal.run", "terminal.reopen"}})
 
 
-def ended(process, page, code=0):
-    process.leaves(code)
+def readers_done():
     for thread in [t for t in core.threading.enumerate() if t.name == "host-shell-reader"]:
         thread.join(5)
+
+
+def ended(process, page, code=0):
+    process.leaves(code)
+    readers_done()
     return page.events("host_shell_status")
 
 
@@ -213,17 +218,119 @@ def test_a_shell_of_another_sign_in_takes_no_line(desk, started):
     assert [process.lines for process in started] == [[], ["second"]]
 
 
-def test_an_open_on_another_pages_socket_tells_the_opener_nothing(desk, started):
+def test_an_open_on_a_socket_of_another_sign_in_starts_nothing(desk, started):
     page, other = desk.page(), desk.other_sign_in()
-    reply = other.reviewed("terminal.reopen", socket=page.sid, bindingId="")
+    refused = other.ask("terminal.reopen", socket=page.sid, bindingId="")()
+    assert (refused.status_code, refused.json["error"]) == (
+        409, "This page's connection changed. Nothing was started.")
+    assert started == []
+    assert page.events("host_shell_status") == other.events("host_shell_status") == []
+    binding = page.open()
+    replaced = other.ask("terminal.reopen", socket=page.sid, bindingId=binding)()
+    assert replaced.status_code == 409
+    assert len(started) == 1 and started[0].poll() is None
+
+
+def test_an_open_on_the_socket_of_another_tab_tells_the_opener_nothing(desk, started):
+    page = desk.page()
+    tab = Page(desk, page.client, page.headers, PAGES[0])
+    reply = tab.reviewed("terminal.reopen", socket=page.sid, bindingId="")
     assert reply.status_code == 200
-    assert other.events("host_shell_status") == []
+    assert tab.events("host_shell_status") == []
     told, = page.events("host_shell_status")
     assert told["bindingId"] not in reply.get_data(as_text=True)
-    # The page that hears the shell did not confirm it, so its lines are refused too.
-    refused = page.ask("terminal.run", bindingId=told["bindingId"], line=LINE)()
-    assert refused.status_code == 409
     assert started[0].lines == []
+
+
+def test_a_reviewed_shell_takes_nothing_typed_past_the_review(desk, started):
+    page = desk.page()
+    binding = page.open()
+    page.socket.emit("host_shell_input", {"data": LINE + "\n"})
+    assert page.events("host_shell_output") == [{"text": "[host shell not open]\r\n"}]
+    page.socket.emit("host_shell_open")
+    assert page.events("host_shell_status") == [{"open": False}]
+    page.socket.emit("host_shell_input", {"data": LINE + "\n"})
+    assert started[0].typed == b"" and len(started) == 1
+    assert "host_shell_input" not in desk.audit.actions()
+    assert page.run(binding).status_code == 200
+    assert started[0].lines == [LINE]
+
+
+def when_recorded(desk, action, change):
+    """Something happens as the audit takes *action*, once."""
+    record, waiting = desk.audit.record, [change]
+
+    def hooked(name, details):
+        record(name, details)
+        if name == action and waiting:
+            waiting.pop()()
+    desk.audit.record = hooked
+
+
+def test_a_page_that_leaves_just_before_the_write_sends_nothing(desk, started):
+    page = desk.page()
+    binding = page.open()
+    started[0].stubborn = True
+
+    def leaves():
+        with contextlib.suppress(Exception):
+            page.socket.disconnect()
+
+    when_recorded(desk, "host_shell_input", leaves)
+    refused = page.run(binding)
+    assert started[0].poll() is None and started[0].typed == b""
+    assert (refused.status_code, refused.json["error"], refused.json["refused"]) == (
+        409, wire_host_shell.ENDED, True)
+
+
+def test_an_open_that_is_closed_before_its_start_is_no_success(desk, started):
+    page = desk.page()
+    when_recorded(desk, "host_shell_open", lambda: page.socket.emit("host_shell_close"))
+    refused = page.reviewed("terminal.reopen", socket=page.sid, bindingId="")
+    assert (refused.status_code, refused.json["error"], refused.json["refused"]) == (
+        409, "The shell was closed before it was ready. No shell is open.", True)
+    assert started == []
+    up, *down = page.events("host_shell_status")
+    assert up["open"] is True and {"open": False, "bindingId": up["bindingId"]} in down
+    page.open()
+
+
+def test_an_open_that_is_closed_during_its_start_is_no_success(desk, started, monkeypatch):
+    page = desk.page()
+    begin = core.HostShellSession.start
+
+    def closed_at_once(session):
+        begin(session)
+        page.socket.emit("host_shell_close")
+
+    with monkeypatch.context() as during:
+        during.setattr(core.HostShellSession, "start", closed_at_once)
+        refused = page.reviewed("terminal.reopen", socket=page.sid, bindingId="")
+    assert (refused.status_code, refused.json["error"]) == (
+        409, "The shell was closed before it was ready. No shell is open.")
+    assert started[0].poll() is not None
+    readers_done()
+    up, *down = page.events("host_shell_status")
+    assert up["open"] is True and {"open": False, "bindingId": up["bindingId"]} in down
+    page.open()
+
+
+def test_an_end_is_told_although_the_process_will_not_go(desk, started):
+    page = desk.page()
+    binding = page.open()
+    started[0].stubborn = True
+    started[0].closes_its_output()
+    readers_done()
+    assert page.events("host_shell_status") == [
+        {"open": False, "code": None, "bindingId": binding}]
+    assert page.ask("terminal.run", bindingId=binding, line=LINE)().status_code == 409
+    kept = page.reviewed("terminal.reopen", socket=page.sid, bindingId="")
+    assert (kept.status_code, kept.json["error"]) == (
+        409, "The running shell did not end. Nothing was started.")
+    assert page.ask("terminal.run", bindingId=binding, line=LINE)().status_code == 409
+    started[0].stubborn = False
+    page.open()
+    assert [process.typed for process in started] == [b"", b""]
 
 
 def test_a_socket_that_is_unknown_gone_or_of_an_older_password_opens_nothing(desk, started):

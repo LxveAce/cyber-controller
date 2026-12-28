@@ -42,6 +42,10 @@ class ShellProcess:
         self.code = code
         self._output.put(b"")
 
+    def closes_its_output(self):
+        """The output ends and the program goes on."""
+        self._output.put(b"")
+
     def poll(self):
         return self.code
 

@@ -273,6 +273,40 @@ test("two tabs each hold their own shell, and a replaced one is ended", {timeout
   assert.deepEqual(errors, []);
 });
 
+test("Open waits for its shell, so a second press cannot lose one", {timeout: 180000}, async t => {
+  const {page, shells, errors} = await open(t);
+  const view = await thisComputer(page);
+  await view.says("No shell open.");
+  await shells({holds: true});
+  await view.button("Open shell · ADMIN").click();
+  await view.answer("Confirm").click();
+  await view.says("Waiting for the shell.");
+  assert.equal((await shells()).length, 1);
+  assert.ok(await view.button("Open shell · ADMIN").isDisabled());
+  await shells({holds: false});
+  await view.says("Shell open. It ends when this page closes.");
+  await view.input.fill("for the first shell");
+  await view.button("Run · ADMIN").click();
+  await view.answer("Confirm").click();
+  await view.says("Sent to the shell.");
+  assert.deepEqual(await shells(), [{lines: ["for the first shell"], running: true}]);
+
+  // A confirmed replacement that never reached the app leaves the shell usable.
+  await page.route("**/api/work/invoke", route => route.request().headers()["x-workspace-decision"]
+    ? route.abort() : route.fallback());
+  await view.button("Replace shell · ADMIN").click();
+  await view.answer("Confirm").click();
+  await view.says("Outcome unknown. A shell may have started. Reload the page to open another.");
+  assert.ok(await view.button("Replace shell · ADMIN").isDisabled());
+  await page.unroute("**/api/work/invoke");
+  await view.input.fill("still the first shell");
+  await view.button("Run · ADMIN").click();
+  await view.answer("Confirm").click();
+  await view.says("Sent to the shell.");
+  assert.deepEqual(typed(await shells()), [["for the first shell", "still the first shell"]]);
+  assert.deepEqual(errors, []);
+});
+
 test("a tap opens the shell and sends a line at 390 pixels, on a running clock", {timeout: 180000}, async t => {
   const {page, shells, errors} = await open(t, {viewport: {width: 390, height: 844}, hasTouch: true, isMobile: true});
   await page.goto("/work/devices/inventory");

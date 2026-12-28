@@ -158,11 +158,14 @@ class HostShellSession:
         except Exception:  # noqa: BLE001 — a broken sink must not kill the reader
             pass
 
-    def write(self, data: str) -> Wrote:
-        """Write raw bytes to the shell's stdin (no automatic newline)."""
+    def write(self, data: str, *, still: Optional[Callable[[], bool]] = None) -> Wrote:
+        """Write raw bytes to the shell's stdin (no automatic newline). *still* says whether the
+        writer may still write. It is asked last, after any wait for an earlier write."""
         with self._write_lock:
             proc = self._proc
             if proc is None or proc.poll() is not None or proc.stdin is None:
+                return Wrote.CLOSED
+            if still is not None and not still():
                 return Wrote.CLOSED
             left = memoryview(data.encode("utf-8", "replace"))
             try:
@@ -175,9 +178,9 @@ class HostShellSession:
                 return Wrote.UNCERTAIN
             return Wrote.WRITTEN
 
-    def send_line(self, line: str) -> Wrote:
+    def send_line(self, line: str, *, still: Optional[Callable[[], bool]] = None) -> Wrote:
         """Submit one command line (newline appended for the platform)."""
-        return self.write(line.rstrip("\r\n") + os.linesep)
+        return self.write(line.rstrip("\r\n") + os.linesep, still=still)
 
     def resize(self, cols: int, rows: int) -> None:  # noqa: ARG002 — API stub
         """Pipes have no terminal to resize. Keep the method for PTY support."""

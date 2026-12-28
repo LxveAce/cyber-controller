@@ -785,11 +785,13 @@
       open.textContent = label(binding ? "Replace shell" : "Open shell", OPEN);
       run.textContent = label("Run", RUN);
       disable(open, why || (!adapter.socketId() && "Waiting for a connection.")
-        || ((sending || asking && !asking.answered) && "Waiting for the reply."));
+        || ((sending || asking && !asking.answered) && "Waiting for the reply.")
+        // A second act would forget the binding that the first one is still to be told.
+        || (asking && "Waiting for the shell."));
       const idle = !binding && (why || "Open a shell first.");
       disable(input, idle);
       input.readOnly = sending;
-      disable(run, idle || ((sending || asking) && "Waiting for the reply.") ||
+      disable(run, idle || ((sending || asking && !asking.answered) && "Waiting for the reply.") ||
         (!input.value.trim() && "Type a line."));
       disable(clear, !text && "No output.");
       note.textContent = removed ? "Older output removed · " + removed + " characters" : "";
@@ -835,6 +837,7 @@
       if (!asking?.answered || !asking.binding) return;
       const {binding: next, output, over} = asking;
       asking = null;
+      message.textContent = "";
       letGo(over);
       if (!over) binding = next;
       text = "";
@@ -856,7 +859,7 @@
       // A sign-out in another tab is seen only by asking.
       readOffer();
       return !outcome.reason ? words
-        : /\bNothing was (sent|started)\.$/.test(outcome.reason) ? outcome.reason
+        : /\b(Nothing was (sent|started)|No shell is open)\.$/.test(outcome.reason) ? outcome.reason
         : words + " " + outcome.reason;
     }
 
@@ -870,7 +873,9 @@
       if (asking !== ask) return;
       if (outcome.state === "done" || outcome.state === "unknown") {
         ask.answered = true;
-        if (outcome.state === "unknown") message.textContent = "Outcome unknown. A shell may have started.";
+        if (outcome.state === "unknown") {
+          message.textContent = "Outcome unknown. A shell may have started. Reload the page to open another.";
+        }
         settle();
       } else {
         asking = null;

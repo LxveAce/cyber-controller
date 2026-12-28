@@ -28,13 +28,34 @@ def names_its_socket(_app, sockets):
         return request.sid
 
 
-def answer(app, sockets, started, question):
+class Mail:
+    """Holds back what the app says of its shells, to give it a slow connection."""
+
+    def __init__(self, sockets):
+        self.send, self.held = sockets.emit, None
+        sockets.emit = self.emit
+
+    def emit(self, event, *args, **kwargs):
+        if self.held is not None and event == "host_shell_status":
+            self.held.append((event, args, kwargs))
+        else:
+            self.send(event, *args, **kwargs)
+
+    def hold(self, on):
+        late, self.held = self.held or [], [] if on else None
+        for event, args, kwargs in late:
+            self.send(event, *args, **kwargs)
+
+
+def answer(mail, sockets, started, question):
     if "says" in question:
         started[-1].says(question["says"])
     elif "leaves" in question:
         started[-1].leaves(question["leaves"])
     elif "breaks" in question:
         started[-1].broken = question["breaks"]
+    elif "holds" in question:
+        mail.hold(question["holds"])
     elif question.get("drops"):
         # Waiting for a page to read the close would hold up the answer it is given by.
         for connection in list(sockets.server.eio.sockets.values()):
@@ -56,9 +77,10 @@ def main(offered):
         app.config["WORKSPACE_ENABLED"] = True
         with make_server("127.0.0.1", 0, app, threaded=True, request_handler=Quiet) as server:
             Thread(target=server.serve_forever, daemon=True).start()
+            mail = Mail(sockets)
             print(json.dumps(server.server_port), flush=True)
             for line in sys.stdin:
-                print(json.dumps(answer(app, sockets, started, json.loads(line))), flush=True)
+                print(json.dumps(answer(mail, sockets, started, json.loads(line))), flush=True)
             app.extensions["cc_begin_close"]()
             app.extensions["cc_finish_close"]()
             server.shutdown()
