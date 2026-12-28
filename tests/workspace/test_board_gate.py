@@ -678,6 +678,28 @@ def test_what_stop_all_does_is_said_before_and_after_a_name(desk):
     assert stop_all(desk) == {}
 
 
+@pytest.mark.parametrize("through", (False, True), ids=("a port", "a node"))
+def test_a_stop_already_owed_is_not_said_to_go_out_again(desk, through):
+    conn = desk.plug(board=Silent(), firmware="lxvenode" if through else "marauder")
+    port = "COM7"
+    if through:
+        port = "node:6"
+        desk.manager.attach_connection(Device(port=port, firmware="marauder", connected=True),
+                                       NodeLink(conn, b"k" * 32, 6), owner="test")
+    stop = lambda: row(desk.page(), port, "open")["stop"]  # noqa: E731
+    assert stop() == "Sends the stop line of ESP32 Marauder"
+    with (patch("src.core.broadcast.WAIT_SECONDS", 0.0),
+          desk.manager.hold(port, desk.manager.bind(port))):
+        assert stop_all(desk) == {}
+        assert stop() == "Already owes it a stop line"
+        assert rows(desk.page(), "openSaid")[-1] == (
+            f"The stop line of an earlier STOP ALL still waits for {port}. Another press sends "
+            f"nothing more. {port} may still be transmitting.")
+        assert stop_all(desk) == {}
+    assert len(conn.written) == 1
+    assert stop() == "Sends the stop line of ESP32 Marauder"
+
+
 def test_the_name_from_before_comes_back(desk):
     desk.plug(board=Silent(), firmware="marauder")
     page = desk.page()

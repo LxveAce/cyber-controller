@@ -238,6 +238,11 @@ def _stop_words(device: Device, name: str | None, through: bool,
     quiet = f"{port} may still be transmitting."
     if plan is None:
         return "Not known", f"The app cannot say what STOP ALL would send {port}."
+    # A plan lists such a board among those it sends to, and the press then skips it.
+    if port in plan.pending:
+        return "Already owes it a stop line", (
+            f"The stop line of an earlier STOP ALL still waits for {port}. Another press sends "
+            f"nothing more. {quiet}")
     if any(command.port == port for command in plan.concrete):
         return f"Sends the stop line of {name}", ""
     kind = plan.kinds.get(port)
@@ -349,6 +354,9 @@ def _stop_after(call, port: str) -> str:
     plan = _stop_plan()
     if name is None or plan is None:
         return "STOP ALL skips it until it has a name. Press Identify in a few seconds."
+    if port in plan.pending:
+        return ("The stop line of an earlier STOP ALL still waits for it, and another press sends "
+                "nothing more. Press Identify to check its name.")
     whose = "the name you gave it" if device.firmware_forced else "the name the app remembers"
     if any(command.port == port for command in plan.concrete):
         return f"STOP ALL sends it the stop line of {name}, {whose}. Press Identify to check it."
