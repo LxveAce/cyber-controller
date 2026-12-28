@@ -303,20 +303,25 @@ SLOTS = firmware_file.AppPlace("app0", 0x20000, 0x1E0000, 0xF000)
 ONE_APP = firmware_file.AppPlace("factory", 0x10000, 0x3F0000, None)
 
 
-def test_the_boards_table_fills_the_places_and_changes_nothing_else():
-    before = resolve(*_marauder(mode="app"))
-    after = resolve(*_marauder(mode="app", place=SLOTS))
-    assert FromBoard("app place") in before.write.argv
-    assert _words(before)[-4:] == ["<slot data place>", "<boot data>", "<app place>", "<app>"]
-    assert _words(after)[-4:] == ["0xf000", "<boot data>", "0x20000", "<app>"]
-    assert not any(isinstance(word, FromBoard) for word in after.write.argv)
-    assert replace(after, write=before.write) == before
+@pytest.mark.parametrize("job", [
+    {}, {"pre_backup": True}, {"board": 'ESP32 CYD 2.4" Guition'}, {"flash_mb": None}],
+    ids=["app", "backup first", "a named board", "no flash size"])
+def test_the_boards_table_changes_the_places_of_the_write_and_nothing_else(job):
+    before = resolve(*_marauder(mode="app", **job))
+    told = before.write.argv
+    assert told[-4:] == (FromBoard("slot data place"), File("boot data"),
+                         FromBoard("app place"), File("app"))
 
-
-def test_a_board_with_one_app_gets_the_app_alone():
-    plan = resolve(*_marauder(mode="app", place=ONE_APP))
-    assert _words(plan)[-2:] == ["0x10000", "<app>"] and "<boot data>" not in _words(plan)
-    assert [file.role for file in plan.files] == ["app"]
+    def by(place):
+        return resolve(*_marauder(mode="app", place=place, **job))
+    slots = ("0xf000", File("boot data"), "0x20000", File("app"))
+    assert by(SLOTS) == replace(before, write=replace(before.write, argv=(*told[:-4], *slots)))
+    # With one app there is no choice of a slot to empty.
+    assert [file.role for file in before.files] == ["boot data", "app"]
+    assert by(ONE_APP) == replace(before, files=before.files[1:], write=replace(
+        before.write, argv=(*told[:-4], "0x10000", File("app"))))
+    none = by(firmware_file.NoPlace("its table has no app"))
+    assert isinstance(none, Refused) and none.why == "no place" and not _work_in(none)
 
 
 def test_a_backup_before_an_unread_board_waits_for_its_size():
@@ -377,6 +382,24 @@ def test_a_flash_that_is_refused_reads_nothing_on_a_board_that_tells_no_size(why
                       for size in (4, None))
     assert isinstance(sized, Refused) and sized.why != "no flash size"
     assert unsized == sized
+
+
+def _digest(**asked) -> str:
+    return resolve(*_marauder(**asked)).digest()
+
+
+def test_a_look_before_the_read_is_the_plan_of_a_flash_that_the_read_does_not_change():
+    assert _digest(read=False) == _digest() == _digest(flash_mb=16)
+    app = _digest(mode="app", read=False)
+    assert app == _digest(mode="app") == _digest(mode="app", flash_mb=None)
+    assert len({app, *(_digest(mode="app", place=place) for place in (SLOTS, ONE_APP))}) == 3
+
+
+@pytest.mark.parametrize("mode", ["full", "app"])
+def test_a_backup_first_is_another_plan_for_each_size_the_board_can_tell(mode):
+    job = {"mode": mode, "pre_backup": True}
+    looks = [_digest(read=False, **job), *(_digest(flash_mb=size, **job) for size in (4, 16, None))]
+    assert len(set(looks)) == 4
 
 
 @pytest.mark.parametrize("size", [4, None])
