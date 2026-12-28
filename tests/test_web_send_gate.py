@@ -1188,6 +1188,122 @@ def test_confirmed_broadcast_reaches_each_board_with_its_own_terminator(rig):
     assert flipper.wire == ["attack -t deauth\r"] * 2
 
 
+@pytest.mark.parametrize("confirm,suppress,asks", [
+    (True, False, True), (False, False, False), (True, True, False), (False, True, False),
+])
+def test_which_warnings_the_safety_switches_control(
+        confirm, suppress, asks, tmp_path, monkeypatch, settings, rig, socket_handlers):
+    from src.ui.web.workspace.handlers import wire_terminal
+    from tests import test_autoroute_guard as rules
+    from tests import test_web_target_actions as targets
+    from tests.workspace.test_wire_terminal import Desk
+
+    line = "test replay"
+    desk = Desk(monkeypatch, rig._apps)
+    board = desk.board()
+    _, done = _macros(desk, tmp_path, monkeypatch, _steps(line))
+    desk.hub._attach_ingestor("COM7", board)
+    settings(confirm=confirm, suppress=suppress, acknowledged=True)
+    command = {"port": "COM7", "command": line}
+    expected = [] if asks else [line + "\n"]
+    try:
+        reading = desk.read(wire_terminal.TERMINAL, "COM7", line)
+        assert desk.ask(reading["send"]["id"], **command)().status_code == 428
+        assert not board.wire
+        emitted = desk.socket(socket_handlers["send_command"], command, monkeypatch)
+        assert any(event == "confirm_required" for event, _ in emitted) is asks
+        assert board.wire == expected
+        for path, body, status in (
+            ("/api/command", command, 200),
+            ("/api/broadcast", {"command": line, "ports": ["COM7"]}, 200),
+            ("/api/macros/run", {"name": "Recorded", "port": "COM7"}, 202),
+            ("/api/targets/action", targets.run_body(desk.found()), 200),
+        ):
+            board.wire.clear()
+            reply = desk.client.post(path, json=body, headers=desk.headers)
+            assert reply.status_code == (403 if asks else status), (path, reply.json)
+            if asks:
+                assert reply.json["needs_confirm"] and not board.wire
+            else:
+                if status == 202:
+                    assert _finished(done)[0]["success"]
+                assert board.wire == ([targets.ASKED] + [s + "\n" for s in targets.DEAUTH]
+                                      if path == "/api/targets/action" else expected)
+        board.wire.clear()
+        desk.hub.router.add_rule(rules._rule(line))
+        rules._discover(desk.hub, "sample", mac="AA:BB:CC:DD:EE:01")
+        assert board.wire == expected
+        desk.hub.router.remove_rule("r")
+        refused = []
+        desk.bus.subscribe("route.refused", lambda _, data: refused.append(data["reason"]))
+        desk.hub.router.add_rule(rules._rule("{ssid}"))
+        rules._discover(desk.hub, line, mac="AA:BB:CC:DD:EE:02")
+        assert refused == ["the target's name reads as a dangerous command"]
+        assert board.wire == expected
+    finally:
+        desk.hub.close()
+
+    _terminal_warning(line, asks, monkeypatch)
+    _scan_warning(tmp_path, asks)
+    _message_warning(tmp_path, asks, monkeypatch)
+
+
+def _terminal_warning(line, asks, monkeypatch):
+    from unittest.mock import Mock
+
+    from src.ui import terminal
+
+    device = Device(port="SIM7", firmware="marauder")
+    manager = Mock()
+    manager.scan_ports.return_value = [device]
+    manager.get_device.return_value = device
+    manager.gate.return_value = None
+    engine = Mock()
+    engine.is_port_busy.return_value = False
+    keys = Mock(side_effect=["/connect SIM7", line, *(["no"] if asks else []), "/quit"])
+    monkeypatch.setattr("builtins.input", keys)
+    assert terminal.run(manager, engine) == 0
+    assert any("Send this line?" in c.args[0] for c in keys.call_args_list) is asks
+    assert manager.send_text.call_count == (0 if asks else 1)
+
+
+def _scan_warning(tmp_path, asks):
+    from tests import test_web_recon_api as scans
+
+    rig = scans.joined(scans.Rig(tmp_path))
+    try:
+        assert rig.start(scans.PING, expect=409)["error"] == "confirm_required"
+        assert not rig.boards.sent
+        body = {"engine": "nmap", "targets": "127.0.0.1", "command": "--script sample.nse"}
+        result = rig.start(body, expect=409 if asks else 202)
+        if asks:
+            assert result["error"] == "confirm_required" and not rig.engine.calls
+        else:
+            assert rig.first_call()["command"]
+    finally:
+        rig.engine.release.set()
+        rig.close()
+
+
+def _message_warning(tmp_path, asks, monkeypatch):
+    from tests import test_lora_send
+
+    outgoing, service, choices, _ = test_lora_send.setup(tmp_path, monkeypatch)
+    choices.update(_disclaimer_ack=True, safety=app_settings.load_settings()["safety"])
+    assert outgoing.submit("meshtastic", "hello", user="person")["status"] == 409
+    outgoing.submit("meshtastic", "hello", user="person", confirmed=True)
+    service.offer()
+    assert len(service.device.frames) == 2
+    outgoing._last_group = 0
+    again = outgoing.submit("meshtastic", "again", user="person")
+    if asks:
+        assert again["status"] == 409
+    else:
+        assert again["state"] == "queued"
+        service.offer()
+        assert len(service.device.frames) == 3
+
+
 def test_broadcast_needs_no_consent_when_confirmations_are_off(rig, settings):
     conn = rig.open("COM7", firmware="marauder")
     rig.start()

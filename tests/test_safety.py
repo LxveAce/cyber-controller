@@ -18,6 +18,9 @@ from src.core.safety import (  # noqa: E402  (after importorskip)
     worst_of,
 )
 from src.protocols.base import CommandInfo  # noqa: E402
+from tests import test_web_send_gate as send_gate  # noqa: E402
+
+_creds, rig, settings = send_gate._creds, send_gate.rig, send_gate.settings
 
 
 def test_level_constants() -> None:
@@ -212,6 +215,21 @@ def _settings(confirm: bool, suppress: bool, ack: bool = True) -> dict:
         },
         "_disclaimer_ack": ack,
     }
+
+
+@pytest.mark.parametrize("member", ["confirm", "suppress", "acknowledged"])
+@pytest.mark.parametrize("value", [None, 0, 1, "", "true", "false", [], {}])
+def test_only_boolean_choices_can_silence_a_warning(member, value, rig, settings):
+    conn = rig.open()
+    rig.start()
+    choices = dict(confirm=True, suppress=member == "acknowledged", acknowledged=True)
+    choices[member] = value
+    settings(**choices)
+    view = _settings(choices["confirm"], choices["suppress"], choices["acknowledged"])
+    response = rig.post("/api/command", {"port": "COM7", "command": "test replay"})
+    assert safety.confirmation_required(LAB_ONLY, view)
+    assert response.status_code == 403 and response.get_json()["needs_confirm"]
+    assert conn.wire == []
 
 
 def test_should_confirm_safe_command_never_confirms() -> None:

@@ -473,8 +473,8 @@ def should_confirm(danger: str, settings: dict[str, Any] | None) -> bool:
 
     True exactly when **all** of:
         * ``danger`` is non-empty (the command is dangerous), AND
-        * ``safety.confirm_dangerous`` is truthy (default True), AND
-        * ``safety.suppress_all_warnings`` is falsy (default False).
+        * ``safety.confirm_dangerous`` is not False, AND
+        * ``safety.suppress_all_warnings`` is not True.
 
     A safe command (``danger == ""``) never needs confirmation.  When the safety
     section is missing entirely we fail *toward* a warning: ``confirm_dangerous``
@@ -484,8 +484,8 @@ def should_confirm(danger: str, settings: dict[str, Any] | None) -> bool:
     if not danger:
         return False
     section = _safety_section(settings)
-    confirm = bool(section.get(KEY_CONFIRM_DANGEROUS, True))
-    suppressed = bool(section.get(KEY_SUPPRESS_ALL, False))
+    confirm = section.get(KEY_CONFIRM_DANGEROUS) is not False
+    suppressed = section.get(KEY_SUPPRESS_ALL) is True
     return confirm and not suppressed
 
 
@@ -526,11 +526,11 @@ def needs_first_run_disclaimer(settings: dict[str, Any] | None) -> bool:
     This is the top-level ``_disclaimer_ack`` flag and is **independent of**
     ``safety.suppress_all_warnings``: suppressing per-command warnings must never
     skip the one-time legal/authorized-use acknowledgement.  Returns True until
-    ``_disclaimer_ack`` is set truthy (the UI sets it after the user accepts).
+    ``_disclaimer_ack`` is True (the UI sets it after the user accepts).
     """
     if not isinstance(settings, dict):
         return True
-    return not settings.get(KEY_DISCLAIMER_ACK, False)
+    return settings.get(KEY_DISCLAIMER_ACK) is not True
 
 
 def legal_disclaimer_text() -> str:

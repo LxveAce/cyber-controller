@@ -245,12 +245,38 @@ def test_with_the_gate_locked_nothing_is_created_and_encrypted_macros_are_out_of
         catalog.create(macro(name="Another"))
     assert list(folder.glob("*")) == []
     assert [f.name for f in (tmp_path / "secure" / "macros").glob("*")] == ["ap_scan.enc"]
-    assert catalog.listing() == ([], [])
+    assert catalog.listing() == ([], [{
+        "file": "encrypted store",
+        "reason": "1 encrypted macro is hidden until the access gate is unlocked.",
+    }])
     for call in (lambda: catalog.get(kept.id),
                  lambda: catalog.update(kept.id, macro(), kept.revision),
                  lambda: catalog.delete(kept.id, kept.revision)):
         with pytest.raises(MacroLocked):
             call()
+
+
+def test_locked_and_replaced_vaults_explain_the_missing_macros(catalog, stores, monkeypatch):
+    plain = catalog.create(macro("Plain"))
+    stores(encrypt=True)
+    for name in ("One", "Two", "Three"):
+        catalog.create(macro(name))
+    stores(encrypt=False, unlocked=False)
+    assert catalog.listing() == ([plain], [{
+        "file": "encrypted store",
+        "reason": "3 encrypted macros are hidden until the access gate is unlocked.",
+    }])
+    other = FakeVault()
+    monkeypatch.setattr(access_gate, "get_current_vault", lambda: other)
+    hidden = ([plain], [{
+        "file": "encrypted store",
+        "reason": "3 encrypted macros cannot be opened with the access gate as it is now. "
+                  "Nothing was deleted.",
+    }])
+    assert catalog.listing() == hidden
+    assert not other._data
+    other.set(secure_store._KEY_ENTRY, "09" * 32)
+    assert catalog.listing() == hidden
 
 
 def test_a_plain_macro_stays_a_plain_file_while_encryption_is_on(catalog, stores, folder):

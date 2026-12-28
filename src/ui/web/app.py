@@ -82,7 +82,7 @@ from src.core.storage import paths
 from src.core.target_freshness import summarize_freshness
 from src.models.device import Device
 from src.protocols import resolve_protocol_name
-from src.security import web_lockout
+from src.security import secure_store, web_lockout
 from src.security.audit_trail import AuditTrail
 from src.security.desktop_bootstrap import LOOPBACK_HOSTS, BootstrapResult, DesktopBootstrap
 from src.security.web_auth import (
@@ -2610,7 +2610,7 @@ def create_app(
                 "identify_on_connect": s["safety"].get("identify_on_connect") is True,
                 "connect_on_arrival": s["safety"].get("connect_on_arrival") is True,
             },
-            "security": {"secure_container": s["security"]["secure_container"]},
+            "security": {"secure_container": secure_store.enabled()},
             "vault": {"dir": _vault_folder(s, default_dir), "default_dir": default_dir},
             "uploads": {"wigle_token_set": bool(s["uploads"]["wigle_token"])},
         }

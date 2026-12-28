@@ -222,7 +222,7 @@ class MacroCatalog:
         """True while the encrypted store can be read and written."""
         from src.security import secure_store
 
-        return secure_store.available()
+        return secure_store.opened()
 
     def _read(self, store: str, stem: str) -> tuple[bytes, dict[str, Any], str]:
         """The bytes on disk and the macro they hold. Raises MacroNotFound, MacroLocked, or
@@ -274,40 +274,57 @@ class MacroCatalog:
 
     def listing(self) -> tuple[list[Entry], list[dict[str, str]]]:
         """Every valid macro in both stores, and the files left out, each with the reason."""
+        from src.security import secure_store
+
         entries: list[Entry] = []
         skipped: list[dict[str, str]] = []
+        secure_skipped: list[dict[str, str]] = []
         starters = self._recorder.seeded_names()
         found: list[tuple[str, str, str]] = []
         folder = self.macros_dir
         if folder.is_dir():
             found += [("plain", f.stem, f.name) for f in sorted(folder.glob("*.json"))
                       if not f.name.startswith(".")]
+        count = secure_store.macro_files()
         try:
-            if self.unlocked():
-                from src.security import secure_store
-
+            unlocked = self.unlocked()
+            if unlocked:
                 found += [("secure", name, name + ".enc")
                           for name in secure_store.list_names("macros")]
         except Exception:  # noqa: BLE001 -- a broken container must not hide the plain macros
             log.warning("the encrypted macros could not be listed", exc_info=True)
-            skipped.append({"file": "encrypted store",
-                            "reason": "The encrypted macros could not be listed."})
+            count = None
         for store, stem, filename in found:
+            failures = secure_skipped if store == "secure" else skipped
             try:
                 self._split(f"{store}:{stem}")
             except MacroNotFound:
-                skipped.append({"file": filename,
-                                "reason": "The file name is not one the app can use."})
+                failures.append({"file": filename,
+                                 "reason": "The file name is not one the app can use."})
                 continue
             try:
                 blob, macro, warning = self._read(store, stem)
             except MacroInvalid as invalid:
                 where = "" if invalid.field in ("file", "macro") else f" ({invalid.field})"
-                skipped.append({"file": filename, "reason": invalid.message + where})
+                failures.append({"file": filename, "reason": invalid.message + where})
             except (MacroNotFound, MacroLocked):
                 continue  # gone, or locked, since the folder was listed
             else:
                 entries.append(self._entry(store, stem, blob, macro, warning, starters))
+        if count is None:
+            skipped.append({"file": "encrypted store",
+                            "reason": "The encrypted macros could not be listed."})
+        elif count and not any(entry.store == "secure" for entry in entries):
+            what = "1 encrypted macro" if count == 1 else f"{count} encrypted macros"
+            if unlocked:
+                reason = (f"{what} cannot be opened with the access gate as it is now. "
+                          "Nothing was deleted.")
+            else:
+                verb = "is" if count == 1 else "are"
+                reason = f"{what} {verb} hidden until the access gate is unlocked."
+            skipped.append({"file": "encrypted store", "reason": reason})
+        else:
+            skipped.extend(secure_skipped)
         return entries, skipped
 
     def get(self, entry_id: object) -> tuple[Entry, dict[str, Any]]:

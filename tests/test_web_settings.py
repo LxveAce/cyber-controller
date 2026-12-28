@@ -63,6 +63,11 @@ def test_settings_get_is_secret_free_and_shaped():
     assert "wigle_token" not in s["uploads"]
 
 
+def test_settings_reports_encryption_while_an_earlier_choice_is_unknown(_isolate):
+    _isolate.with_name("settings.unreadable-old.json").touch()
+    assert _client().get("/api/settings").get_json()["settings"]["security"]["secure_container"]
+
+
 def test_flash_baud_auto_persists_as_none(_isolate):
     # Store Auto as None so the firmware profile can choose its own baud rate.
     c = _client()

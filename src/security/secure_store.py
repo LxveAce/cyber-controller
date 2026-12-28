@@ -1,15 +1,15 @@
 """Secure container for app-saved macros (gate-keyed, encrypted at rest).
 
-When the ``security.secure_container`` setting is ON, saved macros are encrypted AT REST in a container
+When ``security.secure_container`` is on or uncertain, new macros are encrypted at rest in a container
 under ``~/.cyber-controller/secure/`` and are unreadable while the access gate is locked. The container is
 a general category-keyed store, but ``macros`` is currently its only writer (see macro_recorder) — logs are
 in-memory/session-only and shared exports (e.g. the WiGLE CSV) are plaintext by design, so this does NOT
 encrypt logs/sessions/captures despite earlier wording that implied it.
 
 Key source: a random per-install **container key** stored inside the gate-keyed AES-GCM vault
-(:mod:`src.security.vault`, opened at unlock via :func:`access_gate.get_current_vault`). So the
-container is sealed whenever the vault is locked / the gate isn't set up — there is no key in the
-clear, which is what makes the data "can't be accessed" without the gate.
+(:mod:`src.security.vault`, opened at unlock via :func:`access_gate.get_current_vault`).
+Removing the gate can leave the vault set to open automatically. In that case only the
+account's file permissions protect the macros.
 
 Hardening: encryption happens in-process and :class:`SecureStorage.save` writes the ciphertext blob
 directly (AES-256-GCM, authenticated → tamper fails closed; 0600 + owner-only ACL). NO plaintext copy
@@ -29,8 +29,9 @@ import stat
 import threading
 from contextlib import contextmanager, nullcontext
 from pathlib import Path, PureWindowsPath
-from typing import TYPE_CHECKING, Any, Callable, Optional
+from typing import TYPE_CHECKING, Any, Callable, Literal, Optional
 
+from src.config import settings
 from src.core.storage import paths
 from src.security.macro_storage_owner import StorageUnavailable, storage_fence
 
@@ -54,20 +55,48 @@ class ContainerKeyUnavailable(StorageUnavailable):
     """An editor operation requires an existing authenticated container key."""
 
 
-def enabled() -> bool:
-    """True if the secure-container setting is ON.
-
-    Treating a read error as False would silently switch to plaintext. Log and re-raise it so
-    callers fail CLOSED (refuse to write plaintext) rather than leak. load_settings() is itself
-    robust (absent/corrupt file → documented defaults, no raise), so this only fires on a truly
-    unexpected fault, never on a merely-missing or off setting (which returns False normally)."""
+def macro_files() -> int | None:
+    """Count encrypted files without consulting the vault. None means the count is unknown."""
     try:
-        from src.config.settings import load_settings
-        settings = load_settings()
-    except Exception:
-        log.exception("secure_store.enabled(): failed to read settings — failing closed (raising)")
-        raise
-    return bool(settings.get("security", {}).get("secure_container", False))
+        with os.scandir(_macro_dir()) as entries:
+            return sum(1 for entry in entries if os.path.normcase(entry.name).endswith(".enc")
+                       and entry.is_file())
+    except FileNotFoundError:
+        return 0
+    except OSError:
+        return None
+
+
+def policy(reading: settings.Reading | None = None) -> Literal["on", "off", "unsure"]:
+    """Where new macros belong. Only a clean first use or an explicit off allows plain files."""
+    with settings._WRITE_LOCK:
+        if reading is None:
+            reading = settings.read_settings()
+        name = "security.secure_container"
+        if not reading.rejected.isdisjoint(("security", name)):
+            return "unsure"
+        if name in reading.saved:
+            return "on" if reading.values["security"]["secure_container"] is True else "off"
+        if (settings.recovery_outcome() or {}).get("state") == "run_only":
+            return "unsure"
+        if macro_files() != 0:
+            return "unsure"
+        # Recovery state is per process. The set-aside file survives unrelated saves and restarts.
+        try:
+            with os.scandir(paths.file("settings").parent) as entries:
+                if any(e.name.startswith("settings.unreadable-") and e.name.endswith(".json")
+                       for e in entries):
+                    return "unsure"
+        except FileNotFoundError:
+            return "off"
+        except OSError:
+            return "unsure"
+        return "off"
+
+
+def enabled() -> bool:
+    """Require encryption on uncertainty. Unexpected settings read failures propagate."""
+    return policy() != "off"
 
 
 def container_dir() -> Path:
@@ -107,14 +136,17 @@ def _storage_for_key(key: str) -> SecureStorage:
     return SecureStorage(key)
 
 
-def available() -> bool:
-    """True if container mode is ON *and* the vault is unlocked. Non-mutating: it does NOT mint a key
-    (the key is created lazily on the first save), so a status check never writes to the vault."""
-    if not enabled():
-        return False
+def opened() -> bool:
+    """An open vault gives access to existing entries regardless of the new-save policy."""
     from src.security import access_gate
 
-    return access_gate.get_current_vault() is not None
+    vault = access_gate.get_current_vault()
+    return vault is not None and vault.is_current()
+
+
+def available() -> bool:
+    """Whether new macros belong here and the gate is open. Only a save creates a key."""
+    return enabled() and opened()
 
 
 def _safe_cat(category: str) -> str:
@@ -210,8 +242,7 @@ def legacy_file_mutation(path: Path, *, plaintext_export: bool = False):
 
 
 def save(category: str, name: str, data: dict[str, Any]) -> Path:
-    """Encrypt + save a dict into the container (ciphertext only). Raises if the container is
-    locked/unavailable (caller decides whether to fall back to a plaintext path when the feature is OFF)."""
+    """Save only ciphertext. A locked or unavailable container raises without a plain fallback."""
     with storage_fence():
         key = _container_key(create=True)
         if key is None:

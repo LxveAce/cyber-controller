@@ -31,8 +31,8 @@ from src.security.macro_storage_owner import StorageUnavailable
 
 log = logging.getLogger(__name__)
 
-LOCKED = ("“Encrypt saved macros” is on and the access gate is locked. Unlock the gate to "
-          "open or save encrypted macros.")
+LOCKED = ("Encrypted macros need an unlocked access gate. Unlock it, or set one up in Settings. "
+          "Where new macros are saved is chosen in Settings, Safety.")
 
 
 def refusal(error: Exception) -> tuple[dict[str, Any], int] | None:
@@ -133,8 +133,7 @@ def register(app, *, catalog: MacroCatalog, recorder: Any, requires_auth: Callab
         return jsonify({
             "macros": [entry.to_json() for entry in entries],
             "skipped": skipped,
-            "store": {"encrypting": encrypting,
-                      "unlocked": encrypting and catalog.unlocked()},
+            "store": {"encrypting": encrypting, "unlocked": catalog.unlocked()},
             "recording": recorder.recording_status(),
             "firmwares": _firmwares(),
         })

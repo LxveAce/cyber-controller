@@ -5,6 +5,7 @@ that records what reaches the wire.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 
@@ -251,7 +252,9 @@ def test_with_encryption_on_and_the_gate_locked_a_save_is_refused_as_locked(
 
     assert response.status_code == 423
     assert response.get_json()["error"] == "locked"
-    assert "access gate is locked" in response.get_json()["message"]
+    assert response.get_json()["message"] == (
+        "Encrypted macros need an unlocked access gate. Unlock it, or set one up in Settings. "
+        "Where new macros are saved is chosen in Settings, Safety.")
     assert list(folder.glob("*")) == [] and not (tmp_path / "secure").exists()
     assert web.client.get("/api/macros").get_json()["store"] == {
         "encrypting": True, "unlocked": False}
@@ -275,6 +278,47 @@ def test_with_encryption_on_and_the_gate_unlocked_a_save_is_an_encrypted_entry(
     monkeypatch.setattr(access_gate, "get_current_vault", lambda: None)
     assert web.client.get(f"/api/macros/{entry['id']}").status_code == 423
     assert web.client.get("/api/macros").get_json()["macros"] == []
+
+
+def test_the_switch_only_selects_the_store_for_new_macros(web, folder, tmp_path, monkeypatch):
+    from src.config import settings as store
+
+    monkeypatch.setattr(store, "load_settings", lambda: store.read_settings().values)
+    vault = FakeVault()
+    monkeypatch.setattr(access_gate, "get_current_vault", lambda: vault)
+    create(web, macro("Plain"))
+
+    def select(choice):
+        store.patch_settings({"security": {"secure_container": choice}})
+        assert secure_store.enabled() is choice
+
+    def hashes():
+        return {p: hashlib.sha256(p.read_bytes()).digest()
+                for d in (folder, tmp_path / "secure" / "macros") for p in d.iterdir()}
+
+    select(True)
+    first, second = [create(web, macro(name)) for name in ("One", "Two")]
+    before = hashes()
+    for choice in (True, False, True, False):
+        select(choice)
+        listed = web.client.get("/api/macros").get_json()
+        assert hashes() == before
+        assert listed["store"] == {"encrypting": choice, "unlocked": True}
+        assert {m["id"] for m in listed["macros"]} == {"plain:plain", "secure:one", "secure:two"}
+    entry_id = first["id"]
+    assert web.client.get(f"/api/macros/{entry_id}").get_json()["macro"] == macro("One")
+    changed = put(web, entry_id, macro("One", ("help",)), first["revision"]).get_json()["entry"]
+    assert changed["store"] == "secure"
+    done = events(web, monkeypatch, "macro_done")
+    assert web.post("/api/macros/run", {"id": entry_id, "port": "COM7"}).status_code == 202
+    assert finished(done)["success"] and web.conns["COM7"].wire == ["help\n"]
+    assert delete(web, entry_id, changed["revision"]).status_code == 204
+    assert web.client.get(f"/api/macros/{second['id']}").get_json()["entry"] == second
+    monkeypatch.setattr(access_gate, "get_current_vault", lambda: None)
+    refusal = web.post("/api/macros/run", {"id": second["id"], "port": "COM7"})
+    assert refusal.status_code == 423
+    assert refusal.get_json()["error"] == web.client.get(
+        f"/api/macros/{second['id']}").get_json()["message"]
 
 
 def test_a_file_that_cannot_be_written_is_answered_in_words(web, folder, monkeypatch):

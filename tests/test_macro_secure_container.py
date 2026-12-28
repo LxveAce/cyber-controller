@@ -7,8 +7,8 @@ from __future__ import annotations
 import pytest
 
 ss = pytest.importorskip("src.security.secure_store")
-from src.security import access_gate  # noqa: E402
 from src.core.macro_recorder import Macro, MacroRecorder, MacroStep  # noqa: E402
+from src.security import access_gate  # noqa: E402
 
 
 class _FakeVault:
@@ -119,6 +119,6 @@ def test_enabled_fails_closed_on_settings_error(monkeypatch):
     def boom():
         raise RuntimeError("settings backend exploded")
 
-    monkeypatch.setattr(settings_mod, "load_settings", boom)
-    with pytest.raises(Exception):
+    monkeypatch.setattr(settings_mod, "read_settings", boom)
+    with pytest.raises(RuntimeError, match="settings backend"):
         ss.enabled()
