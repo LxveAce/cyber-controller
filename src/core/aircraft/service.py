@@ -209,9 +209,9 @@ class AircraftService:
                 frames = self._frames.items()
                 count = len(frames)
                 try:
-                    shift = _clock_shift(self._position)
                     stem = self._captures.start(points, frames)
-                    self._recording = dict(frame_epoch=stem_time(stem) - shift,
+                    # The recorder keeps its offset after a lost fix. A fresh reading could differ.
+                    self._recording = dict(frame_epoch=stem_time(stem) - self._captures.shift,
                                            points=len(points), frames=count)
                 except (OSError, ValueError, OverflowError):
                     self._capture_error = "Could not start the aircraft capture."

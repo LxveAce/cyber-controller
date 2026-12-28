@@ -106,6 +106,12 @@ class CaptureLibrary:
                     "bytes": active.size if active else 0, "reason": self.reason,
                     "raw": bool(active and self._part(active.stem, "avr").stat().st_size)}
 
+    @property
+    def shift(self):
+        """Whole seconds the recording's times are ahead of the system clock."""
+        active = self._active
+        return active.shift if active else 0
+
     def _part(self, stem, kind):
         return self.root / f".{stem}{_SUFFIX[kind]}.part"
 

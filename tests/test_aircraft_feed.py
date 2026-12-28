@@ -206,3 +206,24 @@ def test_drive_keeps_counting_after_fix_loss_and_viewer_detach(tmp_path, monkeyp
         assert changes[-1].closest == changes[-1].furthest == changes[-2].closest
     finally:
         service.close()
+
+
+def test_live_frames_follow_the_offset_the_recording_started_with(tmp_path, monkeypatch):
+    service, _, library, position, _ = _service(tmp_path, monkeypatch)
+    library._position = position
+    monkeypatch.setattr(feed.Feed, "run", lambda stream, *args: stream.stop.wait())
+    frame = "8D40621D58C382D690C8AC2863A7"
+    position.status = lambda: dict(usable=True, utc=time.time() + 90, age_seconds=0)
+    try:
+        assert service.start_viewer()["ok"]
+        now = time.time()
+        service._batch("rtl_adsb", now, [], [frame])
+        assert service.capture(True)["ok"] and service.capture(False)["ok"]
+        position.status = lambda: dict(usable=False)
+        stem = service.capture(True)["stem"]
+        service._batch("rtl_adsb", now + 2, [], [frame])
+        service.stop_viewer()
+        first, last = (avr.parse(line)[0] for line in library.read(stem, "avr").splitlines())
+        assert abs(last - first - 24_000_000) < 120
+    finally:
+        service.close()
