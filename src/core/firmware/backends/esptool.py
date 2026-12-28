@@ -73,6 +73,9 @@ def plan_flash(asked: Asked) -> Planned | Refused:
             f"{flash_core.chip_label(chip)}. App only requires a board already running this "
             "firmware. For a first installation, check the board maker's documentation.",
             "no boot files", "app")
+    # Before a build is looked at, since none gets a full flash past a board that tells no size.
+    # With a backup first the size is decided after the build, as 4 MB are read before that stop.
+    # Here nothing is read, so there is nothing to spare the person by asking for the build first.
     if unsized and not alone and not whole and not job.pre_backup:
         return refused(
             "Nothing was written. The board did not say how much flash it has, so the app cannot "

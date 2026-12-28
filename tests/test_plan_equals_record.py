@@ -376,12 +376,47 @@ def _refusals() -> dict[str, dict]:
         "no app in the table": {"mode": "app", "place": firmware_file.NoPlace("it has no app")}}
 
 
+#: The refusals that a full flash with no backup first does not get to on a board that tells no
+#: size: they are about the build, and no build gets past that board.
+AFTER_THE_SIZE = ("another build", "no build named", "no release", "a boot file with no place",
+                  "a place to be confirmed")
+
+
+@pytest.mark.parametrize("backup", [True, False], ids=["backup first", "no backup"])
 @pytest.mark.parametrize("why", _refusals())
-def test_a_flash_that_is_refused_reads_nothing_on_a_board_that_tells_no_size(why):
-    sized, unsized = (resolve(*_marauder(flash_mb=size, pre_backup=True, **_refusals()[why]))
+def test_a_flash_that_is_refused_reads_nothing_on_a_board_that_tells_no_size(why, backup):
+    sized, unsized = (resolve(*_marauder(flash_mb=size, pre_backup=backup, **_refusals()[why]))
                       for size in (4, None))
     assert isinstance(sized, Refused) and sized.why != "no flash size"
-    assert unsized == sized
+    assert isinstance(unsized, Refused) and not _work_in(unsized)
+    if why in AFTER_THE_SIZE and not backup:
+        assert unsized == Refused(flash_engine._NO_SIZE_FOR_A_FULL_FLASH, "no flash size",
+                                  try_mode="app", chip="esp32")
+    else:
+        assert unsized == sized
+
+
+def test_the_record_tells_the_missing_size_before_the_build():
+    """What a 4 MB board is told in the place of each board that tells no size, where the two are
+    told different things and no backup comes first."""
+    def told(request, known) -> str:
+        answer = resolve(request, known)
+        return answer.why if isinstance(answer, Refused) else "planned"
+    in_its_place, asked = collections.Counter(), 0
+    for folder in FOLDERS:
+        for case in _cases(folder)[0]:
+            if not case.board.chip or case.board.flash_mb or case.request.backup_first:
+                continue
+            asked += 1
+            request, known = _facts(folder, case)
+            unsized = told(request, known)
+            sized = told(request, replace(known, board=replace(known.board, flash_mb=4)))
+            if unsized != sized:
+                assert (unsized, case.profile, case.request.mode) == (
+                    "no flash size", "marauder", "full"), case.key
+                in_its_place[sized] += 1
+    assert asked == 190
+    assert in_its_place == {"choose a build": 14, "too small": 9, "planned": 22}
 
 
 def _digest(**asked) -> str:
@@ -477,10 +512,46 @@ def test_one_change_alone_is_another_plan(change):
     assert after.digest() != before.digest()
 
 
-def test_the_digest_is_of_all_that_is_described():
-    plan = resolve(*_marauder())
+SHAPES = {
+    "full": {},
+    "backup first": {"pre_backup": True},
+    "short backup, full": {"pre_backup": True, "flash_mb": None},
+    "short backup, app": {"pre_backup": True, "flash_mb": None, "mode": "app"},
+    "app, table not read": {"mode": "app"},
+    "app, two slots": {"mode": "app", "place": SLOTS},
+    "app, one app": {"mode": "app", "place": ONE_APP},
+}
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+def test_the_digest_is_of_all_that_is_described(shape):
+    plan = resolve(*_marauder(**SHAPES[shape]))
     told = json.dumps(plan.describe(), sort_keys=True, separators=(",", ":"))
     assert plan.digest() == hashlib.sha256(told.encode()).hexdigest()
+
+
+def test_a_plan_has_these_fields_and_shows_each():
+    """A field for what a board may still change would be a second plan in the one that is looked
+    at. A board that changes the plan gives another plan, and the person looks at that one."""
+    names = ["job", "target", "network", "backend", "files", "reads", "write", "declared",
+             "profile", "board", "chip", "build", "mode", "danger"]
+    assert [field.name for field in fields(Plan)] == names
+    for asked in SHAPES.values():
+        assert list(resolve(*_marauder(**asked)).describe()) == names
+
+
+@pytest.mark.parametrize("mode", ["full", "app"])
+def test_one_change_of_the_short_backup_is_another_plan(mode):
+    plan = resolve(*_marauder(flash_mb=None, pre_backup=True, mode=mode))
+    read, = plan.reads
+    assert read.argv[-2] == "0x400000"
+    longer = replace(read, argv=(*read.argv[:-2], "0x800000", read.argv[-1]))
+    others = [replace(plan, reads=(longer,)), *(
+        replace(plan, write=replace(plan.write, **{word: "another"}))
+        for word in ("reason", "why", "try_mode", "chip"))]
+    for other in others:
+        assert other.describe() != plan.describe() and other.digest() != plan.digest()
+    assert len({other.digest() for other in others}) == 5
 
 
 def test_two_jobs_that_come_to_the_same_step_are_two_plans(monkeypatch):
