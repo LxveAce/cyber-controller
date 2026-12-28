@@ -428,14 +428,19 @@ def wipe_threshold(cfg: Optional[dict] = None) -> int:
     return max(stored, _MIN_WIPE_THRESHOLD) if stored else 0
 
 
-def set_wipe_on_failures(threshold: int) -> None:
-    """OPT-IN duress self-wipe: after *threshold* wrong secrets in a row, the app's secrets are
-    wiped. 0 disables (default). Owner-set knowingly; keep it well above _LOCKOUT_AFTER."""
+def check_wipe_threshold(threshold: int) -> None:
+    """Raise ValueError when *threshold* is not a number the duress wipe takes. Reads no gate."""
     if not _is_int(threshold, 0, _MAX_WIPE_THRESHOLD):
         raise ValueError(f"the wipe threshold is a whole number from 0 to {_MAX_WIPE_THRESHOLD}")
     if 0 < threshold < _MIN_WIPE_THRESHOLD:
         raise ValueError(f"the wipe threshold is 0 for off, or {_MIN_WIPE_THRESHOLD} or more: one "
                          "slip at the prompt, or two, must not destroy everything")
+
+
+def set_wipe_on_failures(threshold: int) -> None:
+    """OPT-IN duress self-wipe: after *threshold* wrong secrets in a row, the app's secrets are
+    wiped. 0 disables (default). Owner-set knowingly; keep it well above _LOCKOUT_AFTER."""
+    check_wipe_threshold(threshold)
 
     def _set(cfg):
         cfg["wipe_on_failures"] = threshold
@@ -653,10 +658,15 @@ def get_policy() -> str:
     return load_config().get("policy", DEFAULT_POLICY)
 
 
-def check_policy(policy: str, cfg: dict) -> None:
-    """Raise ValueError when *policy* is not one the gate in *cfg* can take."""
+def check_policy_name(policy) -> None:
+    """Raise ValueError when *policy* is not one of ``POLICIES``. Reads no gate."""
     if policy not in POLICIES:
         raise ValueError(f"policy must be one of {POLICIES}")
+
+
+def check_policy(policy: str, cfg: dict) -> None:
+    """Raise ValueError when *policy* is not one the gate in *cfg* can take."""
+    check_policy_name(policy)
     # Refuse an exclusive policy whose required factor is not configured — otherwise
     # _evaluate_policy can never grant, and because every gate mutation runs enforce() first, the
     # owner is locked out of the app AND of correcting the policy in-app (recovery = deleting the

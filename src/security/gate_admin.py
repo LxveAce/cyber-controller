@@ -293,6 +293,16 @@ def _joint(authority: Optional["vault.Vault"]) -> bool:
     return authority is not None and vault.JOINT in vault.factors()
 
 
+def usable_password(new) -> bytes:
+    """*new* as the bytes a password is stored from, or :class:`Refused` with the reason it
+    cannot be one. Reads no gate."""
+    try:
+        return pk.password_bytes(new)
+    except ValueError as unusable:
+        raise Refused(f"That cannot be the password: {unusable}. Nothing was changed.") \
+            from unusable
+
+
 @_alone
 def change_password(new: str, authority: Optional["vault.Vault"], *,
                     drives: Optional[list[Path]] = None, alone: bool = False) -> None:
@@ -310,11 +320,7 @@ def change_password(new: str, authority: Optional["vault.Vault"], *,
             key for the new pair and it is not in.
         Unfinished: the gate write could not be verified or the vault still needs to catch up.
     """
-    try:
-        secret = pk.password_bytes(new)
-    except ValueError as unusable:
-        raise Refused(f"That cannot be the password: {unusable}. Nothing was changed.") \
-            from unusable
+    secret = usable_password(new)
     _needs_the_vault_open(authority)
     cfg = pk.load_config()
     # A conversion writes the joint slot before the gate adopts the new policy.
