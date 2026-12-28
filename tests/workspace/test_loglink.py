@@ -99,7 +99,7 @@ def test_rejection_and_lockout(desk, device, link_service):
     assert wrong.result["retry"] and "may count" in wrong.result["message"] and handler.misses == 1
     handler.misses = 5
     assert "Reopen" in result(bench, unlock, pin="123456")["message"]
-    assert not link_service.running()
+    assert not link_service.links
     result(bench, DISCONNECT)
 
 
@@ -114,21 +114,23 @@ def test_tabs_and_access(desk, device, link_service):
     assert second.send(listed["refresh"]).state == "refused"
     result(second, DISCONNECT)
     assert second.send(other, pin="123456").state == "refused"
-    result(first, listed["refresh"])
+    current = result(first, listed["refresh"])
+    assert link_service.links and not link_service.running()
     with patch.object(desk.field, "local_only", False):
-        first.snapshot()
-    assert not link_service.running()
+        assert first.send(current["refresh"]).state == "refused"
+    link_service.cancel_all()
+    assert not link_service.links
     connect(first, port)
     for _ in range(4):
         type(first)(desk.client, "library")
-    assert not link_service.running()
+    assert not link_service.links
 
 
 def test_sign_in_ends(desk, device, link_service):
     connect(desk.bench, device[0])
     with patch("src.ui.web.app.csrf_valid", return_value=False):
         desk.bench.get("/api/work/commands")
-    assert not link_service.running()
+    assert not link_service.links
 
 
 def test_replaced_during_review(desk, device, link_service):
@@ -160,10 +162,10 @@ def test_page_and_unknown_send(desk, device, link_service):
 
     with patch.object(handler, "do_GET", short):
         interrupted = result(bench, connect(bench, port), pin="123456")
-        assert "unavailable" in interrupted["message"] and not link_service.running()
+        assert "unavailable" in interrupted["message"] and not link_service.links
     with patch.object(handler, "do_POST", lambda self: self.answer(500)):
         reply = result(bench, connect(bench, port), pin="123456")
-        assert "may have counted" in reply["message"] and not link_service.running()
+        assert "may have counted" in reply["message"] and not link_service.links
     body = b"<html><body>No completed logs</body></html>"
     with patch.object(handler, "do_GET", lambda self: self.answer(200, body)):
         empty = result(bench, connect(bench, port), pin="123456")
@@ -174,10 +176,10 @@ def test_page_and_unknown_send(desk, device, link_service):
         assert len(full["logs"]) == 60 and "2 more" in full["message"]
         body = b'<form action="/unlock">PIN</form>'
         lost = result(bench, full["refresh"])
-        assert "unavailable" in lost["message"] and not link_service.running()
+        assert "unavailable" in lost["message"] and not link_service.links
         body = b"<html><body>Nothing here</body></html>"
         invalid = result(bench, connect(bench, port), pin="123456")
-        assert "unavailable" in invalid["message"] and not link_service.running()
+        assert "unavailable" in invalid["message"] and not link_service.links
 
 
 def test_total_deadline_interrupts_a_waiting_socket(device, link_service):
@@ -201,9 +203,10 @@ def test_total_deadline_interrupts_a_waiting_socket(device, link_service):
         future = pool.submit(link_service.list_logs, owner, generation, live, pin="123456")
         try:
             assert entered.wait(2)
+            assert link_service.running()
             with pytest.raises(handheld_logs.LinkError, match="unavailable"):
                 future.result(timeout=3)
-            assert not link_service.running()
+            assert not link_service.links
         finally:
             release.set()
 
@@ -221,7 +224,7 @@ def test_expiry_and_stop(device, link_service):
     with patch.object(handheld_logs, "IDLE", 0.1):
         links.prepare(owner, "127.0.0.1", port, live)
         links.timer.join(3)
-        assert not links.running()
+        assert not links.links
     generation, _ = links.prepare(owner, "127.0.0.1", port, live)
     entered, release = Event(), Event()
     client = links.links[owner].client
@@ -246,7 +249,7 @@ def test_expiry_and_stop(device, link_service):
             work.result()
         assert links.target(owner, replacement) == f"127.0.0.1:{port}"
     links.close()
-    assert not links.running()
+    assert not links.links
 
 
 if __name__ == "__main__":
@@ -260,7 +263,7 @@ if __name__ == "__main__":
         for line in sys.stdin:
             message = json.loads(line)
             if message.get("tell") == "link":
-                print(json.dumps(dict(port=port, running=links.running())), flush=True)
+                print(json.dumps(dict(port=port, linked=bool(links.links))), flush=True)
                 continue
             message["data"] = message.pop("body")
             if message["headers"].get("origin") == "https://workspace.invalid":

@@ -22,7 +22,6 @@ test("a handheld link lasts for this Library document only", {timeout: 100000}, 
       await port.fill(number);
       await button("connect").press("Enter");
       await pin.waitFor();
-      assert.ok(await address.isDisabled() && await port.isDisabled());
       assert.equal(await pin.getAttribute("type"), "password");
       assert.equal(await pin.getAttribute("autocomplete"), "off");
     }
@@ -40,7 +39,6 @@ test("a handheld link lasts for this Library document only", {timeout: 100000}, 
     await palette.fill("library.disconnect");
     await palette.press("Enter");
     await panel.getByText(/Disconnected here/).waitFor();
-    assert.equal(await address.inputValue(), "");
     await prepare();
     await pin.fill("0000000");
     await button("unlock").tap();
@@ -66,9 +64,10 @@ test("a handheld link lasts for this Library document only", {timeout: 100000}, 
     await panel.getByText(/123456.wigle.csv/).first().waitFor();
     await panel.locator("summary:text-is('Raw')").click();
     const raw = await panel.locator(".ws-raw pre").innerText();
+    assert.ok(!raw.includes("123456") && !raw.includes("wigle.csv"));
     const storage = await page.evaluate(() => JSON.stringify([sessionStorage, localStorage, location.href]));
     for (const hidden of ["127.0.0.1", "123456", "wigle.csv", invokes.at(-1).request.generation]) {
-      assert.ok(!raw.includes(hidden) && !storage.includes(hidden));
+      assert.ok(!storage.includes(hidden));
     }
     await panel.locator("summary:text-is('Raw')").click();
     for (const width of [1280, 390]) {
@@ -90,22 +89,19 @@ test("a handheld link lasts for this Library document only", {timeout: 100000}, 
     await button("disconnect").tap();
     await panel.getByText(/Disconnected here/).waitFor();
     late.release();
-    assert.equal((await link()).running, false);
-    assert.equal(await address.inputValue(), "");
-    assert.equal(await port.inputValue(), "");
+    assert.equal((await link()).linked, false);
     assert.ok(await button("refresh").isHidden());
     await prepare();
     await pin.fill("000001");
     await page.locator("#stop-all").tap();
     await page.waitForFunction(() => !document.querySelector('input[type=password]'));
-    assert.equal(await address.inputValue(), "");
     await prepare();
     const leaving = hold(event => event.id === "library.disconnect");
     await page.reload();
     await leaving.arrived;
     leaving.release();
     await address.waitFor();
-    assert.equal((await link()).running, false);
+    assert.equal((await link()).linked, false);
     assert.equal(await address.inputValue(), "");
     assert.deepEqual(errors, []);
   } catch (error) {

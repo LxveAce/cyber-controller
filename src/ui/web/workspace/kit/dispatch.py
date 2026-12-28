@@ -212,17 +212,10 @@ def register(app, bp, book, services, requires_auth, authorize):
         if slot is None:
             raise Closed()
         owner, page, refs = slot[:3]
-
-        def retire(keep=None):
-            if page == "library" and store is not None and store.retire:
-                store.retire(staging.session_id(), key, keep=keep)
-
         if user() != owner or authorize(page, refs) is not True:
-            retire()
             abort(403)
         document = services.document(owner, page, refs)
         if document is None:
-            retire()
             abort(403)
         if document.table and document.table.revision != document.revision:
             abort(409)
@@ -264,7 +257,6 @@ def register(app, bp, book, services, requires_auth, authorize):
             owner, key, scope, document.context, document.objects, document.revision,
         ]).encode()).hexdigest()
         role = services.role()
-        retire(document.revision if role == "operator" and capabilities["local"] else None)
         access = Access(role or "viewer", host, capabilities, disabled, audience,
                         role_error="Access state could not be read." if role is None else "")
         return key, document, scope, access

@@ -1,8 +1,12 @@
 "use strict";
 
 CCPanel.arrange("library", "logimport", {
-  connection: {start: "library.connect", stop: "library.disconnect",
-    members: ["library.unlock", "library.refresh"], idle: 600},
+  privateResults: true,
+  stopOnLeave: "library.disconnect",
+  replaces(id, result) {
+    const actions = ["library.connect", "library.unlock", "library.refresh", "library.disconnect"];
+    if (actions.includes(id) && !result?.retry) return actions;
+  },
   folders: ["library.folder"],
   steps: [["library.choose", "library.folder", "library.clear"]],
   checks: {
@@ -11,7 +15,7 @@ CCPanel.arrange("library", "logimport", {
       reset: "changed"
     }
   },
-  says: Object.fromEntries(["choose", "folder", "clear", "import"].map(op => ["library." + op, () => ""])),
+  says: Object.fromEntries(["choose", "folder", "clear", "import", "connect", "unlock", "refresh", "disconnect"].map(op => ["library." + op, () => ""])),
   unknown: {
     "library.unlock": "Unlock unconfirmed. The attempt may have counted. Check the handheld.",
     "library.import": "Save unconfirmed. Check Library before retrying."},

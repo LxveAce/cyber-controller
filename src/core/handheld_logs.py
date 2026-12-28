@@ -93,13 +93,12 @@ class Links:
             if self.links:
                 self._arm()
 
-    def revoke(self, login=None, document=None, *, keep=None, close=False):
+    def revoke(self, login=None, document=None, *, close=False):
         with self.lock:
             self.closed |= close
             for owner in list(self.links):
                 if (login is None or owner.login == login) and (document is None or owner.document == document):
-                    if owner.revision != keep:
-                        self._drop(owner)
+                    self._drop(owner)
 
     def cancel_all(self):
         self.revoke()
@@ -109,7 +108,7 @@ class Links:
 
     def running(self):
         with self.lock:
-            return bool(self.links)
+            return any(link.busy for link in self.links.values())
 
     def prepare(self, owner, address, port, stopped):
         client = HandheldLink(address, port)

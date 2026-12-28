@@ -293,7 +293,7 @@ def mount(app, field):
     from ..handlers.wire_frames import Captures
     from . import development, envelope, routes, staging
 
-    def retire(login, document, *, keep=None):
+    def retire(login, document):
         try:
             links = field.loaded_service("handheld_logs")
         except RuntimeError:
@@ -301,7 +301,7 @@ def mount(app, field):
             logging.getLogger(__name__).warning("Handheld links unavailable during cleanup.")
             return
         if links is not None:
-            links.revoke(login, document, keep=keep)
+            links.revoke(login, document)
 
     app.extensions["cc_staged"] = staging.Store(retire=retire)
 
