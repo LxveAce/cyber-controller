@@ -164,6 +164,16 @@ def test_select_names_what_each_flag_selects():
     assert info["clearlist -c"] == "Clear the station list"
 
 
+def test_the_station_warning_names_the_affected_devices():
+    """The firmware does not read the trailing value as a channel (CommandLine.cpp:1252,1271-1273),
+    so neither the warning nor the argument may offer one."""
+    info = MarauderProtocol().command_info("attack -t deauth -c <ch>")
+
+    assert "selected stations" in info.description.lower()
+    assert "channel" not in info.description.lower()
+    assert info.args.strip() != "ch"
+
+
 def read(name: str, protocol: MarauderProtocol | None = None) -> list:
     """Parse a transcript, noting each command the host sent before its echo."""
     protocol = protocol or MarauderProtocol()

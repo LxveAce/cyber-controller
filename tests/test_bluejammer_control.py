@@ -7,12 +7,15 @@ from __future__ import annotations
 import pytest
 
 from src.core.bluejammer_control import (
+    ARM_TITLE,
+    ATTESTATION,
     BlueJammerController,
     ControlMap,
     ControlUnavailable,
     HttpTransport,
     Mode,
     UartTransport,
+    arm_question,
 )
 
 
@@ -48,6 +51,18 @@ def test_arming_requires_confirmation():
     assert sent == []
     ctrl.set_mode(Mode.WIFI, confirm_unsafe=True)
     assert sent == [b"\x02WIFI\x03"]
+
+
+def test_the_arm_question_names_the_law_the_enclosure_and_stop():
+    assert ATTESTATION == ("I confirm an authorized, RF-shielded enclosure on hardware I own "
+                           "(enables arming)")
+    assert ARM_TITLE == "Confirm arm — illegal outside an authorized RF-shielded lab"
+    assert arm_question(Mode.WIFI) == (
+        "Arm BlueJammer in WiFi mode?\n\nOperating an RF jammer is illegal outside an "
+        "authorized, RF-shielded enclosure (47 U.S.C. §333), on hardware you own. "
+        "STOP is always available.")
+    for mode in (m for m in Mode if m.is_jamming):
+        assert arm_question(mode).startswith(f"Arm BlueJammer in {mode.value} mode?")
 
 
 def test_stop_is_never_gated():

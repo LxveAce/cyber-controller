@@ -46,6 +46,18 @@ class Mode(str, Enum):
         return self is not Mode.IDLE
 
 
+#: What a person attests before any arm control is offered.
+ATTESTATION = "I confirm an authorized, RF-shielded enclosure on hardware I own (enables arming)"
+ARM_TITLE = "Confirm arm — illegal outside an authorized RF-shielded lab"
+
+
+def arm_question(mode: Mode) -> str:
+    """What a person is asked on every press, before ``set_mode(..., confirm_unsafe=True)``."""
+    return (f"Arm BlueJammer in {mode.value} mode?\n\nOperating an RF jammer is illegal outside an "
+            "authorized, RF-shielded enclosure (47 U.S.C. §333), on hardware you own. "
+            "STOP is always available.")
+
+
 class Transport(Protocol):
     """A way to deliver a control payload to the device."""
 

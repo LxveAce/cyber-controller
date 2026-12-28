@@ -249,6 +249,17 @@ def test_flock_bbox_validation():
     assert c.get("/api/flock?bbox=a,b,c,d").status_code == 400      # not numbers
 
 
+def test_flock_refuses_an_area_too_large_for_overpass(monkeypatch):
+    from src.core import flock_osm
+
+    def fetch(*_a, **_k):
+        raise AssertionError("a too-large area must not reach Overpass")
+
+    monkeypatch.setattr(flock_osm, "_default_fetch", fetch)
+    reply = _client(DeviceManager()).get("/api/flock?bbox=-90,-180,90,180")
+    assert reply.status_code == 400 and "too large" in reply.get_json()["error"]
+
+
 def test_flock_imports_cameras(monkeypatch):
     # Use a fake response to keep the test offline.
     from src.core import flock_osm

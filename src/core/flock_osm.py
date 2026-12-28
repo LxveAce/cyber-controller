@@ -28,6 +28,9 @@ OVERPASS_ENDPOINT = "https://overpass-api.de/api/interpreter"
 OVERPASS_UA = "cyber-controller flock-osm (awareness-only ALPR map; ODbL)"
 #: Attribution the UI must surface wherever OSM-sourced cameras are shown or exported.
 ODBL_ATTRIBUTION = "© OpenStreetMap contributors — ODbL (via the Overpass API)"
+#: Widest box, in degrees of latitude or longitude, that one query may ask the shared free
+#: Overpass API for.
+MAX_SPAN_DEG = 2.0
 
 
 def _is_num(v: object) -> bool:
@@ -76,11 +79,14 @@ def build_overpass_query(bbox: "tuple[float, float, float, float]", *,
                          limit: int = 2000, timeout: int = 60) -> str:
     """Return an OverpassQL JSON query for up to *limit* nodes tagged
     ``man_made=surveillance`` and ``surveillance:type=ALPR``. Supply *bbox* in decimal
-    degrees, south, west, north, east.
+    degrees, south, west, north, east, no wider or taller than :data:`MAX_SPAN_DEG`.
     """
     s, w, n, e = (float(x) for x in bbox)
     if not (-90.0 <= s <= n <= 90.0 and -180.0 <= w <= e <= 180.0):
         raise ValueError(f"invalid bbox (need S<=N in [-90,90], W<=E in [-180,180]): {bbox}")
+    if n - s > MAX_SPAN_DEG or e - w > MAX_SPAN_DEG:
+        raise ValueError(f"The area is too large. Zoom in to {MAX_SPAN_DEG:g} degrees or less "
+                         "on each side before importing cameras.")
     return (
         f"[out:json][timeout:{max(1, int(timeout))}];"
         f'node["man_made"="surveillance"]["surveillance:type"="ALPR"]'

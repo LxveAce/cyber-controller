@@ -92,6 +92,25 @@ def test_build_overpass_query_rejects_a_bad_bbox():
         build_overpass_query((90.0, 0.0, 10.0, 5.0))   # south > north
 
 
+@pytest.mark.parametrize("bbox", [(33.0, -112.0, 35.5, -111.0), (33.0, -114.5, 34.0, -112.0),
+                                  (-90.0, -180.0, 90.0, 180.0)])
+def test_build_overpass_query_refuses_an_area_wider_than_the_limit(bbox):
+    with pytest.raises(ValueError, match="too large"):
+        build_overpass_query(bbox)
+
+
+def test_build_overpass_query_takes_an_area_at_the_limit():
+    assert "(33.0,-112.0,35.0,-110.0)" in build_overpass_query((33.0, -112.0, 35.0, -110.0))
+
+
+def test_a_too_large_area_is_never_sent(tmp_path):
+    def fetch(_url):
+        raise AssertionError("a too-large area must not reach Overpass")
+
+    with pytest.raises(ValueError, match="too large"):
+        fetch_alpr_geojson((0.0, 0.0, 10.0, 10.0), str(tmp_path / "cams.geojson"), fetcher=fetch)
+
+
 def test_fetch_uses_the_injected_fetcher_and_parses_to_geojson(tmp_path):
     seen = []
 
