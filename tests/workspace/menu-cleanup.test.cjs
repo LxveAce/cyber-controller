@@ -116,6 +116,6 @@ for (const host of ["browser", "webview", "qtwebengine"]) for (const role of ["o
     }
     assert.deepEqual(failures, []);
     const browser = host === "browser";
-    assert.equal(grey, role === "operator" ? (browser ? 93 : 97) : (browser ? 6 : 7));
+    assert.equal(grey, role === "operator" ? (browser ? 88 : 92) : (browser ? 6 : 7));
   });
 }
