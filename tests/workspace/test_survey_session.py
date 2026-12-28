@@ -35,6 +35,7 @@ from src.core.qmnode.run import ScannerRun
 from src.core.target_ingest import TargetIngestor
 from src.models.device import Device
 from src.protocols.dragon_detector import NAME, DragonDetectorProtocol
+from src.ui.web.workspace.kit.decisions import Decisions
 from tests.survey_rig import NODE, OTHER_NODE, SPARE, NodeLinks, Radios, until
 from tests.test_qm_run import Ticket, real_registry
 from tests.workspace import bench
@@ -540,6 +541,20 @@ def test_a_start_is_refused_when_the_app_closes_or_a_service_is_missing(desk):
     desk.field._services["drive"] = drive
 
 
+def test_an_app_that_closes_after_the_confirmation_starts_nothing(desk):
+    answers = [True, False]
+
+    @contextmanager
+    def closing():
+        yield answers.pop(0)
+
+    _, decision = desk.review(**BOARD)
+    with patch.object(desk.field, "starting", closing):
+        reply = desk.ask(START, form(**BOARD), decision)
+    assert (reply.status_code, reply.json["error"]) == (503, "The application is closing.")
+    assert answers == [] and not desk.engine.running()
+
+
 def test_the_local_need_is_told_in_its_words(desk):
     for command in (RADIOS, STATE):
         reply = desk.ask(command, headers=REMOTE)
@@ -606,6 +621,24 @@ def test_a_start_whose_inputs_changed_starts_nothing(desk, change):
     assert not desk.links.calls
 
 
+def test_the_decision_is_bound_to_each_connection_and_node(desk):
+    desk.nodes(NODE)
+    issue, keys = Decisions.issue, []
+
+    def issued(decisions, key):
+        keys.append(json.loads(key))
+        return issue(decisions, key)
+
+    with patch.object(Decisions, "issue", issued):
+        desk.review(boards=["USB-A"], scanners=True)
+        desk.field.device_manager._firmware_generation["USB-A"] = 5
+        desk.reopen()
+        desk.review(boards=["USB-A"], scanners=True)
+    before, after = ([subject for subject in key[7] if "USB-A" in subject] for key in keys)
+    assert len(before) == len(after) == 1 and before != after
+    assert all(any(NODE in subject for subject in key[7]) for key in keys)
+
+
 def test_what_comes_after_the_start_does_not_join(desk):
     desk.start(**BOARD)
     desk.plug("USB-C")
@@ -667,7 +700,7 @@ def test_the_table_before_a_survey(desk):
     assert rows["none:detector"]["note"] == "No detector is connected."
     assert rows["none:node"]["note"] == "No scanner node is ready. Open one in Scanner nodes."
     assert desk.radios.lookups == desk.radios.captures == 0
-    assert result["transports"] == [] and result["log"]["file"] == ""
+    assert result["transports"] == [] and result["log"]["file"] is None
 
 
 def test_a_board_at_its_prompt_and_a_node_that_is_not_there(desk):

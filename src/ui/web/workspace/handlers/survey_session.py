@@ -109,11 +109,11 @@ class Counts:
 
 @dataclass(frozen=True)
 class LogState:
-    file: Annotated[str, Shown(empty="None")]
-    kind: Annotated[str, Shown(empty="None")]
+    file: str | None
+    kind: str | None
     written: int
     write_errors: int
-    last_error: Annotated[str, Shown(empty="None")]
+    last_error: str | None
     low_space: Annotated[int, Shown(label="Skipped for low space")]
     free: Annotated[int | None, Shown(label="Free space", unit="MB", empty="Not known")]
     folder: Annotated[str, Shown(width=120)]
@@ -460,7 +460,7 @@ def _status(state):
         waiting = [row for row in rows if row["state"] not in ("released", "refused")]
         return "Stopping." + (f" Waiting for {_names(waiting)}." if waiting else "")
     if not state["id"]:
-        return "No survey since the app started."
+        return "No survey since the app started. Earlier ones are under Recon history."
     at = _clock(state["ended"])
     if state["why"] == "itself":
         held = any(row["state"] == "unconfirmed" for row in rows)
@@ -638,9 +638,9 @@ def log_state(state):
         free = free_bytes(folder) // (1024 * 1024)
     except OSError:
         free = None
-    kind = "" if not state["log"] else "Full" if state["id"].endswith("_full") else "Redacted"
-    return LogState(state["log"], kind, state["logged"], state["log_errors"], state["log_error"],
-                    state["low_space"], free, str(folder), KEPT)
+    kind = None if not state["log"] else "Full" if state["id"].endswith("_full") else "Redacted"
+    return LogState(state["log"] or None, kind, state["logged"], state["log_errors"],
+                    state["log_error"] or None, state["low_space"], free, str(folder), KEPT)
 
 
 def _rules(field, state, position):

@@ -408,6 +408,13 @@ def test_stop_all_is_named_even_when_a_source_was_told_first(ctx, recon):
     assert not recon.running() and recon.state()["why"] == "stop_all"
 
 
+def test_a_second_start_leaves_the_survey_that_runs(ctx, recon):
+    first = recon.start(BOARD)["id"]
+    assert recon.start(Plan(hostradio=RADIOS)) == {
+        "ok": False, "reason": "A survey is running or stopping.", "id": ""}
+    assert recon.state()["id"] == first and recon.running() and not ctx.radios.lookups
+
+
 def test_a_stop_all_before_the_admission_refuses_the_start(ctx, recon):
     stopped = ctx.admit()
     ctx.stops += 1

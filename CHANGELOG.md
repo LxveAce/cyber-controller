@@ -17,6 +17,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 ### Added
 
 - In Analyze > Evidence, tick the inputs of a Recon survey: this computer's Wi-Fi, Bluetooth and deep scan, each board, each detector and the ready scanner nodes. The table shows how fast each one reports, which one was lost and when it came back. Stop after a set time, by hand or with STOP ALL. A Recon log keeps addresses and names only if you ask for it.
+- Analyze > Evidence > Recon history lists the log of every survey, when it ended and why. Open one to read it from the newest entry back, and save up to 16 MiB of it as JSON lines or CSV. Addresses, names, makers, places and evidence are left out unless you tick them, and are not shown while the app is locked.
 - Firmware Jobs shows masked tool output for the selected job. Find a line, pause scrolling or save the log with its verdict.
 
 - In Devices > Receivers, review a completed clock measurement in Receiver diagnostics, even after leaving the page. Measuring leaves the correction unchanged. Choose Replace correction and confirm to save it.
@@ -85,6 +86,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - Receiver checks now explain when STOP ALL cancels a check before it starts.
 - In Scanner nodes, you can make a wired board the hub again after unpairing it. Repeated pairing requests from the same board no longer cancel its review. Check board explains when the hub refuses to relay a request.
 - A status update could take the keyboard focus or a tap away from a Stop in Tasks. The list now stays put during a press, and a press never passes to another job.
+- STOP ALL pressed while a Recon survey is starting, or while it saves the running drive first, keeps the survey from starting.
 - One input that refuses, fails or is unplugged no longer ends a Recon survey for the others, and a start that is refused keeps the results of the last one.
 - A drive can start as soon as a Recon survey has stopped. It was refused for up to a minute.
 - Recon checks for a device that travels with you in what this computer's radios and boards hear, not only in what scanner nodes hear.

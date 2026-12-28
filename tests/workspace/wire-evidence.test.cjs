@@ -17,6 +17,8 @@ const surveyId = "surveySession.state";
 const commands = "/api/work/commands";
 const exportId = "evidence.exportHistory";
 const reconId = "reconHistory.refresh";
+// These two panels read by themselves, beside what this test presses.
+const beside = [reconId, surveyId];
 
 test("Evidence reads the selected history once, clears refused reads and unmounts", {timeout: 60000}, async t => {
   const browser = await chromium.launch({channel: "chrome", headless: true,
@@ -47,7 +49,7 @@ test("Evidence reads the selected history once, clears refused reads and unmount
       return route.abort();
     }
     const headers = Object.fromEntries(Object.entries(req.headers()).filter(([key]) =>
-      ["x-workspace-document", "x-csrf-token", "x-workspace-decision",
+      ["x-workspace-document", "x-workspace-request", "x-csrf-token", "x-workspace-decision",
         "x-workspace-confirm", "content-type"].includes(key)));
     const event = url.pathname === invoke ? req.postDataJSON() : null;
     if (event) {
@@ -56,8 +58,8 @@ test("Evidence reads the selected history once, clears refused reads and unmount
       assert.ok(headers["x-csrf-token"]);
       assert.equal(event.documentId, headers["x-workspace-document"]);
       assert.equal(event.registryRevision, snapshot.revision);
-      if (event.id === surveyId) {
-        // The Recon panel reads itself again by the clock, beside what this test presses.
+      if (beside.includes(event.id)) {
+        // Sent as it is.
       } else if (refusal === 403) headers.Forwarded = "for=192.0.2.1";
       else if (refusal === 409) event.revision++;
     }
@@ -67,7 +69,7 @@ test("Evidence reads the selected history once, clears refused reads and unmount
     assert.ok(!line.done, url.pathname);
     const response = JSON.parse(line.value);
     if (url.pathname === commands) snapshot = JSON.parse(response.body);
-    if (event && event.id !== surveyId) posts.push({event, status: response.status, reply: JSON.parse(response.body)});
+    if (event && !beside.includes(event.id)) posts.push({event, status: response.status, reply: JSON.parse(response.body)});
     if (loseReceipt && event?.id === exportId && headers["x-workspace-confirm"]) {
       loseReceipt = false;
       return route.abort();
@@ -79,7 +81,7 @@ test("Evidence reads the selected history once, clears refused reads and unmount
     has: page.getByRole("heading", {name, exact: true})
   });
   const panel = section("Observation history");
-  const recon = section("Recon alert history");
+  const recon = section("Recon history");
   const button = panel.getByRole("button", {name: "Review evidence", exact: true});
   const save = panel.getByRole("button", {name: /Export redacted evidence/});
   const source = panel.getByRole("combobox", {name: "History"});
@@ -97,7 +99,7 @@ test("Evidence reads the selected history once, clears refused reads and unmount
     }
   }
   const answered = () => page.waitForResponse(r => r.url() === origin + invoke &&
-    r.request().postDataJSON().id !== surveyId);
+    !beside.includes(r.request().postDataJSON().id));
   async function run(action, status = 200) {
     refusal = status;
     const count = posts.length;
@@ -136,10 +138,9 @@ test("Evidence reads the selected history once, clears refused reads and unmount
 
   await page.goto(origin + path);
   await button.waitFor();
-  await recon.getByRole("status").filter({hasText: "Page 1 of 1"}).waitFor();
-  assert.deepEqual(posts.map(post => post.event.id), [reconId]);
-  assert.equal(posts[0].reply.result.retained, 2);
-  assert.match(await recon.innerText(), /2 retained of 2 alerts/);
+  const savedLog = recon.locator("tbody tr").filter({hasText: /recon_\d{8}-\d{6}\.jsonl/});
+  await savedLog.waitFor();
+  assert.deepEqual(posts, []);
   assert.ok(await save.isDisabled());
   assert.equal(await button.count(), 1);
   const latest = await run(menu);
@@ -286,8 +287,7 @@ test("Evidence reads the selected history once, clears refused reads and unmount
     await run(denied, 403);
   }
   const count = posts.length;
-  assert.equal(posts.filter(post => post.event.id === reconId).length, 1);
-  assert.match(await recon.innerText(), /2 retained of 2 alerts/);
+  assert.equal(await savedLog.count(), 1);
   const detached = await button.elementHandle();
   await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
   assert.equal(await panel.count(), 0);

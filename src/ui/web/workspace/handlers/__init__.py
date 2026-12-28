@@ -9,5 +9,5 @@ DECLARED = (
     "readiness", "drivefiles", "positioning", "scanner_nodes", "scanner_boards", "notices",
     "problemreport", "boardfiles", "meshradio", "usb_listener", "flippercare", "logimport", "receiverprograms",
     "listen_watch",
-    "survey_session",
+    "survey_session", "recon_history",
 )

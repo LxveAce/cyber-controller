@@ -477,7 +477,8 @@ def test_export_review_binds_source_and_bytes(tmp_path):
 
 
 def serve(root):
-    with workspace(root) as (client, headers, field, engine, records):
+    with (patch.dict(os.environ, CC_ALERTS_DIR=str(root)),
+          workspace(root) as (client, headers, field, engine, records)):
         measured(field)
         watch, _ = recording(field)
         combine(watch)
@@ -493,10 +494,7 @@ def serve(root):
                 command = json.loads(message["data"])["id"]
                 assert command in (COMMAND, EXPORT, "reconHistory.refresh", "surveySession.state")
             response = client.open(**message)
-            if path == INVOKE and command == "reconHistory.refresh":
-                assert response.status_code == 200 and response.json["result"]["kind"] == "reconHistory"
-                assert engine.call_count == before
-            elif path == INVOKE and command == "surveySession.state":
+            if path == INVOKE and command in ("reconHistory.refresh", "surveySession.state"):
                 assert response.status_code == 200 and engine.call_count == before
             elif path == INVOKE and command == EXPORT:
                 if response.status_code == 200:

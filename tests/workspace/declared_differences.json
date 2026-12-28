@@ -12,5 +12,17 @@
   {"id": "surveySession.stop", "field": "requestSchema",
    "why": "Stop asks for nothing, so it works from a stale tab and another computer."},
   {"id": "surveySession.stop", "field": "outputs",
-   "why": "The reply names each input's release."}
+   "why": "The reply names each input's release."},
+  {"id": "reconHistory.export", "field": "label",
+   "why": "The saved file is JSON lines or CSV, and redaction is a choice in the form."},
+  {"id": "reconHistory.export", "field": "menuPath",
+   "why": "The menu shows the new label."},
+  {"id": "reconHistory.export", "field": "requestSchema",
+   "why": "An export names a log and two choices instead of a revision."},
+  {"id": "reconHistory.export", "field": "outputs",
+   "why": "The reply holds the saved file."},
+  {"id": "reconHistory.refresh", "field": "requestSchema",
+   "why": "The list of logs can be sorted and filtered."},
+  {"id": "reconHistory.refresh", "field": "outputs",
+   "why": "The reply lists saved logs."}
 ]

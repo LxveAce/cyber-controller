@@ -12,6 +12,8 @@ from src.core.field.codec import csv_field
 from src.core.field.files import LineBuffer, append_private_lines
 
 _MAX_LINE = 65536
+_PIECE = 65536
+_MARK = 1024
 _ENTRY_END = b'"session_id":null}\n'
 CSV_COLUMNS = ("time_utc", "category", "label", "confidence", "transport", "key", "name",
                "vendor", "rssi_peak", "count", "first_seen", "last_seen", "evidence", "state",
@@ -54,8 +56,8 @@ class EvidenceLog:
         """Read complete records in append order, including after an interrupted write."""
         size = self._size()
         lines = LineBuffer(_MAX_LINE)
-        for offset in range(0, size, _MAX_LINE):
-            for line in lines.feed(self._piece(offset, min(_MAX_LINE, size - offset))):
+        for offset in range(0, size, _PIECE):
+            for line in lines.feed(self._piece(offset, min(_PIECE, size - offset))):
                 try:
                     yield Alert.from_json(json.loads(line))
                 except (ValueError, RecursionError):
@@ -67,7 +69,7 @@ class EvidenceLog:
         rest = None  # the end of a line whose start is not read yet, None before any line end
         skipping = False
         while at:
-            length = min(_MAX_LINE, at)
+            length = min(_PIECE, at)
             at -= length
             piece = self._piece(at, length)
             cut = len(piece)
@@ -109,8 +111,8 @@ class EvidenceLog:
         size = self._size() if end is None else end
         total = 0
         kept = b""
-        for offset in range(0, size, _MAX_LINE):
-            data = kept + self._piece(offset, min(_MAX_LINE, size - offset))
+        for offset in range(0, size, _PIECE):
+            data = kept + self._piece(offset, min(_PIECE, size - offset))
             total += data.count(_ENTRY_END)
             kept = data[-(len(_ENTRY_END) - 1):]
         return total
@@ -126,11 +128,12 @@ class EvidenceLog:
         size = self._size()
         if not size:
             return None, None
-        first = self._piece(0, min(_MAX_LINE, size)).split(b"\n", 1)
-        last = next((line for _, line in self._back(None)), b"")
-        if self._piece(size - 1, 1) != b"\n":
-            last = b""
-        return _mark(first[0] if len(first) == 2 else b"", "start"), _mark(last, "end")
+        # A mark is short, so a longer line at either end is an entry.
+        first = self._piece(0, min(_MARK, size)).split(b"\n", 1)
+        last = self._piece(max(0, size - _MARK), _MARK).split(b"\n")
+        whole = len(last) > 1 and not last[-1]
+        return (_mark(first[0] if len(first) == 2 else b"", "start"),
+                _mark(last[-2] if whole else b"", "end"))
 
     def append(self, alert: Alert) -> bool:
         written = self._write(alert.to_json())
@@ -171,7 +174,7 @@ def _mark(line: bytes, name: str) -> dict | None:
 
 
 def redacted(alert: Alert) -> Alert:
-    """What a survey's log keeps of an alert when addresses were not asked for."""
+    """What is kept, saved or shown of an alert when addresses were not asked for."""
     return replace(alert, key="redacted", name="", sources=(), receiver=None,
                    evidence=("redacted",), vendor="")
 
@@ -191,9 +194,7 @@ def read_jsonl(text: str) -> list[Alert]:
 
 def export_line(alert: Alert, *, csv: bool = False, addresses: bool = False) -> str:
     """One entry of a saved file, without its line end."""
-    row = alert.to_json()
-    if not addresses:
-        row.update(key="redacted", name="", receiver=None, sources=[], evidence=["redacted"])
+    row = (alert if addresses else redacted(alert)).to_json()
     if not csv:
         return json.dumps(row, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
     row.update(row["receiver"] or {"lat": "", "lon": ""}, evidence=" | ".join(row["evidence"]))

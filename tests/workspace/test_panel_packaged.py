@@ -61,4 +61,6 @@ def test_the_real_tree_packages_exactly_the_described_views_and_panels(build):
     assert "pages/devices/scanner-nodes/radio-hub.panel.js" in expected
     assert "pages/devices/scanner-nodes/scanner-firmware.view.js" in expected
     assert "pages/capture/listen/listen-state.view.js" in expected
+    assert "pages/analyze/evidence/history.panel.js" in expected
+    assert "pages/analyze/evidence/recon-file.view.js" in expected
     assert {name for name in found if name.endswith(suffixes)} == expected
