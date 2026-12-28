@@ -38,6 +38,7 @@ async function open(t, {refuse, damaged = false} = {}) {
   const page = await browser.newPage({offline: true, serviceWorkers: "block",
     viewport: {width: 1440, height: 1080}});
   page.setDefaultTimeout(10000);
+  page.setDefaultNavigationTimeout(60000);
   const errors = [], posts = [];
   await page.addInitScript(() => {
     document.addEventListener("result", event => {

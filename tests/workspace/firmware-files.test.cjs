@@ -25,7 +25,7 @@ test('Firmware owns the files pane and the registry protects every consequential
   const registry = createRegistry(snapshot, catalog);
   const current = { documentId: 'files', revision: 2, context: 'document', role: 'operator',
     host: 'browser', capabilities: {} };
-  assert.equal(manifest.commands.length, 8);
+  assert.equal(manifest.commands.length, 6);
   for (const item of manifest.commands) {
     assert.equal(item.page, 'firmware');
     const event = { documentId: 'files', revision: 2, registryRevision: 'sample', id: item.id,
@@ -62,18 +62,15 @@ test('automatic placement, named local addresses and self-addressed images stay 
   }
 });
 
-test('process success alone never confirms a write or erasure', () => {
+test('process success alone never confirms a write', () => {
   const done = { done: true, success: true };
-  for (const action of ['restore', 'flash']) {
-    assert.equal(files.result(action, done).uncertain, true);
-    assert.match(files.result(action, { ...done, wrote: true, verified: false }).message, /unconfirmed/);
-    assert.match(files.result(action, { ...done, wrote: false }).message, /Nothing written/);
-    assert.match(files.result(action, { ...done, wrote: true, verified: true }).message, /Written and verified/);
-  }
-  assert.equal(files.result('erase', done).uncertain, true);
+  assert.equal(files.result('flash', done).uncertain, true);
+  assert.match(files.result('flash', { ...done, wrote: true, verified: false }).message, /unconfirmed/);
+  assert.match(files.result('flash', { ...done, wrote: false }).message, /Nothing written/);
+  assert.match(files.result('flash', { ...done, wrote: true, verified: true }).message, /Written and verified/);
   assert.match(files.result('backup', { ...done, size_detected: false }).message, /incomplete/);
   assert.match(files.result('detect', { ...done, status: 'not_cyd', firmware_changed: true }).message, /replaced/);
-  assert.equal(files.result('restore', { percent: 0 }).message, '0%');
+  assert.equal(files.result('flash', { percent: 0 }).message, '0%');
 });
 
 async function mountSample({ snapshot, catalog }) {
@@ -113,7 +110,7 @@ async function mountSample({ snapshot, catalog }) {
       const status = url === '/api/board/cyd' ? 'cyd-detect' : url.slice(5);
       const job = { work: 'sample-' + status, port: body.port, status };
       const done = { ...job, done: true, success: true, started: true, status: 'cyd', variant: 'Sample',
-        firmware_changed: true, wrote: true, verified: status !== 'restore' };
+        firmware_changed: true, wrote: true, verified: true };
       return { ...job, events: [{ ...done, work: 'other', verified: true },
         { ...done, port: 'USB B', verified: true }, { ...job, percent: 50 }, done] };
     },
@@ -169,66 +166,57 @@ test('offline shell exercises selections, all commands, consent, progress, acces
 
     assert.equal(await action('external').count(), 0);
     for (const id of ['choose', 'inspect', 'keep']) assert.equal(await action(id).count(), 0);
-    const beforeRestore = await lastCall();
+    const beforeDetect = await lastCall();
     assert.equal(await action('check').count(), 0);
-    await action('restore').focus();
+    await action('detect').focus();
     await press('Enter');
     assert.equal(await focused(), 'Cancel');
-    assert.match(await dialog.innerText(), /Restore backup.*WRITES.*ERASES[\s\S]*USB A.*baseline.bin.*65.?536.*incomplete/);
+    assert.match(await dialog.innerText(), /Detection overwrites.*ERASES[\s\S]*USB A/);
     assert.doesNotMatch(await dialog.innerText(), /external.bin/);
     await press('Shift+Tab');
     assert.equal(await focused(), 'STOP ALL');
     await press('Tab');
     await press('Escape');
-    assert.ok(await action('restore').evaluate(el => el === document.activeElement && el.matches(':focus-visible')));
-    assert.deepEqual(await lastCall(), beforeRestore);
+    assert.ok(await action('detect').evaluate(el => el === document.activeElement && el.matches(':focus-visible')));
+    assert.deepEqual(await lastCall(), beforeDetect);
     await layout();
     const png = await page.screenshot();
 
-    await action('restore').click();
+    await action('detect').click();
     await page.evaluate(() => change({ currentDevice: null }));
     assert.ok(await dialog.isHidden());
-    assert.ok(await action('restore').isDisabled());
+    assert.ok(await action('detect').isDisabled());
     await page.evaluate(() => {
       window.devices = [{ id: 'board-a', port: 'USB A', connected: true }];
       return change({ currentDevice: 'board-a', devices: [...devices, { id: 'board-b', port: 'USB A' }] });
     });
-    assert.ok(await action('restore').isDisabled());
+    assert.ok(await action('detect').isDisabled());
     await page.evaluate(() => change({ devices }));
-    await action('erase').click();
+    await action('detect').click();
     await press('Control+Shift+F12');
     assert.ok(await dialog.isHidden());
     assert.equal(await page.evaluate(() => stops), 1);
-    assert.ok(await page.evaluate(() => calls.every(([url]) => url !== '/api/erase' && url !== '/api/restore')));
+    assert.deepEqual(await lastCall(), beforeDetect);
     await page.locator('#hide-results').click();
-    await confirm('restore');
-    assert.deepEqual(await lastCall(), ['/api/restore',
-      { port: 'USB A', board: 'board-a', name: 'baseline.bin', confirm: true }, 'restore_progress']);
-    assert.match(await panel.innerText(), /Uncertain write/);
     await panel.getByLabel('Backup label').fill('Lab');
     await confirm('backup');
     assert.ok(await page.evaluate(() => calls.some(([url, body]) => url === '/api/backup' && body.label === 'Lab')));
     await confirm('detect');
     assert.match(await panel.innerText(), /CYD panel Sample/);
-    await confirm('erase');
-    assert.match(await panel.innerText(), /Erase completed/);
-    assert.deepEqual(await lastCall(), ['/api/erase', { port: 'USB A', board: 'board-a', confirm: true },
-      'erase_progress']);
     for (const url of ['/api/backup', '/api/board/cyd']) {
       assert.equal(await page.evaluate(u => calls.findLast(([called]) => called === u)[1].board, url), 'board-a');
     }
     // Another board on the same port has another name. The review of the first one ends, and a
     // start names the board on the port now, which is the one this page shows.
-    const erases = () => page.evaluate(() => calls.filter(([url]) => url === '/api/erase').length);
-    const before = await erases();
-    await action('erase').click();
+    const probes = () => page.evaluate(() => calls.filter(([url]) => url === '/api/board/cyd').length);
+    const before = await probes();
+    await action('detect').click();
     await page.evaluate(() => change({ currentDevice: 'board-c',
       devices: [{ id: 'board-c', port: 'USB A', label: 'Test board C', connected: true }] }));
     assert.ok(await dialog.isHidden());
-    assert.equal(await erases(), before);
-    await confirm('erase');
-    assert.deepEqual(await lastCall(), ['/api/erase', { port: 'USB A', board: 'board-c', confirm: true },
-      'erase_progress']);
+    assert.equal(await probes(), before);
+    await confirm('detect');
+    assert.equal((await lastCall())[1].board, 'board-c');
     await panel.getByLabel('Flash address').fill('0x123');
     assert.ok(await action('flash').isDisabled());
     await panel.getByLabel('Flash address').fill('0x1000');
@@ -248,7 +236,7 @@ test('offline shell exercises selections, all commands, consent, progress, acces
       await page.setViewportSize({ width, height });
       await page.evaluate(() => { document.body.dataset.theme = 'light'; });
       await layout();
-      await action('restore').click();
+      await action('detect').click();
       await layout();
       assert.ok(await dialog.getByText('STOP ALL').evaluate(el => {
         const box = el.getBoundingClientRect();
@@ -260,16 +248,15 @@ test('offline shell exercises selections, all commands, consent, progress, acces
     await layout();
     await page.evaluate(() => { window.failRefresh = '/api/backups'; });
     await action('backups').click();
-    assert.ok(await action('restore').isDisabled());
     assert.doesNotMatch(await panel.getByLabel('Completed backups').textContent(), /baseline.bin/);
     await page.evaluate(() => { window.failRefresh = null; });
     await action('backups').click();
-    assert.ok(await action('restore').isEnabled());
+    assert.match(await panel.getByLabel('Completed backups').textContent(), /baseline.bin/);
     await page.evaluate(() => change({ localOnly: false }));
     assert.doesNotMatch(await panel.innerText(), /baseline.bin/);
     assert.ok(await action('detect').isDisabled());
     await page.evaluate(() => change({ role: 'viewer', localOnly: true }));
-    assert.ok(await action('restore').isHidden());
+    assert.ok(await action('detect').isHidden());
     assert.ok(await action('flash').isHidden());
     assert.doesNotMatch(await panel.innerText(), /baseline.bin|layout.uf2/);
     await page.evaluate(() => { window.deny = true; return change({ role: 'operator' }); });

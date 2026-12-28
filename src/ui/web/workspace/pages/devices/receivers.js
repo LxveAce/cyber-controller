@@ -52,7 +52,7 @@
     if (action === 'refresh') return reply?.fixture?.synthetic === true ? 'Preview refreshed.' : unknown;
     if (action === 'save' || action === 'clear') {
       if (request.name !== reply?.name) return unknown;
-    } else if (action === 'apply' || action === 'reset') {
+    } else if (action === 'apply') {
       if (request.ppm !== reply?.ppm_applied) return unknown;
     }
     if (reply.run_only) return 'This change lasts until the app closes.';
@@ -213,17 +213,10 @@
       }
       const buttons = add(section, 'div', null, 'rx-actions');
       const blocked = !local ? 'Controls are local only.' : row.busy;
-      const request = { receiver_id: row.id };
-      if (rtl) {
-        if (Number.isInteger(pendingPpm) && Math.abs(pendingPpm) <= 200 &&
-            row.measurement?.ok === true && row.measurement.ppm_pending === pendingPpm) {
-          command(buttons, 'apply', row.id, { ...request, ppm: pendingPpm }, blocked,
-            'Save the measured correction of ' + pendingPpm + ' ppm for ' + row.id + '.');
-        }
-        if (Number.isInteger(row.ppm_applied) && row.ppm_applied !== 0) {
-          command(buttons, 'reset', row.id, { ...request, ppm: 0 }, blocked,
-            'Reset the saved correction for ' + row.id + ' to 0 ppm.');
-        }
+      if (rtl && Number.isInteger(pendingPpm) && Math.abs(pendingPpm) <= 200 &&
+          row.measurement?.ok === true && row.measurement.ppm_pending === pendingPpm) {
+        command(buttons, 'apply', row.id, { receiver_id: row.id, ppm: pendingPpm }, blocked,
+          'Save the measured correction of ' + pendingPpm + ' ppm for ' + row.id + '.');
       }
     }
 

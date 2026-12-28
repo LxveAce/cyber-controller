@@ -13,7 +13,7 @@ const receivers = require(path.join(workspace, 'pages/devices/receivers.js'));
 
 const catalog = {
   pages: ['receivers'], roles: ['operator', 'viewer'], contexts: ['document'], capabilities: [],
-  handlers: ['refresh', 'save', 'clear', 'apply', 'reset']
+  handlers: ['refresh', 'save', 'clear', 'apply']
     .map(action => 'receivers.' + action),
 };
 const snapshot = { version: manifest.version, commands: manifest.commands, disabled: {}, revision: 'demo' };
@@ -56,7 +56,7 @@ test('radio routes to Receivers with classified, role-bound commands', () => {
     const viewer = { role: 'viewer', host: 'browser', context: 'document', capabilities: {} };
     assert.equal(!registry.reason(command.id, viewer), command.id === 'receivers.refresh');
     const action = command.id.split('.')[1];
-    const write = ['save', 'clear', 'apply', 'reset'].includes(action);
+    const write = ['save', 'clear', 'apply'].includes(action);
     assert.deepEqual(command.dangerClass, [write ? 'WRITES' : 'READ']);
     assert.equal(command.confirmation, write ? 'required' : 'none');
   }
@@ -183,9 +183,7 @@ test('offline shell handles keyboard, roles, revisions and overflow', async t =>
       await page.keyboard.press('Control+Shift+F12');
       await page.evaluate(() => { window.applying = false; applied(); });
       assert.match(await root.innerText(), /Applied 3 ppm · Pending none/);
-      await button('Reset to 0 ppm · WRITES').click();
-      assert.match(await root.innerText(), /Applied 0 ppm · Pending none/);
-      assert.deepEqual((await calls()).slice(-2).map(e => e.request.ppm), [3, 0]);
+      assert.equal((await calls()).at(-1).request.ppm, 3);
       assert.equal(await button('Stop').count(), 0);
       await root.getByLabel('rtl_test path').fill(' C:/Sample/rtl_test.exe ');
       await button('Save · WRITES').first().click();

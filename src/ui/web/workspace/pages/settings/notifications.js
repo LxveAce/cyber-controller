@@ -20,7 +20,7 @@
     if (slug !== "notifications") throw Error("Invalid Notifications page.");
     return commands.createRegistry({ version, commands: items, revision: "notifications-v1", disabled: {} }, {
       pages: [slug], contexts: ["document"], roles: ["operator"], capabilities: [],
-      handlers: ["load", "save", "add", "replace", "remove", "quiet", "resume"].map(name => slug + "." + name)
+      handlers: ["load", "save", "add", "replace", "remove"].map(name => slug + "." + name)
     });
   }
 
@@ -62,7 +62,6 @@
     let view = render(host, context);
     return {
       get ready() { return view?.ready; },
-      updateQuiet(hours) { view?.updateQuiet(hours); },
       update(next) {
         if (!view || next.documentId !== context.documentId ||
             !Number.isSafeInteger(next.revision) || next.revision <= context.revision) return false;
@@ -86,10 +85,8 @@
     const { signal } = life;
     const banner = context.banner || globalThis.CCAlertBanner;
     let dialog, busy = false, dirty = false;
-    let prefs, kinds, personal, clips, quiet, fields, rows;
+    let prefs, kinds, personal, clips, fields, rows;
     const panels = {};
-    const sharedQuiet = registry.commands.some(item =>
-      item.page === "notifications" && item.id.startsWith("notices."));
 
     function add(parent, tag, text = "", className = "") {
       const node = doc.createElement(tag);
@@ -257,37 +254,6 @@
         line.prepend(node);
       }
       return node;
-    }
-
-    function drawQuiet() {
-      const panel = panels.quiet;
-      if (!panel) return;
-      panel.replaceChildren();
-      if (!quiet || typeof quiet.quiet !== "boolean") {
-        add(panel, "span", "Quiet state unknown. Reload preferences to check.", "ws-warning");
-        return;
-      }
-      if (quiet.quiet_hours_until) {
-        add(panel, "span", "Quiet hours on until " + quiet.quiet_hours_until, "ws-warning");
-        if (!quiet.temporary_quiet) return;
-      }
-      const muted = quiet.temporary_quiet ?? quiet.quiet;
-      const minutes = Math.ceil(quiet.quiet_seconds / 60);
-      const left = muted && minutes > 0 ? " · " + minutes + " min left at last check" : "";
-      add(panel, "span", (muted ? "Quiet on" : "Quiet off") + left, muted ? "ws-warning" : "");
-      const key = muted ? "resume" : "quiet";
-      command(panel, key, () => {
-        const request = { quiet: !muted };
-        review(key, request, muted ? "Resume notifications?" : "Quiet notifications for 10 minutes?",
-          "Current faults stay visible in Alerts.", async () => {
-            quiet = await api("quiet", "POST", request);
-            drawQuiet();
-            banner?.refresh?.();
-            const changed = (quiet?.temporary_quiet ?? quiet?.quiet) === !muted;
-            report(changed ? "Quiet setting updated." : "Quiet state unknown. Reload to check.", !changed);
-            return panel.querySelector("button");
-          });
-      });
     }
 
     function toneOptions(row, selected) {
@@ -489,29 +455,20 @@
 
     async function load() {
       resolve("load");
-      const [data, entries, sounds, state] = await Promise.all([
-        api("prefs"), api("lists"), readSounds(), sharedQuiet ? null : api("state").catch(error => {
-          if (error.message === "Access denied.") throw error;
-          return null;
-        })
+      const [data, entries, sounds] = await Promise.all([
+        api("prefs"), api("lists"), readSounds()
       ]);
       if (signal.aborted) return;
       if (!validPreferences(data) || !validLists(entries)) throw Error();
       ({ prefs, kinds } = data);
       personal = entries;
       clips = sounds;
-      quiet = state?.available ? state : null;
       dirty = false;
       body.inert = false;
       body.replaceChildren();
       const left = add(body, "div", "", "notice-column");
       const right = add(body, "div", "", "notice-column");
       drawPreferences(left);
-      if (!sharedQuiet) {
-        panels.quiet = add(group(right, "Quiet mode"), "div", "", "notice-line");
-        drawQuiet();
-      }
-      // Quiet hours mount after the first section even when Quiet mode lives in Notices.
       for (const key of Object.keys(lists)) {
         panels[key] = add(right, "section");
         drawList(key);
@@ -544,11 +501,6 @@
     if (unavailable) report(unavailable, true);
     return {
       ready: unavailable ? Promise.resolve() : run(load, true),
-      updateQuiet({active, nextChangeLocal}) {
-        if (!quiet) return;
-        quiet.quiet_hours_until = active ? nextChangeLocal : null;
-        drawQuiet();
-      },
       destroy() {
         life.abort();
         cancel();

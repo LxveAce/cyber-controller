@@ -19,7 +19,8 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
   }
 
   if (initial.scope !== "firmware-jobs") {
-    const link = add(root, "a", "Review jobs and port ownership");
+    const link = add(root, "a", initial.scope === "firmware-files" && initial.role === "operator"
+      ? "Restore a backup or erase a board in Jobs" : "Review jobs and port ownership");
     link.href = "/work/devices/firmware?pane=jobs";
     return {update() {}, unmount() { root.replaceChildren(); }};
   }

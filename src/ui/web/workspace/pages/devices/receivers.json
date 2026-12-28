@@ -22,15 +22,6 @@
       "outputs": [{"type": "diagnostic", "redact": []}]
     },
     {
-      "id": "receivers.reset", "label": "Reset to 0 ppm", "page": "receivers",
-      "menuPath": ["Tools", "Devices", "Receivers", "Reset to 0 ppm"], "shortcut": null,
-      "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "receivers.reset",
-      "requestSchema": {"receiver_id": "string", "ppm": "integer"}, "confirmation": "required",
-      "outputs": [{"type": "diagnostic", "redact": []}]
-    },
-    {
       "id": "receivers.save", "label": "Save", "page": "receivers",
       "menuPath": ["Tools", "Devices", "Receivers", "Save"], "shortcut": null,
       "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [],

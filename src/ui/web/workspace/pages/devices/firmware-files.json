@@ -31,15 +31,6 @@
       "outputs": [{"type": "firmware-files", "redact": ["path", "ref", "label"]}]
     },
     {
-      "id": "firmware-files.restore", "label": "Restore to selected board", "page": "firmware",
-      "menuPath": ["Tools", "Devices", "Firmware", "Files", "Board backups", "Restore to selected board"], "shortcut": null,
-      "dangerClass": ["WRITES","ERASES"], "qualifiers": [], "prerequisites": [],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "firmware-files.restore",
-      "requestSchema": {"port": "string", "board": "string", "name": "string"}, "confirmation": "required",
-      "outputs": [{"type": "firmware-files", "redact": ["path", "ref", "label"]}]
-    },
-    {
       "id": "firmware-files.inspect", "label": "Inspect without saving", "page": "firmware",
       "menuPath": ["Tools", "Devices", "Firmware", "Files", "Your firmware files", "Inspect without saving"], "shortcut": null,
       "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
@@ -55,15 +46,6 @@
       "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
       "context": ["document"], "handler": "firmware-files.flash",
       "requestSchema": {"port": "string", "board": "string", "name": "string", "place": "string"}, "confirmation": "required",
-      "outputs": [{"type": "firmware-files", "redact": ["path", "ref", "label"]}]
-    },
-    {
-      "id": "firmware-files.erase", "label": "Erase board", "page": "firmware",
-      "menuPath": ["Tools", "Devices", "Firmware", "Files", "Board", "Erase board"], "shortcut": null,
-      "dangerClass": ["ERASES"], "qualifiers": [], "prerequisites": [],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "firmware-files.erase",
-      "requestSchema": {"port": "string", "board": "string"}, "confirmation": "required",
       "outputs": [{"type": "firmware-files", "redact": ["path", "ref", "label"]}]
     },
     {

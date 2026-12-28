@@ -135,7 +135,10 @@ def test_outdated_record_never_restores_or_resends_old_content(tmp_path):
     initial = client.get(URL, headers=MEMBER).json
     assert save(client).status_code == 200
     with closing(sqlite3.connect(tmp_path / "workspace.sqlite3")) as db, db:
-        db.execute("UPDATE workspace SET version=0, body=?", ('{"command":"private"}',))
+        old_layout = {"layouts": {"receivers": {"command": "receivers.reset"}}}
+        db.execute("UPDATE workspace SET version=0, body=?", (json.dumps(old_layout),))
+    display = persistence.display("one", "receivers", lambda page, refs: True, tmp_path)
+    assert display == {"theme": "dark", "density": "default", "layouts": {}}
     old = client.get(URL, headers=MEMBER).json
     assert old == {**initial, "revision": 1, "outdated": True}
     assert old["tasks"] == [{"runId": "R", "state": "state unknown"}]

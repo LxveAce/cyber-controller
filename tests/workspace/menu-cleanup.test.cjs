@@ -23,6 +23,7 @@ remote.lab remote.illegal access.remote library.logs
 library.trails library.imports library.files library.previous
 library.next updates.suppress updates.quiet context.add
 context.copy context.bytes protection.ordinary protection.setup
+firmware-files.erase firmware-files.restore receivers.reset notifications.quiet notifications.resume
 `.trim().split(/\s+/));
 
 const pages = [
@@ -36,7 +37,7 @@ const pages = [
 
 test("retired commands have no script references or descriptors", () => {
   const root = path.resolve(__dirname, "../../src/ui/web/workspace");
-  assert.equal(removed.size, 64);
+  assert.equal(removed.size, 69);
   const found = [];
   for (const file of fs.readdirSync(root, {recursive: true})) {
     if (!/\.(?:js|json|py)$/.test(file)) continue;
@@ -50,7 +51,7 @@ test("retired commands have no script references or descriptors", () => {
   }
   assert.deepEqual(found, []);
   const items = require("./declared_items.json").commands;
-  assert.equal(items.length, 481);
+  assert.equal(items.length, 476);
   assert.deepEqual(items.filter(item => removed.has(item.id)), []);
 });
 
@@ -83,6 +84,10 @@ for (const host of ["browser", "webview", "qtwebengine"]) for (const role of ["o
         if (role === "operator") assert.ok(!Object.hasOwn(snapshot().disabled, "broadcast.stop"));
         await page.keyboard.press("Escape");
       }
+      if (role === "operator" && name === "devices/firmware?pane=files") {
+        const link = page.getByRole("link", {name: "Restore a backup or erase a board in Jobs"});
+        assert.equal(await link.getAttribute("href"), "/work/devices/firmware?pane=jobs");
+      }
       if (name === "settings/preferences?pane=equipment") {
         assert.equal(await page.getByRole("link", {name: "Choose theme and row density in Appearance"}).count(), 1);
       }
@@ -110,6 +115,6 @@ for (const host of ["browser", "webview", "qtwebengine"]) for (const role of ["o
       }
     }
     assert.deepEqual(failures, []);
-    if (role === "operator") assert.equal(grey, host === "browser" ? 101 : 105);
+    if (role === "operator") assert.equal(grey, host === "browser" ? 96 : 100);
   });
 }

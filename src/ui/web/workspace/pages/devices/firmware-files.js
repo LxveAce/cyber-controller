@@ -7,27 +7,18 @@
   };
   const jobs = {
     backup: ['/api/backup', 'backup_progress', 'backup'],
-    restore: ['/api/restore', 'restore_progress', 'restore'],
     flash: ['/api/flash-file', 'flash_file_progress', 'flash-file'],
-    erase: ['/api/erase', 'erase_progress', 'erase'],
     detect: ['/api/board/cyd', 'cyd_progress', 'cyd-detect'],
   };
   const reviews = {
     backup: ['Make backup', 'Save the entire flash on this computer. The copy can contain private data.'],
-    restore: ['Restore backup', 'Overwrite everything on the selected board. Check the chip and backup first. Restore compatibility is unknown.'],
     flash: ['Confirm file flash', 'Overwrite firmware. You cannot undo a write in progress.'],
-    erase: ['Erase everything on the board', 'Erase the entire flash. This cannot be undone.'],
     detect: ['Detection overwrites the firmware', 'The temporary panel probe replaces the current firmware. Flash working firmware again afterward.'],
-  };
-  const targets = {
-    restore: 'backups',
-    flash: 'files',
   };
   const providers = {
     backups: 'get',
   };
-  const local = new Set(['backups', 'backup', 'restore',
-    'detect']);
+  const local = new Set(['backups', 'backup', 'detect']);
   const automatic = ['app', 'whole image', 'esp8266 image'];
   const localReason = 'Use this computer with remote access off.';
   const unknown = 'Unknown';
@@ -96,11 +87,6 @@
       event.success === false ? 'Failed' : 'State unknown';
     if (action === 'backup') return { message: event.success === true ? join([state, event.name, bytes(event.size),
       capacity(event), 'SHA-256 ' + (event.sha256 || unknown)]) : state + '. Refresh backups before retrying.' };
-    if (action === 'erase') {
-      if (event.started === true && event.success === true) return { message: 'Erase completed.' };
-      if (event.started === false) return { message: 'Erase did not start.' };
-      return { message: 'Uncertain write. Check the board.', uncertain: true };
-    }
     if (event.wrote === false) return { message: state + '. Nothing written.' };
     if (event.wrote === true && event.verified === true) return { message: state + '. Written and verified.' };
     return { uncertain: true, message: join([state, event.wrote === true && 'Written',
@@ -176,7 +162,6 @@
     const board = section('Selected board');
     const identity = add(board.box, 'div', '', 'ws-data');
     const actions = line(board.box);
-    command(actions, 'erase', status(board.box, 'Erase result'));
     command(actions, 'detect', status(board.box, 'Detection result'));
     add(board.box, 'p', reviews.detect[1], 'ws-warning');
 
@@ -187,8 +172,6 @@
     command(make, 'backup', progress);
     add(backups.box, 'p', 'Backups stay on this computer. Estimated capacity can leave a copy incomplete.', 'ws-secondary');
     list(backups, 'backups');
-    const tools = line(backups.box);
-    command(tools, 'restore', progress);
 
     const files = section('Your firmware files');
     list(files, 'files');
@@ -247,15 +230,13 @@
         // The board reviewed: another one put on the port after the review gets nothing.
         request.board = device.id;
       }
-      if (targets[action]) {
-        const row = selected(targets[action]);
+      if (action === 'flash') {
+        const row = selected('files');
         if (!row) return 'Select a stored file first.';
         request.name = row.name;
-        if (action === 'flash') {
-          request.place = address.value.trim();
-          const problem = placement(row.kind, request.place, here);
-          if (problem) return problem;
-        }
+        request.place = address.value.trim();
+        const problem = placement(row.kind, request.place, here);
+        if (problem) return problem;
       }
       if (providers[action] && typeof current[providers[action]] !== 'function') return 'Service unavailable. Reconnect first.';
       if (action === 'backup') request.label = label.value.trim();
@@ -344,7 +325,7 @@
       dialog.setAttribute('aria-label', title.textContent);
       scope.textContent = join([current.fixture && 'Offline preview', 'Revision ' + event.revision,
         request.port && identity.textContent, request.name, request.label,
-        request.name && details(targets[action], selected(targets[action])),
+        request.name && details('files', selected('files')),
         action === 'flash' && (request.place ? 'As supplied at ' + request.place : 'Automatic placement')]);
       consequence.textContent = reviews[action][1];
       accept.textContent = join([item.label, risk]);

@@ -77,7 +77,7 @@ function shell() {
     const frame = WorkspaceFrame.mount(document, { initial });
     document.querySelector(".stage").textContent = "Settings";
     const db = window.db = { prefs: sample.prefs, lists: { watch: ["Field-*"], skip: ["Lobby"] },
-      clips: ["Bell"], state: { available: true, quiet: false, quiet_seconds: 0 } };
+      clips: ["Bell"] };
     window.calls = [];
     window.options = { ...initial, registry: CCNotifications.createRegistry(sample.manifest),
       host: "webview", role: "operator", csrf: "example", stopAll: frame.requestStop,
@@ -99,11 +99,6 @@ function shell() {
           return Response.json({ ok: true });
         }
         if (route === "lists") return Response.json(Object.assign(db.lists, data));
-        if (route === "state") return Response.json(db.state);
-        if (route === "quiet") {
-          Object.assign(db.state, data, { quiet_seconds: data.quiet ? 600 : 0 });
-          return Response.json(db.state);
-        }
         if (route === "sounds") return Response.json({ rows: db.clips.map(name => ({ name,
           used_by: Object.keys(db.prefs.sounds).filter(k => db.prefs.sounds[k] === "my:" + name) })) });
         throw Error("Unknown request");
@@ -221,14 +216,9 @@ test("offline shell retains notification choices, list reviews and sound assignm
     assert.deepEqual(await page.evaluate(() => db.prefs), { ...prefs, placement: "top", volume: "kinda",
       recon_display_min: "medium", recon_alert_min: "high", categories: ["sample0", "sample1", "sample3"],
       mute: ["sample0", "sample1"], sounds: { sample0: "ping", sample3: "chirp" } });
-    await action("quiet").click();
-    await confirm();
     await action("load").click();
     assert.equal(await tone.inputValue(), "ping");
     assert.ok(await field("Mute New device").isChecked());
-    await action("resume").click();
-    await confirm();
-    assert.equal(await page.evaluate(() => db.state.quiet), false);
 
     await tone.selectOption("my:Bell");
     await action("save").click();

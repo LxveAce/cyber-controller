@@ -48,24 +48,6 @@
       "context": ["document"], "handler": "notifications.remove",
       "requestSchema": {"list":"string","entry":"string"}, "confirmation": "required",
       "outputs": [{"type":"settings","redact":["watch","skip","sounds","name","entry","oldest"]}]
-    },
-    {
-      "id": "notifications.quiet", "label": "Quiet 10 min", "page": "notifications",
-      "menuPath": ["Tools","Settings","Notifications","Quiet 10 min · WRITES"], "shortcut": null,
-      "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "notifications.quiet",
-      "requestSchema": {"quiet":"boolean"}, "confirmation": "required",
-      "outputs": [{"type":"settings","redact":["watch","skip","sounds","name","entry","oldest"]}]
-    },
-    {
-      "id": "notifications.resume", "label": "Resume", "page": "notifications",
-      "menuPath": ["Tools","Settings","Notifications","Resume · WRITES"], "shortcut": null,
-      "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "notifications.resume",
-      "requestSchema": {"quiet":"boolean"}, "confirmation": "required",
-      "outputs": [{"type":"settings","redact":["watch","skip","sounds","name","entry","oldest"]}]
     }
   ]
 }

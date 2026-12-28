@@ -273,8 +273,6 @@
         status.textContent = label + " · " + detail.count + " entries · " + detail.type +
           (detail.written ? " · Saved" : " · Only until the app closes");
         if (!pending) root.querySelector('[data-command="notifications.load"]')?.click();
-      } else if (detail?.kind === "quietHours" && detail.written !== undefined) {
-        form.updateQuiet(detail);
       } else if (detail?.kind === "preferencesSaved") {
         preview(true);
         if (!detail.written) status.textContent = "Changes last only until the app closes.";
