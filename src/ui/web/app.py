@@ -38,6 +38,7 @@ from flask import (
     Flask,
     Response,
     abort,
+    after_this_request,
     current_app,
     g,
     jsonify,
@@ -1240,6 +1241,8 @@ def create_app(
         devices = _devices_for_display()
         selected = next((d for d in devices if d.connected), None)
         stored = app_settings.load_settings()
+        fallback = app.extensions.get("cc_fallback_close")
+        fallback_role = app.extensions["cc_fallback_role"]() if fallback else None
         return render_template(
             "reform.html",
             devices=devices,
@@ -1261,6 +1264,9 @@ def create_app(
             first_run_text=safety.legal_disclaimer_text(),
             ui="desktop" if desktop_token is not None else "web",
             has_window=close_hold.has_window,
+            can_quit_fallback=fallback_role is not None,
+            close_notice=desktop_token is not None and (not fallback or fallback_role is not None),
+            can_end_work=not fallback or fallback_role == "operator",
             # The desktop window has no address bar. While the workspace is served, these pages
             # link to the panel that chooses which GUI opens.
             workspace_served=development.served(app.config),
@@ -5452,16 +5458,32 @@ def create_app(
     app.extensions["cc_upkeep"] = Upkeep(availability.checker if availability is not None else None,
                                         close_hold)
 
-    def _desktop_close_only():
-        if desktop_token is None:
+    def _desktop_close_only(*, window=False, ending=False):
+        fallback = app.extensions.get("cc_fallback_close")
+        if fallback is not None:
+            role = app.extensions["cc_fallback_role"]()
+            if role is None:
+                abort(404)
+            if ending and role != "operator":
+                abort(403)
+        elif window:
+            if not close_hold.has_window or not gate_api.made_here(bool(trusted_proxy_ips)):
+                abort(404)
+        elif desktop_token is None:
             abort(404)
 
-    def _window_close_only():
-        # Without a window, accepting a close would block new work but leave the app running.
-        if not close_hold.has_window:
-            abort(404)
+    def _close_answer(action):
+        fallback = app.extensions.get("cc_fallback_close")
+        if fallback is not None:
+            if not fallback.begin_reply():
+                abort(404)
 
-    def _close_answer(answer):
+            @after_this_request
+            def finish(response):
+                response.call_on_close(fallback.finish_reply)
+                return response
+
+        answer = action()
         return jsonify({"may_close": answer.may_close,
                         "work": [vars(item) for item in answer.work],
                         "error": answer.error, "requested": answer.requested,
@@ -5472,37 +5494,38 @@ def create_app(
     @requires_csrf
     def desktop_close_status():
         _desktop_close_only()
-        return _close_answer(close_hold.status())
+        return _close_answer(close_hold.status)
 
     @app.route("/api/desktop-close/request", methods=["POST"])
     @requires_auth
     @requires_csrf
     def desktop_close_request():
-        _window_close_only()
-        return _close_answer(close_hold.quit())
+        _desktop_close_only(window=True)
+        return _close_answer(close_hold.quit)
 
     @app.route("/api/desktop-close/when-safe", methods=["POST"])
     @requires_auth
     @requires_csrf
     def desktop_close_when_safe():
-        _window_close_only()
-        return _close_answer(close_hold.close_when_safe())
+        _desktop_close_only(window=True)
+        return _close_answer(close_hold.close_when_safe)
 
     @app.route("/api/desktop-close/dismiss", methods=["POST"])
     @requires_auth
     @requires_csrf
     def desktop_close_dismiss():
         _desktop_close_only()
-        return _close_answer(close_hold.dismiss())
+        return _close_answer(close_hold.dismiss)
 
     @app.route("/api/desktop-close/end-now", methods=["POST"])
     @requires_auth
     @requires_csrf
     def desktop_close_end_now():
-        _window_close_only()
-        if _json_body().get("confirm") != "end-this-work":
+        confirm = _json_body().get("confirm")
+        _desktop_close_only(window=True, ending=True)
+        if confirm != "end-this-work":
             return jsonify({"error": "confirm the work that may be left incomplete"}), 400
-        return _close_answer(close_hold.end_now())
+        return _close_answer(close_hold.end_now)
 
     app.extensions["cc_begin_close"] = _begin_close
     app.extensions["cc_finish_close"] = _finish_close
@@ -5646,6 +5669,7 @@ def launch_web(
     audit: Any = None,
     desktop_token: str | DesktopBootstrap | None = None,
     ready: Any = None,
+    desktop_fallback: bool = False,
 ) -> int:
     """Serve the web remote on 127.0.0.1 by default. A non-local bind requires CC_WEB_ALLOW_LAN=1.
     TLS via CC_WEB_CERT/CC_WEB_KEY is strongly recommended for LAN exposure.
@@ -5655,7 +5679,7 @@ def launch_web(
     of other processes, without importing the caller's module.
     """
     is_local = host in LOOPBACK_HOSTS
-    if desktop_token is not None and not is_local:
+    if (desktop_token is not None or desktop_fallback) and not is_local:
         log.error("Desktop bootstrap credentials require a loopback-only bind.")
         return 2
     if not is_local and os.environ.get("CC_WEB_ALLOW_LAN") != "1":
@@ -5672,6 +5696,10 @@ def launch_web(
             device_manager, flash_engine, event_bus, target_pool,
             host=host, port=bound_port, audit=audit, desktop_token=desktop_token,
         )
+        if desktop_fallback and desktop_token is not None:
+            from src.ui.web.server_lifecycle import FallbackClose
+
+            app.extensions["cc_fallback_close"] = FallbackClose()
         return app
 
     return _serve_web_runtime(build, host, port, is_local, ready)
@@ -5724,6 +5752,7 @@ def _serve_owned(build, host, port, scheme, ssl_args, ready):
 
     owner = _ListenerCleanup()
     runtime = None
+    fallback = None
     try:
         try:
             ssl_context = (ssl_args["certfile"], ssl_args["keyfile"]) if ssl_args else None
@@ -5740,11 +5769,15 @@ def _serve_owned(build, host, port, scheme, ssl_args, ready):
             server = owner.server
             app = build(server.server_port)
             runtime = app.config["cc_runtime_cleanup"]
+            if isinstance(app, Flask):
+                fallback = app.extensions.get("cc_fallback_close")
+                if fallback is not None:
+                    app.extensions["cc_close_hold"].on_fallback_safe(fallback.safe.set)
             server.app = app
             url = _ready_url(scheme, host, server.server_port)
             log.info("Starting web UI on %s (bind %s, origins=%s)", url, host,
                      _compute_allowed_origins(host, server.server_port))
-            if ready is not None:
+            if ready is not None or fallback is not None:
                 page_served = getattr(ready, "page_served", None)
                 if page_served is not None and isinstance(app, Flask):
                     app.extensions["cc_page_served"] = page_served
@@ -5754,17 +5787,22 @@ def _serve_owned(build, host, port, scheme, ssl_args, ready):
 
                 def service_actions():   # Assigned to the instance, so it receives no self.
                     nonlocal signalled
-                    if not signalled:
+                    if ready is not None and not signalled:
                         signalled = True
                         ready.serving(url)   # Publish the URL before waking waiters.
                     original_service_actions()
                     if drain is not None:
                         drain()
+                    if fallback is not None and fallback.take_shutdown():
+                        # shutdown waits for this very loop to return.
+                        threading.Thread(target=server.shutdown, name="cc-browser-quit").start()
 
                 drain = getattr(ready, "drain", None)
                 server.service_actions = service_actions
             server.serve_forever()
         finally:
+            if fallback is not None:
+                fallback.disarm()
             close_preserving_primary(owner, sys.exc_info()[1])
     finally:
         if runtime is not None:

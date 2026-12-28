@@ -978,6 +978,34 @@
       win.fetch(path, {...options, headers, signal}), names);
     if (signal.aborted) return;
 
+    let closeView;
+    function updateClose(next) {
+      const permitted = next.host === "webview" || next.host === "qtwebengine" ||
+        next.host === "browser" && next.capabilities.canQuitFallback === true;
+      if (!permitted || next.registry.reason("window.quit", next)) {
+        closeView?.destroy();
+        closeView = undefined;
+      } else if (closeView) {
+        closeView.update(next);
+      } else {
+        closeView = mountComponent(win.CCWindow, get("announcements"), {
+          ...next, closeOnly: true, csrf: () => csrf,
+          async fetch(url, options) {
+            const sent = snapshot;
+            const response = await win.fetch(url, {...options, signal});
+            if (snapshot === sent && sent.capabilities.canQuitFallback &&
+                (response.status === 401 || response.status === 404)) {
+              update({documentId: sent.documentId, revision: wireRevision,
+                capabilities: {...sent.capabilities, canQuitFallback: false}});
+            }
+            return response;
+          },
+        });
+      }
+    }
+    updateClose(snapshot);
+    views.push({update: updateClose, destroy() { closeView?.destroy(); }});
+
     async function loadContext(extra = {}) {
       let state;
       const registry = await win.CCMenus.load(async (path, options) => {
@@ -1553,6 +1581,10 @@
         return readMap(event, reads.take(askedBy.get(event) || "shell", command.id));
       }
       if (command.id === "palette") return {state: "done", result: palette.open()};
+      if (command.id === "window.quit") {
+        if (!closeView) return REFUSED;
+        return {state: "done", result: await closeView.invoke(command.id)};
+      }
       if (command.id === "detach" || command.id === "redock") {
         return detacher ? {state: "done", result: detacher.invoke(event)} : REFUSED;
       }
@@ -2346,21 +2378,23 @@
       }
       if (!event.repeat) deliver(addressed(command.id, requests[command.id] || {}), true);
     }, {signal});
-    return {
-      invoke, attempt, destroy,
-      update(next) {
-        if (signal.aborted || next.documentId !== snapshot.documentId ||
-            !Number.isSafeInteger(next.revision) || next.revision <= snapshot.revision) return false;
-        reads.retireAll();
-        gate.advance("document");
-        closeMap();
-        wireRevision = next.revision;
-        const updated = {...snapshot, ...next, ...display()};
-        for (const view of views) view.update(updated);
-        snapshot = updated;
-        return true;
-      }
-    };
+    function update(next) {
+      if (signal.aborted || next.documentId !== snapshot.documentId ||
+          !Number.isSafeInteger(next.revision) || next.revision < wireRevision) return false;
+      const updated = {...snapshot, ...next, ...display()};
+      if (next.revision === wireRevision && updated.host === snapshot.host && updated.role === snapshot.role &&
+          updated.capabilities.canQuitFallback === snapshot.capabilities.canQuitFallback &&
+          updated.registry.revision === snapshot.registry.revision) return false;
+      updated.revision = Math.max(snapshot.revision + 1, next.revision);
+      reads.retireAll();
+      gate.advance("document");
+      closeMap();
+      wireRevision = next.revision;
+      for (const view of views) view.update(updated);
+      snapshot = updated;
+      return true;
+    }
+    return {invoke, attempt, destroy, update};
   }
 
   return Object.freeze({version: 1, createRouter, bindHistory, mountComponent, registerExtension, confirmationSignal, boot});

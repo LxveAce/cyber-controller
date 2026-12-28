@@ -23,6 +23,9 @@ module.exports = function workspaceRoute(target, origin, handle, {socket = false
       const {requestIds} = request.postDataJSON();
       return route.fulfill({json: {seen: [...new Set(requestIds)]}});
     }
+    if (request.method() === "POST" && request.url() === origin + "/api/desktop-close/status") {
+      return route.fulfill({json: {requested: false, waiting: false, may_close: false, error: "", work: []}});
+    }
     return handle(route);
   });
 };

@@ -75,7 +75,9 @@ for (const host of ["browser", "webview", "qtwebengine"]) for (const role of ["o
         continue;
       }
       const boot = await page.locator("#workspace-config").evaluate(node => JSON.parse(node.textContent)[0]);
-      await page.waitForLoadState("networkidle");
+      // A native window checks for a close request every 500 ms.
+      if (host === "browser") await page.waitForLoadState("networkidle");
+      else assert.equal(await page.locator(".ws-window").count(), 1);
       assert.deepEqual([boot.host, boot.role], [host, role]);
       assert.equal(boot.route.slug, name.split("/")[1].split("?")[0]);
       if (name === "operate/broadcast") {
@@ -116,7 +118,6 @@ for (const host of ["browser", "webview", "qtwebengine"]) for (const role of ["o
       }
     }
     assert.deepEqual(failures, []);
-    const browser = host === "browser";
-    assert.equal(grey, role === "operator" ? (browser ? 67 : 69) : (browser ? 6 : 7));
+    assert.equal(grey, role === "operator" ? 67 : 6);
   });
 }

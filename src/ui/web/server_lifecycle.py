@@ -68,6 +68,38 @@ def close_work_facts(kind: str, phase: str) -> tuple[str, bool]:
     return "This work can stop before writing to the board.", True
 
 
+class FallbackClose:
+    """A safe notification can arrive before the request that triggered it has replied."""
+
+    def __init__(self):
+        self.safe = threading.Event()
+        self._lock = threading.Lock()
+        self._pending = 0
+        self.active = True
+
+    def begin_reply(self) -> bool:
+        with self._lock:
+            if not self.active:
+                return False
+            self._pending += 1
+            return True
+
+    def finish_reply(self) -> None:
+        with self._lock:
+            self._pending -= 1
+
+    def take_shutdown(self) -> bool:
+        with self._lock:
+            if not self.active or self._pending or not self.safe.is_set():
+                return False
+            self.active = False
+            return True
+
+    def disarm(self) -> None:
+        with self._lock:
+            self.active = False
+
+
 class DesktopCloseHold:
     """The desktop runtime's single answer about closing and its admission fence."""
 
@@ -97,6 +129,10 @@ class DesktopCloseHold:
     def on_safe(self, callback: Callable[[], None]) -> None:
         self._on_safe = callback
         self._has_window = True
+
+    def on_fallback_safe(self, callback: Callable[[], None]) -> None:
+        """The browser may quit its server without acquiring native window controls."""
+        self._on_safe = callback
 
     @property
     def has_window(self) -> bool:

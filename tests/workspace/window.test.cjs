@@ -20,6 +20,347 @@ const idle = { requested: false, waiting: false, may_close: false, error: "", wo
 const image = { kind: "OS image", target: "Sample drive", phase: "writing", stoppable: false,
   consequence: "The drive may be incomplete and need another write." };
 const busy = { ...idle, requested: true, work: [image] };
+const board = {kind: "flash", target: "Workshop board", relation: "on", phase: "writing",
+  consequence: "The board may be left without working firmware.", stoppable: false};
+
+async function workspaceClose(t, host, role, {touch = false} = {}) {
+  const {openWorkspace} = require("./open-workspace.cjs");
+  const {page, errors, snapshot} = await openWorkspace(t, host, role, {touch});
+  if (!touch) {
+    await page.clock.install();
+    await page.clock.pauseAt(new Date(Date.now() + 60000));
+  }
+  await page.addInitScript(() => {
+    const fetch = window.fetch;
+    window.answers = [];
+    window.closeReads = 0;
+    window.fetch = async (url, options) => {
+      if (url === "/api/desktop-close/status") closeReads++;
+      const response = await fetch(url, options);
+      if (String(url).startsWith("/api/desktop-close/")) {
+        const json = response.json.bind(response);
+        response.json = async () => {
+          const answer = await json();
+          answers.push(url.split("/").pop());
+          return answer;
+        };
+      }
+      return response;
+    };
+  });
+  const calls = [];
+  let status = idle;
+  await page.route("**/api/desktop-close/*", async route => {
+    const req = route.request();
+    const verb = req.url().split("/").pop();
+    assert.equal(req.method(), "POST");
+    assert.ok(req.headers()["x-csrf-token"]);
+    calls.push([verb, req.postDataJSON()]);
+    if (verb === "dismiss") status = idle;
+    if (verb === "request") status = {...busy, work: [board]};
+    if (verb === "when-safe") status = {...status, waiting: true};
+    if (verb === "end-now") status = {...status, may_close: true};
+    return route.fulfill({json: status});
+  });
+  async function open(slug = "settings/preferences") {
+    await page.goto("/work/" + slug);
+    await page.waitForFunction(() => typeof window.workspace?.invoke === "function");
+    assert.deepEqual(errors, []);
+  }
+  await open();
+  const dialog = page.locator("dialog.ws-window[open]");
+  const button = name => dialog.getByRole("button", {name});
+  async function poll() {
+    const before = await page.evaluate(() => ({answers: answers.length, reads: closeReads}));
+    await page.clock.runFor(500);
+    assert.equal(await page.evaluate(() => closeReads), before.reads + 1, "one status read in 500 ms");
+    await page.waitForFunction(n => answers.length > n, before.answers);
+  }
+  return {page, calls, dialog, button, open, poll, snapshot, set(value) { status = value; }};
+}
+
+test("a refused window close reaches the workspace without a second close request", async t => {
+  const {page, calls, dialog, set, poll, button} = await workspaceClose(t, "webview", "operator");
+  assert.equal(await page.evaluate(() => typeof CCWindow), "object");
+  assert.equal(await page.locator("dialog.ws-window").count(), 1, "close view mounted");
+  await page.waitForFunction(() => answers.length === 1);
+  set({...busy, work: [board]});
+  await poll();
+  assert.equal(await dialog.count(), 1);
+  assert.deepEqual(calls, [["status", {}], ["status", {}]]);
+  assert.match(await dialog.textContent(), /Work is still running/);
+  assert.match(await dialog.textContent(), /flash on Workshop board/);
+  assert.ok((await dialog.textContent()).includes("Work that does not write is stopped now. A write goes on to its end. You cannot go back to work in between."));
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), "Keep the app open");
+  await button("Close when").focus();
+  await poll();
+  assert.equal(await button("Close when").evaluate(node => node === document.activeElement), true);
+  await page.keyboard.press("Control+q");
+  assert.equal(calls.length, 3);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({state: "hidden"});
+  assert.deepEqual(calls.at(-1), ["dismiss", {}]);
+});
+
+test("a touch can back out or stop a review, and two confirmations send once", async t => {
+  const {page, calls, dialog, button} = await workspaceClose(t, "webview", "operator", {touch: true});
+  let stops = 0;
+  await page.route("**/api/broadcast/intent", route => {
+    stops++;
+    return route.fulfill({json: {}});
+  });
+  await page.keyboard.press("Control+q");
+  await dialog.waitFor();
+  const end = button("End this work");
+  const yes = button("Yes, end");
+  if (process.env.WINDOW_PICTURES) {
+    for (const width of [390, 1280]) {
+      await page.setViewportSize({width, height: width === 390 ? 844 : 800});
+      for (const view of ["question", "review"]) {
+        if (view === "review") await end.tap();
+        assert.ok(await dialog.evaluate(d => {
+          const r = d.getBoundingClientRect();
+          return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight &&
+            d.scrollWidth <= d.clientWidth && document.documentElement.scrollWidth <= innerWidth;
+        }));
+        await page.screenshot({path: path.join(process.env.WINDOW_PICTURES, view + "-" + width + ".png")});
+      }
+      await button("Go back").tap();
+    }
+  }
+  await end.tap();
+  assert.match(await dialog.innerText(), /The app will not be there to show how it ends./);
+  assert.equal(await button("Go back").evaluate(node => node === document.activeElement), true);
+  await button("STOP ALL").tap();
+  await end.waitFor();
+  await page.waitForFunction(() => document.querySelector("#receipts").hidden === false);
+  await end.tap();
+  const check = page.waitForRequest("**/api/desktop-close/status");
+  const release = Promise.withResolvers();
+  await page.route("**/api/desktop-close/status", async route => {
+    await release.promise;
+    await route.fallback();
+  });
+  await yes.tap();
+  await check;
+  await yes.evaluate(node => node.click());
+  release.resolve();
+  await dialog.waitFor({state: "hidden"});
+  assert.equal(stops, 1);
+  assert.equal(calls.filter(([verb]) => verb === "end-now").length, 1);
+  assert.deepEqual(calls.slice(-2), [["status", {}], ["end-now", {confirm: "end-this-work"}]]);
+});
+
+test("a late answer cannot end work after fallback permission is withdrawn", async t => {
+  const {page, calls, dialog, button} = await workspaceClose(t, "fallback", "operator");
+  await page.getByRole("menuitem", {name: "File", exact: true}).click();
+  await page.getByRole("menuitem", {name: /^Quit/}).click();
+  await button("End this work").click();
+  const check = page.waitForRequest("**/api/desktop-close/status");
+  const release = Promise.withResolvers();
+  await page.route("**/api/desktop-close/status", async route => {
+    await release.promise;
+    await route.fallback();
+  });
+  await button("Yes, end").click();
+  await check;
+  assert.ok(await page.evaluate(() => {
+    const [{documentId, revision, capabilities}] = JSON.parse(document.querySelector("#workspace-config").textContent);
+    return workspace.update({documentId, revision, role: "viewer"}) &&
+      workspace.update({documentId, revision, capabilities: {...capabilities, canQuitFallback: false}}) &&
+      workspace.update({documentId, revision: revision + 1});
+  }));
+  release.resolve();
+  await page.waitForFunction(() => answers.at(-1) === "status");
+  assert.equal(await dialog.count(), 0);
+  await page.getByRole("menuitem", {name: "File", exact: true}).click();
+  assert.equal(await page.getByRole("menuitem", {name: /^Quit/}).count(), 0);
+  const count = calls.length;
+  await page.clock.runFor(1500);
+  assert.equal(calls.length, count);
+  assert.equal(calls.some(([verb]) => verb === "end-now"), false);
+});
+
+test("classic fallback File > Quit keeps the browser shortcut and returns focus after dismissal", async t => {
+  const {page, calls} = await workspaceClose(t, "fallback", "operator");
+  await page.route("**/static/**", route => {
+    const file = new URL(route.request().url()).pathname.slice("/static/".length);
+    if (file === "desktop_close_notice.js" || file.endsWith(".css")) return route.fallback();
+    return route.fulfill({contentType: "application/javascript", body: ""});
+  });
+  await page.goto("/reform?workspace=legacy");
+  const summary = page.locator("[data-desktop-file] summary");
+  const question = page.locator("#desktop-close-notice");
+  await page.keyboard.press("Control+q");
+  assert.equal(calls.filter(([name]) => name === "request").length, 0);
+  await summary.click();
+  await page.locator("[data-desktop-file] button").click();
+  await question.waitFor();
+  assert.match(await question.innerText(), /Workshop board/);
+  await question.getByText("End this work and close now", {exact: true}).click();
+  await question.getByText("Go back").click();
+  await question.getByText("Keep the app open").click();
+  await question.waitFor({state: "hidden"});
+  assert.equal(await summary.evaluate(node => node === document.activeElement), true);
+  assert.deepEqual(calls.filter(([verb]) => verb !== "status"), [["request", {}], ["dismiss", {}]]);
+  await page.route("**/api/desktop-close/status", route => route.fulfill({status: 401}));
+  await page.clock.runFor(500);
+  await summary.waitFor({state: "hidden"});
+});
+
+test("a denied fallback status removes Quit and stops polling", async t => {
+  const {page} = await workspaceClose(t, "fallback", "operator");
+  await page.waitForFunction(() => answers.length === 1);
+  await page.route("**/api/desktop-close/status", route => route.fulfill({status: 404}));
+  await page.clock.runFor(500);
+  await page.locator(".ws-window").waitFor({state: "detached"});
+  await page.getByRole("menuitem", {name: "File", exact: true}).click();
+  assert.equal(await page.getByRole("menuitem", {name: /^Quit/}).count(), 0);
+  await page.clock.runFor(1500);
+  assert.equal(await page.evaluate(() => closeReads), 2);
+});
+
+for (const [host, role] of [["qtwebengine", "viewer"], ["webview", "viewer"],
+  ["qtwebengine", "operator"], ["fallback", "operator"], ["fallback", "viewer"], ["browser", "operator"]]) {
+  test(`File menu and close permission for ${role} in ${host}`, async t => {
+    const {page, calls, dialog, button, snapshot, open} = await workspaceClose(t, host, role);
+    const file = page.getByRole("menuitem", {name: "File", exact: true});
+    const quit = page.getByRole("menuitem", {name: /^Quit/});
+    const native = host !== "browser" && host !== "fallback";
+    if (!native) {
+      await page.keyboard.press("Control+q");
+      assert.equal(calls.filter(([action]) => action === "request").length, 0);
+      assert.deepEqual(snapshot().commands.filter(c => c.id.startsWith("window.")).map(c => c.id),
+        host === "browser" ? [] : role === "viewer" ? ["window.quit"] : ["window.end", "window.quit"]);
+    }
+    await file.click();
+    if (host === "browser") {
+      assert.equal(await quit.count(), 0);
+      await page.clock.runFor(1500);
+      assert.deepEqual(calls, []);
+      assert.equal(await page.locator(".ws-window").count(), 0);
+      return;
+    }
+    await quit.click();
+    await dialog.waitFor();
+    assert.equal(await button("End this work").count(), role === "viewer" ? 0 : 1);
+    await button("Keep the app open").click();
+    await dialog.waitFor({state: "hidden"});
+    assert.equal(await file.evaluate(node => node === document.activeElement), true);
+    await open("devices/inventory");
+    if (native) {
+      await page.keyboard.press("Control+q");
+      await page.keyboard.press("Control+q");
+    } else {
+      await file.click();
+      await quit.click();
+    }
+    await button("Close when").click();
+    await page.waitForFunction(() => answers.includes("when-safe"));
+    assert.equal(await button("Keep the app open").isDisabled(), true);
+    await page.keyboard.press("Escape");
+    assert.equal(await dialog.count(), 1);
+    await page.evaluate(() => workspace.destroy());
+    const count = calls.length;
+    await page.clock.runFor(1500);
+    assert.equal(await page.locator(".ws-window").count(), 0);
+    assert.equal(calls.length, count);
+    assert.deepEqual(calls.filter(([name]) => name !== "status"),
+      [["request", {}], ["dismiss", {}], ["request", {}], ["when-safe", {}]]);
+  });
+}
+
+test("a new question waits for the other modal and uses the newest work", async t => {
+  const {page, dialog, set, poll, button} = await workspaceClose(t, "webview", "operator");
+  await page.waitForFunction(() => answers.length === 1);
+  await page.evaluate(() => {
+    const other = document.createElement("dialog");
+    other.id = "other";
+    document.body.append(other);
+    other.showModal();
+  });
+  set(busy);
+  await poll();
+  assert.equal(await dialog.count(), 0);
+  set({...busy, work: [board]});
+  await poll();
+  await page.evaluate(() => document.querySelector("#other").close());
+  await poll();
+  assert.match(await dialog.textContent(), /Workshop board/);
+  assert.doesNotMatch(await dialog.textContent(), /Sample drive/);
+  set({...busy, work: [], error: "The wait expired."});
+  await poll();
+  assert.match(await dialog.textContent(), /Close did not finish. The wait expired. The app is still open./);
+  assert.equal(await button("Keep waiting").count(), 1);
+  assert.equal(await button("End this work").count(), 1);
+  set({...busy, work: [{...image, phase: "stopped", consequence: "Nothing was written to this drive."}]});
+  await poll();
+  assert.match(await dialog.textContent(), /Nothing was written to this drive./);
+  assert.match(await dialog.textContent(), /Work has ended./);
+  assert.equal(await button("Close now").count(), 1);
+  assert.equal(await button("End this work").count(), 0);
+  await button("Close now").click();
+  await page.waitForFunction(() => answers.at(-1) === "when-safe");
+});
+
+test("a failed final check does not retry End, and a new phase needs a fresh review", async t => {
+  const {page, calls, dialog, set, poll, button} = await workspaceClose(t, "webview", "operator");
+  await page.waitForFunction(() => answers.length === 1);
+  set(busy);
+  await poll();
+  await button("End this work").click();
+  set({...busy, work: [{...image, phase: "read-back"}]});
+  const before = calls.length;
+  await button("Yes, end").click();
+  await page.waitForFunction(n => answers.length > n, before);
+  assert.deepEqual(calls.slice(before), [["status", {}]]);
+  assert.match(await dialog.innerText(), /Work changed/);
+  await button("End this work").click();
+  await page.route("**/api/desktop-close/status", route => route.fulfill({json: {}}), {times: 1});
+  await button("Yes, end").click();
+  await dialog.getByText(/Could not confirm the request to end/).waitFor();
+  assert.equal(await button("End this work").count(), 0);
+  await poll();
+  assert.equal(await button("End this work").count(), 1);
+  assert.equal(calls.some(([name]) => name === "end-now"), false);
+});
+
+test("the review keeps Yes focused as jobs end, but a changed job needs another decision", async t => {
+  const {page, calls, dialog, set, poll, button} = await workspaceClose(t, "webview", "operator");
+  await page.waitForFunction(() => answers.length === 1);
+  const reading = {...board, phase: "reading", stoppable: true,
+    consequence: "This work can stop before writing to the board."};
+  const other = {...image, target: "Drive B"};
+  set({...busy, work: [reading, image, other]});
+  await poll();
+  await button("End this work").click();
+  await page.keyboard.press("Escape");
+  await button("End this work").click();
+  set({...busy, work: [board, image, other]});
+  await poll();
+  assert.match(await dialog.textContent(), /Work changed. Check status before ending it./);
+  await poll();
+  await button("End this work").click();
+  const yes = button("Yes, end");
+  await yes.focus();
+  assert.ok(await page.evaluate(() => {
+    const [{documentId, revision}] = JSON.parse(document.querySelector("#workspace-config").textContent);
+    return workspace.update({documentId, revision: revision + 1});
+  }));
+  await page.keyboard.press("Enter");
+  assert.equal(calls.some(([name]) => name === "end-now"), false);
+  for (const work of [[image, board], [board]]) {
+    set({...busy, work});
+    await poll();
+    assert.equal(await dialog.locator(".ws-window-work").count(), work.length);
+    assert.equal(await yes.count(), 1);
+    assert.equal(await yes.evaluate(node => node === document.activeElement), true);
+  }
+  await page.keyboard.press("Space");
+  await dialog.waitFor({state: "hidden"});
+  assert.deepEqual(calls.slice(-2), [["status", {}], ["end-now", {confirm: "end-this-work"}]]);
+  assert.match(await page.locator(".ws-window-status").textContent(), /Closing Cyber Controller/);
+});
 
 test("the window manifest identifies an approved shared workspace module", () => {
   const routes = JSON.parse(read("kit/routes.json"));
@@ -58,9 +399,27 @@ test("close decisions copy work and reject partial or malformed replies", () => 
 
 test("a stopped job, raw write and stop request have distinct consequences", () => {
   assert.equal(view.workText(image, false), image.consequence);
-  assert.match(view.workText(image, true), /cannot stop this raw write.*15-minute/);
-  assert.match(view.workText({ ...image, phase: "read-back" }, true), /cannot stop/);
-  assert.match(view.workText({ ...image, phase: "reading", stoppable: true }, true), /request a stop/);
+  const notice = read("../static/desktop_close_notice.js");
+  const raw = notice.match(/This raw write has no stop[^"]+reached\./)[0];
+  const stop = notice.match(/The app will ask it to stop[^"]+reached\./)[0];
+  const repair = "The board may not start until it is flashed again, and it can be flashed again.";
+  assert.ok(read("../../../core/flash_engine.py").replace(/"\s+"/g, "").includes(repair));
+  const facts = read("../server_lifecycle.py");
+  for (const [kind, phase, sentence, extra] of [
+    ["OS image", "writing", image.consequence, raw],
+    ["OS image", "read-back", image.consequence, raw],
+    ["OS image", "checking", "This work can stop before writing to the drive.", ""],
+    ["flash", "writing", board.consequence, repair + " " + stop],
+    ["restore", "unknown", board.consequence, repair + " " + stop],
+    ["erase", "writing", "The erase may still be running on the chip.", stop],
+    ["flash", "reading", "This work can stop before writing to the board.", stop],
+    ["qFlipper backup", "unknown", "The backup folder would be left incomplete.", stop],
+  ]) {
+    assert.ok(facts.includes(sentence));
+    const item = {kind, phase, consequence: sentence};
+    assert.equal(view.workText(item, false), sentence);
+    assert.equal(view.workText(item, true), [sentence, extra].filter(Boolean).join(" "));
+  }
   const stopped = { ...image, phase: "stopped", consequence: "Nothing was written." };
   assert.equal(view.workText(stopped, true), stopped.consequence);
 });

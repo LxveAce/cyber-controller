@@ -5,7 +5,7 @@ const {spawn} = require("node:child_process");
 const {once} = require("node:events");
 const {createInterface} = require("node:readline");
 
-async function openWorkspace(t, host, role, {previews = false} = {}) {
+async function openWorkspace(t, host, role, {previews = false, touch = false} = {}) {
   assert.ok(process.env.CC_ISO_HOME, "Requires an isolated home");
   const {chromium} = require("playwright-core");
   const browser = await chromium.launch({channel: "chrome", headless: true,
@@ -29,13 +29,21 @@ def preview(*, boot, **options):
 # On Windows platform.node() can start a subprocess, which the offline fixture forbids.
 with patch("platform.node", return_value="offline"), opened(Path.home() / "recordings") as (client, _, field, ingestor):
     field._services["alert_watch"] = DriveWatch(field.hub, field.load_settings, Path.home() / "alerts")
-    client.application.extensions["cc_workspace_host"] = sys.argv[1]
+    if sys.argv[1] == "fallback":
+        from src.ui.web.server_lifecycle import FallbackClose
+        client.application.extensions["cc_fallback_close"] = FallbackClose()
+    else:
+        client.application.extensions["cc_workspace_host"] = sys.argv[1]
     locked = patch("src.ui.web.gate_api.state", return_value={"locked": True})
     render = patch("src.ui.web.workspace.kit.frame.render_shell", preview)
     with (locked if sys.argv[2] == "viewer" else nullcontext(),
           render if sys.argv[3] == "true" else nullcontext()):
         for line in sys.stdin:
-            with client.open(**json.loads(line)) as reply:
+            options = json.loads(line)
+            classic = options["path"].startswith("/reform")
+            with (patch.object(field.device_manager, "scan_ports", return_value=[]) if classic else nullcontext(),
+                  patch("src.core.safety.needs_first_run_disclaimer", return_value=False) if classic else nullcontext(),
+                  client.open(**options) as reply):
                 print(json.dumps(dict(status=reply.status_code, contentType=reply.content_type,
                                       body=reply.get_data(as_text=True))))
 `, host, role, String(previews)], {windowsHide: true, stdio: ["pipe", "pipe", "inherit"],
@@ -48,7 +56,7 @@ with patch("platform.node", return_value="offline"), opened(Path.home() / "recor
     assert.deepEqual(await done, [0, null]);
   });
   const origin = "https://workspace.invalid";
-  const page = await browser.newPage({baseURL: origin, serviceWorkers: "block"});
+  const page = await browser.newPage({baseURL: origin, serviceWorkers: "block", hasTouch: touch});
   page.setDefaultTimeout(10000);
   page.setDefaultNavigationTimeout(60000);
   const errors = [];

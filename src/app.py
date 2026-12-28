@@ -384,7 +384,8 @@ def _launch_web(dm, fe, bus, pool, health=None, macro=None,
         try:
             with _termination_as_interrupt():
                 return launch_web(dm, fe, bus, pool, host=host, port=port, audit=audit,
-                                  desktop_token=bootstrap, ready=ready)
+                                  desktop_token=bootstrap, ready=ready,
+                                  desktop_fallback=desktop_fallback)
         finally:
             if not ready.url:
                 ready.cancelled = True
@@ -407,9 +408,13 @@ FORCED_MSHTML = (
 
 
 NO_WINDOW = "Cyber Controller could not open a desktop window. Opening the workspace in your browser."
-EXIT_ADVICE = (
+TERMINAL_ADVICE = (
     "\n\nAfter work finishes, press Ctrl+C in the starting terminal or use System Monitor’s "
     "Terminate (SIGTERM) for Cyber Controller, since closing the tab leaves it running.")
+EXIT_ADVICE = (
+    "\n\nUse File > Quit in the tab that signs in automatically. Closing the tab leaves the app "
+    "running. If Quit is unavailable, wait for work to finish, then press Ctrl+C in the starting "
+    "terminal or use System Monitor’s Terminate (SIGTERM) for Cyber Controller.")
 
 
 def _launch_desktop(dm, fe, bus, pool, health=None, macro=None, audit=None, *, port=0) -> int:
@@ -530,7 +535,7 @@ class LaunchReady:
         self.retried = False
         self.no_display = False
         self.notices = queue.SimpleQueue()
-        self.advice = EXIT_ADVICE if desktop_fallback else ""
+        self.advice = TERMINAL_ADVICE if desktop_fallback else ""
 
     def serving(self, url: str) -> None:
         self.url = url
@@ -538,9 +543,9 @@ class LaunchReady:
         self.event.set()
         if self.no_display:
             reason = "No display in this session, so no browser is opened."
-            log.info("%s Open the serving address above manually.%s", reason, EXIT_ADVICE)
+            log.info("%s Open the serving address above manually.%s", reason, TERMINAL_ADVICE)
             if sys.stderr is not None:
-                print(f"{reason} Open {url} manually.{EXIT_ADVICE}", file=sys.stderr)
+                print(f"{reason} Open {url} manually.{TERMINAL_ADVICE}", file=sys.stderr)
 
     def sign_in_path(self):
         return f"/desktop-auth?token={quote(self.bootstrap.rotate(), safe='')}"

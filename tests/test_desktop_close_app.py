@@ -2,10 +2,59 @@
 
 import threading
 
+import pytest
 from test_web_close_path import desktop as desktop_fixture  # noqa: F401
 from test_web_close_path import isolated_auth  # noqa: F401
 
 from src.core.os_work import _Job
+
+
+@pytest.mark.parametrize("action", ["request", "when-safe", "end-now"])
+def test_close_cannot_be_started_through_a_relay(request, action):
+    live = request.getfixturevalue("desktop_fixture")()
+    hold = live.app.extensions["cc_close_hold"]
+    hold.on_safe(lambda: None)
+    client = live.app.test_client()
+    with client.session_transaction() as session:
+        session.update(authenticated=True, csrf="token", user="local",
+                       cred_gen=live.app.extensions["cc_web_credentials"].generation)
+    path = "/api/desktop-close/"
+    body = {"confirm": "end-this-work"} if action == "end-now" else {}
+    assert client.post(path + action, json=body).status_code == 403
+    headers = {"X-CSRF-Token": "token", "X-Forwarded-For": "127.0.0.1"}
+    assert client.post(path + action, headers=headers, json=body).status_code == 404
+    assert not hold.status().requested and not hold.status().may_close
+    for verb in ("status", "dismiss"):
+        assert client.post(path + verb, headers=headers, json={}).status_code == 200
+    # A password sign-in in a second classic tab has no desktop mark.
+    del headers["X-Forwarded-For"]
+    assert client.post(path + action, headers=headers, json=body).status_code == 200
+
+
+def test_wait_does_not_interrupt_a_write_and_only_confirmed_end_asks_it_to_stop(request, monkeypatch):
+    live = request.getfixturevalue("desktop_fixture")()
+    hold = live.app.extensions["cc_close_hold"]
+    closed, calls = [], []
+    hold.on_safe(lambda: closed.append(True))
+
+    def cannot_stop(port, *, meant=False):
+        calls.append((port, meant))
+        raise RuntimeError("tool is still running")
+
+    monkeypatch.setattr(live.engine, "cancel", cannot_stop)
+    with live.engine._port_guard("board A", "flash"):
+        assert live.engine._writing()
+        path = "/api/desktop-close/"
+        assert live.post(path + "request", {}).json["requested"]
+        assert not live.post(path + "dismiss", {}).json["requested"]
+        assert live.post(path + "when-safe", {}).json["waiting"]
+        assert live.post(path + "status", {}).json["work"][0]["phase"] == "writing"
+        assert live.post(path + "end-now", {}).status_code == 400
+        assert calls == [] and closed == []
+        answer = live.post(path + "end-now", {"confirm": "end-this-work"}).json
+        assert answer["may_close"] and "could not be asked to stop" in answer["error"]
+        assert answer["work"][0]["phase"] == "writing"
+        assert calls == [("board A", True)] and closed == [True]
 
 
 def test_desktop_close_route_holds_board_work_then_fences_on_choice(request):

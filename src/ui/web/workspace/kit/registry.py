@@ -13,6 +13,7 @@ from flask import jsonify
 VERSION = 1
 MENUS = {"File", "Edit", "View", "Go", "Run", "Statistics", "Tools", "Help"}
 HOSTS = {"browser", "webview", "qtwebengine"}
+CLOSE_COMMANDS = {"window.quit", "window.end"}
 CLASSES = {"READ", "TX", "WRITES", "ERASES", "SHARES", "ADMIN", "STOP"}
 SHORTCUTS = {
     "F5", "Shift+F5", "Ctrl+Enter", "Ctrl+K", "Ctrl+C", "Ctrl+G", "Ctrl+F",
@@ -207,6 +208,9 @@ class Registry:
         commands = []
         disabled = {}
         for item in self._commands.values():
+            if (access.host == "browser" and access.capabilities.get("canQuitFallback")
+                    and item["id"] in CLOSE_COMMANDS):
+                item = {**item, "hosts": [*item["hosts"], "browser"]}
             if access.host not in item["hosts"]:
                 continue
             if access.role not in item["roles"]:

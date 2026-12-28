@@ -1,4 +1,4 @@
-{% if ui == "desktop" %}
+{% if close_notice %}
 <div id="desktop-close-notice" role="dialog" aria-modal="true" aria-labelledby="desktop-close-title" hidden style="position:fixed;inset:0;z-index:1200;background:#000c;display:flex;align-items:center;justify-content:center;padding:12px">
   <div class="card" style="width:560px;max-width:100%">
     <h2 id="desktop-close-title">Work is still running</h2>
@@ -7,7 +7,7 @@
     <div class="row" id="desktop-close-choices" style="justify-content:flex-end;gap:8px;flex-wrap:wrap">
       <button type="button" class="btn" id="desktop-close-keep">Keep the app open</button>
       <button type="button" class="btn acc" id="desktop-close-when-safe">Close when this work is safe to leave</button>
-      <button type="button" class="btn" id="desktop-close-end-now">End this work and close now</button>
+      <button type="button" class="btn" id="desktop-close-end-now"{% if not can_end_work %} hidden{% endif %}>End this work and close now</button>
     </div>
     <div id="desktop-close-confirmation" hidden>
       <p>Ending now can leave this work incomplete:</p>

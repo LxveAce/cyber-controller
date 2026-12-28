@@ -20,7 +20,7 @@ from . import persistence, query
 from .bindings import LOCAL
 from .decisions import Decisions, consequences
 from .failure_text import where
-from .registry import Access, Unavailable, _unique_keys
+from .registry import CLOSE_COMMANDS, Access, Unavailable, _unique_keys
 from .routes import PAGES
 
 #: Open documents per session. The page opened after them closes the oldest one. The most
@@ -200,6 +200,17 @@ def register(app, bp, book, services, requires_auth, authorize):
     def user():
         return session.get("user") or abort(401)
 
+    def fallback_role():
+        owner = app.extensions.get("cc_fallback_close")
+        if (owner and owner.active and session.get("desktop") is True and session.get("authenticated")
+                and services.field.local_only and made_here(services.field.behind_proxy)):
+            role = services.role()
+            if role in ("viewer", "operator"):
+                return role
+        return None
+
+    app.extensions["cc_fallback_role"] = fallback_role
+
     def current(key=None, *, closed=False, owed=False):
         """The document *key* names. A closed one only when *closed*: for its stops."""
         if key is None:
@@ -226,6 +237,8 @@ def register(app, bp, book, services, requires_auth, authorize):
                         "local": local and services.field.local_only}
         capabilities.pop("fixture", None)
         host = services.host()
+        granted = fallback_role() if host == "browser" else None
+        capabilities["canQuitFallback"] = granted is not None
         # Both desktop shells intercept popups without providing a visible child view.
         if host in {"webview", "qtwebengine"}:
             capabilities["detach"] = False
@@ -240,6 +253,8 @@ def register(app, bp, book, services, requires_auth, authorize):
             capabilities["owed"] = True
         disabled = {}
         for name, slot in book.owners.items():
+            if name in CLOSE_COMMANDS and (host in {"webview", "qtwebengine"} or granted):
+                continue
             if name in LOCAL:
                 continue
             if name not in bound and name not in book.browser:
@@ -256,7 +271,7 @@ def register(app, bp, book, services, requires_auth, authorize):
         audience = hashlib.sha256(json.dumps([
             owner, key, scope, document.context, document.objects, document.revision,
         ]).encode()).hexdigest()
-        role = services.role()
+        role = granted or services.role()
         access = Access(role or "viewer", host, capabilities, disabled, audience,
                         role_error="Access state could not be read." if role is None else "")
         return key, document, scope, access

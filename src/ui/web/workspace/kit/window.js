@@ -27,13 +27,34 @@
   function workText(item, review) {
     let text = item.consequence;
     if (!review || item.phase === "stopped") return text;
-    if (item.kind === "OS image" && ["writing", "read-back"].includes(item.phase)) {
-      text += " The app cannot stop this raw write.";
-    } else {
-      text += " The app will request a stop." + (item.stoppable ? "" : " This work may not stop.");
+    if (item.kind === "OS image") {
+      if (["writing", "read-back"].includes(item.phase)) {
+        text += " This raw write has no stop in the app. It may continue in the background until it ends or the 15-minute close ceiling is reached.";
+      }
+      return text;
     }
-    return text + " Work may continue in the background until it finishes or the 15-minute close limit is reached.";
+    if (!["erase", "qFlipper backup"].includes(item.kind) && ["writing", "unknown"].includes(item.phase)) {
+      text += " The board may not start until it is flashed again, and it can be flashed again.";
+    }
+    return text + " The app will ask it to stop. If its tool cannot stop, it may continue in the background until it ends or the 15-minute close ceiling is reached.";
   }
+
+  function changed(previous, next) {
+    if (next.error && next.error !== previous.error) return true;
+    // Jobs have no IDs. Match each row at most once, independent of display order.
+    const key = row => JSON.stringify([row.kind, row.relation, row.target, row.phase, row.consequence]);
+    const remaining = previous.work.map(key);
+    return next.work.some(row => {
+      const index = remaining.indexOf(key(row));
+      if (index < 0) return true;
+      remaining.splice(index, 1);
+      return false;
+    });
+  }
+
+  const running = answer => answer.work.some(item => item.phase !== "stopped");
+  const canEnd = answer => running(answer) || !!answer.error;
+  const changedWarning = "Work changed. Check status before ending it.";
 
   function desktop(host) {
     return host === "webview" || host === "qtwebengine";
@@ -127,7 +148,12 @@
       const choices = display(doc, initial.storage);
       let current = initial;
       function adapt(snapshot) {
+        const registry = snapshot.registry;
+        // End is a choice in the close question, never a separate menu or palette action.
+        const commands = registry?.commands.filter(item => item.id !== "window.end" &&
+          (item.id !== "window.quit" || desktop(snapshot.host) || snapshot.capabilities?.canQuitFallback));
         return {...snapshot,
+          registry: registry && {...registry, commands},
           inputHint: id => choices.reason(id) || snapshot.inputHint?.(id),
           emit(name, event, ...rest) {
             if (name === "invoke" && steps.has(event.id)) return choices.move(event.id);
@@ -174,13 +200,14 @@
     const win = doc.defaultView;
     const listeners = new AbortController();
     const { signal } = listeners;
+    const closeOnly = context.closeOnly;
     const choices = display(doc, context.storage);
-    choices.load();
+    if (!closeOnly) choices.load();
     const menus = doc.querySelector("#menus");
     const popup = doc.querySelector("#popup");
     const originalTitle = doc.title;
     let current = context;
-    let answer, review, opener, notice, pending, generation = 0;
+    let answer, review, opener, notice, pending, timer, generation = 0;
     let warning = "";
     let bindings = { ...shortcuts, ...context.windowKeys };
 
@@ -218,7 +245,21 @@
     feedback.setAttribute("role", "status");
     const actions = element("div", "", "ws-window-actions");
     dialog.append(bar, content, feedback, actions);
-    root.append(summary, status, dialog);
+    if (closeOnly) {
+      root.append(status);
+      doc.body.append(dialog);
+    } else root.append(summary, status, dialog);
+
+    function allowed() {
+      return desktop(current.host) || current.host === "browser" && current.capabilities?.canQuitFallback === true;
+    }
+
+    function schedule() {
+      win.clearTimeout(timer);
+      if (closeOnly && !signal.aborted && allowed() && !answer?.may_close) {
+        timer = win.setTimeout(refresh, 500);
+      }
+    }
 
     function command(id) {
       return current.registry.commands.find(item => item.id === id);
@@ -229,9 +270,11 @@
     }
 
     function reason(id, area = "global") {
+      const closeCommand = id === "window.quit" || id === "window.end";
+      if (closeCommand ? !allowed() : closeOnly || !desktop(current.host)) return "Command unavailable.";
       if (steps.has(id)) return current.registry.reason(id, access(area)) || choices.reason(id);
       return current.registry.reason(id, access(area)) ||
-        (id === "window.quit" || id === "window.end"
+        (closeCommand
           ? !current.post && !(current.fetch && current.csrf) && "Desktop close unavailable."
           : typeof current.invoke !== "function" && "Command handler unavailable.");
     }
@@ -267,6 +310,7 @@
       if (pending === "end-now") {
         ++generation;
         pending = undefined;
+        schedule();
       }
       review = undefined;
       if (notice) drawNotice();
@@ -274,24 +318,26 @@
     }
 
     function closeStatus() {
+      if (answer.error) return [warning, "Close did not finish.", answer.error, "The app is still open."].filter(Boolean).join(" ");
       if (warning) return warning;
-      if (answer.error) return "Close did not finish. " + answer.error + " The app is still open.";
       if (answer.waiting) return "The app will close when this work is safe to leave.";
-      return answer.work.length ? "" : "Work has ended. Check the close status.";
+      return running(answer) ? "" : "Work has ended.";
     }
 
-    function draw() {
+    function draw(keepReview = false) {
       if (!answer?.requested || answer.may_close) {
         if (!notice) close();
-        status.textContent = warning || (answer?.error ? "Close reported an error. " + answer.error :
-          answer?.may_close ? "Closing Cyber Controller." : "");
+        status.textContent = warning || (answer?.may_close ? "Closing Cyber Controller." +
+          (answer.error ? " " + answer.error : "") : answer?.error ? "Close reported an error. " + answer.error : "");
         return;
       }
+      if (!dialog.open && doc.querySelector('dialog[open], [aria-modal="true"]:not([hidden]):not(dialog)')) return;
       notice = undefined;
       status.textContent = "";
       const onStop = doc.activeElement === stop;
       const { work, waiting, error } = answer;
-      title.textContent = work.length ? "Work is still running" : "Close requested";
+      const active = running(answer);
+      title.textContent = active ? "Work is still running" : "Close requested";
       content.replaceChildren();
       if (review) {
         content.append(element("strong", "Ending now can leave this work incomplete.", "ws-danger"));
@@ -303,7 +349,14 @@
           element("p", workText(item, review)));
         content.append(row);
       }
+      if (review) {
+        content.append(element("p", "The app will not be there to show how it ends."));
+      } else if (active && !waiting) {
+        content.append(element("strong", "If you choose to close when safe"));
+        content.append(element("p", "Work that does not write is stopped now. A write goes on to its end. You cannot go back to work in between."));
+      }
       feedback.textContent = closeStatus();
+      if (keepReview) return;
       actions.replaceChildren();
       if (review) {
         const confirm = button("Yes, end this work and close now · WRITES", () => send("end-now"), true);
@@ -313,12 +366,14 @@
         actions.append(button("Go back", cancelReview), confirm);
       } else {
         const keep = button("Keep the app open", () => send("dismiss"));
-        const wait = button(error ? "Keep waiting" : "Close when this work is safe to leave", () => send("when-safe"));
+        const wait = button(error ? "Keep waiting" : active ? "Close when this work is safe to leave" : "Close now",
+          () => send("when-safe"));
         keep.disabled = wait.disabled = waiting;
         actions.append(keep, wait);
         const blocked = reason("window.end", "close");
-        if (!blocked && !warning) {
+        if (canEnd(answer) && !blocked && (!warning || warning === changedWarning)) {
           actions.append(button(command("window.end").label + " · WRITES", () => {
+            warning = "";
             review = answer;
             draw();
           }, true));
@@ -340,7 +395,7 @@
     };
 
     async function send(action) {
-      if (signal.aborted || !desktop(current.host) || reason("window.quit") || pending && pending !== "status") return;
+      if (signal.aborted || !allowed() || reason("window.quit") || pending && pending !== "status") return;
       if (action === "status" && pending) return;
       if (action === "end-now" && (!review || review !== answer || reason("window.end", "close"))) return;
       if (action === "request" && (dialog.open || answer?.may_close)) return;
@@ -349,6 +404,7 @@
       const event = ending ? resolve("window.end", "close") : resolve("window.quit", "global");
       const confirmation = WorkspaceRoutes.confirmationSignal(doc);
       const id = ++generation;
+      win.clearTimeout(timer);
       pending = action;
       if (action !== "status") {
         if (!ending) review = undefined;
@@ -361,10 +417,10 @@
         if (ending) {
           const latest = await postClose(current, "status", resolve("window.quit", "global"));
           if (id !== generation) return;
-          if (JSON.stringify(latest) !== JSON.stringify(review)) {
+          if (!latest.requested || latest.may_close || !canEnd(latest) || changed(review, latest)) {
             review = undefined;
             answer = latest;
-            warning = latest.requested ? "Work changed. Check status before ending it." : "";
+            warning = latest.requested && !latest.may_close && canEnd(latest) ? changedWarning : "";
             draw();
             return;
           }
@@ -372,23 +428,29 @@
         }
         const next = await postClose(current, action, event);
         if (id !== generation) return;
-        if (action === "status" && !warning && JSON.stringify(next) === JSON.stringify(answer)) return;
+        if (action === "status" && (!warning || warning === changedWarning) && (dialog.open || !next.requested) &&
+            JSON.stringify(next) === JSON.stringify(answer)) return;
         if (notice && !next.requested && !next.may_close) return;
-        warning = review && !notice && next.requested ? "Work changed. Check status before ending it." : "";
-        review = undefined;
+        const more = review && next.requested && !next.may_close && canEnd(next);
+        warning = more && changed(review, next) ? changedWarning : "";
+        review = more && !warning ? next : undefined;
         answer = next;
       } catch {
         if (id !== generation) return;
+        if (action === "status" && warning === errors.status) return;
         if (!notice) review = undefined;
         warning = errors[action];
       } finally {
-        if (id === generation) pending = undefined;
+        if (id === generation) {
+          pending = undefined;
+          schedule();
+        }
       }
       if (confirmation.aborted && !dialog.open && answer?.requested && !answer.may_close) {
         status.textContent = closeStatus() || "Close requested. Use Quit to check the current work.";
         return;
       }
-      draw();
+      draw(!!review);
     }
 
     function refresh() {
@@ -441,7 +503,7 @@
 
     function invoke(id) {
       if (signal.aborted || doc.querySelector('dialog[open], [aria-modal="true"]:not([hidden]):not(dialog)')) return;
-      if (!desktop(current.host) || (!Object.hasOwn(shortcuts, id) && id !== "inventory.scan")) return;
+      if (!allowed() || (!Object.hasOwn(shortcuts, id) && id !== "inventory.scan")) return;
       const area = id === "inventory.scan" ? "document" : "global";
       if (reason(id, area)) return;
       if (id === "window.quit") {
@@ -577,26 +639,34 @@
     }
 
     const observer = new MutationObserver(extendMenu);
-    if (popup) observer.observe(popup, { childList: true });
+    if (!closeOnly && popup) observer.observe(popup, { childList: true });
     win.addEventListener("keydown", keys, { capture: true, signal });
-    doc.addEventListener("keydown", navigate, { signal });
+    if (!closeOnly) doc.addEventListener("keydown", navigate, { signal });
     doc.addEventListener("cancelConfirmation", cancelReview, { signal });
     dialog.addEventListener("cancel", event => event.preventDefault(), { signal });
-    win.addEventListener("beforeunload", event => {
+    if (!closeOnly) win.addEventListener("beforeunload", event => {
       if (current.host === "browser" && (current.drive?.active || current.drive?.counts?.pending > 0 ||
           current.uploads?.waiting > 0 || current.unsaved)) {
         event.preventDefault();
         event.returnValue = true;
       }
     }, { signal });
-    win.addEventListener("focus", refresh, { signal });
+    if (!closeOnly) win.addEventListener("focus", refresh, { signal });
     const unsubscribe = context.subscribeClose?.(refresh);
-    render();
+    if (!closeOnly) render();
     return {
       ready: refresh(), refresh, invoke, showNotice,
       update(next) {
-        if (signal.aborted || next.documentId === current.documentId && next.revision <= current.revision) return;
+        if (signal.aborted || next.documentId === current.documentId && next.revision < current.revision) return;
+        if (next.documentId === current.documentId && (closeOnly || next.revision === current.revision) &&
+            next.host === current.host && next.role === current.role &&
+            next.capabilities?.canQuitFallback === current.capabilities?.canQuitFallback &&
+            next.registry?.revision === current.registry.revision) {
+          current = { ...current, ...next };
+          return;
+        }
         ++generation;
+        win.clearTimeout(timer);
         pending = undefined;
         close();
         answer = undefined;
@@ -604,20 +674,21 @@
         status.textContent = "";
         current = { ...current, ...next };
         bindings = { ...shortcuts, ...current.windowKeys };
-        render();
+        if (!closeOnly) render();
         return refresh();
       },
       destroy() {
         ++generation;
+        win.clearTimeout(timer);
         listeners.abort();
         unsubscribe?.();
         observer.disconnect();
-        popup?.querySelectorAll("[data-window-item]").forEach(item => item.remove());
+        if (!closeOnly) popup?.querySelectorAll("[data-window-item]").forEach(item => item.remove());
         close();
         status.remove();
         summary.remove();
         dialog.remove();
-        doc.title = originalTitle;
+        if (!closeOnly) doc.title = originalTitle;
       },
     };
   }

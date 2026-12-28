@@ -14,6 +14,7 @@
   var back = document.getElementById("desktop-close-back");
   var confirmEnd = /** @type {HTMLButtonElement} */ (document.getElementById("desktop-close-confirm-end"));
   var fileMenu = /** @type {HTMLDetailsElement} */ (document.querySelector?.("[data-desktop-file]"));
+  var fallback = fileMenu?.hasAttribute("data-fallback");
   var quit = fileMenu?.querySelector("button");
   var pending = false;
   var confirming = false;
@@ -27,12 +28,18 @@
       headers: { "Content-Type": "application/json", "X-CSRF-Token": window.CSRF_TOKEN || "" },
       body: JSON.stringify(body || {})
     }).then(function (response) {
+      if (fallback && (response.status === 401 || response.status === 404)) {
+        generation += 1;
+        fileMenu.hidden = true;
+        notice.hidden = true;
+      }
       if (!response.ok) throw new Error("close status unavailable");
       return response.json();
     });
   }
 
   function render(answer) {
+    var wasOpen = !notice.hidden;
     current = answer;
     notice.hidden = !answer.requested;
     if (!answer.requested) {
@@ -42,6 +49,7 @@
       endNow.disabled = false;
       confirmation.hidden = true;
       choices.hidden = false;
+      if (wasOpen && fileMenu) summary.focus();
       return;
     }
     words.textContent = answer.work.map(function (work) {
@@ -67,7 +75,7 @@
   }
 
   function refresh() {
-    if (pending || quit?.disabled) return Promise.resolve();
+    if (pending || quit?.disabled || fileMenu?.hidden) return Promise.resolve();
     pending = true;
     var observed = generation;
     return ask("status").then(function (answer) {
@@ -107,7 +115,8 @@
         summary.focus();
         event.preventDefault();
       }
-      if (!event.ctrlKey || event.altKey || event.shiftKey || event.metaKey || event.key.toLowerCase() !== "q") return;
+      if (fallback || !event.ctrlKey || event.altKey ||
+          event.shiftKey || event.metaKey || event.key.toLowerCase() !== "q") return;
       event.preventDefault();
       if (!event.repeat) requestQuit();
     });
@@ -132,10 +141,12 @@
   endNow.addEventListener("click", function () {
     confirming = true;
     if (current) render(current);
+    back.focus?.();
   });
   function goBack() {
     confirming = false;
     if (current) render(current);
+    endNow.focus?.();
   }
   back.addEventListener("click", goBack);
   function refuseKeyboardChoice(event) {
