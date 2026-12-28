@@ -521,6 +521,7 @@ def test_direct_registrations_in_source():
         ("ui/packaged_smoke.py", "Flask"): 1,
         ("ui/web/map_trail_api.py", "token_inside"): 1,
         ("ui/web/firmware_files_api.py", "around"): 1,
+        ("ui/web/workspace/kit/staging.py", "around"): 1,
         ("ui/web/activity_api.py", "appcontext_pushed.connect(observer.context_pushed)"): 1,
         ("ui/web/workspace/handlers/parity_receiver_diagnostics.py", "request_finished.connect(self.observe)"): 1,
         ("ui/web/sockets.py", "Sockets.on"): 1,
