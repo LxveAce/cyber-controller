@@ -39,6 +39,10 @@ SOURCELESS = ("Finder starts no radio. Start Passive survey on this page, start 
 VIEWER = ("Only an operator can start or stop a hunt here. STOP ALL ends it for everyone. "
           "Only an operator sees device names and addresses.")
 HIDDEN = "(hidden)"
+#: An address within a receiver's name or reason: a scanner node is named by its own, and a network
+#: adapter or a port may be too.
+RECEIVER_ADDRESS = re.compile(r"(?<![0-9a-z])[0-9a-f]{2}([:-])(?:[0-9a-f]{2}\1){4}[0-9a-f]{2}|[0-9a-f]{12,}",
+                              re.IGNORECASE)
 NOT_AN_ADDRESS = "Enter 12 hex digits, such as A4:C1:38:0B:22:7F."
 NO_HUNT = "No hunt is running."
 ADDRESS = re.compile(r"[0-9a-f]{2}([:-]?)[0-9a-f]{2}(?:\1[0-9a-f]{2}){4}|(?:[0-9a-f]{4}\.){2}[0-9a-f]{4}",
@@ -83,6 +87,7 @@ class Meter:
     level: Annotated[str | None, Shown(empty="No reading.")]
     smoothed: Annotated[int | None, Shown(unit="dBm", empty="No reading.")]
     last: Annotated[int | None, Shown(label="Last reading", unit="dBm", empty="No reading.")]
+    last_from: Annotated[str | None, Shown(label="Last reading from", empty="No reading.")]
     peak: Annotated[int | None, Shown(unit="dBm", empty="No reading.")]
     trend: Annotated[str | None, Shown(empty="Not enough readings yet.")]
     scale: str
@@ -246,12 +251,26 @@ def _clean(text):
     return redact(text, Known()).text
 
 
-def _masked(look):
-    """What a viewer gets of a hunt: the readings, and nothing that tells whose device it is."""
-    history = tuple(replace(row, value=HIDDEN) if isinstance(row, Marker) and row.what == "address" else row
-                    for row in look.history)
-    return replace(look, name=look.name and HIDDEN, history=history,
-                   radio=look.radio and replace(look.radio, address=HIDDEN))
+def _masked(look, sources):
+    """What a viewer gets of a hunt and its sources: the readings, and nothing that tells whose
+    device it is. Each address of a receiver becomes a number, which still tells two apart."""
+    numbers = {}
+
+    def hide(text):
+        return text and RECEIVER_ADDRESS.sub(
+            lambda found: f"(hidden {numbers.setdefault(found[0], len(numbers) + 1)})", text)
+
+    def row(entry):
+        if isinstance(entry, Marker):
+            return replace(entry, value=HIDDEN) if entry.what == "address" else entry
+        return replace(entry, source=hide(entry.source))
+
+    sources = [replace(source, id=hide(source.id), source=hide(source.source), reason=hide(source.reason))
+               for source in sources]
+    look = replace(look, name=look.name and HIDDEN, history=tuple(map(row, look.history)),
+                   radio=look.radio and replace(look.radio, address=HIDDEN), raw_source=hide(look.raw_source),
+                   reference=look.reference and replace(look.reference, source=hide(look.reference.source)))
+    return look, sources
 
 
 def _utc(stamp):
@@ -370,7 +389,7 @@ def _meter(look):
     return Meter(
         name=_clean(look.name), address=look.radio.address, kind=_kind(look.radio), since=_utc(look.started),
         level=_word(look),
-        smoothed=_dbm(look.smoothed), last=_dbm(look.raw), peak=_dbm(look.peak),
+        smoothed=_dbm(look.smoothed), last=_dbm(look.raw), last_from=look.raw_source, peak=_dbm(look.peak),
         trend=look.trend.capitalize() if held and look.trend != "--" else None,
         scale=f"{look.trim:+d} dB", range=_range(look))
 
@@ -482,14 +501,15 @@ def _sources(field, look):
 @finder.query("finder.read", label="Refresh", load="open", menu=PLACE, context=("document",))
 def read(call, request: Ask) -> Reply[Reading]:
     look = _engine(call).look()
+    sources = _sources(call.services.field, look)
     operator = call.access.role == "operator"
     if not operator:
-        look = _masked(look)
+        look, sources = _masked(look, sources)
     says = _says(look) if operator else f"{_says(look)} {VIEWER}"
     return Reply(Reading(
         says=says, meter=_meter(look), graph=_graph(look),
         nearby=_near(look) if operator and look.radio is None else [],
-        sources=_sources(call.services.field, look),
+        sources=sources,
         history=listed([_moment(look, row) for row in reversed(look.history)], request.sift),
         dropped=look.dropped, compared=_compared(look), lookalikes=_lookalikes(look) if operator else []), again=1, expires=5)
 

@@ -114,7 +114,8 @@ def test_a_person_picks_a_device_follows_it_and_stops(desk):
     assert page["says"] == "Heard 2 s ago." and page["nearby"] == []
     assert page["meter"] == {
         "name": "Beacon", "address": TAG, "kind": "Bluetooth, random address", "since": utc(begun),
-        "level": "HOT, 5 of 7", "smoothed": -61, "last": -61, "peak": -61, "trend": None, "scale": "+0 dB",
+        "level": "HOT, 5 of 7", "smoothed": -61, "last": -61,
+        "lastFrom": "host_ble:default", "peak": -61, "trend": None, "scale": "+0 dB",
         "range": "Unavailable. This device states no reference power."}
     for _ in range(2):
         assert desk.page.send("finder.hotter").state == "done"
@@ -453,7 +454,7 @@ def test_the_range_is_a_band_and_what_it_rests_on(desk):
     tag(desk)
     desk.start()
     assert desk.read()["meter"]["range"] == "Unavailable. This device states no reference power."
-    for rssi, band in ((-60, "Near"), (-73, "A few metres"), (-95, "Far")):
+    for rssi, band in ((-62, "Near"), (-63, "A few metres"), (-77, "A few metres"), (-78, "Far")):
         desk.page.send("finder.stop")
         desk.pass_time(11)
         tag(desk, rssi, type="public", payload=IBEACON)
@@ -463,6 +464,17 @@ def test_the_range_is_a_band_and_what_it_rests_on(desk):
             "space. Walls and bodies change it."), rssi
     desk.pass_time(13)
     assert desk.read()["meter"]["range"] == "Unavailable. No reading."
+
+
+def test_the_last_reading_says_who_took_it(desk):
+    desk.start()
+    for _ in range(3):
+        tag(desk, -60)
+    desk.pass_time(1)
+    tag(desk, -80, source=SourceRef("board", "COM8"))
+    assert desk.source("board:COM7")["meter"] == "Leading"
+    meter = desk.read()["meter"]
+    assert (meter["last"], meter["lastFrom"]) == (-80, "board:COM8")
 
 
 def test_a_lookalike_is_followed_by_its_offer(desk):
@@ -511,3 +523,30 @@ def test_a_viewer_reads_the_history_and_no_device(desk):
     assert "Address changed to (hidden)" in [row["source"] for row in page["history"]["rows"]]
     assert len(page["graph"]["points"]) == 2
     assert not [text for text in everything(page) if TAG in text or OTHER in text or "Beacon" in text]
+
+
+def test_a_viewer_tells_the_scanner_nodes_apart_and_reads_no_address_of_one(desk):
+    nodes = ["aabbccddeeff", "001122334455"]
+    viewer = second_session(desk, HTTP_X_FORWARDED_FOR="192.0.2.1")
+    desk.field._services["qm_links"] = Producer([
+        dict(node_id=nodes[0], port="COM8", state="ready", running=False, relayed=[nodes[1]])])
+    desk.field._services["hostradio"] = Producer({"running": True, "reason": "", "workers": [
+        dict(interface="wlx00c0caabcdef", error="", power_reason="", fallback="")]})
+    desk.field._services["boards"] = Producer({
+        "running": True, "reason": "", "ports": ("/dev/serial/by-id/usb-Serial_7C:DF:A1:E2:33:44-if00",)})
+    try:
+        desk.start()
+        tag(desk, -60, source=SourceRef("qm_node", nodes[1]), payload=IBEACON)
+        page = desk.read(viewer)
+        assert desk.source(f"qm_node:{nodes[1]}")["reason"] == f"Heard through {nodes[0]}."
+    finally:
+        for name in ("qm_links", "hostradio", "boards"):
+            desk.field._services.pop(name)
+    assert not [text for text in everything(page) for part in ("eeff", "4455", "cdef", "33:44") if part in text]
+    rows = {row["source"]: (row["id"], row["readings"], row["reason"]) for row in page["sources"]}
+    assert rows["qm_node:(hidden 3)"] == ("qm_node:(hidden 3)", None, "")
+    assert rows["qm_node:(hidden 4)"] == ("qm_node:(hidden 4)", 1, "Heard through (hidden 3).")
+    assert {"host_ble:default", "host_wifi:wlx(hidden 1)",
+            "board:/dev/serial/by-id/usb-Serial_(hidden 2)-if00"} <= rows.keys()
+    assert page["meter"]["lastFrom"] == page["history"]["rows"][0]["source"] == "qm_node:(hidden 4)"
+    assert "read by qm_node:(hidden 4)," in page["meter"]["range"]
