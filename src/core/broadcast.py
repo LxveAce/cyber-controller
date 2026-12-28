@@ -377,27 +377,35 @@ class BroadcastEngine:
 
     def _send_owed_stop(self, owed: dict) -> dict:
         from src.core.action_resolver import send_chosen_stop
-        from src.protocols import get_protocol_module
+        from src.protocols import get_protocol_module, resolve_protocol_name
         port, binding = owed["port"], owed["binding"]
         if self._dm.bind(port) != binding:
             return {"state": "not_sent", "detail": "The connection changed. Nothing was sent."}
-        module = get_protocol_module(owed["firmware"])
+        whose, lines = owed["firmware"], owed["lines"]
+        module = None
+        listen = False
         listener = _StopAnswer()
-        listener.module = module
         on_line = listener.on_line
         conn = binding.conn
 
-        listen = (callable(getattr(module, "stop_answer", None))
-                  and binding.wire is not None and binding.wire.conn is conn
-                  and callable(getattr(conn, "on_line", None))
-                  and callable(getattr(conn, "remove_line_callback", None)))
-        if listen:
-            conn.on_line(on_line)
-
         def lines_for(firmware: str) -> tuple[tuple[str, ...], str]:
-            if firmware != owed["firmware"]:
-                return (), "The firmware changed before STOP ALL was sent. Nothing was sent."
-            return owed["lines"], ""
+            # The board may have another name than when the stop was asked for. As on a press
+            # that waits, it gets the stop of the name it has now: a line of the older name may
+            # do nothing on it. Without one it still gets the line it was owed.
+            nonlocal whose, lines, module, listen
+            if resolve_protocol_name(firmware) == "lxvenode":
+                return (), "The port belongs to a node now. Nothing was sent."
+            _, row = broadcast_capability(firmware, BroadcastVerb.STOP_ALL)
+            if row is not None:
+                whose, lines = firmware, (*row[0], row[1])
+            module = listener.module = get_protocol_module(whose)
+            listen = (callable(getattr(module, "stop_answer", None))
+                      and binding.wire is not None and binding.wire.conn is conn
+                      and callable(getattr(conn, "on_line", None))
+                      and callable(getattr(conn, "remove_line_callback", None)))
+            if listen:
+                conn.on_line(on_line)
+            return lines, ""
 
         try:
             sent = send_chosen_stop(self._dm, port, binding, lines_for, Origin.BROADCAST,
@@ -418,14 +426,14 @@ class BroadcastEngine:
         if sent.outcome == "refused" and not detail:
             detail = "STOP ALL was refused. Nothing was sent."
         result = {"state": state, "detail": detail, "written": sent.written,
-                  "of": len(owed["lines"])}
-        if sent.selection is not None and sent.lines:
+                  "firmware": whose, "lines": lines, "of": len(lines)}
+        if sent.selection is not None and sent.lines and sent.selection.firmware == whose:
             result.update(firmware_chosen=sent.selection.forced,
                           firmware_unproven=not sent.selection.identified)
         if listener.answer:
             result["said"] = listener.answer[0][0]
-        self._publish("action.executed", {"port": port, "firmware": owed["firmware"],
-                                        "command": as_shown(owed["lines"][-1]),
+        self._publish("action.executed", {"port": port, "firmware": whose,
+                                        "command": as_shown(lines[-1]),
                                         "status": state, "detail": detail, "source": "broadcast"})
         return result
 

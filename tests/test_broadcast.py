@@ -800,11 +800,12 @@ def test_owed_stop_ends_once_when_the_holder_releases(bench, monkeypatch, joined
     [stop] = bench.dm.owed_stops()
     if ending == "sent":
         assert (stop["state"], stop["written"], board.wire) == ("sent", 1, ["stopscan"])
+    elif ending == "firmware":
+        assert (stop["state"], stop["written"], stop["firmware"], board.wire) == (
+            "sent", 1, "ghost-esp", ["stop"])
     else:
         assert stop["state"] in ("withdrawn", "not_sent")
         assert board.wire == []
-        if ending == "firmware":
-            assert "firmware changed" in stop["detail"].lower()
         if ending == "gate":
             assert "gate" in stop["detail"].lower() or "prompt" in stop["detail"].lower()
         if ending == "closed":
