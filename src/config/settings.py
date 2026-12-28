@@ -135,7 +135,7 @@ _WRITTEN: set[Path] = set()
 def _not_to_write(settings_file: Path, refused: OSError) -> None:
     """Note that the system refused the settings file, so nothing is written over it and what is
     set from now on is kept in memory until the app closes."""
-    reason = os.strerror(refused.errno) if refused.errno else "File unavailable"
+    reason = refused.strerror or "File unavailable"
     _NOT_TO_WRITE[settings_file] = reason
     log.warning("settings.json could not be opened (%s). It is not written over, and what is "
                 "set now holds until the app closes.", reason)
@@ -486,7 +486,8 @@ def _commit_reset(path: Path, committed: dict[str, Any]) -> None:
         return
     try:
         _commit(path, committed)
-    except Exception:
+    except Exception as exc:
+        log.error("Settings reset write raised %s", type(exc).__name__)
         # Replacement may have completed. In that case pending edits must not replay.
         after = _read_saved(path, record_refusal=False)
         if isinstance(after, dict):

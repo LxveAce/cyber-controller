@@ -191,6 +191,18 @@ def test_pending_edit_cannot_cover_a_broken_section(store):
     assert store.read_bytes() == before and not settings.last_change_written()
 
 
+def test_held_damaged_file_reports_the_sharing_reason_without_the_path(store, caplog):
+    store.write_bytes(b"{")
+    reason = "Another program is using this file"
+    refused = PermissionError(13, reason, "private-path-marker")
+    with patch.object(settings.os, "rename", side_effect=refused):
+        settings.read_settings()
+    assert reason in settings.problem()
+    assert reason in caplog.text
+    assert "private-path-marker" not in settings.problem() + caplog.text
+    assert store.read_bytes() == b"{"
+
+
 def test_every_explicit_default_is_accounted_for(store):
     saved = settings._defaults_copy()
     store.write_text(json.dumps(saved))
@@ -279,9 +291,29 @@ def test_only_the_older_route_can_reset_a_refused_view(desktop, cached, caplog):
     assert json.loads(path.read_bytes()) == raw | {"updates": {"enabled": False}}
 
 
+def test_workspace_refuses_a_file_held_after_confirmation(desktop, monkeypatch):
+    bench, _, _ = desktop
+    field = bench.client.application.extensions["cc_field"]
+    settings.patch_settings(KEPT | {"updates": {"enabled": False}})
+    path = paths.file("settings")
+    before = path.read_bytes()
+
+    def hold_at_start(action, **details):
+        if action == "workspace_started":
+            monkeypatch.setattr(settings, "open", Mock(side_effect=PermissionError("busy")),
+                                raising=False)
+
+    monkeypatch.setattr(field, "audit", hold_at_start)
+    reply = bench.send(RESET)
+    assert reply.code == "unavailable"
+    assert reply.reason == "Cannot read the settings safely. Nothing was reset."
+    assert settings.load_settings()["updates"]["enabled"] is False
+    assert path.read_bytes() == before
+
+
 @pytest.mark.parametrize("door", ["older", "workspace"])
 @pytest.mark.parametrize("stage", ["write", "flush", "replace", "after", "success"])
-def test_reset_commit_and_checker(desktop, monkeypatch, door, stage):
+def test_reset_commit_and_checker(desktop, monkeypatch, door, stage, caplog):
     bench, machine, headers = desktop
     path = paths.file("settings")
     settings.patch_settings(KEPT | {"updates": {"enabled": False}})
@@ -292,11 +324,12 @@ def test_reset_commit_and_checker(desktop, monkeypatch, door, stage):
     availability = Mock()
     monkeypatch.setattr(machine, "availability", availability)
     replace = settings.os.replace
+    error = PermissionError if stage == "replace" else OSError
 
     def fail(*args, **kwargs):
         if stage == "after":
             replace(*args, **kwargs)
-        raise OSError("error-marker")
+        raise error("error-marker")
 
     with monkeypatch.context() as fault:
         if stage == "write":
@@ -320,6 +353,12 @@ def test_reset_commit_and_checker(desktop, monkeypatch, door, stage):
                 assert result.reason == "Could not save the reset. The previous settings still apply."
             else:
                 assert result.state == ("done" if stage == "success" else "unknown")
+    failures = [record for record in caplog.records if record.name == settings.log.name
+                and "reset" in record.getMessage().lower()]
+    assert [record.getMessage() for record in failures] == (
+        [] if stage == "success" else [f"Settings reset write raised {error.__name__}"])
+    assert all(record.exc_info is None for record in failures)
+    assert "error-marker" not in caplog.text
     if committed:
         availability.checker.set_enabled.assert_called_once_with(True)
         assert settings.last_change_written()
