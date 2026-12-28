@@ -31,9 +31,7 @@ function sample() {
     synthetic: true, documentId: 'history', revision: 1, asOf,
     feed: { rows, session_id: 'Drive 04', dropped: 2, input_dropped: 0, errors: 0, silenced: 32,
       gaps: [['Recording 04', 'Missing timestamp', 1]] },
-    recon: { rows: rows.map(row => ({ ...row, rssi: row.rssi_peak - 3 })), history: rows },
-    finder: [{ key: 'sample-0', name: 'Sample 1', state: 'stale', age_s: 12, rssi: -56,
-      peak: -48, trend: 'Steady', trail: [1, 2] }]
+    recon: { rows: rows.map(row => ({ ...row, rssi: row.rssi_peak - 3 })), history: rows }
   };
 }
 
@@ -49,7 +47,7 @@ test('Evidence belongs to Analyze and the registry restricts consequential previ
     }
   }
   for (const [name, risk] of Object.entries({ start: 'TX', export: 'SHARES', add: 'WRITES',
-    silence: 'WRITES', dismiss: 'WRITES', stop: 'STOP', stopRecon: 'STOP' })) {
+    silence: 'WRITES', dismiss: 'WRITES', stopRecon: 'STOP' })) {
     assert.deepEqual(registry.commands.find(c => c.id === 'evidence.' + name).dangerClass, [risk]);
   }
 });
@@ -202,18 +200,12 @@ test('offline Evidence in the workspace shell', async t => {
     assert.equal(await page.evaluate(() => document.activeElement.getAttribute('role')), 'gridcell');
     await confirm(/Export recent alerts/, /recon alerts as JSON lines without addresses/);
     await overflow();
+    assert.deepEqual(await panel.getByRole('tab').allTextContents(), ['Feed', 'Recon']);
     await tab('Recon').focus();
-    await press('End');
-    await button('Follow').click();
-    assert.match(await panel.innerText(), /Peak -48 dBm/);
-    await button(/Sound/).click();
-    await button('Meter hotter').click();
-    assert.match(await panel.innerText(), /adjustment 1/);
-    await button('Meter colder').click();
-    await confirm(/Reset peak/, /WRITES/);
-    assert.match(await panel.innerText(), /Trail Reset/);
-    await button('Stop').click();
-    assert.match(await panel.innerText(), /Stopped/);
+    for (const [key, name] of [['ArrowRight', 'Feed'], ['ArrowLeft', 'Recon'], ['Home', 'Feed'], ['End', 'Recon']]) {
+      await press(key);
+      assert.ok(await focused(tab(name)), key);
+    }
 
     await page.evaluate(() => {
       const row = sample.recon.rows[0];
@@ -238,7 +230,7 @@ test('offline Evidence in the workspace shell', async t => {
     await overflow();
     await page.emulateMedia({ forcedColors: 'active' });
     await page.setViewportSize({ width: 512, height: 384 });
-    for (const name of ['Finder', 'Recon', 'Feed']) {
+    for (const name of ['Recon', 'Feed']) {
       await tab(name).click();
       await overflow();
     }

@@ -56,6 +56,7 @@ def test_the_real_tree_packages_exactly_the_described_views_and_panels(build):
     suffixes = (".panel.js", ".view.js")
     expected = {name for module in modules for name in module["extensions"] if name.endswith(suffixes)}
     assert "pages/settings/updates/release-link.view.js" in expected
+    assert "pages/analyze/evidence/finder.panel.js" in expected
     assert "pages/devices/inventory/positioning.panel.js" in expected
     assert "pages/devices/scanner-nodes/boards.panel.js" in expected
     assert "pages/devices/scanner-nodes/radio-hub.panel.js" in expected

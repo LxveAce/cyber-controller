@@ -1,4 +1,5 @@
 import struct
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from unittest.mock import MagicMock
@@ -6,8 +7,12 @@ from unittest.mock import MagicMock
 import pytest
 
 from src.core.alerts import drive_watch
+from src.core.alerts.finder import Radio
 from src.core.field.alert import Alert
 from src.core.field.files import LiveRing
+from src.core.field.observation import Observation
+from src.core.field.source import SourceRef
+from src.core.geo.position import PositionService
 from src.ui.web import alerts_api
 from src.ui.web.app import create_app
 
@@ -31,6 +36,25 @@ def web(tmp_path, monkeypatch):
     finally:
         app.extensions["cc_begin_close"]()
         app.extensions["cc_finish_close"]()
+
+
+def test_a_hunt_begun_in_the_workspace_reads_through_the_older_view(web, monkeypatch):
+    client, _, ctx = web
+    monkeypatch.setattr(PositionService, "nearest", lambda self, at: None)
+    finder = ctx.service("finder")
+    finder.begin(Radio("bluetooth", "", "A4:C1:38:0B:22:7F"))
+    now = time.time()
+    ctx.hub.publish("observation", Observation.ble(
+        address="A4:C1:38:0B:22:7F", address_type="public", name="Beacon", rssi=-60,
+        heard_at=now, received_at=now, source=SourceRef("host_ble", "default")))
+    data = client.get("/api/alerts/finder").json
+    assert {"key", "address", "state", "level", "word", "rssi", "smoothed", "peak", "age_s", "trend", "trace",
+            "trail", "sources", "next_cursor", "history"} <= data.keys()
+    assert (data["key"], data["address"], data["state"], data["rssi"]) == (
+        "A4:C1:38:0B:22:7F", "A4:C1:38:0B:22:7F", "live", -60)
+    source, = data["sources"]
+    assert (source["name"], source["rssi"], source["rate"]) == ("host_ble:default", -60, 0.1)
+    assert source["age_s"] < 5
 
 
 def test_scheduled_feed_keeps_the_temporary_timer_separate(web, monkeypatch):

@@ -26,6 +26,8 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - Review dialogs wrap their text, so a warning is readable to its end on a narrow window.
 - In the workspace dock's Terminal, choose This computer to open a shell and send it reviewed lines, once the host shell is turned on (`CC_WEB_HOST_SHELL=1`, this computer only). Each shell belongs to its page and ends with it.
 - In the workspace dock's Terminal, choose This computer to open a shell and send it reviewed lines, once the host shell is turned on (`CC_WEB_HOST_SHELL=1`, this computer only). Each shell belongs to its page and ends when the app detects that the page is gone.
+- In Analyze > Evidence, use Finder to follow a device by its signal. Choose one heard in the last minute or type its address. See the level, the peak and what each receiver reports. A Bluetooth beacon lying still no longer counts as lost.
+
 - Firmware Jobs shows masked tool output for the selected job. Find a line, pause scrolling or save the log with its verdict.
 
 - In Devices > Receivers, review a completed clock measurement in Receiver diagnostics, even after leaving the page. Measuring leaves the correction unchanged. Choose Replace correction and confirm to save it.

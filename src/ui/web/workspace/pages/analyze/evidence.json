@@ -133,66 +133,6 @@
       "context": ["document"], "handler": "evidence.close",
       "requestSchema": {}, "confirmation": "none",
       "outputs": [{"type": "preview", "redact": ["address", "key", "owner", "receiver"]}]
-    },
-    {
-      "id": "evidence.follow", "label": "Follow", "page": "evidence",
-      "menuPath": ["Tools", "Analyze", "Evidence", "Follow"], "shortcut": null,
-      "dangerClass": ["READ"], "qualifiers": [],
-      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a synthetic evidence fixture."}],
-      "roles": ["operator","viewer"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "evidence.follow",
-      "requestSchema": {"record":"string"}, "confirmation": "none",
-      "outputs": [{"type": "preview", "redact": ["address", "key", "owner", "receiver"]}]
-    },
-    {
-      "id": "evidence.stop", "label": "Stop", "page": "evidence",
-      "menuPath": ["Run", "Analyze", "Evidence", "Stop"], "shortcut": null,
-      "dangerClass": ["STOP"], "qualifiers": [],
-      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a synthetic evidence fixture."}],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "evidence.stop",
-      "requestSchema": {}, "confirmation": "none",
-      "outputs": [{"type": "preview", "redact": ["address", "key", "owner", "receiver"]}]
-    },
-    {
-      "id": "evidence.reset", "label": "Reset peak and trail", "page": "evidence",
-      "menuPath": ["Tools", "Analyze", "Evidence", "Reset peak and trail"], "shortcut": null,
-      "dangerClass": ["WRITES"], "qualifiers": [],
-      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a synthetic evidence fixture."}],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "evidence.reset",
-      "requestSchema": {"record":"string"}, "confirmation": "required",
-      "outputs": [{"type": "preview", "redact": ["address", "key", "owner", "receiver"]}]
-    },
-    {
-      "id": "evidence.sound", "label": "Sound", "page": "evidence",
-      "menuPath": ["Tools", "Analyze", "Evidence", "Sound"], "shortcut": null,
-      "dangerClass": ["READ"], "qualifiers": [],
-      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a synthetic evidence fixture."}],
-      "roles": ["operator","viewer"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "evidence.sound",
-      "requestSchema": {}, "confirmation": "none",
-      "outputs": [{"type": "preview", "redact": ["address", "key", "owner", "receiver"]}]
-    },
-    {
-      "id": "evidence.colder", "label": "Meter colder", "page": "evidence",
-      "menuPath": ["Tools", "Analyze", "Evidence", "Meter colder"], "shortcut": null,
-      "dangerClass": ["READ"], "qualifiers": [],
-      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a synthetic evidence fixture."}],
-      "roles": ["operator","viewer"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "evidence.colder",
-      "requestSchema": {}, "confirmation": "none",
-      "outputs": [{"type": "preview", "redact": ["address", "key", "owner", "receiver"]}]
-    },
-    {
-      "id": "evidence.hotter", "label": "Meter hotter", "page": "evidence",
-      "menuPath": ["Tools", "Analyze", "Evidence", "Meter hotter"], "shortcut": null,
-      "dangerClass": ["READ"], "qualifiers": [],
-      "prerequisites": [{"capability": "fixture", "equals": true, "reason": "Open a synthetic evidence fixture."}],
-      "roles": ["operator","viewer"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "evidence.hotter",
-      "requestSchema": {}, "confirmation": "none",
-      "outputs": [{"type": "preview", "redact": ["address", "key", "owner", "receiver"]}]
     }
   ]
 }

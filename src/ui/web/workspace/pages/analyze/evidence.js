@@ -5,8 +5,7 @@
     pages: ['evidence'], contexts: ['document'], roles: ['operator', 'viewer'],
     capabilities: ['fixture'],
     handlers: ['view', 'alerts', 'quiet', 'resume', 'dismiss', 'silence', 'add', 'export',
-      'start', 'stopRecon', 'previous', 'next', 'close', 'follow', 'stop', 'reset',
-      'sound', 'colder', 'hotter'].map(name => 'evidence.' + name)
+      'start', 'stopRecon', 'previous', 'next', 'close'].map(name => 'evidence.' + name)
   };
   const unknown = 'Unknown';
   const grades = new Map([['high', 'High'], ['medium', 'Medium'], ['low', 'Low'], ['none', 'None']]);
@@ -148,7 +147,7 @@
     if (!host.closest('[data-workspace]')) page.dataset.workspace = '';
     const { documentId } = context;
     let current, grid, destroyed = false;
-    let active = ({ 'alerts-recon': 'Recon', 'alerts-finder': 'Finder' })[context.route?.subtab] || 'Feed';
+    let active = context.route?.subtab === 'alerts-recon' ? 'Recon' : 'Feed';
 
     function clear() {
       grid?.destroy();
@@ -196,10 +195,9 @@
       const status = add(page, 'p', '', 'ev-status');
       status.setAttribute('role', 'status');
       const report = text => { status.textContent = text; };
-      const { feed, recon, finder, asOf } = fixture;
+      const { feed, recon, asOf } = fixture;
       const changes = new Map();
-      let muted = feed?.quiet, running = recon?.running, following, level = 0, volume = 'medium';
-      const reset = new Set();
+      let muted = feed?.quiet, running = recon?.running;
 
       function action(parent, name, run, prepare = () => ({ request: {} })) {
         const command = registry.commands.find(item => item.id === 'evidence.' + name);
@@ -433,55 +431,7 @@
         exportBar('recon', recon.history);
       }
 
-      function renderFinder() {
-        if (!finder?.length) return report('No saved Finder readings. Choose another recording.');
-        const controls = line(panel);
-        const device = choice(controls, 'Device', Object.fromEntries(finder.map(row =>
-          [row.key, row.name || row.key])));
-        if (following) device.value = following;
-        const follow = action(controls, 'follow', request => {
-          following = request.record;
-          display();
-        }, () => ({ request: { record: device.value } }));
-        const stop = action(controls, 'stop', () => {
-          following = null;
-          display();
-        });
-        const clearPeak = action(controls, 'reset', request => {
-          reset.add(request.record);
-          display();
-        }, () => ({ request: { record: following },
-          effect: 'Reset the peak and trail for ' + device.selectedOptions[0].textContent + '.' }));
-        const sound = action(controls, 'sound', () => {
-          volume = { medium: 'high', high: 'low', low: 'off', off: 'medium' }[volume];
-          display();
-        });
-        const colder = action(controls, 'colder', () => { level--; display(); });
-        const hotter = action(controls, 'hotter', () => { level++; display(); });
-        const result = add(panel, 'section');
-        function display() {
-          const row = finder.find(item => item.key === following);
-          device.disabled = !!row;
-          follow.disabled = !!row || !!reason('follow');
-          stop.disabled = !row || !!reason('stop');
-          clearPeak.disabled = !row || !!reason('reset');
-          colder.disabled = level <= -7 || !!reason('colder');
-          hotter.disabled = level >= 7 || !!reason('hotter');
-          sound.textContent = 'Sound · ' + volume;
-          result.replaceChildren();
-          add(result, 'p', 'Meter adjustment ' + level + ' · Sound preview only. No audio plays.');
-          if (!row) return report('Stopped. Choose a device to follow in the recording.');
-          report('Saved reading · ' + (row.state || unknown) + ' · Age ' + age(row.age_s, 0));
-          add(result, 'h3', row.name || row.key);
-          const cleared = reset.has(row.key);
-          add(result, 'p', ['Signal ' + signal(row.rssi), 'Peak ' + (cleared ? 'Reset' : signal(row.peak)),
-            'Trend ' + (row.trend || unknown), 'Trail ' + (cleared ? 'Reset' : count(row.trail?.length))]
-            .join(' · '), 'ws-data');
-        }
-        display();
-      }
-
-      const views = { Feed: renderFeed, Recon: renderRecon, Finder: renderFinder };
+      const views = { Feed: renderFeed, Recon: renderRecon };
       function select(name) {
         grid?.destroy();
         grid = null;
@@ -503,8 +453,9 @@
       }
       tabs.onkeydown = event => {
         const index = Object.keys(views).indexOf(active);
-        const target = { ArrowRight: (index + 1) % 3, ArrowLeft: (index + 2) % 3,
-          Home: 0, End: 2 }[event.key];
+        const last = tabs.children.length - 1;
+        const target = { ArrowRight: index === last ? 0 : index + 1, ArrowLeft: index ? index - 1 : last,
+          Home: 0, End: last }[event.key];
         if (target == null) return;
         event.preventDefault();
         tabs.children[target].focus();
