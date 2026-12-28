@@ -354,15 +354,27 @@ class _StopAnswer:
             self._open = False
 
 
+def stop_of(name: str, lines: Collection[str]) -> str:
+    """The stop *lines* of the firmware a person knows as *name*, counted."""
+    counted = "stop line" if len(lines) == 1 else f"{len(lines)} stop lines"
+    return f"the {counted} of {name}"
+
+
+def only_stop_of(name: str, lines: Collection[str]) -> str:
+    """What a STOP ALL that waits sends once its pick is known. It says "only", since the stop
+    can still be withdrawn, refused or cut off: no other line is sent, and perhaps none is."""
+    return f"only {stop_of(name, lines)}" if lines else "nothing"
+
+
 def _waiting_pick(pressed: str, lines: tuple[str, ...],
                   firmware: str) -> tuple[str, tuple[str, ...]]:
     """Whose stop, and which lines, a STOP ALL that waited sends a board named *firmware*.
 
     As on a press that waits, it is the stop of the name the board has at the send: a line of the
-    older name may do nothing on it. A board without a stop of its own gets the *lines* it was
-    *pressed* with, and a node's port gets none."""
-    from src.protocols import resolve_protocol_name
-    if resolve_protocol_name(firmware) == "lxvenode":
+    older name may do nothing on it. For a name without a stop of its own it is the *lines* it was
+    *pressed* with. A node's port and a board that takes no text command have none."""
+    from src.protocols import driver_type_for, resolve_protocol_name
+    if resolve_protocol_name(firmware) == "lxvenode" or driver_type_for(firmware) != "text-cli":
         return pressed, ()
     _, row = broadcast_capability(firmware, BroadcastVerb.STOP_ALL)
     return (pressed, lines) if row is None else (firmware, (*row[0], row[1]))
@@ -405,7 +417,7 @@ class BroadcastEngine:
 
     def _send_owed_stop(self, owed: dict) -> dict:
         from src.core.action_resolver import send_chosen_stop
-        from src.protocols import get_protocol_module
+        from src.protocols import get_protocol_module, resolve_protocol_name
         port, binding = owed["port"], owed["binding"]
         if self._dm.bind(port) != binding:
             return {"state": "not_sent", "detail": "The connection changed. Nothing was sent."}
@@ -420,7 +432,10 @@ class BroadcastEngine:
             nonlocal whose, lines, module, listen
             picked, its_lines = _waiting_pick(whose, lines, firmware)
             if not its_lines:
-                return (), "The port belongs to a node now. Nothing was sent."
+                why = ("The port belongs to a node now."
+                       if resolve_protocol_name(firmware) == "lxvenode" else
+                       f"The device on {port} has no text command channel.")
+                return (), f"{why} Nothing was sent."
             whose, lines = picked, its_lines
             module = listener.module = get_protocol_module(whose)
             listen = (callable(getattr(module, "stop_answer", None))

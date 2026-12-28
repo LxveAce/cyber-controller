@@ -69,21 +69,21 @@ test('the consequences precede an unticked confirmation and no choice posts with
 });
 
 test('what a name does to a waiting stop is said before the tick and before the removal', () => {
-  const said = '<p>A STOP ALL that waits for this board picks its lines when the port is free, by the ' +
-    'name the board has at that moment. If that name is lxvenode, a node\'s port, nothing is sent. ' +
-    'Any other name gets its own stop lines. A name that has none, or a board with no name, gets the ' +
-    'lines STOP ALL had for the board when it was pressed. It can also end with fewer lines sent, or ' +
-    'none. ';
-  const choosing = template.indexOf(said +
-    'Choosing a name now can change which of these happens.</p>');
-  const removing = template.indexOf(said +
-    'Removing your choice now can change which of these happens.</p>');
-  assert.ok(!template.includes(
-    'takes the stop line of the name the board has when its port is free'));
+  const said = "A STOP ALL may be waiting for this board's port. It sends nothing before the port is " +
+    'free. What it sends then depends on the name the board has at that moment: under lxvenode, a ' +
+    "node's port, nothing; under a name with stop lines of its own, only those lines; under any " +
+    'other name, or no name, only the lines STOP ALL had for the board when it was pressed. It may ' +
+    'send only some of these lines, or none. ';
+  const found = [...template.matchAll(/<p>([^<]*STOP ALL[^<]*)<\/p>/g)];
+  assert.deepEqual(found.map(match => match[1]), [
+    said + 'Choosing a name now can change what it sends.',
+    said + 'Removing your choice now can change what it sends.']);
+  const [choosing, removing] = found.map(match => match.index);
   assert.ok(choosing > template.indexOf('id="firmware-choice-form"'));
   assert.ok(choosing < template.indexOf('firmware-choice-confirm'));
   assert.ok(removing > template.indexOf('id="firmware-choice-made"'));
   assert.ok(removing < template.indexOf('firmware-choice-clear'));
+  for (const match of found) assert.ok(!/\bgets\b/.test(match[1]));
 });
 
 test('a choice is labelled unproven and can be removed', async () => {

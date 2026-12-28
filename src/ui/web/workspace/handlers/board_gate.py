@@ -24,6 +24,9 @@ from src.core.broadcast import (
     KIND_UNSUPPORTED,
     BroadcastPlan,
     BroadcastVerb,
+    only_stop_of,
+    stop_lines,
+    stop_of,
     waiting_stop_sends,
 )
 from src.core.device_manager import (
@@ -241,18 +244,17 @@ def _owes(call, port: str) -> str:
     return f"An earlier STOP ALL still waits for {port}."
 
 
-WAITING_UNSENT = ("It can also end unsent. The activity record says what was sent, or that nothing "
-                  "was.")
-
-
-def _stop_line_of(sends: tuple[str, tuple[str, ...]]) -> str:
+def _only(sends: tuple[str, tuple[str, ...]]) -> str:
     whose, lines = sends
-    return f"the stop line of {_named(whose) or whose}" if lines else "nothing"
+    return only_stop_of(_named(whose) or whose, lines)
 
 
-def _picked_at_the_send(port: str) -> str:
-    return (f"A STOP ALL already waits for {port}. Its line is picked when the port is free, by "
-            f"the name {port} has then:")
+def _waiting_words(port: str, by_name: str) -> str:
+    """What a review says of a STOP ALL that waits. *by_name* is what it sends under each name
+    the board may have by then: whether it goes before the change or after is not known here."""
+    return (f"A STOP ALL already waits for {port}. It sends nothing before the port is free. What "
+            f"it sends then depends on the name {port} has at that moment: {by_name}. It may send "
+            "only some of these lines, or none. The activity record says how it ends.")
 
 
 def _stop_words(device: Device, name: str | None, through: bool,
@@ -265,9 +267,10 @@ def _stop_words(device: Device, name: str | None, through: bool,
     if plan is None:
         return "Not known", f"The app cannot say what STOP ALL would send {port}."
     if owes:
-        return "Already owes it a stop line", f"{owes} Another press sends nothing more. {quiet}"
-    if any(command.port == port for command in plan.concrete):
-        return f"Sends the stop line of {name}", ""
+        return "A STOP ALL already waits", f"{owes} Another press sends nothing more. {quiet}"
+    for command in plan.concrete:
+        if command.port == port:
+            return f"Sends {stop_of(name, command.lines)}", ""
     kind = plan.kinds.get(port)
     if through or kind == KIND_BEHIND_NODE:
         return "Sends nothing through a node", (
@@ -380,8 +383,10 @@ def _stop_after(call, port: str) -> str:
     if owes := _owes(call, port):
         return f"{owes} Another press sends nothing more. Press Identify to check its name."
     whose = "the name you gave it" if device.firmware_forced else "the name the app remembers"
-    if any(command.port == port for command in plan.concrete):
-        return f"STOP ALL sends it the stop line of {name}, {whose}. Press Identify to check it."
+    for command in plan.concrete:
+        if command.port == port:
+            return (f"STOP ALL sends it {stop_of(name, command.lines)}, {whose}. Press Identify to "
+                    "check it.")
     return f"STOP ALL sends it nothing as {name}, {whose}. Press Identify to check it."
 
 
@@ -495,25 +500,21 @@ def _set_firmware(port: str, firmware: str) -> Said:
 
 
 def _name_review(call, request):
-    port, _, _ = _free(call, request.board)
+    port, device, _ = _free(call, request.board)
     name = FIRMWARE_WORDS[request.firmware.value]
-    # Whether the stop goes before this name is in or after is not known here, so the review
-    # names the line of each side.
     manager = call.services.field.device_manager
     now = waiting_stop_sends(manager, port)
     then = waiting_stop_sends(manager, port, request.firmware.value)
-    stop = f"STOP ALL sends it the stop line of {name}."
+    stop = f"STOP ALL sends it {stop_of(name, stop_lines(request.firmware.value))}."
     if now and then:
-        before, after = _stop_line_of(now), _stop_line_of(then)
+        named = _named(device.firmware)
+        before, after = _only(now), _only(then)
         if before == after:
-            stop = (f"A STOP ALL already waits for {port}. Its line is {before}, before this name "
-                    "is in and after.")
+            present = "under the name it has now" if named else "with no name, as now,"
+            stop = _waiting_words(port, f"{present} and under this name alike, {before}")
         else:
-            if now[1] and then[1]:
-                after = after.removeprefix("the stop line ")
-            stop = (f"{_picked_at_the_send(port)} {before} if that is before this name is in, "
-                    f"{after} if after.")
-        stop += f" {WAITING_UNSENT}"
+            present = "under the name it has now" if named else "with no name, as now"
+            stop = _waiting_words(port, f"{present}, {before}; under this name, {after}")
     return (f"The app will speak to {port} as {name}. A command in the wrong dialect may do nothing "
             "or something else. A board at a password prompt can count a wrong line as a wrong "
             "password. The name is your word, not the board's.\n"
@@ -536,13 +537,13 @@ def _take_back_review(call, request):
     now, asked = waiting_stop_sends(manager, port), waiting_stop_sends(manager, port, "")
     waiting = ""
     if now and asked:
-        waiting = (f"{_picked_at_the_send(port)} {_stop_line_of(now)} if that is before the choice "
-                   "is taken back. After: nothing if lxvenode came back, a node's port. Otherwise "
-                   "the stop line of the name that came back; if none came back or it has none, "
-                   f"{_stop_line_of(asked)}, the name the stop was pressed under. "
-                   f"{WAITING_UNSENT}\n")
+        waiting = _waiting_words(port, (
+            f"under the name it has now, {_only(now)}; under lxvenode, a node's port, nothing; "
+            "under another name with stop lines of its own, only those lines; under any other "
+            f"name, or no name, {_only(asked)}, as when STOP ALL was pressed")) + "\n"
     return ("The name from before comes back if this is still the same connection. Otherwise the "
-            f"board has no name, and STOP ALL skips it.\n{waiting}It may restart the board.")
+            "board has no name, and a new press of STOP ALL sends it nothing.\n"
+            f"{waiting}It may restart the board.")
 
 
 @PANEL.action("boardGate.takeBack", WRITES, label="Take back my choice", menu=MENU, context=CONTEXT,

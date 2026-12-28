@@ -55,25 +55,43 @@ def test_a_name_does_not_cut_a_waiting_stop_between_its_lines(monkeypatch, joine
     assert bench.dm.set_firmware(PORT, "marauder", forced=True)
 
 
-@pytest.mark.parametrize("pressed", ["marauder", "ghost-esp"])
-def test_a_waiting_stop_has_its_own_lines_those_of_the_press_or_none(
+OWN = {"marauder": ["stopscan"], "ghost-esp": ["stop"], "bw16": ["AT+STOP"],
+       "flipper": ["\x03" * 3], "lxveos": ["evilportal stop", "badble stop", "disarm"],
+       "quartermaster-node": ["#STOP"]}
+NODE = ("lxvenode", "LxveNode", "lxve-node")
+TAKES_NO_TEXT = ("bluejammer", "csi-sensor", "drone-mesh", "esp32-div", "flock-you", "halehound",
+                 "meshtastic", "nrf-bluenullifier2")
+
+
+@pytest.mark.parametrize("pressed", ["marauder", "lxveos"])
+def test_what_a_waiting_stop_writes_under_every_name(
         monkeypatch, joined_to_the_end, pressed):  # noqa: F811
-    """The older page and the review of a removal tell a person these three cases and no other."""
-    own = {"marauder": ("stopscan",), "ghost-esp": ("stop",), "bw16": ("AT+STOP",),
-           "flipper": ("\x03" * 3,), "lxveos": ("evilportal stop", "badble stop", "disarm"),
-           "quartermaster-node": ("#STOP",)}
-    bench = Bench(monkeypatch)
-    bench.plug(PORT, pressed, board=LineBoard(PORT), known=False)
-    engine = BroadcastEngine(bench.dm, _Bus(), answer_seconds=0)
+    """What the reviews, the route and the older page say of a waiting stop, read at the wire."""
     monkeypatch.setattr(broadcast, "WAIT_SECONDS", 0.0)
-    with bench.dm.hold(PORT, bench.dm.bind(PORT)):
-        engine.dispatch(engine.plan(BroadcastVerb.STOP_ALL), origin=Origin.PERSON)
-        found = {name: waiting_stop_sends(bench.dm, PORT, name)
-                 for name in (*PROTOCOLS, "", "never-heard-of")}
-    assert found.pop("lxvenode") == (pressed, ())
-    assert {name: found.pop(name) for name in own} == {
-        name: (name, lines) for name, lines in own.items()}
-    assert set(found.values()) == {(pressed, own[pressed])}
+    wire, foretold, why = {}, {}, {}
+    for name in dict.fromkeys((*PROTOCOLS, *NODE, "", "never-heard-of")):
+        bench = Bench(monkeypatch)
+        board = bench.plug(PORT, pressed, board=LineBoard(PORT), known=False)
+        monkeypatch.setattr(bench.dm, "wait_for_answer", lambda _binding: None)
+        engine = BroadcastEngine(bench.dm, _Bus(), answer_seconds=0)
+        with bench.dm.hold(PORT, bench.dm.bind(PORT)):
+            engine.dispatch(engine.plan(BroadcastVerb.STOP_ALL), origin=Origin.PERSON)
+            assert bench.dm.set_firmware(PORT, name, forced=False)
+            foretold[name] = list(waiting_stop_sends(bench.dm, PORT)[1])
+        wire[name] = [line.decode() if isinstance(line, bytes) else line for line in board.wire]
+        why[name] = bench.dm.owed_stops()[0]["detail"]
+        bench.dm.close_connection(PORT)
+
+    assert {name: wire[name] for name in NODE} == dict.fromkeys(NODE, [])
+    assert {name: wire[name] for name in OWN} == OWN
+    others = wire.keys() - OWN.keys() - set(NODE)
+    assert {name: wire[name] for name in others if not set(wire[name]) <= set(OWN[pressed])} == {}
+    assert wire[""] == wire["never-heard-of"] == OWN[pressed]
+    assert {name: wire[name] for name in TAKES_NO_TEXT} == dict.fromkeys(TAKES_NO_TEXT, [])
+    assert foretold == wire
+    assert {why[name] for name in NODE} == {"The port belongs to a node now. Nothing was sent."}
+    assert {why[name] for name in TAKES_NO_TEXT} == {
+        f"The device on {PORT} has no text command channel. Nothing was sent."}
 
 
 @pytest.mark.parametrize("before, after, forced, wire, whose", [

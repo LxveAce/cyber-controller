@@ -16,6 +16,7 @@ from tests.test_target_action_run import Bench, Board
 from tests.test_web_send_gate import Audit
 
 PORT = "TEST_PORT"
+NOTHING_NEW = " A new press of STOP ALL will send this board nothing until it has a name. "
 
 
 class LineBoard(Board):
@@ -95,8 +96,8 @@ def test_clear_says_stop_all_has_no_line_for_the_restored_name(monkeypatch, tmp_
 
     assert cleared.status_code == 200
     assert cleared.get_json()["firmware"] == "bruce"
-    assert "STOP ALL will send this board nothing" in cleared.get_json()["message"]
-    assert "bruce has no STOP ALL line" in cleared.get_json()["message"]
+    assert (" A new press of STOP ALL will send this board nothing because bruce has no STOP ALL "
+            "line. ") in cleared.get_json()["message"]
     assert plan.concrete == []
     assert "STOP ALL sent this board nothing" in plan.skipped[0][2]
     assert "may still be transmitting" in plan.skipped[0][2]
@@ -126,7 +127,7 @@ def test_choice_of_the_proved_name_does_not_say_it_is_unproved(monkeypatch, tmp_
     assert "has not proved" not in chosen["message"]
 
 
-def test_clear_without_an_earlier_name_says_stop_will_skip(monkeypatch, tmp_path):
+def test_clear_without_an_earlier_name_says_a_new_stop_sends_nothing(monkeypatch, tmp_path):
     bench, board, client = connected(monkeypatch, tmp_path, firmware="")
     assert choose(client, "ghost-esp").status_code == 200
 
@@ -135,8 +136,7 @@ def test_clear_without_an_earlier_name_says_stop_will_skip(monkeypatch, tmp_path
 
     assert cleared.status_code == 200
     assert cleared.get_json()["firmware"] == ""
-    assert "STOP ALL" in cleared.get_json()["message"]
-    assert "skip" in cleared.get_json()["message"].lower()
+    assert NOTHING_NEW in cleared.get_json()["message"]
     assert plan.concrete == []
     assert "may still be transmitting" in plan.skipped[0][2]
     assert board.wire == []
@@ -167,22 +167,28 @@ def test_a_name_is_refused_between_the_lines_of_a_stop(monkeypatch, tmp_path, as
     assert choose(client, asked).status_code == 200
 
 
-STILL_WAITS = (f" A STOP ALL pressed earlier still waits for {PORT} and is not skipped. Unless the "
-               "board is named again first, its line will be the stop line of ")
+STILL_WAITS = f" A STOP ALL pressed earlier still waits for {PORT}. While the board "
 
 
-@pytest.mark.parametrize("before, removed", [("", "ghost-esp"), ("marauder", "marauder"),
-                                             ("bruce", "ghost-esp")])
-def test_a_name_says_which_line_a_waiting_stop_has_now(
-        monkeypatch, tmp_path, joined_to_the_end, before, removed):  # noqa: F811
+@pytest.mark.parametrize("before, sends, wire", [
+    ("", "has no name it sends only the stop line of ghost-esp.", ["stop"]),
+    ("marauder", "keeps this name it sends only the stop line of marauder.", ["stopscan"]),
+    ("bruce", "keeps this name it sends only the stop line of ghost-esp.", ["stop"]),
+    ("lxvenode", "keeps this name it sends nothing.", []),
+    ("meshtastic", "keeps this name it sends nothing.", [])])
+def test_a_name_says_what_a_waiting_stop_sends_now(
+        monkeypatch, tmp_path, joined_to_the_end, before, sends, wire):  # noqa: F811
     bench, board, client = connected(monkeypatch, tmp_path, firmware=before)
     plain = choose(client, "ghost-esp").get_json()["message"]
     with a_waiting_stop(monkeypatch, bench.dm):
         assert choose(client, "ghost-esp").get_json()["message"] == (
-            plain + STILL_WAITS + "ghost-esp.")
+            plain + STILL_WAITS + "keeps this name it sends only the stop line of ghost-esp.")
+        counted = choose(client, "lxveos").get_json()["message"]
+        assert counted.endswith(
+            STILL_WAITS + "keeps this name it sends only the 3 stop lines of lxveos.")
         cleared = choose(client, "").get_json()["message"]
-        assert cleared.endswith(STILL_WAITS + removed + ".")
-    assert board.wire == [{"ghost-esp": "stop", "marauder": "stopscan"}[removed]]
+        assert cleared.endswith(STILL_WAITS + sends)
+    assert board.wire == wire
     assert choose(client, "ghost-esp").get_json()["message"] == plain
     assert choose(client, "").get_json()["message"] == cleared.partition(" A STOP ALL pressed")[0]
 
@@ -196,4 +202,4 @@ def test_earlier_name_does_not_follow_choice_to_a_new_connection(monkeypatch, tm
 
     assert cleared.status_code == 200
     assert cleared.get_json()["firmware"] == ""
-    assert "skip" in cleared.get_json()["message"].lower()
+    assert NOTHING_NEW in cleared.get_json()["message"]

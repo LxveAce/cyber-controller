@@ -5,7 +5,7 @@ from typing import Callable
 
 from flask import jsonify, session
 
-from src.core.broadcast import BroadcastVerb, broadcast_capability, waiting_stop_sends
+from src.core.broadcast import BroadcastVerb, broadcast_capability, only_stop_of, waiting_stop_sends
 from src.core.device_manager import DeviceManager, PortState, can_choose_firmware
 from src.protocols import PROTOCOLS, resolve_protocol_name
 
@@ -89,8 +89,8 @@ def register(app, *, dm: DeviceManager, requires_auth, requires_csrf,
                 _, stop_row = broadcast_capability(name, BroadcastVerb.STOP_ALL)
                 stop_words = (f"STOP ALL will send {name}'s stop lines to this board."
                               if stop_row is not None else
-                              f"STOP ALL will send this board nothing because {name} has no "
-                              "STOP ALL line. The board may still be transmitting.")
+                              "A new press of STOP ALL will send this board nothing because "
+                              f"{name} has no STOP ALL line. The board may still be transmitting.")
                 proved = state is PortState.IDENTIFIED
                 proof_words = ("It is still identified on this connection." if proved else
                                "Press Identify to check what it runs. "
@@ -98,16 +98,14 @@ def register(app, *, dm: DeviceManager, requires_auth, requires_csrf,
                 message = (f"Firmware choice cleared for {port}. The earlier name {name} is back"
                            f"{'.' if proved else ', unproven.'} {stop_words} {proof_words}")
             else:
-                message = (f"Firmware choice cleared for {port}. STOP ALL will skip this board "
-                           "and send it nothing until Identify names it. "
+                message = (f"Firmware choice cleared for {port}. A new press of STOP ALL "
+                           "will send this board nothing until it has a name. "
                            "The board may still be transmitting. "
                            "The app has not proved what this board runs.")
         if (waits := waiting_stop_sends(dm, port)) is not None:
-            whose, lines = waits
-            message += (f" A STOP ALL pressed earlier still waits for {port} and is not skipped. "
-                        "Unless the board is named again first, "
-                        + (f"its line will be the stop line of {whose}." if lines else
-                           "nothing will be sent."))
+            message += (f" A STOP ALL pressed earlier still waits for {port}. While the board "
+                        f"{'keeps this name' if name else 'has no name'} it sends "
+                        f"{only_stop_of(*waits)}.")
         details = {"user": session.get("user"), "port": port,
                    "from_firmware": transition["from"], "to_firmware": transition["to"]}
         if requested.strip():

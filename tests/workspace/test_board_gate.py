@@ -15,7 +15,7 @@ from unittest.mock import Mock, patch
 import pytest
 
 from src.core import arm_gate, device_manager, diagnostics
-from src.core.broadcast import BroadcastVerb, waiting_stop_sends
+from src.core.broadcast import BroadcastVerb
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.node_link import NodeLink
 from src.core.port_arbitration import PortArbiter
@@ -673,9 +673,23 @@ def test_what_stop_all_does_is_said_before_and_after_a_name(desk):
     back = page.send(found["takeBack"])
     assert back.state == "done" and back.review.endswith(
         "The name from before comes back if this is still the same connection. Otherwise the board "
-        "has no name, and STOP ALL skips it.\nIt may restart the board.")
+        "has no name, and a new press of STOP ALL sends it nothing.\nIt may restart the board.")
     assert row(desk.page(), name="open")["named"] == "Nobody"
     assert stop_all(desk) == {}
+
+
+def test_a_stop_of_several_lines_is_counted(desk):
+    desk.plug(board=Silent())
+    page = desk.page()
+    done = page.send(row(page, name="open")["name"], firmware="lxveos")
+    assert ("\nSTOP ALL sends it the 3 stop lines of LxveOS. The app cannot tell whether the board "
+            "stopped.\n") in done.review
+    assert row(desk.page(), name="open")["stop"] == "Sends the 3 stop lines of LxveOS"
+    desk.plug("COM8", firmware="lxveos")
+    page = desk.page()
+    words = page.send(row(page, "COM8")["unlock"], password="hunter2").result["words"]
+    assert words.endswith("STOP ALL sends it the 3 stop lines of LxveOS, the name the app "
+                          "remembers. Press Identify to check it.")
 
 
 @pytest.mark.parametrize("through", (False, True), ids=("a port", "a node"))
@@ -691,7 +705,7 @@ def test_a_stop_already_owed_is_not_said_to_go_out_again(desk, through):
     with (patch("src.core.broadcast.WAIT_SECONDS", 0.0),
           desk.manager.hold(port, desk.manager.bind(port))):
         assert stop_all(desk) == {}
-        assert stop() == "Already owes it a stop line"
+        assert stop() == "A STOP ALL already waits"
         assert rows(desk.page(), "openSaid")[-1] == (
             f"An earlier STOP ALL still waits for {port}. Another press sends nothing more. "
             f"{port} may still be transmitting.")
@@ -710,44 +724,52 @@ def owed(desk, port="COM7"):
         yield
 
 
-UNSENT = "It can also end unsent. The activity record says what was sent, or that nothing was."
-PICKED = ("A STOP ALL already waits for COM7. Its line is picked when the port is free, by the name "
-          "COM7 has then: ")
+def waits(by_name):
+    return ("A STOP ALL already waits for COM7. It sends nothing before the port is free. What it "
+            f"sends then depends on the name COM7 has at that moment: {by_name}. It may send only "
+            "some of these lines, or none. The activity record says how it ends.")
 
 
-def still_waits(name):
-    return ("A STOP ALL pressed earlier still waits for COM7 and is not skipped. Unless the board "
-            f"is named again first, its line will be the stop line of {name}.")
+def still_waits(sends, name="keeps this name"):
+    return (" A STOP ALL pressed earlier still waits for COM7. "
+            f"While the board {name} it sends {sends}.")
 
 
-def test_a_name_given_while_a_stop_waits_says_how_its_line_is_picked(desk):
+@pytest.mark.parametrize("now, chosen, by_name, sends, wire", (
+    ("marauder", "ghost-esp", "under the name it has now, only the stop line of ESP32 Marauder; "
+     "under this name, only the stop line of Ghost ESP", "only the stop line of ghost-esp",
+     ["stop\n"]),
+    ("marauder", "lxveos", "under the name it has now, only the stop line of ESP32 Marauder; "
+     "under this name, only the 3 stop lines of LxveOS", "only the 3 stop lines of lxveos",
+     ["evilportal stop\n", "badble stop\n", "disarm\n"]),
+    ("marauder", "marauder", "under the name it has now and under this name alike, only the stop "
+     "line of ESP32 Marauder", "only the stop line of marauder", ["stopscan\n"]),
+    ("", "ghost-esp", "with no name, as now, only the stop line of ESP32 Marauder; under this "
+     "name, only the stop line of Ghost ESP", "only the stop line of ghost-esp", ["stop\n"]),
+    ("", "marauder", "with no name, as now, and under this name alike, only the stop line of ESP32 "
+     "Marauder", "only the stop line of marauder", ["stopscan\n"]),
+    ("meshtastic", "ghost-esp", "under the name it has now, nothing; under this name, only the "
+     "stop line of Ghost ESP", "only the stop line of ghost-esp", ["stop\n"])),
+    ids=("another name", "a stop of three lines", "the same name", "no name", "no name, the same "
+         "stop", "a board that takes no text"))
+def test_a_name_given_while_a_stop_waits_says_what_it_sends_under_each(
+        desk, now, chosen, by_name, sends, wire):
     conn = desk.plug(board=Silent(), firmware="marauder")
     with owed(desk):
+        if now != "marauder":
+            assert desk.manager.set_firmware("COM7", now, forced=False)
         page = desk.page()
-        done = page.send(row(page, name="open")["name"], firmware="ghost-esp")
+        done = page.send(row(page, name="open")["name"], firmware=chosen)
         assert done.state == "done", done
-        assert (PICKED + "the stop line of ESP32 Marauder if that is before this name is in, of "
-                f"Ghost ESP if after. {UNSENT} The app cannot tell whether the board stopped.\n"
-                ) in done.review
-        assert "STOP ALL sends it" not in done.review
-        assert done.result["words"].endswith(still_waits("ghost-esp"))
+        assert done.review.split("\n")[-3] == (
+            waits(by_name) + " The app cannot tell whether the board stopped.")
+        assert done.result["words"].endswith(still_waits(sends))
         assert conn.written == []
-        assert row(desk.page(), name="open")["stop"] == "Already owes it a stop line"
-    assert conn.written == ["stop\n"]
+        assert row(desk.page(), name="open")["stop"] == "A STOP ALL already waits"
+    assert conn.written == wire
     found, = desk.manager.owed_stops()
-    assert (found["state"], found["firmware"], found["firmware_chosen"], found["lines"]) == (
-        "sent", "ghost-esp", True, ("stop",))
-    assert stop_all(desk) == {"COM7": ["stop\n"]}
-
-
-def test_a_name_with_the_same_stop_line_names_it_once(desk):
-    desk.plug(board=Silent(), firmware="marauder")
-    with owed(desk):
-        page = desk.page()
-        done = page.send(row(page, name="open")["name"], firmware="marauder")
-        assert ("A STOP ALL already waits for COM7. Its line is the stop line of ESP32 Marauder, "
-                f"before this name is in and after. {UNSENT}") in done.review
-        assert done.result["words"].endswith(still_waits("marauder"))
+    assert (found["state"], found["firmware"], found["firmware_chosen"], len(found["lines"])) == (
+        "sent", chosen, True, len(wire))
 
 
 def test_a_stop_that_goes_between_the_check_and_the_name_is_one_the_review_named(desk):
@@ -765,53 +787,41 @@ def test_a_stop_that_goes_between_the_check_and_the_name_is_one_the_review_named
     with patch.object(board_gate, "_set_firmware", after_the_stop):
         done = page.send(row(page, name="open")["name"], firmware="ghost-esp")
     assert done.state == "done", done
-    assert "the stop line of ESP32 Marauder if that is before this name is in" in done.review
+    assert "under the name it has now, only the stop line of ESP32 Marauder;" in done.review
     assert "waits" not in done.result["words"]
     assert conn.written == ["stopscan\n"]
     assert desk.manager.get_device("COM7").firmware == "ghost-esp"
 
 
-@pytest.mark.parametrize("before, sends, line", (
-    ("", "ghost-esp", "stop\n"), ("marauder", "marauder", "stopscan\n")),
-    ids=("no name comes back", "a name comes back"))
-def test_taking_a_name_back_while_a_stop_waits_names_what_it_was_pressed_under(
-        desk, before, sends, line):
+@pytest.mark.parametrize("before, after, wire", (
+    ("", still_waits("only the stop line of ghost-esp", "has no name"), ["stop\n"]),
+    ("marauder", still_waits("only the stop line of marauder"), ["stopscan\n"]),
+    ("bruce", still_waits("only the stop line of ghost-esp"), ["stop\n"]),
+    ("lxvenode", still_waits("nothing"), []),
+    ("meshtastic", still_waits("nothing"), [])),
+    ids=("no name", "a name with a stop", "a name without one", "a node", "a board that takes no "
+         "text"))
+def test_taking_a_name_back_while_a_stop_waits_says_what_it_sends_under_each(
+        desk, before, after, wire):
     conn = desk.plug(board=Silent(), firmware=before)
-    page = desk.page()
-    assert page.send(row(page, name="open")["name"], firmware="ghost-esp").state == "done"
+    assert desk.manager.set_firmware("COM7", "ghost-esp", forced=True)
     with owed(desk):
         page = desk.page()
         done = page.send(row(page, name="open")["takeBack"])
         assert done.state == "done", done
-        assert (PICKED + "the stop line of Ghost ESP if that is before the choice is taken back. "
-                "After: nothing if lxvenode came back, a node's port. Otherwise the stop line of "
-                "the name that came back; if none came back or it has none, the stop line of "
-                "Ghost ESP, the name the stop was pressed under. " + UNSENT
-                ) in done.review
-        for words in (done.review, done.result["words"]):
-            assert "It goes out when the port is free" not in words
+        assert done.review.split("\n")[-3:] == [
+            "The name from before comes back if this is still the same connection. Otherwise the "
+            "board has no name, and a new press of STOP ALL sends it nothing.",
+            waits("under the name it has now, only the stop line of Ghost ESP; under lxvenode, a "
+                  "node's port, nothing; under another name with stop lines of its own, only those "
+                  "lines; under any other name, or no name, only the stop line of Ghost ESP, as "
+                  "when STOP ALL was pressed"),
+            "It may restart the board."]
         assert done.result["words"].startswith("Firmware choice cleared for COM7.")
-        assert done.result["words"].endswith(still_waits(sends))
-        found = row(desk.page(), name="open")
-        assert (found["named"], found["stop"]) == (
-            "Remembered, not proven" if before else "Nobody", "Already owes it a stop line")
-        foretold = waiting_stop_sends(desk.manager, "COM7")
-        assert foretold == (sends, (line.strip(),))
-    assert conn.written == [line]
-    assert desk.manager.owed_stops()[0]["firmware"] == sends
-
-
-def test_taking_a_name_back_from_a_node_says_that_a_waiting_stop_sends_nothing(desk):
-    conn = desk.plug(board=Silent(), firmware="lxvenode")
-    assert desk.manager.set_firmware("COM7", "marauder", forced=True)
-    with owed(desk):
-        page = desk.page()
-        done = page.send(row(page, name="open")["takeBack"])
-        assert done.state == "done", done
-        assert "After: nothing if lxvenode came back, a node's port." in done.review
-        assert done.result["words"].endswith("nothing will be sent.")
-        assert desk.manager.get_device("COM7").firmware == "lxvenode"
-    assert conn.written == []
+        assert done.result["words"].endswith(after)
+        assert desk.manager.get_device("COM7").firmware == before
+        assert row(desk.page(), name="open")["stop"] == "A STOP ALL already waits"
+    assert conn.written == wire
 
 
 def test_a_stop_that_waited_for_a_board_that_left_was_promised_nowhere(desk):
@@ -824,9 +834,10 @@ def test_a_stop_that_waited_for_a_board_that_left_was_promised_nowhere(desk):
         desk.manager.close_connection("COM7")
     assert conn.written == []
     assert desk.manager.owed_stops()[0]["state"] == "not_sent"
-    assert UNSENT in done.review
+    assert "It may send only some of these lines, or none." in done.review
     for words in (done.review, done.result["words"]):
-        for promise in ("goes out", "will be sent", "will send", "gets the stop line"):
+        words = words.replace("STOP ALL will send this board nothing", "")
+        for promise in ("goes out", "will be sent", "will send", "gets", "is picked"):
             assert promise not in words, words
 
 

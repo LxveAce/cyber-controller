@@ -13,14 +13,14 @@
                   <label for="firmware-choice-name">Firmware</label>
                   <select id="firmware-choice-name"></select>
                   <p>The app will speak to this board as that firmware. A command in the wrong dialect may do nothing or something else. A board waiting at its Dead Man's Switch prompt can count a wrong line as a failed password. The name is your word, not the board's.</p>
-                  <p>A STOP ALL that waits for this board picks its lines when the port is free, by the name the board has at that moment. If that name is lxvenode, a node's port, nothing is sent. Any other name gets its own stop lines. A name that has none, or a board with no name, gets the lines STOP ALL had for the board when it was pressed. It can also end with fewer lines sent, or none. Choosing a name now can change which of these happens.</p>
+                  <p>A STOP ALL may be waiting for this board's port. It sends nothing before the port is free. What it sends then depends on the name the board has at that moment: under lxvenode, a node's port, nothing; under a name with stop lines of its own, only those lines; under any other name, or no name, only the lines STOP ALL had for the board when it was pressed. It may send only some of these lines, or none. Choosing a name now can change what it sends.</p>
                   <label><input type="checkbox" id="firmware-choice-confirm"> I understand these consequences.</label>
                   <button type="button" class="btn sm" id="firmware-choice-set">Use this firmware</button>
                 </div>
                 <div id="firmware-choice-made" hidden>
                   <div id="firmware-choice-label"></div>
                   <p>Pressing Identify may prove it.</p>
-                  <p>A STOP ALL that waits for this board picks its lines when the port is free, by the name the board has at that moment. If that name is lxvenode, a node's port, nothing is sent. Any other name gets its own stop lines. A name that has none, or a board with no name, gets the lines STOP ALL had for the board when it was pressed. It can also end with fewer lines sent, or none. Removing your choice now can change which of these happens.</p>
+                  <p>A STOP ALL may be waiting for this board's port. It sends nothing before the port is free. What it sends then depends on the name the board has at that moment: under lxvenode, a node's port, nothing; under a name with stop lines of its own, only those lines; under any other name, or no name, only the lines STOP ALL had for the board when it was pressed. It may send only some of these lines, or none. Removing your choice now can change what it sends.</p>
                   <button type="button" class="btn sm" id="firmware-choice-clear">Remove my choice</button>
                 </div>
                 <div class="footnote" id="firmware-choice-status" role="status"></div>
