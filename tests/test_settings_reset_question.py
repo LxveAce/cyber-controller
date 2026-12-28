@@ -22,7 +22,7 @@ QUESTION_WORDS = {
     "hostradio.tshark_path": "tshark program",
     "sdr.program_paths": "SDR program paths",
     "aircraft.json_dir": "Aircraft decoder folder",
-    "quartermaster.folder": "Quartermaster folder",
+    "quartermaster.folder": "handheld log import folder",
     "ruview.url": "RuView address",
     "ruview.token": "RuView token",
     "recon.nmap_path": "Nmap path",

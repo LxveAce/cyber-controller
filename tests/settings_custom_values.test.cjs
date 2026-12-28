@@ -18,7 +18,7 @@ function between(startText, endText) {
 }
 const helpers = between("function chipOn(el)", "function initSettings()");
 const blockStart = source.indexOf("// Every chip is a keyboard-operable switch");
-const resetAnchor = source.indexOf('setStatus("reset failed"', blockStart);
+const resetAnchor = source.indexOf('getElementById("set-reset")', blockStart);
 const blockEnd = source.indexOf("\n    });", resetAnchor) + "\n    });".length;
 assert(blockStart >= 0 && resetAnchor > blockStart && blockEnd > resetAnchor, "settings block markers not found");
 const block = source.slice(blockStart, blockEnd);
@@ -112,16 +112,18 @@ async function loaded(response) {
   return f;
 }
 
-test("reset question names stored fields and the possible loss", async () => {
+test("reset question names what stays, what changes and the effect on new macros", async () => {
   const f = await loaded(settings(115200, null));
   f.el("set-reset").fire("click");
   assert.equal(f.questions.length, 1);
   const question = f.questions[0];
   for (const field of ["WiGLE token", "WDG Wars token", "RuView address", "RuView token",
-    "Nmap path", "vault location", "saved choices", "extra saved settings"]) {
+    "Nmap path", "vault location", "receiver corrections", "settings this version does not recognise"]) {
     assert.ok(question.includes(field), field);
   }
-  assert.match(question, /may not be recoverable/i);
+  assert.match(question, /Keep the WiGLE token.*Wardrift key.*scanner boards/);
+  assert.match(question, /Reset the GPS service address/);
+  assert.match(question, /Reset turns off encryption for new macros/);
   assert.match(question, /files.*remain|files.*stay/i);
   assert.match(question, /remote recordings.*remain|remote recordings.*stay/i);
   assert.equal(f.posts().length, 1);
@@ -139,9 +141,9 @@ async function resetWith(reply) {
 test("reset answer names removed fields as text, including markup and line breaks", async () => {
   const hostile = "future.<img src=x onerror=alert(1)>\nsecond line";
   const f = await resetWith({ ...settings(115200, null), reset: true,
-    removed: ["uploads.wigle_token", "uploads.wdgwars_token", hostile], removed_more: 0 });
+    removed: ["uploads.auto_upload", "updates.enabled", hostile], removed_more: 0 });
   assert.match(f.status(), /^Settings reset/);
-  for (const name of ["uploads.wigle_token", "uploads.wdgwars_token", hostile]) {
+  for (const name of ["uploads.auto_upload", "updates.enabled", hostile]) {
     assert.ok(f.status().includes(name), name);
   }
 });
@@ -155,19 +157,17 @@ test("reset answer with no changed fields does not claim lost tokens", async () 
 
 test("run-only reset says the saved file was not changed", async () => {
   const f = await resetWith({ ...settings(115200, null), reset: true,
-    removed: ["uploads.wigle_token"], removed_more: 0, run_only: true,
+    removed: ["serial.default_baud"], removed_more: 0, run_only: true,
     problem: "The settings file could not be opened." });
-  assert.match(f.status(), /Settings reset/);
-  assert.match(f.status(), /uploads\.wigle_token/);
+  assert.match(f.status(), /Reset for this run only. Saved settings could not be read/);
+  assert.match(f.status(), /serial\.default_baud/);
   assert.match(f.status(), /saved file was not changed/i);
-  assert.match(f.status(), /until the app closes/i);
   assert.equal(f.el("set-status").getAttribute("data-run-only"), "true");
 });
 
 test("an unconfirmed reset keeps the reload advice without claiming removal", async () => {
   const f = await resetWith({ ...settings(115200, null), reset: true });
-  assert.match(f.status(), /could not confirm reset/);
-  assert.match(f.status(), /reload to check/);
+  assert.equal(f.status(), "Reset could not be confirmed. Reload settings to check.");
   assert.doesNotMatch(f.status(), /Settings reset/);
 });
 

@@ -12,7 +12,7 @@ const feedback = source.slice(source.indexOf("  function settingsWriteFeedback("
   source.indexOf("  // Settings:"));
 // The Settings block runs from the switches through the Reset handler.
 const start = source.indexOf("// Every chip is a keyboard-operable switch");
-const endAnchor = source.indexOf('setStatus("reset failed"', start);
+const endAnchor = source.indexOf('getElementById("set-reset")', start);
 const end = source.indexOf("\n    });", endAnchor) + "\n    });".length;
 assert(start >= 0 && endAnchor > start && end > endAnchor, "settings block markers not found");
 const block = source.slice(start, end);
@@ -62,8 +62,8 @@ const VALID = {
 const RESET = { ...VALID, reset: true, removed: [], removed_more: 0 };
 const heldProblem = "Your settings could not be opened. What you set now holds until the app closes.";
 const heldStatus = "In use now, but not written to disk. This change will be lost when the app closes. " + heldProblem;
-const heldResetStatus = "Settings reset for this run. No saved fields changed. " +
-  "The reset holds only until the app closes; the saved file was not changed. " + heldProblem;
+const heldResetStatus = "Reset for this run only. Saved settings could not be read. No saved fields changed. " +
+  "The saved file was not changed. " + heldProblem;
 const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
 
 async function loaded(src) {                 // initial settings loaded
@@ -216,8 +216,8 @@ test("reset held for this run reports the loss instead of a saved reset", async 
   f.el("set-reset").fire("click");
   f.post().res({ ...RESET, run_only: true, problem });
   await flush();
-  assert.equal(f.status(), "Settings reset for this run. No saved fields changed. " +
-    "The reset holds only until the app closes; the saved file was not changed. " + problem);
+  assert.equal(f.status(), "Reset for this run only. Saved settings could not be read. No saved fields changed. " +
+    "The saved file was not changed. " + problem);
   assert.equal(f.el("set-status").style.color, "var(--red)");
   assert.equal(f.el("set-status").innerHTML, "untouched");
 });
@@ -229,6 +229,19 @@ test("a reset written with a problem names reset and shows the problem", async (
   f.post().res({ ...RESET, problem });
   await flush();
   assert.equal(f.status(), "Settings reset. No saved fields changed. " + problem);
+});
+
+test("a failed reset distinguishes a refused read, an unchanged file and a lost answer", async () => {
+  const held = "Cannot read the settings safely. Nothing was reset.";
+  const unknown = "Reset could not be confirmed. Reload settings to check.";
+  for (const [error, message] of [[held, held], [500, "Could not save the reset. The previous settings still apply."],
+    [unknown, unknown], [new TypeError("error-marker"), unknown]]) {
+    const f = await loaded(block);
+    f.el("set-reset").fire("click");
+    f.post().rej(error);
+    await flush();
+    assert.equal(f.status(), message);
+  }
 });
 
 test("load shows a settings problem before any edit", async () => {

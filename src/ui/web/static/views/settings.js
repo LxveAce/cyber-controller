@@ -541,7 +541,7 @@ window.CCViews["settings"] = function (ctx) {
     var resetBtn = document.getElementById("set-reset");
     if (resetBtn) resetBtn.addEventListener("click", function () {
       if (settingsLocked()) return;
-      if (!window.confirm("Reset settings to defaults?\n\nThis clears your WiGLE token, WDG Wars token, Wardrift key, RuView address and RuView token. A token or key without a separate copy may not be recoverable.\n\nIt also resets the GPS service address, Nmap path, tshark program selection, SDR program paths, Aircraft decoder folder, Quartermaster folder, custom vault location, BlueJammer control-map path, saved choices and extra saved settings. Files and remote recordings remain.")) return;
+      if (!window.confirm("Reset settings to defaults? Keep the WiGLE token, WDG Wars token, Wardrift key and reporting identity, RuView address and RuView token, scanner boards, receiver corrections, LoRa names and node ID, and your disclaimer acknowledgement. Keep the vault location, Nmap path, handheld log import folder, BlueJammer control-map path and settings this version does not recognise.\n\nReset the GPS service address, tshark program, SDR program paths, Aircraft decoder folder, serial and flash choices and safety switches. Automatic uploads turn off. Update checks turn on. Files and remote recordings stay where they are.\n\nReset turns off encryption for new macros. Anyone who can read this account's files can read new plain macros. Existing macros stay as they are.")) return;
       settingsWriting = true;
       savedShown = false;
       updateSettingControls();
@@ -551,7 +551,7 @@ window.CCViews["settings"] = function (ctx) {
         if (!confirmed || r.reset !== true || !Array.isArray(r.removed) || r.removed.length > 64 ||
             !r.removed.every(function (name) { return typeof name === "string"; }) ||
             !Number.isInteger(r.removed_more) || r.removed_more < 0) {
-          setStatus("could not confirm reset — your edits are unchanged; reload to check", true);
+          setStatus("Reset could not be confirmed. Reload settings to check.", true);
           if (retryBtn) { retryBtn.textContent = "Reload saved settings"; retryBtn.hidden = false; }
           return;
         }
@@ -561,15 +561,22 @@ window.CCViews["settings"] = function (ctx) {
         if (r.removed_more) details += ", and " + r.removed_more + " more fields";
         details += ".";
         if (r.run_only) {
-          setStatus("Settings reset for this run. " + details +
-            " The reset holds only until the app closes; the saved file was not changed. " +
+          setStatus("Reset for this run only. Saved settings could not be read. " + details +
+            " The saved file was not changed. " +
             (typeof r.problem === "string" ? r.problem : ""), true);
           statusEl.setAttribute("data-run-only", "true");
         } else {
           settingsWriteFeedback(r, "Settings reset. " + details);
         }
         savedShown = !r.run_only;
-      }).catch(function () { setStatus("reset failed", true); })
+      }).catch(function (error) {
+        if (error === 500) setStatus("Could not save the reset. The previous settings still apply.", true);
+        else if (error === "Cannot read the settings safely. Nothing was reset.") setStatus(error, true);
+        else {
+          setStatus("Reset could not be confirmed. Reload settings to check.", true);
+          if (retryBtn) { retryBtn.textContent = "Reload saved settings"; retryBtn.hidden = false; }
+        }
+      })
         .then(function () { settingsWriting = false; updateSettingControls(); });
     });
 
