@@ -246,7 +246,7 @@ def _payload_ble(name: str, services: set[int], long_services: set[bytes],
     apple = makers.get(0x004C, b"")
     if apple.startswith(b"\x12\x19") and len(apple) >= 27:
         yield _verdict("airtag", "high", "Apple Find My away frame; owner and device identity unverified")
-    if apple.startswith(b"\x07\x19") and len(apple) >= 7 and apple[5:7] == b"\x00\x55":
+    if apple.startswith(b"\x07\x19") and apple[3:5] == b"\x00\x55":
         yield _verdict("airtag", "medium", "Apple unpaired tracker frame; device identity unverified")
     if 0xFD44 in services or _DULT in long_services or 0xFCB2 in services:
         yield _verdict("airtag", "medium", "Find My or tracker service; maker and owner unverified")
