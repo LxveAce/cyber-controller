@@ -75,7 +75,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 - Recon starts and stops in the workspace, under Analyze > Evidence. The Recon tab of the older Alerts page keeps its device list and export.
 - OpenStreetMap camera imports now ask you to zoom in if the area spans more than two degrees of latitude or longitude.
-- Follow GPS on the camera map now says why an import was refused or failed and keeps the cameras already shown. It also works beside longitude 180 and the poles.
+- Follow GPS on the camera map now shows the server's reason when an import is refused and keeps the cameras already shown. A failure without a reason shows its HTTP status when there is one, and a 401 asks you to sign in again. It also works beside longitude 180 and the poles.
 - Choose Larger text or Smaller text in the desktop View menu. Preferences shows the same saved text size.
 - Removed unavailable shortcuts from the workspace menus and command palette. Drive inputs now points to Drive when sources are unavailable.
 - Macros are checked when they load. A macro whose reply check the app cannot run, such as one that looks ahead, repeats a group by number or is too large, is refused on load with the reason and an example of what to write instead. Valid macros still load.

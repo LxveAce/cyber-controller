@@ -44,12 +44,12 @@ window.CCViews["map-flock"] = function (ctx) {
         markers.appendChild(yr); markers.appendChild(yd);
       }
     }
-    // 502 is the server's own failure to reach OpenStreetMap. A 400 with no words has no reason to show.
+    // Only a 401 gets a sentence: it is the one status that tells a person what to do.
     function whyFailed(err) {
       if (typeof err === "string") return err;
-      if (err === 401 || err === 403) return "Sign in again to import cameras.";
-      if (typeof err === "number" && err !== 400 && err !== 502) return "import failed (HTTP " + err + ")";
-      return "import failed (offline or rate-limited)";
+      if (err === 401) return "Sign in again to import cameras.";
+      if (typeof err === "number") return "import failed (HTTP " + err + ")";
+      return "import failed";
     }
     function importFailed(err) {
       msg.style.color = "var(--red)";

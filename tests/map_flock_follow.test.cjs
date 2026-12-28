@@ -113,7 +113,7 @@ test("a refusal while following shows its words, keeps the results and goes with
 test("a failed import while following says so", async () => {
   const page = await follow(fix);
   await page.take("/api/flock").refuse(502);
-  assert.equal(page.message.textContent, "import failed (offline or rate-limited)");
+  assert.equal(page.message.textContent, "import failed (HTTP 502)");
 });
 
 test("a refusal that arrives after Stop is not shown", async () => {
@@ -253,10 +253,14 @@ test("an import by hand from before Follow does not answer the one after it", as
   assert.equal(page.load.disabled, false);
 });
 
-for (const status of [401, 403]) {
-  test("a camera import answered " + status + " while following says to sign in", async () => {
+for (const [reason, words] of [
+  [401, "Sign in again to import cameras."],
+  [403, "import failed (HTTP 403)"],
+  [new TypeError("x"), "import failed"]
+]) {
+  test("an import that ends in " + reason + " while following says: " + words, async () => {
     const page = await follow(fix);
-    await page.take("/api/flock").refuse(status);
-    assert.equal(page.message.textContent, "Sign in again to import cameras.");
+    await page.take("/api/flock").refuse(reason);
+    assert.equal(page.message.textContent, words);
   });
 }

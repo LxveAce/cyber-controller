@@ -41,19 +41,17 @@ test("an area the server refuses shows the server's own words", async () => {
   assert.equal(await press(400, JSON.stringify({ error: TOO_LARGE })), TOO_LARGE);
 });
 
-test("a refusal that cannot be read and a failed fetch still say the import failed", async () => {
-  const failed = "import failed (offline or rate-limited)";
-  assert.equal(await press(400, "<html>"), failed);
-  assert.equal(await press(400, "null"), failed);
-  assert.equal(await press(502, JSON.stringify({ error: "Overpass fetch failed" })), failed);
+test("a refusal that cannot be read and a failed fetch show their status", async () => {
+  assert.equal(await press(400, "<html>"), "import failed (HTTP 400)");
+  assert.equal(await press(400, "null"), "import failed (HTTP 400)");
+  assert.equal(await press(502, JSON.stringify({ error: "Overpass fetch failed" })),
+    "import failed (HTTP 502)");
 });
 
-test("a signed-out import says so, and no other failure is put down to the network", async () => {
+test("a signed-out import says so, and every other failure shows its status", async () => {
   const body = JSON.stringify({ error: "words" });
-  for (const status of [401, 403]) {
-    assert.equal(await press(status, body), "Sign in again to import cameras.");
-  }
-  for (const status of [404, 429, 500]) {
+  assert.equal(await press(401, body), "Sign in again to import cameras.");
+  for (const status of [403, 404, 429, 500]) {
     assert.equal(await press(status, body), "import failed (HTTP " + status + ")");
   }
 });
