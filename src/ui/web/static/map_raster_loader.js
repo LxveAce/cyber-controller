@@ -1,7 +1,7 @@
 /* A tile read stays on this origin.
  *
  * GET /api/map-tiles/<provider>/<z>/<x>/<y>.png reads the local cache
- * once. Only the separate Download button asks the app to fill gaps.
+ * once. A cache miss leaves a blank square because reads stay offline.
  * The suffix is fixed even when the cached image is a JPEG.
  *
  * loadTile resolves with a status so callers can distinguish missing
@@ -36,8 +36,8 @@
 (function (root, factory) {
   "use strict";
   if (typeof module === "object" && module.exports) module.exports = factory();
-  else root.CCMapRasterLoader = factory(root);
-})(typeof globalThis !== "undefined" ? globalThis : this, function (root) {
+  else root.CCMapRasterLoader = factory();
+})(typeof globalThis !== "undefined" ? globalThis : this, function () {
   "use strict";
 
   var MIN_ZOOM = 0, MAX_ZOOM = 19;
@@ -46,128 +46,6 @@
   // Keep IDs in sync with map_tiles.py. Reject unknown names before
   // building a URL even though the server would return 404.
   var KNOWN_PROVIDERS = ["carto-dark", "carto-light", "carto-voyager", "osm", "osm-de"];
-  var displayed = null;
-
-  function bindDownloads(doc, raster) {
-    const byId = id => doc.getElementById(id);
-    const review = byId("rt-review"), download = byId("rt-download");
-    if (!review || !download || !raster || !root.CCMapOutline) return;
-    const view = byId("rt-view"), provider = byId("rt-provider"), area = byId("rt-bbox");
-    const message = byId("rt-review-msg"), show = byId("rt-show");
-    const coarse = doc.querySelector('.mapo-pane[data-mode="coarse"]');
-
-    function clearReview() {
-      displayed = null;
-      review.disabled = true;
-      download.hidden = download.disabled = true;
-      message.textContent = "";
-      byId("rt-result").textContent = "";
-    }
-
-    function showRaster() {
-      clearReview();
-      byId("rt-map").hidden = false;
-      coarse.hidden = true;
-    }
-
-    area.addEventListener("input", clearReview);
-    provider.addEventListener("change", clearReview);
-    byId("rt-stop").addEventListener("click", clearReview);
-    byId("rt-reset").addEventListener("click", showRaster);
-    byId("mapo-mode-coarse").addEventListener("click", clearReview);
-    byId("mapo-mode-raster").addEventListener("click", function () {
-      if (byId("rt-map").hidden) coarse.hidden = false;
-    });
-
-    show.addEventListener("click", function prepareRasterView() {
-      showRaster();
-      const viewport = { width: view.clientWidth, height: view.clientHeight };
-      const bbox = root.CCMapOutline.parseBbox(area.value);
-      const plan = raster.planView({ bbox, viewport, provider: provider.value });
-      if (!plan.ok || !plan.tiles.length) return;
-      const visible = plan.tiles.filter(({ px }) => px.left < viewport.width && px.top < viewport.height &&
-        px.left + px.size > 0 && px.top + px.size > 0);
-      if (!visible.length) return;
-      const first = visible[0], last = visible[visible.length - 1];
-      const pending = new Set(visible.map(t => t.x + "/" + t.y));
-      const missing = [];
-      let loaded = 0, bytes = 0;
-      displayed = {
-        area: area.value, provider: plan.provider,
-        request: { action: "review", provider: plan.provider, zoom: plan.zoom,
-                   bounds: [first.x, first.y, last.x, last.y], missing },
-        settle(p, z, x, y, result) {
-          if (p !== plan.provider || z !== plan.zoom || !pending.delete(x + "/" + y)) return;
-          if (result.status === "missing") missing.push([x, y]);
-          if (result.status === "ok") { loaded++; bytes += result.bytes; }
-          if (pending.size) return;
-          if (!loaded) {
-            byId("rt-map").hidden = true;
-            coarse.hidden = false;
-          }
-          const label = raster.getProvider(plan.provider).label;
-          message.textContent = label + " · " + Math.ceil(bytes / 1024) + " KiB in view · " +
-            missing.length + " missing." + (loaded ? "" : " Showing the coarse overview below.");
-          review.disabled = !missing.length || plan.tiles.length > raster.MAX_TILES_PER_VIEW;
-        }
-      };
-    }, { capture: true });
-
-    async function submit(confirm) {
-      const current = displayed;
-      if (!current || current.area !== area.value || current.provider !== provider.value) {
-        clearReview();
-        return;
-      }
-      const body = confirm ? current.confirmation : current.request;
-      if (!body || (confirm ? download : review).disabled) return;
-      review.disabled = download.disabled = true;
-      message.textContent = confirm ? "Downloading this area once…" : "Saving the tile source…";
-      try {
-        const response = await root.fetch("/api/maps/tile-cache", {
-          method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error",
-          headers: { "Content-Type": "application/json", "X-CSRF-Token": root.CSRF_TOKEN || "" },
-          body: JSON.stringify(body)
-        });
-        const data = response.status === 404 ? {} : await response.json();
-        if (displayed !== current) return;
-        if (!response.ok) {
-          clearReview();
-          message.textContent = data.error === "not_here" ? "Downloads require the local app on this computer."
-            : data.error === "storage" ? "Only the app’s own map-tiles folder can receive downloads."
-            : data.error === "settings" ? "Could not save the tile source in settings. Check storage and try again."
-            : data.error === "stale" ? "The review expired or the source changed. Press Show to review again."
-            : data.error === "busy" ? "A download is in progress. Press Show when it finishes."
-            : "Tile downloads are unavailable. You can still use the offline map.";
-          return;
-        }
-        if (confirm) {
-          show.click();
-          byId("rt-result").textContent = data.saved + " saved, " + data.cached + " already cached, " +
-            data.failed + " not saved.";
-          return;
-        }
-        if (data.provider !== current.provider || data.count !== body.missing.length ||
-            data.count > raster.MAX_TILES_PER_VIEW || !data.review) throw new Error();
-        current.confirmation = { action: "download", review: data.review, count: data.count, confirm: true };
-        message.textContent = raster.getProvider(data.provider).label + " saved in settings · " + data.attribution +
-          " · area " + current.area + " · z" + body.zoom + " · " + data.count + " of " + data.cap +
-          " allowed · up to " + data.count + " MiB on disk.";
-        download.textContent = "Download " + data.count + (data.count === 1 ? " tile" : " tiles") + " once";
-        download.hidden = download.disabled = false;
-      } catch {
-        if (displayed !== current) return;
-        clearReview();
-        message.textContent = "No reply from the app. Press Show to check the cache.";
-      }
-    }
-    review.addEventListener("click", () => submit(false));
-    download.addEventListener("click", () => submit(true));
-  }
-
-  if (root && root.document) {
-    root.document.addEventListener("DOMContentLoaded", () => bindDownloads(root.document, root.CCMapRaster));
-  }
 
   function isInt(n) { return typeof n === "number" && isFinite(n) && Math.floor(n) === n; }
   function quiet(p) { if (p && p.then) p.then(null, function () {}); }   // Cleanup can fail after the load has settled.
@@ -281,19 +159,15 @@
 
     function loadTile(provider, z, x, y, signal) {
       if (!validCoord(provider, z, x, y)) return Promise.resolve({ status: "invalid" });
-      const shown = displayed;
       var ab = makeAbort();
       return new Promise(function (resolve) {
         var settled = false, t = null, decodeCtl = null, onAbort = null;
-        function finalize(res, bytes) {
+        function finalize(res) {
           if (settled) return; settled = true;
           if (t != null && untimer) untimer(t);
           if (onAbort && signal && signal.removeEventListener) { try { signal.removeEventListener("abort", onAbort); } catch (e) {} }
           if (decodeCtl && decodeCtl.cancel) { try { decodeCtl.cancel(); } catch (e) {} }
           resolve(res);
-          if (shown && shown === displayed && res.status !== "aborted") {
-            shown.settle(provider, z, x, y, { status: res.status, bytes });
-          }
         }
         function abortFetch() { if (ab) { try { ab.abort(); } catch (e) {} } }        // -> readBoundedResp releases the reader
         function cancelBody(resp) { if (resp && resp.body && resp.body.cancel) { try { quiet(resp.body.cancel()); } catch (e) {} } }
@@ -319,7 +193,7 @@
             var url = bytesToDataUrl(rb.bytes, mime);
             try {
               decodeCtl = decode(url);
-              decodeCtl.promise.then(function () { finalize({ status: "ok", url: url, mime: mime }, rb.bytes.length); },
+              decodeCtl.promise.then(function () { finalize({ status: "ok", url: url, mime: mime }); },
                                      function () { finalize({ status: "decode-error" }); });
             } catch (e) {
               finalize({ status: "decode-error" });   // a synchronous decoder throw must not hang or go unhandled
