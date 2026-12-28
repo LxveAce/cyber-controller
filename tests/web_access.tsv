@@ -174,7 +174,7 @@ POST	/api/macros	api_macro_create	signed in	header or body
 DELETE	/api/macros/<entry_id>	api_macro_delete	signed in	header or body						
 GET	/api/macros/<entry_id>	api_macro	signed in							
 PUT	/api/macros/<entry_id>	api_macro_replace	signed in	header or body						
-POST	/api/macros/import	api_macro_import	signed in	header or body						
+POST	/api/macros/import	api_macro_import	signed in	header						
 POST	/api/macros/record/start	api_macros_record_start	signed in	header or body						
 POST	/api/macros/record/stop	api_macros_record_stop	signed in	header or body						
 POST	/api/macros/run	api_macros_run	signed in	header or body			yes	macros		

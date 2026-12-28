@@ -100,8 +100,8 @@ def _firmwares() -> list[dict[str, str]]:
 
 
 def register(app, *, catalog: MacroCatalog, recorder: Any, requires_auth: Callable,
-             requires_csrf: Callable, json_body: Callable[[], dict],
-             audit: Callable[..., None]) -> None:
+             requires_csrf: Callable, requires_csrf_header: Callable,
+             json_body: Callable[[], dict], audit: Callable[..., None]) -> None:
 
     def answered(view):
         @functools.wraps(view)
@@ -153,7 +153,7 @@ def register(app, *, catalog: MacroCatalog, recorder: Any, requires_auth: Callab
 
     @app.route("/api/macros/import", methods=["POST"])
     @requires_auth
-    @requires_csrf
+    @requires_csrf_header
     @answered
     def api_macro_import():
         blob = request.stream.read(MAX_FILE_BYTES + 1)

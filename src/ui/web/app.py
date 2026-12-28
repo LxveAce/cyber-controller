@@ -4488,7 +4488,8 @@ def create_app(
     macro_catalog = MacroCatalog(macro_recorder)
     macro_api.register(
         app, catalog=macro_catalog, recorder=macro_recorder, requires_auth=requires_auth,
-        requires_csrf=requires_csrf, json_body=_json_body, audit=_audit)
+        requires_csrf=requires_csrf, requires_csrf_header=requires_csrf_header,
+        json_body=_json_body, audit=_audit)
 
     @app.route("/api/macros/record/start", methods=["POST"])
     @requires_auth

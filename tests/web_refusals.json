@@ -2524,6 +2524,9 @@
       "field + limit": "field + limit",
       "place + field": "POST /api/lora/listen behind a trusted proxy"
     },
+    "POST /api/macros/import": {
+      "body only": "no token"
+    },
     "POST /api/maps/camera-file": {
       "behind a trusted proxy": "POST /api/maps/camera-file behind a trusted proxy",
       "open to network": "POST /api/maps/camera-file behind a trusted proxy",
