@@ -202,10 +202,11 @@ def _workspace_files(root=None):
             files.add(module["style"])
         files.update(module["extensions"])
         for panel in module.get("panels", []):
-            if panel.get("described"):
-                continue
             folder = script[:-3] if script else module["extensions"][0].rsplit("/", 1)[0]
-            files.add(f"{folder}/{panel['name']}.json")
+            manifest = f"{folder}/{panel['name']}.json"
+            # A panel converted from an extension can keep its manifest beside the old script.
+            if not panel.get("described") or _local(root, manifest).is_file():
+                files.add(manifest)
     files.update(f"handlers/{stem}.json" for stem in book.declarations)
     paths = [_local(root, name) for name in sorted(files)]
     for path in paths:

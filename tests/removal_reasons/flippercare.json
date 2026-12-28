@@ -1,0 +1,11 @@
+{
+  "src/ui/web/workspace/handlers/flippercare.py": {
+    "_recent": {
+      "reason": "NOT_DATA",
+      "counts": {
+        "maxlen": 1
+      },
+      "why": "The page shows the last lines a tool printed. Neither the backup nor the device loses anything."
+    }
+  }
+}
