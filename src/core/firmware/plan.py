@@ -250,8 +250,6 @@ class Plan:
         told["target"] = {"kind": type(self.target).__name__, **told["target"]}
         # Asked while the work holds the port. It says nothing of what is written.
         told["target"].pop("same_board", None)
-        if self.write is not None:
-            told["write"] = {"kind": type(self.write).__name__, **told["write"]}
         return told
 
     def digest(self) -> str:
@@ -280,7 +278,8 @@ def _plain(value: object) -> object:
         case tuple():
             return [_plain(each) for each in value]
     if is_dataclass(value):
-        return {each.name: _plain(getattr(value, each.name)) for each in fields(value)}
+        kind = {"kind": type(value).__name__} if isinstance(value, Write) else {}
+        return kind | {each.name: _plain(getattr(value, each.name)) for each in fields(value)}
     if value is None or isinstance(value, (str, int, float)):
         return value
     return str(value)
@@ -361,14 +360,17 @@ def resolve(request: Request, known: Known) -> Plan | Refused:
     if isinstance(build, Build) and isinstance(made, Planned):
         chip = chip or build.chip
         made = _made(record, replace(asked, build=build, chip=chip))
-    if isinstance(made, Refused):
-        # A backend is told no port, so it leaves room for the name.
-        port = getattr(request.target, "port", "")
-        return replace(made, reason=made.reason.replace("<port>", port))
+    match made:
+        case Refused(reason=reason):
+            # A backend is told no port, so it leaves room for the name.
+            port = getattr(request.target, "port", "")
+            return replace(made, reason=reason.replace("<port>", port))
+        case Planned(files=files, reads=reads, write=last):
+            pass
     if isinstance(build, Refused):
         return build
     steps = []
-    for step in (*made.reads, made.write):
+    for step in (*reads, last):
         step = _on_target(step, request, known.volumes)
         if isinstance(step, Refused):
             return step
@@ -378,7 +380,7 @@ def resolve(request: Request, known: Known) -> Plan | Refused:
     return Plan(
         job=job, target=request.target, network=request.network, backend=record.name,
         files=tuple(replace(file, expect=replace(file.expect, fits_mb=size))
-                    for file in made.files),
+                    for file in files),
         reads=tuple(steps[:-1]), write=steps[-1],
         declared=Declared(declared, size is not None) if declared else None,
         profile=profile.id if profile else "", board=board.name if board else "", chip=chip,
