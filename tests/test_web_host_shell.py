@@ -174,70 +174,13 @@ def _events(sio, until=lambda events: True, seconds=5):
         time.sleep(0.02)
 
 
-def test_a_shell_that_ended_says_so_and_a_new_one_can_be_opened(monkeypatch):
-    monkeypatch.setenv("CC_WEB_HOST_SHELL", "1")
-    started = stand_in(monkeypatch)
-    app, socketio = _make(loopback=True)
-    c, token = _http(app)
-    sio = _sio(app, socketio, token, c)
-    sio.emit("host_shell_open")
-    assert _events(sio) == [("host_shell_status", {"open": True})]
-    sio.emit("host_shell_input", {"data": "exit\n"})
-    assert started[0].typed == b"exit\n"
-    started[0].leaves(0)
-    ended = ("host_shell_status", {"open": False, "code": 0})
-    assert _events(sio, lambda events: ended in events) == [
-        ("host_shell_output", {"text": "\r\n[host shell exited (code 0)]\r\n"}), ended]
-
-    sio.emit("host_shell_input", {"data": "echo late\n"})
-    assert _events(sio) == [("host_shell_output", {"text": "[host shell not open]\r\n"})]
-    assert started[0].typed == b"exit\n"
-    sio.emit("host_shell_open")
-    assert _events(sio) == [("host_shell_status", {"open": True})]
-    sio.emit("host_shell_input", {"data": "dir\n"})
-    assert [process.typed for process in started] == [b"exit\n", b"dir\n"]
-    sio.disconnect()
-
-
-def test_an_ended_shell_whose_process_lives_on_is_ended_too(monkeypatch):
-    monkeypatch.setenv("CC_WEB_HOST_SHELL", "1")
-    started = stand_in(monkeypatch)
-    app, socketio = _make(loopback=True)
-    c, token = _http(app)
-    sio = _sio(app, socketio, token, c)
-    sio.emit("host_shell_open")
-    _events(sio)
-    started[0].closes_its_output()
-    heard = _events(sio, lambda events: any(name == "host_shell_status" for name, _ in events))
-    assert ("host_shell_status", {"open": False, "code": None}) in heard
-    assert started[0].poll() is not None
-    sio.disconnect()
-
-
-def test_an_end_is_told_although_the_process_will_not_go(monkeypatch):
-    monkeypatch.setenv("CC_WEB_HOST_SHELL", "1")
-    started = stand_in(monkeypatch)
-    app, socketio = _make(loopback=True)
-    c, token = _http(app)
-    sio = _sio(app, socketio, token, c)
-    sio.emit("host_shell_open")
-    _events(sio)
-    started[0].stubborn = True
-    started[0].closes_its_output()
-    ended = ("host_shell_status", {"open": False, "code": None, "running": True})
-    heard = _events(sio, lambda events: ended in events)
-    assert ended in heard
-    assert not any("exited" in data.get("text", "") for _name, data in heard)
-    sio.emit("host_shell_input", {"data": "echo late\n"})
-    late = ("host_shell_output", {"text": "[host shell not open]\r\n"})
-    assert late in _events(sio, lambda events: late in events)
-    assert started[0].typed == b""
-    started[0].stubborn = False
-    sio.disconnect()
-
-
 OPEN = ("host_shell_status", {"open": True})
-STAYS = ("host_shell_status", {"open": False, "running": True})
+SHUT = ("host_shell_status", {"open": False})
+NOT_OPEN = ("host_shell_output", {"text": "[host shell not open]\r\n"})
+
+
+def _exited(code):
+    return ("host_shell_output", {"text": f"\r\n[host shell exited (code {code})]\r\n"})
 
 
 @pytest.fixture
@@ -260,10 +203,6 @@ def older(monkeypatch):
         sio.disconnect()
 
 
-def _status(events):
-    return [event for event in events if event[0] == "host_shell_status"]
-
-
 def _readers():
     return [thread for thread in threading.enumerate() if thread.name == "host-shell-reader"]
 
@@ -274,49 +213,74 @@ def _done(threads):
         assert not thread.is_alive()
 
 
-def test_a_shell_whose_process_stayed_is_replaced_once_the_process_has_gone(older):
+def _leaves(process):
+    process.leaves(0)
+
+
+def _leaves_its_output_held(process):
+    process.leaves_its_output_held(0)
+
+
+def _will_not_go(process):
+    process.stubborn = True
+    process.closes_its_output()
+
+
+@pytest.mark.parametrize("ends", [_leaves, _leaves_its_output_held, _will_not_go])
+def test_an_ended_shell_is_the_last_of_its_socket(older, ends):
+    """Nothing marks what a shell of this page says, so a second one could be taken for the first.
+    A status that the shell is over would make the page offer to reopen it on the same socket."""
     older.sio.emit("host_shell_open")
     first, = older.started
-    first.stubborn = True
-    first.closes_its_output()
-    _events(older.sio, lambda events: any("code" in data for _, data in events))
+    ends(first)
+    heard = _events(older.sio, lambda events: len(events) > 1)
+    words = heard[1][1]["text"]
+    assert heard == [OPEN, ("host_shell_output", {"text": words})]
+    assert "may still be running" in words if ends is _will_not_go else heard[1] == _exited(0)
 
-    older.sio.emit("host_shell_open")
-    stays = _events(older.sio)
-    assert older.started == [first]
+    older.sio.emit("host_shell_input", {"data": "dir\n"})
+    assert _events(older.sio) == [NOT_OPEN]
     first.stubborn = False
     first.leaves(0)
     older.sio.emit("host_shell_open")
-    assert (stays, _events(older.sio)) == ([STAYS], [OPEN])
-    assert len(older.started) == 2
-    older.sio.emit("host_shell_input", {"data": "dir\n"})
+    assert _events(older.sio) == [SHUT]
+    assert older.started == [first] and first.typed == b""
+
+    # The page made its connection again, or was loaded again.
+    older.sio.disconnect()
+    again = older.page()
+    again.emit("host_shell_open")
+    again.emit("host_shell_input", {"data": "dir\n"})
+    assert _events(again) == [OPEN]
     assert [process.typed for process in older.started] == [b"", b"dir\n"]
+    again.disconnect()
 
 
-def test_an_ended_shell_says_nothing_once_the_socket_has_another(older):
+def test_an_ended_shell_whose_process_lives_on_is_ended_too(older):
+    older.sio.emit("host_shell_open")
+    older.started[0].closes_its_output()
+    _events(older.sio, lambda events: len(events) > 1)
+    assert older.started[0].poll() is not None
+
+
+def test_a_closed_shell_says_nothing_once_the_socket_has_another(older):
     older.sio.emit("host_shell_open")
     first = older.started[0]
     reader = _readers()
     first.leaves_its_output_held(0)
-    _events(older.sio, lambda events: any("code" in data for _, data in events))
+    _events(older.sio, lambda events: _exited(0) in events)
     first.says("between")
-    between = ("host_shell_output", {"text": "between"})
-    assert _events(older.sio, lambda events: between in events) == [between]
+    said = ("host_shell_output", {"text": "between"})
+    assert _events(older.sio, lambda events: said in events) == [said]
 
+    older.sio.emit("host_shell_close")
     older.sio.emit("host_shell_open")
     first.says("late")
-    second = older.started[1]
-    second.says("fresh")
-    fresh = ("host_shell_output", {"text": "fresh"})
-    heard = _events(older.sio, lambda events: fresh in events)
-    second.leaves_its_output_held(0)
-    heard += _events(older.sio, lambda events: any("code" in data for _, data in events))
-    first.says("later")
     first.closes_its_output()
     _done(reader)
-    heard += _events(older.sio)
-    assert heard[0] == OPEN and fresh in heard
-    assert not any("late" in data.get("text", "") for _, data in heard)
+    older.started[1].says("fresh")
+    fresh = ("host_shell_output", {"text": "fresh"})
+    assert _events(older.sio, lambda events: fresh in events) == [SHUT, OPEN, fresh]
 
 
 @pytest.fixture
@@ -336,26 +300,7 @@ def held_end(monkeypatch):
     end.go_on.set()
 
 
-def test_the_end_of_a_shell_that_ends_at_once_never_comes_before_its_opening(older, monkeypatch):
-    said, told = [], threading.Event()
-    send = older.socketio.emit
-
-    def ends_before_the_answer(event, data=None, **where):
-        if (event, data) == OPEN:
-            older.started[0].leaves(0)
-            told.wait(0.5)  # An end that can overtake the answer does it here.
-        said.append((event, data))
-        send(event, data, **where)
-        if "code" in data:
-            told.set()
-
-    monkeypatch.setattr(older.socketio, "emit", ends_before_the_answer)
-    older.sio.emit("host_shell_open")
-    assert told.wait(5)
-    assert _status(said) == [OPEN, ("host_shell_status", {"open": False, "code": 0})]
-
-
-def test_a_shell_that_ended_before_the_answer_is_never_called_open(older, monkeypatch, held_end):
+def test_a_shell_that_ends_as_it_starts_still_says_how(older, monkeypatch, held_end):
     begin = host_shell.HostShellSession.start
 
     def over_at_once(session):
@@ -363,17 +308,42 @@ def test_a_shell_that_ended_before_the_answer_is_never_called_open(older, monkey
         older.started[0].leaves(3)
         assert held_end.reached.wait(5)
 
-    with monkeypatch.context() as during:
-        during.setattr(host_shell.HostShellSession, "start", over_at_once)
-        older.sio.emit("host_shell_open")
+    monkeypatch.setattr(host_shell.HostShellSession, "start", over_at_once)
+    older.sio.emit("host_shell_open")
     held_end.go_on.set()
     _done(held_end.threads)
-    assert _events(older.sio) == [
-        ("host_shell_status", {"open": False}),
-        ("host_shell_output", {"text": "\r\n[host shell exited (code 3)]\r\n"}),
-        ("host_shell_status", {"open": False, "code": 3})]
+    assert _events(older.sio) == [OPEN, _exited(3)]
+
+
+@pytest.mark.parametrize("during_the_start", [False, True])
+def test_a_slow_answer_that_a_shell_is_closed_comes_before_the_next_one_opens(
+        older, monkeypatch, during_the_start):
+    begin, send, said = host_shell.HostShellSession.start, older.socketio.emit, []
+    opens = threading.Thread(target=older.sio.emit, args=("host_shell_open",), daemon=True)
+    last_answer = threading.Event()
+
+    def closed_at_once(session):
+        begin(session)
+        if during_the_start and len(older.started) == 1:
+            older.sio.emit("host_shell_close")
+            last_answer.set()
+
+    def slow(event, data=None, **where):
+        if (event, data) == SHUT and last_answer.is_set() and not opens.ident:
+            opens.start()
+            opens.join(0.5)
+        said.append((event, data))
+        send(event, data, **where)
+
+    monkeypatch.setattr(host_shell.HostShellSession, "start", closed_at_once)
+    monkeypatch.setattr(older.socketio, "emit", slow)
     older.sio.emit("host_shell_open")
-    assert _events(older.sio) == [OPEN]
+    if not during_the_start:
+        last_answer.set()
+        older.sio.emit("host_shell_close")
+    _done([opens])
+    assert len(older.started) == 2 and older.started[1].poll() is None
+    assert [event for event in said if event[0] == "host_shell_status"][-1] == OPEN
 
 
 def test_a_closed_shell_s_end_is_not_told_after_the_next_one_opened(older, held_end):
@@ -383,7 +353,7 @@ def test_a_closed_shell_s_end_is_not_told_after_the_next_one_opened(older, held_
     older.sio.emit("host_shell_open")
     held_end.go_on.set()
     _done(held_end.threads)
-    assert _events(older.sio) == [OPEN, ("host_shell_status", {"open": False}), OPEN]
+    assert _events(older.sio) == [OPEN, SHUT, OPEN]
 
 
 def test_a_page_found_gone_as_its_shell_speaks_holds_up_no_other(older, monkeypatch):

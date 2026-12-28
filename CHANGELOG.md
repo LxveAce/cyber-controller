@@ -25,6 +25,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - Naming a board no longer cuts short a STOP ALL of several lines. While its lines go out, the app refuses the name and says so.
 - Review dialogs wrap their text, so a warning is readable to its end on a narrow window.
 - In the workspace dock's Terminal, choose This computer to open a shell and send it reviewed lines, once the host shell is turned on (`CC_WEB_HOST_SHELL=1`, this computer only). Each shell belongs to its page and ends with it.
+- In the workspace dock's Terminal, choose This computer to open a shell and send it reviewed lines, once the host shell is turned on (`CC_WEB_HOST_SHELL=1`, this computer only). Each shell belongs to its page and ends when the app detects that the page is gone.
 - Firmware Jobs shows masked tool output for the selected job. Find a line, pause scrolling or save the log with its verdict.
 
 - In Devices > Receivers, review a completed clock measurement in Receiver diagnostics, even after leaving the page. Measuring leaves the correction unchanged. Choose Replace correction and confirm to save it.
@@ -102,7 +103,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - An aircraft capture no longer shows GPS time after its GPS time correction failed.
 - If a Flipper's DTR line was low while a command or STOP ALL was written to it and rose just after, the result now says that the Flipper's command line was not open. For STOP ALL it also says to press it again. Before, the result did not mention the line.
 - The workspace dock can be resized with its top edge or the arrow keys. The edge did nothing before.
-- The older Terminal page says when the local shell has ended and offers to reopen it. It used to stay open and drop every further line.
+- Once the local shell of the older Terminal page has ended, each further line is answered with "host shell not open". They used to be dropped without a word. Reload the page for a new shell.
 - Receiver checks now explain when STOP ALL cancels a check before it starts.
 - In Scanner nodes, you can make a wired board the hub again after unpairing it. Repeated pairing requests from the same board no longer cancel its review. Check board explains when the hub refuses to relay a request.
 - A status update could take the keyboard focus or a tap away from a Stop in Tasks. The list now stays put during a press, and a press never passes to another job.

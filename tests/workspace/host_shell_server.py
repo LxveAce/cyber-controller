@@ -66,6 +66,8 @@ def answer(mail, sockets, started, question):
         # Waiting for a page to read the close would hold up the answer it is given by.
         for connection in list(sockets.server.eio.sockets.values()):
             connection.close(wait=False)
+    elif question.get("typed"):
+        return [process.typed.decode() for process in started]
     return [{"lines": process.lines, "running": process.poll() is None} for process in started]
 
 

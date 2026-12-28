@@ -5348,8 +5348,8 @@ def create_app(
                 _tell_page(sid, shell, "host_shell_output", {"text": text, **named})
 
             def ended(code: int | None) -> None:
-                # The entry stays: the output and the process can end in either order, and a
-                # process that will not go is asked again before the socket gets another shell.
+                # The entry stays, so an event cannot give the socket a second shell with nothing to
+                # mark it. A program that the first one started may still have the output open.
                 with _host_shells_lock:
                     shell.ended = True
                 try:
@@ -5358,9 +5358,11 @@ def create_app(
                     log.exception("The host shell's process outlived its output")
                 over = _over(sess)
                 words = host_shell.exit_words(code, over="running" not in over)
-                # The words carry no binding: a page that has one is told by the status.
+                # The words carry no binding: a page that has one is told by the status. One that
+                # has none would offer to reopen the shell, and could not tell the two apart.
                 _tell_page(sid, shell, "host_shell_output", {"text": words})
-                _tell_page(sid, shell, "host_shell_status", {**over, "code": code, **named})
+                if binding:
+                    _tell_page(sid, shell, "host_shell_status", {**over, "code": code, **named})
 
             sess = host_shell.HostShellSession(said, on_exit=ended)
             shell = SimpleNamespace(session=sess, binding=binding, owner=owner, ended=False)
@@ -5395,11 +5397,10 @@ def create_app(
             with _host_shells_lock:
                 _host_shell_starting.discard(sid)
                 asked = sid in _host_shell_close_requested
+                if came == "open" and not asked and not shell.binding:
+                    _tell_page(sid, shell, "host_shell_status", {"open": True})
                 if came == "open" and (asked or shell.ended):
                     came = "ended"
-                if came == "open" and not shell.binding:
-                    # Said in this step, so the shell's end cannot come first.
-                    _tell_page(sid, shell, "host_shell_status", {"open": True})
             if came == "ended" and not asked:
                 sess.kill()  # It stays the socket's shell, and its last words are still heard.
             elif came != "open":
@@ -5430,18 +5431,6 @@ def create_app(
             up = shell is not None and not shell.ended and (
                 sid in _host_shell_starting or shell.session.is_alive)
             return shell if up else None
-
-        def _clear_host_shell(sid: str, held: SimpleNamespace) -> bool:
-            """End *held* and take it out, so that *sid* can be given another shell. False if its
-            process would not end: it stays the socket's shell."""
-            try:
-                _close_host_shell(sid, expected_session=held.session)
-            except Exception:  # noqa: BLE001 -- the opener is told, and starts nothing
-                log.exception("The socket's earlier host shell did not end")
-                with _host_shells_lock:
-                    _host_shell_close_requested.discard(sid)
-                return False
-            return True
 
         def _own_shell(binding: str) -> SimpleNamespace | None:
             """The running shell *binding* names, for the sign-in that opened it."""
@@ -5481,8 +5470,14 @@ def create_app(
                 if ("" if old is None else old.binding or None) != replaces:
                     abort(409, description="The shell on this page changed. Nothing was started.")
                 held = _host_shells.get(socket)
-            if held is not None and not _clear_host_shell(socket, held):
-                abort(409, description="The running shell did not end. Nothing was started.")
+            if held is not None:
+                try:
+                    _close_host_shell(socket, expected_session=held.session)
+                except Exception:  # noqa: BLE001 -- the shell that would not end stays the socket's
+                    log.exception("The running host shell did not end")
+                    with _host_shells_lock:
+                        _host_shell_close_requested.discard(socket)
+                    abort(409, description="The running shell did not end. Nothing was started.")
             binding = secrets.token_urlsafe(12)
             with _host_shells_lock, _sids_lock:
                 if not _socket_of_this_sign_in(socket) or socket in _host_shells:
@@ -5518,6 +5513,13 @@ def create_app(
             seat=seat_host_shell, state=host_shell_state, open=open_host_shell,
             line=host_shell_line)
 
+        def _say_shut(sid: str) -> None:
+            """Tell *sid* that its shell is closed, unless it has one: this answer can be late, and
+            would then be taken for the end of the next shell."""
+            with _host_shells_lock:
+                if sid not in _host_shells:
+                    socketio.emit("host_shell_status", {"open": False}, to=sid)
+
         @socketio.on("host_shell_open", SignedIn())
         def on_host_shell_open(_data=None) -> None:
             if not gate_api.made_here(bool(trusted_proxy_ips)):
@@ -5530,23 +5532,17 @@ def create_app(
                 with _sids_lock:
                     if sid not in _connected_sids:
                         return
-                held = _host_shells.get(sid)
-                if _running_shell(sid) is not None:
-                    # A shell the workspace opened is not this event's to use.
+                    held = _host_shells.get(sid)
+                    if held is None:
+                        _register_host_shell(sid)
+                if held is not None:
+                    # A shell the workspace opened is not this event's to use, and one that has
+                    # ended is not followed by another.
                     emit("host_shell_status", {"open": not (
-                        held.binding or sid in _host_shell_close_requested)})
+                        held.binding or held.ended or sid in _host_shell_close_requested)})
                     return
-            if held is not None and not _clear_host_shell(sid, held):
-                emit("host_shell_status", {"open": False, "running": True})
-                return
-            with _host_shells_lock, _sids_lock:
-                if sid not in _connected_sids:
-                    return
-                free = sid not in _host_shells
-                if free:
-                    _register_host_shell(sid)
-            if not free or _start_host_shell(sid) != "open":
-                emit("host_shell_status", {"open": False})
+            if _start_host_shell(sid) != "open":
+                _say_shut(sid)
 
         @socketio.on("host_shell_input", SignedIn())
         def on_host_shell_input(data=None) -> None:
@@ -5583,7 +5579,7 @@ def create_app(
         @socketio.on("host_shell_close", Ends("this socket's own terminal"))
         def on_host_shell_close(_data=None) -> None:
             _close_host_shell(request.sid)
-            emit("host_shell_status", {"open": False})
+            _say_shut(request.sid)
 
     # Flask-SocketIO keeps one handler per event. A separate shell disconnect handler
     # would replace the session cleanup that every bind needs.

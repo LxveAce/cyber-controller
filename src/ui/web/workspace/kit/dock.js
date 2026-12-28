@@ -779,7 +779,7 @@
     function draw() {
       if (closed) return;
       const why = blocked();
-      link.textContent = binding ? "Shell open. It ends with this page's connection, up to a minute after the page closes."
+      link.textContent = binding ? "Shell open. It ends when the app detects this page's disconnection."
         : asking ? asking.answered ? "Waiting for the shell." : "Waiting for the review and the reply."
         : ended || why || (adapter.socketId() ? "No shell open." : "Waiting for a connection.");
       open.textContent = label(binding ? "Replace shell" : "Open shell", OPEN);

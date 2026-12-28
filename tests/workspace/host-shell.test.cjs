@@ -72,7 +72,7 @@ async function openShell(view) {
   await view.says("No shell open.");
   await view.button("Open shell · ADMIN").click();
   await view.answer("Confirm").click();
-  await view.says("Shell open. It ends with this page's connection, up to a minute after the page closes.");
+  await view.says("Shell open. It ends when the app detects this page's disconnection.");
 }
 
 async function picture(page, name) {
@@ -140,7 +140,7 @@ test("a shell opens and takes each line only by its review, by keyboard", {timeo
   await page.keyboard.press("Enter");
   await view.answer("Confirm").focus();
   await page.keyboard.press("Enter");
-  await view.says("Shell open. It ends with this page's connection, up to a minute after the page closes.");
+  await view.says("Shell open. It ends when the app detects this page's disconnection.");
   assert.deepEqual(await shells(), [{lines: [], running: true}]);
 
   await shells({says: "welcome\r\n<img src=x onerror=alert(1)>\r\n"});
@@ -150,7 +150,7 @@ test("a shell opens and takes each line only by its review, by keyboard", {timeo
   await view.output.getByText(/\[host shell exited \(code 0\)\]/).waitFor();
   assert.match(await view.output.textContent(), /^welcome\n<img src=x onerror=alert\(1\)>\n\[rate limited\]\n/);
   assert.equal(await view.output.locator("*").count(), 0);
-  await view.says("Shell open. It ends with this page's connection, up to a minute after the page closes.");
+  await view.says("Shell open. It ends when the app detects this page's disconnection.");
   assert.ok(await view.input.isEnabled());
 
   await view.input.focus();
@@ -202,7 +202,7 @@ test("a shell opens and takes each line only by its review, by keyboard", {timeo
   async function openAgain() {
     await view.button("Open shell · ADMIN").click();
     await view.answer("Confirm").click();
-    await view.says("Shell open. It ends with this page's connection, up to a minute after the page closes.");
+    await view.says("Shell open. It ends when the app detects this page's disconnection.");
     assert.equal(await view.output.textContent(), "");
   }
 });
@@ -227,7 +227,7 @@ test("a lost connection drops the shell and its draft, and none opens by itself"
   assert.deepEqual(typed(await shells()), [[]]);
   await view.button("Open shell · ADMIN").click();
   await view.answer("Confirm").click();
-  await view.says("Shell open. It ends with this page's connection, up to a minute after the page closes.");
+  await view.says("Shell open. It ends when the app detects this page's disconnection.");
   assert.deepEqual((await shells()).map(process => process.running), [false, true]);
   // Leaving the page ends the shell, and the next page has none.
   await page.goto("/work/scan/hosts");
@@ -263,7 +263,7 @@ test("two tabs each hold their own shell, and a replaced one is ended", {timeout
   await two.dialog.getByText("The running shell is ended. A new one takes its place.").waitFor();
   await two.answer("Confirm").click();
   await until(async () => (await shells()).length === 3);
-  await two.says("Shell open. It ends with this page's connection, up to a minute after the page closes.");
+  await two.says("Shell open. It ends when the app detects this page's disconnection.");
   await until(async () => await two.input.inputValue() === "");
   assert.deepEqual((await shells()).map(process => process.running), [true, false, true]);
   // A write that may have gone says so.
@@ -288,7 +288,7 @@ test("Open waits for its shell, so a second press cannot lose one", {timeout: 18
   assert.equal((await shells()).length, 1);
   assert.ok(await view.button("Open shell · ADMIN").isDisabled());
   await shells({holds: false});
-  await view.says("Shell open. It ends with this page's connection, up to a minute after the page closes.");
+  await view.says("Shell open. It ends when the app detects this page's disconnection.");
   await view.input.fill("for the first shell");
   await view.button("Run · ADMIN").click();
   await view.answer("Confirm").click();
@@ -379,7 +379,7 @@ test("a tap opens the shell and sends a line at 390 pixels, on a running clock",
   await view.says("No shell open.");
   await view.button("Open shell · ADMIN").tap();
   await view.answer("Confirm").tap();
-  await view.says("Shell open. It ends with this page's connection, up to a minute after the page closes.");
+  await view.says("Shell open. It ends when the app detects this page's disconnection.");
   for (const line of ["one", "two", "three"]) {
     await view.input.tap();
     await view.input.fill(line);
@@ -402,6 +402,46 @@ test("a tap opens the shell and sends a line at 390 pixels, on a running clock",
     document.documentElement.scrollWidth <= innerWidth]);
   assert.deepEqual(wide, [true, true]);
   assert.deepEqual(errors, []);
+});
+
+test("the older page has one shell for each connection", {timeout: 180000}, async t => {
+  const {page, shells} = await open(t);
+  await page.goto("/reform?workspace=legacy");
+  await page.getByRole("button", {name: "Accept", exact: true}).click();
+  await page.locator("#railtab-terminal").click();
+  await page.getByRole("button", {name: /Local \(host shell\)/}).click();
+  const line = page.getByRole("textbox", {name: "Host command"});
+  const output = page.getByLabel("Host shell output");
+  const reopen = page.getByRole("button", {name: "Reopen shell"});
+  const run = async text => { await line.fill(text); await line.press("Enter"); };
+  const typed = text => until(async () => (await shells({typed: true})).join("") === text);
+
+  await until(() => line.isEnabled());
+  await run("one");
+  await typed("one\n");
+  await shells({says: "an answer"});
+  await output.getByText("an answer").waitFor();
+  await shells({drops: true});
+  await page.getByText("Local shell session ended.").waitFor();
+  await until(() => reopen.isEnabled(), 30);
+  await reopen.click();
+  await until(() => line.isEnabled());
+  await run("two");
+  await typed("one\ntwo\n");
+
+  await shells({leaves: 0});
+  await output.getByText("[host shell exited (code 0)]").waitFor();
+  await run("three");
+  await output.getByText("[host shell not open]").waitFor();
+  assert.ok(await reopen.isHidden(), "nothing offers a second shell on this connection");
+  assert.deepEqual(await shells({typed: true}), ["one\n", "two\n"]);
+
+  await page.reload();
+  await page.locator("#railtab-terminal").click();
+  await page.getByRole("button", {name: /Local \(host shell\)/}).click();
+  await until(() => line.isEnabled());
+  await run("four");
+  await typed("one\ntwo\nfour\n");
 });
 
 test("an app without the shell says how to turn it on", {timeout: 120000}, async t => {
