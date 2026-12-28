@@ -25,7 +25,7 @@ const said = (port = 'COM3', words = WORDS) => ({ port, words });
 // A page with stand-ins for its elements. `server.state` is what /api/safety-state answers, or
 // an Error for a read that fails.
 function page({ state, devices = [], selected = 'COM3', unlock = [] } = {}) {
-  const elements = {}, markup = [];
+  const elements = {}, markup = [], posts = [];
   const element = id => (elements[id] = elements[id] || {
     id, hidden: true, textContent: '', value: '', listeners: {},
     set innerHTML(value) { markup.push([id, value]); },
@@ -37,11 +37,12 @@ function page({ state, devices = [], selected = 'COM3', unlock = [] } = {}) {
     selectedPort: selected,
     lastDevices: devices,
     safetyState: { gates: [] },
+    window: { confirm: () => true },
     refreshArmed: () => {},
     refreshDevices: () => Promise.resolve(),
     setDevMsg: () => {},
     getJSON: () => server.state instanceof Error ? Promise.reject(server.state) : Promise.resolve(server.state),
-    postForAnswer: () => Promise.resolve(unlock.shift()),
+    postForAnswer: () => { posts.push(true); return Promise.resolve(unlock.shift()); },
   });
   context.ctx = context;
   vm.runInContext(source.slice(start, end), context);
@@ -49,12 +50,13 @@ function page({ state, devices = [], selected = 'COM3', unlock = [] } = {}) {
     element('gate-password').value = password;
     element('gate-panel').listeners.submit({ preventDefault() {} });
   };
-  return { context, element, server, submit, markup };
+  return { context, element, server, submit, markup, posts };
 }
 const line = p => [p.element('unlock-not-known').hidden, p.element('unlock-not-known').textContent];
 
 test('the warning an unlock may have counted is still readable after the gate panel goes', async () => {
-  const p = page({ state: { gates: [waiting] }, devices: [{ port: 'COM3', connected: true, port_state: 'gated' }],
+  const p = page({ state: { gates: [waiting], standings: { COM3: 'as shown' } },
+    devices: [{ port: 'COM3', connected: true, port_state: 'gated' }],
     unlock: [{ ok: false, status: 502, data: { status: 'unknown', error: WORDS } }] });
   await p.context.refreshSafetyState();
   p.server.state = { gates: [], unlocks_not_known: [said()] };
@@ -62,6 +64,7 @@ test('the warning an unlock may have counted is still readable after the gate pa
 
   p.submit('hunter2');
   await settle();
+  assert.equal(p.posts.length, 1);
 
   assert.equal(p.element('gate-panel').hidden, true);
   assert.deepEqual(line(p), [false, 'COM3 · Disconnected at last read\n' + WORDS]);
@@ -69,13 +72,14 @@ test('the warning an unlock may have counted is still readable after the gate pa
 });
 
 test('while the words cannot be read from the server they stay in the panel', async () => {
-  const p = page({ state: { gates: [waiting] },
+  const p = page({ state: { gates: [waiting], standings: { COM3: 'as shown' } },
     unlock: [{ ok: false, status: 502, data: { status: 'unknown', error: WORDS } }] });
   await p.context.refreshSafetyState();
   p.server.state = new Error('the read failed');
 
   p.submit('hunter2');
   await settle();
+  assert.equal(p.posts.length, 1);
 
   assert.equal(p.element('gate-panel').hidden, false);
   assert.equal(p.element('gate-status').textContent, WORDS);
