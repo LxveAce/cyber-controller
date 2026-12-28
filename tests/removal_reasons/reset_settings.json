@@ -1,0 +1,9 @@
+{
+  "src/ui/web/workspace/handlers/reset_settings.py": {
+    "<module>": {
+      "reason": "WORKING_STATE",
+      "counts": {"maxlen": 1},
+      "why": "Forgetting the oldest document and revision only affects the wording of a refusal. The dispatcher still checks the confirmation and the saved settings stay intact."
+    }
+  }
+}
