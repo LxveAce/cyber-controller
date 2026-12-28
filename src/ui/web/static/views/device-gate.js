@@ -76,6 +76,11 @@ window.CCViews["device-gate"] = function (ctx) {
       line.textContent = visible ? work.words : "";
     });
   }
+  function attemptsText(gate) {
+    return Number.isSafeInteger(gate.attempts_left) ?
+      (gate.relay ? "The port printed " : "The firmware reports ") + gate.attempts_left +
+      (gate.attempts_left === 1 ? " attempt" : " attempts") + " left." : "";
+  }
   function renderGatePanel() {
     if (!gatePanel) return;
     var gate = ctx.selectedPort ? gateFor(ctx.selectedPort) : null;
@@ -104,9 +109,7 @@ window.CCViews["device-gate"] = function (ctx) {
     if (asked) document.getElementById("gate-password").value = "";
     document.getElementById("gate-prompt").textContent =
       [gate.prompt, gate.notice].filter(Boolean).join("\n") || "(the board printed no prompt text)";
-    document.getElementById("gate-attempts").textContent = Number.isSafeInteger(gate.attempts_left) ?
-      (gate.relay ? "The port printed " : "The firmware reports ") + gate.attempts_left +
-      (gate.attempts_left === 1 ? " attempt" : " attempts") + " left." : "";
+    document.getElementById("gate-attempts").textContent = attemptsText(gate);
   }
   // The device list only flags the port. Use the safety state for
   // the connection text because a possible gate or one still missing
@@ -216,8 +219,22 @@ window.CCViews["device-gate"] = function (ctx) {
     var port = ctx.selectedPort, password = field.value;
     field.value = "";
     if (!port || !password) { status.textContent = "Type the board's password first."; return; }
+    // The server sends a password only to the gate as it stood in this review. Any page's
+    // unlock, a new prompt or another connection ends it.
+    var gate = gateFor(port), reviewed = (safetyState.standings || {})[port];
+    if (!gate || !reviewed) {
+      status.textContent = "The app has not read how this gate stands. Nothing was sent. Try again.";
+      refreshSafetyState();
+      return;
+    }
+    if (!window.confirm("Send this password once to " + port + "?\n\n" +
+        (attemptsText(gate) || "The board has not said how many attempts are left. This may be the last.") +
+        " Wrong attempts can make the firmware wipe the board." + (gate.why ? "\n\n" + gate.why : ""))) {
+      status.textContent = "Cancelled. Nothing was sent.";
+      return;
+    }
     status.textContent = "Sending the unlock to " + port + "…";
-    ctx.postForAnswer("/api/device/gate-unlock", { port: port, password: password }).then(function (res) {
+    ctx.postForAnswer("/api/device/gate-unlock", { port: port, password: password, reviewed: reviewed }).then(function (res) {
       var answer = res.data || {};
       var unlocked = res.ok && answer.unlocked === true;
       var outcome = !res.ok ? answer.error || "The unlock could not be sent." :

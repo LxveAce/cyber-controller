@@ -19,11 +19,14 @@ const CONFIRM = "suicide-gate: `wipe` requires the password to authenticate. ent
 const waiting = { port: 'COM7', prompt: PROMPT, notice: '', attempts_left: null, erase_asked: false };
 const asking = { port: 'COM7', prompt: PROMPT, notice: CONFIRM, attempts_left: null, erase_asked: true };
 
+const standing = gate => 'as ' + gate.port + ' showed ' + gate.attempts_left;
+
 function page({ gates = [], unlock = [] } = {}) {
   const elements = {};
   const element = id => (elements[id] = elements[id] || { id, hidden: true, textContent: '', value: '', listeners: {},
     addEventListener(type, fn) { this.listeners[type] = fn; } });
-  const posts = [], messages = [], stateReplies = [], deviceRefreshes = [];
+  const posts = [], messages = [], stateReplies = [], deviceRefreshes = [], asked = [];
+  const answer = { confirm: true };
   const serverGates = { current: gates };
   const context = vm.createContext({
     Number, Array,
@@ -33,7 +36,9 @@ function page({ gates = [], unlock = [] } = {}) {
     refreshArmed: () => {},
     refreshDevices: () => { deviceRefreshes.push(true); return Promise.resolve(); },
     setDevMsg: text => messages.push(text),
-    getJSON: url => { stateReplies.push(url); return Promise.resolve({ gates: serverGates.current }); },
+    window: { confirm: text => { asked.push(text); return answer.confirm; } },
+    getJSON: url => { stateReplies.push(url); return Promise.resolve({ gates: serverGates.current,
+      standings: Object.fromEntries(serverGates.current.map(gate => [gate.port, standing(gate)])) }); },
     postForAnswer: (url, body) => { posts.push({ url, body }); return Promise.resolve(unlock.shift()); },
   });
   context.ctx = context;
@@ -44,7 +49,7 @@ function page({ gates = [], unlock = [] } = {}) {
     element('gate-panel').listeners.submit({ preventDefault() { prevented = true; } });
     return prevented;
   };
-  return { context, element, posts, messages, serverGates, submit, stateReplies, deviceRefreshes };
+  return { context, element, posts, messages, serverGates, submit, stateReplies, deviceRefreshes, asked, answer };
 }
 
 test('the panel is hidden until the selected port is gated', async () => {
@@ -79,11 +84,54 @@ test('unlock sends the password once, clears the field, and reports success outs
   assert.equal(p.submit('hunter2'), true);
   assert.equal(p.element('gate-password').value, '');
   await settle();
-  assert.deepEqual(plain(p.posts), [{ url: '/api/device/gate-unlock', body: { port: 'COM7', password: 'hunter2' } }]);
+  assert.deepEqual(plain(p.posts), [{ url: '/api/device/gate-unlock', body: { port: 'COM7', password: 'hunter2',
+    reviewed: 'as COM7 showed null' } }]);
   assert.deepEqual(p.messages, ['unlocked COM7. Press Identify to find out what it runs.']);
   assert.equal(p.element('gate-panel').hidden, true);
   assert.equal(p.element('gate-status').textContent, '');
   assert.equal(p.deviceRefreshes.length, 1, 'the connection line and Identify do not wait for the poll');
+});
+
+test('an unlock is reviewed with the attempts left, and a cancelled one sends nothing', async () => {
+  const p = page({ gates: [{ ...waiting, attempts_left: 1 }] });
+  await p.context.refreshSafetyState();
+  p.answer.confirm = false;
+  p.submit('hunter2');
+  await settle();
+  assert.equal(p.asked.length, 1);
+  assert.match(p.asked[0], /^Send this password once to COM7\?/);
+  assert.match(p.asked[0], /The firmware reports 1 attempt left\./);
+  assert.match(p.asked[0], /wipe the board/);
+  assert.equal(p.asked[0].includes('hunter2'), false);
+  assert.deepEqual(p.posts, []);
+  assert.equal(p.element('gate-password').value, '');
+  assert.equal(p.element('gate-status').textContent, 'Cancelled. Nothing was sent.');
+});
+
+test('a review without a count says that the next attempt may be the last', async () => {
+  const p = page({ gates: [{ ...waiting, why: 'A device nearby may have written it.' }],
+    unlock: [{ ok: true, status: 200, data: { status: 'refused', unlocked: false } }] });
+  await p.context.refreshSafetyState();
+  p.submit('hunter2');
+  await settle();
+  assert.match(p.asked[0], /has not said how many attempts are left\. This may be the last\./);
+  assert.match(p.asked[0], /A device nearby may have written it\./);
+  assert.equal(p.posts.length, 1);
+});
+
+test('nothing is sent for a gate whose state could not be read', async () => {
+  const p = page({ gates: [waiting] });
+  await p.context.refreshSafetyState();
+  const read = p.context.getJSON;
+  p.context.getJSON = () => Promise.reject(new Error('gone'));
+  await p.context.refreshSafetyState();
+  p.context.getJSON = read;
+  p.submit('hunter2');
+  await settle();
+  assert.deepEqual([p.asked, p.posts], [[], []]);
+  assert.match(p.element('gate-status').textContent, /Nothing was sent\. Try again\./);
+  p.submit('hunter2');
+  assert.equal(p.asked.length, 1, 'the state was read again');
 });
 
 test('a refused unlock says so and keeps the panel with the new attempt count', async () => {

@@ -257,7 +257,8 @@ def test_a_request_held_after_its_write_broke_does_not_bring_back_words_a_later_
                 session.update(authenticated=True, csrf="tok",
                                cred_gen=rig.app.extensions["cc_web_credentials"].generation)
             return client.post("/api/device/gate-unlock",
-                               json={"port": "COM3", "password": "first"},
+                               json={"port": "COM3", "password": "first",
+                                     "reviewed": rig.dm.gate_standing("COM3")},
                                headers={"X-CSRF-Token": "tok"}).status_code
 
     earlier, came_to = _in_a_thread(broken_request)

@@ -85,7 +85,7 @@ def _connects(rig, *prints):
 def _unanswered(rig):
     """A person's unlock of the board at its prompt, which the board does not answer."""
     conn = _connects(rig, PROMPT_LINE)
-    answer = rig.post("/api/device/gate-unlock", {"port": PORT, "password": SECRET})
+    answer = rig.unlock(PORT, SECRET)
     assert (answer.status_code, answer.get_json()["status"]) == (200, "no-answer")
     assert conn.wire == [f"unlock {SECRET}\n"]
     return conn

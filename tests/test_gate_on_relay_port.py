@@ -135,7 +135,8 @@ def test_a_printed_answer_after_the_persons_unlock_is_not_proof(page, monkeypatc
 
     monkeypatch.setattr(port, "write", answered)
     response = client.post("/api/device/gate-unlock",
-                           json={"port": "COM9", "password": "hunter2"}, headers=HDR)
+                           json={"port": "COM9", "password": "hunter2",
+                                 "reviewed": dm.gate_standing("COM9")}, headers=HDR)
     body = response.get_json()
 
     assert response.status_code == 200
@@ -168,7 +169,8 @@ def test_an_erase_question_printed_on_a_node_port_blocks_an_unlock(page):
     printed(port, PROMPT, "suicide-gate: `wipe` requires the password")
 
     response = client.post("/api/device/gate-unlock",
-                           json={"port": "COM9", "password": "hunter2"}, headers=HDR)
+                           json={"port": "COM9", "password": "hunter2",
+                                 "reviewed": dm.gate_standing("COM9")}, headers=HDR)
 
     assert response.status_code == 409
     assert dm.gate("COM9").erase_asked is True

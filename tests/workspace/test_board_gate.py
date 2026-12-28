@@ -370,12 +370,17 @@ def test_a_second_password_while_the_first_is_answered_is_not_sent(desk):
     assert answers[0].state == "done" and conn.written == ["unlock first\n"]
 
 
-def older(desk, password, port="COM7"):
-    """An unlock from an older page, which reviews nothing."""
+def standing(desk, port="COM7"):
+    """What the older device view reads of the gate it shows."""
+    return desk.client.get("/api/safety-state").json["standings"][port]
+
+
+def older(desk, password, port="COM7", **reviewed):
+    """An unlock from the older device view."""
     with desk.client.session_transaction() as kept:
         token = kept["csrf"]
-    return desk.client.post("/api/device/gate-unlock", json={"port": port, "password": password},
-                            headers={"X-CSRF-Token": token})
+    return desk.client.post("/api/device/gate-unlock", headers={"X-CSRF-Token": token},
+                            json={"port": port, "password": password, **reviewed})
 
 
 def before_the_route(desk, change):
@@ -388,11 +393,30 @@ def before_the_route(desk, change):
     return patch.object(board_gate, "_ask", late)
 
 
+def test_no_web_unlock_goes_out_without_the_gate_it_was_reviewed_on(desk):
+    conn = desk.plug(max_attempts=9)
+    desk.page()
+    for none in ({}, {"reviewed": None}, {"reviewed": ""}, {"reviewed": 5}):
+        bare = older(desk, "hunter2", **none)
+        assert bare.status_code == 400 and "Nothing was sent" in bare.json["error"], none
+
+    shown = standing(desk)
+    assert older(desk, "wrong", reviewed=shown).json["status"] == "refused"
+    assert older(desk, "wrong", reviewed=shown).status_code == 409
+    assert conn.board.attempts_spent == 1 and len(conn.written) == 1
+
+    shown = standing(desk)
+    late = desk.replug()
+    assert older(desk, "hunter2", reviewed=shown).status_code == 409
+    assert late.written == []
+    assert older(desk, "hunter2", reviewed=standing(desk)).json["unlocked"] is True
+
+
 def test_an_older_page_that_used_a_try_ends_the_review_at_the_write(desk):
     conn = desk.plug(max_attempts=2)
     page = desk.page()
     offer = row(page)["unlock"]
-    with before_the_route(desk, lambda: older(desk, "older")):
+    with before_the_route(desk, lambda: older(desk, "older", reviewed=standing(desk))):
         late = page.send(offer, password="wrong too")
     assert late.state == "refused" and "Nothing was sent" in late.reason, late
     assert conn.written == ["unlock older\n"] and not conn.board.erased
@@ -767,7 +791,14 @@ def test_the_stop_column_is_what_stop_all_sends_through_a_node(desk):
     assert ("STOP ALL sends nothing through node:5. The board behind it may still be transmitting: "
             "stop it at the board itself.") in rows(page, "openSaid")
     # The one line that leaves goes to node 6, sealed, over the port of its gateway.
-    assert [len(sent) for sent in stop_all(desk).values()] == [1]
+    sealed, write = [], NodeLink.write
+
+    def heard(link, line):
+        sealed.append((link.port, line))
+        write(link, line)
+    with patch.object(NodeLink, "write", heard):
+        assert [len(sent) for sent in stop_all(desk).values()] == [1]
+    assert sealed == [("node:6", "stopscan")]
 
 
 def test_only_an_operator_is_offered_a_name(desk):

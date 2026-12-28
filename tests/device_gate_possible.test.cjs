@@ -41,6 +41,7 @@ function page({ state, devices = [], selected = 'COM3', answers = [] } = {}) {
     selectedPort: selected,
     lastDevices: devices,
     safetyState: { gates: [] },
+    window: { confirm: () => true },
     refreshArmed() {},
     refreshDevices: () => Promise.resolve(),
     setDevMsg: (text, isError) => messages.push([text, !!isError]),
@@ -163,7 +164,7 @@ test('a port name with markup in it is shown as its characters on the button', a
 });
 
 test('an unanswered unlock whose gate went with the connection is said outside the card', async () => {
-  const p = page({ state: { gates: [prompt] }, devices: [gated],
+  const p = page({ state: { gates: [prompt], standings: { COM3: 'as shown' } }, devices: [gated],
     answers: [{ ok: true, status: 200, data: { status: 'no-answer', unlocked: false, gate: null } }] });
   await p.context.refreshSafetyState();
   p.server.state = { gates: [], unlocks_not_known: [kept()] };
@@ -176,7 +177,7 @@ test('an unanswered unlock whose gate went with the connection is said outside t
 });
 
 test('an unanswered unlock whose gate still shows is said in the card', async () => {
-  const p = page({ state: { gates: [prompt] }, devices: [gated],
+  const p = page({ state: { gates: [prompt], standings: { COM3: 'as shown' } }, devices: [gated],
     answers: [{ ok: true, status: 200, data: { status: 'no-answer', unlocked: false, gate: prompt } }] });
   await p.context.refreshSafetyState();
   p.element('gate-password').value = 'hunter2';

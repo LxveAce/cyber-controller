@@ -484,8 +484,7 @@ class Evidence:
         self.page.has("gate-password", "input")
         _route(self.app, "/api/device/gate-unlock", "POST")
         rig = self._gate()
-        answer = rig.post("/api/device/gate-unlock",
-                          {"port": "FAKE-GATE-PORT", "password": "guide-secret"})
+        answer = rig.unlock("FAKE-GATE-PORT", "guide-secret")
         assert answer.status_code == 200
         assert rig.conns["FAKE-GATE-PORT"].wire == ["unlock guide-secret\n"]
         assert "guide-secret" not in answer.get_data(as_text=True)

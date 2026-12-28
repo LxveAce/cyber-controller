@@ -593,7 +593,7 @@ def test_the_body_of_a_gate_in_doubt_that_refused_an_unlock_says_the_attempts_le
     conn = _gate_board(rig, monkeypatch)
     in_doubt_before = rig.dm.gate("COM7").doubt
 
-    body = rig.post("/api/device/gate-unlock", {"port": "COM7", "password": "guess"}).get_json()
+    body = rig.unlock("COM7", "guess").get_json()
 
     assert in_doubt_before == ("its scan",)
     assert body["status"] == "refused"

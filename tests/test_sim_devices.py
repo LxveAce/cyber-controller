@@ -710,9 +710,14 @@ def test_the_app_unlocks_a_gate_and_reaches_the_marauder_behind_it(workspace):
     post("/api/connect", {"port": "SIM1"})
     conns["SIM1"].power_on()
 
-    assert post("/api/device/gate-unlock", {"port": "SIM1", "password": "nope"}).get_json()[
+    def unlock(password):
+        reviewed = client.get("/api/safety-state").get_json()["standings"]["SIM1"]
+        return post("/api/device/gate-unlock",
+                    {"port": "SIM1", "password": password, "reviewed": reviewed})
+
+    assert unlock("nope").get_json()[
         "status"] == "refused"
-    assert post("/api/device/gate-unlock", {"port": "SIM1", "password": "sm_secret"}).get_json()[
+    assert unlock("sm_secret").get_json()[
         "unlocked"] is True
     assert post("/api/device/identify", {"port": "SIM1"}).get_json()["identified"] is True
     post("/api/command", {"port": "SIM1", "command": "scanall"})

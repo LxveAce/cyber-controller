@@ -243,7 +243,8 @@ def test_an_unlock_goes_to_no_gate_the_app_has_read_no_prompt_of(rig, make, refu
     make(rig.dm, conn, "COM7")
 
     answer = rig.post("/api/device/gate-unlock",
-                      {"port": "COM7", "password": SECRET, "confirm": True, "force": True})
+                      {"port": "COM7", "password": SECRET, "confirm": True, "force": True,
+                       "reviewed": rig.dm.gate_standing("COM7")})
 
     assert (answer.status_code, answer.get_json()) == (409, {"error": refused.format(port="COM7")})
     assert conn.wire == []

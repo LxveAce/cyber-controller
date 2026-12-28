@@ -4063,8 +4063,9 @@ def create_app(
         A write that began and then failed, or a whole line whose answer the app failed to read,
         is ``unknown``, 502: the gate may have counted it, and the safety state says so for the
         port, as the device manager keeps it, until the board answers an unlock of it.
-        A caller that showed a person the gate sends its ``reviewed`` standing: once the gate is
-        no longer as it was then, nothing is sent, 409.
+        ``reviewed`` is the gate's standing a person was shown, from ``standings`` of the safety
+        state. Without one nothing is sent, 400, and nothing once the gate no longer stands so,
+        409: the try a password can cost may have become the last.
         An unlock the board does not answer is ``no-answer``, and the safety state says it too
         once its connection ends before the board has answered."""
         if not cmd_limiter.allow(_client_ip()):
@@ -4076,14 +4077,16 @@ def create_app(
             return jsonify({"error": "port and password are required"}), 400
         if len(password) > _MAX_COMMAND_LEN:
             return jsonify({"error": "password too long"}), 400
-        reviewed = data.get("reviewed")
-        if reviewed is not None and not isinstance(reviewed, str):
-            return jsonify({"error": "reviewed must be text"}), 400
         if not _known_port(port):
             return jsonify({"error": f"Unknown/unregistered port: {port}"}), 400
         if flash_engine.is_port_busy(port):
             return jsonify({"error": flash_engine.busy_words(
                 port, f"Port {port} is busy with a flash operation")}), 409
+        reviewed = data.get("reviewed")
+        if not isinstance(reviewed, str) or not reviewed:
+            return jsonify({"error": "This unlock does not say which state of the gate was "
+                                     "reviewed. Nothing was sent. Reload the page and review "
+                                     "it again."}), 400
         from src.core.deadman_auth import UNLOCKED
 
         try:
@@ -4138,11 +4141,15 @@ def create_app(
         ``unlocks_not_known`` each port whose last unlock may have reached its gate and counted,
         or was not answered before its connection ended, with what a person is told, whether
         or not the port is connected or gated now. ``can_dismiss`` marks the one a person can
-        put aside."""
+        put aside. ``standings`` names how each of ``gates`` stands, for an unlock to say what
+        it was reviewed on."""
         return jsonify(safety_state())
 
     def safety_state():
         armed_rules = _armed_rules()
+        # Read before the gates: a gate that moves between the two then ends the review.
+        standings = {d.port: device_manager.gate_standing(d.port)
+                     for d in device_manager.list_devices()}
         gates = [gate for gate in (_gate_body(d.port) for d in device_manager.list_devices())
                  if gate is not None]
         boards = _lamp_boards()
@@ -4150,6 +4157,8 @@ def create_app(
         armed = (bool(armed_rules) or any(b["state"] == "armed" for b in boards["armed_boards"])
                  or bool(boards["still_running"]) or not sure)
         return {"armed": armed, "sure": sure, "armed_rules": armed_rules, "gates": gates,
+                        "standings": {gate["port"]: standings.get(gate["port"], "")
+                                      for gate in gates},
                         "unlocks_not_known": [
                             {"port": port, "words": _unlock_words(port, how),
                              **({"can_dismiss": True}

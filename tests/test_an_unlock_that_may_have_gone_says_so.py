@@ -68,7 +68,7 @@ def _refused_before_a_byte(conn):
 
 
 def _unlock(rig, password, port="COM3"):
-    return rig.post("/api/device/gate-unlock", {"port": port, "password": password})
+    return rig.unlock(port, password)
 
 
 def _records(rig, action="gate_unlock"):

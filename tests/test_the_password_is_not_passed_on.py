@@ -208,7 +208,7 @@ def test_gate_notice_does_not_return_password_from_safety_state(marauder, monkey
         cookie["csrf"] = "tok"
     unlock_response = client.post(
         "/api/device/gate-unlock",
-        json={"port": "COM7", "password": PASSWORD},
+        json={"port": "COM7", "password": PASSWORD, "reviewed": dm.gate_standing("COM7")},
         headers={"X-CSRF-Token": "tok"},
     )
     assert port.wait_read_out()
