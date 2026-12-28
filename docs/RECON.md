@@ -216,9 +216,9 @@ it could read.
 | --- | --- | --- |
 | File import | Recon offers **Import Nmap XML**. The older importer has no separate workspace control. | The limit is 64 MiB. The original XML can contain passwords, even when the page hides them. |
 | Device catalog | **Inventory** shows hosts and sightings from saved scans. | The bundled device catalog is empty. A link between sightings and hosts does not verify a device's identity. |
-| Local capture files | **CRACK** lists saved captures. Only the older Qt **Crack Lab** has a capture file picker. | The app accepts requests to use a local capture file only from this computer. Each run requires confirmation that you own the network or have explicit permission to test it. |
-| BlueJammer-V2 RF controls | The dedicated panel appears only in the older Qt interface. | The panel requires confirmation that you own the hardware and have an authorized, RF-shielded enclosure. |
-| Tool console | The dedicated tool console remains in the older Qt interface. **TERMINAL** offers serial terminals and an optional **Local (host shell)**. | The Qt tool console runs only known tools. The host shell runs general commands on this computer. It is off by default and available only for local connections. |
+| Local capture files | **CRACK** lists saved captures. Cracking any other capture file on this computer is not in the workspace yet. | Each run requires confirmation that you own the network or have explicit permission to test it. |
+| BlueJammer-V2 RF controls | The controls are not in the workspace yet. | Operating an RF jammer is illegal on air (47 U.S.C. §333). |
+| Tool console | A tool console is not in the workspace yet. **TERMINAL** offers serial terminals and an optional **Local (host shell)**. | The host shell runs general commands on this computer. It is off by default and available only for local connections. |
 
 ## Signal and radio features
 

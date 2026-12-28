@@ -128,7 +128,7 @@ Crack contains saved captures and offline password recovery tools. Use only data
 
 ### BlueJammer-V2 warning
 
-Operating an RF jammer is illegal on air (47 U.S.C. §333). Restrict study to an authorized, RF-shielded enclosure. Cyber Controller supplies no jammer control frames. The older Qt control panel and its device web link are absent from this workspace. Do not depend on a software stop. Disconnect power if needed.
+Operating an RF jammer is illegal on air (47 U.S.C. §333). Restrict study to an authorized, RF-shielded enclosure. Cyber Controller supplies no jammer control frames. BlueJammer-V2 controls are not in the workspace yet. Do not depend on a software stop. Disconnect power if needed.
 
 ## Check the activity log
 
