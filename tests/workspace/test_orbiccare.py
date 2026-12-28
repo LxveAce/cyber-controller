@@ -28,31 +28,53 @@ def ndjson(*rows):
     return "\n".join(row if isinstance(row, str) else json.dumps(row) for row in rows).encode()
 
 
+# The shapes are those EFForg/rayhunter v0.13.0 serializes: SystemStats and ManifestStats in
+# daemon/src/stats.rs, ManifestEntry in qmdl_store.rs, AnalysisStatus in analysis.rs, and
+# ReportMetadata and AnalysisRow in lib/src/analysis/analyzer.rs.
+OLD, DONE, LIVE = "1767225600", "1767232800", "1767240000"
+RUNTIME = {"rayhunter_version": "0.13.0", "system_os": "Linux 3.18.48", "arch": "armv7l"}
+
+
+def row(*events, skipped=None):
+    return {"packet_timestamp": "2026-01-01T02:01:00.123+00:00", "skipped_message_reason": skipped,
+            "events": list(events)}
+
+
 def observation(level):
-    return {"packet_timestamp": "2026-01-01T00:01:00Z",
-            "events": [{"event_type": level, "message": "private-observation"}]}
+    return {"event_type": level, "message": "private-observation (packet 7)"}
 
 
-HEADER = {"report_version": 2, "analyzers": [{"name": "<b>cell</b>"}]}
-FULL = ndjson(HEADER, observation("High"), observation("Low"), {"skipped_message_reason": "x"})
+HEADER = {"analyzers": [{"name": "<b>cell</b>", "description": "Test", "version": 1},
+                        {"name": "No NAS Messages", "description": "Test", "version": 1}],
+          "rayhunter": RUNTIME, "report_version": 2}
+FULL = ndjson(HEADER, row(observation("High"), None), row(observation("Low"), None),
+              row(None, None, skipped="Unsupported"))
+
+
+def entry(name, start, end, size):
+    return {"name": name, "start_time": start, "last_message_time": end, "qmdl_size_bytes": size,
+            **RUNTIME, "stop_reason": None, "upload_time": None, "gps_mode": "Disabled",
+            "compressed": True}
 
 
 def replies():
     return {
         "/api/system-stats": {
-            "runtime_metadata": {"rayhunter_version": "0.12.0"},
-            "battery_status": {"level": 87, "is_plugged_in": True},
-            "disk_stats": {"available_size": "120M", "total_size": "200M"}},
+            "disk_stats": {"partition": "/data/rayhunter-data/qmdl", "total_size": "200.5M",
+                           "used_size": "80.1M", "available_size": "120.4M", "used_percent": "39%",
+                           "mounted_on": "/data/rayhunter-data/qmdl", "available_bytes": 126248550},
+            "memory_stats": {"total": "159.9M", "used": "149.1M", "free": "10.8M"},
+            "runtime_metadata": RUNTIME,
+            "battery_status": {"level": 75, "is_plugged_in": True}},
         "/api/qmdl-manifest": {
-            "entries": [
-                {"name": "100", "start_time": "2026-01-01T00:00:00+00:00",
-                 "last_message_time": "2026-01-01T01:00:00+00:00", "qmdl_size_bytes": 5},
-                {"name": "200", "start_time": "2026-01-01T02:00:00+00:00",
-                 "last_message_time": "2026-01-01T03:00:00+00:00", "qmdl_size_bytes": 9}],
-            "current_entry": {"name": "300", "start_time": "2026-01-01T04:00:00+00:00"}},
-        "/api/analysis": {"running": None, "queued": ["100"], "finished": []},
-        "/api/analysis-report/200": FULL,
-        "/api/analysis-report/300": ndjson(HEADER, "malformed", observation("Medium")),
+            "entries": [entry(OLD, "2026-01-01T00:00:00.123456789+00:00",
+                              "2026-01-01T01:00:00.123456789+00:00", 5),
+                        entry(DONE, "2026-01-01T02:00:00.123456789+00:00",
+                              "2026-01-01T03:00:00.123456789+00:00", 9)],
+            "current_entry": entry(LIVE, "2026-01-01T04:00:00.123456789+00:00", None, 0)},
+        "/api/analysis": {"queued": [OLD], "running": None, "finished": [DONE]},
+        "/api/analysis-report/" + DONE: FULL,
+        "/api/analysis-report/" + LIVE: ndjson(HEADER, "malformed", row(None, observation("Medium"))),
     }
 
 
@@ -155,7 +177,7 @@ def test_a_viewer_reads_but_cannot_install_or_open_the_dashboard(desk):
 def test_status_names_each_fact_apart(desk, op):
     found = read(desk, op)
     assert found["address"] == "192.168.1.1" and found["reach"] == "Answers"
-    assert found["service"] == "Running" and found["version"] == "0.12.0"
+    assert found["service"] == "Running" and found["version"] == "0.13.0"
     assert found["installer"] == "Ready on this computer"
     assert "No conflict found" in found["network"] and "does not prove" in found["note"]
     assert found["again"]["$offer"] == PREFIX + "refresh"
@@ -194,13 +216,13 @@ def test_a_failed_read_dates_the_last_sample_and_offers_nothing(desk):
 
 def test_live_view_lists_recordings_newest_first(desk):
     live = read(desk, "snapshot")
-    assert live["transport"] == "Answers" and live["recording"] == "300"
-    assert live["battery"] == "87%, plugged in" and live["storage"] == "120M free of 200M"
+    assert live["transport"] == "Answers" and live["recording"] == LIVE
+    assert live["battery"] == "75%, plugged in" and live["storage"] == "120.4M free of 200.5M"
     assert live["analysis"] == "Idle, 1 waiting" and "UTC" in live["read"]
     rows = live["recordings"]
     assert [(row["name"], row["status"]) for row in rows] == [
-        ("300", "Recording now"), ("200", "Finished"), ("100", "Finished")]
-    assert rows[0]["ended"] == "Still recording" and rows[0]["size"] is None
+        (LIVE, "Recording now"), (DONE, "Finished"), (OLD, "Finished")]
+    assert rows[0]["ended"] == "Still recording" and rows[0]["size"] == 0
     assert rows[1]["started"] == "2026-01-01 02:00:00 UTC" and rows[1]["size"] == 9
 
 
@@ -209,7 +231,7 @@ def test_missing_and_odd_live_facts_stay_unknown(desk):
     partial = read(desk, "snapshot")
     assert "Missing recording list" in partial["transport"]
     assert partial["recording"] == "Unknown" and partial["recordings"] == []
-    assert partial["battery"] == "87%, plugged in"
+    assert partial["battery"] == "75%, plugged in"
     desk.replies["/api/system-stats"] = {"battery_status": {"level": True}, "disk_stats": [1],
                                          "runtime_metadata": {"rayhunter_version": ["x"]}}
     desk.replies["/api/analysis"] = {}
@@ -233,9 +255,9 @@ def test_a_long_list_says_how_many_are_left_out(desk):
 def test_reports_show_counts_coverage_and_gaps_without_messages(desk):
     live, done, _ = read(desk, "snapshot")["recordings"]
     full = read(desk, done["report"])
-    assert full["coverage"] == "Complete" and full["recording"] == "200"
+    assert full["coverage"] == "Complete" and full["recording"] == DONE
     assert (full["high"], full["medium"], full["low"], full["skipped"], full["rows"]) == (1, 0, 1, 1, 3)
-    assert full["gaps"] == ["Nothing was recorded from 2026-01-01 01:00:00 UTC to 2026-01-01 02:00:00 UTC."]
+    assert full["gaps"] == ["The list has no recording from 2026-01-01 01:00:00 UTC to 2026-01-01 02:00:00 UTC."]
     assert "heuristic" in full["note"] and full["export"]["$offer"] == PREFIX + "export"
     partial = read(desk, live["report"])
     assert partial["coverage"].startswith("Incomplete") and partial["medium"] == 1
@@ -248,15 +270,42 @@ def test_export_is_escaped_redacted_and_carries_its_digest(desk):
     _, done, _ = read(desk, "snapshot")["recordings"]
     desk.asked.clear()
     made = read(desk, done["export"])
-    assert desk.asked == ["/api/qmdl-manifest", "/api/analysis-report/200", "/api/system-stats"]
+    assert desk.asked == ["/api/qmdl-manifest", "/api/analysis", "/api/analysis-report/" + DONE,
+                          "/api/system-stats"]
     text = made["file"]["html"]
-    assert made["file"]["name"] == "rayhunter-200.html"
+    assert made["file"]["name"] == f"rayhunter-{DONE}.html"
     assert made["file"]["digest"] in text and made["file"]["size"] == len(text.encode())
     assert html.escape("<b>cell</b>") in text and "<b>cell</b>" not in text
     assert "private-observation" not in text and "(redacted)" in text
     assert "Complete coverage" in made["outcome"]
     desk.audit.assert_any_call("rayhunter_export", workspace_command=PREFIX + "export",
                                scope="accessories", subjects=(), detailed=False)
+
+
+@pytest.mark.parametrize("state", [{"queued": [], "running": DONE, "finished": []},
+                                   {"queued": [DONE], "running": None, "finished": []}, None])
+def test_a_report_that_may_be_half_rebuilt_is_not_called_complete(desk, state):
+    _, done, _ = read(desk, "snapshot")["recordings"]
+    # The device empties the file and fills it again, so a short report still parses whole.
+    desk.replies["/api/analysis-report/" + DONE] = ndjson(HEADER)
+    if state is None:
+        del desk.replies["/api/analysis"]
+    else:
+        desk.replies["/api/analysis"] = state
+    found = read(desk, done["report"])
+    assert found["coverage"].startswith("Unknown" if state is None else "Not final")
+    assert found["high"] == 0 and found["export"] is None
+    made = read(desk, done["export"])
+    assert made["file"] is None and made["listed"] is True
+    assert made["outcome"].startswith("Nothing was exported.")
+
+
+def test_a_warning_on_a_skipped_packet_is_counted(desk):
+    _, done, _ = read(desk, "snapshot")["recordings"]
+    desk.replies["/api/analysis-report/" + DONE] = ndjson(
+        HEADER, row(None, observation("Medium"), skipped="Unsupported"))
+    found = read(desk, done["report"])
+    assert (found["medium"], found["skipped"], found["coverage"]) == (1, 1, "Complete")
 
 
 @pytest.mark.parametrize("op", ["report", "export"])
@@ -269,6 +318,7 @@ def test_a_recording_is_found_again_before_it_is_read(desk, op):
     assert not any("report/" in path for path in desk.asked)
 
     assert read(desk, older[op])["listed"] is True
+    desk.replies["/api/analysis"]["queued"] = []
     assert "No report arrived" in str(read(desk, older[op]))
 
     desk.replies["/api/qmdl-manifest"]["entries"][1]["start_time"] = "2027-01-01T00:00:00Z"

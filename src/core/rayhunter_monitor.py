@@ -2,7 +2,7 @@
 transport freshness, recording state and analysis warnings separate. Installation,
 configuration, recording, deletion and GPS injection belong elsewhere.
 
-EFForg/rayhunter v0.12.0 reports disk_stats, memory_stats, runtime_metadata (version, OS and
+EFForg/rayhunter v0.13.0 reports disk_stats, memory_stats, runtime_metadata (version, OS and
 architecture) and optional battery_status in system-stats. There is no CPU field.
 qmdl-manifest lists entries and a nullable current_entry for active recording, with name,
 times, QMDL size, stop reason and GPS mode. In analysis, running is one nullable reanalysis
@@ -38,7 +38,7 @@ DEFAULT_MAX_REPORT_BYTES = 8 * 1024 * 1024   # 8 MiB per report
 DEFAULT_MAX_LINE_BYTES = 256 * 1024          # 256 KiB per NDJSON line
 DEFAULT_MAX_EVENTS = 20_000                  # retained events cap
 
-#: The normalized report version this adapter understands (tagged v0.12.0 `REPORT_VERSION`).
+#: The normalized report version this adapter understands (v0.13.0 `REPORT_VERSION`).
 SUPPORTED_REPORT_VERSION = 2
 
 #: Where the Orbic can be: a private network, or a link-local one. Python's is_private also
@@ -132,9 +132,11 @@ def parse_analysis_report(
             continue
         total_rows += 1
         reason = obj.get("skipped_message_reason")
-        if isinstance(reason, str) and reason:
-            skipped += 1
+        was_skipped = isinstance(reason, str) and bool(reason)
+        skipped += was_skipped
+        if was_skipped and obj.get("events") is None:
             continue
+        # Since v0.13.0 an analyzer can warn on a packet that was skipped.
         ts = obj.get("packet_timestamp")   # optional; a missing timestamp stays None, never epoch
         raw_events = obj.get("events")
         if not isinstance(raw_events, list):

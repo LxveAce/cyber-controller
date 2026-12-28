@@ -357,7 +357,19 @@ def _picked(call, request):
 def _gap(older, entry):
     ended, started = _moment(older.get("last_message_time")), _moment(entry.get("start_time"))
     if ended and started and ended < started:
-        return f"Nothing was recorded from {_stamp(ended)} to {_stamp(started)}."
+        return f"The list has no recording from {_stamp(ended)} to {_stamp(started)}."
+    return ""
+
+
+def _unsettled(name):
+    """Why this report may be half written. A new analysis empties the file before it fills it, and
+    the device serves what is there, so a short report would otherwise look complete."""
+    state = rayhunter_monitor.fetch_json(ADDRESS, "/api/analysis")
+    if not isinstance(state, dict) or not {"running", "queued"} <= state.keys():
+        return "Unknown. The analysis state did not answer, so the report may be partial."
+    queued = state["queued"] if isinstance(state["queued"], list) else []
+    if name == state["running"] or name in queued:
+        return "Not final. A new analysis of this recording is waiting or running."
     return ""
 
 
@@ -370,6 +382,7 @@ def report(call, request: Pick) -> Report:
     parsed = None
     if isinstance(picked, Picked):
         name = picked.entry["name"]
+        unsettled = _unsettled(name)
         parsed = rayhunter_monitor.fetch_report(ADDRESS, name, manifest=picked.manifest)
     if parsed is None:
         listed = isinstance(picked, Picked)
@@ -382,10 +395,11 @@ def report(call, request: Pick) -> Report:
         gaps.append("The recording was still running, so the report is not final.")
     if picked.gap:
         gaps.append(picked.gap)
-    coverage = "Complete" if parsed["complete"] else "Incomplete. Counts cover only what was read."
+    coverage = unsettled or (
+        "Complete" if parsed["complete"] else "Incomplete. Counts cover only what was read.")
     return Report(True, name, _now(), coverage, levels["High"], levels["Medium"], levels["Low"],
                   counts["informational"], counts["skipped"], parsed["total_rows"], gaps, HEURISTIC,
-                  export.offer(label="Export HTML", key=request.key))
+                  None if unsettled else export.offer(label="Export HTML", key=request.key))
 
 
 @panel.query("accessories.orbic.export", label="Export HTML", menu=MENU, context=("document",))
@@ -394,6 +408,8 @@ def export(call, request: Pick) -> Export:
     if not isinstance(picked, Picked):
         return Export(False, "Nothing was exported. " + picked + " Choose Live view.", None)
     name = picked.entry["name"]
+    if unsettled := _unsettled(name):
+        return Export(True, "Nothing was exported. " + unsettled, None)
     parsed = rayhunter_monitor.fetch_report(ADDRESS, name, manifest=picked.manifest)
     if parsed is None:
         return Export(True, "Nothing was exported. " + NO_REPORT, None)

@@ -400,3 +400,21 @@ def test_live_reads_ask_the_three_endpoints_once(monkeypatch):
     assert [reply["path"] for reply in (stats, manifest, analysis)] == [path for _, path in asked]
     assert asked == [("192.168.1.1", path) for path in (
         "/api/system-stats", "/api/qmdl-manifest", "/api/analysis")]
+
+
+def test_a_skipped_packet_can_carry_a_warning():
+    """v0.13.0 writes a skipped row with one event slot for each analyzer (AnalysisRow in
+    lib/src/analysis/analyzer.rs). Its No NAS Messages analyzer warns on such rows."""
+    names = ("Null Cipher", "No NAS Messages")
+    rows = [
+        {"analyzers": [{"name": name, "description": "", "version": 1} for name in names],
+         "rayhunter": {"rayhunter_version": "0.13.0", "system_os": "Linux 3.18.48", "arch": "armv7l"},
+         "report_version": 2},
+        {"packet_timestamp": "2026-01-01T00:05:00+00:00", "skipped_message_reason": "Unsupported",
+         "events": [None, {"event_type": "Medium", "message": "No NAS messages (packet 3)"}]},
+        {"packet_timestamp": None, "skipped_message_reason": "Truncated", "events": []},
+    ]
+    parsed = rm.parse_analysis_report("\n".join(map(json.dumps, rows)).encode())
+    assert parsed["counts"]["by_level"]["Medium"] == parsed["counts"]["warnings"] == 1
+    assert parsed["counts"]["skipped"] == 2 and parsed["complete"]
+    assert parsed["events"][0]["analyzer"] == "No NAS Messages"

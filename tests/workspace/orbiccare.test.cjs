@@ -23,7 +23,7 @@ test("Orbic checks, reports and installation, with touch and keyboard", async t 
 
     await action("status").tap();
     await result("status").getByText("Running", {exact: true}).waitFor();
-    assert.match(await result("status").innerText(), /192\.168\.1\.1[\s\S]*No conflict found[\s\S]*Answers[\s\S]*0\.12\.0/);
+    assert.match(await result("status").innerText(), /192\.168\.1\.1[\s\S]*No conflict found[\s\S]*Answers[\s\S]*0\.13\.0/);
     await tell("conflict");
     await action("refresh").tap();
     await result("refresh").getByText(/Conflict\. Home Ethernet/).waitFor();
@@ -54,7 +54,7 @@ test("Orbic checks, reports and installation, with touch and keyboard", async t 
 
     await rows.nth(1).locator('[data-command="' + id("report") + '"]').tap();
     await result("report").getByText("Complete", {exact: true}).waitFor();
-    assert.match(await result("report").innerText(), /High\s+1[\s\S]*Skipped rows\s+1[\s\S]*Nothing was recorded from/);
+    assert.match(await result("report").innerText(), /High\s+1[\s\S]*Skipped rows\s+1[\s\S]*The list has no recording from/);
     if (process.env.ORBIC_PROOF) {
       await result("report").evaluate(node => node.scrollIntoView({block: "start"}));
       await page.screenshot({path: process.env.ORBIC_PROOF + "/390-report.png"});
@@ -75,7 +75,7 @@ test("Orbic checks, reports and installation, with touch and keyboard", async t 
     const save = result("export").getByRole("button", {name: "Download HTML"});
     await save.waitFor();
     const [download] = await Promise.all([page.waitForEvent("download"), save.tap()]);
-    assert.equal(download.suggestedFilename(), "rayhunter-200.html");
+    assert.equal(download.suggestedFilename(), "rayhunter-1767232800.html");
     const text = await readFile(await download.path(), "utf8");
     assert.match(text, /&lt;b&gt;cell&lt;\/b&gt;[\s\S]*digest sha256/);
     assert.doesNotMatch(text, /private-observation/);
