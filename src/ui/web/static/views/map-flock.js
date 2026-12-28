@@ -42,6 +42,10 @@ window.CCViews["map-flock"] = function (ctx) {
         markers.appendChild(yr); markers.appendChild(yd);
       }
     }
+    function importFailed(err) {
+      msg.style.color = "var(--red)";
+      msg.textContent = typeof err === "string" ? err : "import failed (offline or rate-limited)";
+    }
     btn.addEventListener("click", function () {
       var raw = (input.value || "").trim();
       if (raw.split(",").length !== 4) { msg.textContent = "enter S,W,N,E"; msg.style.color = "var(--red)"; return; }
@@ -53,10 +57,7 @@ window.CCViews["map-flock"] = function (ctx) {
         if (count) count.textContent = d.count + " ALPR cameras";
         msg.textContent = d.count ? "" : "no ALPR cameras in that area";
         if (attr) attr.textContent = d.attribution || "";
-      }).catch(function (err) {
-        msg.style.color = "var(--red)";
-        msg.textContent = typeof err === "string" ? err : "import failed (offline or rate-limited)";
-      }).then(function () { btn.disabled = false; });
+      }).catch(importFailed).then(function () { btn.disabled = false; });
     });
 
     // Follow the device GPS with a roughly 4 km window. Waiting for
@@ -70,14 +71,28 @@ window.CCViews["map-flock"] = function (ctx) {
     var following = false, pollTimer = null, cache = new Map(), lastFetch = null, curPos = null, fetching = false;
     var keyOf = function (lat, lon) { return lat.toFixed(3) + "," + lon.toFixed(3); };
 
+    // Longitude 180 and -180 are one line. A place just over it is a few metres away, not 360 degrees.
+    function beside(lon, other) {
+      return other - lon > 180 ? other - 360 : lon - other > 180 ? other + 360 : other;
+    }
+
+    // The server takes a box only within 90 and 180 degrees, so one over the 180 line is two.
+    function boxesAround(lat, lon) {
+      var s = Math.max(lat - FETCH_HALF, -90), n = Math.min(lat + FETCH_HALF, 90);
+      var w = lon - FETCH_HALF, e = lon + FETCH_HALF;
+      if (w < -180) return [[s, w + 360, n, 180], [s, -180, n, e]];
+      if (e > 180) return [[s, w, n, 180], [s, -180, n, e - 360]];
+      return [[s, w, n, e]];
+    }
+
     function evict(lat, lon) {   // cap the cache even if several windows are still nearby
       cache.forEach(function (v, k) {
-        if (Math.abs(v.lat - lat) > EVICT || Math.abs(v.lon - lon) > EVICT) cache.delete(k);
+        if (Math.abs(v.lat - lat) > EVICT || Math.abs(beside(lon, v.lon) - lon) > EVICT) cache.delete(k);
       });
       while (cache.size > MAX_CACHE) {
         var fk = null, fd = -1;
         cache.forEach(function (v, k) {
-          var d = Math.abs(v.lat - lat) + Math.abs(v.lon - lon);
+          var d = Math.abs(v.lat - lat) + Math.abs(beside(lon, v.lon) - lon);
           if (d > fd) { fd = d; fk = k; }
         });
         if (fk) cache.delete(fk); else break;
@@ -91,9 +106,10 @@ window.CCViews["map-flock"] = function (ctx) {
       var seen = {}, cams = [];
       cache.forEach(function (v) {
         v.cams.forEach(function (c) {
-          if (c.lat >= view[0] && c.lat <= view[2] && c.lon >= view[1] && c.lon <= view[3]) {
-            var k = c.lat.toFixed(6) + "," + c.lon.toFixed(6);
-            if (!seen[k]) { seen[k] = 1; cams.push(c); }
+          var at = beside(lon, c.lon);
+          if (c.lat >= view[0] && c.lat <= view[2] && at >= view[1] && at <= view[3]) {
+            var k = c.lat.toFixed(6) + "," + at.toFixed(6);
+            if (!seen[k]) { seen[k] = 1; cams.push({ lat: c.lat, lon: at, label: c.label }); }
           }
         });
       });
@@ -106,14 +122,18 @@ window.CCViews["map-flock"] = function (ctx) {
       var run = generation;
       if (fetching) return;
       fetching = true;
-      var bbox = [lat - FETCH_HALF, lon - FETCH_HALF, lat + FETCH_HALF, lon + FETCH_HALF].join(",");
-      getJSON("/api/flock?bbox=" + encodeURIComponent(bbox)).then(function (d) {
+      Promise.all(boxesAround(lat, lon).map(function (box) {
+        return getJSON("/api/flock?bbox=" + encodeURIComponent(box.join(",")));
+      })).then(function (parts) {
         if (run !== generation) return;
-        cache.set(keyOf(lat, lon), { lat: lat, lon: lon, cams: d.cameras || [] });
+        msg.textContent = "";
+        var cams = [];
+        parts.forEach(function (d) { cams = cams.concat(d.cameras || []); });
+        cache.set(keyOf(lat, lon), { lat: lat, lon: lon, cams: cams });
         lastFetch = { lat: lat, lon: lon };
         evict(lat, lon);
         renderFollow();
-      }).catch(function () { /* offline/rate-limited: keep showing the cache */ })
+      }).catch(function (err) { if (run === generation) importFailed(err); })
         .then(function () { if (run === generation) fetching = false; });
     }
 
@@ -127,8 +147,8 @@ window.CCViews["map-flock"] = function (ctx) {
         }
         curPos = { lat: g.lat, lon: g.lon };
         gpsLabel.textContent = "GPS: " + g.lat.toFixed(4) + ", " + g.lon.toFixed(4) + " · " + (g.sats || 0) + " sat";
-        var moved = !lastFetch || Math.abs(g.lat - lastFetch.lat) > REFETCH || Math.abs(g.lon - lastFetch.lon) > REFETCH;
-        if (moved) fetchAround(g.lat, g.lon); else renderFollow();
+        var moved = !lastFetch || Math.abs(g.lat - lastFetch.lat) > REFETCH || Math.abs(beside(g.lon, lastFetch.lon) - g.lon) > REFETCH;
+        if (moved) fetchAround(g.lat, g.lon); else { msg.textContent = ""; renderFollow(); }
       }).catch(function () {
         if (run !== generation) return;
         gpsLabel.textContent = "GPS: unavailable";
@@ -141,10 +161,10 @@ window.CCViews["map-flock"] = function (ctx) {
       following = !following;
       followBtn.setAttribute("aria-pressed", String(following));
       followBtn.classList.toggle("acc", following);
+      msg.textContent = "";
       if (following) {
         if (input) input.disabled = true;
         if (btn) btn.disabled = true;
-        msg.textContent = "";
         gpsTick();
         pollTimer = setInterval(gpsTick, 4000);
       } else {

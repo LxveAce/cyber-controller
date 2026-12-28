@@ -75,6 +75,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 - Recon starts and stops in the workspace, under Analyze > Evidence. The Recon tab of the older Alerts page keeps its device list and export.
 - OpenStreetMap camera imports now ask you to zoom in if the area spans more than two degrees of latitude or longitude.
+- Follow GPS on the camera map now says why an import was refused or failed and keeps the cameras already shown. It also works beside longitude 180 and the poles.
 - Choose Larger text or Smaller text in the desktop View menu. Preferences shows the same saved text size.
 - Removed unavailable shortcuts from the workspace menus and command palette. Drive inputs now points to Drive when sources are unavailable.
 - Macros are checked when they load. A macro whose reply check the app cannot run, such as one that looks ahead, repeats a group by number or is too large, is refused on load with the reason and an example of what to write instead. Valid macros still load.
@@ -208,6 +209,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - Drive refuses a survey download if every saved row it needs is unreadable. A drive with no rows still exports normally.
 - Recovery reads valid rows from a damaged drive journal, reports unreadable rows and keeps the original journal in a local .bak file.
 - STOP ALL now prevents pending LoRa messages, Wi-Fi sweeps, board commands and board scans from starting. You can still send a stop or disarm a board. A line of one to three Ctrl+C presses goes out without a line ending.
+- A stop for one board, such as a disarm, a typed stop command or Stop checked devices, now cancels commands, arm steps and rule actions still waiting for that board's port. They used to go out once the port was free, even after the stop. STOP ALL cancels waiting arm steps too. Neither cancels another stop or a disarm that is waiting.
 - When the app cannot confirm that a flash tool exited, the result now says the board's contents are unknown and warns if the tool may still hold the port.
 - Settings names unreadable choices and uses their defaults. If the encryption choice is damaged, new macros require the access gate until you choose again.
 - Reset settings now warns that it clears alert lists, the drive ignore list and LoRa networks. It also tells you that your Bluetooth history storage choice stays.
