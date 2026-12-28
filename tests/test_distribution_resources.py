@@ -21,6 +21,15 @@ def test_recon_catalog_note_has_the_catalog_digest():
     assert f"SHA-256 `{digest}`" in note
 
 
+def test_each_data_files_pattern_matches_a_source_file():
+    import tomllib
+
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    for patterns in project["tool"]["setuptools"]["data-files"].values():
+        for pattern in patterns:
+            assert any(path.is_file() for path in ROOT.glob(pattern)), pattern
+
+
 def test_each_lookup_table_has_a_note_that_every_way_of_shipping_takes():
     """The wheel through package data, the builds through build.py (tested with the build), and
     both checkers ask for it."""
