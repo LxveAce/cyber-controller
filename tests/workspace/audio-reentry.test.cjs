@@ -29,10 +29,23 @@ async function desk(t, options = {}) {
   return {...view, live, start, button, notice, keep, select, calls, begin, confirm};
 }
 
-test("leaving a listening page stops only its own run", async t => {
-  const {page, begin, calls, errors} = await desk(t);
-  const run = await begin();
+// A real navigation can lose the whole keepalive before interception. For the
+// confirmed case, hold the reply after the app has received it, then reload.
+async function delivered(view) {
+  const {page, hold} = view;
+  const stop = hold(row => row.id === "listen.halt");
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
+  const entry = await stop.arrived;
+  assert.ok(entry.reply.result.released);
   await page.reload();
+  stop.release();
+}
+
+test("leaving a listening page stops only its own run", async t => {
+  const view = await desk(t);
+  const {page, begin, calls, errors} = view;
+  const run = await begin();
+  await delivered(view);
   await page.waitForFunction(() => !!window.workspace &&
     !JSON.parse(sessionStorage.getItem("workspace.unseen"))?.items.some(item => item.leaving));
   await page.locator(".unseen-line").filter({hasText: /Stop receiver/}).waitFor({state: "detached"});
@@ -184,9 +197,13 @@ for (const action of ["uncheck", "finish", "keep"]) {
         assert.ok(!await keep.isChecked());
       }
     }
-    await page.reload();
-    if (action === "keep") await live.getByRole("button", {name: /Stop audio on/}).waitFor();
-    else await live.getByText(/Saved .*\.wav/).first().waitFor();
+    if (action === "keep") {
+      await page.reload();
+      await live.getByRole("button", {name: /Stop audio on/}).waitFor();
+    } else {
+      await delivered(view);
+      await live.getByText(/Saved .*\.wav/).first().waitFor();
+    }
     assert.equal(calls("halt").length, action === "keep" ? 0 : 1);
     assert.equal(calls("start").length, 2);
     assert.deepEqual(errors, []);
@@ -194,20 +211,29 @@ for (const action of ["uncheck", "finish", "keep"]) {
 }
 
 test("a dropped stop stays unseen, the next document does not stop the earlier run", async t => {
-  const {begin, page, live, calls, errors} = await desk(t);
-  await begin();
-  let dropped = 0;
-  await page.route("**/api/work/invoke", route => {
-    if (route.request().postDataJSON().id !== "listen.halt") return route.fallback();
-    dropped++;
-    return route.abort();
-  });
+  const {begin, page, live, calls, errors} = await desk(t, {init: () => {
+    const fetch = window.fetch;
+    window.fetch = (url, options) => {
+      if (url === "/api/work/invoke" && options?.keepalive) {
+        const event = JSON.parse(options.body);
+        if (event.id === "listen.halt") {
+          const sent = JSON.parse(sessionStorage.getItem("haltAttempts") || "[]");
+          sessionStorage.setItem("haltAttempts", JSON.stringify([...sent, event.request]));
+          return Promise.reject(new TypeError("No delivery"));
+        }
+      }
+      return fetch(url, options);
+    };
+  }});
+  const run = await begin();
   await page.reload();
+  const attempts = () => page.evaluate(() => JSON.parse(sessionStorage.getItem("haltAttempts")));
+  assert.deepEqual(await attempts(), [{runId: run, decoder: false}]);
   await page.locator(".unseen-line").filter({hasText: /Stop receiver.*not seen/}).waitFor();
   await live.getByRole("button", {name: /Stop audio on/}).waitFor();
   await page.reload();
   await live.getByRole("button", {name: /Stop audio on/}).waitFor();
-  assert.equal(dropped, 1);
+  assert.deepEqual(await attempts(), [{runId: run, decoder: false}]);
   assert.equal(calls("halt").length, 0);
   assert.equal(calls("start").length, 2);
   assert.deepEqual(errors, []);
