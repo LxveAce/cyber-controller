@@ -48,6 +48,16 @@ test("a refusal that cannot be read and a failed fetch still say the import fail
   assert.equal(await press(502, JSON.stringify({ error: "Overpass fetch failed" })), failed);
 });
 
+test("a signed-out import says so, and no other failure is put down to the network", async () => {
+  const body = JSON.stringify({ error: "words" });
+  for (const status of [401, 403]) {
+    assert.equal(await press(status, body), "Sign in again to import cameras.");
+  }
+  for (const status of [404, 429, 500]) {
+    assert.equal(await press(status, body), "import failed (HTTP " + status + ")");
+  }
+});
+
 test("every other refusal keeps its status, which the sign-in messages compare", async () => {
   for (const status of [401, 403, 404]) {
     const { getJSON } = mount(status, JSON.stringify({ error: "words" }));

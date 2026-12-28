@@ -39,6 +39,7 @@ function mount() {
     return answer;
   }
   return {
+    load: nodes["flock-load"], area: nodes["flock-bbox"], credit: nodes["flock-attr"],
     follow: nodes["flock-follow"], gps: nodes["flock-gps"], count: nodes["flock-count"],
     message: nodes["flock-msg"], markers: nodes["flock-markers"],
     requests, poll: () => tick(), take
@@ -209,3 +210,53 @@ test("results from before the 180 line are kept after it", async () => {
   for (const half of boxes(page)) await half({ cameras: [] });
   assert.equal(page.count.textContent, "1 ALPR nearby");
 });
+
+const LATE = { count: 7, cameras: [fix], attribution: "(c) contributors" };
+const lateAnswers = {
+  "an answer": late => late(LATE),
+  "a refusal": late => late.refuse("bbox values must be numbers")
+};
+
+for (const [what, arrive] of Object.entries(lateAnswers)) {
+  test(what + " to an import by hand that arrives during Follow changes nothing", async () => {
+    const page = mount();
+    page.area.value = "33,-112,34,-111";
+    page.load.click();
+    const byHand = page.take("/api/flock");
+    page.follow.click();
+    await page.take("/api/gps")(fix);
+    await page.take("/api/flock").refuse(REFUSED);
+    await arrive(byHand);
+    assert.equal(page.message.textContent, REFUSED);
+    assert.equal(page.count.textContent, "");
+    assert.equal(page.credit.textContent, "");
+    assert.equal(page.markers.children.length, 0);
+    assert.equal(page.load.disabled, true);
+  });
+}
+
+test("an import by hand from before Follow does not answer the one after it", async () => {
+  const page = mount();
+  page.area.value = "33,-112,34,-111";
+  page.load.click();
+  const older = page.take("/api/flock");
+  page.follow.click();
+  page.follow.click();
+  page.requests.length = 0;
+  page.load.click();
+  const newer = page.take("/api/flock");
+  await older(LATE);
+  assert.equal(page.count.textContent, "");
+  assert.equal(page.load.disabled, true);
+  await newer({ count: 1, cameras: [fix], attribution: "" });
+  assert.equal(page.count.textContent, "1 ALPR cameras");
+  assert.equal(page.load.disabled, false);
+});
+
+for (const status of [401, 403]) {
+  test("a camera import answered " + status + " while following says to sign in", async () => {
+    const page = await follow(fix);
+    await page.take("/api/flock").refuse(status);
+    assert.equal(page.message.textContent, "Sign in again to import cameras.");
+  });
+}

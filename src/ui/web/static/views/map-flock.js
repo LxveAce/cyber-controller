@@ -13,6 +13,8 @@ window.CCViews["map-flock"] = function (ctx) {
     var markers = document.getElementById("flock-markers");
     if (!btn || !markers) return;
     var SVGNS = "http://www.w3.org/2000/svg";
+    // Moves on each time Follow GPS goes on or off. An answer asked for before that is not shown.
+    var generation = 0;
 
     function render(cams, bbox, you) {
       while (markers.firstChild) markers.removeChild(markers.firstChild);
@@ -42,22 +44,32 @@ window.CCViews["map-flock"] = function (ctx) {
         markers.appendChild(yr); markers.appendChild(yd);
       }
     }
+    // 502 is the server's own failure to reach OpenStreetMap. A 400 with no words has no reason to show.
+    function whyFailed(err) {
+      if (typeof err === "string") return err;
+      if (err === 401 || err === 403) return "Sign in again to import cameras.";
+      if (typeof err === "number" && err !== 400 && err !== 502) return "import failed (HTTP " + err + ")";
+      return "import failed (offline or rate-limited)";
+    }
     function importFailed(err) {
       msg.style.color = "var(--red)";
-      msg.textContent = typeof err === "string" ? err : "import failed (offline or rate-limited)";
+      msg.textContent = whyFailed(err);
     }
     btn.addEventListener("click", function () {
       var raw = (input.value || "").trim();
       if (raw.split(",").length !== 4) { msg.textContent = "enter S,W,N,E"; msg.style.color = "var(--red)"; return; }
       msg.style.color = "var(--dim)"; msg.textContent = "importing from OpenStreetMap…";
       btn.disabled = true;
+      var run = generation;
       getJSON("/api/flock?bbox=" + encodeURIComponent(raw)).then(function (d) {
+        if (run !== generation) return;
         var bbox = raw.split(",").map(Number);
         render(d.cameras || [], bbox);
         if (count) count.textContent = d.count + " ALPR cameras";
         msg.textContent = d.count ? "" : "no ALPR cameras in that area";
         if (attr) attr.textContent = d.attribution || "";
-      }).catch(importFailed).then(function () { btn.disabled = false; });
+      }).catch(function (err) { if (run === generation) importFailed(err); })
+        .then(function () { if (run === generation) btn.disabled = false; });
     });
 
     // Follow the device GPS with a roughly 4 km window. Waiting for
@@ -67,7 +79,6 @@ window.CCViews["map-flock"] = function (ctx) {
     var followBtn = document.getElementById("flock-follow");
     var gpsLabel = document.getElementById("flock-gps");
     var FETCH_HALF = 0.02, VIEW_HALF = 0.009, REFETCH = 0.008, EVICT = 0.05, MAX_CACHE = 8;
-    var generation = 0;
     var following = false, pollTimer = null, cache = new Map(), lastFetch = null, curPos = null, fetching = false;
     var keyOf = function (lat, lon) { return lat.toFixed(3) + "," + lon.toFixed(3); };
 
