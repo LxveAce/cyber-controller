@@ -12,7 +12,7 @@ from werkzeug.serving import WSGIRequestHandler, make_server
 from src.core.device_manager import DeviceManager
 from src.ui.web.app import create_app
 from src.ui.web.door import SignedIn
-from tests.support.shell_process import stand_in
+from tests.support.shell_process import ShellProcess, stand_in
 from tests.support.web_app import added
 from tests.workspace.test_dispatch import OfflineField
 
@@ -54,6 +54,12 @@ def answer(mail, sockets, started, question):
         started[-1].leaves(question["leaves"])
     elif "breaks" in question:
         started[-1].broken = question["breaks"]
+    elif "brief" in question:
+        ShellProcess.brief = question["brief"]
+    elif "stubborn" in question:
+        started[-1].stubborn = question["stubborn"]
+        if question["stubborn"]:
+            started[-1].closes_its_output()
     elif "holds" in question:
         mail.hold(question["holds"])
     elif question.get("drops"):

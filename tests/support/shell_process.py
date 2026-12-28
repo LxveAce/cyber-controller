@@ -3,6 +3,7 @@
 import os
 import queue
 import subprocess
+import threading
 from types import SimpleNamespace
 
 from src.core import host_shell
@@ -11,14 +12,19 @@ from src.core import host_shell
 class ShellProcess:
     """What subprocess.Popen gives the host shell. *typed* is what reached the input."""
 
+    brief = None  # The code each new process ends with at once.
+
     def __init__(self, *_command, **_options):
         self.typed = b""
         self.code = None
         self.stubborn = False
         self.broken = None
         self._output = queue.Queue()
+        self._over = threading.Event()
         self.stdin = SimpleNamespace(write=self._write, flush=self._flush)
         self.stdout = SimpleNamespace(read=lambda _size: self._output.get())
+        if self.brief is not None:
+            self.leaves(self.brief)
 
     @property
     def lines(self):
@@ -39,8 +45,13 @@ class ShellProcess:
 
     def leaves(self, code=0):
         """The program ends by itself."""
+        self.leaves_its_output_held(code)
+        self.closes_its_output()
+
+    def leaves_its_output_held(self, code=0):
+        """The program ends, and one that it started still holds the output open."""
         self.code = code
-        self._output.put(b"")
+        self._over.set()
 
     def closes_its_output(self):
         """The output ends and the program goes on."""
@@ -56,6 +67,8 @@ class ShellProcess:
     kill = terminate
 
     def wait(self, timeout=None):
+        if timeout is None:
+            self._over.wait()
         if self.code is None:
             raise subprocess.TimeoutExpired("stand-in", timeout)
         return self.code

@@ -5322,6 +5322,10 @@ def create_app(
                     del _host_shells[sid]
                     _host_shell_close_requested.discard(sid)
 
+        def _over(sess: host_shell.HostShellSession) -> dict:
+            """What a status that a shell is no longer open says of its process."""
+            return {"open": False, **({"running": True} if sess.is_alive else {})}
+
         def _register_host_shell(sid: str, binding: str = "", owner: tuple = ()) -> None:
             """Give *sid* a shell that is about to start. Called under _sids_lock and
             _host_shells_lock, so a disconnect that arrives during the start finds it."""
@@ -5337,24 +5341,32 @@ def create_app(
                     _close_host_shell(sid, expected_session=sess)
                 except Exception:  # noqa: BLE001 -- the page is told of the end all the same
                     log.exception("The host shell's process outlived its output")
+                over = _over(sess)
+                words = host_shell.exit_words(code, over="running" not in over)
                 # The words carry no binding: a page that has one is told by the status.
-                socketio.emit("host_shell_output", {"text": host_shell.exit_words(code)}, to=sid)
-                socketio.emit("host_shell_status", {"open": False, "code": code, **named}, to=sid)
+                socketio.emit("host_shell_output", {"text": words}, to=sid)
+                socketio.emit("host_shell_status", {**over, "code": code, **named}, to=sid)
 
             sess = host_shell.HostShellSession(said, on_exit=ended)
             shell = SimpleNamespace(session=sess, binding=binding, owner=owner, ended=False)
             _host_shells[sid] = shell
             _host_shell_starting.add(sid)
 
-        def _start_host_shell(sid: str) -> bool:
-            """Start the shell registered for *sid*. False if a close came before it was up."""
+        def _start_host_shell(sid: str) -> str:
+            """Start the shell registered for *sid*. Gives "open", or "ended" for one that started
+            and was closed at once. "closing" and "cancelled" say that nothing was started."""
             sess = _host_shells[sid].session
+            came = "cancelled"
             try:
                 _audit("host_shell_open", user=session.get("user"))
-                with _host_shells_lock:
-                    should_start = sid not in _host_shell_close_requested
-                if should_start:
-                    sess.start()
+                with _starting_stoppable_work() as admitted:
+                    with _host_shells_lock:
+                        wanted = sid not in _host_shell_close_requested
+                    if not admitted:
+                        came = "closing"
+                    elif wanted:
+                        sess.start()
+                        came = "open"
             except BaseException as original:
                 with _host_shells_lock:
                     _host_shell_starting.discard(sid)
@@ -5365,10 +5377,11 @@ def create_app(
                 raise
             with _host_shells_lock:
                 _host_shell_starting.discard(sid)
-                should_close = sid in _host_shell_close_requested
-            if should_close:
+                if came == "open" and sid in _host_shell_close_requested:
+                    came = "ended"
+            if came != "open":
                 _close_host_shell(sid, expected_session=sess)
-            return not should_close
+            return came
 
         def _shell_asked_here() -> None:
             behind_proxy = bool(trusted_proxy_ips)
@@ -5422,7 +5435,9 @@ def create_app(
             _shell_asked_here()
             return _own_shell(binding) is not None
 
-        def open_host_shell(socket: str, replaces: str) -> None:
+        def open_host_shell(socket: str, replaces: str, open_id: str) -> bool:
+            """Open a shell on *socket*, which is told *open_id*, the opener's own name for this
+            act. False if the shell started and was closed at once."""
             _shell_asked_here()
             with _sids_lock, _host_shells_lock:
                 if not _socket_of_this_sign_in(socket):
@@ -5445,17 +5460,22 @@ def create_app(
                 if not _socket_of_this_sign_in(socket) or socket in _host_shells:
                     abort(409, description=connection_changed)
                 _register_host_shell(socket, binding, _shell_owner())
+                sess = _host_shells[socket].session
             # Told before the start: the page draws only the output of a binding it was given.
-            socketio.emit("host_shell_status", {"open": True, "bindingId": binding}, to=socket)
-            started = False
+            socketio.emit("host_shell_status",
+                          {"open": True, "bindingId": binding, "openId": open_id}, to=socket)
+            came = None
             try:
-                started = _start_host_shell(socket)
+                came = _start_host_shell(socket)
             finally:
-                if not started:
-                    socketio.emit("host_shell_status", {"open": False, "bindingId": binding},
+                if came != "open":
+                    socketio.emit("host_shell_status", {**_over(sess), "bindingId": binding},
                                   to=socket)
-            if not started:
-                abort(409, description="The shell was closed before it was ready. No shell is open.")
+            if came == "closing":
+                abort(503, description="Cyber Controller is closing. Nothing was started.")
+            if came == "cancelled":
+                abort(409, description="The shell was closed before it started. Nothing was started.")
+            return came == "open"
 
         def host_shell_line(binding: str, line: str) -> host_shell.Wrote:
             _shell_asked_here()
@@ -5489,7 +5509,7 @@ def create_app(
                             held.binding or held.ended or sid in _host_shell_close_requested)})
                         return
                     _register_host_shell(sid)
-            emit("host_shell_status", {"open": _start_host_shell(sid)})
+            emit("host_shell_status", {"open": _start_host_shell(sid) == "open"})
 
         @socketio.on("host_shell_input", SignedIn())
         def on_host_shell_input(data=None) -> None:

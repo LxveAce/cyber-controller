@@ -1,7 +1,7 @@
 {
   "version": 1,
   "bindings": [
-    {"scope": "context", "id": "terminal.reopen", "handler": "terminal.reopen", "classes": ["ADMIN"], "freeText": ["socket", "bindingId"]},
+    {"scope": "context", "id": "terminal.reopen", "handler": "terminal.reopen", "classes": ["ADMIN"], "freeText": ["socket", "bindingId", "openId"]},
     {"scope": "context", "id": "terminal.run", "handler": "terminal.host", "classes": ["ADMIN"], "freeText": ["bindingId", "line"]}
   ]
 }

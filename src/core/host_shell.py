@@ -41,7 +41,9 @@ class Wrote(enum.Enum):
     UNCERTAIN = "uncertain"  # the write or the flush raised: part of it may have gone
 
 
-def exit_words(code: Optional[int]) -> str:
+def exit_words(code: Optional[int], *, over: bool = True) -> str:
+    if not over:
+        return "\r\n[host shell closed its output and may still be running]\r\n"
     tail = "" if code is None else f" (code {code})"
     return f"\r\n[host shell exited{tail}]\r\n"
 
@@ -83,8 +85,8 @@ def availability_from_env(*, is_loopback: bool) -> tuple[bool, str]:
 class HostShellSession:
     """Stream combined stdout and stderr through ``on_output`` as the current user. The web
     layer must check :func:`host_shell_availability` before construction. The session does
-    not repeat that check. ``on_exit`` is called once with the exit code when the output ends,
-    in place of the exit words in the output.
+    not repeat that check. ``on_exit`` is called once, in place of the exit words in the output,
+    when the process exits or its output ends. The code is None for a process that is still there.
     """
 
     def __init__(self, on_output: OutputCb, *,
@@ -120,13 +122,14 @@ class HostShellSession:
                 bufsize=0,
                 close_fds=True,
             )
-            self._reader = threading.Thread(target=self._pump, name="host-shell-reader", daemon=True)
+            told = threading.Lock()
+            self._reader = threading.Thread(target=self._pump, args=(self._proc, told),
+                                            name="host-shell-reader", daemon=True)
             self._reader.start()
+            threading.Thread(target=self._watch, args=(self._proc, self._reader, told),
+                             name="host-shell-watcher", daemon=True).start()
 
-    def _pump(self) -> None:
-        proc = self._proc
-        if proc is None or proc.stdout is None:
-            return
+    def _pump(self, proc: subprocess.Popen, told: threading.Lock) -> None:
         try:
             while True:
                 chunk = proc.stdout.read(4096)
@@ -136,17 +139,26 @@ class HostShellSession:
         except Exception:  # noqa: BLE001 — the reader thread must never take down the process
             pass
         finally:
-            if self._on_exit is None:
-                self._safe_emit(exit_words(proc.poll()))
-            else:
-                self._tell_exit(proc)
+            # The output can end a moment before the process has its exit code.
+            try:
+                code = proc.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                code = None
+            self._tell_end(code, told)
 
-    def _tell_exit(self, proc: subprocess.Popen) -> None:
-        # The output can end a moment before the process has its exit code.
-        try:
-            code = proc.wait(timeout=1)
-        except subprocess.TimeoutExpired:
-            code = None
+    def _watch(self, proc: subprocess.Popen, reader: threading.Thread,
+               told: threading.Lock) -> None:
+        """A program the shell started can hold the output open after the shell has exited."""
+        code = proc.wait()
+        reader.join(timeout=1)  # The last output comes before the end.
+        self._tell_end(code, told)
+
+    def _tell_end(self, code: Optional[int], told: threading.Lock) -> None:
+        if not told.acquire(blocking=False):
+            return
+        if self._on_exit is None:
+            self._safe_emit(exit_words(code, over=code is not None))
+            return
         try:
             self._on_exit(code)
         except Exception:  # noqa: BLE001 — the reader thread must never take down the process

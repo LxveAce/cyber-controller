@@ -32,8 +32,8 @@ def host_shell():
 
 def bind(_services):
     def open_shell(call):
-        host_shell().open(call.request["socket"], call.request["bindingId"])
-        return {"kind": "hostShell"}
+        still = host_shell().open(*(call.request[key] for key in ("socket", "bindingId", "openId")))
+        return {"kind": "hostShell", "open": still}
 
     def opened_on(call):
         socket = call.request["socket"]

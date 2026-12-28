@@ -307,6 +307,65 @@ test("Open waits for its shell, so a second press cannot lose one", {timeout: 18
   assert.deepEqual(errors, []);
 });
 
+test("a shell that another tab opened on this connection is not taken", {timeout: 180000}, async t => {
+  const {page, context, shells, errors} = await open(t);
+  const invoke = "**/api/work/invoke";
+  const confirmed = route => route.request().headers()["x-workspace-decision"];
+  const view = await thisComputer(page);
+  await view.says("No shell open.");
+  let socket;
+  await page.route(invoke, route => {
+    const event = route.request().postDataJSON();
+    if (event.id === "terminal.reopen") socket = event.request.socket;
+    return confirmed(route) ? route.abort() : route.fallback();
+  });
+  await view.button("Open shell · ADMIN").click();
+  await view.answer("Confirm").click();
+  await view.says("Waiting for the shell.");
+
+  const other = await context.newPage();
+  const second = await thisComputer(other);
+  await second.says("No shell open.");
+  await other.route(invoke, route => {
+    const event = route.request().postDataJSON();
+    if (event.id !== "terminal.reopen") return route.fallback();
+    return route.continue({postData: {...event, request: {...event.request, socket}}});
+  });
+  await second.button("Open shell · ADMIN").click();
+  await second.answer("Confirm").click();
+  await until(async () => (await shells()).length === 1);
+  await shells({says: "for the other tab"});
+  await second.says("Waiting for the shell.");
+  await page.waitForTimeout(500);
+  await view.says("Waiting for the shell.");
+  assert.equal(await view.output.textContent(), "");
+  assert.ok(await view.input.isDisabled());
+  assert.deepEqual(errors, []);
+});
+
+test("an end is told as what is known of it", {timeout: 180000}, async t => {
+  const {page, shells, errors} = await open(t);
+  const view = await thisComputer(page);
+  await openShell(view);
+  await shells({stubborn: true});
+  await view.says("The shell closed its output. Its program may still be running.");
+  assert.equal((await shells())[0].running, true);
+  assert.ok(await view.input.isDisabled());
+  await view.button("Open shell · ADMIN").click();
+  await view.answer("Confirm").click();
+  await view.says("The running shell did not end. Nothing was started.");
+  await shells({stubborn: false});
+  // A shell that ends as it starts did run, so nothing says that it was not started.
+  await shells({brief: 5});
+  await view.button("Open shell · ADMIN").click();
+  await view.answer("Confirm").click();
+  await view.pane.getByText(/^Shell ended/).waitFor();
+  assert.equal(await view.pane.getByText(/Not started|Nothing was started/).count(), 0);
+  assert.deepEqual((await shells()).map(process => process.running), [false, false]);
+  await view.button("Open shell · ADMIN").and(page.locator(":enabled")).waitFor();
+  assert.deepEqual(errors, []);
+});
+
 test("a tap opens the shell and sends a line at 390 pixels, on a running clock", {timeout: 180000}, async t => {
   const {page, shells, errors} = await open(t, {viewport: {width: 390, height: 844}, hasTouch: true, isMobile: true});
   await page.goto("/work/devices/inventory");

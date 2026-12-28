@@ -1296,7 +1296,7 @@ def test_a_shell_is_made_and_started_for_a_socket_made_here(rig, reached, monkey
 #: What the workspace asks of the published shell, with whether a request made here that names
 #: no socket and no shell of its own is answered.
 SHELL_ASKED = [("seat", ("a-socket",), False), ("state", ("a-binding",), True),
-               ("open", ("a-socket", ""), False), ("line", ("a-binding", "whoami"), True)]
+               ("open", ("a-socket", "", "an-open"), False), ("line", ("a-binding", "whoami"), True)]
 
 
 @pytest.mark.parametrize("name, given, answered", SHELL_ASKED)

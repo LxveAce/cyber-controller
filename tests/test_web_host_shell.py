@@ -221,8 +221,10 @@ def test_an_end_is_told_although_the_process_will_not_go(monkeypatch):
     _events(sio)
     started[0].stubborn = True
     started[0].closes_its_output()
-    ended = ("host_shell_status", {"open": False, "code": None})
-    assert ended in _events(sio, lambda events: ended in events)
+    ended = ("host_shell_status", {"open": False, "code": None, "running": True})
+    heard = _events(sio, lambda events: ended in events)
+    assert ended in heard
+    assert not any("exited" in data.get("text", "") for _name, data in heard)
     sio.emit("host_shell_input", {"data": "echo late\n"})
     late = ("host_shell_output", {"text": "[host shell not open]\r\n"})
     assert late in _events(sio, lambda events: late in events)

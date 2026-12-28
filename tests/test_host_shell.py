@@ -227,6 +227,38 @@ def test_a_line_that_waited_is_judged_again_before_it_is_written(monkeypatch):
 
 
 @pytest.mark.parametrize("told", [True, False])
+def test_an_exit_is_told_once_while_another_program_holds_the_output(monkeypatch, told):
+    started = stand_in(monkeypatch)
+    printed, codes = _Collector(), []
+    heard = threading.Event()
+
+    def ended(code):
+        codes.append(code)
+        heard.set()
+
+    printed.watch("exited")
+    sess = HostShellSession(printed, **({"on_exit": ended} if told else {}))
+    sess.start()
+    started[0].leaves_its_output_held(3)
+    assert (heard if told else printed.got).wait(5)
+    started[0].closes_its_output()
+    sess._reader.join(5)
+    assert codes == ([3] if told else [])
+    assert printed.text == ("" if told else "\r\n[host shell exited (code 3)]\r\n")
+
+
+def test_an_output_that_ends_before_its_process_is_no_exit(monkeypatch):
+    started = stand_in(monkeypatch)
+    printed = _Collector()
+    sess = HostShellSession(printed)
+    sess.start()
+    started[0].closes_its_output()
+    sess._reader.join(5)
+    assert "exited" not in printed.text and "may still be running" in printed.text
+    sess.kill()
+
+
+@pytest.mark.parametrize("told", [True, False])
 def test_the_end_is_told_once_as_a_code_or_as_words(monkeypatch, told):
     started = stand_in(monkeypatch)
     printed, codes = _Collector(), []

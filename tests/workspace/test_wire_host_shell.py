@@ -42,6 +42,8 @@ class Page:
         self.sid = self.desk.sio.server.manager.sid_from_eio_sid(self.socket.eio_sid, "/")
 
     def ask(self, command, **request):
+        if command == "terminal.reopen":
+            request = {"openId": "an-open"} | request
         body = dict(id=command, request=request, documentId=self.boot["documentId"],
                     revision=self.boot["revision"],
                     registryRevision=self.client.get(COMMANDS).json["revision"])
@@ -68,11 +70,12 @@ class Page:
         return found
 
     def open(self, replaces=""):
-        reply = self.reviewed("terminal.reopen", socket=self.sid, bindingId=replaces)
+        reply = self.reviewed("terminal.reopen", socket=self.sid, bindingId=replaces,
+                              openId="this-page")
         assert reply.status_code == 200, reply.json
-        assert reply.json["result"] == {"kind": "hostShell"}
+        assert reply.json["result"] == {"kind": "hostShell", "open": True}
         told, = [data for data in self.events("host_shell_status") if data["open"]]
-        assert told.keys() == {"open", "bindingId"}
+        assert told.keys() == {"open", "bindingId", "openId"} and told["openId"] == "this-page"
         return told["bindingId"]
 
     def run(self, binding, line=LINE):
@@ -193,7 +196,8 @@ def test_the_binding_goes_to_the_socket_before_the_first_output_and_nowhere_else
     received = [(event["name"], event["args"][0]) for event in page.socket.get_received()]
     status, output = received
     binding = status[1]["bindingId"]
-    assert status == ("host_shell_status", {"open": True, "bindingId": binding})
+    assert status == ("host_shell_status",
+                      {"open": True, "bindingId": binding, "openId": "an-open"})
     assert output == ("host_shell_output", {"text": "welcome", "bindingId": binding})
     sent = page.run(binding)
     outcomes = page.client.get("/api/work/outcomes").json
@@ -283,19 +287,19 @@ def test_a_page_that_leaves_just_before_the_write_sends_nothing(desk, started):
         409, wire_host_shell.ENDED, True)
 
 
-def test_an_open_that_is_closed_before_its_start_is_no_success(desk, started):
+def test_an_open_that_is_closed_before_its_start_is_refused(desk, started):
     page = desk.page()
     when_recorded(desk, "host_shell_open", lambda: page.socket.emit("host_shell_close"))
     refused = page.reviewed("terminal.reopen", socket=page.sid, bindingId="")
     assert (refused.status_code, refused.json["error"], refused.json["refused"]) == (
-        409, "The shell was closed before it was ready. No shell is open.", True)
+        409, "The shell was closed before it started. Nothing was started.", True)
     assert started == []
     up, *down = page.events("host_shell_status")
     assert up["open"] is True and {"open": False, "bindingId": up["bindingId"]} in down
     page.open()
 
 
-def test_an_open_that_is_closed_during_its_start_is_no_success(desk, started, monkeypatch):
+def test_a_shell_that_started_and_was_closed_is_no_refusal(desk, started, monkeypatch):
     page = desk.page()
     begin = core.HostShellSession.start
 
@@ -305,13 +309,55 @@ def test_an_open_that_is_closed_during_its_start_is_no_success(desk, started, mo
 
     with monkeypatch.context() as during:
         during.setattr(core.HostShellSession, "start", closed_at_once)
-        refused = page.reviewed("terminal.reopen", socket=page.sid, bindingId="")
-    assert (refused.status_code, refused.json["error"]) == (
-        409, "The shell was closed before it was ready. No shell is open.")
+        reply = page.reviewed("terminal.reopen", socket=page.sid, bindingId="")
+    assert (reply.status_code, reply.json.get("result")) == (
+        200, {"kind": "hostShell", "open": False})
+    assert "refused" not in reply.json
+    kept, = page.client.get("/api/work/outcomes").json["unseen"]
+    assert kept["state"] == "done"
     assert started[0].poll() is not None
     readers_done()
     up, *down = page.events("host_shell_status")
     assert up["open"] is True and {"open": False, "bindingId": up["bindingId"]} in down
+    page.open()
+
+
+def test_an_app_that_begins_to_close_after_the_confirmation_starts_nothing(desk, started):
+    page = desk.page()
+    when_recorded(desk, "host_shell_open", desk.app.extensions["cc_begin_close"])
+    refused = page.reviewed("terminal.reopen", socket=page.sid, bindingId="")
+    assert started == []
+    assert (refused.status_code, refused.json["error"], refused.json["refused"]) == (
+        503, "Cyber Controller is closing. Nothing was started.", True)
+
+
+def test_a_shell_that_started_and_will_not_go_is_an_unknown_outcome(desk, started, monkeypatch):
+    page = desk.page()
+    begin = core.HostShellSession.start
+
+    def closed_at_once(session):
+        begin(session)
+        started[-1].stubborn = True
+        page.socket.emit("host_shell_close")
+
+    with monkeypatch.context() as during:
+        during.setattr(core.HostShellSession, "start", closed_at_once)
+        unknown = page.reviewed("terminal.reopen", socket=page.sid, bindingId="")
+    assert unknown.status_code == 503 and "refused" not in unknown.json
+    up, down = [data for data in page.events("host_shell_status") if "bindingId" in data]
+    assert down == {"open": False, "running": True, "bindingId": up["bindingId"]}
+
+
+def test_an_exit_is_told_while_another_program_holds_the_output(desk, started):
+    page = desk.page()
+    binding = page.open()
+    started[0].leaves_its_output_held(4)
+    for thread in [t for t in core.threading.enumerate() if t.name == "host-shell-watcher"]:
+        thread.join(5)
+    assert page.events("host_shell_status") == [{"open": False, "code": 4, "bindingId": binding}]
+    started[0].closes_its_output()
+    readers_done()
+    assert page.events("host_shell_status") == []
     page.open()
 
 
@@ -322,7 +368,9 @@ def test_an_end_is_told_although_the_process_will_not_go(desk, started):
     started[0].closes_its_output()
     readers_done()
     assert page.events("host_shell_status") == [
-        {"open": False, "code": None, "bindingId": binding}]
+        {"open": False, "code": None, "running": True, "bindingId": binding}]
+    words, = page.events("host_shell_output")
+    assert "exited" not in words["text"] and "may still be running" in words["text"]
     assert page.ask("terminal.run", bindingId=binding, line=LINE)().status_code == 409
     kept = page.reviewed("terminal.reopen", socket=page.sid, bindingId="")
     assert (kept.status_code, kept.json["error"]) == (

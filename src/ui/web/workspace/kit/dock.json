@@ -40,8 +40,8 @@
       "prerequisites": [{"capability": "hostShell", "equals": true, "reason": "Host shell unavailable."}],
       "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
       "context": ["global"], "handler": "terminal.reopen",
-      "requestSchema": {"socket": "string", "bindingId": "string"},
-      "confirmation": "required", "outputs": [{"type": "host_shell_status", "redact": ["socket", "bindingId"]}]
+      "requestSchema": {"socket": "string", "bindingId": "string", "openId": "string"},
+      "confirmation": "required", "outputs": [{"type": "host_shell_status", "redact": ["socket", "bindingId", "openId"]}]
     }
   ]
 }

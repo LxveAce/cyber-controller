@@ -305,7 +305,7 @@
       const data = { bindingId: selected };
       if (el === send) data.line = term.draft;
       // A preview has no connection for a shell to belong to.
-      else data.socket = "";
+      else data.socket = data.openId = "";
       const event = Object.freeze({ ...identity(current()), id, registryRevision: registry.revision,
         request: Object.freeze(data) });
       const descriptor = registry.resolve(event, {
@@ -859,17 +859,19 @@
       // A sign-out in another tab is seen only by asking.
       readOffer();
       return !outcome.reason ? words
-        : /\b(Nothing was (sent|started)|No shell is open)\.$/.test(outcome.reason) ? outcome.reason
+        : /\bNothing was (sent|started)\.$/.test(outcome.reason) ? outcome.reason
         : words + " " + outcome.reason;
     }
 
     async function openShell() {
       const socket = adapter.socketId();
       if (open.disabled || !socket) return draw();
-      const ask = asking = {socket, answered: false, binding: "", output: "", over: ""};
+      const openId = Array.from(doc.defaultView.crypto.getRandomValues(new Uint8Array(16)),
+        byte => byte.toString(16).padStart(2, "0")).join("");
+      const ask = asking = {socket, openId, answered: false, binding: "", output: "", over: ""};
       message.textContent = "";
       draw();
-      const outcome = await attempt(OPEN, {socket, bindingId: binding});
+      const outcome = await attempt(OPEN, {socket, bindingId: binding, openId});
       if (asking !== ask) return;
       if (outcome.state === "done" || outcome.state === "unknown") {
         ask.answered = true;
@@ -936,11 +938,14 @@
         const id = data?.bindingId;
         if (typeof id !== "string" || !id) return;
         if (data.open === true) {
-          if (!asking || adapter.socketId() !== asking.socket) return;
+          // Another tab of this sign-in can open a shell on this connection.
+          if (!asking || data.openId !== asking.openId || adapter.socketId() !== asking.socket) return;
           Object.assign(asking, {binding: id, output: "", over: ""});
           settle();
         } else {
-          const words = "Shell ended" + (Number.isInteger(data.code) ? " (code " + data.code + ")." : ".");
+          const words = data.running
+            ? "The shell closed its output. Its program may still be running."
+            : "Shell ended" + (Number.isInteger(data.code) ? " (code " + data.code + ")." : ".");
           if (id === asking?.binding) asking.over = words;
           else if (id === binding) letGo(words);
           draw();
