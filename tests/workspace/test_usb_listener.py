@@ -17,6 +17,7 @@ from tests.workspace.test_meshradio import opened
 
 OPTIONS = dict(country="US", plan="longfast", lorawan=True)
 RECEIVER = "lora-usb:1-2"
+_WHY_NO_USB = session._no_usb
 
 
 @contextmanager
@@ -25,6 +26,7 @@ def connected():
     with (
         patch.object(session.radios, "list_radios", return_value=[device]) as devices,
         patch.object(session.radios, "open_radio") as usb,
+        patch.object(session, "_no_usb", return_value=""),
         opened() as app,
     ):
         field = app.extensions["cc_field"]
@@ -118,9 +120,24 @@ def test_missing_radio_and_viewer(rig):
         assert not viewer.send("lora.radios").result["choices"]
         assert viewer.send("lora.stop").state == "refused"
     rig.devices.return_value = []
-    with patch.object(sys, "platform", "win32"):
-        view = rig.desk.send("lora.radios")
-        assert view.result["status"] == "USB LoRa discovery requires Linux."
+    for platform in ("win32", "linux"):
+        with patch.object(sys, "platform", platform):
+            view = rig.desk.send("lora.radios")
+            assert view.result["status"] == "No USB LoRa radio found."
+    rig.usb.assert_not_called()
+
+
+@pytest.mark.parametrize("packaged, library, said", [
+    (False, True, "USB radios need the optional PyUSB package."),
+    (True, False, "USB radios need the libusb 1.0 library"),
+])
+def test_an_empty_list_names_the_missing_library(rig, monkeypatch, packaged, library, said):
+    rig.devices.return_value = []
+    monkeypatch.setattr(session, "_no_usb", _WHY_NO_USB)
+    monkeypatch.setattr(session, "find_spec", lambda name: object() if packaged else None)
+    monkeypatch.setattr(session.radios, "backend_missing", lambda: not library)
+    view = rig.desk.send("lora.radios")
+    assert view.result["status"].startswith(said) and not view.result["choices"]
     rig.usb.assert_not_called()
 
 
@@ -184,11 +201,16 @@ def test_saved_damage_and_discovery_failure(rig):
     rig.usb.assert_not_called()
 
 
-@pytest.mark.parametrize("reason", ["denied", "busy", "absent", "missing"])
-def test_usb_open_failure_leaves_preferences_alone(rig, reason):
+@pytest.mark.parametrize("reason", ["denied", "busy", "absent", "missing", "backend", "driver",
+                                    "unsupported"])
+def test_usb_open_failure_leaves_preferences_alone(rig, monkeypatch, reason):
+    choice = pick(rig)
+    monkeypatch.setattr(session, "_no_usb", _WHY_NO_USB)
+    monkeypatch.setattr(session, "find_spec", lambda name: None if reason == "missing" else object())
+    monkeypatch.setattr(session.radios, "backend_missing", lambda: reason == "backend")
     rig.usb.side_effect = session.radios.RadioOpenError(reason)
-    result = rig.desk.send(pick(rig), **OPTIONS)
-    assert result.state == "refused" and result.reason
+    result = rig.desk.send(choice, **OPTIONS)
+    assert result.state == "refused" and " " in result.reason
     assert not rig.service.running()
     rig.field.patch_settings.assert_not_called()
 

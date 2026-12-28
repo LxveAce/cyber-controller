@@ -60,7 +60,7 @@ test("a USB listener starts only on confirmation and stops with touch or keys", 
   }
   assert.equal((await tell("absent")).opens, 2);
   await press("radios").tap();
-  await panel.getByText(/USB LoRa discovery requires Linux|No USB LoRa radio found/).waitFor();
+  await panel.getByText(/No USB LoRa radio found/).waitFor();
   await shot("absent");
   assert.equal(invokes.filter(e => e.id === "lora.stop" && e.status === 200).length, 2);
   await link("Open LoRa packets");

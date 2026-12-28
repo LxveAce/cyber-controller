@@ -246,3 +246,38 @@ def test_a_missing_usb_library_is_said_where_the_radio_would_be(listener, monkey
     service.stop()
     monkeypatch.setattr(session, "find_spec", lambda name: object())
     assert service.status()["reason"] == ""
+
+
+def test_a_missing_libusb_is_named_with_setup_only_where_setup_installed(listener, monkeypatch):
+    service, *_ = listener
+    library = ("USB radios need the libusb 1.0 library, and it was not found on this computer. "
+               "Add it, then restart Cyber Controller.")
+    monkeypatch.setattr(session, "find_spec", lambda name: object())
+    monkeypatch.setattr(session.radios, "backend_missing", lambda: True)
+    for platform, kind, said in (("win32", "source", library), ("linux", "onedir", library),
+                                 ("win32", "onedir", library + " Setup does not install it.")):
+        with monkeypatch.context() as system:
+            system.setattr(sys, "platform", platform)
+            system.setattr(self_update, "installed_kind", lambda: kind)
+            assert session._no_usb() == service.status()["reason"] == said
+
+
+@pytest.mark.parametrize("reason, said", [
+    ("backend", "USB radios need the libusb 1.0 library, and it was not found on this computer. "
+                "Add it, then restart Cyber Controller."),
+    ("driver", "This computer has no driver that lets the app open the radio. "
+               "On Windows, bind the WinUSB driver to it, then refresh."),
+    ("unsupported", "This USB adapter did not answer as a LoRa radio."),
+])
+def test_an_open_that_fails_says_why_in_a_sentence(listener, monkeypatch, reason, said):
+    service, *_ = listener
+    monkeypatch.setattr(session, "find_spec", lambda name: object())
+    monkeypatch.setattr(session.radios, "backend_missing", lambda: reason == "backend")
+    monkeypatch.setattr(self_update, "installed_kind", lambda: "source")
+
+    def failing(device, owner):
+        raise session.radios.RadioOpenError(reason)
+
+    monkeypatch.setattr(session.radios, "open_radio", failing)
+    request = {"radio_id": "lora:1-4", "country": "US", "networks": ["meshtastic"]}
+    assert service.start(None, request) == {"ok": False, "reason": said}

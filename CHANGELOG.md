@@ -4,6 +4,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 ## Unreleased
 
+- On Windows, Devices > LoRa lists a plugged-in USB LoRa radio by name and can listen on it. If the USB library or the driver is missing, the page says which one.
 - Desktop Library can map a local WiGLE CSV or KML without saving a recording. Review WiGLE exports before saving a copy.
 - Reset settings in Preferences keeps upload keys, scanner boards, receiver corrections, LoRa names and the RuView connection. Check what changes before confirming, including encryption for new macros.
 - Macros opens the existing recorder in Operate. The unavailable Start Macro shortcut is gone.

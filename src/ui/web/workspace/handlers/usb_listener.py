@@ -1,6 +1,5 @@
 """Choose a local USB receiver for standalone LoRa listening."""
 
-import sys
 from dataclasses import dataclass
 from typing import Annotated, Literal
 
@@ -112,8 +111,7 @@ def inventory(call, request: Empty) -> Inventory:
     choices = []
     if not state["running"] and state["session_id"] is None:
         if not listing:
-            status = ("USB LoRa discovery requires Linux." if sys.platform == "win32"
-                      else "No USB LoRa radio found.")
+            status = session._no_usb() or "No USB LoRa radio found."
         elif call.access.role == "operator" and call.access.capabilities.get("local"):
             choices = [Device(key, listen.select(radio=key, label=label))
                        for key, _, label in listing]

@@ -199,18 +199,31 @@ class _Feed:
 
 
 def _no_usb() -> str:
-    """Why no USB radio can be opened while PyUSB is absent, or nothing when it is there.
+    """Which library no USB radio can be opened without, or nothing when none is missing.
 
     Setup is named only in the copy it installed: no other copy can get the package from it.
     """
-    if find_spec("usb") is not None:
+    packaged = find_spec("usb") is not None
+    if packaged and not radios.backend_missing():
         return ""
     from ..self_update import installed_kind
 
-    if sys.platform == "win32" and installed_kind() == "onedir":
+    from_setup = sys.platform == "win32" and installed_kind() == "onedir"
+    if packaged:
+        return ("USB radios need the libusb 1.0 library, and it was not found on this computer. "
+                "Add it, then restart Cyber Controller."
+                + (" Setup does not install it." if from_setup else ""))
+    if from_setup:
         return ("USB radio support is not installed here. "
                 "Run Setup again and tick USB radio support.")
     return "USB radios need the optional PyUSB package."
+
+
+_OPEN_FAULTS = {
+    "driver": ("This computer has no driver that lets the app open the radio. "
+               "On Windows, bind the WinUSB driver to it, then refresh."),
+    "unsupported": "This USB adapter did not answer as a LoRa radio.",
+}
 
 
 _RETRY_DELAYS = (1, 2, 4)
@@ -275,8 +288,10 @@ def _open(radio_id, owner, selected=None, *, reviewed=None):
     try:
         radio = radios.open_radio(info, owner)
     except radios.RadioOpenError as exc:
-        if exc.reason == "missing":
+        if exc.reason in ("missing", "backend"):
             raise radios.RadioOpenError(_no_usb() or exc.reason) from exc
+        if exc.reason in _OPEN_FAULTS:
+            raise radios.RadioOpenError(_OPEN_FAULTS[exc.reason]) from exc
         raise
     try:
         if identity is not None or reviewed is not None:
@@ -641,7 +656,7 @@ class LoraService:
             listened = [f'{labels[t["network"]]} {t["label"]} {t["freq_hz"] / 1e6:g} MHz'
                         for t in self._turns if t["network"] in labels]
             reason = self._reason
-            # No radio can come while PyUSB is absent, so that is said in place of the wait.
+            # No radio can come while a USB library is absent, so that is said in place of the wait.
             if self._radio is None and reason in ("", "waiting for radio"):
                 reason = _no_usb() or reason
             phase = "listening" if self._radio is not None else "waiting"
