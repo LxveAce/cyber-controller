@@ -1,0 +1,270 @@
+import json
+import socket
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event
+from unittest.mock import patch
+
+import pytest
+
+from src.core import handheld_logs
+from src.ui.web.field_wiring import FieldContext
+from tests import test_qm_setup_link as setup
+from tests.workspace import test_logimport
+from tests.workspace.test_drivefiles import result
+
+desk = test_logimport.desk
+handheld = setup.handheld
+NAME = setup.NAME
+
+CONNECT = "library.connect"
+DISCONNECT = "library.disconnect"
+
+
+@pytest.fixture(autouse=True)
+def link_service(desk):
+    links = FieldContext.service(desk.field, "handheld_logs")
+    yield links
+    links.close()
+
+
+def connect(bench, port):
+    return result(bench, CONNECT, address="127.0.0.1", httpPort=port)["unlock"]
+
+
+_connect = socket.socket.connect
+_resolve = socket.getaddrinfo
+
+
+@pytest.fixture
+def device(handheld):
+    port, handler = handheld
+
+    def local(host, number, *args, **kwargs):
+        assert (host, number) == ("127.0.0.1", port)
+        return _resolve(host, number, *args, **kwargs)
+
+    def only_device(sock, target):
+        assert target == ("127.0.0.1", port)
+        _connect(sock, target)
+
+    with patch("socket.socket.connect", only_device), patch("socket.getaddrinfo", local):
+        yield port, handler
+
+
+def test_one_review(desk, device):
+    port, handler = device
+    bench = desk.bench
+    with patch("socket.socket.connect", side_effect=AssertionError) as dial:
+        unlock = connect(bench, port)
+        cancel = bench.send(unlock, pin="123456", confirm=False)
+        assert cancel.status == 428 and f"127.0.0.1:{port}" in cancel.review
+        assert "123456" not in cancel.review and "plain HTTP" in cancel.review
+        dial.assert_not_called()
+    calls = []
+    post = handler.do_POST
+
+    def count(request):
+        calls.append(request.path)
+        post(request)
+
+    with patch.object(handler, "do_POST", count):
+        listed = result(bench, unlock, pin="123456")
+    assert calls == ["/unlock"]
+    assert listed["logs"] == [NAME.replace("123456", "[withheld]")]
+    refreshed = result(bench, listed["refresh"])
+    assert refreshed["logs"] == [NAME] and refreshed["refresh"] != listed["refresh"]
+    assert bench.send(listed["refresh"]).state == "refused"
+    result(bench, DISCONNECT)
+    assert bench.send(refreshed["refresh"]).state == "refused"
+    audit = str(desk.field.audit.call_args_list) + str(bench.unseen())
+    for secret in ("127.0.0.1", "123456", "local-session", NAME, *listed["refresh"]["fixed"].values()):
+        assert secret not in audit
+
+
+def test_rejection_and_lockout(desk, device, link_service):
+    port, handler = device
+    bench = desk.bench
+    for address in ("localhost", "https://host", "2001:db8::1", "192.0.2.10"):
+        assert bench.send(CONNECT, address=address, httpPort=port).state == "refused"
+    unlock = connect(bench, port)
+    assert bench.send(CONNECT, address="127.0.0.1", httpPort=port).state == "refused"
+    for pin in ("0000", "12a456", "１２３４５６"):
+        assert bench.send(unlock, pin=pin).state == "refused"
+    assert handler.misses == 0
+    wrong = bench.send(unlock, pin="000001")
+    assert wrong.result["retry"] and "may count" in wrong.result["message"] and handler.misses == 1
+    handler.misses = 5
+    assert "Reopen" in result(bench, unlock, pin="123456")["message"]
+    assert not link_service.running()
+    result(bench, DISCONNECT)
+
+
+def test_tabs_and_access(desk, device, link_service):
+    port, _ = device
+    first = desk.bench
+    second = type(first)(desk.client, "library")
+    unlock = connect(first, port)
+    assert second.send(unlock, pin="123456").state == "refused"
+    other = connect(second, port)
+    listed = result(first, unlock, pin="123456")
+    assert second.send(listed["refresh"]).state == "refused"
+    result(second, DISCONNECT)
+    assert second.send(other, pin="123456").state == "refused"
+    result(first, listed["refresh"])
+    with patch.object(desk.field, "local_only", False):
+        first.snapshot()
+    assert not link_service.running()
+    connect(first, port)
+    for _ in range(4):
+        type(first)(desk.client, "library")
+    assert not link_service.running()
+
+
+def test_sign_in_ends(desk, device, link_service):
+    connect(desk.bench, device[0])
+    with patch("src.ui.web.app.csrf_valid", return_value=False):
+        desk.bench.get("/api/work/commands")
+    assert not link_service.running()
+
+
+def test_replaced_during_review(desk, device, link_service):
+    port, handler = device
+    bench = desk.bench
+    unlock = connect(bench, port)
+    post = desk.client.post
+
+    def confirm(url, **values):
+        if values["headers"].get("X-Workspace-Confirm"):
+            link_service.cancel_all()
+            connect(bench, port)
+        return post(url, **values)
+
+    with patch.object(desk.client, "post", confirm):
+        assert bench.send(unlock, pin="000001").state == "refused"
+    assert handler.misses == 0
+
+
+def test_page_and_unknown_send(desk, device, link_service):
+    port, handler = device
+    bench = desk.bench
+    def short(request):
+        request.send_response(200)
+        request.send_header("Content-Type", "text/html")
+        request.send_header("Content-Length", "500")
+        request.end_headers()
+        request.wfile.write(b"<html>No logs</html>")
+
+    with patch.object(handler, "do_GET", short):
+        interrupted = result(bench, connect(bench, port), pin="123456")
+        assert "unavailable" in interrupted["message"] and not link_service.running()
+    with patch.object(handler, "do_POST", lambda self: self.answer(500)):
+        reply = result(bench, connect(bench, port), pin="123456")
+        assert "may have counted" in reply["message"] and not link_service.running()
+    body = b"<html><body>No completed logs</body></html>"
+    with patch.object(handler, "do_GET", lambda self: self.answer(200, body)):
+        empty = result(bench, connect(bench, port), pin="123456")
+        assert empty["logs"] == [] and empty["refresh"]
+        body = "".join(f'<a href="/log/{NAME.replace("123456", str(110000 + i))}">log</a>'
+                       for i in range(62)).encode()
+        full = result(bench, empty["refresh"])
+        assert len(full["logs"]) == 60 and "2 more" in full["message"]
+        body = b'<form action="/unlock">PIN</form>'
+        lost = result(bench, full["refresh"])
+        assert "unavailable" in lost["message"] and not link_service.running()
+        body = b"<html><body>Nothing here</body></html>"
+        invalid = result(bench, connect(bench, port), pin="123456")
+        assert "unavailable" in invalid["message"] and not link_service.running()
+
+
+def test_total_deadline_interrupts_a_waiting_socket(device, link_service):
+    port, handler = device
+    owner = handheld_logs.Owner(b"login", "operator", "doc", 1)
+    entered, release = Event(), Event()
+
+    def wait_for_close(request):
+        entered.set()
+        release.wait(5)
+
+    def live():
+        return False
+
+    generation, _ = link_service.prepare(owner, "127.0.0.1", port, live)
+    with (
+        patch.object(handheld_logs, "WAIT", 1),
+        patch.object(handler, "do_GET", wait_for_close),
+        ThreadPoolExecutor(1) as pool,
+    ):
+        future = pool.submit(link_service.list_logs, owner, generation, live, pin="123456")
+        try:
+            assert entered.wait(2)
+            with pytest.raises(handheld_logs.LinkError, match="unavailable"):
+                future.result(timeout=3)
+            assert not link_service.running()
+        finally:
+            release.set()
+
+
+def test_expiry_and_stop(device, link_service):
+    port, _ = device
+    owner = handheld_logs.Owner(b"login", "operator", "doc", 1)
+    links = link_service
+
+    def live():
+        return False
+
+    with pytest.raises(handheld_logs.LinkError):
+        links.prepare(owner, "127.0.0.1", port, lambda: True)
+    with patch.object(handheld_logs, "IDLE", 0.1):
+        links.prepare(owner, "127.0.0.1", port, live)
+        links.timer.join(3)
+        assert not links.running()
+    generation, _ = links.prepare(owner, "127.0.0.1", port, live)
+    entered, release = Event(), Event()
+    client = links.links[owner].client
+
+    def late():
+        entered.set()
+        assert release.wait(5)
+        return [NAME], 0
+
+    with patch.object(client, "log_page", late), ThreadPoolExecutor(1) as pool:
+        work = pool.submit(links.list_logs, owner, generation, live, pin="123456")
+        try:
+            assert entered.wait(5)
+            with pytest.raises(handheld_logs.Unavailable):
+                links.list_logs(owner, generation, live, pin="123456")
+            links.revoke(owner.login, owner.document)
+            assert client._cookie is None
+            replacement, _ = links.prepare(owner, "127.0.0.1", port, live)
+        finally:
+            release.set()
+        with pytest.raises(handheld_logs.LinkError):
+            work.result()
+        assert links.target(owner, replacement) == f"127.0.0.1:{port}"
+    links.close()
+    assert not links.running()
+
+
+if __name__ == "__main__":
+    with (
+        TemporaryDirectory() as folder,
+        test_logimport.library(Path(folder)) as state,
+        contextmanager(handheld.__wrapped__)() as peer,
+        contextmanager(device.__wrapped__)(peer) as (port, _),
+        contextmanager(link_service.__wrapped__)(state) as links,
+    ):
+        for line in sys.stdin:
+            message = json.loads(line)
+            if message.get("tell") == "link":
+                print(json.dumps(dict(port=port, running=links.running())), flush=True)
+                continue
+            message["data"] = message.pop("body")
+            if message["headers"].get("origin") == "https://workspace.invalid":
+                message["headers"]["origin"] = "http://localhost"
+            response = state.client.open(**message)
+            print(json.dumps(dict(status=response.status_code, contentType=response.content_type,
+                                  body=response.get_data(as_text=True))), flush=True)

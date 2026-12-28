@@ -34,8 +34,7 @@
     const page = add(host, 'section', '', 'capture-library');
     page.setAttribute('aria-label', 'Capture library');
     if (!host.closest('[data-workspace]')) page.dataset.workspace = '';
-    let current, registry, data, pending, destroyed = false;
-    const buttons = new Map();
+    let current, registry, data, destroyed = false;
 
     function add(parent, tag, text, cls) {
       const node = doc.createElement(tag);
@@ -52,99 +51,11 @@
       result.setAttribute('aria-label', name);
       return result;
     }
-    function input(parent, title, type = 'text', value = '') {
-      const field = add(add(parent, 'label', title), 'input');
-      field.type = type;
-      field.autocomplete = 'off';
-      field.spellcheck = false;
-      field.value = value;
-      return field;
-    }
-    function cancelConfirmation() {
-      if (!pending) return;
-      const { dialog, opener } = pending;
-      pending = null;
-      dialog.close();
-      dialog.remove();
-      opener.focus();
-    }
-
-    function review(opener, item, description, accept) {
-      const dialog = add(page, 'dialog', '', 'lib-review');
-      dialog.setAttribute('aria-label', description.title || item.label);
-      pending = { dialog, opener };
-      const stop = add(dialog, 'button', 'STOP ALL', 'emergency');
-      stop.onclick = () => {
-        cancelConfirmation();
-        context.stopAll();
-      };
-      add(dialog, 'h2', description.title || item.label);
-      note(dialog, 'Synthetic preview · Revision ' + current.revision + ' · ' + item.dangerClass.join(' · '));
-      add(dialog, 'p', description.detail);
-      note(dialog, 'This simulation affects only the preview. No files or devices will change.');
-      const actions = line(dialog);
-      const cancel = add(actions, 'button', 'Cancel');
-      cancel.autofocus = true;
-      cancel.onclick = cancelConfirmation;
-      const confirm = add(actions, 'button', description.verb || item.label, 'ws-danger');
-      confirm.onclick = () => {
-        if (pending?.dialog !== dialog) return;
-        cancelConfirmation();
-        accept();
-      };
-      dialog.oncancel = event => {
-        event.preventDefault();
-        cancelConfirmation();
-      };
-      dialog.onkeydown = event => {
-        if (event.key !== 'Tab') return;
-        if (event.shiftKey && doc.activeElement === stop || !event.shiftKey && doc.activeElement === confirm) {
-          event.preventDefault();
-          (event.shiftKey ? confirm : stop).focus();
-        }
-      };
-      dialog.showModal();
-      cancel.focus();
-    }
-
     function disable(button, reason) {
       const message = button.title || reason;
       button.disabled = !!message;
       if (message) button.setAttribute('aria-description', message);
       else button.removeAttribute('aria-description');
-    }
-
-    function command(parent, key, run, draft = () => ({}), describe) {
-      const id = 'library.' + key;
-      const item = registry.commands.find(c => c.id === id && c.page === 'library');
-      const button = add(parent, 'button', item?.label || 'Unavailable');
-      button.type = 'button';
-      button.dataset.command = id;
-      if (!item || !item.roles.includes(current.role)) {
-        button.hidden = true;
-        return button;
-      }
-      const required = item.confirmation === 'required';
-      if (required) add(button, 'span', item.dangerClass.join(' · '), 'ws-danger ws-status');
-      const blocked = registry.reason(id, current) ||
-        (required && (!describe || !context.stopAll) ? 'Review unavailable.' : '');
-      button.title = blocked || '';
-      disable(button);
-      button.onclick = () => {
-        if (destroyed || pending || button.disabled || !page.contains(button)) return;
-        const request = draft();
-        if (!request) return;
-        const event = { id, documentId, revision: current.revision, registryRevision: registry.revision, request };
-        if (registry.resolve(event, current) !== item) return;
-        if (!required) return run(request);
-        review(button, item, describe(request), () => {
-          if (button.disabled || !page.contains(button) || registry.reason(id, current) ||
-              JSON.stringify(request) !== JSON.stringify(draft())) return;
-          registry.resolve(event, current);
-          run(request);
-        });
-      };
-      return button;
     }
 
     function filesPanel(panel) {
@@ -243,59 +154,9 @@
       }
     }
 
-    function linkPanel(panel) {
-      add(panel, 'h3', 'Handheld setup link');
-      note(panel, 'Setup uses plain HTTP. Use only a trusted local network. This preview uses a simulated peer and no credentials.');
-      const peer = registry.reason('library.connect', current) ? null : data.peer;
-      const fields = line(panel);
-      const address = input(fields, 'IPv4 address', 'text', peer?.address || '');
-      const port = input(fields, 'Port', 'number', '8642');
-      const pin = input(fields, 'PIN', 'password');
-      pin.readOnly = true;
-      pin.placeholder = 'Simulated PIN';
-      const actions = line(panel);
-      const connect = command(actions, 'connect', () => {
-        transition('connected', 'Simulated connection. Unlock to list sample logs.');
-      }, () => {
-        if (peer && address.value === peer.address && port.valueAsNumber === peer.port) {
-          return { address: address.value, port: port.valueAsNumber };
-        }
-        message.textContent = 'Unknown peer. Use the sample address and port.';
-      }, request => ({ detail: 'Connect to ' + request.address + ' on port ' + request.port + ' over plain HTTP?' }));
-      const unlock = command(actions, 'unlock', refresh, () => ({}), () => ({
-        detail: 'Unlock the sample peer at ' + peer.address + ' and list its logs. Setup uses plain HTTP.'
-      }));
-      const reload = command(actions, 'refresh', refresh);
-      const disconnect = command(actions, 'disconnect', () => transition('offline', 'Disconnected.'));
-      const message = status(panel, 'Link status');
-      const logs = add(panel, 'div');
-      function transition(state, text) {
-        message.textContent = text;
-        logs.replaceChildren();
-        address.disabled = port.disabled = state !== 'offline';
-        disable(connect, state !== 'offline' && 'Already connected.');
-        disable(unlock, state === 'offline' ? 'Connect first.' : state === 'listed' && 'Already unlocked.');
-        disable(reload, state !== 'listed' && 'Unlock the log list first.');
-        disable(disconnect, state === 'offline' && 'Already disconnected.');
-      }
-      function refresh() {
-        transition('listed', count(peer.logs.length) + ' sample logs. A file may still be active. Review it before saving.');
-        for (const file of peer.logs) {
-          const row = line(logs);
-          add(row, 'span', file.name);
-          command(row, 'preview', () => {
-            message.textContent = 'Preview ready. ' + file.name + ' · ' + count(file.rows_ok) + ' valid rows · ' +
-              count(file.rows_bad) + ' damaged rows. Sample only.';
-          }, () => ({ log: file.id }));
-        }
-      }
-      transition('offline', peer ? 'Disconnected.' : 'No sample peer available.');
-    }
-
     function update(next) {
       if (destroyed || next.documentId !== documentId || !Number.isSafeInteger(next.revision) ||
           current && next.revision <= current.revision) return;
-      cancelConfirmation();
       page.replaceChildren();
       if (page.hasAttribute('data-workspace')) {
         page.dataset.theme = next.theme || host.closest('[data-theme]')?.dataset.theme || 'dark';
@@ -304,7 +165,6 @@
       current = { ...next, context: 'document', capabilities: { ...next.capabilities } };
       registry = next.registry || context.registry;
       data = null;
-      buttons.clear();
       if (!registry || !['browser', 'webview', 'qtwebengine'].includes(current.host) ||
           current.denied || !['operator', 'viewer'].includes(current.role)) {
         return status(page, 'Library status', 'Access denied. Choose an authorized document.');
@@ -314,57 +174,13 @@
       }
       data = structuredClone(next.library);
       const bar = line(page);
-      const tabs = line(bar);
-      tabs.setAttribute('role', 'tablist');
-      tabs.setAttribute('aria-label', 'Library');
       add(bar, 'span', 'Synthetic data · Offline preview', 'ws-warning ws-status');
-      if (!current.capabilities.madeHere || !current.capabilities.localOnly) {
-        note(page, 'Local file and link actions require access on this computer. Some also require local-only mode.');
-      }
-      const panels = new Map();
-      function activate(key) {
-        for (const [name, button] of buttons) {
-          button.setAttribute('aria-selected', name === key);
-          button.tabIndex = name === key ? 0 : -1;
-          panels.get(name).hidden = name !== key;
-        }
-      }
-      for (const [key, label] of Object.entries({ files: 'Files',
-        link: 'Link' })) {
-        if (current.role !== 'operator' && key === 'link') continue;
-        const tab = add(tabs, 'button', label);
-        tab.onclick = () => activate(key);
-        tab.setAttribute('role', 'tab');
-        const panel = add(page, 'section', '', 'lib-panel');
-        panel.id = 'library-' + documentId + '-' + key;
-        tab.setAttribute('aria-controls', panel.id);
-        panel.setAttribute('role', 'tabpanel');
-        panel.setAttribute('aria-label', tab.textContent);
-        buttons.set(key, tab);
-        panels.set(key, panel);
-      }
-      tabs.onkeydown = event => {
-        const all = [...buttons.values()];
-        const index = all.indexOf(event.target);
-        const target = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: all.length - 1 };
-        if (!Object.hasOwn(target, event.key)) return;
-        event.preventDefault();
-        const tab = all[(target[event.key] + all.length) % all.length];
-        tab.focus();
-        tab.click();
-      };
-      filesPanel(panels.get('files'));
-      if (panels.has('link')) linkPanel(panels.get('link'));
-      activate('files');
+      filesPanel(add(page, 'section', '', 'lib-panel'));
     }
 
-    page.addEventListener('input', cancelConfirmation);
-    doc.addEventListener('cancelConfirmation', cancelConfirmation);
     update(context);
-    return { update, cancelConfirmation, destroy() {
+    return { update, destroy() {
       destroyed = true;
-      cancelConfirmation();
-      doc.removeEventListener('cancelConfirmation', cancelConfirmation);
       page.remove();
     } };
   }

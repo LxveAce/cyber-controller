@@ -36,6 +36,7 @@
     if (!spec || !Array.isArray(spec.parts)) throw new TypeError("An arrangement lists its parts.");
     specs.set(key, Object.freeze({
       parts: Object.freeze([...spec.parts]),
+      connection: spec.connection,
       folders: Object.freeze([...(spec.folders || [])]),
       checks: Object.freeze({...spec.checks}),
       steps: Object.freeze((spec.steps || []).map(step =>
@@ -247,7 +248,10 @@
     }
 
     // The sequence also distinguishes a STOP ALL between the two clicks that open a row.
-    function cancelConfirmation() { stoppedAt = tick(); }
+    function cancelConfirmation() {
+      stoppedAt = tick();
+      if (connection) endConnection();
+    }
 
     function warn(place, words) {
       place.className = "ws-warning";
@@ -1036,7 +1040,8 @@
       for (const command of family.commands) {
         const button = commands.get(command.id).button;
         const reason = context.registry?.reason?.(command.id, context) || "";
-        const missing = open.length ? needed(first, found).why : "";
+        const missing = connected && command.id === connection.start ? "Disconnect to change the address."
+          : open.length ? needed(first, found).why : "";
         button.dataset.open = open.join(" ");
         button.disabled = !!(reason || missing);
         button.title = reason || missing;
@@ -1044,7 +1049,7 @@
         if (!slots) continue;
         // Menus target the picker. Only the panel sends the staged key.
         if (picker(command)) slots[command.id] = {[command.request[0].name]: command.request[0].type === "list" ? [] : ""};
-        else if (!open.length && !hidden(command)) slots[command.id] = JSON.parse(JSON.stringify(request));
+        else if (!open.length && !missing && !hidden(command)) slots[command.id] = JSON.parse(JSON.stringify(request));
         else delete slots[command.id];
       }
     }
@@ -1071,12 +1076,61 @@
           family.notice.textContent = "";
           for (const made of family.inputs.values()) made.retire?.();
         }
-        family.reading = null;
-        family.result = null;
-        family.outcome.textContent = "";
-        reconcile(family.region, () => {});
-        for (const slot of placements) if (slot.family === family) drawPlaced(slot);
+        clearFamily(family);
       }
+      showFields();
+      showRaw();
+    }
+
+    function clearFamily(family) {
+      family.reading = null;
+      family.result = null;
+      family.outcome.textContent = "";
+      reconcile(family.region, () => {});
+      for (const slot of placements) if (slot.family === family) drawPlaced(slot);
+    }
+
+    // A connection belongs to this document. Its controls and results have a shorter
+    // lifetime than the other drafts in the panel, including on a stop during a read.
+    const connection = specs.get(key)?.connection;
+    const linked = new Set(connection ? [connection.start, connection.stop, ...connection.members] : []);
+    let connected = false, connectionEpoch = 0, idleTimer;
+    function freezeAddress(freeze) {
+      connected = freeze;
+      const start = commands.get(connection.start)?.command;
+      if (!start) return;
+      const family = familyOf(start);
+      for (const made of family.inputs.values()) {
+        for (const input of made.node.querySelectorAll("input")) input.disabled = freeze;
+      }
+      mark(family);
+    }
+
+    function forgetConnection(clear) {
+      for (const id of linked) {
+        const entry = commands.get(id);
+        if (!entry) continue;
+        const family = familyOf(entry.command);
+        clearFamily(family);
+        if (clear) {
+          for (const made of family.inputs.values()) {
+            for (const input of made.node.querySelectorAll("input")) {
+              input.value = "";
+              input.removeAttribute("aria-invalid");
+            }
+          }
+          mark(family);
+        }
+      }
+    }
+
+    function endConnection(release = false) {
+      connectionEpoch++;
+      win.clearTimeout(idleTimer);
+      if (release && connected) context.stopOnLeave?.(connection.stop, {}, result => !!result?.message);
+      forgetConnection(true);
+      freezeAddress(false);
+      for (const slot of placements) if (slot.part.text) drawPlaced(slot);
       showFields();
       showRaw();
     }
@@ -1135,7 +1189,7 @@
       sent.auto = auto;
       if (auto === "open") family.initial = sent;
       if (at != null) sent.at = at;
-      if (!auto || !lastSent) lastSent = {command: command.id, op, request: maskRequest(command, request), sources};
+      if (!auto || !lastSent) lastSent = linked.has(command.id) ? null : {command: command.id, op, request: maskRequest(command, request), sources};
       showRaw();
       const button = commands.get(command.id)?.button;
       const opener = !auto && button === doc.activeElement;
@@ -1159,10 +1213,17 @@
     // declared then, and the non-sensitive fields that identify the request.
     function sending(command, request, auto) {
       if (!auto) resetSteps(command.family);
+      if (linked.has(command.id)) {
+        if (command.id === connection.stop) endConnection();
+        if (command.id === connection.start) {
+          connectionEpoch++;
+          freezeAddress(true);
+        }
+      }
       const fields = command.request.filter(field => field.type !== "sift");
       const values = {...request};
       for (const field of fields) if (["secret", "line"].includes(field.type)) values[field.name] = "";
-      const sent = {at: tick(), declared: JSON.stringify(command.result), values,
+      const sent = {at: tick(), connectionEpoch, declared: JSON.stringify(command.result), values,
         once: onceFields(command), generation, action: lane(command.id) !== "read",
         request: JSON.stringify(fields.map(field => values[field.name] ?? null))};
       if (lane(command.id) === "read") familyOf(command).reading = sent;
@@ -1246,7 +1307,7 @@
       if (!batch && outcome) moveCodes(outcome, sent);
       if (!outcome) return;
       const command = declaredNow(id);
-      if (!command) return;
+      if (!command || (linked.has(id) && sent?.connectionEpoch !== connectionEpoch)) return;
       const family = familyOf(command);
       const read = lane(id) === "read";
       const step = dependent(depth(command.family));
@@ -1257,6 +1318,7 @@
         return;
       }
       if (outcome.state === "lost") {
+        if (linked.has(id) && (read || outcome.why !== "cancelled")) endConnection(true);
         if (read && sent && family.reading === sent) afterRead(family, command, sent, outcome);
         return;
       }
@@ -1279,6 +1341,20 @@
         for (const group of families.values()) {
           for (const made of group.inputs.values()) made.consumed?.(sent.values);
         }
+      }
+      if (linked.has(id)) {
+        if (outcome.state === "done") {
+          if (outcome.result.retry) {
+            // A rejected attempt keeps the prepared address and its original deadline.
+            clearFamily(family);
+          } else if (Object.values(outcome.result).some(value => linked.has(value?.$offer))) {
+            forgetConnection(false);
+            win.clearTimeout(idleTimer);
+            idleTimer = win.setTimeout(() => endConnection(true), connection.idle * 1000);
+          } else endConnection();
+        } else if (outcome.state === "unknown" || ["missing", "stale", "unavailable", "offline"].includes(outcome.code)) {
+          endConnection(true);
+        } else if (id === connection.start) freezeAddress(false);
       }
       const place = family.outcome;
       if (outcome.state === "refused") {
@@ -1448,6 +1524,7 @@
       const {request, sources, open} = found;
       if (open.length) {
         const {name, why} = needed(target, found);
+        if (linked.has(target.id)) for (const made of family.inputs.values()) made.clear();
         family.outcome.className = "ws-warning";
         family.outcome.textContent = why;
         family.inputs.get(name)?.focus();
@@ -2030,6 +2107,7 @@
     function showRaw() {
       if (!raw?.parentNode.open) return;
       const results = specs.get(key)?.privateResults ? "[withheld]" : lastResults();
+      if (typeof results === "object") for (const id of linked) delete results[id];
       raw.textContent = JSON.stringify({sent: lastSent, results},
         (_, value) => context.staged?.(value) ? "[withheld]" : value, 2);
     }
@@ -2148,6 +2226,7 @@
         if (!entry) return null;
         if (picker(entry.command)) return "";
         if (onceFields(entry.command).length) return "Use the " + desc.title + " panel to send this.";
+        if (connected && id === connection.start) return "Disconnect to change the address.";
         const found = resolved(entry.command);
         if (found.open.length) return desc.title + ": " + needed(entry.command, found).why;
         if (hidden(entry.command)) return "Use the " + desc.title + " panel to send this.";
@@ -2210,6 +2289,7 @@
       async update(next) {
         if (closed) return;
         const newer = Number.isSafeInteger(next.revision) && next.revision > revision;
+        if (connection && (newer || next.registry?.reason?.(connection.start, next))) endConnection(true);
         context = next;
         if (newer) {
           revision = next.revision;
@@ -2222,6 +2302,7 @@
           const found = fresh?.panels.find(panel => panel.name === name);
           if (found) description = fresh;
           if (found && JSON.stringify(desc) !== JSON.stringify(found)) {
+            if (connection) endConnection(true);
             clearResults();
             unmountTimers();
             releaseSlots();
@@ -2246,6 +2327,7 @@
         }
       },
       unmount() {
+        if (connection) endConnection(true);
         closed = true;
         listeners.abort();
         doc.removeEventListener("visibilitychange", visible);

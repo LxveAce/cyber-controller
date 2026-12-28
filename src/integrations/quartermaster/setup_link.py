@@ -3,10 +3,11 @@
 import http.client
 import ipaddress
 import re
+import socket
+import time
 from html.parser import HTMLParser
 from http.cookies import SimpleCookie
 from urllib.parse import urlencode
-
 
 LOG_NAME = re.compile(r"quartermaster_[0-9]{8}-[0-9]{6}(?:-[0-9]+)?\.(?:wigle|summary)\.csv\Z")
 MAX_LOG = 64 * 1024 * 1024
@@ -18,26 +19,66 @@ class LinkError(ValueError):
     pass
 
 
+class Locked(LinkError):
+    pass
+
+
 class _Logs(HTMLParser):
     def __init__(self):
         super().__init__()
-        self.names = []
+        self.names = {}
         self.locked = False
+        self.form = False
+        self.listed = False
+
+    def handle_data(self, data):
+        if re.search(r"\blogs?\b", data, re.IGNORECASE):
+            self.listed = True
 
     def handle_starttag(self, tag, attrs):
+        self.form |= tag == "form"
         if tag == "form" and dict(attrs).get("action") == "/unlock":
             self.locked = True
         if tag != "a":
             return
         href = dict(attrs).get("href", "")
-        if href.startswith("/log/"):
+        if href and href.startswith("/log/"):
+            self.listed = True
             name = href[5:]
-            if LOG_NAME.fullmatch(name) and name not in self.names:
-                self.names.append(name)
+            if LOG_NAME.fullmatch(name):
+                self.names[name] = None
+
+
+class _SetupSocket(socket.socket):
+    """Windows can leave a timed read waiting after another thread calls shutdown."""
+
+    def __init__(self, guard):
+        super().__init__(socket.AF_INET, socket.SOCK_STREAM)
+        self.guard = guard
+
+    def sendall(self, *args):
+        # The HTTP client can send the headers and body separately.
+        self.settimeout(min(5, self.guard(self)))
+        return super().sendall(*args)
+
+    def recv_into(self, *args):
+        # HTTPResponse uses this for headers and bodies, including chunked replies.
+        # Keep the five-second silence limit even when bytes arrive one at a time.
+        until = time.monotonic() + 5
+        while True:
+            remaining = min(self.guard(self), until - time.monotonic())
+            if remaining <= 0:
+                raise TimeoutError("Setup reply timed out.")
+            self.settimeout(min(0.25, remaining))
+            try:
+                return super().recv_into(*args)
+            except TimeoutError:
+                if time.monotonic() >= until:
+                    raise
 
 
 class HandheldLink:
-    def __init__(self, address: str, port: int):
+    def __init__(self, address: str, port: int, *, guard=None):
         try:
             ip = ipaddress.ip_address(address)
         except ValueError as error:
@@ -48,6 +89,7 @@ class HandheldLink:
             raise LinkError("Enter a valid port.")
         self.address = str(ip)
         self.port = port
+        self.guard = guard
         self._cookie = None
 
     def _request(self, method, path, body=None):
@@ -58,6 +100,11 @@ class HandheldLink:
         if body is not None:
             headers["Content-Type"] = "application/x-www-form-urlencoded"
         try:
+            if self.guard:
+                connection.auto_open = False
+                stream = connection.sock = _SetupSocket(self.guard)
+                stream.settimeout(min(5, self.guard(stream)))
+                stream.connect((self.address, self.port))
             connection.request(method, path, body, headers)
             response = connection.getresponse()
             content_type = response.getheader("Content-Type", "").lower()
@@ -65,6 +112,10 @@ class HandheldLink:
             if length is not None and (not length.isdigit() or int(length) > MAX_LOG):
                 raise LinkError("The response is too large.")
             data = response.read(MAX_LOG + 1)
+            if self.guard:
+                self.guard(None)
+                if length is not None and len(data) != int(length):
+                    raise LinkError("Incomplete reply from the handheld.")
             if len(data) > MAX_LOG:
                 raise LinkError("The response is too large.")
             return response.status, content_type, response.getheader("Set-Cookie"), data
@@ -78,7 +129,9 @@ class HandheldLink:
             raise LinkError("Enter the six-digit PIN.")
         status, _, cookie, _ = self._request("POST", "/unlock", urlencode({"pin": pin}))
         if status == 429:
-            raise LinkError("The handheld is locked. Reopen its setup screen.")
+            raise Locked("The handheld is locked. Reopen its setup screen.")
+        if self.guard and status != 403 and (status != 303 or not cookie):
+            raise LinkError("Unexpected unlock reply.")
         if status != 303 or not cookie:
             return False
         jar = SimpleCookie()
@@ -87,6 +140,8 @@ class HandheldLink:
         except Exception as error:
             raise LinkError("The handheld sent an invalid session.") from error
         if "qm" not in jar:
+            if self.guard:
+                raise LinkError("Missing handheld session.")
             return False
         value = jar["qm"].value
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value):
@@ -94,18 +149,28 @@ class HandheldLink:
         self._cookie = value
         return True
 
-    def list_logs(self) -> list[dict]:
+    def log_page(self) -> tuple[list[str], int]:
         if not self._cookie:
             raise LinkError("Unlock the handheld first.")
         status, content_type, _, data = self._request("GET", "/")
         if status != 200 or "text/html" not in content_type:
             raise LinkError("The setup page is unavailable.")
         page = _Logs()
-        page.feed(data.decode("utf-8", "replace"))
+        try:
+            page.feed(data.decode("utf-8", "replace"))
+        except AssertionError as error:
+            # HTMLParser rejects malformed marked sections with an assertion.
+            raise LinkError("Invalid setup page.") from error
         if page.locked:
             self.close()
             raise LinkError("The handheld session ended. Enter its PIN again.")
-        return [{"name": name} for name in page.names[:60]]
+        if self.guard and not page.names and (page.form or not page.listed):
+            raise LinkError("The setup page did not return a log list.")
+        return list(page.names)[:60], max(0, len(page.names) - 60)
+
+    def list_logs(self) -> list[dict]:
+        names, _ = self.log_page()
+        return [{"name": name} for name in names]
 
     def fetch(self, name: str) -> bytes:
         if not self._cookie:

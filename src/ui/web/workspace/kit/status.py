@@ -214,6 +214,7 @@ def read_notices(services: Sources, read=None) -> Alerts:
 
 
 JOB_LABELS = {
+    "handheld_logs": "the handheld log link",
     "macro": "the macro being played", "drive": "the Drive session",
     "boards": "the boards' feed to Drive", "sdr": "the SDR jobs", "listen": "Listen",
     "aircraft": "the aircraft receiver", "capture_library": "the aircraft recording",

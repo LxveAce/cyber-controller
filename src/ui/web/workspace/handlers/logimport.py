@@ -1,4 +1,4 @@
-"""Local log previews and reviewed recordings in Capture > Library."""
+"""Log previews, handheld links and reviewed recordings in Capture > Library."""
 
 import json
 import re
@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from typing import Annotated
 
-from src.core import log_import
+from src.core import handheld_logs, log_import
 from src.core.aircraft.files import preview_recovery
 from src.core.field.source import FileKind, SourceFile
 from src.core.redaction import Known, redact
@@ -15,6 +15,8 @@ from src.core.redaction import Known, redact
 from ..kit import staging
 from ..kit.commands import (
     READ,
+    SHARES,
+    STOP,
     WRITES,
     FileRef,
     Key,
@@ -23,6 +25,7 @@ from ..kit.commands import (
     Offer,
     Panel,
     Refused,
+    Secret,
     Shown,
     Subject,
     Text,
@@ -396,3 +399,122 @@ def recover(call, request: Recover) -> Saved:
         raise Refused("conflict", STORAGE) from error
     return Saved(session.id, len(session.files), 0, 0, session.counts["aircraft"], 0,
                  f"Recovered as {session.id}. Reopen Library to inspect.")
+
+
+TOOLS = ("Tools", "Capture", "Library")
+LinkKey = Annotated[Key, re.compile("[a-f0-9]{32}"), Shown(hidden=True)]
+
+
+@dataclass(frozen=True)
+class Address:
+    address: Annotated[Text, Limit(low=1, high=15), Shown(label="IPv4 address")]
+    http_port: Annotated[int, Limit(low=1, high=65535), Shown(label="HTTP port")]
+
+
+@dataclass(frozen=True)
+class Prepared:
+    message: str
+    unlock: Offer
+
+
+@dataclass(frozen=True)
+class Unlock:
+    generation: LinkKey
+    pin: Annotated[Secret, Limit(low=6, high=6), Shown(label="Six-digit PIN")]
+
+
+@dataclass(frozen=True)
+class Refresh:
+    generation: LinkKey
+    listing: LinkKey
+
+
+@dataclass(frozen=True)
+class LogList:
+    message: str
+    logs: Annotated[list[str], Shown(label="Logs", empty="")]
+    refresh: Offer | None
+    retry: Annotated[bool, Shown(hidden=True)] = False
+
+
+def _links(call):
+    service = call.services.field.service("handheld_logs")
+    if service is None:
+        raise Refused("unavailable", "Handheld links are unavailable.")
+    owner = handheld_logs.Owner(staging.session_id(), call.user, call.document_id, call.revision)
+    return service, owner
+
+
+@panel.query("library.connect", label="Connect", menu=TOOLS, context=("grid",), needs=LOCAL,
+             roles=("operator",), classify=lambda call, request: ({READ}, set()))
+def connect(call, request: Address) -> Prepared:
+    service, owner = _links(call)
+    try:
+        generation, target = service.prepare(owner, request.address.strip(), request.http_port, call.stopped)
+    except handheld_logs.LinkError as error:
+        raise Refused("invalid", str(error)) from error
+    return Prepared(f"Address set to {target}. No device has answered yet.", unlock.offer(generation=generation))
+
+
+def _target(call, request):
+    if not re.fullmatch("[0-9]{6}", request.pin):
+        raise Refused("invalid", "Enter the six-digit PIN.", field="pin")
+    service, owner = _links(call)
+    try:
+        return service.target(owner, request.generation)
+    except handheld_logs.LinkError as error:
+        raise Refused("missing", str(error)) from error
+
+
+def _link_subjects(call, request):
+    target = _target(call, request)
+    facts = (call.user, call.document_id, call.revision, request.generation, target)
+    return (Subject("link", sha256(json.dumps(facts).encode()).hexdigest()),)
+
+
+def _link_review(call, request):
+    return (f"Send the PIN to {_target(call, request)} and list logs over plain HTTP? "
+            "Check the address on the handheld. Device identity is unverified. "
+            "Other people on the network could read the PIN and logs. "
+            "A wrong PIN may count against the handheld’s attempt limit.")
+
+
+def _list_logs(call, request, **options):
+    service, owner = _links(call)
+    try:
+        page = service.list_logs(owner, request.generation, call.stopped, **options)
+    except handheld_logs.Unavailable as error:
+        raise Refused("conflict", str(error)) from error
+    except handheld_logs.Rejected as error:
+        return LogList(str(error), [], None, retry=True)
+    except handheld_logs.LinkError as error:
+        return LogList(str(error), [], None)
+    count = "1 log" if len(page.names) == 1 else f"{len(page.names)} logs"
+    listed = f"{count} listed." if page.names else "No supported logs listed."
+    note = f"Setup page answered at {page.target}. Device identity is unverified. {listed}"
+    if page.more:
+        note += f" {page.more} more not shown."
+    return LogList(note, list(page.names), refresh.offer(generation=request.generation, listing=page.revision))
+
+
+@panel.action("library.unlock", SHARES, label="Unlock and list logs", menu=TOOLS,
+              context=("grid",), needs=LOCAL, classify=lambda call, request: ({SHARES}, set()),
+              subjects=_link_subjects, review=_link_review)
+def unlock(call, request: Unlock) -> LogList:
+    if _link_subjects(call, request)[0].encode() not in call.subjects:
+        raise Refused("stale", handheld_logs.ENDED)
+    return _list_logs(call, request, pin=request.pin)
+
+
+@panel.query("library.refresh", label="Refresh logs", menu=TOOLS, context=("grid",), needs=LOCAL,
+             roles=("operator",), classify=lambda call, request: ({READ}, set()))
+def refresh(call, request: Refresh) -> LogList:
+    return _list_logs(call, request, listing=request.listing)
+
+
+@panel.action("library.disconnect", STOP, label="Disconnect", menu=TOOLS,
+              context=("grid",), needs=LOCAL, classify=lambda call, request: ({STOP}, set()))
+def disconnect(call, request: Empty) -> Message:
+    service, owner = _links(call)
+    service.revoke(owner.login, owner.document)
+    return Message("Disconnected here. Close setup on the handheld when finished.")

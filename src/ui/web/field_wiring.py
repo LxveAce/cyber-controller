@@ -27,6 +27,7 @@ def not_admitted() -> bool:
 SERVICE_MODULES = {
     "receiver_owner": "src.core.sdr.owner",
     "position": "src.core.geo.position",
+    "handheld_logs": "src.core.handheld_logs",
     "drive_store": "src.core.drive.store",
     "drive": "src.core.drive.service",
     "boards": "src.core.drive.board_feed",

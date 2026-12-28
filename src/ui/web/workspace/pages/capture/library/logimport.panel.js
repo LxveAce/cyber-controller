@@ -1,6 +1,8 @@
 "use strict";
 
 CCPanel.arrange("library", "logimport", {
+  connection: {start: "library.connect", stop: "library.disconnect",
+    members: ["library.unlock", "library.refresh"], idle: 600},
   folders: ["library.folder"],
   steps: [["library.choose", "library.folder", "library.clear"]],
   checks: {
@@ -10,7 +12,10 @@ CCPanel.arrange("library", "logimport", {
     }
   },
   says: Object.fromEntries(["choose", "folder", "clear", "import"].map(op => ["library." + op, () => ""])),
-  unknown: {"library.import": "Save unconfirmed. Check Library before retrying."},
+  unknown: {
+    "library.unlock": "Unlock unconfirmed. The attempt may have counted. Check the handheld.",
+    "library.import": "Save unconfirmed. Check Library before retrying."},
+
   parts: [
     {text: () => "Choose up to 100 logs, 64 MiB each and 128 MiB per login. " +
       "Split larger groups into separate recordings. Copies expire after ten minutes."},
@@ -21,6 +26,18 @@ CCPanel.arrange("library", "logimport", {
     {row: [{field: "library.import.include"}]},
     {row: [{field: "library.import.name"}, {field: "library.import.changed"}]},
     {row: [{offer: "library.choose.save"}, {offer: "library.folder.save"}]},
-    {result: "library.import"}
+    {result: "library.import"},
+    {text: () => "Open Phone/PC setup on the handheld. Enter the IPv4 address and HTTP port shown there " +
+      "(usually 8642). Disconnect to change them. The link expires after ten idle minutes."},
+    {row: [{field: "library.connect.address"}, {field: "library.connect.httpPort"},
+      {press: "library.connect"}, {press: "library.disconnect"}]},
+    {result: "library.disconnect"},
+    {result: "library.connect"},
+    {text: results => results["library.connect"] ? "Check this address against the handheld screen. " +
+      "Plain HTTP exposes the PIN and logs on the network. Use only a trusted network." : ""},
+    {row: [{field: "library.unlock.pin"}, {offer: "library.connect.unlock"}]},
+    {row: [{offer: "library.unlock.refresh"}, {offer: "library.refresh.refresh"}]},
+    {result: "library.unlock"},
+    {result: "library.refresh"}
   ]
 });

@@ -163,6 +163,7 @@
   // It also asks this app's own work to stop, by the names the activity log gives it
   // (activity_log.js). The reply says what was asked, not what has stopped.
   const APP_WORK = new Map([
+    ["handheld_logs", "the handheld log link"],
     ["macro", "the macro being played"], ["drive", "the Drive session"],
     ["boards", "the boards' feed to Drive"], ["sdr", "the SDR jobs"], ["listen", "Listen"],
     ["aircraft", "the aircraft receiver"], ["capture_library", "the aircraft recording"],

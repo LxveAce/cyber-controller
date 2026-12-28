@@ -293,7 +293,17 @@ def mount(app, field):
     from ..handlers.wire_frames import Captures
     from . import development, envelope, routes, staging
 
-    app.extensions["cc_staged"] = staging.Store()
+    def retire(login, document, *, keep=None):
+        try:
+            links = field.loaded_service("handheld_logs")
+        except RuntimeError:
+            # A failed builder has no client. Local copies still need their cleanup.
+            logging.getLogger(__name__).warning("Handheld links unavailable during cleanup.")
+            return
+        if links is not None:
+            links.revoke(login, document, keep=keep)
+
+    app.extensions["cc_staged"] = staging.Store(retire=retire)
 
     captures = Captures()
     documents = FieldDocuments(field, captures)

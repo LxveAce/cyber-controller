@@ -76,7 +76,8 @@ def _temporary():
 
 
 class Store:
-    def __init__(self, clock=monotonic):
+    def __init__(self, clock=monotonic, *, retire=None):
+        self.retire = retire
         self.clock = clock
         self.lock = threading.Lock()
         self.copies = {}
@@ -110,6 +111,8 @@ class Store:
             self.timer = None
 
     def revoke(self, login=None, document=None, *, stop=False):
+        if self.retire:
+            self.retire(login, document)
         with self.lock:
             self.closed |= stop
             for item in self.copies.values():

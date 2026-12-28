@@ -14,10 +14,7 @@ const { createRouter } = require(path.join(root, 'kit/routes.js'));
 const catalog = {
   pages: ['library'], contexts: ['document'], roles: ['operator', 'viewer'],
   capabilities: ['madeHere', 'localOnly'],
-  handlers: [
-    'browse',
-    'connect',
-    'unlock', 'preview', 'refresh', 'disconnect'].map(key => 'library.' + key)
+  handlers: ['browse', 'preview'].map(key => 'library.' + key)
 };
 const snapshot = { version, revision: 'sample', commands, disabled: {} };
 const current = { documentId: 'sample', revision: 1, context: 'document', role: 'operator',
@@ -37,12 +34,9 @@ const imported = { id: '20250101-123000', name: 'East ridge', origin: 'import', 
   counts: { rows: 84 }, files: [{ name: 'ridge.csv', rows_ok: 84, rows_bad: 2, bytes: 8800,
     kind: 'wigle', sha256: 'cd'.repeat(32), privacy: 'shareable' }],
   outcomes: { 'ridge.csv': { wigle: { state: 'retry', detail: 'Service unavailable' } } } };
-const staged = { name: 'ridge.csv', kind: 'wigle', id: 'file1', rows_ok: 90, rows_bad: 1,
-  bytes: 9600, sha256: 'ef'.repeat(32) };
 const fixtures = {
   sessions: { rows: [track, interrupted, imported] },
-  logs: { files: [{ name: 'sample.log', size: 0, current: true, written: 1735689600 }] },
-  peer: { address: '192.0.2.1', port: 8642, logs: [staged] }
+  logs: { files: [{ name: 'sample.log', size: 0, current: true, written: 1735689600 }] }
 };
 
 test('the workspace routes both Files and the canonical address to Library', () => {
@@ -64,9 +58,6 @@ test('registry enforces local, desktop, role, classification and revision constr
   }
   assert.ok(registry.reason('library.browse', current));
   assert.equal(registry.reason('library.browse', { ...current, host: 'webview' }), null);
-  for (const key of ['connect', 'unlock']) {
-    assert.ok(registry.reason('library.' + key, { ...current, capabilities: { madeHere: true } }));
-  }
   const event = { id: 'library.preview', documentId: 'sample', revision: 1,
     registryRevision: 'sample', request: { log: 'sample.csv' } };
   assert.deepEqual(registry.resolve(event, current).dangerClass, ['READ']);
@@ -87,7 +78,7 @@ test('closed and interrupted drives keep their distinct state and imported files
   }
 });
 
-test('offline shell, keyboard, reviews, artifacts and responsive layout', async t => {
+test('offline shell, keyboard, artifacts and responsive layout', async t => {
   const { chromium } = require('playwright-core');
   const { withOfflinePage } = require('./headless.cjs');
   const browser = await chromium.launch({ channel: 'chrome', headless: true,
@@ -118,7 +109,6 @@ test('offline shell, keyboard, reviews, artifacts and responsive layout', async 
       }, { current, fixtures, snapshot, catalog });
       const host = page.locator('.capture-library');
       const command = key => host.locator('[data-command="library.' + key + '"]:visible').first();
-      const click = key => command(key).click();
       const key = name => page.keyboard.press(name);
       const dialog = host.locator('dialog[open]');
       const summary = host.locator('.lib-sessions > details > summary');
@@ -137,8 +127,7 @@ test('offline shell, keyboard, reviews, artifacts and responsive layout', async 
         }), true);
       };
       assert.match(await text(), /Synthetic data/);
-      await host.getByRole('tab', { name: 'Files' }).focus();
-      await key('Tab');
+      await summary.first().focus();
       assert.match(await active(), /North loop/);
       await key('Enter');
       await summary.nth(1).click();
@@ -157,18 +146,6 @@ test('offline shell, keyboard, reviews, artifacts and responsive layout', async 
       await layout();
       await page.screenshot({ path: process.env.LIBRARY_PROOF });
       assert.equal(await summary.count(), 3);
-      await host.getByRole('tab', { name: 'Files' }).focus();
-      await key('ArrowRight');
-      assert.equal(await active(), 'Link');
-      await click('connect');
-      await dialog.getByRole('button', { name: 'Connect', exact: true }).click();
-      await click('unlock');
-      await dialog.getByRole('button', { name: 'Unlock and list logs', exact: true }).click();
-      await click('preview');
-      assert.match(await text(), /Preview ready/);
-      await click('disconnect');
-      await host.getByRole('tab', { name: 'Files' }).click();
-      assert.equal(await summary.count(), 3);
       await page.evaluate(() => {
         document.body.dataset.density = 'touch';
         document.body.dataset.theme = 'light';
@@ -177,12 +154,8 @@ test('offline shell, keyboard, reviews, artifacts and responsive layout', async 
       await summary.first().click();
       for (const width of [980, 640, 360]) {
         await page.setViewportSize({ width, height: 800 });
-        for (const name of ['Files', 'Link']) {
-          await host.getByRole('tab', { name, exact: true }).click();
-          await layout();
-        }
+        await layout();
       }
-      await host.getByRole('tab', { name: 'Files' }).click();
       await page.evaluate(() => view.update({ ...sample, revision: 3, role: 'viewer' }));
       assert.equal(await dialog.count(), 0);
       assert.equal(await host.locator('[data-command="library.resume"]').count(), 0);

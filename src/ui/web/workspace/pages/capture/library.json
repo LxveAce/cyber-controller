@@ -14,26 +14,6 @@
       "outputs": [{"type":"preview","redact":["path","pin"]}]
     },
     {
-      "id": "library.connect", "label": "Connect", "page": "library",
-      "menuPath": ["Tools","Capture","Library","Connect"], "shortcut": null,
-      "dangerClass": ["SHARES"], "qualifiers": [],
-      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Open this workspace on the local computer."},{"capability":"localOnly","equals":true,"reason":"Requires local-only access."}],
-      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
-      "context": ["document"], "handler": "library.connect",
-      "requestSchema": {"address":"string","port":"integer"}, "confirmation": "required",
-      "outputs": [{"type":"preview","redact":["path","pin"]}]
-    },
-    {
-      "id": "library.unlock", "label": "Unlock and list logs", "page": "library",
-      "menuPath": ["Tools","Capture","Library","Unlock and list logs"], "shortcut": null,
-      "dangerClass": ["SHARES"], "qualifiers": [],
-      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Open this workspace on the local computer."},{"capability":"localOnly","equals":true,"reason":"Requires local-only access."}],
-      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
-      "context": ["document"], "handler": "library.unlock",
-      "requestSchema": {}, "confirmation": "required",
-      "outputs": [{"type":"preview","redact":["path","pin"]}]
-    },
-    {
       "id": "library.preview", "label": "Preview import", "page": "library",
       "menuPath": ["File","Capture","Library","Preview import"], "shortcut": null,
       "dangerClass": ["READ"], "qualifiers": [],
@@ -41,26 +21,6 @@
       "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
       "context": ["document"], "handler": "library.preview",
       "requestSchema": {"log":"string"}, "confirmation": "none",
-      "outputs": [{"type":"preview","redact":["path","pin"]}]
-    },
-    {
-      "id": "library.refresh", "label": "Refresh logs", "page": "library",
-      "menuPath": ["Tools","Capture","Library","Refresh logs"], "shortcut": null,
-      "dangerClass": ["READ"], "qualifiers": [],
-      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Open this workspace on the local computer."},{"capability":"localOnly","equals":true,"reason":"Requires local-only access."}],
-      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
-      "context": ["document"], "handler": "library.refresh",
-      "requestSchema": {}, "confirmation": "none",
-      "outputs": [{"type":"preview","redact":["path","pin"]}]
-    },
-    {
-      "id": "library.disconnect", "label": "Disconnect", "page": "library",
-      "menuPath": ["Tools","Capture","Library","Disconnect"], "shortcut": null,
-      "dangerClass": ["READ"], "qualifiers": [],
-      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Open this workspace on the local computer."},{"capability":"localOnly","equals":true,"reason":"Requires local-only access."}],
-      "roles": ["operator"], "hosts": ["browser","webview","qtwebengine"],
-      "context": ["document"], "handler": "library.disconnect",
-      "requestSchema": {}, "confirmation": "none",
       "outputs": [{"type":"preview","redact":["path","pin"]}]
     }
   ]
