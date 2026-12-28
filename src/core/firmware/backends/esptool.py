@@ -54,13 +54,6 @@ def plan_flash(asked: Asked) -> Planned | Refused:
     if not asked.program.start:
         return refused(flash_core.tool_not_started("esptool"), "no tool")
     unsized = board is not None and not board.flash_mb
-    if unsized and job.pre_backup:
-        # Before all that is about the build: what is saved here is of use to the person whatever
-        # else would refuse the flash.
-        return Planned((), refused(
-            "Pre-flash backup did not pass: The size of the flash could not be read, so 4 MB were "
-            "read. If the board has more, this backup is cut short. Nothing was written.",
-            "no flash size"), (_backup(asked, hex(_4_MB), _FIRST_4_MB),))
     whole, alone = image.model == "merged-single-bin", asked.mode == "app"
     boots = whole or _has_boot_files(image, chip) or bool(build and build.support_members)
     if alone and asked.erase_first:
@@ -80,7 +73,7 @@ def plan_flash(asked: Asked) -> Planned | Refused:
             f"{flash_core.chip_label(chip)}. App only requires a board already running this "
             "firmware. For a first installation, check the board maker's documentation.",
             "no boot files", "app")
-    if unsized and not alone and not whole:
+    if unsized and not alone and not whole and not job.pre_backup:
         return refused(
             "Nothing was written. The board did not say how much flash it has, so the app cannot "
             "tell whether the partition table of a full flash fits it, and a table that reaches "
@@ -95,6 +88,17 @@ def plan_flash(asked: Asked) -> Planned | Refused:
         Expect(firmware_file.WHOLE if whole else firmware_file.APP, chip, build.pin),
         _kept_as(build.url, build.member) if build.member else build.name,
         build.url, member=build.member, size=build.size, digest=build.digest)
+    placed = (_where_the_board_has_it(asked, app, "full" if boots else "") if alone
+              else _in_full(asked, app, whole))
+    if isinstance(placed, Refused):
+        return placed
+    if unsized and job.pre_backup:
+        # After all that refuses the flash: a person who has to change the request is told so at
+        # once, and does not wait for a read of 4 MB first.
+        return Planned((), refused(
+            "Pre-flash backup did not pass: The size of the flash could not be read, so 4 MB were "
+            "read. If the board has more, this backup is cut short. Nothing was written.",
+            "no flash size"), (_backup(asked, hex(_4_MB), _FIRST_4_MB),))
     reads: list[RunTool] = []
     if job.pre_backup:
         size = hex(board.flash_mb * 1024 * 1024) if board else FromBoard("flash size")
@@ -102,11 +106,6 @@ def plan_flash(asked: Asked) -> Planned | Refused:
     if alone:
         reads.append(_start(asked, "reads board", "read_flash", hex(_TABLE_AT),
                             hex(_TABLE_BYTES), File(_BOARDS_TABLE)))
-        placed = _where_the_board_has_it(asked, app, "full" if boots else "")
-    else:
-        placed = _in_full(asked, app, whole)
-    if isinstance(placed, Refused):
-        return placed
     freq = asked.options.freq_by_chip.get(chip)
     write = _start(
         asked, "writes board", "--baud", str(asked.baud or _BAUD), "--before", "default_reset",

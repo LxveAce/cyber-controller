@@ -327,15 +327,9 @@ def test_a_backup_before_an_unread_board_waits_for_its_size():
     assert replace(after, reads=before.reads) == before
 
 
-@pytest.mark.parametrize("asked", [
-    {}, {"mode": "app"}, {"mode": "app", "erase_first": True}, {"build": "no_such.bin"},
-    {"build": ""}, {"release": Release(not_asked="GitHub is busy.")}],
-    ids=["full", "app", "app and erase", "another build", "no build", "no release"])
-def test_a_backup_with_no_flash_size_saves_the_first_4_mb_and_then_stops(asked):
-    """The old path makes this backup before it looks at anything else of the flash."""
-    known = {"known": {"release": asked["release"]}} if "release" in asked else {}
-    job = {name: value for name, value in asked.items() if name != "release"}
-    plan = resolve(*_marauder(flash_mb=None, pre_backup=True, **job, **known))
+@pytest.mark.parametrize("job", [{}, {"mode": "app"}], ids=["full", "app"])
+def test_a_backup_with_no_flash_size_saves_the_first_4_mb_and_then_stops(job):
+    plan = resolve(*_marauder(flash_mb=None, pre_backup=True, **job))
     assert isinstance(plan, Plan)
     assert [step.argv for step in plan.reads] == [(
         "--chip", "esp32", "--port", Port("COM7"), "--baud", "921600", "read-flash", "0x0",
@@ -350,27 +344,44 @@ def test_a_backup_with_no_flash_size_saves_the_first_4_mb_and_then_stops(asked):
     assert told["write"]["kind"] == "Refused" and told["write"]["reason"] == stop.reason
 
 
-@pytest.mark.parametrize("job", [
-    {}, {"mode": "app"}, {"erase_first": True}, {"board": 'ESP32 CYD 2.4" Guition'},
-    {"asks": {"baud": 460800}}], ids=["full", "app", "erase", "a named board", "a speed"])
-@pytest.mark.parametrize("read", [False, True], ids=["unread", "read"])
-def test_what_a_board_with_no_flash_size_comes_to_is_in_the_plan_that_is_reviewed(job, read):
-    reviewed = resolve(*_marauder(read=read, pre_backup=True, **job))
-    comes_to = resolve(*_marauder(flash_mb=None, pre_backup=True, **job))
-    assert isinstance(comes_to.write, Refused) and comes_to.if_no_size is None
-    assert reviewed.if_no_size == comes_to
-    assert reviewed.describe()["if_no_size"] == comes_to.describe()
-    assert reviewed.if_no_size.digest() == comes_to.digest()
-    assert replace(reviewed, if_no_size=None).digest() != reviewed.digest()
+def _of(changed_images=None, **changes) -> dict:
+    """The registry with marauder's profile changed."""
+    profile = _registry().profiles["marauder"]
+    if changed_images:
+        changes["images"] = replace(profile.images, **changed_images)
+    return {"registry": registry.Registry(
+        {profile.id: replace(profile, **changes)}, (), frozenset())}
 
 
-def test_no_other_plan_has_a_second_way_to_end():
-    assert resolve(*_marauder()).if_no_size is None
-    assert resolve(*_marauder(read=False, mode="app")).if_no_size is None
+def _refusals() -> dict[str, dict]:
+    images = _registry().profiles["marauder"].images
+    boots = replace(images.support_files, boot_app0_offset=None)
+    return {
+        "app and erase": {"mode": "app", "erase_first": True},
+        "another build": {"build": "no_such.bin"},
+        "no build named": {"build": ""},
+        "no release": {"known": {"release": Release(not_asked="GitHub is busy.")}},
+        "no tool": {"known": {"programs": {}}},
+        "no chip of the boot files": {"build": "", "chip": "esp32c61",
+                                      "release": (Build("one.bin", "esp32c61"),)},
+        "a whole image as an app": {"mode": "app",
+                                    "known": _of({"model": "merged-single-bin"})},
+        "a boot file with no place": {"known": _of({"support_files": boots})},
+        "a place to be confirmed": {"known": _of({"app_offset": NotFixed("verify: 0x10000")})},
+        "no app in the table": {"mode": "app", "place": firmware_file.NoPlace("it has no app")}}
 
 
-def test_a_second_press_with_a_backup_first_is_a_yes_to_the_same_plan():
-    first, known = _marauder(read=False, pre_backup=True)
+@pytest.mark.parametrize("why", _refusals())
+def test_a_flash_that_is_refused_reads_nothing_on_a_board_that_tells_no_size(why):
+    sized, unsized = (resolve(*_marauder(flash_mb=size, pre_backup=True, **_refusals()[why]))
+                      for size in (4, None))
+    assert isinstance(sized, Refused) and sized.why != "no flash size"
+    assert unsized == sized
+
+
+@pytest.mark.parametrize("size", [4, None])
+def test_a_second_press_with_a_backup_first_is_a_yes_to_the_same_plan(size):
+    first, known = _marauder(flash_mb=size, pre_backup=True)
     again = ask(first.job, OnPort("COM7", same_board=lambda: True), work_id="w2",
                 reviewed=resolve(first, known).digest())
     assert resolve(again, known).digest() == again.reviewed
@@ -579,15 +590,6 @@ def test_a_label_refuses_nothing():
         {profile.id: replace(profile, danger="illegal-tx")}, (), frozenset())
     plan = resolve(*_marauder(known={"registry": shelf}))
     assert plan.danger == "illegal-tx" and _words(plan) == _words(resolve(*_marauder()))
-
-
-def _of(changed_images=None, **changes) -> dict:
-    """The registry with marauder's profile changed."""
-    profile = _registry().profiles["marauder"]
-    if changed_images:
-        changes["images"] = replace(profile.images, **changed_images)
-    return {"registry": registry.Registry(
-        {profile.id: replace(profile, **changes)}, (), frozenset())}
 
 
 def test_a_boot_file_with_no_place_is_refused():

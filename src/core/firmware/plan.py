@@ -227,9 +227,10 @@ class Plan:
     files: tuple[FileRef, ...]
     #: The starts that write nothing to the board, in their order, before the write.
     reads: tuple[RunTool, ...]
-    #: None for a job that writes to no board and no drive. A ``Refused`` where the reads are worth
-    #: having and no write may follow them. It stands in the place of the write, so that a run which
-    #: does not know of it cannot take the end of the reads for a flash that was done.
+    #: None for a job that writes to no board and no drive. A ``Refused`` in one case only: a flash
+    #: with a backup first, of a board that does not tell the size of its flash. The first 4 MB are
+    #: worth having and no write may follow them. It stands in the place of the write, so that a run
+    #: which does not know of it cannot take the end of the reads for a flash that was done.
     write: Write | Refused | None
     declared: Declared | None = None
     profile: str = ""
@@ -239,10 +240,6 @@ class Plan:
     mode: Literal["", "app", "full"] = ""
     #: The profile's label. A plan shows it and refuses nothing for it.
     danger: str = ""
-    #: What this comes to if the board, once it is read, does not tell the size of its flash. Set
-    #: for a flash with a backup first. It is shown and hashed with the rest, so that the person
-    #: has said yes to it before the board is asked.
-    if_no_size: Plan | None = None
 
     def describe(self) -> dict:
         """The plan as plain values, to be shown, compared and hashed. It has no path of this
@@ -268,8 +265,6 @@ class Plan:
 
 def _plain(value: object) -> object:
     match value:
-        case Plan():
-            return value.describe()
         case Port(name=name):
             return name or "<port>"
         case File(role=role, prefix=prefix):
@@ -312,11 +307,14 @@ _CHIP_UNSAID = "esp32"
 def resolve(request: Request, known: Known) -> Plan | Refused:
     """The plan of *request* by what is *known*, or why there is none.
 
-    Before the board's partition table is read, the plan has a ``FromBoard`` for each place that
-    the table gives. Once ``BoardRead.place`` is known the same request has them filled. A review
-    is held to the plan without that place, as nothing else changes with it. A board that does not
-    tell its flash size changes more, and the plan it then has is the ``if_no_size`` of the plan
-    that was reviewed.
+    A run holds the digest that was looked at to one plan, before its first step: the one its own
+    read of the board gives, with the partition table not read yet. So a look from before the read
+    is good for a run only where the read changes nothing in the plan. Where it does, as with a
+    backup first, the run starts nothing and the person is shown the plan the board made.
+
+    After that only the board's table changes the plan. It fills both ``FromBoard`` of the write;
+    or, on a board with one app, it fills the app's and takes away the slot data's with its file;
+    or it makes the answer a ``Refused``.
     """
     job, read = request.job, known.board
     chip = read.chip if read else ""
@@ -378,18 +376,13 @@ def resolve(request: Request, known: Known) -> Plan | Refused:
         case Planned(files=files, reads=reads, write=last):
             pass
     if isinstance(build, Refused):
-        if not isinstance(last, Refused):
-            return build
-        build = None  # nothing is written, so none has to be chosen
+        return build
     steps = []
     for step in (*reads, last):
         step = _on_target(step, request, known.volumes)
         if isinstance(step, Refused) and step is not last:
             return step
         steps.append(step)
-    if_no_size = None
-    if isinstance(job, Firmware) and job.pre_backup and not isinstance(last, Refused):
-        if_no_size = resolve(request, replace(known, board=BoardRead(chip)))
     declared = board.flash_chip if board else None
     size = declared.size_mb if declared else None
     return Plan(
@@ -399,8 +392,7 @@ def resolve(request: Request, known: Known) -> Plan | Refused:
         reads=tuple(steps[:-1]), write=steps[-1],
         declared=Declared(declared, size is not None) if declared else None,
         profile=profile.id if profile else "", board=board.name if board else "", chip=chip,
-        build=build, mode=mode, danger=profile.danger if profile else "",
-        if_no_size=if_no_size)
+        build=build, mode=mode, danger=profile.danger if profile else "")
 
 
 def dry_run(request: Request, registry: Registry, *, board: BoardRead | None = None,
