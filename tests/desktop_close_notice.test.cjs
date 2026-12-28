@@ -20,6 +20,7 @@ function page(options = {}) {
         hidden: true, disabled: false, textContent: '', handlers,
         addEventListener(name, callback) { handlers[name] = callback; },
         click() { return handlers.click(); },
+        focus() { elements.focused = id; },
         keydown(key) {
           const event = { key, prevented: false, preventDefault() { this.prevented = true; } };
           if (handlers.keydown) handlers.keydown(event);
@@ -46,7 +47,7 @@ function page(options = {}) {
     document, window: { CSRF_TOKEN: 'test-token' }, fetch,
     setInterval(callback) { timers.push(callback); },
   });
-  return { element, calls, requests, timers, set(value) { answer = value; },
+  return { element, elements, calls, requests, timers, set(value) { answer = value; },
     releaseStatus() { heldStatus.shift()(); } };
 }
 
@@ -162,7 +163,7 @@ test('only a click on the second yes sends the explicit close', async () => {
   const view = page();
   await turn();
   view.set({ requested: true, error: '', waiting: false, work: [
-    { kind: 'erase', target: 'board A', phase: 'writing', consequence: 'Erase may continue.' },
+    { kind: 'erase', target: 'board A', phase: 'writing', consequence: 'Erase may continue.', job: 'a1' },
   ] });
   await view.timers[0]();
   await view.element('desktop-close-end-now').click();
@@ -171,8 +172,84 @@ test('only a click on the second yes sends the explicit close', async () => {
   const explicit = view.requests.filter((entry) => entry.url.endsWith('/end-now'));
   assert.equal(explicit.length, 1);
   assert.deepEqual(JSON.parse(explicit[0].options.body), { confirm: 'end-this-work', work: [
-    { kind: 'erase', target: 'board A', phase: 'writing', consequence: 'Erase may continue.' },
+    { kind: 'erase', target: 'board A', phase: 'writing', consequence: 'Erase may continue.', job: 'a1' },
   ] });
+});
+
+const writing = (job, more = {}) => ({ kind: 'flash', target: 'board A', phase: 'writing',
+  consequence: 'The board may be left without working firmware.', job, ...more });
+const shown = (work, more = {}) => ({ requested: true, waiting: false, may_close: false, error: '', work, ...more });
+
+async function reviewing(work) {
+  const view = page();
+  await turn();
+  view.set(shown(work));
+  await view.timers[0]();
+  await view.element('desktop-close-end-now').click();
+  assert.equal(view.element('desktop-close-confirmation').hidden, false);
+  view.ends = () => view.requests.filter((entry) => entry.url.endsWith('/end-now'));
+  return view;
+}
+
+for (const [name, next] of [
+  ['another job on the same port', shown([writing('b2')])],
+  ['a job that began to write', shown([writing('a1'), writing('c3', { target: 'board B' })])],
+  ['a new error', shown([writing('a1')], { error: 'still running' })],
+]) {
+  test(`${name} takes the open review away and End is asked again`, async () => {
+    const view = await reviewing([writing('a1')]);
+    view.set(next);
+    await view.timers[0]();
+    assert.equal(view.element('desktop-close-confirmation').hidden, true);
+    assert.equal(view.elements.focused, 'desktop-close-words');
+    await view.timers[0]();
+    assert.match(view.element('desktop-close-status').textContent, /^Work changed/);
+    await view.element('desktop-close-confirm-end').click();
+    assert.equal(view.ends().length, 0);
+    await view.element('desktop-close-end-now').click();
+    assert.equal(view.element('desktop-close-status').textContent.startsWith('Work changed'), false);
+    await view.element('desktop-close-confirm-end').click();
+    assert.deepEqual(JSON.parse(view.ends()[0].options.body).work, next.work);
+  });
+
+  test(`${name} is found by the last check before End is sent`, async () => {
+    const view = await reviewing([writing('a1')]);
+    view.set(next);
+    await view.element('desktop-close-confirm-end').click();
+    assert.equal(view.ends().length, 0);
+    assert.equal(view.element('desktop-close-confirmation').hidden, true);
+  });
+}
+
+test('End sends every job that is left of the review, and none that ended', async () => {
+  const jobs = ['a', 'b', 'c'].map((job) => writing(job, { target: 'board ' + job }));
+  const view = await reviewing(jobs);
+  view.set(shown(jobs.slice(1)));
+  await view.timers[0]();
+  assert.equal(view.element('desktop-close-confirmation').hidden, false);
+  await view.element('desktop-close-confirm-end').click();
+  assert.deepEqual(JSON.parse(view.ends()[0].options.body).work.map((row) => row.job), ['b', 'c']);
+});
+
+test('Go back while the last check is on its way sends nothing', async () => {
+  const view = await reviewing([writing('a1')]);
+  const sent = view.element('desktop-close-confirm-end').click();
+  await view.element('desktop-close-back').click();
+  await sent;
+  assert.equal(view.ends().length, 0);
+});
+
+test('work that has ended is not called a close until the app accepts one', async () => {
+  const view = await reviewing([writing('a1')]);
+  view.set(shown([]));
+  await view.timers[0]();
+  assert.equal(view.element('desktop-close-status').textContent, 'Work has ended.');
+  assert.equal(view.element('desktop-close-when-safe').textContent, 'Close now');
+  assert.equal(view.element('desktop-close-end-now').disabled, true);
+  assert.equal(view.element('desktop-close-confirmation').hidden, true);
+  view.set(shown([], { may_close: true }));
+  await view.timers[0]();
+  assert.equal(view.element('desktop-close-status').textContent, 'Closing Cyber Controller.');
 });
 
 test('a stale status response does not reopen a dismissed request', async () => {

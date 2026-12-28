@@ -3,6 +3,7 @@
 
   var notice = document.getElementById("desktop-close-notice");
   if (!notice) return;
+  var title = document.getElementById("desktop-close-title");
   var words = document.getElementById("desktop-close-words");
   var status = document.getElementById("desktop-close-status");
   var keep = /** @type {HTMLButtonElement} */ (document.getElementById("desktop-close-keep"));
@@ -19,7 +20,33 @@
   var pending = false;
   var confirming = false;
   var current = null;
+  var reviewed = null;
+  var changed = false;
+  var ending = false;
   var generation = 0;
+
+  function running(answer) {
+    return answer.work.some(function (work) { return work.phase !== "stopped"; });
+  }
+
+  function canEnd(answer) {
+    return answer.requested && !answer.may_close && (running(answer) || !!answer.error);
+  }
+
+  // Work that has ended may leave the review. Anything new in it needs another decision.
+  function gotWorse(before, now) {
+    if (now.error && now.error !== before.error) return true;
+    function key(work) {
+      return JSON.stringify([work.job, work.kind, work.relation, work.target, work.phase, work.consequence]);
+    }
+    var left = before.work.map(key);
+    return now.work.some(function (work) {
+      var index = left.indexOf(key(work));
+      if (index < 0) return true;
+      left.splice(index, 1);
+      return false;
+    });
+  }
 
   function ask(path, body) {
     return fetch("/api/desktop-close/" + path, {
@@ -40,6 +67,14 @@
 
   function render(answer) {
     var wasOpen = !notice.hidden;
+    var withdrawn = confirming && answer.requested && !answer.may_close &&
+      (!canEnd(answer) || gotWorse(reviewed, answer));
+    if (withdrawn) {
+      confirming = false;
+      changed = true;
+    }
+    if (!canEnd(answer)) changed = false;
+    if (confirming) reviewed = answer;
     current = answer;
     notice.hidden = !answer.requested;
     if (!answer.requested) {
@@ -52,9 +87,11 @@
       if (wasOpen && fileMenu) summary.focus();
       return;
     }
+    var active = running(answer);
+    title.textContent = active ? "Work is still running" : "Close requested";
     words.textContent = answer.work.map(function (work) {
       return work.kind + " " + (work.relation || "on") + " " + work.target + ": " + work.phase + ". " + work.consequence;
-    }).join("\n") || (answer.error ? "Close did not finish." : "Work has ended. Closing the app.");
+    }).join("\n") || (answer.error ? "Close did not finish." : "");
     confirmWords.textContent = answer.work.map(function (work) {
       var line = work.kind + " " + (work.relation || "on") + " " + work.target + ": " + work.consequence;
       if (work.phase === "stopped") return line;
@@ -63,19 +100,24 @@
       }
       return line + " The app will ask it to stop. If its tool cannot stop, it may continue in the background until it ends or the 15-minute close ceiling is reached.";
     }).join("\n");
-    status.textContent = answer.error
-      ? "Close did not finish: " + answer.error + ". The app is still open."
-      : answer.waiting ? "The app will close when this work is safe to leave." : "";
-    whenSafe.textContent = answer.error ? "Keep waiting" : "Close when this work is safe to leave";
+    status.textContent = answer.may_close
+      ? "Closing Cyber Controller." + (answer.error ? " " + answer.error : "")
+      : answer.error ? "Close did not finish: " + answer.error + ". The app is still open."
+      : answer.waiting ? "The app will close when this work is safe to leave."
+      : active ? "" : "Work has ended.";
+    if (changed) status.textContent = ("Work changed. Check it before ending it. " + status.textContent).trim();
+    whenSafe.textContent = answer.error ? "Keep waiting" : active ? "Close when this work is safe to leave" : "Close now";
     keep.disabled = !!answer.waiting;
     whenSafe.disabled = !!answer.waiting;
-    endNow.disabled = false;
+    endNow.disabled = !canEnd(answer);
     confirmation.hidden = !confirming;
     choices.hidden = confirming;
+    // A key still held on Yes must not press a button that takes its place.
+    if (withdrawn) words.focus?.();
   }
 
   function refresh() {
-    if (pending || quit?.disabled || fileMenu?.hidden) return Promise.resolve();
+    if (pending || ending || quit?.disabled || fileMenu?.hidden) return Promise.resolve();
     pending = true;
     var observed = generation;
     return ask("status").then(function (answer) {
@@ -139,11 +181,17 @@
     });
   });
   endNow.addEventListener("click", function () {
+    if (!current || !canEnd(current)) return;
+    generation += 1;
+    reviewed = current;
+    changed = false;
     confirming = true;
-    if (current) render(current);
+    confirmEnd.disabled = false;
+    render(current);
     back.focus?.();
   });
   function goBack() {
+    generation += 1;
     confirming = false;
     if (current) render(current);
     endNow.focus?.();
@@ -158,12 +206,20 @@
   confirmEnd.addEventListener("keydown", refuseKeyboardChoice);
   confirmation.addEventListener("keydown", refuseKeyboardChoice);
   confirmEnd.addEventListener("click", function () {
-    generation += 1;
+    if (!confirming || confirmEnd.disabled) return;
+    var asked = generation += 1;
     confirmEnd.disabled = true;
-    return ask("end-now", { confirm: "end-this-work", work: current.work }).then(render).catch(function () {
+    ending = true;
+    return ask("status").then(function (latest) {
+      if (asked !== generation || !confirming) return;
+      render(latest);
+      if (!confirming || !canEnd(latest)) return;
+      return ask("end-now", { confirm: "end-this-work", work: latest.work }).then(render);
+    }).catch(function () {
+      if (asked !== generation) return;
       status.textContent = "Could not send the close request. The app is still open.";
       confirmEnd.disabled = false;
-    });
+    }).finally(function () { ending = false; });
   });
   setInterval(refresh, 500);
   refresh();

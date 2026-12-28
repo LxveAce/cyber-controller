@@ -202,6 +202,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - If the desktop opens in a browser, use File > Quit in the tab that signed in automatically. Closing the tab leaves the app running.
 - When a write keeps the desktop window open, the workspace shows what is running and what each close choice does. File > Quit works on every desktop page. In the workspace, Ctrl+Q does nothing while a text field, a list or the terminal has the focus.
 - Ending work to close the app cuts only the writes the question showed. A write that began after it goes on to its end, for up to 15 minutes, before the app exits.
+- On the older pages, the question about ending work is asked again when that work changes, and its buttons stay in reach below a long list.
 
 ## [2.1.0-beta.3] (2026-12-16)
 

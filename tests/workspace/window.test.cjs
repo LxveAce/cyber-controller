@@ -148,7 +148,7 @@ test("a touch can back out or stop a review, and two confirmations send once", a
   await dialog.waitFor({state: "hidden"});
   assert.equal(stops, 1);
   assert.equal(calls.filter(([verb]) => verb === "end-now").length, 1);
-  assert.deepEqual(calls.slice(-2), [["status", {}], ["end-now", {confirm: "end-this-work", work: [board]}]]);
+  assert.deepEqual(calls.slice(-2), [["status", {}], ["end-now", {confirm: "end-this-work", work: [{...board, job: ""}]}]]);
 });
 
 test("a late answer cannot end work after fallback permission is withdrawn", async t => {
@@ -325,6 +325,77 @@ test("a failed final check does not retry End, and a new phase needs a fresh rev
   assert.equal(calls.some(([name]) => name === "end-now"), false);
 });
 
+test("another job in the place of a reviewed one needs a new decision", async t => {
+  const {page, calls, dialog, set, poll, button} = await workspaceClose(t, "webview", "operator");
+  await page.waitForFunction(() => answers.length === 1);
+  set({...busy, work: [{...board, job: "a1"}]});
+  await poll();
+  await button("End this work").click();
+  set({...busy, work: [{...board, job: "b2"}]});
+  await button("Yes, end").click();
+  await dialog.getByText(/Work changed/).waitFor();
+  assert.equal(calls.some(([name]) => name === "end-now"), false);
+  await button("End this work").click();
+  await button("Yes, end").click();
+  await dialog.waitFor({state: "hidden"});
+  assert.deepEqual(calls.at(-1), ["end-now", {confirm: "end-this-work", work: [{...board, job: "b2"}]}]);
+});
+
+async function classicClose(t, options) {
+  const made = await workspaceClose(t, "webview", "operator", options);
+  await made.page.route("**/static/**", route => {
+    const file = new URL(route.request().url()).pathname.slice("/static/".length);
+    if (file === "desktop_close_notice.js" || file.endsWith(".css")) return route.fallback();
+    return route.fulfill({contentType: "application/javascript", body: ""});
+  });
+  await made.page.goto("/reform?workspace=legacy");
+  await made.page.waitForFunction(() => answers.length === 1);
+  const question = made.page.locator("#desktop-close-notice");
+  return {...made, question, press: name => question.getByRole("button", {name})};
+}
+
+test("classic: a write that begins under a held Space is not ended by letting go", async t => {
+  const {page, calls, question, press, set, poll} = await classicClose(t);
+  const reading = {...board, phase: "reading", job: "a1",
+    consequence: "This work can stop before writing to the board."};
+  set({...busy, work: [reading]});
+  await poll();
+  await press("End this work").click();
+  await press("Yes, end").focus();
+  await page.keyboard.down("Space");
+  set({...busy, work: [{...board, job: "a1"}]});
+  await poll();
+  await page.keyboard.down("Space");
+  await page.keyboard.up("Space");
+  assert.match(await question.innerText(), /Work changed/);
+  assert.equal(await press("Yes, end").count(), 0);
+  assert.equal(calls.some(([name]) => name !== "status"), false);
+});
+
+test("classic: the answers stay in reach below ten jobs", async t => {
+  const {page, question, press, set, poll} = await classicClose(t);
+  set({...busy, work: Array.from({length: 10}, (_, n) => ({...board, target: "SIM-" + n, job: "j" + n}))});
+  await poll();
+  for (const [width, height] of [[390, 844], [1280, 800]]) {
+    await page.setViewportSize({width, height});
+    for (const [name, picture] of [["End this work", "question"], ["Yes, end", "review"]]) {
+      const seen = await press(name).evaluate(node => {
+        const box = node.getBoundingClientRect();
+        return box.top >= 0 && box.bottom <= innerHeight &&
+          node.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+      });
+      assert.ok(seen, name + " at " + width);
+      if (process.env.WINDOW_PICTURES) {
+        await page.screenshot({path: path.join(process.env.WINDOW_PICTURES, `classic-${picture}-${width}.png`)});
+      }
+      if (picture === "question") await press(name).click();
+    }
+    const rows = question.locator("#desktop-close-confirm-words");
+    assert.ok(await rows.evaluate(node => { node.scrollTop = node.scrollHeight; return node.scrollTop > 0; }));
+    await press("Go back").click();
+  }
+});
+
 test("the review keeps Yes focused as jobs end, but a changed job needs another decision", async t => {
   const {page, calls, dialog, set, poll, button} = await workspaceClose(t, "webview", "operator");
   await page.waitForFunction(() => answers.length === 1);
@@ -358,7 +429,7 @@ test("the review keeps Yes focused as jobs end, but a changed job needs another 
   }
   await page.keyboard.press("Space");
   await dialog.waitFor({state: "hidden"});
-  assert.deepEqual(calls.slice(-2), [["status", {}], ["end-now", {confirm: "end-this-work", work: [board]}]]);
+  assert.deepEqual(calls.slice(-2), [["status", {}], ["end-now", {confirm: "end-this-work", work: [{...board, job: ""}]}]]);
   assert.match(await page.locator(".ws-window-status").textContent(), /Closing Cyber Controller/);
 });
 
@@ -597,7 +668,7 @@ test("offline shell handles busy and native close, focus, failure, host changes 
       await button("End this work").click();
       await button("Yes, end").click();
       assert.deepEqual((await calls()).filter(c => c[0] === "end-now"), [["end-now", { confirm: "end-this-work",
-        work: [{ ...image, target: "<img>changed", relation: "on" }] }]]);
+        work: [{ ...image, target: "<img>changed", relation: "on", job: "" }] }]]);
       assert.equal(await dialog.isVisible(), false);
 
       await page.evaluate(idle => { responses.status = idle; responses.request = null; return change({ host: "qtwebengine" }); }, idle);
