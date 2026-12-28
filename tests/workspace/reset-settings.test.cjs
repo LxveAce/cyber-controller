@@ -49,10 +49,15 @@ test("review, cancel, confirm once and reopen the saved choices", {timeout: 1800
     const words = await review.innerText();
     clean(words, "Keep the WiGLE token");
     for (const part of ["ERASES", "ADMIN", "scanner boards", "receiver corrections",
+      "Reset settings to defaults?", "Wardrift key", "handheld log import folder",
+      "LoRa transmit power", "this computer's Wi-Fi and Bluetooth scan switches",
+      "aircraft source and range", "Confirm dangerous commands", "Suppress all safety warnings",
+      "Connect boards when they arrive", "Identify boards as soon as they connect", "Encrypt saved macros",
       "Reset the GPS service address", "Automatic uploads turn off.", "Update checks turn on.",
       "Reset turns off encryption for new macros.", "Existing macros stay as they are."]) {
       assert.ok(words.includes(part), part);
     }
+    assert.doesNotMatch(words, /will be lost|unsaved edits|clears the WiGLE token/);
     assert.equal(await page.evaluate(() => document.activeElement.textContent), "Cancel");
     await picture(page, name + "-review");
     assert.ok(await review.evaluate(node => {

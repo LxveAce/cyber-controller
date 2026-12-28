@@ -234,7 +234,11 @@ def test_reset_review_precedes_any_change(desktop):
     settings.patch_settings(settings._deep_merge(kept, {
         "alerts": {"watch": ["watch-marker"], "skip": ["skip-marker"], "mute": ["mute-marker"]},
         "drive": {"ignore": ["ignore-marker"]},
-        "lora": {"country": "FR", "networks": ["net-marker"], "sending": True},
+        "lora": {"country": "FR", "networks": ["net-marker"], "sending": True, "tx_dbm": 12},
+        "hostradio": {"wifi": False, "ble": True},
+        "aircraft": {"source": "json", "max_range_km": 200},
+        "safety": {"confirm_dangerous": False, "suppress_all_warnings": True,
+                   "identify_on_connect": True, "connect_on_arrival": True},
         "updates": {"enabled": False},
     }))
     before = path.read_bytes()
@@ -244,7 +248,8 @@ def test_reset_review_precedes_any_change(desktop):
     keep, reset = review.review.split("Reset the GPS service address")
     assert "Bluetooth history storage choice" in keep
     for label in ("My alerts", "Silenced", "muted categories", "drive ignore list",
-                  "LoRa country, networks and sending"):
+                  "LoRa country, networks and sending", "LoRa transmit power",
+                  "this computer's Wi-Fi and Bluetooth scan switches", "aircraft source and range"):
         assert label in reset
     assert "-marker" not in review.review
     assert path.read_bytes() == before
@@ -433,13 +438,26 @@ def test_review_binds_settings_and_access(desktop, monkeypatch, change):
 
 
 @pytest.mark.parametrize("before", [True, False])
-def test_reset_always_uses_the_default_for_new_macros(desktop, before):
+def test_reset_uses_the_default_when_no_encrypted_macros_exist(desktop, before):
     bench, _, _ = desktop
     settings.patch_settings({"security": {"secure_container": before}})
     assert secure_store.enabled() is before
     assert bench.send(RESET).result == "Settings reset."
     assert not secure_store.enabled()
     assert "security" not in json.loads(paths.file("settings").read_bytes())
+
+
+@pytest.mark.parametrize("count", [1, None])
+def test_reset_warns_when_new_macros_still_need_encryption(desktop, monkeypatch, count):
+    bench, _, _ = desktop
+    settings.patch_settings({"security": {"secure_container": False}})
+    monkeypatch.setattr(secure_store, "macro_files", lambda: count)
+    assert not secure_store.enabled()
+    answer = bench.send(RESET)
+    assert answer.result == "Settings reset."
+    assert "Encrypt saved macros" in answer.review
+    assert "encrypted macros" in answer.review
+    assert secure_store.policy() == "unsure" and secure_store.enabled()
 
 
 def test_reset_replies_and_activity_identify_only_the_revision(desktop, monkeypatch, caplog):

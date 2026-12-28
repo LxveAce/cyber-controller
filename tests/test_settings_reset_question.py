@@ -148,6 +148,11 @@ def test_both_reset_questions_cover_each_section_on_the_correct_side():
                               if row.keep_on_reset == keep}
         missing = [label for label in words.values() if label not in paragraph]
         assert not missing
+    for label in ("LoRa transmit power", "this computer's Wi-Fi and Bluetooth scan switches",
+                  "aircraft source and range", "Confirm dangerous commands",
+                  "Suppress all safety warnings", "Connect boards when they arrive",
+                  "Identify boards as soon as they connect", "Encrypt saved macros"):
+        assert label in reset and label not in kept
 
 
 def _check_question(defaults, extra, question):
