@@ -99,7 +99,8 @@ def test_raw_counter_survives_a_decoder_restart():
 def _service(tmp_path, monkeypatch):
     owner = ReceiverOwner()
     library = CaptureLibrary(tmp_path)
-    position = SimpleNamespace(fix=None, current=lambda: position.fix, status=lambda: {})
+    position = SimpleNamespace(fix=None, current=lambda: position.fix,
+                               status=lambda: dict(usable=position.fix is not None))
     ctx = SimpleNamespace(hub=FieldHub(), load_settings=lambda: {})
     changes = []
     ctx.hub.subscribe("aircraft", changes.append)

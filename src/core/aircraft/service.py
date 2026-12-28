@@ -29,12 +29,6 @@ _DETAIL = {
 }
 
 
-def _clock_shift(position):
-    """Seconds the system clock is behind GPS, 0 without a dated fix and None while clocks stall."""
-    sample = gps_sample(position)
-    return clock_shift(*sample) if sample else 0
-
-
 @dataclass
 class _Drive:
     session_id: str | None
@@ -47,10 +41,17 @@ class _Drive:
             if self.session_id is not None and fix is None:
                 self.since = time.time()
                 return False
-            self.shift = _clock_shift(position)
-            if self.shift is None:
+            status = position.status()
+            # The fix was read before this status. A session waits until this read has it too.
+            if self.session_id is not None and not status.get("usable"):
+                self.since = time.time()
                 return False
-            self.since += self.shift
+            sample = gps_sample(status)
+            shift = clock_shift(*sample) if sample else 0
+            if shift is None:
+                return False
+            self.shift = shift
+            self.since += shift
         return True
 
 

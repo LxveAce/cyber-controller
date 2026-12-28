@@ -12,6 +12,7 @@ from src.core import gps_tracker
 from src.core.aircraft import avr, captures, service
 from src.core.field.hub import FieldHub
 from src.core.geo import gpsd, position
+from src.ui.web.workspace.handlers.parity_aircraft_captures import Recording
 
 T = 1735689600
 HZ = 12_000_000
@@ -207,6 +208,102 @@ def test_a_drive_waits_until_the_clocks_run(rig, monkeypatch):
     rig.gps(90)
     rig.batch()
     assert changes[-1].last_seen == rig.now + 90
+
+
+def status_late(rig, monkeypatch):
+    rig.now += 4
+    rig.slow(monkeypatch, position.PositionService, "status", 2)
+
+
+def stalled_readings(seconds):
+    return lambda rig, monkeypatch: rig.slow(
+        monkeypatch, gps_tracker.time, "time", seconds, times=4)
+
+
+def port_forgotten(rig, monkeypatch):
+    status = rig.position.status
+
+    def forgotten():
+        monkeypatch.setattr(rig.position, "status", status)
+        rig.tracker.forget("fake")
+        return status()
+
+    monkeypatch.setattr(rig.position, "status", forgotten)
+
+
+@pytest.mark.parametrize("lapse", (
+    pytest.param(status_late, id="status late"),
+    pytest.param(stalled_readings(1.5), id="stalled 1.5 s"),
+    pytest.param(stalled_readings(2), id="stalled 2 s"),
+    pytest.param(port_forgotten, id="port forgotten"),
+))
+def test_a_drive_waits_when_its_fix_is_gone_by_the_second_read(rig, monkeypatch, lapse):
+    rig.gps(90)
+    changes = []
+    rig.app._ctx.hub.subscribe("aircraft", changes.append)
+    drive = rig.app._drive = service._Drive("drive", T)
+    lapse(rig, monkeypatch)
+    rig.batch()
+    assert not changes and drive.shift is None
+    assert rig.app.status()["waiting_for_fix"]
+    rig.now += 1
+    rig.gps(90)
+    stamp = rig.now
+    rig.batch()
+    plane, = changes
+    assert drive.shift == 90 and plane.last_seen == stamp + 90
+
+
+def recording(rig):
+    active = rig.library._active
+    return Recording("test", active, {}, {}, active.shift, False, None)
+
+
+@pytest.mark.parametrize("step", ("atomic_write", "promote"))
+def test_a_failed_correction_is_not_called_gps_time(rig, monkeypatch, step):
+    def refuse(*args, **kwargs):
+        raise OSError("refused")
+
+    stem = rig.start()
+    shown = recording(rig)
+    parts = sorted(path.name for path in rig.library.root.iterdir())
+    assert len(parts) == 2
+    rig.now += 6
+    rig.gps(90)
+    with monkeypatch.context() as patch:
+        patch.setattr(captures.files, step, refuse)
+        rig.batch()
+    for later in (0, 6):
+        rig.now += later
+        if later:
+            rig.gps(90)
+            rig.batch()
+        progress = shown.progress(rig.app, rig.library)
+        assert progress["clock"] == "Provisional system time"
+        assert progress["reason"] == (
+            "GPS time correction failed. Recording with original times.")
+        assert not shown.active.dated and rig.library.status()["stem"] == stem
+        assert sorted(path.name for path in rig.library.root.iterdir()) == parts
+    rig.check(stem, 0, [0, 6, 12])
+
+
+def test_a_recording_started_on_a_dated_fix_shows_gps_time(rig):
+    rig.gps(90)
+    stem = rig.start()
+    assert recording(rig).progress(rig.app, rig.library)["clock"] == "GPS time"
+    rig.check(stem, 90, [0])
+
+
+def test_a_first_fix_that_agrees_with_the_computer_shows_gps_time(rig):
+    stem = rig.start()
+    shown = recording(rig)
+    assert shown.progress(rig.app, rig.library)["clock"] == "Provisional system time"
+    rig.now += 6
+    rig.gps(1)
+    rig.batch()
+    assert shown.active.dated
+    assert shown.progress(rig.app, rig.library)["clock"] == "GPS time"
+    rig.check(stem, 0, [0, 6])
 
 
 @pytest.mark.parametrize("after", (False, True))

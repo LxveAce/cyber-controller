@@ -32,12 +32,11 @@ _TICKS = 12_000_000
 _MIN_TIME = 1704067200
 
 
-def gps_sample(position) -> tuple[float, int | None] | None:
+def gps_sample(status) -> tuple[float, int | None] | None:
     """How far a dated fix is ahead of the monotonic clock and, as it arrived, the system clock.
 
     The second is None when the clocks stalled at its arrival too.
     """
-    status = position.status()
     at = status.get("utc_monotonic")
     if not status.get("usable") or at is None or status["utc"] < _MIN_TIME:
         return None
@@ -112,6 +111,7 @@ class _Capture:
     synced: float
     shift: int
     dated: bool  # GPS time set the shift
+    uncorrected: bool = False  # the rewrite to GPS time failed and is not tried again
 
 
 class CaptureLibrary:
@@ -153,7 +153,7 @@ class CaptureLibrary:
         """The time now and the seconds the system clock is behind GPS, None while not known."""
         arrival = None
         if self._position is not None:
-            sample = gps_sample(self._position)
+            sample = gps_sample(self._position.status())
             if sample is not None:
                 self._offset, arrival = sample
         shift = None if self._offset is None else clock_shift(self._offset, arrival)
@@ -230,14 +230,14 @@ class CaptureLibrary:
 
     def _correct_clock(self):
         active = self._active
-        if active.dated or self._position is None:
+        if active.dated or active.uncorrected or self._position is None:
             return
         _, shift = self._clock()
         if shift is None:
             return
-        active.dated = True
         delta = shift - active.shift
         if abs(delta) < 2:
+            active.dated = True
             return
         stem = self._unused(active.base + delta)
         original = self._part(active.stem, "track")
@@ -253,6 +253,7 @@ class CaptureLibrary:
             files.atomic_write(revised, data)
             files.promote(self._part(active.stem, "avr"), self._part(stem, "avr"))
         except (OSError, ValueError, OverflowError):
+            active.uncorrected = True
             self.reason = "GPS time correction failed. Recording with original times."
             if revised.exists():
                 files.remove_file(revised, reason="Unfinished GPS correction")
@@ -260,6 +261,7 @@ class CaptureLibrary:
         active.stem = stem
         active.base += delta
         active.shift += delta
+        active.dated = True
         files.remove_file(original, reason="Track saved with corrected GPS times")
 
     def _finish(self, stem, kind, *, interrupted=False):

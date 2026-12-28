@@ -97,6 +97,8 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - An aircraft capture started after the GPS fix is lost now gives new raw frames the right times.
 - A delay while a received GPS message is checked or decoded no longer moves GPS-corrected aircraft times.
 - A first GPS fix as an aircraft capture starts no longer misplaces its live frames.
+- A drive that starts as the GPS fix lapses now waits for the fix to return. It no longer times its aircraft by the system clock.
+- An aircraft capture no longer shows GPS time after its GPS time correction failed.
 - Receiver checks now explain when STOP ALL cancels a check before it starts.
 - In Scanner nodes, you can make a wired board the hub again after unpairing it. Repeated pairing requests from the same board no longer cancel its review. Check board explains when the hub refuses to relay a request.
 - A status update could take the keyboard focus or a tap away from a Stop in Tasks. The list now stays put during a press, and a press never passes to another job.
