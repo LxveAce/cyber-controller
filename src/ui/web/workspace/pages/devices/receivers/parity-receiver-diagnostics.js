@@ -5,7 +5,8 @@ WorkspaceRoutes.registerExtension("receivers", "parity-receiver-diagnostics", (r
   const replace = read + ".replace";
   const reset = read + ".reset";
   const life = new AbortController();
-  let context, blocked, ticket = 0;
+  const page = root.closest("#document");
+  let context, blocked, shown, writing = false, ticket = 0;
 
   function add(parent, tag, text = "", style = "") {
     const node = root.ownerDocument.createElement(tag);
@@ -44,6 +45,7 @@ WorkspaceRoutes.registerExtension("receivers", "parity-receiver-diagnostics", (r
   }
 
   function show(row) {
+    shown = row;
     details.replaceChildren();
     choose.replaceChildren();
     add(choose, "option", "Choose a receiver").value = "";
@@ -88,7 +90,9 @@ WorkspaceRoutes.registerExtension("receivers", "parity-receiver-diagnostics", (r
     const current = ++ticket;
     const request = context.requests[id];
     const opener = root.ownerDocument.activeElement;
-    choose.disabled = refresh.disabled = true;
+    writing = id !== read;
+    refresh.disabled = true;
+    choose.disabled = writing || choose.options.length < 2;
     disable("Review in progress.");
     status.textContent = id === read ? "Reading cached reports…" : "Review the correction…";
     if (id === read) details.replaceChildren();
@@ -99,7 +103,9 @@ WorkspaceRoutes.registerExtension("receivers", "parity-receiver-diagnostics", (r
       answer = null;
     }
     if (current !== ticket) return;
-    if (answer?.state === "done" && answer.result?.kind === "receiverDiagnostics") {
+    writing = false;
+    if (answer?.state === "done" && answer.result?.kind === "receiverDiagnostics" &&
+        (answer.result.receiver || "") === request.receiver) {
       show(answer.result);
     } else {
       refresh.disabled = false;
@@ -117,17 +123,37 @@ WorkspaceRoutes.registerExtension("receivers", "parity-receiver-diagnostics", (r
     button.type = "button";
     button.addEventListener("click", () => run(id), {signal: life.signal});
   }
-  choose.addEventListener("change", () => {
-    context.requests[read] = {receiver: choose.value};
+  function select(receiver) {
+    context.requests[read] = {receiver};
     run(read);
+  }
+
+  choose.addEventListener("change", () => select(choose.value), {signal: life.signal});
+  page.addEventListener("reviewReceiver", ({detail}) => {
+    if (blocked || writing) return;
+    choose.value = detail;
+    select(detail);
+    details.tabIndex = -1;
+    details.focus({preventScroll: true});
+    root.closest("section").scrollIntoView({block: "start"});
   }, {signal: life.signal});
-  root.closest("#document")?.addEventListener("result", ({detail}) => {
-    if (!blocked && !refresh.disabled && detail?.kind === "receiverDiagnostics") show(detail);
+  page.addEventListener("result", ({detail}) => {
+    if (blocked || refresh.disabled || detail?.kind !== "receiverDiagnostics" ||
+        (detail.receiver || "") !== context.requests[read]?.receiver) return;
+    // A menu read can arrive after this panel has already saved a different report.
+    if (!detail.changed && shown?.receiver && detail.report !== shown.report) run(read);
+    else show(detail);
+  }, {signal: life.signal});
+  page.addEventListener("workspaceCommandUnknown", ({detail}) => {
+    if (blocked || (detail !== replace && detail !== reset)) return;
+    select(choose.value);
   }, {signal: life.signal});
 
   function update(next) {
     ++ticket;
     context = next;
+    writing = false;
+    shown = null;
     root.dataset.theme = root.closest("[data-theme]")?.dataset.theme || "dark";
     blocked = next.denied ? "Access denied." : next.stale || next.connected === false ?
       "Reconnect to review cached reports." : next.registry.reason(read, next);

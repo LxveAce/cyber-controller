@@ -24,11 +24,14 @@ test("Receivers reviews two clocks, keeps cancelled values and rejects a superse
   });
 
   const origin = "https://workspace.invalid";
-  const page = await browser.newPage({serviceWorkers: "block"});
+  const page = await browser.newPage({serviceWorkers: "block", hasTouch: true});
   page.setDefaultTimeout(10000);
   page.on("pageerror", error => errors.push(error.message));
   let remeasure = false;
   let temporary = false;
+  let delay, dropReply = false;
+  const reads = [];
+  let oldReport;
   await page.route("**/*", async route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -48,8 +51,19 @@ test("Receivers reviews two clocks, keeps cancelled values and rejects a superse
     const reply = JSON.parse(line.value);
     if (confirmed) {
       writes.push(reply.status);
+      if (dropReply) return route.abort();
     }
     if (path === "/api/work/invoke") assert.doesNotMatch(reply.body, /private-/);
+    if (path === "/api/work/invoke" && request.postDataJSON().id === "receivers.diagnostics") {
+      reads.push(request.postDataJSON().request.receiver);
+      const result = JSON.parse(reply.body).result;
+      if (result?.estimate === -13) oldReport = result;
+      if (delay) {
+        const wait = delay;
+        delay = null;
+        await wait();
+      }
+    }
     await route.fulfill(reply);
   });
 
@@ -71,7 +85,23 @@ test("Receivers reviews two clocks, keeps cancelled values and rejects a superse
   await refresh.press("Enter");
   await text(/Choose a receiver/);
   assert.ok(await replace.isDisabled() && await reset.isDisabled());
-  await receiver.press("ArrowDown");
+  let release, arrived;
+  const paused = new Promise(resolve => { arrived = resolve; });
+  delay = () => new Promise(resolve => { release = resolve; arrived(); });
+  await receiver.selectOption({index: 1});
+  await paused;
+  await receiver.selectOption({index: 2});
+  await text(/Estimate 21 ppm/);
+  const selected = await receiver.inputValue();
+  const late = page.waitForResponse(r => r.url().endsWith("/api/work/invoke") &&
+    r.request().postDataJSON().request.receiver !== selected);
+  release();
+  await (await late).finished();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await receiver.inputValue(), selected);
+  assert.match(await panel.innerText(), /Estimate 21 ppm/);
+  assert.deepEqual(writes, []);
+  await receiver.press("ArrowUp");
   await text(/Estimate -13 ppm/);
   await text(/Passed.*Samples received/);
   await text(/6 readings/);
@@ -85,6 +115,11 @@ test("Receivers reviews two clocks, keeps cancelled values and rejects a superse
   await review(replace, 0, -13);
   await confirm.press("Space");
   await text(/Saved -13 ppm/);
+  // A shell read sent before confirmation may arrive after the new correction.
+  await page.evaluate(detail => document.querySelector("#document")
+    .dispatchEvent(new CustomEvent("result", {detail})), oldReport);
+  assert.ok(await replace.isDisabled());
+  await text(/Current -13 ppm/);
   await review(reset, -13, 0);
   await dialog.getByRole("button", {name: "Cancel"}).press("Enter");
   await text(/cancelled/i);
@@ -129,4 +164,15 @@ test("Receivers reviews two clocks, keeps cancelled values and rejects a superse
   await confirm.click();
   await text(/Temporary until the app closes.*16 ppm/);
   assert.deepEqual(writes, [200, 200, 200, 409, 409, 200, 200]);
+  temporary = false;
+  dropReply = true;
+  const before = reads.length;
+  await reset.tap();
+  await dialog.waitFor();
+  await confirm.tap();
+  await text(/Current 0 ppm/);
+  assert.equal(reads.length, before + 1);
+  assert.equal(reads.at(-1), await receiver.inputValue());
+  assert.equal(writes.length, 8);
+  assert.ok(await replace.isDisabled() && await reset.isDisabled());
 });

@@ -37,6 +37,11 @@ WorkspaceRoutes.registerExtension("receivers", "receiver-checks", (root, initial
   status.setAttribute("role", "status");
   const health = add(root, "p", "", "rx-result");
   const estimate = add(root, "p", "", "rx-result");
+  const review = add(estimate, "button", "Review this correction");
+  review.type = "button";
+  review.addEventListener("click", () => {
+    root.closest("#document").dispatchEvent(new CustomEvent("reviewReceiver", {detail: review.value}));
+  }, {signal});
   const buttons = new Map([[find, discover], [start, run], [stop, halt], [progress, read]]);
 
   function control(id, reason, data) {
@@ -67,6 +72,9 @@ WorkspaceRoutes.registerExtension("receivers", "receiver-checks", (root, initial
   }
 
   function results(row) {
+    review.hidden = !row.clock?.ok || row.cancelled || !!row.message ||
+      !["ready", "released"].includes(row.state);
+    if (!review.hidden) review.value = row.clock.receiver;
     const label = report => report.receiver + " · " + new Date(report.at * 1000).toLocaleString();
     if (row.health) {
       const report = row.health;
@@ -82,6 +90,7 @@ WorkspaceRoutes.registerExtension("receivers", "receiver-checks", (root, initial
       estimate.textContent = "Last clock check · " + label(report) + " · " + result +
         " · " + report.readings + " readings · Applied at measurement " + report.ppm_applied +
         " ppm. No correction changed.";
+      estimate.append(" ", review);
     }
   }
 
@@ -148,6 +157,7 @@ WorkspaceRoutes.registerExtension("receivers", "receiver-checks", (root, initial
     const request = context.requests[id];
     const current = ++generation;
     if (id === find || id === start) {
+      review.hidden = true;
       lock("Request pending.");
       state = id === start ? "starting" : "finding";
       status.textContent = id === start ? "Starting check…" : "Finding receivers…";
@@ -186,6 +196,7 @@ WorkspaceRoutes.registerExtension("receivers", "receiver-checks", (root, initial
     state = "idle";
     root.dataset.theme = root.closest("[data-theme]")?.dataset.theme || "dark";
     receiver.replaceChildren();
+    review.hidden = true;
     health.textContent = estimate.textContent = line.value = "";
     const blocked = next.document.readOnly ? "Saved files are read only." :
       next.denied || next.stale || next.connected === false ? "Reconnect to check receivers." :

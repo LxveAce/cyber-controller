@@ -31,7 +31,7 @@ test("Receivers shows measured results, refuses stale input and stops on request
   });
 
   const origin = "https://workspace.invalid";
-  const page = await browser.newPage({serviceWorkers: "block"});
+  const page = await browser.newPage({serviceWorkers: "block", hasTouch: true});
   page.setDefaultNavigationTimeout(90000);
   page.setDefaultTimeout(15000);
   page.on("pageerror", error => errors.push(error.message));
@@ -89,9 +89,61 @@ test("Receivers shows measured results, refuses stale input and stops on request
   assert.notEqual(await receiver.inputValue(), first);
   await run(1, "health", "mismatch");
   await visible(/serial number/);
+  await run(1, "health");
   await run(1, "clock");
   await visible(/12 ppm.*6 readings/);
   await visible(/7 ppm/);
+  const review = button("Review this correction");
+  const diagnostics = page.getByRole("region", {name: "Receiver diagnostics"});
+  const replace = diagnostics.getByRole("button", {name: /Replace correction/});
+  const dialog = page.locator("dialog[open]");
+  const writes = () => calls.filter(r => r.id === "receivers.diagnostics.replace");
+  const picture = async (width, view) => {
+    if (process.env.FEED_PROOF) {
+      await page.screenshot({path: process.env.FEED_PROOF + "/" + width + "-" + view + ".png"});
+    }
+  };
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({width, height: width === 390 ? 844 : 900});
+    await page.evaluate(zoom => { document.querySelector("#document").style.zoom = zoom; },
+      width === 390 ? "125%" : "");
+    await panel.evaluate(node => node.closest("section").scrollIntoView({block: "start"}));
+    if (width === 390) await review.evaluate(node => node.scrollIntoView({block: "end"}));
+    await picture(width, "checks");
+    if (width === 390) await review.tap();
+    else await review.press("Enter");
+    await diagnostics.getByText(/Estimate 12 ppm.*6 readings.*s old/).waitFor();
+    assert.equal(await diagnostics.getByLabel("Cached receiver").inputValue(), first);
+    assert.match(await diagnostics.innerText(), /Current 7 ppm/);
+    assert.equal(await replace.isDisabled(), false);
+    await picture(width, "report");
+    const before = writes().length;
+    if (width === 390) await replace.tap();
+    else {
+      await page.keyboard.press("Tab");
+      assert.ok(await replace.evaluate(el => el === document.activeElement));
+      await page.keyboard.press("Enter");
+    }
+    await dialog.waitFor();
+    assert.equal(writes().length, before + 1);
+    assert.ok((await dialog.innerText()).includes(first));
+    assert.match(await dialog.innerText(), /7 ppm to 12 ppm/);
+    assert.ok(await dialog.evaluate(el => [el, ...el.querySelectorAll("pre")].every(
+      node => node.scrollWidth <= node.clientWidth + 1)));
+    await picture(width, "review");
+    if (width === 1280) {
+      await page.keyboard.press("Escape");
+      await diagnostics.getByText(/Cancelled or refused/).waitFor();
+      assert.equal(writes().length, before + 1);
+    } else {
+      await dialog.getByRole("button", {name: "Confirm", exact: true}).tap();
+      await diagnostics.getByText(/Saved 12 ppm/).waitFor();
+      assert.equal(writes().length, before + 2);
+      assert.ok(await replace.isDisabled());
+      await picture(width, "saved");
+    }
+  }
+  await page.evaluate(() => { document.querySelector("#document").style.zoom = ""; });
   await run(2, "clock", "drift");
   await visible(/drift exceeds/);
   assert.doesNotMatch(await panel.innerText(), /Estimate 7 ppm/);
@@ -119,7 +171,7 @@ test("Receivers shows measured results, refuses stale input and stops on request
     await visible(/Measuring.*6 readings/);
   }
   await hold(1);
-  await stop.press("Enter");
+  await stop.tap();
   await visible(/Cancelled.*Release confirmed/);
   assert.ok(await stop.isDisabled());
   await hold(2);
@@ -148,7 +200,7 @@ test("Receivers shows measured results, refuses stale input and stops on request
   await page.reload();
   assert.doesNotMatch(await page.locator("body").innerText(), /Receiver stop/);
   await find.click();
-  await visible(/serial number/);
+  await visible(/Passed.*R820T/);
   assert.equal(calls.at(-1).reply.result.state, "ready");
   await page.route("**/api/work/invoke", route => {
     if (route.request().postDataJSON().id !== "receivers.checks.stop") return route.fallback();
