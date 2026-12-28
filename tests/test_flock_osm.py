@@ -92,7 +92,8 @@ def test_build_overpass_query_rejects_a_bad_bbox():
         build_overpass_query((90.0, 0.0, 10.0, 5.0))   # south > north
 
 
-@pytest.mark.parametrize("bbox", [(33.0, -112.0, 35.5, -111.0), (33.0, -114.5, 34.0, -112.0),
+@pytest.mark.parametrize("bbox", [(33.0, -112.0, 35.01, -111.0), (33.0, -112.0, 34.0, -109.99),
+                                  (33.0, -112.0, 35.5, -111.0), (33.0, -114.5, 34.0, -112.0),
                                   (-90.0, -180.0, 90.0, 180.0)])
 def test_build_overpass_query_refuses_an_area_wider_than_the_limit(bbox):
     with pytest.raises(ValueError, match="too large"):

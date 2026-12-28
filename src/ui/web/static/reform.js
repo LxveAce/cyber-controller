@@ -175,7 +175,14 @@
   }
   function getJSON(url) {
     return fetch(url, { headers: { "X-CSRF-Token": window.CSRF_TOKEN || "" }, credentials: "same-origin" })
-      .then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); });
+      .then(function (r) {
+        if (r.ok) return r.json();
+        // Callers compare 401 and 403 by number. A 400 says what to change in the request.
+        if (r.status !== 400) return Promise.reject(r.status);
+        return r.json().catch(function () { return null; }).then(function (data) {
+          return Promise.reject((data && data.error) || r.status);
+        });
+      });
   }
   function postJSON(url, body) {
     return fetch(url, {
