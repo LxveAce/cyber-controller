@@ -165,7 +165,7 @@ def test_bound_both_lists_and_keep_manual_follow():
         assert desk.send("listen.follow", dict(runId=jobs[-1].id, decoder=True)).status_code == 200
 
 
-def test_unreadable_history_does_not_change_receiver_ownership(tmp_path):
+def test_unreadable_history_does_not_change_receiver_ownership(tmp_path, caplog):
     with radios() as desk:
         job = replace(desk.decoder.job.return_value, id="a" * 32, receiver_id="rtlsdr:other",
                       state="ended", ended_at=105)
@@ -178,6 +178,11 @@ def test_unreadable_history_does_not_change_receiver_ownership(tmp_path):
         assert current["observationsWithheld"] == 1
         assert "decoder observations" in current["says"].lower()
         assert "Receiver status unavailable" not in current["says"]
+        desk.field._failed["sdr"] = (0, "offline")
+        assert not watch(desk)["changes"]["complete"]
+        desk.field._failed.pop("sdr")
+        assert watch(desk)["changes"]["complete"]
+        assert len([r for r in caplog.records if r.name == listen_watch.__name__]) == 1
         desk.decoder.records.side_effect = None
         desk.decoder.records.return_value.rows.clear()
         short = watch(desk)

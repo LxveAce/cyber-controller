@@ -118,12 +118,17 @@ class Readings:
         self.last_report = 0
         self.lock = Lock()
 
-    def report(self, sequence, faults):
+    def report(self, sequence, faults, *, listed):
         # A slower poll must not reopen a fault or clear one seen by a newer poll.
         with self.lock:
             if sequence <= self.last_report:
                 return
             self.last_report = sequence
+            # An unavailable job list cannot tell us that a missing file recovered.
+            if not listed:
+                for key, location in self.faults.items():
+                    if key[0] == "decoder observations":
+                        faults.setdefault(key, location)
             previous, self.faults = self.faults, faults
         for key, location in faults.items():
             if previous.get(key) != location:
@@ -244,7 +249,7 @@ def watch(call, request: Empty) -> Reply[Watch]:
     rows = [_row(target, source) for _, target, source in shown]
     jobs = [source for _, target, source in shown if target.decoder]
     observations, missing = cache.observations(decoder, jobs, faults)
-    cache.report(sequence, faults)
+    cache.report(sequence, faults, listed="sdr" not in failed)
     if (failed and not candidates and (not audio or "listen" in failed)
             and (not decoder or "sdr" in failed)):
         raise Refused("unavailable", UNAVAILABLE)
