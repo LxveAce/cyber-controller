@@ -6,6 +6,9 @@ from __future__ import annotations
 
 import json
 import os
+from types import SimpleNamespace
+
+import pytest
 
 from src.core import tool_process
 from src.core.backends import adb_backend as a
@@ -108,6 +111,52 @@ def test_subnet_conflict_shape_non_windows(monkeypatch):
     monkeypatch.setattr(a.os, "name", "posix")
     out = a.orbic_subnet_conflict()
     assert out == {"conflict": False, "orbic_iface": None, "other_ifaces": []}
+
+
+def test_an_unchecked_network_is_not_reported_as_clear(monkeypatch):
+    monkeypatch.setattr(a.os, "name", "posix")
+    assert a.orbic_networks() is None
+    monkeypatch.setattr(a.os, "name", "nt")
+    monkeypatch.setattr(a.subprocess, "run", lambda *args, **kw: SimpleNamespace(stdout=""))
+    assert a.orbic_networks() is None
+    monkeypatch.setattr(a.subprocess, "run",
+                        lambda *args, **kw: SimpleNamespace(stdout="127.0.0.1|\n"))
+    clear = {"conflict": False, "orbic_iface": None, "other_ifaces": []}
+    assert a.orbic_networks() == clear
+
+    def failed(*args, **kw):
+        raise OSError("no PowerShell")
+
+    monkeypatch.setattr(a.subprocess, "run", failed)
+    assert a.orbic_networks() is None
+    assert a.orbic_subnet_conflict() == clear
+
+
+@pytest.mark.parametrize("allow", [True, False])
+def test_the_last_check_runs_after_the_download_and_can_prevent_the_start(monkeypatch, allow):
+    happened = []
+    monkeypatch.setattr(a, "find_installer", lambda *args, **kw: None)
+    monkeypatch.setattr(a, "provision_installer",
+                        lambda on_line: happened.append("download") or "installer.exe")
+
+    def check():
+        happened.append("check")
+        if not allow:
+            raise RuntimeError("changed")
+
+    def install():
+        return a.install_orbic_network(
+            "a-password", lambda line: None, mark=a_mark_for_an_install(), before_start=check,
+            runner=lambda command, on_line: happened.append("start") or 0)
+
+    if allow:
+        assert install() == (0, True)
+    else:
+        with pytest.raises(RuntimeError, match="changed"):
+            install()
+        assert a._INSTALL_HOLD.acquire(blocking=False)
+        a._INSTALL_HOLD.release()
+    assert happened == ["download", "check"] + (["start"] if allow else [])
 
 
 def test_valid_ipv4_accepts_good_rejects_injection():

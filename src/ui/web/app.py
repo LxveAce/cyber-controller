@@ -1797,19 +1797,27 @@ def create_app(
                 "[warn] another network shares the Orbic's subnet (" + ", ".join(
                     conflict.get("other_ifaces") or [])
                 + "); if the install can't log in, disconnect it or run CC as administrator.")
+        installed = _run_rayhunter_install(pw, lambda ln: log_lines.append(str(ln)), admin_ip, admin_user)
+        if installed is None:
+            return _closing_answer()
+        return jsonify({"ok": installed.code == 0, "rc": installed.code,
+                        "wrote": installed.wrote, "conflict": conflict, "log": log_lines})
+
+    def _run_rayhunter_install(password, on_line, admin_ip, admin_user="admin", **options):
+        """Install rayhunter while the app stays open for it. None says the app is closing."""
+        from src.core.backends import adb_backend
         with _start_lock:
             if _closing.is_set():
-                return _closing_answer()
+                return None
             release, mark = work.reserve_write("Rayhunter install", kind="Rayhunter install",
                                                target=f"the Orbic at {admin_ip}")
         try:
-            installed = adb_backend.install_orbic_network(
-                pw, lambda ln: log_lines.append(str(ln)), mark=mark, admin_ip=admin_ip,
-                admin_username=admin_user)
+            return adb_backend.install_orbic_network(password, on_line, mark=mark, admin_ip=admin_ip,
+                                                     admin_username=admin_user, **options)
         finally:
             release()
-        return jsonify({"ok": installed.code == 0, "rc": installed.code,
-                        "wrote": installed.wrote, "conflict": conflict, "log": log_lines})
+
+    app.extensions["cc_rayhunter_install"] = _run_rayhunter_install
 
     @app.route("/api/rayhunter/snapshot")
     @requires_auth
@@ -1823,10 +1831,7 @@ def create_app(
         refused = rayhunter_monitor.address_refusal(admin_ip)
         if refused:
             return jsonify({"error": refused}), 400
-        stats = rayhunter_monitor.fetch_json(admin_ip, "/api/system-stats")
-        manifest = rayhunter_monitor.fetch_json(admin_ip, "/api/qmdl-manifest")
-        analysis = rayhunter_monitor.fetch_json(admin_ip, "/api/analysis")
-        return jsonify(rayhunter_monitor.build_snapshot(stats, manifest, analysis))
+        return jsonify(rayhunter_monitor.build_snapshot(*rayhunter_monitor.read_live(admin_ip)))
 
     def _rayhunter_report(admin_ip, name):
         """Shared: validate address, fetch the manifest, fetch+parse the named report. Returns
@@ -1861,22 +1866,14 @@ def create_app(
     def api_rayhunter_export():
         """Build a redacted, escaped, self-contained local report export (HTML + JSON + digest) from a
         consistent snapshot. Raw event messages are excluded unless ``detailed=1``."""
-        from datetime import datetime, timezone
-
         from src.core import rayhunter_monitor
-        from src.version import __version__
         admin_ip = request.args.get("admin_ip", "192.168.1.1")
         name = request.args.get("name", "")
         detailed = request.args.get("detailed", "").lower() in ("1", "true", "yes")
-        parsed, _manifest, err = _rayhunter_report(admin_ip, name)
+        parsed, manifest, err = _rayhunter_report(admin_ip, name)
         if err:
             return err
-        stats = rayhunter_monitor.fetch_json(admin_ip, "/api/system-stats")
-        snapshot = rayhunter_monitor.build_snapshot(stats, _manifest, None)
-        exported_at = datetime.now(timezone.utc).isoformat()
-        export = rayhunter_monitor.build_report_export(
-            snapshot, parsed, cc_version=__version__, exported_at=exported_at,
-            selected_recording=name, include_detailed=detailed)
+        export = rayhunter_monitor.export_report(admin_ip, name, parsed, manifest, detailed=detailed)
         _audit("rayhunter_export", user=session.get("user"), detailed=detailed)
         return jsonify(export)
 

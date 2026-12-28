@@ -26,7 +26,8 @@ import hashlib
 import html
 import ipaddress
 import json
-from typing import Any, Callable, Dict, List, Optional
+from datetime import datetime, timezone
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 # Severity levels in ascending order (upstream v0.12 analysis rows). "Informational" is NOT a warning.
 LEVELS = ("Informational", "Low", "Medium", "High")
@@ -301,6 +302,12 @@ def fetch_json(admin_ip: str, path: str, *, timeout: float = 6.0,
         return None
 
 
+def read_live(admin_ip: str) -> Tuple[Optional[Dict], Optional[Dict], Optional[Dict]]:
+    """The device's stats, recording manifest and analysis state, None for each that failed."""
+    return (fetch_json(admin_ip, "/api/system-stats"), fetch_json(admin_ip, "/api/qmdl-manifest"),
+            fetch_json(admin_ip, "/api/analysis"))
+
+
 #: Restrict the read-only client to these paths. Never accept arbitrary URLs.
 _ALLOWED_PATHS = frozenset({"/api/system-stats", "/api/qmdl-manifest", "/api/analysis"})
 
@@ -333,20 +340,26 @@ def _valid_report_name(name: str) -> bool:
     return all(c in _REPORT_NAME_OK for c in name)
 
 
+def recordings(manifest: Any) -> List[Tuple[Dict[str, Any], bool]]:
+    """The manifest entries whose report can be asked for, newest first, each with whether it is
+    still being recorded. The manifest lists the oldest first."""
+    if not isinstance(manifest, dict):
+        return []
+    entries = manifest.get("entries")
+    listed = [(entry, False) for entry in reversed(entries)] if isinstance(entries, list) else []
+    found: Dict[str, Tuple[Dict[str, Any], bool]] = {}
+    for entry, live in [(manifest.get("current_entry"), True), *listed]:
+        name = entry.get("name") if isinstance(entry, dict) else None
+        if isinstance(name, str) and _valid_report_name(name):
+            found.setdefault(name, (entry, live))
+    return list(found.values())
+
+
 def _name_in_manifest(name: str, manifest: Dict[str, Any]) -> bool:
     """Require a manifest entry or current entry. A valid spelling alone must never authorize a
     report fetch.
     """
-    entries = manifest.get("entries") if isinstance(manifest, dict) else None
-    known = set()
-    if isinstance(entries, list):
-        for e in entries:
-            if isinstance(e, dict) and isinstance(e.get("name"), str):
-                known.add(e["name"])
-    cur = manifest.get("current_entry") if isinstance(manifest, dict) else None
-    if isinstance(cur, dict) and isinstance(cur.get("name"), str):
-        known.add(cur["name"])
-    return name in known
+    return any(entry["name"] == name for entry, _live in recordings(manifest))
 
 
 def _fetch_bytes(admin_ip: str, path: str, *, timeout: float, max_bytes: int,
@@ -436,6 +449,16 @@ def build_report_export(snapshot: Dict[str, Any], parsed: Dict[str, Any], *, cc_
         json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
     payload["digest_sha256"] = digest
     return {"json": payload, "digest": digest, "html": _render_export_html(payload)}
+
+
+def export_report(admin_ip: str, name: str, parsed: Dict[str, Any], manifest: Optional[Dict],
+                  *, detailed: bool = False) -> Dict[str, Any]:
+    """Export one fetched report beside the device's stats at this moment."""
+    from src.version import __version__
+    snapshot = build_snapshot(fetch_json(admin_ip, "/api/system-stats"), manifest, None)
+    return build_report_export(
+        snapshot, parsed, cc_version=__version__, selected_recording=name, include_detailed=detailed,
+        exported_at=datetime.now(timezone.utc).isoformat())
 
 
 def _render_export_html(p: Dict[str, Any]) -> str:

@@ -382,3 +382,21 @@ def test_export_flags_incomplete_coverage():
     exp = rm.build_report_export(snap, parsed, cc_version="2.0.0", exported_at="t")
     assert exp["json"]["complete"] is False
     assert "Incomplete coverage" in exp["html"]
+
+
+def test_recordings_are_the_names_a_report_can_be_asked_for_newest_first():
+    entries = [{"name": "100"}, {"name": "../etc"}, "text", {"name": 7}, {"name": "200"}, {"name": "300"}]
+    found = rm.recordings({"entries": entries, "current_entry": {"name": "300", "start_time": "now"}})
+    assert [(entry["name"], live) for entry, live in found] == [("300", True), ("200", False), ("100", False)]
+    assert found[0][0]["start_time"] == "now"
+    for unknown in (None, {}, {"entries": "text"}, []):
+        assert rm.recordings(unknown) == []
+
+
+def test_live_reads_ask_the_three_endpoints_once(monkeypatch):
+    asked = []
+    monkeypatch.setattr(rm, "fetch_json", lambda ip, path: asked.append((ip, path)) or {"path": path})
+    stats, manifest, analysis = rm.read_live("192.168.1.1")
+    assert [reply["path"] for reply in (stats, manifest, analysis)] == [path for _, path in asked]
+    assert asked == [("192.168.1.1", path) for path in (
+        "/api/system-stats", "/api/qmdl-manifest", "/api/analysis")]

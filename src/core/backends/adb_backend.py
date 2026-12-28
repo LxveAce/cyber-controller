@@ -1136,7 +1136,7 @@ def install_orbic_network(admin_password: str, on_line: Line, *, mark: tool_proc
                           admin_ip: str = "192.168.1.1", admin_username: str = "admin",
                           reset_config: bool = False, allow_provision: bool = True,
                           runner: Optional[Callable[[tool_process.Command, Line], int]] = None,
-                          ) -> Installed:
+                          before_start: Optional[Callable[[], None]] = None) -> Installed:
     """Install rayhunter on the Orbic RC400L via the official NETWORK installer. Its code is 0 on
     success, and it says whether the Orbic was written.
 
@@ -1146,7 +1146,10 @@ def install_orbic_network(admin_password: str, on_line: Line, *, mark: tool_proc
 
     Provisions the installer first if it is not present (allow_provision). The admin password is passed
     to the installer but never echoed (the log line masks it). Never reports success on a no-op: a
-    missing installer or a non-zero installer exit returns failure with a clear message."""
+    missing installer or a non-zero installer exit returns failure with a clear message.
+
+    *before_start* runs once the installer is at hand, since a download takes long enough for the
+    network to change or a stop to be pressed. What it raises prevents the start."""
     run = runner or _default_installer_runner
     inst = find_installer()
     if not inst and allow_provision:
@@ -1163,6 +1166,8 @@ def install_orbic_network(admin_password: str, on_line: Line, *, mark: tool_proc
     if reset_config:
         argv.append("--reset-config")
     command = tool_process.Command(argv, mark)
+    if before_start:
+        before_start()
     said: list[str] = []
 
     def capture(line: str) -> None:
@@ -1242,12 +1247,17 @@ def orbic_status(admin_ip: str = "192.168.1.1", timeout: float = 6.0) -> Dict:
 
 
 def orbic_subnet_conflict(admin_ip: str = "192.168.1.1") -> Dict:
-    """Best-effort (Windows) check for the subnet collision that breaks the network install: more than
-    one active interface on the Orbic's /24. Returns {conflict, orbic_iface, other_ifaces}; on
-    non-Windows or any error it returns conflict=False (unknown) rather than guessing."""
+    """``orbic_networks`` for callers that read a failed check as no conflict."""
+    return orbic_networks(admin_ip) or {"conflict": False, "orbic_iface": None, "other_ifaces": []}
+
+
+def orbic_networks(admin_ip: str = "192.168.1.1") -> Optional[Dict]:
+    """The adapters on the Orbic's /24, and whether another one beside the Orbic's own USB link
+    breaks the network install: {conflict, orbic_iface, other_ifaces}. None where the adapters
+    cannot be read, which is always so outside Windows."""
     out: Dict = {"conflict": False, "orbic_iface": None, "other_ifaces": []}
     if os.name != "nt" or not _valid_ipv4(admin_ip):
-        return out
+        return None
     # Keep the address out of the PowerShell command. Python filters the results by /24.
     prefix = ".".join(admin_ip.split(".")[:3]) + "."
     ps = ("Get-NetIPAddress -AddressFamily IPv4 | ForEach-Object { "
@@ -1256,10 +1266,11 @@ def orbic_subnet_conflict(admin_ip: str = "192.168.1.1") -> Dict:
     try:
         res = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
                              capture_output=True, text=True, timeout=15)
-        for ln in res.stdout.splitlines():
-            ln = ln.strip()
-            if "|" not in ln:
-                continue
+        # Even a computer with no network lists its loopback address.
+        lines = [ln.strip() for ln in res.stdout.splitlines() if "|" in ln]
+        if not lines:
+            return None
+        for ln in lines:
             ip, desc = ln.split("|", 1)
             if not ip.startswith(prefix):
                 continue
@@ -1268,6 +1279,6 @@ def orbic_subnet_conflict(admin_ip: str = "192.168.1.1") -> Dict:
             elif desc:
                 out["other_ifaces"].append(desc)
         out["conflict"] = bool(out["orbic_iface"]) and bool(out["other_ifaces"])
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception:  # noqa: BLE001 - None says that the check failed
+        return None
     return out
