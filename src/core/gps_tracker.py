@@ -21,7 +21,7 @@ from functools import reduce
 from operator import xor
 from typing import Callable, Optional
 
-from src.core.field.geo import Fix
+from src.core.field.geo import Fix, read_clocks
 from src.core.wardrive import GpsFix, parse_nmea
 
 _SUM = re.compile(r"[0-9A-Fa-f]{2}")
@@ -197,6 +197,8 @@ class GpsTracker:
         """
         if not line or ("GGA" not in line and "RMC" not in line) or not sum_is_right(line):
             return
+        # Receiver time is paired with this stamp, so parsing and waiting must not delay it.
+        at = self._clock()
         try:
             fix = parse_nmea(line)
         except Exception:
@@ -207,7 +209,6 @@ class GpsTracker:
         with self._lock:
             if token is not None and self._links.get(port) != token:
                 return
-            at = self._clock()
             if fix.has_fix:
                 self._fixes.pop(port, None)
                 self._fixes[port] = PortFix(fix, at, air)
@@ -235,7 +236,7 @@ class GpsTracker:
     def readings(self) -> dict[str, tuple[Fix | None, dict]]:
         """Keep the receipt stamp stable even as the wall clock offset changes."""
         with self._lock:
-            now, clock = time.time(), self._clock()
+            now, clock = read_clocks(time.time, self._clock)
             readings = {}
             for port, s in self._sentences.items():
                 age = clock - s.at

@@ -96,7 +96,7 @@ class _Receiver:
         mode = row.get("mode")
         if type(mode) is int and mode in (2, 3) and ("lat" not in row or "lon" not in row):
             return False
-        received, at = time.time(), time.monotonic()
+        at, received = time.monotonic(), time.time()
         utc = _utc(row.get("time"))
         self.fix = _position(row, dict(self.details, stamp=received if utc is None else utc))
         if self.fix:

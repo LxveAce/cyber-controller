@@ -15,6 +15,7 @@ from .. import install
 from ..field import files
 from ..field.aircraft import AircraftPoint
 from ..field.codec import csv_field, epoch, latitude, longitude, text
+from ..field.geo import read_clocks
 from . import avr
 from .files import STEM, csv_number, stem_time
 
@@ -29,6 +30,15 @@ _PART = re.compile(rf"\.{_NAME}\.part(\.tmp)?")
 _LIMIT = 128 * 1024 * 1024
 _TICKS = 12_000_000
 _MIN_TIME = 1704067200
+
+
+def gps_offset(position) -> float | None:
+    """How far GPS time is ahead of the monotonic clock, or None without a dated fix."""
+    status = position.status()
+    at = status.get("utc_monotonic")
+    if not status.get("usable") or at is None or status["utc"] < _MIN_TIME:
+        return None
+    return status["utc"] - at
 
 
 def _point(row) -> tuple[str, str, AircraftPoint]:
@@ -126,18 +136,15 @@ class CaptureLibrary:
         return stem
 
     def _clock(self):
-        """The time now and how many whole seconds the system clock is behind it.
-
-        Both are read here at once: work done between the reads would count as an offset.
-        """
+        """The time now and how many whole seconds the system clock is behind it."""
         if self._position is not None:
-            status = self._position.status()
-            if status.get("usable") and status.get("utc", 0) >= _MIN_TIME:
-                self._offset = status["utc"] + status["age_seconds"] - time.monotonic()
-        system = time.time()
+            offset = gps_offset(self._position)
+            if offset is not None:
+                self._offset = offset
+        system, monotonic = read_clocks(time.time, time.monotonic)
         if self._offset is None:
             return system, 0
-        now = time.monotonic() + self._offset
+        now = monotonic + self._offset
         return now, round(now - system)
 
     def start(self, routes, frames) -> str:
@@ -165,9 +172,11 @@ class CaptureLibrary:
                           for t, data in history).encode("ascii")
             files.atomic_write(self._part(stem, "track"), track)
             files.atomic_write(self._part(stem, "avr"), raw)
-            self._active = _Capture(stem, base, len(track) + len(raw), time.monotonic(), shift)
+            active = self._active = _Capture(
+                stem, base, len(track) + len(raw), time.monotonic(), shift)
             self._check_limits()
-            return stem
+            # A first GPS fix during that check renames the recording.
+            return active.stem
 
     def add_point(self, point):
         with self._lock:

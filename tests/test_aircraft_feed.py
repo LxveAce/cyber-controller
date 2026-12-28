@@ -213,7 +213,8 @@ def test_live_frames_follow_the_offset_the_recording_started_with(tmp_path, monk
     library._position = position
     monkeypatch.setattr(feed.Feed, "run", lambda stream, *args: stream.stop.wait())
     frame = "8D40621D58C382D690C8AC2863A7"
-    position.status = lambda: dict(usable=True, utc=time.time() + 90, age_seconds=0)
+    position.status = lambda: dict(
+        usable=True, utc=time.time() + 90, utc_monotonic=time.monotonic())
     try:
         assert service.start_viewer()["ok"]
         now = time.time()

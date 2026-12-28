@@ -55,6 +55,24 @@ def freshness(fix: Fix | None, now: float) -> str:
     return "fresh"
 
 
+def read_clocks(wall, monotonic) -> tuple[float, float]:
+    """The wall and monotonic times of one moment.
+
+    A pause between the two reads would pass for a clock offset. The monotonic clock is read on both
+    sides of the wall clock, and an interrupted reading is taken again.
+    """
+    best = None
+    for _ in range(2):
+        before = monotonic()
+        now = wall()
+        width = monotonic() - before
+        if best is None or width < best[0]:
+            best = width, now, before
+        if width < 0.1:
+            break
+    return best[1:]
+
+
 class FixHistory:
     def __init__(self, limit: int = 440, window_s: float = 40.0):
         self._fixes = LiveRing(integer(limit, 1))

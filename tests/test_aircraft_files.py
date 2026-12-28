@@ -118,7 +118,7 @@ def test_first_fix_shifts_track_and_stem_together(tmp_path, monkeypatch):
     monkeypatch.setattr(captures.time, "time", lambda: START)
     library = CaptureLibrary(tmp_path, position=SimpleNamespace(status=lambda: fix))
     library.start([("ABC123", "", NEAR)], [(START, FRAME)])
-    fix.update(usable=True, utc=START + 9, age_seconds=1)
+    fix.update(usable=True, utc=START + 9, utc_monotonic=captures.time.monotonic() - 1)
     library.stop()
     stem = library.list()[0]["stem"]
     assert stem == "quartermaster_20240101-000010"
@@ -138,7 +138,7 @@ def test_a_slow_start_keeps_the_clock_offset_it_read(tmp_path, monkeypatch, ahea
 
     monkeypatch.setattr(captures.shutil, "disk_usage", slow_disk)
     position = SimpleNamespace(status=lambda: dict(
-        usable=bool(ahead), utc=clock.now + ahead - 1, age_seconds=1))
+        usable=bool(ahead), utc=clock.now + ahead - 1, utc_monotonic=clock.now - START - 1))
     library = CaptureLibrary(tmp_path, position=position)
     stem = library.start([("ABC123", "", NEAR)], [(START, FRAME)])
     library.add_point(("ABC123", "", FAR))

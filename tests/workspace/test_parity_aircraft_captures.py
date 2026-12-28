@@ -168,7 +168,8 @@ def simulated(root):
         d.elapsed = 0
         d.now = int(time()) + 2
         d.library._position.status = lambda: dict(usable=d.shift is not None,
-                                                 utc=d.now + (d.shift or 0), age_seconds=0)
+                                                 utc=d.now + (d.shift or 0),
+                                                 utc_monotonic=d.elapsed)
         clock = SimpleNamespace(time=lambda: d.now, monotonic=lambda: d.elapsed)
         doc = dict(now=time(), aircraft=[dict(hex="40621D", flight="LOCAL", lat=52, lon=4)])
         with patch.object(captures, "time", clock), patch.object(feed, "read_json", return_value=doc):

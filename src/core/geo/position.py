@@ -73,7 +73,9 @@ def _snapshot(fix, details, selected):
         status["status"] = "stale" if selected["state"] == "stale" else "no_fix"
         return status
     status.update(status="fix", fix=fix.to_json(), latitude=fix.lat, longitude=fix.lon,
-                  speed=fix.speed_mps, utc=details.get("utc") or fix.time_utc)
+                  speed=fix.speed_mps, utc=details.get("utc") or fix.time_utc,
+                  # Only a dated fix says how far off the system clock is.
+                  utc_monotonic=details.get("at") if details.get("utc") else None)
     if fix.source == "gpsd":
         for name in ("altMSL", "altHAE", "epx", "epy", "epv"):
             status[name] = details.get(name)

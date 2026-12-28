@@ -7,7 +7,9 @@ from dataclasses import dataclass, field
 from src.config.settings_schema import rejected_in
 from src.core.field import codec
 from src.core.field.files import LiveRing
+from src.core.field.geo import read_clocks
 
+from .captures import gps_offset
 from .feed import SOURCES, Feed
 from .files import stem_time
 from .tracker import AircraftTracker, range_bearing
@@ -29,10 +31,11 @@ _DETAIL = {
 
 
 def _clock_shift(position):
-    status = position.status()
-    if status.get("usable") and status.get("utc", 0) >= 1704067200:
-        return round(status["utc"] + status["age_seconds"] - time.time())
-    return 0
+    offset = gps_offset(position)
+    if offset is None:
+        return 0
+    system, monotonic = read_clocks(time.time, time.monotonic)
+    return round(monotonic + offset - system)
 
 
 @dataclass
