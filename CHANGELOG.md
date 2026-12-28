@@ -200,7 +200,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - `--list-backups` no longer crashes on a labeled backup when the app runs without a console.
 - A successful retry clears the command's refusal at the top of the workspace as well as in its panel.
 - If the desktop opens in a browser, use File > Quit in the tab that signed in automatically. Closing the tab leaves the app running.
-- When a write keeps the desktop window open, the workspace shows what is running and what each close choice does. File > Quit and Ctrl+Q work across desktop pages.
+- When a write keeps the desktop window open, the workspace shows what is running and what each close choice does. File > Quit works on every desktop page. In the workspace, Ctrl+Q does nothing while a text field, a list or the terminal has the focus.
 
 ## [2.1.0-beta.3] (2026-12-16)
 
