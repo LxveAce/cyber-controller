@@ -4,6 +4,7 @@ current STOP ALL write, and is refused while a stop has lines to come.
 from __future__ import annotations
 
 import threading
+from contextlib import contextmanager
 
 from src.core.broadcast import BroadcastEngine, BroadcastVerb
 from src.core.device_manager import Origin
@@ -96,6 +97,26 @@ def test_a_choice_waits_for_the_one_write_in_flight_and_does_not_cut_the_rest(mo
     assert board.wire == LXVEOS
     assert (result.status, result.written, result.of) == ("sent", 3, 3)
     assert bench.dm.set_firmware(PORT, "ghost-esp", forced=True), "the stop has ended"
+
+
+def test_no_choice_comes_in_as_the_first_line_lets_the_name_go(monkeypatch):
+    bench = Bench(monkeypatch)
+    board = bench.plug(PORT, "lxveos", board=LineBoard(PORT), known=True)
+    firmware_choice, answers = bench.dm.firmware_choice, []
+
+    @contextmanager
+    def named_at_once(port):
+        with firmware_choice(port):
+            yield
+        if board.wire and not answers:
+            answers.append(None)
+            answers[0] = bench.dm.set_firmware(port, "ghost-esp", forced=True)
+
+    monkeypatch.setattr(bench.dm, "firmware_choice", named_at_once)
+    engine = BroadcastEngine(bench.dm, _Bus())
+    result, = engine.dispatch(engine.plan(BroadcastVerb.STOP_ALL), origin=Origin.BROADCAST)
+    assert answers == [False]
+    assert (board.wire, result.status) == (LXVEOS, "sent")
 
 
 def test_a_choice_is_not_removed_between_the_lines_of_a_stop(monkeypatch):

@@ -1180,8 +1180,8 @@ class DeviceManager:
         Return False if the port is missing or *require_live* finds no open connection.
         As in Identify, reject an automatic non-node name if this connection showed a
         node. Refuse a person's choice between the lines of a STOP ALL, and put
-        ``refused: stop`` in *transition*. Otherwise return True. On a live connection update DTR and the line ending
-        immediately, even during a port hold (see :meth:`_set_line`).
+        ``refused: stop`` in *transition*. Otherwise return True. On a live connection
+        update DTR and the line ending immediately, even during a port hold (see :meth:`_set_line`).
         """
         with self.firmware_choice(port):
             with self._lock:

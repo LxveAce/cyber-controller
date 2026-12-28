@@ -10,8 +10,26 @@ from src.core.device_manager import Origin
 from tests.test_broadcast import _Bus, joined_to_the_end  # noqa: F401
 from tests.test_firmware_choice_stop_lock import LineBoard
 from tests.test_target_action_run import Bench
+from tests.test_web_broadcast_intents import send, ws  # noqa: F401
+from tests.test_web_target_actions import _creds, safety_settings  # noqa: F401
 
 PORT = "TEST_PORT"
+
+
+def test_the_activity_record_has_the_line_that_went(ws, monkeypatch, joined_to_the_end):  # noqa: F811
+    monkeypatch.setattr(broadcast, "WAIT_SECONDS", 0.0)
+    board = ws.open("COM7", "marauder")
+    ws.start()
+    with ws.dm.hold("COM7", ws.dm.bind("COM7")):
+        assert send(ws, "stop_all").get_json()["owed"] == 1
+        assert ws.dm.set_firmware("COM7", "ghost-esp", forced=True)
+
+    assert board.wire == ["stop\n"]
+    (went,), (line,) = ([facts for action, facts in ws.audit.records if action == kept]
+                        for kept in ("stop_all_owed_sent", "broadcast_intent"))
+    assert (went["firmware"], went["firmware_chosen"], went["written"], went["of"]) == (
+        "ghost-esp", True, 1, 1)
+    assert (line["command"], line["status"], line["written"]) == ("stop", "sent", 1)
 
 
 def test_a_name_does_not_cut_a_waiting_stop_between_its_lines(monkeypatch, joined_to_the_end):  # noqa: F811

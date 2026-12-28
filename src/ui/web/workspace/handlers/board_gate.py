@@ -251,8 +251,8 @@ def _stop_line_of(sends: tuple[str, tuple[str, ...]]) -> str:
 
 
 def _picked_at_the_send(port: str) -> str:
-    return (f"A STOP ALL already waits for {port}. Its line is picked when the port is free, by the "
-            f"name {port} has then:")
+    return (f"A STOP ALL already waits for {port}. Its line is picked when the port is free, by "
+            f"the name {port} has then:")
 
 
 def _stop_words(device: Device, name: str | None, through: bool,
@@ -506,8 +506,8 @@ def _name_review(call, request):
     if now and then:
         before, after = _stop_line_of(now), _stop_line_of(then)
         if before == after:
-            stop = (f"A STOP ALL already waits for {port}. Its line is {before}, before this name is "
-                    "in and after.")
+            stop = (f"A STOP ALL already waits for {port}. Its line is {before}, before this name "
+                    "is in and after.")
         else:
             if now[1] and then[1]:
                 after = after.removeprefix("the stop line ")
