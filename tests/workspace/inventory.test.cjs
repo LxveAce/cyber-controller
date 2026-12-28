@@ -11,7 +11,7 @@ const manifest = require(path.join(workspace, 'pages/devices/inventory.json'));
 const catalog = {
   pages: ['inventory'], roles: ['operator', 'viewer'], contexts: ['document'],
   handlers: ['inventory.scan', 'inventory.connect', 'inventory.disconnect',
-    'inventory.terminal', 'inventory.passive', 'inventory.aside'],
+    'inventory.terminal', 'inventory.passive'],
   capabilities: [],
 };
 const snapshot = { version: manifest.version, revision: 'sample', commands: manifest.commands, disabled: {} };
@@ -77,6 +77,8 @@ test('connection results distinguish uncertainty and the wrong port', () => {
   assert.match(inventory.result('connect', receiver.port, { ...reply, gate: {}, probe: { sent: 1 } }),
     /failed password attempt/i);
   assert.match(inventory.result('connect', busy.port, reply), /match/i);
+  assert.match(inventory.result('connect', receiver.port, { ...reply, gate: {}, probe: null }),
+    /Waits for its password\. Unlock it below, under Locked and unnamed boards\./);
 });
 
 test('offline shell, hot plug, actions, keyboard and overflow', async t => {
@@ -171,8 +173,6 @@ test('offline shell, hot plug, actions, keyboard and overflow', async t => {
       assert.match((await selected())[0], /Time source/);
       await page.keyboard.press('Enter');
       assert.match(await page.locator('#document').innerText(), /Busy.*Recording 04/);
-      await page.evaluate(() => view.invoke('aside'));
-      assert.match(await page.locator('#document').innerText(), /Cancelled/);
       assert.deepEqual(await calls(), []);
       await page.locator('[role=gridcell][tabindex="0"]').focus();
       await page.keyboard.press('ArrowUp');

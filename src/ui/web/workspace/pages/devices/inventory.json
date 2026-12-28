@@ -47,15 +47,6 @@
       "context": ["document"], "handler": "inventory.passive",
       "requestSchema": {"port": "string", "mode": "string"}, "confirmation": "none",
       "outputs": [{"type": "run", "redact": []}]
-    },
-    {
-      "id": "inventory.aside", "label": "I've checked this board. Put aside this note.", "page": "inventory",
-      "menuPath": ["Tools", "Devices", "Inventory", "I've checked this board. Put aside this note."], "shortcut": null,
-      "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "inventory.aside",
-      "requestSchema": {"port": "string"}, "confirmation": "required",
-      "outputs": [{"type": "status", "redact": []}]
     }
   ]
 }

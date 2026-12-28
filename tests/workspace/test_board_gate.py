@@ -21,12 +21,14 @@ from src.core.node_link import NodeLink
 from src.core.port_arbitration import PortArbiter
 from src.models.device import Device
 from src.ui.web.workspace.handlers import board_gate
+from src.ui.web.workspace.kit import persistence, routes
 from tests.support.sim_devices import SimConnection
 from tests.support.sim_gate import CONFIRM, PROMPT, Gate, Printed, Silent, wrong_line
 from tests.test_gate_unlock_form import Booted
 from tests.workspace import test_dispatch
 from tests.workspace.bench import Bench, signed_in, workspace_app
 from tests.workspace.test_dispatch import bootstrap
+from tests.workspace.test_persistence import STATE
 
 READ = "boardGate.read"
 RESET = ("Press the board's reset button: its prompt comes back and no try is used. If it has an "
@@ -777,3 +779,15 @@ def test_a_busy_or_failing_identify_is_told_apart_from_an_answer(desk):
         assert done.state == state, done
         assert words in (None, done.reason, (done.result or {}).get("words"))
     assert conn.written == []
+
+
+def test_a_saved_layout_with_the_older_pane_keeps_its_theme():
+    state = {**STATE, "page": "inventory", "selection": {"pane": "identity"}}
+    assert persistence._validate(state)["theme"] == "light"
+
+
+def test_no_script_names_a_removed_command():
+    gone = re.compile(r"identity\.(unlock|dismiss|identify|options|choose|clear)\b|inventory\.aside")
+    found = [path.name for path in routes.ROOT.rglob("*") if path.suffix in (".js", ".json", ".py")
+             and gone.search(path.read_text("utf-8"))]
+    assert found == [], found

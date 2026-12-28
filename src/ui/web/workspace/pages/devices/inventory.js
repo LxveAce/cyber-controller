@@ -63,9 +63,6 @@
         port + '.' + link;
     }
     if (action === 'disconnect' && reply.status === 'disconnected') return 'Disconnected ' + port + '.';
-    if (action === 'aside' && reply.status === 'put_aside') {
-      return 'Note put aside for ' + port + '. Nothing was sent to the board.';
-    }
     if (action !== 'connect' || (!reply.ownership && reply.status !== 'connected')) {
       return 'Result unknown. Scan Ports to check.';
     }
@@ -75,7 +72,7 @@
     const lines = [reply.ownership ? owner + port + '.' + link : 'Connected ' + port + '.'];
     const gated = reply.gate || reply.state === 'gated' || probe?.gated;
     if (gated) {
-      lines.push("Dead Man's Switch gate reported.");
+      lines.push('Waits for its password. Unlock it below, under Locked and unnamed boards.');
     } else {
       lines.push(reply.identified ? 'Identified as ' + reply.firmware + '.' : 'Not identified yet.');
     }
@@ -148,7 +145,6 @@
     const title = add(details, 'div', 'inv-title');
     const facts = add(details, 'div');
     const work = add(details, 'div', 'inv-line ws-warning');
-    const aside = command(details, 'aside');
 
     for (const [pane, label] of [['list', 'Devices'], ['details', 'Selected Device']]) {
       const b = add(tabs, 'button', '', label);
@@ -218,7 +214,6 @@
         if (!context.openTerminal) return 'Serial Terminal unavailable.';
         return d.connected ? null : 'Connect this device first.';
       }
-      if (action === 'aside') return work.textContent && context.confirm ? null : 'No review available.';
       if (action === 'disconnect' && typeof d.web_owned === 'boolean') {
         return d.web_owned ? null : 'Web does not own this port.';
       }
@@ -234,7 +229,7 @@
       showDevice(d);
       for (const [action, button] of buttons) {
         const item = snapshot.registry.commands.find(c => c.id === 'inventory.' + action);
-        button.hidden = !item || (button === aside && !work.textContent);
+        button.hidden = !item;
         if (!item) continue;
         const risk = item.confirmation === 'required' ? ' · ' + item.dangerClass.join(', ') : '';
         button.textContent = item.label + risk;
@@ -422,13 +417,12 @@
         if (item.confirmation === 'required') {
           const consequence = action === 'connect'
             ? 'Opening the port can restart the board. An optional probe may count as a password attempt.'
-            : action === 'disconnect' ? 'Release the Web connection. Other owners can keep the port open.'
-              : 'This puts aside the note. It sends nothing to the board and stops nothing.';
+            : 'Release the Web connection. Other owners can keep the port open.';
           const confirmation = WorkspaceRoutes.confirmationSignal(doc);
           const approved = await context.confirm(item, event, consequence);
           if (!live()) return;
-          if (confirmation.aborted || approved !== true || status !== 'ready' || (action === 'aside' && !work.textContent)) {
-            output.textContent = action === 'aside' ? 'Cancelled. The note is still shown.' : 'Cancelled.';
+          if (confirmation.aborted || approved !== true || status !== 'ready') {
+            output.textContent = 'Cancelled.';
             return;
           }
         }
@@ -443,13 +437,11 @@
             : 'Passive capture · ' + port + ' · ' + (reply?.status || 'State unknown');
           return;
         }
-        const paths = { connect: '/api/connect', disconnect: '/api/disconnect',
-          aside: '/api/arm/remove-warning' };
+        const paths = { connect: '/api/connect', disconnect: '/api/disconnect' };
         const reply = await post(paths[action], request);
         if (!live()) return;
         output.textContent = result(action, port, reply);
-        if (action === 'aside') send('refreshSafety', { port });
-        else await refresh();
+        await refresh();
       } catch (error) {
         if (!live()) return;
         if ([401, 403].includes(error.status)) return clearAccess();
