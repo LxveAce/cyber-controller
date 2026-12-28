@@ -13,7 +13,7 @@ from hashlib import blake2s
 from math import asin, cos, radians, sin, sqrt
 from secrets import token_bytes
 
-from src.core import install, safety
+from src.core import install, safety, stop_gate
 from src.core.field.alert import Alert
 from src.core.field.files import BoundedTable, LiveRing
 from src.core.field.geo import freshness
@@ -267,10 +267,11 @@ class _Boards(_Source):
         feed = self.ctx.service("boards")
         if feed is None:
             return _all(self.inputs, "refused", _unavailable(self.ctx, "boards"))
-        if stopped():
-            return _all(self.inputs, "refused", safety.STOPPED_FIRST.format("board feed"))
-        self.begun = True
-        result = feed.start(self.id, {"ports": list(self.ports)})
+        with stop_gate.beginning(stopped) as late:
+            if late:
+                return _all(self.inputs, "refused", safety.STOPPED_FIRST.format("board feed"))
+            self.begun = True
+            result = feed.start(self.id, {"ports": list(self.ports)})
         if not result.get("running") or result.get("session_id") != self.id:
             return _all(self.inputs, "refused", result.get("reason") or "Another session owns the board feed.")
         started = result.get("ports") or ()
@@ -572,14 +573,15 @@ class ReconMode:
             if not survey.inputs:
                 return _no("Choose at least one input.")
             # STOP ALL tells a survey that is there. This one is not there yet.
-            if stopped():
-                return _no(safety.STOPPED_FIRST.format("survey"))
-            self._serials |= serials
-            survey.worker = threading.Thread(target=self._run, args=(survey,),
-                                             name="recon-survey", daemon=True)
-            survey.worker.start()
-            self._survey = survey
-            self._refused = None
+            with stop_gate.beginning(stopped) as late:
+                if late:
+                    return _no(safety.STOPPED_FIRST.format("survey"))
+                self._serials |= serials
+                survey.worker = threading.Thread(target=self._run, args=(survey,),
+                                                 name="recon-survey", daemon=True)
+                survey.worker.start()
+                self._survey = survey
+                self._refused = None
             return {"ok": True, "reason": "", "id": survey.id}
 
     def settled(self, id: str) -> dict:
@@ -647,13 +649,15 @@ class ReconMode:
                 entry.about = look.about or entry.about
             if survey.started is None and not survey.halt.is_set() and any(
                     entry.state == "running" for entry in looks):
-                begins = True
-                survey.started = now
-                survey.state = "running"
-                survey.previous = None
-                if survey.plan.minutes is not None:
-                    survey.ends = now + survey.plan.minutes * 60
-                    survey.limit = time.monotonic() + survey.plan.minutes * 60
+                with stop_gate.beginning(survey.stopped) as late:
+                    if not late:
+                        begins = True
+                        survey.started = now
+                        survey.state = "running"
+                        survey.previous = None
+                        if survey.plan.minutes is not None:
+                            survey.ends = now + survey.plan.minutes * 60
+                            survey.limit = time.monotonic() + survey.plan.minutes * 60
             self._changed.notify_all()
         if begins:
             survey.log.mark("start", time_utc=now)

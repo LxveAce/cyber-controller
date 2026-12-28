@@ -16,7 +16,7 @@ import psutil
 
 from src.config.settings_schema import rejected_in
 
-from .. import local_paths, tool_process
+from .. import local_paths, safety, stop_gate, tool_process
 from ..field.observation import Observation
 from ..field.radio_units import band_of, channel_to_mhz, mhz_to_channel
 from ..field.security import SecurityLabel
@@ -467,7 +467,7 @@ class DeepScan:
                         counts=dict(self._counts), active=active,
                         fallback="Scanning normally" if not listeners and not uncertain else "")
 
-    def start(self, plan, adapters) -> dict:
+    def start(self, plan, adapters, *, stopped=None) -> dict:
         with self._lock:
             if self._closed:
                 return {"ok": False, "reason": "Deep scan is closed"}
@@ -514,9 +514,15 @@ class DeepScan:
                 bands = set(adapter.get("bands", ()))
                 steps = [] if windows else plans.get(adapter["interface"], _steps(plan, bands))
                 worker = _Listener(adapter.copy(), steps)
-                self._listeners.append(worker)
-                worker.thread = Thread(target=self._run, args=(worker, tshark, iw), daemon=True)
-                worker.thread.start()
+                # The checks before each listener take seconds, and STOP ALL waits for this lock.
+                with stop_gate.beginning(stopped) as late:
+                    if late:
+                        self._error = ("STOP ALL was pressed while deep scan started. It was told to stop."
+                                       if self._listeners else safety.STOPPED_FIRST.format("deep scan"))
+                        break
+                    self._listeners.append(worker)
+                    worker.thread = Thread(target=self._run, args=(worker, tshark, iw), daemon=True)
+                    worker.thread.start()
             workers = self._listeners
             reason = self._error
         for worker in workers:

@@ -6,7 +6,7 @@ from threading import Condition, Event, Lock, RLock, Thread
 from time import monotonic, time
 from typing import TYPE_CHECKING
 
-from .. import safety, tool_process
+from .. import safety, stop_gate, tool_process
 from ..health_monitor import UsbLoad, connection_owners
 from ..sdr.owner import Busy, Claim, ReceiverOwner
 from . import wifi_inventory, wifi_sweep
@@ -452,14 +452,22 @@ class HostRadioService:
                 # for this lock.
                 if refusal := self._overtaken(stopped):
                     return refusal
-                args = () if key == "host_ble" else (options.get("deep_scan_plan", "balanced"), inventory)
+                late = False
                 try:
-                    result = service.start(*args)
+                    if key == "host_ble":
+                        with stop_gate.beginning(stopped) as late:
+                            result = late or service.start()
+                    else:
+                        asks = {} if stopped is None else {"stopped": stopped}
+                        result = service.start(options.get("deep_scan_plan", "balanced"), inventory, **asks)
                 except (OSError, RuntimeError, ValueError):
                     result = {"ok": False, "reason": f"Could not start {key}."}
+                if late:
+                    return self._overtaken(stopped)
                 if result is False or isinstance(result, dict) and not result.get("ok", True):
+                    refusal = self._overtaken(stopped) if self._owned else None
                     self.stop()
-                    return result or {"ok": False, "reason": f"Could not start {key}."}
+                    return refusal or result or {"ok": False, "reason": f"Could not start {key}."}
                 identities = None
                 if key == "deepscan":
                     identities = {a["interface"]: _identity(a) for a in inventory}
@@ -476,19 +484,21 @@ class HostRadioService:
                     if not isinstance(result, dict) or "listeners" not in result:
                         result = service.status()
                     reserved = _listener_radios(adapters, result)
-            if refusal := self._overtaken(stopped):
-                return refusal
-            with self._lock:
-                self._options = options
-                self._session_id = session_id
-                self._reserved = reserved
-                self._sync()
-                if options["power_guard"] and self._drive_listeners:
-                    now = monotonic()
-                    for load in self._loads.values():
-                        if (load.headroom(now) or 0) < 0:
-                            self._shed_listeners(load, self._primary())
-                reason = self._reason
+            with stop_gate.beginning(stopped) as late:
+                if not late:
+                    with self._lock:
+                        self._options = options
+                        self._session_id = session_id
+                        self._reserved = reserved
+                        self._sync()
+                        if options["power_guard"] and self._drive_listeners:
+                            now = monotonic()
+                            for load in self._loads.values():
+                                if (load.headroom(now) or 0) < 0:
+                                    self._shed_listeners(load, self._primary())
+                        reason = self._reason
+            if late:
+                return self._overtaken(stopped)
             if not reason:
                 return self.status()
             self.stop()

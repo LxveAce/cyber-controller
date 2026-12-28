@@ -2,7 +2,7 @@ import threading
 import time
 from types import SimpleNamespace
 
-from src.core.device_manager import Origin
+from src.core.device_manager import Origin, SendRefused
 from src.core.qmnode import wire
 from src.core.qmnode.registry import NodeRegistry
 from src.core.qmnode.run import ScannerRun
@@ -51,8 +51,14 @@ class Links:
     def reach(self, ident):
         return {"state": "ready"}
 
-    def send(self, ident, command, *args, origin):
+    def send(self, ident, command, *args, origin, before_write=None):
+        try:
+            wrote = before_write() if before_write is not None else None
+        except SendRefused as refusal:
+            return Ticket("unsent", str(refusal))
         self.calls.append((ident, command, args, origin))
+        if wrote is not None:
+            wrote()
         return self.answers.get((ident, command), Ticket())
 
 
@@ -169,18 +175,22 @@ def test_a_stop_all_before_a_run_registers_sends_no_node_anything():
 
 def test_a_stop_all_during_a_plan_sends_no_start_and_no_other_plan():
     first, second = "001122334455", "aabbccddeeff"
-    pressed = threading.Event()
+    pressed, tried = threading.Event(), []
 
     class Pressed(Links):
-        def send(self, ident, command, *args, origin):
+        def send(self, ident, command, *args, **options):
+            tried.append((ident, command))
+            said = super().send(ident, command, *args, **options)
             if command == "PLAN":
                 pressed.set()
-            return super().send(ident, command, *args, origin=origin)
+            return said
 
     links = Pressed()
     run = ScannerRun(links, real_registry(first, second), None)
     run.start("survey", {"country": "US"}, stopped=pressed.is_set)
     run._reconcile()
     assert [(ident, command) for ident, command, _, _ in links.calls] == [(first, "PLAN")]
+    # The round over the nodes ends there, and does not wait for the port of the second.
+    assert tried == [(first, "PLAN"), (first, "START")]
     run.stop()
     assert "START" not in [command for _, command, _, _ in links.calls]

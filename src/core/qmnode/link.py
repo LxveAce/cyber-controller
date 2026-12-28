@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from src.core.action_resolver import FailedWrite, failed_write
-from src.core.device_manager import Origin, SendRefused
+from src.core.device_manager import BeforeWrite, Origin, SendRefused
 from src.core.port_arbitration import (
     PortArbiter,
     PortBusy,
@@ -510,12 +510,14 @@ class QmLinks:
         except Exception:  # noqa: BLE001 -- a log that cannot be written stops no command
             log.warning("A scanner link act could not be recorded")
 
-    def send(self, node_id: str, command: str, *args: Any, origin: Origin) -> Ticket:
+    def send(self, node_id: str, command: str, *args: Any, origin: Origin,
+             before_write: BeforeWrite | None = None) -> Ticket:
         """Send *command* to the board *node_id* and give the ticket its answer settles.
 
         A board on its own port gets the line as it is. A board its hub reaches by radio gets it
         through the hub's ``TO``, and takes only :data:`RELAYED_COMMANDS`. A board answers by a
         command's name alone, so answers are matched to tickets in the order of sending.
+        *before_write* is asked right before the write and may refuse it (``DeviceManager.send``).
         Nothing is recorded here, and no argument is kept: the caller that knows who asked
         records the act by its name.
         """
@@ -535,7 +537,7 @@ class QmLinks:
                 name, *given)
         except ValueError:
             return ticket._settle("unsent", NOT_A_LINE)
-        went, words = self._write(link, line, origin, ticket)
+        went, words = self._write(link, line, origin, ticket, before_write)
         if not went:
             with self._lock:
                 link.waiting = [other for other in link.waiting if other is not ticket]
@@ -545,15 +547,19 @@ class QmLinks:
                 ticket.detail = words
         return ticket
 
-    def _send_line(self, link: _Link, line: str, origin: Origin) -> None:
+    def _send_line(self, link: _Link, line: str, origin: Origin,
+                   before_write: BeforeWrite | None = None) -> None:
         if self._manager.get_connection(link.port) is not link.conn:
             raise SendRefused(LINK_CLOSED)
         options = {"bound": link.bound} if link.bound is not None else {}
+        if before_write is not None:
+            options["before_write"] = before_write
         with link.lease.access():
             self._manager.send_text(link.port, line, origin=origin, **options)
 
     def _write(self, link: _Link, line: str, origin: Origin,
-               ticket: Ticket | None = None) -> tuple[bool, str]:
+               ticket: Ticket | None = None,
+               before_write: BeforeWrite | None = None) -> tuple[bool, str]:
         """Write *line* to the link's port. Gives whether it may have reached the board, and
         words for a person when it did not, or may not have."""
         try:
@@ -565,7 +571,7 @@ class QmLinks:
                         # Answers may arrive before send_text returns.
                         self._give_up(link)
                         link.waiting.append(ticket)
-                self._send_line(link, line, origin)
+                self._send_line(link, line, origin, before_write)
         except SendRefused as refusal:
             return False, str(refusal)
         except Exception as failure:  # noqa: BLE001 -- the serial layer's: its receipt says what went

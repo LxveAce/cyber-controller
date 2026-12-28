@@ -11,6 +11,7 @@ from typing import Any
 
 from flask import current_app, has_request_context, request
 
+from src.core import stop_gate
 from src.core.alerts.notices import NoticeBook
 from src.core.stop_order import Admission, StopOrder
 
@@ -188,7 +189,8 @@ class FieldContext:
 
         A service is named when its ``running()`` said so before it was told. One without
         ``running()`` is told all the same and not named."""
-        self._order.ask()
+        with stop_gate.pressing():
+            self._order.ask()
         self._before_uploads = object()
         services = self._services.copy()
         named, told = [], True

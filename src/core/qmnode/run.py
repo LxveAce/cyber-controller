@@ -5,9 +5,10 @@ from __future__ import annotations
 import re
 import threading
 import time
+from contextlib import ExitStack
 
-from src.core import safety
-from src.core.device_manager import Origin
+from src.core import safety, stop_gate
+from src.core.device_manager import Origin, SendRefused
 from src.core.qmnode import planner, wire
 
 
@@ -46,17 +47,18 @@ class ScannerRun:
                 return {"ok": False, "reason": "Invalid bands"}
             if not isinstance(request.get("country", "US"), str) or type(request.get("ble", False)) is not bool:
                 return {"ok": False, "reason": "Invalid scanner options"}
-            if stopped is not None and stopped():
-                return {"ok": False, "reason": safety.STOPPED_FIRST.format("scanner run")}
-            self._stopped = stopped
-            self._request = dict(request)
-            self._session_id = session_id
-            self._running = True
-            self._halt.clear()
-            self._wake.clear()
-            self._plans = {}
-            self._states = {}
-            self._unsubscribe = self._links.on_record(self._on_record)
+            with stop_gate.beginning(stopped) as late:
+                if late:
+                    return {"ok": False, "reason": safety.STOPPED_FIRST.format("scanner run")}
+                self._stopped = stopped
+                self._request = dict(request)
+                self._session_id = session_id
+                self._running = True
+                self._halt.clear()
+                self._wake.clear()
+                self._plans = {}
+                self._states = {}
+                self._unsubscribe = self._links.on_record(self._on_record)
         self._reconcile()
         with self._lock:
             self._worker = threading.Thread(target=self._watch, daemon=True)
@@ -74,9 +76,17 @@ class ScannerRun:
             if not self._halt.is_set():
                 self._reconcile()
 
-    def _overtaken(self):
-        # STOP ALL waits for the lock that a round over all the nodes holds.
-        return self._stopped is not None and self._stopped()
+    def _send(self, node_id, command, *args):
+        """Send a step of the start. It can wait for a busy port, so STOP ALL is asked for once
+        the port is free, and a press then waits until the line is written."""
+        if self._stopped is None:
+            return self._links.send(node_id, command, *args, origin=Origin.STEP)
+        with ExitStack() as held:
+            def ask():
+                if held.enter_context(stop_gate.beginning(self._stopped)):
+                    raise SendRefused(safety.STOPPED_FIRST.format("scanner run"))
+                return held.close
+            return self._links.send(node_id, command, *args, origin=Origin.STEP, before_write=ask)
 
     def _reconcile(self):
         with self._lock:
@@ -95,7 +105,8 @@ class ScannerRun:
             except (TypeError, ValueError):
                 return
             for node_id, plan in plans.items():
-                if self._overtaken():
+                # STOP ALL waits for the lock of this round, and the next port may be a busy one.
+                if self._stopped is not None and self._stopped():
                     return
                 health = next(node["health"] for node in ready if node["id"] == node_id)
                 if health["plan_version"] == plan.version and health["plan_state"] == "accepted":
@@ -110,7 +121,7 @@ class ScannerRun:
                 args = (plan.version, plan.country, f"{plan.mask24:04X}",
                         f"{plan.mask5:X}", plan.active_min_ms, plan.active_max_ms,
                         plan.passive_ms, int(plan.ble))
-                ticket = self._links.send(node_id, "PLAN", *args, origin=Origin.STEP)
+                ticket = self._send(node_id, "PLAN", *args)
                 if ticket.state == "unsent":
                     continue
                 self._registry.set_plan_state(node_id, plan.version, "sent")
@@ -124,9 +135,7 @@ class ScannerRun:
                 self._start_node(node_id)
 
     def _start_node(self, node_id):
-        if self._overtaken():
-            return
-        started = self._links.send(node_id, "START", origin=Origin.STEP)
+        started = self._send(node_id, "START")
         outcome = started.wait(3.0)
         self._states.setdefault(node_id, {})["run_state"] = (
             "run" if outcome == "ok" else
