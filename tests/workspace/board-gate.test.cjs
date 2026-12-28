@@ -27,8 +27,7 @@ async function review(page, answer) {
 }
 
 async function picture(page, name) {
-  if (!process.env.BOARD_GATE_PROOF) return;
-  for (const width of [1280, 390]) {
+  for (const width of process.env.BOARD_GATE_PROOF ? [1280, 390] : []) {
     await page.setViewportSize({width, height: 900});
     await page.locator("div[data-family='boardGate.read']").scrollIntoViewIfNeeded();
     await page.waitForTimeout(200);
