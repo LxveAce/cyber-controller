@@ -120,13 +120,19 @@ class CaptureLibrary:
         return stem
 
     def _clock(self):
+        """The time now and how many whole seconds the system clock is behind it.
+
+        Both are read here at once: work done between the reads would count as an offset.
+        """
         if self._position is not None:
             status = self._position.status()
             if status.get("usable") and status.get("utc", 0) >= _MIN_TIME:
                 self._offset = status["utc"] + status["age_seconds"] - time.monotonic()
+        system = time.time()
         if self._offset is None:
-            return time.time()
-        return time.monotonic() + self._offset
+            return system, 0
+        now = time.monotonic() + self._offset
+        return now, round(now - system)
 
     def start(self, routes, frames) -> str:
         """Seed with (ICAO, callsign, AircraftPoint) and (UTC seconds, frame hex) rows."""
@@ -134,7 +140,7 @@ class CaptureLibrary:
             if self._active:
                 return self._active.stem
             self.reason = ""
-            now = self._clock()
+            now, shift = self._clock()
             if now < _MIN_TIME:
                 raise ValueError("Set the clock or wait for GPS time before recording")
             self.root.mkdir(parents=True, exist_ok=True)
@@ -145,7 +151,6 @@ class CaptureLibrary:
             for frame in frames:
                 recent.add(frame)
             history = recent.items()
-            shift = round(now - time.time())
             base = int(min(now, min((epoch(t) + shift for t, _ in history), default=now),
                            points[0][2].time_utc + shift if points else now))
             stem = self._unused(base)
@@ -198,7 +203,8 @@ class CaptureLibrary:
         if self._offset is not None or self._position is None:
             return
         active = self._active
-        delta = round(self._clock() - time.time()) - active.shift
+        _, shift = self._clock()
+        delta = shift - active.shift
         if abs(delta) < 2:
             return
         stem = self._unused(active.base + delta)

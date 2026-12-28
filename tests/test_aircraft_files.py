@@ -124,3 +124,31 @@ def test_first_fix_shifts_track_and_stem_together(tmp_path, monkeypatch):
     assert stem == "quartermaster_20240101-000010"
     assert b"00:00:10.125Z" in library.read(stem, "track")
     assert library.read(stem, "avr").startswith(b"@000000000000")
+
+
+@pytest.mark.parametrize("ahead", (0, 90))
+def test_a_slow_start_keeps_the_clock_offset_it_read(tmp_path, monkeypatch, ahead):
+    clock = SimpleNamespace(now=START + 60.0)
+    monkeypatch.setattr(captures, "time", SimpleNamespace(
+        time=lambda: clock.now, monotonic=lambda: clock.now - START))
+
+    def slow_disk(path):
+        clock.now += 3
+        return SimpleNamespace(free=1 << 30)
+
+    monkeypatch.setattr(captures.shutil, "disk_usage", slow_disk)
+    position = SimpleNamespace(status=lambda: dict(
+        usable=bool(ahead), utc=clock.now + ahead - 1, age_seconds=1))
+    library = CaptureLibrary(tmp_path, position=position)
+    stem = library.start([("ABC123", "", NEAR)], [(START, FRAME)])
+    library.add_point(("ABC123", "", FAR))
+    library.stop()
+    group, = library.list()
+    assert group["stem"] == stem and group["epoch"] == START + ahead
+    minute, second = divmod(ahead, 60)
+    rows = library.read(stem, "track").decode().splitlines()[1:]
+    assert [row.split(",")[0] for row in rows] == [
+        f"2024-01-01T00:{minute:02}:{second:02}.125Z",
+        f"2024-01-01T00:{minute:02}:{second + 5:02}.000Z",
+    ]
+    assert library.read(stem, "avr").startswith(b"@000000000000")
