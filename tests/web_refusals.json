@@ -1691,10 +1691,11 @@
                 "value": [
                   {
                     "kind": "uploads",
-                    "label": "the upload queue",
+                    "label": "Upload queue",
                     "must_finish": false,
                     "progress": null,
-                    "stop": null
+                    "stop": null,
+                    "page": null
                   }
                 ],
                 "at": 1,
@@ -1798,10 +1799,11 @@
                 "value": [
                   {
                     "kind": "uploads",
-                    "label": "the upload queue",
+                    "label": "Upload queue",
                     "must_finish": false,
                     "progress": null,
-                    "stop": null
+                    "stop": null,
+                    "page": null
                   }
                 ],
                 "at": 1,
