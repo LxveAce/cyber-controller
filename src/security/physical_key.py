@@ -42,7 +42,7 @@ from src.core.storage import paths
 from src.security import audit_trail, recovery_code
 from src.security.encrypted_storage import fixed_hex as _hex
 from src.security.encrypted_storage import parse_bounded_json
-from src.security.file_lock import LockNotHeld, required_lock
+from src.security.file_lock import LockNotHeld, replace_when_free, required_lock
 from src.security.win_acl import owner_only, secure_dir
 
 log = logging.getLogger(__name__)
@@ -254,7 +254,7 @@ def save_config(cfg: dict) -> None:
             fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp, path)
+        replace_when_free(tmp, path)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp)

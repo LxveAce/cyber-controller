@@ -573,9 +573,9 @@ REMOVALS = {
                                                   "against."),
     },
     "src/security/physical_key.py": {
-        "save_config": Removal(WRITES_ITS_NEW_COPY, {"replace": 1, "unlink": 1},
-                               "The gate file, a whole new copy moved over it. Its temp file "
-                               "goes when the write failed."),
+        "save_config": Removal(WRITES_ITS_NEW_COPY, {"unlink": 1},
+                               "The temp file of a new copy of the gate file, when the write "
+                               "failed."),
         "_secure_delete": Removal(A_PERSONS_ACT, {"a slice kept": 1, "os.remove": 1, "unlink": 1},
                                   "A macro a person deletes, or a file of the wipe they "
                                   "armed."),
@@ -614,9 +614,9 @@ REMOVALS = {
                                          "The saved web password a person clears."),
     },
     "src/security/web_lockout.py": {
-        "_write": Removal(WRITES_ITS_NEW_COPY, {"replace": 1, "unlink": 1},
-                          "The count of refused sign-ins, a whole new copy moved over it. Its "
-                          "temp file goes when the write failed."),
+        "_write": Removal(WRITES_ITS_NEW_COPY, {"unlink": 1},
+                          "The temp file of a new copy of the count of refused sign-ins, when "
+                          "the write failed."),
         "record_success": Removal(WORKING_STATE, {"a slice kept": 1},
                                   "The sign-in count keeps the last sixteen addresses that "
                                   "signed in, and the oldest drops off as a new one signs in."),

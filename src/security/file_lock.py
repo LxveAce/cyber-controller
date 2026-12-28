@@ -1,8 +1,10 @@
-"""A lock on a file that separate processes share.
+"""A lock on a file that separate processes share, and a short wait for one another program holds.
 
 For a read, change and write of one small file that more than one process may make: the gate's
 settings (the app and a gate command in a terminal) and the activity log (the same two, and a
-second window). The lock is advisory, which is enough between copies of this app.
+second window). The lock is advisory, which is enough between copies of this app. It does not
+keep a virus scanner or a backup tool away, and Windows refuses to replace a file such a program
+has open: :func:`replace_when_free` waits a moment for it.
 """
 
 from __future__ import annotations
@@ -11,6 +13,7 @@ import contextlib
 import logging
 import os
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from src.security.win_acl import secure_dir
@@ -20,6 +23,9 @@ log = logging.getLogger(__name__)
 #: How long :func:`required_lock` keeps trying, about as long as the system's own wait.
 _REQUIRED_WAIT_SECS = 10.0
 _RETRY_SECS = 0.1
+#: Far under required_lock's ten seconds: a replace is tried again with that lock held.
+_BUSY_WAIT_SECS = 0.5
+_BUSY_RETRY_SECS = 0.05
 
 
 class LockNotHeld(OSError):
@@ -32,6 +38,44 @@ class LockNotHeld(OSError):
     def __init__(self, path: Path, cause: OSError):
         super().__init__(self.WORDS)
         self.path, self.cause = path, cause
+
+
+class NotReplaced(LockNotHeld):
+    """A file could not be put in place within the wait. To a caller it is what LockNotHeld is:
+    nothing was changed, and a second try may pass."""
+
+    WORDS = "The file is in use by another program. Try again in a moment."
+
+
+def _refused_for_a_moment(exc: OSError) -> bool:
+    """Whether Windows refused because another program has the file open: access denied, a
+    sharing violation or a lock violation. No other system sets the field."""
+    return isinstance(exc, PermissionError) and getattr(exc, "winerror", None) in (5, 32, 33)
+
+
+def _when_free(step: Callable):
+    """What *step* gives, tried again while Windows refuses it for a moment. The last refusal is
+    raised when the wait is over; any other OSError at once."""
+    deadline = time.monotonic() + _BUSY_WAIT_SECS
+    while True:
+        try:
+            return step()
+        except OSError as exc:
+            if not _refused_for_a_moment(exc) or time.monotonic() >= deadline:
+                raise
+        time.sleep(_BUSY_RETRY_SECS)
+
+
+def replace_when_free(origin: str | os.PathLike[str], target: Path) -> None:
+    """os.replace, tried again while Windows refuses it for a moment. :class:`NotReplaced` when
+    the wait is over, with the cause logged. Any other OSError at once."""
+    try:
+        _when_free(lambda: os.replace(origin, target))
+    except OSError as exc:
+        if not _refused_for_a_moment(exc):
+            raise
+        log.warning("%s could not be replaced: %s", target, exc)
+        raise NotReplaced(target, exc) from exc
 
 
 def _lock(fh, *, wait: bool) -> None:

@@ -1,0 +1,9 @@
+{
+  "src/security/file_lock.py": {
+    "replace_when_free": {
+      "reason": "WRITES_ITS_NEW_COPY",
+      "counts": {"replace": 1},
+      "why": "The gate file or the web sign-in count, a whole new copy its caller wrote beside it moved over the older one."
+    }
+  }
+}

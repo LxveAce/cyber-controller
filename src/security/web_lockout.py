@@ -21,6 +21,7 @@ from __future__ import annotations
 import contextlib
 import ipaddress
 import json
+import logging
 import math
 import os
 import tempfile
@@ -29,7 +30,10 @@ from pathlib import Path
 
 from src.security import physical_key as pk
 from src.security.encrypted_storage import parse_bounded_json
+from src.security.file_lock import NotReplaced, replace_when_free
 from src.security.win_acl import owner_only, secure_dir
+
+log = logging.getLogger(__name__)
 
 _NAME = "web_lockout.json"
 _MAX_KNOWN = 16
@@ -109,7 +113,7 @@ def _write(table: dict[str, dict], known: list[str]) -> None:
             out.write(json.dumps({"counts": table, "known": known}).encode("utf-8"))
             out.flush()
             os.fsync(out.fileno())
-        os.replace(tmp, path)
+        replace_when_free(tmp, path)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
@@ -188,4 +192,8 @@ def record_success(address: str) -> None:
             known = [client, *(k for k in known if k != client)][:_MAX_KNOWN]
         table = {k: v for k, v in table.items() if k in (_OTHERS, _HERE, *known)}
         if (json.dumps(table, sort_keys=True), known) != before:
-            _write(table, known)
+            try:
+                _write(table, known)
+            except NotReplaced:
+                # The password was right and stays right. The attempt it took is left standing.
+                log.exception("the web sign-in count could not be reset after a sign-in")
