@@ -7,7 +7,7 @@ import struct
 import time
 import uuid
 from dataclasses import dataclass
-from threading import Lock, Thread
+from threading import Event, Lock, Thread
 from typing import Literal
 
 from src.core.field import codec, files
@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 _FRAME = RATE // 50 * 2
 _CAPACITY = 30 * RATE * 2
-# A stalled device or file can outlast the caller. Its worker keeps the claim until done.
+# A stalled device or file can outlast a blocking stop. Only the device needs the claim.
 _STOP_WAIT = 15.0
 _RTL_ID = codec.pattern(r"rtlsdr:[A-Za-z0-9_.-]{1,57}")
 _FAILURE = re.compile(
@@ -75,6 +75,26 @@ class TuneResult:
     freq_hz: int
     file: FileResult | None
     reason: str
+
+
+@dataclass(frozen=True)
+class ListenSnapshot:
+    job_id: str
+    receiver_id: str
+    ended: bool
+    cancelled: bool
+    stuck: bool
+    requested_gain: str | float
+    squelch: int
+    phase: str
+    record: str | None
+    audio_ready: bool
+    last_file: FileResult | None
+    status: dict
+    kind: str | None
+    ended_at: float | None
+    failed: bool = False
+    accepted_frames: int | None = None
 
 
 class _Stream:
@@ -173,6 +193,8 @@ class _Session:
         self._revision = 0
         self.reserved = None
         self.stuck = False
+        self.exit_checked = Event()
+        self.ended_at = None
 
     def active(self):
         if self.claim.cancel.is_set() or self.stream.failure:
@@ -371,10 +393,15 @@ class ListenService:
                 session.stream.failure = "Listening failed. Check the log."
         finally:
             session.claim.cancel.set()
+            with session.lock:
+                session.seal()
+                if not session.stuck:
+                    self._owner.release(session.claim)
+                session.exit_checked.set()
             session.finish_recording()
             if not session.stuck:
-                self._owner.release(session.claim)
                 with self._lock:
+                    session.ended_at = time.time()
                     self._sessions.pop(session.claim.job_id)
                     self._ended.add(session)
 
@@ -472,26 +499,57 @@ class ListenService:
         return writer.record
 
     def status(self, id) -> dict:
-        session = self._get(id)
+        return self.snapshot(id).status
+
+    def snapshot(self, id) -> ListenSnapshot:
+        return self._snapshot(self._get(id))
+
+    def snapshots(self) -> tuple[ListenSnapshot, ...]:
+        with self._lock:
+            sessions = (*self._sessions.values(), *reversed(self._ended.items()))
+        return tuple(self._snapshot(session) for session in sessions)
+
+    def ended_dropped(self) -> int:
+        return self._ended.stats()["dropped"]
+
+    @staticmethod
+    def _snapshot(session) -> ListenSnapshot:
         with session.lock:
             stream = session.stream
             session.collect()
             writer = session.writer
             file = session.last_file
             ended = session.claim.cancel.is_set()
-            released = ended and self._owner.owner_of(session.claim.receiver_id) != id
+            # The legacy stop route waits for both the program and its last file.
+            released = session.exit_checked.is_set() and not session.stuck and not writer
             progress = stream.progress or ("Retuning." if stream.settle else "Opening receiver.")
             if ended:
                 progress = ("Stopped." if released else
                             "Receiver asked to stop. Release not confirmed.")
             phase = session.phase
-            return dict(freq_hz=stream.frequency, mode=session.mode, gain=stream.gain,
-                        progress=stream.failure or progress, released=released, stopping=ended and not released,
-                        warning=(file.reason if file and not writer else "") or stream.warning,
-                        recording=phase == "recording", finishing=phase == "finishing",
-                        phase=phase, record=writer and writer.record, file=file and file.wire(),
-                        audioReady=session.audio_ready(),
-                        dropped=writer.dropped if writer else file.dropped if file else 0)
+            status = dict(
+                freq_hz=stream.frequency, mode=session.mode, gain=stream.gain,
+                progress=stream.failure or progress, released=released, stopping=ended and not released,
+                warning=(file.reason if file and not writer else "") or stream.warning,
+                recording=phase == "recording", finishing=phase == "finishing",
+                phase=phase, record=writer and writer.record, file=file and file.wire(),
+                audioReady=session.audio_ready(),
+                dropped=writer.dropped if writer else file.dropped if file else 0,
+            )
+            return ListenSnapshot(session.claim.job_id, session.claim.receiver_id,
+                                  session.ended_at is not None, ended, session.stuck,
+                                  session.gain, session.squelch, phase, status["record"],
+                                  status["audioReady"], file, status, writer and writer.kind,
+                                  session.ended_at, bool(stream.failure), writer and writer.accepted)
+
+    def request_stop(self, id, *, timeout=0.3) -> bool:
+        session = self._get(id)
+        session.claim.cancel.set()
+        if not session.exit_checked.wait(timeout):
+            return False
+        if session.stuck:
+            raise RuntimeError(session.stream.failure)
+        return self._owner.owner_of(session.claim.receiver_id) is None
 
     def stop(self, id):
         session = self._get(id)

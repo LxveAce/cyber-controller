@@ -152,38 +152,20 @@ def test_late_legacy_command_protects_new_take(tmp_path, action):
         assert current.result.frames == 480
 
 
-@pytest.mark.parametrize("disk", [False, True])
-def test_stop_deadline_keeps_claim_until_complete(tmp_path, disk):
-    from src.core.sdr import audio
-
+def test_legacy_stop_still_waits_for_file_completion(tmp_path):
     with desktop(tmp_path) as desk, hold("promote") as (entered, release):
         run, writer = record(desk, "session")
-        thread = desk.stream.session.thread
-        join = thread.join
-        calls = []
-
-        def bounded(timeout=None):
-            calls.append(timeout)
-            join(0.01)
-
-        if disk:
-            desk.stream.session.claim.cancel.set()
-            desk.stream.eof.set()
-            assert entered.wait(5)
-        with patch.object(audio, "_STOP_WAIT", 0.01), patch.object(thread, "join", bounded):
-            reply = desk.send("listen.halt", dict(runId=run, decoder=False)).json["result"]
-            assert calls == [0.01]
-            assert not reply["halted"] and not reply["released"]
-            assert "asked to stop" in reply["progress"]
-            assert desk.owner.owner_of(RTL.id) == run
-            with pytest.raises(RuntimeError, match="in use"):
-                desk.audio.start(RTL.id, NEW, "wfm", 0, "auto")
-        release.set()
+        desk.stream.session.claim.cancel.set()
         desk.stream.eof.set()
-        join(5)
-        assert not thread.is_alive() and desk.owner.owner_of(RTL.id) is None
-        final = desk.send("listen.follow", dict(runId=run, decoder=False)).json["result"]
-        assert final["released"] and final["file"] == writer.result.wire()
+        assert entered.wait(5)
+        with patch("src.core.sdr.audio._STOP_WAIT", 0):
+            assert not desk.audio.stop(run)
+            assert not desk.audio.status(run)["released"]
+        assert desk.audio.request_stop(run)
+        assert not writer.done.is_set()
+        release.set()
+        assert desk.audio.stop(run)
+        assert desk.audio.status(run)["released"]
 
 
 def test_disconnect_during_gap_save_protects_the_wav(tmp_path):
@@ -224,7 +206,7 @@ def test_old_callback_cannot_enter_the_next_recording(tmp_path):
         assert first.result.frames == 480 and first.result.hz == HZ
 
 
-def test_stop_keeps_status_live_and_releases_after_disk(tmp_path):
+def test_stop_keeps_status_live_and_releases_before_disk(tmp_path):
     with desktop(tmp_path) as desk, ThreadPoolExecutor(4) as pool, hold("promote") as barrier:
         entered, release = barrier
         run, writer = record(desk, "session")
@@ -238,10 +220,6 @@ def test_stop_keeps_status_live_and_releases_after_disk(tmp_path):
         assert status.result()["finishing"]
         assert active.result() == ((run, None),)
         assert shell.result().status_code == 200
-        assert desk.owner.owner_of(RTL.id) == run
-        release.set()
-        wait_for_writer(writer)
-        desk.stream.session.thread.join(5)
         assert desk.owner.owner_of(RTL.id) is None
         second = takes.Stream()
         with patch.object(runner, "run_program", second.play):
@@ -250,6 +228,12 @@ def test_stop_keeps_status_live_and_releases_after_disk(tmp_path):
                 assert second.ready.wait(5)
                 desk.audio.record(next_run, True)
                 second.feed(PCM)
+                assert not writer.done.is_set()
+                assert desk.owner.owner_of(RTL.id) == next_run
+                release.set()
+                wait_for_writer(writer)
+                desk.stream.session.thread.join(5)
+                assert desk.owner.owner_of(RTL.id) == next_run
             finally:
                 second.eof.set()
             desk.audio.stop(next_run)
