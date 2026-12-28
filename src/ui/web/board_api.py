@@ -317,7 +317,8 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
                 emit("cyd_progress", {**which, "done": False, "message": "Detecting panel…"})
 
             try:
-                found = engine.detect_cyd(port, progress=progress, same_board=same)
+                found = engine.detect_cyd(port, progress=progress, same_board=same,
+                                          work_id=which["work"])
             except flash_engine._AnotherBoard:
                 emit("cyd_progress", {**which, "done": True, "status": "unknown",
                                       "message": flash_engine.another_board(port),
@@ -351,7 +352,8 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
                                               "Panel identification is inconclusive. Choose the panel manually."),
                                   "firmware_changed": True})
 
-        dispatch(run, f"detect panel on {port}", kind="cyd-detect", target=port)
+        dispatch(run, f"detect panel on {port}", kind="cyd-detect", target=port,
+                 job=which["work"])
         return jsonify({"status": "cyd-detect", **which})
 
     @app.route("/api/backup", methods=["POST"])

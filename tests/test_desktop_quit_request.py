@@ -74,9 +74,9 @@ def test_a_quit_held_by_a_board_erase_and_an_os_write_leaves_the_app_open(reques
     job.phase = "writing"
     os_work._jobs[job.work_id] = job
     release = tracker.reserve("erase on board A", must_finish=True,
-                              kind="erase", target="board A")
+                              kind="erase", target="board A", job="first")
     try:
-        with live.engine._port_guard("board A", "erase"):
+        with live.engine._port_guard("board A", "erase", "first"):
             assert live.engine._writing()
             response = live.post("/api/desktop-close/request", {})
             assert response.status_code == 200

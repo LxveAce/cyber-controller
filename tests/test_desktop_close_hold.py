@@ -1,6 +1,9 @@
 """Close decisions use stand-in work; no desktop or device is opened."""
 
+import itertools
 import threading
+
+import pytest
 
 from src.core.flash_engine import FlashEngine
 from src.core.os_work import OSWorkService
@@ -94,14 +97,14 @@ def test_failed_fence_is_retried_before_a_later_close_is_allowed():
 def test_tracked_board_work_changes_from_unknown_to_erase():
     tracker, engine = WorkTracker(), FlashEngine()
     release = tracker.reserve("erase on board A", must_finish=True,
-                              kind="erase", target="board A")
+                              kind="erase", target="board A", job="first")
     try:
         before_rows = tracked_board_work(tracker, engine)
         assert len(before_rows) == 1
         before, = before_rows
         assert (before.kind, before.target, before.phase, before.stoppable) == (
             "erase", "board A", "unknown", False)
-        with engine._port_guard("board A", "erase"):
+        with engine._port_guard("board A", "erase", "first"):
             during, = tracked_board_work(tracker, engine)
             assert during.phase == "reading" and during.stoppable
             assert engine._writing()
@@ -130,10 +133,70 @@ def test_a_job_whose_last_event_is_pending_does_not_name_the_next_one_on_its_por
                     for row in tracked_board_work(tracker, engine)] == [
                 ("flash", "unknown", ""), ("erase", "writing", second["key"])]
         with engine._port_guard("board A", "backup"):
-            row, = tracked_board_work(tracker, engine)
-            assert (row.kind, row.phase) == ("flash", "reading")
+            backup, = engine.close_work()
+            assert [(row.kind, row.phase, row.job)
+                    for row in tracked_board_work(tracker, engine)] == [
+                ("flash", "unknown", ""), ("backup", "reading", backup["key"])]
     finally:
         release()
+
+
+class Holds:
+    """An engine that answers with these holds and nothing else."""
+
+    def __init__(self, *holds):
+        self.holds = tuple({"port": "COM_A", "kind": kind, "id": work_id, "key": key,
+                            "writing": writing, "over": False}
+                           for key, kind, work_id, writing in holds)
+
+    def close_work(self):
+        return self.holds
+
+
+def reservations_and_a_hold():
+    jobs = list(itertools.product(("erase", "cyd-detect"), ("", "a", "b")))
+    holds = [None, *itertools.product(("erase", "detect"), ("", "a", "b"), (True, False))]
+    for count in range(3):
+        for reserved in itertools.product(jobs, repeat=count):
+            named = [job for _kind, job in reserved if job]
+            if len(named) == len(set(named)):
+                for hold in holds:
+                    yield reserved, hold
+
+
+def test_a_key_reaches_a_row_only_with_the_words_of_its_own_job():
+    pairs, wrong = list(reservations_and_a_hold()), []
+    assert len(pairs) == 455
+    for reserved, hold in pairs:
+        tracker = WorkTracker()
+        for number, (kind, job) in enumerate(reserved):
+            tracker.reserve(kind, must_finish=True, kind=kind, target="COM_A", job=job,
+                            relation=f"relation {number}")
+        rows = [[kind, "COM_A", f"relation {number}", "unknown", ""]
+                for number, (kind, _job) in enumerate(reserved)]
+        if hold is not None:
+            kind, work_id, writing = hold
+            own = next((row for row, (_kind, job) in zip(rows, reserved, strict=True)
+                        if job and job == work_id), None)
+            if own is None:
+                own = [kind, "COM_A", "on", "", ""]
+                rows.append(own)
+            own[3:] = ["writing" if writing else "reading", "key"]
+        shown = [[row.kind, row.target, row.relation, row.phase, row.job]
+                 for row in tracked_board_work(
+                     tracker, Holds(*[("key", *hold)] if hold else []))]
+        if shown != rows:
+            wrong.append((reserved, hold, shown))
+    assert not wrong, f"{len(wrong)} of {len(pairs)}, the first: {wrong[0]}"
+
+
+@pytest.mark.parametrize("first, second", [("one", "two"), ("two", "one")])
+def test_two_holds_with_one_id_are_two_rows(first, second):
+    tracker = WorkTracker()
+    tracker.reserve("flash", must_finish=True, kind="flash", target="COM_A", job="a")
+    engine = Holds((first, "flash", "a", True), (second, "backup", "a", False))
+    assert [(row.kind, row.phase, row.job) for row in tracked_board_work(tracker, engine)] == [
+        ("flash", "writing", first), ("backup", "reading", second)]
 
 
 def test_only_a_job_shown_as_writing_is_a_reviewed_write():

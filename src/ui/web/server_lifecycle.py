@@ -285,28 +285,26 @@ class DesktopCloseHold:
 def tracked_board_work(tracker, engine) -> tuple[CloseWork, ...]:
     """Join dispatch reservations to the board engine's current write phase.
 
-    A job keeps its reservation until its last event is sent, when another can have its port, so
-    a reservation with a job id is not joined to work the engine knows by another id."""
-    running = {row["port"]: row for row in engine.close_work()}
+    A row's key lets End cut that write, so a reservation takes a key only from the hold with
+    its own job id. A shared port proves nothing: a job lets go of its port before its last
+    event is sent, and another can hold it by then. Without that id the hold and the
+    reservation are a row each."""
+    holds = list(engine.close_work())
     result = []
     for entry in tracker.snapshot():
         if not entry.must_finish:
             continue
         kind, target = entry.kind, entry.target
-        port = next((port for port, row in running.items()
-                     if entry.job and row["id"] == entry.job), target)
-        row = running.get(port)
-        if row and entry.job and row["id"] not in ("", entry.job):
-            row = None
-        elif row:
-            del running[port]
+        row = next((hold for hold in holds if entry.job and hold["id"] == entry.job), None)
+        if row:
+            holds.remove(row)
         phase = ("writing" if row["writing"] else "reading") if row else "unknown"
         if row and row["over"]:
             phase = "unknown"
         consequence, stoppable = close_work_facts(kind, phase)
         result.append(CloseWork(kind, target, phase, consequence, stoppable, entry.relation,
                                 row["key"] if row else ""))
-    for row in running.values():
+    for row in holds:
         phase = "unknown" if row["over"] else "writing" if row["writing"] else "reading"
         kind = row["kind"] or "board work"
         consequence, stoppable = close_work_facts(kind, phase)

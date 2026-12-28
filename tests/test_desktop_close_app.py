@@ -9,10 +9,10 @@ import pytest
 from test_web_close_path import desktop as desktop_fixture  # noqa: F401
 from test_web_close_path import isolated_auth  # noqa: F401
 
-from src.core import flash_engine, os_work, tool_process
+from src.core import cyd_detect, flash_engine, os_work, tool_process
 from src.core.os_work import _Job
 from src.ui.web import app as webapp
-from src.ui.web import field_wiring, server_lifecycle
+from src.ui.web import field_wiring, server_lifecycle, tool_lines
 
 SLOW_TOOL = """import time
 for block in range(20):
@@ -27,17 +27,18 @@ class SlowFlash:
 
     def __init__(self, live, port="COM_LATE", kind="flash", tracked=True):
         self.engine, self.port, self.kind = live.engine, port, kind
-        self.lines, self.code = [], None
+        self.lines, self.code, self.job = [], None, f"late on {port}"
         self.reserved, self.go, self.writing = (threading.Event() for _ in range(3))
         self.release = live.app.extensions["cc_runtime_work"].reserve(
-            kind, must_finish=True, kind=kind, target=port) if tracked else lambda: None
+            kind, must_finish=True, kind=kind, target=port,
+            job=self.job) if tracked else lambda: None
         self.thread = threading.Thread(target=self.run, daemon=True)
         self.thread.start()
         assert self.reserved.wait(5)
 
     def run(self):
         try:
-            with self.engine._port_guard(self.port, self.kind):
+            with self.engine._port_guard(self.port, self.kind, self.job):
                 self.reserved.set()
                 self.go.wait(20)
                 mark = self.engine._writing()
@@ -120,9 +121,9 @@ def test_end_never_cuts_the_job_that_came_after_the_reviewed_one(request, kind, 
     path = "/api/desktop-close/"
     with ExitStack() as first:
         release = live.app.extensions["cc_runtime_work"].reserve(
-            "flash", must_finish=True, kind="flash", target="COM_LATE")
+            "flash", must_finish=True, kind="flash", target="COM_LATE", job="first")
         first.callback(release)
-        with live.engine._port_guard("COM_LATE", "flash"):
+        with live.engine._port_guard("COM_LATE", "flash", "first"):
             assert live.engine._writing()
             assert live.post(path + "request", {}).json["requested"]
             work = live.post(path + "status", {}).json["work"]
@@ -334,9 +335,9 @@ def test_one_live_answer_names_board_erase_and_os_write(request):
     job.phase = "writing"
     os_work._jobs[job.work_id] = job
     release = tracker.reserve("erase on board A", must_finish=True,
-                              kind="erase", target="board A")
+                              kind="erase", target="board A", job="first")
     try:
-        with live.engine._port_guard("board A", "erase"):
+        with live.engine._port_guard("board A", "erase", "first"):
             assert live.engine._writing()
             answer = live.app.extensions["cc_close_hold"].request()
             assert not answer.may_close
@@ -438,3 +439,92 @@ def test_end_now_reaches_the_window_exit_once_when_a_tool_keeps_its_port(request
     assert live.post("/api/desktop-close/end-now", {"confirm": "end-this-work"}).status_code == 200
     assert hold.request().may_close
     assert exits == [True]
+
+
+class BoardJobs:
+    """The erase and the panel probe of the board pages, with nothing sent to a board. A job
+    stands at its last event, or at its write when ``at_write`` is set, until ``go``."""
+
+    PATHS = {"erase": "/api/erase", "cyd-detect": "/api/board/cyd"}
+
+    def __init__(self, open_desktop, monkeypatch, at_write=False):
+        self.at_write = at_write
+        self.ending, self.writing, self.go = (threading.Event() for _ in range(3))
+        tell = tool_lines.ToolLines.tell
+
+        def told(lines, io, event, data):
+            if event in ("erase_progress", "cyd_progress") and data.get("done"):
+                self.stand(self.ending, not self.at_write)
+            return tell(lines, io, event, data)
+
+        def erase(*_args, **_kw):
+            assert self.live.engine._writing()
+            self.stand(self.writing, self.at_write)
+            return flash_engine.EraseOutcome(True, started=True)
+
+        def probe(*_args, mark, **_kw):
+            assert mark is not None
+            self.stand(self.writing, self.at_write)
+            return cyd_detect.CydResult()
+
+        monkeypatch.setattr(tool_lines.ToolLines, "tell", told)
+        monkeypatch.setattr(cyd_detect, "detect_cyd", probe)
+        self.live = open_desktop()
+        self.port = self.live.conn.port
+        monkeypatch.setattr(self.live.engine, "_erase_the_board", erase)
+
+    def stand(self, reached, here):
+        if here:
+            reached.set()
+            self.go.wait(30)
+
+    def start(self, kind):
+        answer = self.live.post(self.PATHS[kind], {"port": self.port, "confirm": True})
+        assert answer.status_code == 200, answer.json
+        return answer.json["work"]
+
+    def finish(self):
+        self.go.set()
+        tracker = self.live.app.extensions["cc_runtime_work"]
+        with tracker._condition:
+            assert tracker._condition.wait_for(lambda: not tracker.snapshot(), 10)
+
+
+@pytest.mark.parametrize("first, second", [("erase", "cyd-detect"), ("cyd-detect", "erase")])
+def test_a_job_sending_its_last_event_does_not_name_the_write_that_follows_it(
+        request, monkeypatch, first, second):
+    jobs = BoardJobs(request.getfixturevalue("desktop_fixture"), monkeypatch)
+    live, path = jobs.live, "/api/desktop-close/"
+    live.app.extensions["cc_close_hold"].on_safe(lambda: None)
+    try:
+        jobs.start(first)
+        assert jobs.ending.wait(5) and not live.engine.is_port_busy(jobs.port)
+        jobs.at_write = True
+        jobs.start(second)
+        assert jobs.writing.wait(5)
+        hold = live.engine._busy_ports[jobs.port]
+        assert live.post(path + "request", {}).json["requested"]
+        work = live.post(path + "status", {}).json["work"]
+        assert live.post(path + "status", {}).json["work"] == work
+        assert [(row["kind"], row["phase"], row["job"]) for row in work] == [
+            (first, "unknown", ""), (second, "writing", hold.key)]
+        assert not hold.stop.is_set()
+        end_reviewed(live, work)
+        assert hold.stop.is_set()
+    finally:
+        jobs.finish()
+
+
+def test_a_panel_probe_has_one_id_from_its_answer_to_the_port_it_holds(request, monkeypatch):
+    jobs = BoardJobs(request.getfixturevalue("desktop_fixture"), monkeypatch, at_write=True)
+    live = jobs.live
+    try:
+        work = jobs.start("cyd-detect")
+        assert jobs.writing.wait(5)
+        reserved, = live.app.extensions["cc_runtime_work"].snapshot()
+        hold = live.engine._busy_ports[jobs.port]
+        row, = live.post("/api/desktop-close/status", {}).json["work"]
+        assert (row["kind"], row["phase"], row["job"]) == ("cyd-detect", "writing", hold.key)
+        assert work and work == reserved.job == hold.id
+    finally:
+        jobs.finish()

@@ -2947,15 +2947,16 @@ class FlashEngine:
 
     def detect_cyd(self, port: str, *, flash_probe: bool = True,
                    read_secs: float = 6.0, progress: Callable[[str], None] | None = None,
-                   same_board: Callable[[], bool] | None = None):
+                   same_board: Callable[[], bool] | None = None, work_id: str = ""):
         """Flash the bundled probe if requested and return its panel report as a
         ``CydResult``. Share the flash, backup and erase reservation because two esptool
         runs on one port can brick the board. Raise :class:`_PortBusy` on contention, and
         :class:`_AnotherBoard`, with nothing written, when *same_board* says the board on the
-        port is no longer the one asked for (see :meth:`_port_guard`).
+        port is no longer the one asked for (see :meth:`_port_guard`). Its route calls
+        this work *work_id*.
         """
         from src.core.cyd_detect import detect_cyd as _detect_cyd
-        with self._port_guard(port, "detect", same_board=same_board):
+        with self._port_guard(port, "detect", work_id, same_board):
             with self._lock:
                 self._status = FlashStatus.FLASHING
             try:
