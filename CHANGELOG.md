@@ -100,6 +100,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - A drive that starts as the GPS fix lapses now waits for the fix to return. It no longer times its aircraft by the system clock.
 - An aircraft capture no longer shows GPS time after its GPS time correction failed.
 - If a Flipper's DTR line was low while a command or STOP ALL was written to it and rose just after, the result now says that the Flipper's command line was not open. For STOP ALL it also says to press it again. Before, the result did not mention the line.
+- The older Terminal page says when the local shell has ended and offers to reopen it. It used to stay open and drop every further line.
 - Receiver checks now explain when STOP ALL cancels a check before it starts.
 - In Scanner nodes, you can make a wired board the hub again after unpairing it. Repeated pairing requests from the same board no longer cancel its review. Check board explains when the hub refuses to relay a request.
 - A status update could take the keyboard focus or a tap away from a Stop in Tasks. The list now stays put during a press, and a press never passes to another job.

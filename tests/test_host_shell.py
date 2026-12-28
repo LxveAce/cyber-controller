@@ -7,12 +7,16 @@ import os
 import threading
 import time
 
+import pytest
+
 from src.core.host_shell import (
     HostShellSession,
+    Wrote,
     availability_from_env,
     default_shell,
     host_shell_availability,
 )
+from tests.support.shell_process import stand_in
 
 
 def test_disabled_without_consent():
@@ -129,3 +133,79 @@ def test_exit_notice_emitted_when_shell_ends():
     while time.time() < deadline and "host shell exited" not in notices.text:
         time.sleep(0.1)
     assert "host shell exited" in notices.text
+
+
+def test_a_line_says_whether_it_reached_the_shell(monkeypatch):
+    started = stand_in(monkeypatch)
+    sess = HostShellSession(lambda _text: None)
+    assert sess.send_line("before the start") is Wrote.CLOSED
+    sess.start()
+    shell, = started
+    assert sess.send_line("dir\r\n") is Wrote.WRITTEN
+    assert shell.lines == ["dir"]
+    shell.leaves()
+    assert sess.send_line("after the end") is Wrote.CLOSED
+    assert shell.lines == ["dir"]
+
+
+@pytest.mark.parametrize("where", ["write", "flush"])
+def test_a_write_that_raises_is_uncertain(monkeypatch, where):
+    started = stand_in(monkeypatch)
+    sess = HostShellSession(lambda _text: None)
+    sess.start()
+    started[0].broken = where
+    assert sess.write("dir\n") is Wrote.UNCERTAIN
+    sess.kill()
+
+
+def test_a_line_the_pipe_takes_in_parts_goes_whole(monkeypatch):
+    started = stand_in(monkeypatch)
+    sess = HostShellSession(lambda _text: None)
+    sess.start()
+    shell, = started
+    whole = shell.stdin.write
+    shell.stdin.write = lambda data: whole(bytes(data)[:3])
+    assert sess.send_line("a longer line") is Wrote.WRITTEN
+    assert shell.lines == ["a longer line"]
+    sess.kill()
+
+
+def test_a_shell_that_stops_reading_can_still_be_ended(monkeypatch):
+    started = stand_in(monkeypatch)
+    sess = HostShellSession(lambda _text: None)
+    sess.start()
+    shell, = started
+    writing, ended = threading.Event(), threading.Event()
+
+    def blocked(_data):
+        writing.set()
+        ended.wait(10)
+        raise BrokenPipeError("the reader is gone")
+
+    shell.stdin.write = blocked
+    wrote = []
+    writer = threading.Thread(target=lambda: wrote.append(sess.send_line("dir")))
+    writer.start()
+    assert writing.wait(5)
+    killer = threading.Thread(target=sess.kill)
+    killer.start()
+    killer.join(5)
+    held = killer.is_alive()
+    ended.set()
+    writer.join(5)
+    killer.join(5)
+    assert not held and not sess.is_alive
+    assert wrote == [Wrote.UNCERTAIN]
+
+
+@pytest.mark.parametrize("told", [True, False])
+def test_the_end_is_told_once_as_a_code_or_as_words(monkeypatch, told):
+    started = stand_in(monkeypatch)
+    printed, codes = _Collector(), []
+    sess = HostShellSession(printed, **({"on_exit": codes.append} if told else {}))
+    sess.start()
+    started[0].says("bye")
+    started[0].leaves(3)
+    sess._reader.join(5)
+    assert codes == ([3] if told else [])
+    assert printed.text == "bye" + ("" if told else "\r\n[host shell exited (code 3)]\r\n")

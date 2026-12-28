@@ -18,6 +18,8 @@ console with its own gate.
 """
 from __future__ import annotations
 
+import enum
+import logging
 import os
 import subprocess
 import threading
@@ -29,6 +31,19 @@ _ALLOW_LAN_ENV = "CC_WEB_ALLOW_LAN"  # if "1", the host shell is REFUSED (never 
 _SHELL_CMD_ENV = "CC_HOST_SHELL_CMD"  # optional absolute path to override the spawned shell
 
 OutputCb = Callable[[str], None]
+log = logging.getLogger(__name__)
+
+
+class Wrote(enum.Enum):
+    """What came of writing to the shell's input."""
+    WRITTEN = "written"      # every byte went into the shell's input and was flushed
+    CLOSED = "closed"        # no running process: nothing was written
+    UNCERTAIN = "uncertain"  # the write or the flush raised: part of it may have gone
+
+
+def exit_words(code: Optional[int]) -> str:
+    tail = "" if code is None else f" (code {code})"
+    return f"\r\n[host shell exited{tail}]\r\n"
 
 
 def default_shell() -> list[str]:
@@ -68,21 +83,27 @@ def availability_from_env(*, is_loopback: bool) -> tuple[bool, str]:
 class HostShellSession:
     """Stream combined stdout and stderr through ``on_output`` as the current user. The web
     layer must check :func:`host_shell_availability` before construction. The session does
-    not repeat that check.
+    not repeat that check. ``on_exit`` is called once with the exit code when the output ends,
+    in place of the exit words in the output.
     """
 
-    def __init__(self, on_output: OutputCb, *, shell_cmd: Optional[list[str]] = None,
-                 cwd: Optional[str] = None) -> None:
+    def __init__(self, on_output: OutputCb, *,
+                 on_exit: Optional[Callable[[Optional[int]], None]] = None,
+                 shell_cmd: Optional[list[str]] = None, cwd: Optional[str] = None) -> None:
         self._on_output = on_output
+        self._on_exit = on_exit
         self._cmd = shell_cmd or default_shell()
         self._cwd = cwd or os.path.expanduser("~")
         self._proc: Optional[subprocess.Popen] = None
         self._reader: Optional[threading.Thread] = None
         self._lock = threading.Lock()
+        # A shell that stops reading blocks a write. kill() must not wait for that write.
+        self._write_lock = threading.Lock()
 
     @property
     def is_alive(self) -> bool:
-        return self._proc is not None and self._proc.poll() is None
+        proc = self._proc
+        return proc is not None and proc.poll() is None
 
     def start(self) -> None:
         """Spawn the shell (idempotent) and begin pumping its output. No elevation: it inherits exactly the
@@ -115,9 +136,21 @@ class HostShellSession:
         except Exception:  # noqa: BLE001 — the reader thread must never take down the process
             pass
         finally:
-            code = proc.poll()
-            tail = "" if code is None else f" (code {code})"
-            self._safe_emit(f"\r\n[host shell exited{tail}]\r\n")
+            if self._on_exit is None:
+                self._safe_emit(exit_words(proc.poll()))
+            else:
+                self._tell_exit(proc)
+
+    def _tell_exit(self, proc: subprocess.Popen) -> None:
+        # The output can end a moment before the process has its exit code.
+        try:
+            code = proc.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            code = None
+        try:
+            self._on_exit(code)
+        except Exception:  # noqa: BLE001 — the reader thread must never take down the process
+            log.exception("The end of the host shell could not be reported")
 
     def _safe_emit(self, text: str) -> None:
         try:
@@ -125,21 +158,26 @@ class HostShellSession:
         except Exception:  # noqa: BLE001 — a broken sink must not kill the reader
             pass
 
-    def write(self, data: str) -> None:
+    def write(self, data: str) -> Wrote:
         """Write raw bytes to the shell's stdin (no automatic newline)."""
-        with self._lock:
+        with self._write_lock:
             proc = self._proc
             if proc is None or proc.poll() is not None or proc.stdin is None:
-                return
+                return Wrote.CLOSED
+            left = memoryview(data.encode("utf-8", "replace"))
             try:
-                proc.stdin.write(data.encode("utf-8", "replace"))
+                while left:
+                    # The unbuffered pipe may take part of a line.
+                    left = left[proc.stdin.write(left):]
                 proc.stdin.flush()
-            except (BrokenPipeError, OSError):
-                pass
+            except (OSError, ValueError) as error:
+                log.warning("A write to the host shell did not finish: %s", type(error).__name__)
+                return Wrote.UNCERTAIN
+            return Wrote.WRITTEN
 
-    def send_line(self, line: str) -> None:
+    def send_line(self, line: str) -> Wrote:
         """Submit one command line (newline appended for the platform)."""
-        self.write(line.rstrip("\r\n") + os.linesep)
+        return self.write(line.rstrip("\r\n") + os.linesep)
 
     def resize(self, cols: int, rows: int) -> None:  # noqa: ARG002 — API stub
         """Pipes have no terminal to resize. Keep the method for PTY support."""

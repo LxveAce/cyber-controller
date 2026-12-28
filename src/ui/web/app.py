@@ -32,6 +32,7 @@ import threading
 import time
 from collections.abc import Callable, Collection, Iterable, Sequence
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from flask import (
@@ -5298,25 +5299,161 @@ def create_app(
     # Each socket owns at most one shell. Close it on disconnect and apply the same
     # authentication, rate limits and auditing as for serial commands.
     if host_shell_enabled:
-        _host_shells: dict = {}          # sid -> HostShellSession
+        # sid -> the socket's one shell: its session, and for a shell the workspace opened, the
+        # binding told to that socket alone and the sign-in that confirmed the open.
+        _host_shells: dict[str, SimpleNamespace] = {}
         _host_shells_lock = threading.Lock()
         _host_shell_starting: set[str] = set()
         _host_shell_close_requested: set[str] = set()
 
         def _close_host_shell(sid: str, expected_session=None) -> None:
             with _host_shells_lock:
-                sess = _host_shells.get(sid)
-                if sess is None or (expected_session is not None and sess is not expected_session):
+                shell = _host_shells.get(sid)
+                if shell is None or (expected_session is not None
+                                     and shell.session is not expected_session):
                     return
+                sess = shell.session
                 _host_shell_close_requested.add(sid)
                 if sid in _host_shell_starting:
                     return  # A pending close belongs to the in-flight start.
-            if sess is not None:
-                sess.kill()
+            sess.kill()
+            with _host_shells_lock:
+                if _host_shells.get(sid) is shell:
+                    del _host_shells[sid]
+                    _host_shell_close_requested.discard(sid)
+
+        def _register_host_shell(sid: str, binding: str = "", owner: tuple = ()) -> None:
+            """Give *sid* a shell that is about to start. Called under _sids_lock and
+            _host_shells_lock, so a disconnect that arrives during the start finds it."""
+            named = {"bindingId": binding} if binding else {}
+
+            def said(text: str) -> None:
+                socketio.emit("host_shell_output", {"text": text, **named}, to=sid)
+
+            def ended(code: int | None) -> None:
+                _close_host_shell(sid, expected_session=sess)
+                # The words carry no binding: a page that has one is told by the status.
+                socketio.emit("host_shell_output", {"text": host_shell.exit_words(code)}, to=sid)
+                socketio.emit("host_shell_status", {"open": False, "code": code, **named}, to=sid)
+
+            sess = host_shell.HostShellSession(said, on_exit=ended)
+            _host_shells[sid] = SimpleNamespace(session=sess, binding=binding, owner=owner)
+            _host_shell_starting.add(sid)
+
+        def _start_host_shell(sid: str) -> bool:
+            """Start the shell registered for *sid*. False if a close came before it was up."""
+            sess = _host_shells[sid].session
+            try:
+                _audit("host_shell_open", user=session.get("user"))
                 with _host_shells_lock:
-                    if _host_shells.get(sid) is sess:
-                        del _host_shells[sid]
-                        _host_shell_close_requested.discard(sid)
+                    should_start = sid not in _host_shell_close_requested
+                if should_start:
+                    sess.start()
+            except BaseException as original:
+                with _host_shells_lock:
+                    _host_shell_starting.discard(sid)
+                try:
+                    _close_host_shell(sid, expected_session=sess)
+                except BaseException as cleanup_error:
+                    raise original from cleanup_error
+                raise
+            with _host_shells_lock:
+                _host_shell_starting.discard(sid)
+                should_close = sid in _host_shell_close_requested
+            if should_close:
+                _close_host_shell(sid, expected_session=sess)
+            return not should_close
+
+        def _shell_asked_here() -> None:
+            behind_proxy = bool(trusted_proxy_ips)
+            if not gate_api.made_here(behind_proxy):
+                abort(403, description=gate_api.only_here("The host shell opens", behind_proxy))
+
+        def _shell_owner() -> tuple:
+            return tuple(session.get(key) for key in ("user", "cred_gen", "csrf"))
+
+        def _socket_of_this_sign_in(sid: str) -> bool:
+            """A page names its socket. The name is taken only for a live socket of the
+            request's own credential generation. Called under _sids_lock."""
+            return (socketio.taken(sid) and not socketio.gone(sid)
+                    and csrf_valid(_connected_sids.get(sid), session.get("cred_gen")))
+
+        def _running_shell(sid: str) -> SimpleNamespace | None:
+            """The socket's shell while it starts or runs. Called under _host_shells_lock."""
+            shell = _host_shells.get(sid)
+            up = shell is not None and (sid in _host_shell_starting or shell.session.is_alive)
+            return shell if up else None
+
+        def _own_shell(binding: str) -> SimpleNamespace | None:
+            """The running shell *binding* names, for the sign-in that opened it. Called under
+            _host_shells_lock."""
+            for sid, shell in _host_shells.items():
+                if binding and shell.binding == binding:
+                    ours = (shell.owner == _shell_owner() and shell.session.is_alive
+                            and sid not in _host_shell_close_requested
+                            and socketio.taken(sid) and not socketio.gone(sid))
+                    return shell if ours else None
+            return None
+
+        connection_changed = "This page's connection changed. Nothing was started."
+
+        def seat_host_shell(socket: str) -> str:
+            _shell_asked_here()
+            with _sids_lock:
+                if not _socket_of_this_sign_in(socket):
+                    abort(409, description=connection_changed)
+                with _host_shells_lock:
+                    shell = _running_shell(socket)
+                    return shell.binding if shell is not None else ""
+
+        def host_shell_state(binding: str) -> bool:
+            _shell_asked_here()
+            with _host_shells_lock:
+                return _own_shell(binding) is not None
+
+        def open_host_shell(socket: str, replaces: str) -> None:
+            _shell_asked_here()
+            with _sids_lock, _host_shells_lock:
+                if not _socket_of_this_sign_in(socket):
+                    abort(409, description=connection_changed)
+                old = _running_shell(socket)
+                # A shell with no binding was opened outside this review, which did not name it.
+                if ("" if old is None else old.binding or None) != replaces:
+                    abort(409, description="The shell on this page changed. Nothing was started.")
+                held = _host_shells.get(socket)
+            if held is not None:
+                try:
+                    _close_host_shell(socket, expected_session=held.session)
+                except Exception:  # noqa: BLE001 -- the shell that would not end stays the socket's
+                    log.exception("The running host shell did not end")
+                    with _host_shells_lock:
+                        _host_shell_close_requested.discard(socket)
+                    abort(409, description="The running shell did not end. Nothing was started.")
+            binding = secrets.token_urlsafe(12)
+            with _sids_lock, _host_shells_lock:
+                if not _socket_of_this_sign_in(socket) or socket in _host_shells:
+                    abort(409, description=connection_changed)
+                _register_host_shell(socket, binding, _shell_owner())
+            # Told before the start: the page draws only the output of a binding it was given.
+            socketio.emit("host_shell_status", {"open": True, "bindingId": binding}, to=socket)
+            try:
+                _start_host_shell(socket)
+            except BaseException:
+                socketio.emit("host_shell_status", {"open": False, "bindingId": binding}, to=socket)
+                raise
+
+        def host_shell_line(binding: str, line: str) -> host_shell.Wrote:
+            _shell_asked_here()
+            with _host_shells_lock:
+                shell = _own_shell(binding)
+            if shell is None:
+                return host_shell.Wrote.CLOSED
+            _audit_counted("host_shell_input", user=session.get("user"))
+            return shell.session.send_line(line)
+
+        app.extensions["cc_host_shell"] = SimpleNamespace(
+            seat=seat_host_shell, state=host_shell_state, open=open_host_shell,
+            line=host_shell_line)
 
         @socketio.on("host_shell_open", SignedIn())
         def on_host_shell_open(_data=None) -> None:
@@ -5333,32 +5470,8 @@ def create_app(
                     if sid in _host_shells:
                         emit("host_shell_status", {"open": sid not in _host_shell_close_requested})
                         return
-                    # Register before starting, and retain ownership if disconnect arrives during start.
-                    sess = host_shell.HostShellSession(
-                        lambda text, s=sid: socketio.emit("host_shell_output", {"text": text}, to=s))
-                    _host_shells[sid] = sess
-                    _host_shell_starting.add(sid)
-            try:
-                _audit("host_shell_open", user=session.get("user"))
-                with _host_shells_lock:
-                    should_start = sid not in _host_shell_close_requested
-                if should_start:
-                    sess.start()
-            except BaseException as original:
-                with _host_shells_lock:
-                    _host_shell_starting.discard(sid)
-                try:
-                    _close_host_shell(sid, expected_session=sess)
-                except BaseException as cleanup_error:
-                    raise original from cleanup_error
-                raise
-            else:
-                with _host_shells_lock:
-                    _host_shell_starting.discard(sid)
-                    should_close = sid in _host_shell_close_requested
-                if should_close:
-                    _close_host_shell(sid, expected_session=sess)
-                emit("host_shell_status", {"open": not should_close})
+                    _register_host_shell(sid)
+            emit("host_shell_status", {"open": _start_host_shell(sid)})
 
         @socketio.on("host_shell_input", SignedIn())
         def on_host_shell_input(data=None) -> None:
@@ -5372,22 +5485,22 @@ def create_app(
                 emit("host_shell_output", {"text": "[input too long]\r\n"})
                 return
             with _host_shells_lock:
-                sess = _host_shells.get(request.sid)
-            if sess is None:
+                shell = _host_shells.get(request.sid)
+            if shell is None:
                 emit("host_shell_output", {"text": "[host shell not open]\r\n"})
                 return
             _audit_counted("host_shell_input", user=session.get("user"))
-            sess.write(text)
+            shell.session.write(text)
 
         @socketio.on("host_shell_resize", SignedIn())
         def on_host_shell_resize(data=None) -> None:
             if not isinstance(data, dict):
                 data = {}
             with _host_shells_lock:
-                sess = _host_shells.get(request.sid)
-            if sess is not None:
+                shell = _host_shells.get(request.sid)
+            if shell is not None:
                 try:
-                    sess.resize(int(data.get("cols", 80)), int(data.get("rows", 24)))
+                    shell.session.resize(int(data.get("cols", 80)), int(data.get("rows", 24)))
                 except (TypeError, ValueError):
                     pass
 

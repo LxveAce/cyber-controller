@@ -13,6 +13,7 @@ from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
 from src.security.web_auth import new_csrf_token
 from src.ui.web.app import create_app
+from tests.support.shell_process import stand_in
 
 
 @pytest.fixture(autouse=True)
@@ -158,3 +159,53 @@ def test_typing_in_the_host_terminal_is_counted_in_the_activity_log_not_written_
     assert len(typed) == 1, "a line for every key"
     trail.flush()
     assert trail.entries[-1].details["repeats"] == 4
+
+
+def _events(sio, until=lambda events: True, seconds=5):
+    """What the socket heard. A shell's end is told from its reader thread."""
+    events, deadline = [], time.time() + seconds
+    while True:
+        events += [(ev["name"], ev["args"][0]) for ev in sio.get_received()]
+        if until(events) or time.time() > deadline:
+            return events
+        time.sleep(0.02)
+
+
+def test_a_shell_that_ended_says_so_and_a_new_one_can_be_opened(monkeypatch):
+    monkeypatch.setenv("CC_WEB_HOST_SHELL", "1")
+    started = stand_in(monkeypatch)
+    app, socketio = _make(loopback=True)
+    c, token = _http(app)
+    sio = _sio(app, socketio, token, c)
+    sio.emit("host_shell_open")
+    assert _events(sio) == [("host_shell_status", {"open": True})]
+    sio.emit("host_shell_input", {"data": "exit\n"})
+    assert started[0].typed == b"exit\n"
+    started[0].leaves(0)
+    ended = ("host_shell_status", {"open": False, "code": 0})
+    assert _events(sio, lambda events: ended in events) == [
+        ("host_shell_output", {"text": "\r\n[host shell exited (code 0)]\r\n"}), ended]
+
+    sio.emit("host_shell_input", {"data": "echo late\n"})
+    assert _events(sio) == [("host_shell_output", {"text": "[host shell not open]\r\n"})]
+    assert started[0].typed == b"exit\n"
+    sio.emit("host_shell_open")
+    assert _events(sio) == [("host_shell_status", {"open": True})]
+    sio.emit("host_shell_input", {"data": "dir\n"})
+    assert [process.typed for process in started] == [b"exit\n", b"dir\n"]
+    sio.disconnect()
+
+
+def test_an_ended_shell_whose_process_lives_on_is_ended_too(monkeypatch):
+    monkeypatch.setenv("CC_WEB_HOST_SHELL", "1")
+    started = stand_in(monkeypatch)
+    app, socketio = _make(loopback=True)
+    c, token = _http(app)
+    sio = _sio(app, socketio, token, c)
+    sio.emit("host_shell_open")
+    _events(sio)
+    started[0]._output.put(b"")  # The program closes its output and goes on.
+    heard = _events(sio, lambda events: any(name == "host_shell_status" for name, _ in events))
+    assert ("host_shell_status", {"open": False, "code": None}) in heard
+    assert started[0].poll() is not None
+    sio.disconnect()

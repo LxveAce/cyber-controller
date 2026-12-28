@@ -422,7 +422,7 @@ def test_runtime_removes_serial_subscription_and_retries_failed_host_shell_close
     allow_kill = threading.Event()
 
     class InertShell:
-        def __init__(self, _output):
+        def __init__(self, _output, *, on_exit):
             shells.append(self)
 
         def start(self):
@@ -655,7 +655,7 @@ def test_disconnect_during_shell_start_retains_cleanup_ownership(monkeypatch):
     shells = []
 
     class InertShell:
-        def __init__(self, _output):
+        def __init__(self, _output, *, on_exit):
             self.live = False
             shells.append(self)
 

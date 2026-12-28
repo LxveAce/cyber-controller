@@ -246,7 +246,7 @@ def test_current_generation_socket_connect_accepted():
 class _FakeShell:
     instances: list = []
 
-    def __init__(self, emit_cb):
+    def __init__(self, emit_cb, *, on_exit):
         self.killed = False
         _FakeShell.instances.append(self)
 

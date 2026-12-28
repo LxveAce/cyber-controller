@@ -35,6 +35,7 @@ pytest.importorskip("flask")
 
 from flask import Flask, request  # noqa: E402
 from flask.testing import FlaskClient  # noqa: E402
+from werkzeug.exceptions import HTTPException  # noqa: E402
 from werkzeug.sansio.utils import get_host  # noqa: E402
 from werkzeug.test import EnvironBuilder  # noqa: E402
 
@@ -486,7 +487,7 @@ def shell_stand_in(monkeypatch, reached):
     monkeypatch.setenv("CC_WEB_HOST_SHELL", "1")
 
     class Shell:
-        def __init__(self, _output):
+        def __init__(self, _output, *, on_exit):
             reached.append("shell made")
 
         def start(self):
@@ -1290,6 +1291,35 @@ def test_a_shell_is_made_and_started_for_a_socket_made_here(rig, reached, monkey
     assert said(sio) == [("host_shell_status", {"open": True})]
     sio.emit("host_shell_input", {"data": "whoami\n"})
     assert reached == ["shell made", "shell started", "shell typed 'whoami\\n'"]
+
+
+#: What the workspace asks of the published shell, with whether a request made here that names
+#: no socket and no shell of its own is answered.
+SHELL_ASKED = [("seat", ("a-socket",), False), ("state", ("a-binding",), True),
+               ("open", ("a-socket", ""), False), ("line", ("a-binding", "whoami"), True)]
+
+
+@pytest.mark.parametrize("name, given, answered", SHELL_ASKED)
+@pytest.mark.parametrize("form", [*NOT_MADE_HERE, *AT_THIS_COMPUTER])
+def test_each_function_of_the_published_shell_asks_the_request(
+        rig, reached, monkeypatch, form, name, given, answered):
+    shell_stand_in(monkeypatch, reached)
+    app = rig(form).app
+    asked = EnvironBuilder().get_environ()
+    written(asked, form)
+    published = app.extensions["cc_host_shell"]
+    assert vars(published).keys() == {name for name, _, _ in SHELL_ASKED}
+    with app.request_context(asked):
+        try:
+            getattr(published, name)(*given)
+            status, words = 200, ""
+        except HTTPException as refused:
+            status, words = refused.code, refused.description
+    if form in AT_THIS_COMPUTER:
+        assert status == (200 if answered else 409)
+    else:
+        assert (status, words) == (403, refusal("The host shell opens", form, alone=False))
+    assert reached == []
 
 
 @pytest.mark.parametrize("form", NOT_MADE_HERE)
