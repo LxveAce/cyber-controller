@@ -426,11 +426,10 @@ def put(file: str, old: str, new: str) -> Change:
 
 
 def without(file: str, place: str) -> Change:
-    """*file* with the function or class *place* cut out, or as it is when it has none."""
+    """*file* with the function or class *place* cut out."""
     def change(sources):
         node = _places(_parsed(sources[file])).get(place)
-        if node is None:
-            return {}
+        assert node is not None, place
         lines = sources[file].splitlines(keepends=True)
         first = min([node.lineno, *(mark.lineno for mark in node.decorator_list)])
         return {file: "".join(lines[:first - 1] + lines[node.end_lineno:])}
@@ -664,11 +663,11 @@ def test_a_listed_function_called_by_another_name_is_found(sources, source, wron
     assert what_is_wrong({**sources, NEW: source}) == wrong
 
 
-#: Changes that are no fault: writers cut out of a module that still has one, whether they are
-#: there today or gone already, and the places that may make a pass or spend one.
+#: Removing a writer leaves the lists intact if its module still has a writer and no listed
+#: caller loses a name. The lists also allow the designated places to make or spend a pass.
 HOLDS = {
-    "a class of flash_core.py cut out": without(CORE, "Esp32DivProfile"),
-    "a function of flash_core.py cut out": without(CORE, "flash"),
+    "a class of flash_core.py cut out": without(CORE, "FirmwareProfile"),
+    "a function of flash_core.py cut out": without(CORE, "flash_suicide"),
     "the pipeline makes a pass": added(
         PIPELINE, "from src.core import admission\n"
                   "def _clear(**write):\n    return admission._admit(**write)\n"),

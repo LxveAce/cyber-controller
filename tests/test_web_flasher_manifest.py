@@ -69,7 +69,7 @@ def test_marauder_multi_file_segments_have_the_right_offsets_and_flashfiles_urls
 def test_marauder_chip_without_support_mapping_is_skipped_not_broken():
     # Without a FlashFiles mapping for esp32c5, the browser would offer an incomplete image.
     mar = fc.get_profile("marauder")
-    assert "esp32c5" not in fc._SUPPORT_DIR
+    assert "esp32c5" not in mar.cfg["support_files"]["support_dir_by_chip"]
     assert variant_entry(mar, _asset("dual_mini_c5.bin", "https://x/c5.bin", "esp32c5")) is None
 
     built = manifest_for_assets(mar, "v1.13.0", [

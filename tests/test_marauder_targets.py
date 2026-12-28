@@ -91,17 +91,6 @@ def test_the_list_of_builds_offers_the_build_for_the_esp32_c6(builds, monkeypatc
     assert len(listed) == 30
 
 
-@pytest.mark.parametrize("suffix", ["marauder_dev_board_pro", "esp32c5devkitc1"])
-def test_the_older_class_of_the_firmware_labels_a_bffb_as_the_profile_does(builds, suffix):
-    """tests/test_generic_equiv.py holds the two to each other for the builds of its own canned
-    release, which has the build of the BFFB v2 and not the one of the Marauder Dev Board Pro."""
-    name = asset({"assetSuffix": suffix})
-
-    _tag, older = flash_core.MarauderProfile().latest_release()
-
-    assert {build["name"]: build["label"] for build in older}[name] == builds[name]["label"]
-
-
 #: The builds whose label is the profile's own words and not upstream's, each with the label and
 #: why the two differ. Every other label is upstream's name for the build, with "Official " in
 #: front or a bracket after it.

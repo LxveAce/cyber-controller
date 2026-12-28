@@ -2,7 +2,6 @@ from src.core.flash_core import FirmwareProfile
 
 MAY_STAND: frozenset[str] = frozenset({
     "GenericProfile",
-    "MarauderProfile",
 })
 
 

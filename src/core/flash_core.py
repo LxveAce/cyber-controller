@@ -19,8 +19,7 @@ bundle that the Suicide-Marauder repo's provisioner already built (bundle.json +
 does NOT burn eFuses and does NOT do any T2/secure-boot provisioning or password hashing —
 that all happens in the Suicide-Marauder host provisioner, never here.
 
-Firmware profiles share the esptool runner. Module-level Marauder wrappers
-keep the GUI and TUI API. Only Marauder supports Suicide-Marauder bundles.
+Firmware profiles share the esptool runner.
 
   * 'esp32-div' — cifertech/ESP32-DIV (ESP32-S3, multi-file image; app@0x10000 + boot chain).
   * 'bruce'     — BruceDevices/firmware (per-board MERGED single .bin, flashed at 0x0; auto board->chip map).
@@ -52,9 +51,6 @@ from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 from src.core import downloads, kept_files, profile_loader, releases, tool_process
 from src.core.tool_process import Command, Touch, WriteMark
 
-LATEST_API = "https://api.github.com/repos/justcallmekoko/ESP32Marauder/releases/latest"
-RAW_BRANCHES = ("master", "main")
-RAW_TMPL = "https://raw.githubusercontent.com/justcallmekoko/ESP32Marauder/{branch}/FlashFiles/{path}"
 _UA = {"User-Agent": "headless-marauder-gui"}
 
 # Require HTTPS and check the GitHub allowlist on every redirect. Asset URLs and API responses
@@ -392,16 +388,6 @@ def strip_reserved_extra_args(extra_args: List[str], on_line: Line) -> List[str]
             continue
         out.append(tok)
     return out
-
-
-_SUPPORT_DIR = {
-    "esp32": "MarauderV4",
-    "esp32s2": "FlipperZeroDevBoard",
-    "esp32s3": "FlipperZeroMultiBoardS3",
-}
-_BOOT_APP0_PATH = "FlipperZeroMultiBoardS3/boot_app0.bin"
-_BOOTLOADER_NAME = "esp32_marauder.ino.bootloader.bin"
-_PARTITIONS_NAME = "esp32_marauder.ino.partitions.bin"
 
 
 #: esptool 4.7 requires underscores. Version 5 accepts them with a warning for each deprecated
@@ -1452,8 +1438,7 @@ class FirmwareProfile:
     distinguish layouts such as a merged image at 0x0 or an app at 0x10000.
 
     Profiles have a stable registry id, display label and owner/name repo (None for
-    local files). Only Marauder sets supports_suicide. image_model distinguishes
-    IMAGE_MERGED from IMAGE_MULTI.
+    local files). image_model distinguishes IMAGE_MERGED from IMAGE_MULTI.
     """
 
     id: str = "base"
@@ -1524,45 +1509,6 @@ class FirmwareProfile:
                                     "write_flash", "-z", "--flash_size", "detect", *extra,
                                     *files), mark)
         return _run_stream(argv, on_line)
-
-
-class MarauderProfile(FirmwareProfile):
-    id = "marauder"
-    label = "ESP32 Marauder (justcallmekoko)"
-    repo = "justcallmekoko/ESP32Marauder"
-    supports_suicide = True
-    image_model = IMAGE_MULTI
-
-    def latest_release(self) -> Tuple[str, List[Dict]]:
-        return get_profile(self.id).latest_release()
-
-    def default_variant(self, assets: List[Dict], chip: str) -> Optional[Dict]:
-        return get_profile(self.id).default_variant(assets, chip)
-
-    def support_files(self, chip: str, cache: str, on_line: Line) -> Optional[Dict[str, str]]:
-        """Download bootloader/partitions/boot_app0 for a full flash. Returns offset->path."""
-        sdir = _SUPPORT_DIR.get(chip)
-        if not sdir:
-            # The profile pins the C5 and C6 boot files for each board and says why a build
-            # that names no board gets none.
-            return get_profile(self.id).support_files(chip, cache, on_line)
-        boot = _fetch_flashfile(f"{sdir}/{_BOOTLOADER_NAME}", os.path.join(cache, f"{chip}_bootloader.bin"), on_line)
-        part = _fetch_flashfile(f"{sdir}/{_PARTITIONS_NAME}", os.path.join(cache, f"{chip}_partitions.bin"), on_line)
-        bapp = _fetch_flashfile(_BOOT_APP0_PATH, os.path.join(cache, "boot_app0.bin"), on_line)
-        bl_off = _bootloader_offset(chip)
-        return {bl_off: boot, "0x8000": part, "0xe000": bapp}
-
-
-def _fetch_flashfile(rel_path: str, dest: str, on_line: Line) -> str:
-    cache_dir_, name = os.path.split(dest)
-    last = None
-    for branch in RAW_BRANCHES:
-        url = RAW_TMPL.format(branch=branch, path=rel_path)
-        try:
-            return download_to(url, cache_dir_, name, on_line)
-        except Exception as e:
-            last = e
-    raise RuntimeError(f"could not fetch {rel_path}: {last}")
 
 
 def _qflipper_install(app_path: str, on_line: Line, mark: WriteMark) -> int:
@@ -2196,9 +2142,6 @@ def build_generic_profile(cfg: Dict) -> "GenericProfile":
     return GenericProfile(cfg)
 
 
-# The module-level API and preconfigured bundles still use the Marauder instance.
-_MARAUDER = MarauderProfile()
-
 # Only profiles with an engine block belong here. SD and ADB profiles use their own backends.
 _PROFILE_FILES = (
     "marauder.json", "esp32_div.json", "bruce.json", "m5launcher.json", "poseidon.json", "ghost_esp.json", "halehound.json",
@@ -2323,46 +2266,9 @@ def get_profile(profile_id: str) -> FirmwareProfile:
     return PROFILES[profile_id]
 
 
-def list_profiles() -> List[Tuple[str, str]]:
-    """Return [(id, label) ...] for every registered profile, in registry order."""
-    return [(p.id, p.label) for p in PROFILES.values()]
-
-
-def latest_release() -> Tuple[str, List[Dict]]:
-    """Marauder release assets."""
-    return _MARAUDER.latest_release()
-
-
-def variants_for_chip(assets: List[Dict], chip: str) -> List[Dict]:
-    return _MARAUDER.variants_for_chip(assets, chip)
-
-
-def default_variant(assets: List[Dict], chip: str) -> Optional[Dict]:
-    return _MARAUDER.default_variant(assets, chip)
-
-
-def support_files(chip: str, cache: str, on_line: Line) -> Dict[str, str]:
-    """Download Marauder bootloader/partitions/boot_app0. Returns offset->path."""
-    # Marauder raises for unmapped chips, so callers always get a dictionary on success.
-    result = _MARAUDER.support_files(chip, cache, on_line)
-    assert result is not None
-    return result
-
-
 def detect_chip(port: str, on_line: Line) -> Optional[str]:
     """Return an esptool chip id ('esp32', 'esp32s3', ...) or None."""
     return _detect_chip(port, on_line)
-
-
-def flash(port: str, chip: str, app_path: str, on_line: Line,
-          mode: str = "app", baud: int = 921600,
-          support: Optional[Dict[str, str]] = None, *, mark: WriteMark) -> int:
-    """Marauder app mode updates just the application at 0x10000. Full mode needs
-    ``support`` to write the bootloader, partitions and boot_app0 as well for a blank
-    board.
-    """
-    return _MARAUDER.flash_assets(port, chip, app_path, on_line,
-                                  mode=mode, baud=baud, support=support, mark=mark)
 
 
 def _safe_bundle_join(bundle_dir: str, name: str) -> str:
@@ -2465,14 +2371,7 @@ _SUICIDE_SCHEMA = "suicide-marauder/bundle@1"
 
 
 def _is_suicide_bundle(manifest: Dict, profile: Optional["FirmwareProfile"] = None) -> bool:
-    """True when integrity MUST be enforced strictly (no missing-sha256 TOFU downgrade).
-
-    A bundle is treated as a suicide bundle when its manifest declares the suicide schema
-    (`schema`/`bundle_schema` == "suicide-marauder/bundle@1") OR the active firmware profile
-    advertises `supports_suicide`. flash_suicide is the Marauder suicide entrypoint, so it defaults
-    to the marauder profile (supports_suicide=True) — i.e. the strict path is the default here, and
-    warn-and-flash survives only for an explicitly non-suicide/custom bundle.
-    """
+    """The bundle schema or the selected profile can require a digest for every file."""
     schema = manifest.get("schema") or manifest.get("bundle_schema")
     if isinstance(schema, str) and schema.strip() == _SUICIDE_SCHEMA:
         return True
@@ -2496,29 +2395,24 @@ def flash_suicide(port: str, chip: str, bundle_dir: str, on_line: Line,
     (lists any that don't), verifies each image's SHA-256 against the manifest, warns if the
     manifest's chip disagrees with `chip`, copies each VERIFIED image into a fresh 0700 tempdir and
     re-hashes the staged copy (TOCTOU-safe: verify is atomic with flash), then writes the staged
-    offset/path pairs (sorted by offset) in a single `write_flash -z --flash_size detect`. Mirrors
-    flash() for reset/size handling. The staging dir is removed afterwards.
+    offset/path pairs (sorted by offset) in a single `write_flash -z --flash_size detect`.
+    The staging directory is removed afterwards.
 
-    Integrity policy:
-      * SUICIDE bundle (manifest schema == "suicide-marauder/bundle@1", or the active profile
-        supports the suicide flow — the default here): a MISSING/empty sha256 on a present file is a
-        HARD ERROR (abort, rc 2). An anti-forensic build is NEVER flashed un-verified.
-      * non-suicide / custom bundle: a missing sha256 warns and is allowed (TOFU, older bundles).
-      * Any present sha256 is ENFORCED in BOTH cases.
+    Every file needs a SHA-256 digest if no profile is given, the profile supports suicide
+    bundles, or the manifest declares the suicide schema. Only an explicit non-suicide profile
+    with a non-suicide bundle permits a missing digest, with a warning. Every supplied digest
+    is checked.
 
     A path-traversal-unsafe manifest file name raises ValueError (esptool is never invoked); a
     sha256 mismatch / missing-required-sha256 aborts with rc 2 before any esptool call.
 
-    `profile` defaults to the marauder profile (supports_suicide=True) for back-compat, so a
-    call `flash_suicide(port, chip, bundle_dir, on_line, baud=baud, mark=mark)` stays on the
-    strict path. *mark* is the mark of the write, from the work that holds the board: nothing
-    calls this today, and whatever calls it has to have one.
+    The caller must supply the write *mark* from the work that holds the board.
 
     This NEVER burns eFuses and does NO T2/secure-boot provisioning — the Suicide-Marauder host
     provisioner does that; here we only flash an already-provisioned bundle. Returns the rc.
     """
     manifest = read_bundle_manifest(bundle_dir)
-    strict = _is_suicide_bundle(manifest, profile if profile is not None else _MARAUDER)
+    strict = profile is None or _is_suicide_bundle(manifest, profile)
 
     man_chip = manifest.get("chip")
     if man_chip and man_chip != chip:
@@ -2604,7 +2498,7 @@ def flash_suicide(port: str, chip: str, bundle_dir: str, on_line: Line,
         for off, path in pairs:
             files += [f"0x{off:x}", path]
 
-        # Keep size detection consistent with flash() to avoid boot loops on smaller boards.
+        # Size detection prevents boot loops on smaller boards.
         argv = Command(esptool_argv("--chip", chip, "--port", port, "--baud", str(baud),
                                     "--before", "default_reset", "--after", "hard_reset",
                                     "write_flash", "-z", "--flash_size", "detect", *files),
