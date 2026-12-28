@@ -84,6 +84,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - If a page clears a command's inputs while the palette or a menu is open, choosing the command now shows the page's instructions for completing it.
 - In the older views, the latest tab link opens when the last dialog closes. Choosing another tab in Simple mode cancels a pending Pro tab link.
 - Changing the web password now also disconnects a page that is still signing in at that moment.
+- Input errors such as an invalid wipe threshold or an overlong wireless node label no longer use up password attempts.
 - Workspace results now separate labels from values when displayed or copied. Table filters name what they filter, and columns resize when the text size changes.
 - On Windows, checking the system name, processor or version no longer flashes a command window when WMI is unavailable.
 - Boards you did not select can no longer crowd out your Drive readings or inflate the lost reading count.
