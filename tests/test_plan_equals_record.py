@@ -678,8 +678,27 @@ print(json.dumps([event for event in seen if event.startswith(looked)]))
 """
 
 
-def test_the_first_dry_run_of_a_process_opens_nothing():
-    done = subprocess.run([sys.executable, "-c", A_FIRST_PLAN], cwd=Path(__file__).parents[1],
+#: The same with no firmware read before it, which would have loaded the backends.
+WITH_NO_FIRMWARE = """
+import json, sys
+from src.core.firmware import plan
+from src.core.firmware.registry import Registry
+from src.core.firmware.request import Backup, OnPort, ask
+
+seen, watch = [], True
+sys.addaudithook(lambda event, args: watch and seen.append(event))
+told = plan.dry_run(ask(Backup(), OnPort("COM7"), work_id="w1"), Registry({}, ()))
+watch = False
+assert told["refused"], told
+looked = ("open", "import", "os.", "socket.", "subprocess.", "winreg.", "ctypes.", "glob.")
+print(json.dumps([event for event in seen if event.startswith(looked)]))
+"""
+
+
+@pytest.mark.parametrize("script", [A_FIRST_PLAN, WITH_NO_FIRMWARE],
+                         ids=["firmwares read", "no firmware read"])
+def test_the_first_dry_run_of_a_process_opens_nothing(script):
+    done = subprocess.run([sys.executable, "-c", script], cwd=Path(__file__).parents[1],
                           capture_output=True, text=True, timeout=120)
     assert done.returncode == 0, done.stderr
     assert json.loads(done.stdout) == []

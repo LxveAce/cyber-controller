@@ -411,9 +411,6 @@ def _module_of(name: str) -> ModuleType:
     """The module of the backend called *name*, as the package lists it. ``backends()`` also looks
     in the folder for one that is not listed, and a plan opens no folder. The registry was read
     through that look."""
-    # Each module of the package imports this one.
-    from src.core.firmware import backends as package
-
     return next(module for module in package.BACKENDS if module.BACKEND.name == name)
 
 
@@ -603,3 +600,8 @@ def _on_target(step: Write | Refused | None, request: Request, volumes: Mapping[
                     "Leave one plugged in and flash again.", "choose a drive")
             return replace(step, volume=chosen or next(iter(volumes)))
     return step
+
+
+# Not in a function, since the first plan would then open the files of the modules. Not at the top,
+# since a module of the package takes its records from this one.
+from src.core.firmware import backends as package  # noqa: E402
