@@ -689,6 +689,19 @@ def _no_serial_port_of_this_machine():
 
 
 @pytest.fixture(autouse=True)
+def _no_usb_radio_of_this_machine(monkeypatch, tmp_path_factory):
+    """Keep every test off the USB LoRa radios of the machine it runs on.
+
+    With PyUSB and libusb present, a listing would show a radio that is plugged in and a start
+    could open it. Here none is. A test that needs a radio gives ``radios`` one of its own.
+    """
+    from src.core.lora import radios
+
+    monkeypatch.setattr(radios, "_SYSFS", tmp_path_factory.getbasetemp() / "no-usb-devices")
+    monkeypatch.setattr(radios, "_usb_devices", lambda: [])
+
+
+@pytest.fixture(autouse=True)
 def _no_card_of_this_machine(monkeypatch):
     """Keep every test off the removable drives of the machine it runs on.
 

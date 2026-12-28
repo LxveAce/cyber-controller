@@ -1,13 +1,17 @@
-from pathlib import Path
+import logging
 import sys
+from pathlib import Path
 from threading import Event
 from types import ModuleType
 
 import pytest
 
-from src.core.lora import radios
+from src.core.lora import radios, windows_usb
 from src.core.lora.ch341 import Ch341Bridge, RadioTransportError
 from src.core.lora.sx1262 import Sx1262
+
+# Read before the suite's guard puts an empty bus in its place for each test.
+_ASK_PYUSB = radios._usb_devices
 
 
 class UsbDevice:
@@ -150,54 +154,271 @@ def test_radio_cancels_running_transmission(monkeypatch):
     radio.close()
 
 
-def test_discovery_uses_numeric_address_and_product_profile(tmp_path, monkeypatch):
-    root = tmp_path / "1-2"
+class NoBackendError(ValueError):
+    """PyUSB's own is a ValueError too."""
+
+
+@pytest.fixture
+def pyusb(monkeypatch):
+    """A PyUSB that sees the devices in ``bus`` and keeps what was done in ``events``."""
+    package, core, util = ModuleType("usb"), ModuleType("usb.core"), ModuleType("usb.util")
+    package.core, package.util = core, util
+    package.bus, package.events = [], []
+    core.USBError, core.NoBackendError = OSError, NoBackendError
+
+    def find(**kwargs):
+        assert kwargs == {"find_all": True, "idVendor": 0x1A86, "idProduct": 0x5512}
+        package.events.append("find")
+        return iter(package.bus)
+
+    core.find = find
+    util.claim_interface = lambda dev, interface: package.events.append("claim interface")
+    util.release_interface = lambda dev, interface: package.events.append("release interface")
+    util.dispose_resources = lambda dev: package.events.append("dispose")
+    for name, module in (("usb", package), ("usb.core", core), ("usb.util", util)):
+        monkeypatch.setitem(sys.modules, name, module)
+    monkeypatch.setattr(radios, "_usb_devices", _ASK_PYUSB)
+    monkeypatch.setattr(radios, "_no_backend", False)
+    monkeypatch.setattr(radios, "_names_failed", False)
+    return package
+
+
+@pytest.fixture
+def windows(pyusb, monkeypatch):
+    """The same on Windows, whose device tree holds the records in ``described``."""
+    pyusb.described = []
+    monkeypatch.setattr(sys, "platform", "win32")
+
+    def described(vendor, product):
+        assert (vendor, product) == (0x1A86, 0x5512)
+        return pyusb.described
+
+    monkeypatch.setattr(windows_usb, "described", described)
+    return pyusb
+
+
+class Listed:
+    """A device that fails the test when anything but its place on the bus is asked."""
+
+    def __init__(self, bus, address, chain):
+        self.bus, self.address, self.port_numbers = bus, address, chain
+
+    def __getattr__(self, name):
+        pytest.fail(f"the listing touched the device: {name}")
+
+
+def record(chain, product="MeshStick 1262", serial="AB12"):
+    return {"chain": chain, "product": product, "serial": serial}
+
+
+def sysfs_radio(folder):
+    root = folder / "1-2"
     root.mkdir()
     values = {"idVendor": "1a86", "idProduct": "5512", "busnum": "1", "devnum": "3",
               "product": "meshstick 1262", "serial": "abcd"}
     for name, value in values.items():
         (root / name).write_text(value, encoding="utf-8")
+    return root
+
+
+def test_discovery_uses_numeric_address_and_product_profile(tmp_path, monkeypatch):
+    root = sysfs_radio(tmp_path)
+    monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(radios, "_SYSFS", Path(tmp_path))
     assert radios.list_radios() == [{"port": "1-2", "bus": 1, "address": 3,
                                      "product": "MESHSTICK 1262", "serial": "abcd",
                                      "kind": "meshstick_1262"}]
-    values["devnum"] = "x"
     (root / "devnum").write_text("x", encoding="utf-8")
     assert radios.list_radios() == []
 
 
-def test_open_releases_claim_and_reattaches_driver(monkeypatch):
-    info = {"port": "1-2", "bus": 1, "address": 3, "kind": "meshstick_1262"}
-    monkeypatch.setattr(radios, "list_radios", lambda: [info])
+def test_the_system_picks_the_lister(tmp_path, monkeypatch, windows):
+    sysfs_radio(tmp_path)
+    monkeypatch.setattr(radios, "_SYSFS", Path(tmp_path))
+    assert radios.list_radios() == [] and windows.events == ["find"]
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert radios.list_radios() == [] and windows.events == ["find"]
+
+
+def test_windows_lists_a_radio_by_its_own_name_without_touching_it(windows):
+    windows.bus = [Listed(2, 7, (3, 1))]
+    windows.described = [record((3, 1))]
+    assert radios.list_radios() == [{"port": "2-3.1", "bus": 2, "address": 7,
+                                     "product": "MESHSTICK 1262", "serial": "AB12",
+                                     "kind": "meshstick_1262"}]
+    windows.described = [record((3, 1), "m" * 70, "s" * 40)]
+    row, = radios.list_radios()
+    assert (row["product"], row["serial"]) == ("M" * 64, "s" * 32)
+
+
+def test_windows_rows_are_sorted_and_a_radio_without_a_port_is_kept(windows):
+    windows.bus = [Listed(2, 7, (3, 1)), Listed(1, 9, None), Listed(2, 5, (1,))]
+    windows.described = [record((3, 1))]
+    rows = radios.list_radios()
+    assert [row["port"] for row in rows] == ["1-0.9", "2-1", "2-3.1"]
+    assert [row["product"] for row in rows] == ["", "", "MESHSTICK 1262"]
+    windows.bus.append(Listed(None, None, (4,)))
+    assert radios.list_radios() == rows
+
+
+def test_an_uncertain_name_is_left_blank(windows, monkeypatch, caplog):
+    windows.bus = [Listed(1, 4, (3,)), Listed(2, 7, (3,))]
+    windows.described = [record((3,))]
+    blank = [("1-3", "", "", "generic"), ("2-3", "", "", "generic")]
+
+    def names():
+        return [(r["port"], r["product"], r["serial"], r["kind"]) for r in radios.list_radios()]
+
+    assert names() == blank
+    del windows.bus[1]
+    windows.described.append(record((3,), "MESHTOAD"))
+    assert names() == blank[:1]
+    assert not caplog.records
+
+    def unreadable(vendor, product):
+        raise OSError("the device tree could not be read")
+
+    monkeypatch.setattr(windows_usb, "described", unreadable)
+    with caplog.at_level(logging.WARNING):
+        assert [names() for _ in range(3)] == [blank[:1]] * 3
+    entry, = caplog.records
+    assert "the device tree could not be read" in entry.getMessage()
+
+
+def test_a_missing_library_lists_nothing_and_is_remembered(windows, monkeypatch):
+    with monkeypatch.context() as absent:
+        absent.setitem(sys.modules, "usb", None)
+        absent.setitem(sys.modules, "usb.core", None)
+        assert radios.list_radios() == [] and not radios.backend_missing()
+    asked = []
+
+    def find(**kwargs):
+        asked.append(kwargs)
+        raise NoBackendError("No backend available")
+
+    windows.core.find = find
+    assert radios.list_radios() == [] and radios.backend_missing()
+    assert radios.list_radios() == [] and len(asked) == 1
+
+
+def test_a_failed_enumeration_reaches_the_caller(windows):
+    def find(**kwargs):
+        raise OSError("enumeration failed")
+
+    windows.core.find = find
+    with pytest.raises(OSError, match="enumeration failed"):
+        radios.list_radios()
+
+
+INFO = {"port": "1-2", "bus": 1, "address": 3, "product": "MESHSTICK 1262", "serial": "",
+        "kind": "meshstick_1262"}
+OPENED = ["claim owner", "find", "configure", "claim interface",
+          "release interface", "dispose", "release owner"]
+
+
+class Owner:
+    def __init__(self, events):
+        self.events = events
+
+    def claim(self, receiver_id, job_id):
+        assert (receiver_id, job_id) == ("lora-usb:1-2", "lora-listener")
+        self.events.append("claim owner")
+        return object()
+
+    def release(self, claim):
+        self.events.append("release owner")
+
+
+def no_driver_call(*_):
+    raise NotImplementedError("Operation not supported or unimplemented on this platform")
+
+
+@pytest.fixture
+def plugged(pyusb, monkeypatch):
+    """One radio on the bus, opened by its row; the bridge stands in for the radio."""
     device = UsbDevice()
     device.bus, device.address = 1, 3
-    events = []
+    device.is_kernel_driver_active = lambda interface: False
+    device.set_configuration = lambda: pyusb.events.append("configure")
+    pyusb.bus, pyusb.device, pyusb.info, pyusb.limits = [device], device, dict(INFO), []
+    monkeypatch.setattr(radios, "list_radios", lambda: [pyusb.info])
+
+    def radio(bridge, max_dbm):
+        pyusb.limits.append(max_dbm)
+        return bridge
+
+    monkeypatch.setattr(radios, "Sx1262", radio)
+    pyusb.open = lambda: radios.open_radio(pyusb.info, Owner(pyusb.events))
+    return pyusb
+
+
+def test_open_releases_claim_and_reattaches_driver(plugged):
+    events, device = plugged.events, plugged.device
     device.is_kernel_driver_active = lambda interface: True
     device.detach_kernel_driver = lambda interface: events.append("detach")
     device.attach_kernel_driver = lambda interface: events.append("attach")
-    device.set_configuration = lambda: events.append("configure")
-    package = ModuleType("usb")
-    core = ModuleType("usb.core")
-    util = ModuleType("usb.util")
-    core.USBError = OSError
-    core.find = lambda **kwargs: [device]
-    util.claim_interface = lambda dev, interface: events.append("claim interface")
-    util.release_interface = lambda dev, interface: events.append("release interface")
-    util.dispose_resources = lambda dev: events.append("dispose")
-    package.core, package.util = core, util
-    for name, module in (("usb", package), ("usb.core", core), ("usb.util", util)):
-        monkeypatch.setitem(sys.modules, name, module)
-    monkeypatch.setattr(radios, "Sx1262", lambda bridge, max_dbm: bridge)
-
-    class Owner:
-        def claim(self, receiver_id, job_id):
-            events.append("claim owner")
-            return object()
-
-        def release(self, claim):
-            events.append("release owner")
-
-    radio = radios.open_radio(info, Owner())
-    radio.close()
-    assert events == ["claim owner", "detach", "configure", "claim interface",
+    plugged.open().close()
+    assert events == ["claim owner", "find", "detach", "configure", "claim interface",
                       "release interface", "attach", "dispose", "release owner"]
+
+
+def test_a_system_without_kernel_driver_calls_opens_the_radio(plugged):
+    plugged.device.is_kernel_driver_active = no_driver_call
+    plugged.open().close()
+    assert plugged.events == OPENED
+
+
+@pytest.mark.parametrize("step", ["configure", "claim"])
+def test_a_radio_without_a_usable_driver_says_so_and_is_released(plugged, step):
+    if step == "configure":
+        plugged.device.set_configuration = no_driver_call
+    else:
+        plugged.util.claim_interface = no_driver_call
+    with pytest.raises(radios.RadioOpenError) as failed:
+        plugged.open()
+    assert failed.value.reason == "driver"
+    assert plugged.events[-2:] == ["dispose", "release owner"]
+
+
+def test_an_open_without_libusb_says_so_and_releases_the_owner(plugged):
+    def find(**kwargs):
+        raise NoBackendError("No backend available")
+
+    plugged.core.find = find
+    with pytest.raises(radios.RadioOpenError) as failed:
+        plugged.open()
+    assert failed.value.reason == "backend" and radios.backend_missing()
+    assert plugged.events == ["claim owner", "release owner"]
+
+
+def test_a_nameless_radio_is_named_by_its_open_handle(plugged):
+    plugged.info.update(product="", kind="generic")
+    plugged.device.iProduct = 2
+
+    def name(device, index):
+        assert (device, index) == (plugged.device, 2)
+        assert plugged.events[-1] == "claim interface"
+        return "MeshStick"
+
+    plugged.util.get_string = name
+    bridge = plugged.open()
+    assert bridge._rx_enable is False and plugged.limits == [22]
+    bridge.close()
+
+
+@pytest.mark.parametrize("answer", [None, OSError("pipe"), ValueError("no langid"),
+                                    NotImplementedError()])
+def test_a_radio_that_gives_no_name_opens_as_a_generic_one(plugged, monkeypatch, answer):
+    plugged.info.update(product="", kind="generic")
+    plugged.device.iProduct = 2
+
+    def name(device, index):
+        if answer is not None:
+            raise answer
+
+    probed = []
+    plugged.util.get_string = name
+    monkeypatch.setattr(Ch341Bridge, "probe", lambda self: probed.append(1) or True)
+    bridge = plugged.open()
+    assert bridge._rx_enable is True and plugged.limits == [10] and probed == [1]
+    bridge.close()
