@@ -3,6 +3,8 @@ records requests that wrote nothing, including those with no boards. The real hu
 ports."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 
 pytest.importorskip("flask")
@@ -15,7 +17,9 @@ from tests.test_broadcast import _Bus, joined_to_the_end  # noqa: F401
 from tests.test_stop_chosen_firmware import ChoiceBoard
 from tests.test_target_action_run import Bench, flush_failed, not_written
 from tests.test_web_broadcast_intents import (  # noqa: F401
+    WAIT,
     first_dispatch_waits,
+    first_run_waits,
     in_the_background,
     page,
     records,
@@ -221,26 +225,26 @@ def test_a_stop_whose_port_stayed_held_is_recorded_as_sending_nothing(
     assert len(records(ws)) == 1
 
 
-def test_a_second_stop_that_found_its_board_being_stopped_is_recorded_as_sending_nothing(
+def test_a_stop_whose_board_was_stopped_since_it_was_pressed_is_recorded_as_sending_nothing(
         ws, monkeypatch):  # noqa: F811
     conn = ws.board()
     ws.start()
-    waiting, go, _plans = first_dispatch_waits(ws, monkeypatch)
-    first, _answer = in_the_background(lambda: page(ws).post(
-        "/api/broadcast/intent", headers=HDR, json={"verb": "stop_all"}), waiting)
-    waiting.wait()
-
-    try:
-        body = send(ws, "stop_all").get_json()
-        while_sending = not_sent_records(ws)
-    finally:
-        go.set()
-        first.join()
+    placed, go = first_run_waits(monkeypatch, "COM7")
+    with ThreadPoolExecutor(1) as pool:
+        pressed = pool.submit(page(ws).post, "/api/broadcast/intent", headers=HDR,
+                              json={"verb": "stop_all"})
+        try:
+            assert placed.wait(WAIT)
+            assert send(ws, "stop_all").get_json()["sent"] == 1
+            assert not_sent_records(ws) == []
+        finally:
+            go.set()
+        body = pressed.result(WAIT).get_json()
 
     assert (body["sent"], body["already_stopping"]) == (0, 1)
     assert [record["port"] for record in records(ws)] == ["COM7"]
-    assert (not_sent_records(ws), conn.wire) == (while_sending, ["stopscan\n"])
-    [event] = while_sending
+    assert conn.wire == ["stopscan\n"]
+    [event] = not_sent_records(ws)
     [outcome] = event.pop("outcomes")
     assert outcome["status"] == "already_stopping"
     assert event == {"command": "", "user": "admin", "boards": 1, "ports": "COM7",

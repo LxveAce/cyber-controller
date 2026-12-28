@@ -199,6 +199,8 @@ class BroadcastStatus(StrEnum):
     NEEDS_CONFIRM = "needs-confirm"
     #: STOP ALL is owed: it goes the moment the action that holds the port lets go.
     OWED = "owed"
+    #: Another STOP ALL was written after this one was pressed; nothing was written again.
+    ALREADY_STOPPING = "already_stopping"
 
 
 @dataclass
@@ -248,6 +250,8 @@ KIND_OWED = "owed"
 OWED_STOP = ("STOP ALL has not gone to {port}: another action holds it. It will be sent "
              "the moment that action lets go, unless you withdraw it or the board disconnects.")
 ALREADY_OWED = "STOP ALL is already owed for {port}. Nothing was sent for this press."
+ALREADY_STOPPING = ("Another STOP ALL was written to {port} after this one was pressed. "
+                    "Nothing was written again for this press.")
 CHOSEN_STOP = ("The firmware was chosen by you and is unverified. The app cannot tell whether "
                "the board stopped transmitting.")
 CHOSEN_STOP_IDENTIFIED = ("The firmware was chosen by you. The app cannot tell whether the "
@@ -648,6 +652,7 @@ class BroadcastEngine:
         if stop and plan.admission is None:
             self._dm.stop_order.ask([*(cc.port for cc in plan.concrete),
                                      *(port for port, _, _ in plan.skipped)])
+        pressed = self._dm.stop_order.admit().place if stop else None
 
         self._publish("broadcast.started", {
             "verb": plan.action.verb.value, "label": plan.action.label,
@@ -687,7 +692,7 @@ class BroadcastEngine:
                         f"{cc.port} is not the connection this was planned on. Nothing was sent.")
                 else:
                     sending = True
-                    stopping = Stop(STOP_ALL)
+                    stopping = Stop(STOP_ALL, since=pressed)
                     module = None
                     conn = cc.binding.conn
                     listen = False
@@ -756,7 +761,11 @@ class BroadcastEngine:
                     if stop and not selected_lines:
                         status = BroadcastStatus.SKIPPED
                         kind = kind or KIND_NOT_CONNECTED
-                    if stopping.held and not written:
+                    if stopping.covered:
+                        status, detail = (BroadcastStatus.ALREADY_STOPPING,
+                                          ALREADY_STOPPING.format(port=cc.port))
+                        forced = picked = False
+                    elif stopping.held and not written:
                         status, detail = BroadcastStatus.HELD, stop_held(cc.port, stopping.held)
                     elif outcome == "sent" and stop:
                         if listen and not detail and listener.answer:
@@ -809,14 +818,13 @@ class BroadcastEngine:
                                   written, len(selected_lines), said, selected_lines, unproven,
                                   kind, forced and picked, picked and not identified,
                                   owed_id=owed_id, picked=picked)
-            if stop and status is not BroadcastStatus.SENT:
-                # A run that failed before the port told the order nothing.
-                self._dm.stop_order.undelivered(cc.port, STOP_ALL)
             # Use the summary lock so no event arrives after the summary that counts it.
             with lock:
                 if finalized:
                     return  # broadcast already summarized (slow write) -> drop the late result + event
                 results[at] = res
+                if status is BroadcastStatus.ALREADY_STOPPING:
+                    return  # nothing was executed for this press
                 event = {
                     "port": cc.port, "firmware": actual.firmware,
                     "command": as_shown(lines_without_secrets(selected_lines or cc.lines)[0][-1]),
@@ -848,6 +856,8 @@ class BroadcastEngine:
             "verb": plan.action.verb.value, "label": plan.action.label,
             "sent": counts["sent"], "held": counts["held"], "failed": counts["failed"],
             **({"owed": counts["owed"]} if counts["owed"] else {}),
+            **({"already_stopping": counts["already_stopping"]}
+               if counts["already_stopping"] else {}),
             "unknown": counts["unknown"],
             "skipped": len(plan.skipped) + counts["skipped"],
         })

@@ -8,8 +8,8 @@ disarm. Then it waits a moment for the board to say its state.
 connected board, or remove a warning kept after a board's connection ended.
 
 The board is the gate. No step asks for consent: none transmits, and a disarm must never wait.
-A disarm is never refused by the limit on requests. One disarm at a time goes to a port, unless
-a line went there after the first one did. A disarm is a stop. Like every write it goes to no
+A disarm is never refused by the limit on requests. It is left out only when another disarm was
+written to that board after it was pressed. A disarm is a stop. Like every write it goes to no
 board at its Dead Man's Switch prompt. Held back at a gate the app is not sure of, it says why.
 A stop goes ahead of what waits: any other step is not sent once STOP ALL, or a stop for that
 board, came after it was asked for.
@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import logging
 import time
-from contextlib import nullcontext
 from typing import Callable
 
 from flask import jsonify, request, session
@@ -29,7 +28,7 @@ from flask import jsonify, request, session
 from src.core import arm_gate
 from src.core.action_resolver import FailedWrite, failed_write
 from src.core.device_manager import Origin, PortGated, SendRefused, Stop, stop_held
-from src.core.stop_order import DISARM, StopsUnderWay
+from src.core.stop_order import DISARM
 from src.protocols import resolve_protocol_name
 from src.protocols.lxveos import ANSWER_WAIT_S
 from src.ui.web import field_wiring
@@ -56,7 +55,8 @@ NOT_DISARMED = (NOT_SENT + " This request did not disarm the board. Send disarm 
                 + arm_gate.command_for("disarm") + " in its terminal.")
 NO_ANSWER = ("The board did not answer about its arm state. If it says it is locked, type agree "
              "in its terminal: the app does not accept its terms for you.")
-ALREADY_DISARMING = "Disarm is already being sent to {port}."
+ALREADY_DISARMING = ("Another disarm was written to {port} after this one was pressed. Nothing was "
+                     "written again for this press.")
 NO_PORT = "port is required"
 CONNECTED = ("{port} is connected, and the app removes nothing of a connected board. Disconnect "
              "it, then remove its warning.")
@@ -90,8 +90,6 @@ def register(app, *, dm, requires_auth, requires_csrf, body: Callable[[], dict],
         if device is not None:
             arm_gate.note_sent(device, command, time.monotonic())
     dm.on_command_sent(noted)
-
-    disarming = StopsUnderWay(dm.stop_order, DISARM)
 
     @app.route("/api/arm")
     @requires_auth
@@ -136,8 +134,10 @@ def register(app, *, dm, requires_auth, requires_csrf, body: Callable[[], dict],
         if not arm_gate.supports_arm(device.firmware):
             known = resolve_protocol_name(device.firmware) is not None
             return jsonify({"error": NO_GATE if known else UNKNOWN_FIRMWARE}), 400
+        stopping = None
         if step == "disarm":
             dm.stop_order.ask([port])
+            stopping = Stop(DISARM, since=dm.stop_order.admit().place)
         overtaken = ""
 
         def refuse_write() -> bool:
@@ -145,41 +145,37 @@ def register(app, *, dm, requires_auth, requires_csrf, body: Callable[[], dict],
             overtaken = stopped.refusal(port, "command")
             return bool(overtaken)
 
-        with (disarming.claim({port: dm.bind(port)}) if step == "disarm"
-              else nullcontext(True)) as mine:
-            if not mine:
-                return jsonify({"status": "already_disarming", "step": step,
-                                "words": ALREADY_DISARMING.format(port=port)})
-            before = device.arm_said
-            stopping = Stop(DISARM)
-            try:
-                dm.send_text(port, line, origin=Origin.PERSON,
-                             stop=stopping if step == "disarm" else None,
-                             unless=None if step == "disarm" else refuse_write)
-            except PortGated:
-                status, said = gated(port)
-                if stopping.held:
-                    said["error"] = stop_held(port, stopping.held)
-                return jsonify(said), status
-            except Exception as failure:  # noqa: BLE001 - the line may be on the wire
-                end = failed_write(failure)
-                if end is FailedWrite.REFUSED:
-                    if overtaken:
-                        return jsonify({"error": overtaken}), 409
-                    # Only SendRefused is safe to quote. Other errors may include the code.
-                    words = (str(failure) if isinstance(failure, SendRefused)
-                             else REFUSED.format(port=port))
-                    return jsonify({"error": words}), 400
-                # Log only the exception type so the code stays out of the log.
-                log.error("arm step %s on %s failed in the app (%s)", step, port,
-                          type(failure).__name__)
-                if end is FailedWrite.NOT_WRITTEN:
-                    words = NOT_DISARMED if step == "disarm" else NOT_SENT
-                    return jsonify({"error": words.format(port=port)}), 500
-                audit("arm_step", user=session.get("user"), port=port, step=step,
-                      answered=False, not_known=True)
-                return jsonify({"error": NOT_KNOWN.format(port=port)}), 500
-            answered = answered_within(lambda: device.arm_said != before, ANSWER_WAIT_S)
+        before = device.arm_said
+        try:
+            dm.send_text(port, line, origin=Origin.PERSON,
+                         stop=stopping, unless=None if stopping else refuse_write)
+        except PortGated:
+            status, said = gated(port)
+            if stopping and stopping.held:
+                said["error"] = stop_held(port, stopping.held)
+            return jsonify(said), status
+        except Exception as failure:  # noqa: BLE001 - the line may be on the wire
+            end = failed_write(failure)
+            if end is FailedWrite.REFUSED:
+                if stopping and stopping.covered:
+                    return jsonify({"status": "already_disarming", "step": step,
+                                    "words": ALREADY_DISARMING.format(port=port)})
+                if overtaken:
+                    return jsonify({"error": overtaken}), 409
+                # Only SendRefused is safe to quote. Other errors may include the code.
+                words = (str(failure) if isinstance(failure, SendRefused)
+                         else REFUSED.format(port=port))
+                return jsonify({"error": words}), 400
+            # Log only the exception type so the code stays out of the log.
+            log.error("arm step %s on %s failed in the app (%s)", step, port,
+                      type(failure).__name__)
+            if end is FailedWrite.NOT_WRITTEN:
+                words = NOT_DISARMED if step == "disarm" else NOT_SENT
+                return jsonify({"error": words.format(port=port)}), 500
+            audit("arm_step", user=session.get("user"), port=port, step=step,
+                  answered=False, not_known=True)
+            return jsonify({"error": NOT_KNOWN.format(port=port)}), 500
+        answered = answered_within(lambda: device.arm_said != before, ANSWER_WAIT_S)
         # Another state report can arrive during the wait. Record only the state we accepted.
         said = (device.arm_state or None) if answered and not device.not_taken else None
         audit("arm_step", user=session.get("user"), port=port, step=step, answered=answered,

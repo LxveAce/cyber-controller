@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
@@ -918,22 +919,13 @@ def test_a_step_that_sent_nothing_has_no_record(ws, waits, monkeypatch):
     assert arm_records(ws) == []
 
 
-def test_a_disarm_already_on_its_way_has_no_record_of_its_own(ws, monkeypatch):
+def test_a_disarm_left_out_for_another_has_no_record_of_its_own(ws, monkeypatch):
     ws.lxveos()
     ws.start()
-    holding, go = first_wait_holds(monkeypatch)
-    first = threading.Thread(target=lambda: page(ws).post(
-        "/api/arm", json={"port": "COM7", "step": "disarm"}, headers=HDR))
-    first.start()
 
-    try:
-        handed(holding, "the first disarm never reached its wait")
-        assert step(ws, "disarm").get_json() == ALREADY
-    finally:
-        go.set()
-        first.join(HAND_OVER_S)
+    answers = disarms_together(ws, monkeypatch, 2)
 
-    assert not first.is_alive(), "the first disarm never ended"
+    assert ALREADY in answers
     assert [(r["port"], r["step"]) for r in arm_records(ws)] == [("COM7", "disarm")]
 
 
@@ -3176,7 +3168,33 @@ def first_wait_holds(monkeypatch):
 
 
 ALREADY = {"status": "already_disarming", "step": "disarm",
-           "words": "Disarm is already being sent to COM7."}
+           "words": "Another disarm was written to COM7 after this one was pressed. Nothing was "
+                    "written again for this press."}
+
+
+def disarms_together(ws, monkeypatch, many, together=lambda: None):
+    """What *many* disarms are answered that all wait for the port before any is written."""
+    waiting, admitted = [], ws.dm._admitted
+
+    def counted(*args, **given):
+        waiting.append(args)
+        return admitted(*args, **given)
+    monkeypatch.setattr(ws.dm, "_admitted", counted)
+
+    def press():
+        together()
+        return page(ws).post("/api/arm", json={"port": "COM7", "step": "disarm"}, headers=HDR)
+    with ThreadPoolExecutor(many) as pool:
+        with ws.dm.hold("COM7", ws.dm.bind("COM7")):
+            presses = [pool.submit(press) for _ in range(many)]
+            end = time.monotonic() + HAND_OVER_S
+            while len(waiting) < many and not any(answer.done() for answer in presses):
+                assert time.monotonic() < end, "a disarm never reached the port"
+                time.sleep(0.01)
+            assert not any(answer.done() for answer in presses)
+        answers = [answer.result(HAND_OVER_S) for answer in presses]
+    assert [answer.status_code for answer in answers] == [200] * many
+    return [answer.get_json() for answer in answers]
 
 
 def test_a_second_disarm_goes_when_the_board_was_armed_after_the_first(ws, monkeypatch):
@@ -3188,7 +3206,6 @@ def test_a_second_disarm_goes_when_the_board_was_armed_after_the_first(ws, monke
                             headers=HDR)
         try:
             handed(holding, "the first disarm never waited for its answer")
-            assert step(ws, "disarm").get_json() == ALREADY
             step(ws, "request")
             step(ws, "confirm", code=CODE)
             assert board.state == "armed"
@@ -3203,55 +3220,25 @@ def test_a_second_disarm_goes_when_the_board_was_armed_after_the_first(ws, monke
 def test_disarm_pressed_three_times_at_once_reaches_the_board_once(ws, monkeypatch):
     board = ws.lxveos()
     ws.start()
-    _holding, go = first_wait_holds(monkeypatch)
-    together, answered, answers = threading.Barrier(3), threading.Semaphore(0), []
 
-    def press():
-        client = page(ws)
-        together.wait(HAND_OVER_S)
-        try:
-            answers.append(client.post("/api/arm", json={"port": "COM7", "step": "disarm"},
-                                       headers=HDR))
-        finally:
-            answered.release()
-    threads = [threading.Thread(target=press) for _ in range(3)]
-    for thread in threads:
-        thread.start()
-    try:
-        # The first disarm waits for the board's answer. The other two answer while it does.
-        assert answered.acquire(timeout=HAND_OVER_S), "no disarm was answered at once"
-        assert answered.acquire(timeout=HAND_OVER_S), "a second disarm was not answered at once"
-    finally:
-        go.set()
-        for thread in threads:
-            thread.join(HAND_OVER_S)
+    answers = disarms_together(
+        ws, monkeypatch, 3, lambda barrier=threading.Barrier(3): barrier.wait(HAND_OVER_S))
 
-    assert not any(thread.is_alive() for thread in threads), "a disarm never ended"
-    assert [answer.status_code for answer in answers] == [200, 200, 200]
-    bodies = [answer.get_json() for answer in answers]
-    assert bodies[:2] == [ALREADY, ALREADY]
-    assert (bodies[2]["status"], bodies[2]["answered"]) == ("sent", True)
+    [sent] = [answer for answer in answers if answer != ALREADY]
+    assert (sent["status"], sent["answered"]) == ("sent", True)
     assert board.wire == ["disarm\n"]
 
 
-def test_a_third_disarm_while_the_first_is_on_its_way_is_answered_the_same(ws, monkeypatch):
+def test_a_disarm_pressed_after_two_that_waited_together_is_sent_again(ws, monkeypatch):
     board = ws.lxveos()
     ws.start()
-    holding, go = first_wait_holds(monkeypatch)
-    first = threading.Thread(target=lambda: page(ws).post(
-        "/api/arm", json={"port": "COM7", "step": "disarm"}, headers=HDR))
-    first.start()
-
-    try:
-        handed(holding, "the first disarm never reached its wait")
-        second, third = step(ws, "disarm").get_json(), step(ws, "disarm").get_json()
-    finally:
-        go.set()
-        first.join(HAND_OVER_S)
-
-    assert not first.is_alive(), "the first disarm never ended"
-    assert (second, third) == (ALREADY, ALREADY)
+    assert ALREADY in disarms_together(ws, monkeypatch, 2)
     assert board.wire == ["disarm\n"]
+
+    third = step(ws, "disarm").get_json()
+
+    assert third["status"] == "sent"
+    assert board.wire == ["disarm\n"] * 2
 
 
 @pytest.mark.parametrize("name, fields, line", [

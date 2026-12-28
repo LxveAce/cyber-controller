@@ -196,6 +196,12 @@ class Stop:
     kind: str = ""
     #: What the gate's doubt named when a line of the run was held back at it, else empty.
     held: tuple[str, ...] = ()
+    #: The place the press took in the manager's ``stop_order``. Without one the stop always goes.
+    since: int | None = None
+    #: Whether the line in hand is the run's last.
+    last: bool = True
+    #: Whether nothing was written because a stop written after the press covers it.
+    covered: bool = False
 
 
 class PortState(Enum):
@@ -1814,6 +1820,9 @@ class DeviceManager:
                         owed_event = stop.copy()
                         self._stop_request.created = True
                         self._stop_request.owed_id = stop["owed_id"]
+                    elif candidate is not None and candidate[:2] == (port, bound):
+                        # Another press gave up first, and its stop goes for this one too.
+                        self._stop_request.owed_id = self._pending_stop_id(port, bound)
                 nested = (not busy and self._hold_owner.get(port) == owner
                           and getattr(self._owed_owner, "port", None) == port)
                 if not busy and not nested:
@@ -2288,7 +2297,12 @@ class DeviceManager:
             # A frame is no line typed at the command line, so the DTR line says nothing of it.
             low = (own and not isinstance(what, bytes) and holds_dtr_for(dev.firmware)
                    and not conn.dtr_taken)
-            self.stop_order.writing(port, stop, self.bind(port))
+            on = self.bind(port) if isinstance(stop, Stop) else None
+            if not stop:
+                self.stop_order.writing(port)
+            elif on is not None and self.stop_order.covered(port, stop.kind, on, stop.since):
+                stop.covered = True
+                raise SendRefused(f"{port} was stopped after this was asked for. Nothing was sent.")
             if unless is not None and unless():
                 raise SendRefused(
                     f"The run was stopped before its line to {port}. Nothing was sent.")
@@ -2323,13 +2337,13 @@ class DeviceManager:
                                 log.error("take-back of a line to %s failed (%s)", port,
                                           type(failure).__name__)
             line_open = not (low and not conn.dtr_taken)
+            if written and line_open and on is not None and stop.last:
+                self.stop_order.reached(port, stop.kind, on)
             return written
 
         try:
             written = self._admitted(port, conn, origin, put, bound, stop)
         except Exception as failure:
-            if stop:
-                self.stop_order.undelivered(port, getattr(stop, "kind", ""))
             if began:
                 return _what_failed(failure, _receipt_on(failure), entered=True)
             # Nothing was handed to the connection, whatever the failure carries or says.
@@ -2337,8 +2351,6 @@ class DeviceManager:
                 return _what_failed(failure, _NO_RECEIPT)
             return Refused(Refusal.APP_FAILED, NOT_BEGUN, cause=failure)
         if not written:
-            if stop:
-                self.stop_order.undelivered(port, getattr(stop, "kind", ""))
             channel = "byte" if isinstance(what, bytes) else "text command"
             return _what_failed(SendRefused(NO_CHANNEL.format(port=port, channel=channel)),
                                 _NO_RECEIPT)

@@ -22,8 +22,6 @@ from __future__ import annotations
 import logging
 import threading
 from collections import Counter
-from contextlib import nullcontext
-from dataclasses import replace
 from typing import Any, Callable
 
 from flask import jsonify, request, session
@@ -38,7 +36,7 @@ from src.core.broadcast import (
     ConcreteCommand,
 )
 from src.core.device_manager import Origin, SendRefused, as_shown, gates_refusal
-from src.core.stop_order import STOP_ALL, StopOrder, StopsUnderWay
+from src.core.stop_order import StopOrder
 from src.ui.web import field_wiring
 
 log = logging.getLogger(__name__)
@@ -56,7 +54,6 @@ CHANGED_KIND = "changed_since_review"
 CHANGED_BOARD = "This board changed after the review. Nothing was sent to it."
 NONE_READY = "No connected board can do this. Nothing was sent."
 ASK = "This intent transmits. Confirm authorized use to send it."
-ALREADY_STOPPING = "STOP ALL is already being sent to {port}."
 NOT_SEEN = ("The app failed while sending this intent. It cannot tell which commands reached "
             "{port}.")
 
@@ -174,33 +171,20 @@ def recorded(board: ConcreteCommand, result: BroadcastResult) -> dict:
     return held
 
 
-def _dispatched(engine: Any, plan: BroadcastPlan,
-                boards: list[ConcreteCommand]) -> list[BroadcastResult]:
-    """Each board of *plan* as *engine* sent it, in the plan's order. Only *boards* are handed
-    to it: any other board of the plan is said to be stopped by another request already. When
-    the engine fails, some boards may have been written to already, so every board it was
-    handed is not known."""
+def _dispatched(engine: Any, plan: BroadcastPlan) -> list[BroadcastResult]:
+    """Each board of *plan* as *engine* sent it, in the plan's order. When the engine fails,
+    some boards may have been written to already, so every board is not known."""
     try:
-        results = (engine.dispatch(replace(plan, concrete=boards), confirmed=True,
-                                   origin=Origin.BROADCAST) if boards else [])
+        results = engine.dispatch(plan, confirmed=True, origin=Origin.BROADCAST)
     except Exception as failure:  # noqa: BLE001 - every board written to gives an account
         log.warning("intent %s failed in the app (%s), boards not known: %d",
-                    plan.action.verb.value, type(failure).__name__, len(boards))
+                    plan.action.verb.value, type(failure).__name__, len(plan.concrete))
         results = []
     sent = {result.port: result for result in results}
-    attempted = {board.port for board in boards}
-    ordered = []
-    for board in plan.concrete:
-        if board.port not in attempted:
-            status, detail = "already_stopping", ALREADY_STOPPING
-        elif board.port not in sent:
-            status, detail = "unknown", NOT_SEEN
-        else:
-            ordered.append(sent[board.port])
-            continue
-        ordered.append(BroadcastResult(board.port, board.firmware, board.command, status,
-                                       detail.format(port=board.port), 0, len(board.lines)))
-    return ordered
+    return [sent.get(board.port) or BroadcastResult(
+                board.port, board.firmware, board.command, "unknown",
+                NOT_SEEN.format(port=board.port), 0, len(board.lines))
+            for board in plan.concrete]
 
 
 def left_out(plan: BroadcastPlan) -> list[dict]:
@@ -282,7 +266,6 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
     and gives what the receipt says of it. Neither writes the activity log: *record_stops* is
     given what the receipt says of the app's work once the boards were sent their stop, or
     refused, and records it. The log's file lock and its flush to disk never hold up a board."""
-    stopping = StopsUnderWay(stop_order, STOP_ALL)
     hooked: set[int] = set()
 
     def scans_stopped() -> dict:
@@ -441,8 +424,7 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
         if wrong:
             return jsonify({"error": wrong, **app_work}), 400
         if stop and data.get("ports") is not None:
-            # Before the plan and before a stop already under way answers for this one. STOP ALL
-            # took its place when the app's own work was stopped.
+            # Before the plan. STOP ALL took its place when the app's own work was stopped.
             stop_order.ask(data["ports"])
         found = hub()
         if found is None:
@@ -481,11 +463,7 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
             first = FirstWrite(ports + also_checked(data, ports), gate_body, "any board")
             plan.before_write = first
         plan.admission = stopped
-        # Concurrent stops on the same port get an immediate reply.
-        boards = {board.port: board.binding for board in plan.concrete}
-        with stopping.claim(boards) if stop else nullcontext(boards) as mine:
-            results = _dispatched(found.broadcast, plan,
-                                  [board for board in plan.concrete if board.port in mine])
+        results = _dispatched(found.broadcast, plan)
         if not stop and first.refusal and not any(
                 result.written or result.status == "unknown" for result in results):
             return jsonify(first.refusal), 409

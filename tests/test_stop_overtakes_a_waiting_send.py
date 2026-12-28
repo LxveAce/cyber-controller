@@ -9,6 +9,8 @@ from src.core import action_resolver, safety
 from src.core.broadcast import BroadcastVerb, broadcast_capability
 from src.core.device_manager import Origin
 from src.core.serial_handler import WriteDisposition, WriteErrorCode, WriteReceipt
+from src.core.stop_order import DISARM, STOP_ALL as EVERYTHING, StopOrder
+from src.protocols import flipper
 from src.ui.web import arm_api
 from tests.test_stop_before_a_start import COMMAND, PORT, REFUSED, typed
 from tests.test_stop_before_the_body import INTENT, WAIT, Sender, second_client, soon
@@ -330,37 +332,31 @@ def test_a_second_checked_stop_clears_what_waits_though_the_first_still_does(
         else:
             first = queue.stop_board()
         waiting = queue.waits(ARM, step="request")
-        again = desk.client.post(path, json=fields, headers=desk.headers).json["results"][0]
-        assert again["status"] == ("owed" if owed else "already_stopping")
+        again = press(desk, queue.pool)
+        if owed:
+            assert outcome(again) == "owed"
+        else:
+            at_the_port(desk, [first, again], 2)
+    if not owed:
+        assert outcomes(first, again) == ["already_stopping", "sent"]
     refused(waiting)
     assert board.wire == STOP_ALL
 
 
 def test_a_second_stop_goes_when_a_line_went_after_the_first(
         desk, board, monkeypatch):  # noqa: F811
-    dispatch, done, resume = desk.hub.broadcast.dispatch, Event(), Event()
-
-    def slow(*args, **kwargs):
-        result = dispatch(*args, **kwargs)
-        if not done.is_set():
-            done.set()
-            assert resume.wait(WAIT)
-        return result
-    monkeypatch.setattr(desk.hub.broadcast, "dispatch", slow)
-    client, headers = second_client(desk.app, desk.client)
-    path, fields = STOPS["checked"]
-    with ThreadPoolExecutor(1) as pool:
-        first = pool.submit(client.post, path, json=fields, headers=headers)
+    placed, go = first_press_waits(desk, monkeypatch, "checked")
+    with ThreadPoolExecutor(2) as pool:
+        pressed = press(desk, pool)
         try:
-            assert done.wait(WAIT) and board.wire == STOP_ALL
-            quiet = desk.client.post(path, json=fields, headers=desk.headers).json
-            assert quiet["already_stopping"] == 1 and board.wire == STOP_ALL
-            desk.client.post(ARM, json={"port": PORT, "step": "request"}, headers=desk.headers)
-            again = desk.client.post(path, json=fields, headers=desk.headers).json
+            assert placed.wait(WAIT)
+            assert outcome(press(desk, pool)) == "sent"
+            reply = desk.client.post(ARM, json={"port": PORT, "step": "request"},
+                                     headers=desk.headers)
+            assert reply.status_code == 200
         finally:
-            resume.set()
-        assert first.result(WAIT).json["sent"] == 1
-    assert again["sent"] == 1
+            go.set()
+        assert outcome(pressed) == "sent"
     assert board.wire == [*STOP_ALL, "arm\n", *STOP_ALL]
 
 
@@ -511,28 +507,16 @@ def test_a_stop_on_a_connection_that_ended_does_not_stand_in_for_the_next(
 
 def test_a_stop_still_to_go_on_a_connection_that_ended_does_not_stand_in_either(
         desk, board, monkeypatch):  # noqa: F811
-    dispatch, asked, resume = desk.hub.broadcast.dispatch, Event(), Event()
-
-    def late(*args, **kwargs):
-        if not asked.is_set():
-            asked.set()
-            assert resume.wait(WAIT)
-        return dispatch(*args, **kwargs)
-    monkeypatch.setattr(desk.hub.broadcast, "dispatch", late)
-    client, headers = second_client(desk.app, desk.client)
-    path, fields = STOPS["checked"]
-    with ThreadPoolExecutor(1) as pool:
-        first = pool.submit(client.post, path, json=fields, headers=headers)
+    placed, go = first_press_waits(desk, monkeypatch, "checked")
+    with ThreadPoolExecutor(2) as pool:
+        first = press(desk, pool)
         try:
-            assert asked.wait(WAIT)
-            quiet = desk.client.post(path, json=fields, headers=desk.headers).json
-            assert (quiet["already_stopping"], board.wire) == (1, [])
+            assert placed.wait(WAIT)
             replaced = desk.relink(PORT)
-            again = desk.client.post(path, json=fields, headers=desk.headers).json
+            assert outcome(press(desk, pool)) == "sent"
         finally:
-            resume.set()
-        assert first.result(WAIT).json["failed"] == 1
-    assert (again["sent"], again["already_stopping"]) == (1, 0)
+            go.set()
+        assert outcome(first) == "failed"
     assert (board.wire, replaced.wire) == ([], STOP_ALL)
 
 
@@ -559,3 +543,220 @@ def test_a_disarm_on_a_connection_that_ended_does_not_stand_in_for_the_next(
         assert first.result(WAIT).status_code == 200
     assert again["status"] != "already_disarming"
     assert replaced.wire == ["disarm\n"]
+
+
+def press(desk, pool, stop="checked"):  # noqa: F811
+    """A person presses *stop* for the board on a page of their own."""
+    client, headers = second_client(desk.app, desk.client)
+    path, fields = STOPS[stop]
+    return pool.submit(client.post, path, json=fields, headers=headers)
+
+
+def outcome(reply):
+    said = (reply.result(WAIT) if hasattr(reply, "result") else reply).json
+    if "results" in said:
+        return said["results"][0]["status"]
+    return {"already_disarming": "already_stopping"}.get(said.get("status"), said.get(
+        "status", "failed"))
+
+
+def outcomes(*replies):
+    return sorted(map(outcome, replies))
+
+
+def at_the_port(desk, replies, many):  # noqa: F811
+    """Wait until *many* STOP ALL presses wait for the port, none of them answered."""
+    soon(lambda: desk.dm._stopping.get(PORT) == many or any(reply.done() for reply in replies))
+    assert not any(reply.done() for reply in replies)
+
+
+def first_press_waits(desk, monkeypatch, stop):  # noqa: F811
+    """The first press that has taken its place waits before the port until it is let go."""
+    placed, go = Event(), Event()
+    where, name = ((action_resolver, "send_chosen_stop") if stop == "checked"
+                   else (desk.dm, "send_text"))
+    real = getattr(where, name)
+
+    def late(*args, **given):
+        if not placed.is_set():
+            placed.set()
+            assert go.wait(WAIT)
+        return real(*args, **given)
+    monkeypatch.setattr(where, name, late)
+    return placed, go
+
+
+WIRE = {"checked": STOP_ALL, "disarm": ["disarm\n"]}
+
+
+@pytest.mark.parametrize("stop", WIRE)
+def test_a_press_that_waited_for_a_stop_that_failed_is_sent(
+        desk, board, monkeypatch, stop):  # noqa: F811
+    write, writing, fail = board.write, Event(), Event()
+
+    def first_fails(line):
+        if writing.is_set():
+            return write(line)
+        writing.set()
+        assert fail.wait(WAIT)
+        return zero_bytes(line)
+    monkeypatch.setattr(board, "write", first_fails)
+    with ThreadPoolExecutor(2) as pool:
+        queue = Queue(desk, pool, monkeypatch)
+        first = press(desk, pool, stop)
+        try:
+            assert writing.wait(WAIT)
+            second = press(desk, pool, stop)
+            soon(lambda: queue.at_port > 1 or desk.dm._stopping.get(PORT) == 2 or second.done())
+        finally:
+            fail.set()
+        assert (outcome(first), outcome(second)) == ("failed", "sent")
+    assert board.wire == WIRE[stop]
+
+
+@pytest.mark.parametrize("stop", WIRE)
+def test_a_press_is_left_out_once_a_stop_was_written_after_it(
+        desk, board, monkeypatch, stop):  # noqa: F811
+    placed, go = first_press_waits(desk, monkeypatch, stop)
+    with ThreadPoolExecutor(2) as pool:
+        first = press(desk, pool, stop)
+        try:
+            assert placed.wait(WAIT)
+            assert outcome(press(desk, pool, stop)) == "sent"
+            assert board.wire == WIRE[stop]
+        finally:
+            go.set()
+        assert outcome(first) == "already_stopping"
+    assert board.wire == WIRE[stop]
+
+
+def test_of_two_presses_that_wait_the_second_goes_when_the_first_fails(
+        desk, board, monkeypatch):  # noqa: F811
+    write, failed = board.write, Event()
+
+    def first_fails(line):
+        if failed.is_set():
+            return write(line)
+        failed.set()
+        return zero_bytes(line)
+    with held_port(desk, monkeypatch) as queue:
+        replies = [press(desk, queue.pool) for _ in range(2)]
+        at_the_port(desk, replies, 2)
+        monkeypatch.setattr(board, "write", first_fails)
+    assert outcomes(*replies) == ["failed", "sent"]
+    assert board.wire == STOP_ALL
+
+
+@pytest.mark.parametrize("stop", WIRE)
+def test_a_press_made_after_a_stop_was_written_is_sent_again(
+        desk, board, first_stop, monkeypatch, stop):  # noqa: F811
+    if stop == "checked":
+        first_stop()
+        assert outcome(desk.client.post(STOPS[stop][0], json=STOPS[stop][1],
+                                        headers=desk.headers)) == "sent"
+    else:
+        sent, resume = Event(), Event()
+
+        def held(*args):
+            if not sent.is_set():
+                sent.set()
+                assert resume.wait(WAIT)
+            return False
+        monkeypatch.setattr(arm_api, "answered_within", held)
+        with ThreadPoolExecutor(2) as pool:
+            first = press(desk, pool, stop)
+            try:
+                assert sent.wait(WAIT)
+                assert outcome(press(desk, pool, stop)) == "sent"
+            finally:
+                resume.set()
+            assert outcome(first) == "sent"
+    assert board.wire == WIRE[stop] * 2
+
+
+def test_three_presses_that_wait_write_one_stop_and_clear_an_arm(
+        desk, board, monkeypatch):  # noqa: F811
+    with held_port(desk, monkeypatch) as queue:
+        waiting = queue.waits(ARM, step="request")
+        replies = [press(desk, queue.pool) for _ in range(3)]
+        at_the_port(desk, replies, 3)
+    assert outcomes(*replies) == ["already_stopping", "already_stopping", "sent"]
+    refused(waiting)
+    assert board.wire == STOP_ALL
+
+
+def test_two_presses_that_give_up_waiting_together_owe_one_stop(
+        desk, board, monkeypatch):  # noqa: F811
+    released, waiting = desk.dm._released, []
+    wait_for = released.wait_for
+
+    def together(ready, wait=None):
+        """Both have looked for a stop owed already before either gives up."""
+        waiting.append(ready)
+        released.notify_all()
+        assert wait_for(lambda: len(waiting) >= 2, WAIT)
+        return wait_for(ready, 0)
+    with held_port(desk, monkeypatch) as queue:
+        monkeypatch.setattr(released, "wait_for", together)
+        replies = [press(desk, queue.pool) for _ in range(2)]
+        assert outcomes(*replies) == ["owed", "owed"]
+        monkeypatch.setattr(released, "wait_for", wait_for)
+        assert len({reply.result().json["results"][0]["owed_id"] for reply in replies}) == 1
+        assert board.wire == []
+    assert board.wire == STOP_ALL
+
+
+HERE, THERE = object(), object()
+
+
+@pytest.mark.parametrize("change, covered", [
+    ({}, True), ({"since": None}, False), ({"kind": ""}, False), ({"kind": DISARM}, False),
+    ({"on": THERE}, False), ({"on": None}, False), ({"port": OTHER}, False)])
+def test_a_written_stop_covers_only_an_earlier_press_of_its_kind_and_connection(change, covered):
+    order = StopOrder()
+    order.ask([PORT])
+    asked = dict(port=PORT, kind=EVERYTHING, on=HERE, since=order.admit().place)
+    assert order.covered(**asked) is False
+    order.reached(PORT, EVERYTHING, HERE)
+    assert order.covered(**{**asked, **change}) is covered
+
+
+def test_a_written_stop_covers_no_later_press_and_none_once_a_line_came():
+    order = StopOrder()
+    early = order.admit().place
+    order.reached(PORT, EVERYTHING, HERE)
+    assert order.covered(PORT, EVERYTHING, HERE, order.admit().place) is False
+    order.writing(OTHER)
+    assert order.covered(PORT, EVERYTHING, HERE, early) is True
+    order.writing(PORT)
+    assert order.covered(PORT, EVERYTHING, HERE, early) is False
+
+
+def test_a_stop_whose_last_line_failed_covers_no_press(desk, board, monkeypatch):  # noqa: F811
+    write, failed = board.write, Event()
+
+    def last_fails_once(line):
+        if line.startswith(_LAST) and not failed.is_set():
+            failed.set()
+            return zero_bytes(line)
+        return write(line)
+    monkeypatch.setattr(board, "write", last_fails_once)
+    with held_port(desk, monkeypatch) as queue:
+        replies = [press(desk, queue.pool) for _ in range(2)]
+        at_the_port(desk, replies, 2)
+    assert outcomes(*replies) == ["failed", "sent"]
+    assert board.wire == [*STOP_ALL[:-1], *STOP_ALL]
+
+
+def test_a_stop_a_flipper_may_not_have_read_covers_no_press(desk, monkeypatch):  # noqa: F811
+    board = desk.board(PORT, "flipper")
+    monkeypatch.setattr(type(board), "dtr_taken", property(lambda self: False))
+    desk.start()
+    with held_port(desk, monkeypatch) as queue:
+        replies = [press(desk, queue.pool) for _ in range(2)]
+        at_the_port(desk, replies, 2)
+    assert outcomes(*replies) == ["sent", "sent"]
+    for reply in replies:
+        assert reply.result().json["results"][0]["detail"] == flipper.STOP_ALL_LINE_LOW.format(
+            port=PORT)
+    assert len(board.wire) == 2
