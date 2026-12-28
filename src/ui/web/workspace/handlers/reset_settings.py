@@ -26,9 +26,10 @@ REVIEW = (
     "Reset the safety switches. ‘Confirm dangerous commands’ turns on. ‘Suppress all safety "
     "warnings’, ‘Connect boards when they arrive’ and ‘Identify boards as soon as they "
     "connect’ turn off.\n"
-    "If encrypted macros exist or the app cannot check the files, ‘Encrypt saved macros’ "
-    "applies until you choose. Otherwise, Reset turns off encryption for new macros. Anyone "
-    "with file access can read plain macros. Existing macros stay as they are."
+    "If encrypted macros exist, the app cannot check the files, or it has kept an unreadable "
+    "settings file (settings.unreadable-*.json), ‘Encrypt saved macros’ applies until you "
+    "choose again. Otherwise, Reset turns off encryption for new macros. Anyone with file "
+    "access can read plain macros. Existing macros stay as they are."
 )
 
 # A second tab may already have seen a change. Keep the previous revision per

@@ -447,9 +447,15 @@ def test_reset_uses_the_default_when_no_encrypted_macros_exist(desktop, before):
     assert "security" not in json.loads(paths.file("settings").read_bytes())
 
 
-@pytest.mark.parametrize("count", [1, None])
+@pytest.mark.parametrize("count", [1, None, pytest.param(0, id="kept-unreadable-settings")])
 def test_reset_warns_when_new_macros_still_need_encryption(desktop, monkeypatch, count):
     bench, _, _ = desktop
+    if count == 0:
+        path = paths.file("settings")
+        path.write_bytes(b"{broken")
+        settings.load_settings()
+        kept, = path.parent.glob("settings.unreadable-*.json")
+        assert kept.read_bytes() == b"{broken"
     settings.patch_settings({"security": {"secure_container": False}})
     monkeypatch.setattr(secure_store, "macro_files", lambda: count)
     assert not secure_store.enabled()
@@ -458,6 +464,7 @@ def test_reset_warns_when_new_macros_still_need_encryption(desktop, monkeypatch,
     assert "Encrypt saved macros" in answer.review
     assert "encrypted macros" in answer.review
     assert secure_store.policy() == "unsure" and secure_store.enabled()
+    assert "settings.unreadable-*.json" in answer.review
 
 
 def test_reset_replies_and_activity_identify_only_the_revision(desktop, monkeypatch, caplog):
