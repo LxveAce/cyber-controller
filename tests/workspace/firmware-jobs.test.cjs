@@ -22,7 +22,7 @@ test('Firmware owns the jobs pane and every write requires operator review', () 
   assert.deepEqual(detect.dangerClass, ['WRITES', 'ERASES']);
   assert.equal(detect.label, 'Detect CYD panel');
   assert.deepEqual(commands.find(c => c.id === 'firmware-jobs.chip').dangerClass, ['READ']);
-  for (const name of ['queue', 'retry', 'detect', 'erase', 'backup', 'provision']) {
+  for (const name of ['retry', 'detect', 'erase', 'backup', 'provision']) {
     const command = registry.commands.find(c => c.id === 'firmware-jobs.' + name);
     assert.equal(command.confirmation, 'required');
     assert.deepEqual(command.roles, ['operator']);
@@ -188,7 +188,7 @@ test('backup, display detection and erase results require their own event and wo
   }
 });
 
-test('offline shell reviews, keyboard, ordered queue, interrupted progress and overflow', async t => {
+test('offline shell reviews, keyboard, interrupted progress and overflow', async t => {
   const { chromium } = require('playwright-core');
   const { withOfflinePage } = require('./headless.cjs');
   const browser = await chromium.launch({ channel: 'chrome', headless: true,
@@ -227,7 +227,7 @@ test('offline shell reviews, keyboard, ordered queue, interrupted progress and o
           get: async url => url === '/api/devices' ? devices : { rows: profiles },
           post: async (url, body) => {
             calls.push([url, body]);
-            if (url === '/api/flash') return { port: body.port, profile: body.profile_id, flash: 'job-' + calls.length };
+            if (url === '/api/erase') return { port: body.port, work: 'job-' + calls.length };
             if (url === '/api/cancel') return { ...body, cancel_requested: true };
             throw Error(url);
           } };
@@ -242,7 +242,7 @@ test('offline shell reviews, keyboard, ordered queue, interrupted progress and o
       const dialog = page.getByRole('dialog');
       const accept = () => dialog.getByRole('button').last().click();
       const calls = () => page.evaluate(() => calls);
-      const send = (data, name = 'flash_progress') => page.evaluate(([name, data]) => send(name, data), [name, data]);
+      const send = (data, name = 'erase_progress') => page.evaluate(([name, data]) => send(name, data), [name, data]);
       const fit = async () => assert.deepEqual(await page.evaluate(() => {
         const pane = document.querySelector('.firmware-jobs');
         return [document.documentElement, document.querySelector('main'), pane, ...pane.querySelectorAll('*')]
@@ -266,33 +266,30 @@ test('offline shell reviews, keyboard, ordered queue, interrupted progress and o
       await page.evaluate(() => change({}));
       assert.equal(await dialog.count(), 0);
       assert.deepEqual(await calls(), []);
-      for (const port of ['USB B', 'USB A', 'USB C']) {
-        await pane.getByRole('combobox', { name: 'Port', exact: true }).selectOption(port);
-        await button('Add to Queue').click();
-      }
-      await button(/^Up$/).nth(1).click();
-      await button(/^Flash queue/).click();
-      assert.match(await dialog.innerText(), /USB A[\s\S]+USB B[\s\S]+USB C/);
+      // The queue belongs to the live panel. This page keeps no list and starts no flash from one.
+      for (const name of [/queue/i, /^Up$/, /^Down$/]) assert.equal(await button(name).count(), 0);
+      assert.equal(await pane.getByLabel('Flash request').count(), 0);
+      const port = pane.getByRole('combobox', { name: 'Port', exact: true });
+      const erased = { done: true, success: true, started: true };
+      await port.selectOption('USB B');
+      await button(/^Erase Flash/).click();
       await accept();
-      assert.equal((await calls()).length, 1);
       // Each start names the board it was reviewed for.
-      assert.equal((await calls())[0][1].board, 'board on USB A');
-      await send(event('USB A', 'job-1', { ...verified, message: 'Image verified.' }));
-      assert.equal((await calls()).length, 2);
-      await send(event('USB B', 'job-2', { percent: 42, message: 'Writing image' }));
+      assert.deepEqual(await calls(), [['/api/erase', { port: 'USB B', board: 'board on USB B', confirm: true }]]);
+      await send({ port: 'USB B', work: 'job-1', percent: 42, message: 'Erasing' });
       await button('Request safe stop').click();
       await accept();
-      assert.deepEqual((await calls())[2], ['/api/cancel', { port: 'USB B', work: 'job-2' }]);
+      assert.deepEqual((await calls())[1], ['/api/cancel', { port: 'USB B', work: 'job-1' }]);
       assert.match(await pane.innerText(), /Stop requested/);
       await send(null, 'disconnect');
       await send(null, 'connect');
-      await send(event('USB B', 'job-2', verified));
+      await send({ port: 'USB B', work: 'job-1', ...erased });
       assert.match(await pane.innerText(), /Uncertain write/);
-      assert.equal((await calls()).length, 3);
-      assert.equal(await pane.getByRole('progressbar').nth(1).getAttribute('value'), '42');
-      await button(/^Flash queue/).click();
+      assert.equal(await pane.getByRole('progressbar').getAttribute('value'), '42');
+      await port.selectOption('USB C');
+      await button(/^Erase Flash/).click();
       await accept();
-      await send(event('USB C', 'job-4', { percent: 68, message: 'Writing image · 68%' }));
+      await send({ port: 'USB C', work: 'job-3', percent: 68, message: 'Erasing · 68%' });
       await fit();
       if (process.env.FIRMWARE_JOBS_PROOF) {
         await page.screenshot({ path: process.env.FIRMWARE_JOBS_PROOF });
@@ -303,33 +300,10 @@ test('offline shell reviews, keyboard, ordered queue, interrupted progress and o
       await button(/^Cancel$/).click();
       await fit();
       await page.keyboard.press('Escape');
-      await send(event('USB C', 'job-4', { done: true, wrote: false, success: false, try_mode: 'app' }));
-      await button(/^Retry same build/).click();
-      assert.match(await dialog.innerText(), /App only/);
-      await accept();
-      assert.equal((await calls())[4][1].mode, 'app');
-      assert.equal((await calls())[4][1].board, 'board on USB C');
-      await send(event('USB C', 'job-5', verified));
-      assert.ok(await button(/^Clear queue/).isDisabled());
-      await button('Add to Queue').click();
-      await button(/^Clear queue/).click();
-      for (const port of ['USB A', 'USB B']) {
-        await pane.getByRole('combobox', { name: 'Port', exact: true }).selectOption(port);
-        await button('Add to Queue').click();
-      }
-      await button(/^Flash queue/).click();
-      await accept();
-      await send(null, 'disconnect');
-      await send(null, 'connect');
-      await send(event('USB A', 'job-6', verified));
-      assert.equal((await calls()).length, 6);
-      assert.match(await pane.innerText(), /Queue paused/);
-      assert.equal(await pane.getByRole('listitem').count(), 1);
-      // The queued job was reviewed for the board on USB B. Another board put there is not it.
-      await page.evaluate(() => change({ devices: devices.map(d => d.port === 'USB B' ?
-        { ...d, board: 'another board on USB B' } : d) }));
-      assert.ok(await button(/^Flash queue/).isDisabled());
-      assert.equal((await calls()).length, 6);
+      assert.ok(await button(/^Retry same build/).isDisabled());
+      await send({ port: 'USB C', work: 'job-3', ...erased });
+      assert.match(await pane.innerText(), /Erase tool finished/);
+      assert.equal((await calls()).length, 3);
       await pane.getByRole('combobox', { name: 'Port', exact: true }).selectOption('USB A');
       for (const name of [/^Erase Flash/, /^Detect CYD panel/, /^Backup/]) {
         if (name.test('Backup')) await pane.getByLabel('Backup label').fill('Before update');

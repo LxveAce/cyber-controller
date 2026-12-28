@@ -165,9 +165,8 @@
     const doc = host.ownerDocument;
     const listeners = new AbortController();
     const controls = new Map();
-    const queue = [];
-    let current, jobs, selected, review, batch;
-    let devices = [], profiles = [], loading = false, custom = false;
+    let current, jobs, selected, review;
+    let devices = [], profiles = [], loading = false;
     let following = true, generation = 0, chipRequest = 0;
     const id = action => 'firmware-jobs.' + action;
     const descriptor = action => current.registry.commands.find(c => c.id === id(action));
@@ -193,12 +192,11 @@
       return add(parent, 'div', '', 'fj-line');
     }
 
-    function control(parent, key, alias) {
+    function control(parent, key) {
       const button = add(parent, 'button');
       button.type = 'button';
       button.onclick = () => invoke(key, button);
-      controls.set(button, { key, alias });
-      return button;
+      controls.set(button, key);
     }
 
     function field(parent, label) {
@@ -234,31 +232,13 @@
     control(tools, 'erase');
     const detected = add(tools, 'span', 'Detected: Unknown', 'ws-secondary');
     const warning = add(setup, 'div', '', 'ws-warning');
-    const bar = line(setup);
-    const literal = add(bar, 'input', '', 'ws-data');
-    literal.setAttribute('aria-label', 'Flash request');
-    const actions = line(setup);
-    control(actions, 'add');
     const protection = add(setup, 'details');
     add(protection, 'summary', "Dead Man's Switch");
     control(line(protection), 'provision');
     add(protection, 'p', 'Open Protection to review setup and provision a host-side guardcfg bundle separately. Flash does not install the gate.');
-    const split = add(body, 'div', '', 'fj-split');
-    const left = add(split, 'section');
-    add(left, 'h2', 'Firmware queue');
-    const batchArea = add(left, 'div', '', 'fj-inset');
-    const pick = field(batchArea, 'Firmware to queue');
-    const addRow = line(batchArea);
-    control(addRow, 'add', 'Add to Queue');
-    const steps = add(batchArea, 'ol');
-    steps.setAttribute('aria-label', 'Queued firmware jobs');
-    const queueStatus = add(batchArea, 'div', '', 'ws-secondary');
-    queueStatus.setAttribute('role', 'status');
-    const buttons = line(batchArea);
-    for (const key of ['queue', 'clear', 'stop']) control(buttons, key);
-    const right = add(split, 'section');
-    add(right, 'h2', 'Board jobs');
-    const cards = add(right, 'div', '', 'fj-inset');
+    const running = add(body, 'section');
+    add(running, 'h2', 'Board jobs');
+    const cards = add(running, 'div', '', 'fj-inset');
     const output = add(body, 'section');
     add(output, 'h2', 'Flash output');
     const details = add(output, 'div', '', 'fj-inset');
@@ -268,7 +248,7 @@
     add(logBar, 'h3', 'Flash Log');
     const search = add(logBar, 'input');
     search.setAttribute('aria-label', 'Find in flash log');
-    for (const key of ['find', 'pause', 'save', 'retry', 'cancel']) control(logBar, key);
+    for (const key of ['find', 'pause', 'save', 'retry', 'stop', 'cancel']) control(logBar, key);
     const log = add(details, 'textarea', '', 'ws-raw');
     log.readOnly = true;
     log.setAttribute('aria-label', 'Flash terminal');
@@ -292,19 +272,12 @@
     }
     dismiss.onclick = close;
     dialog.oncancel = e => { e.preventDefault(); close(); };
-    function pauseQueue() {
-      close();
-      if (batch) {
-        batch = null;
-        queueStatus.textContent = 'Queue paused. Review the remaining jobs before continuing.';
-      }
-    }
     emergency.onclick = () => {
-      pauseQueue();
+      close();
       if (context.requestStop) context.requestStop();
       else doc.getElementById('stop-all')?.click();
     };
-    doc.addEventListener('cancelConfirmation', pauseQueue, { signal: listeners.signal });
+    doc.addEventListener('cancelConfirmation', close, { signal: listeners.signal });
 
     function draft() {
       const row = profile();
@@ -318,7 +291,7 @@
     }
 
     function chooseProfile(name, build = '') {
-      firmware.value = pick.value = name;
+      firmware.value = name;
       const builds = profile()?.boards || [];
       options(variant, [['', 'Auto'], ...builds.filter(b => text(b.name)).map(b =>
         [b.name, [b.name, b.chip].filter(Boolean).join(' · ')])], build);
@@ -326,8 +299,6 @@
 
     function edit() {
       close();
-      custom = false;
-      literal.value = JSON.stringify(draft().request);
       sync();
     }
     port.onchange = () => {
@@ -337,35 +308,7 @@
       edit();
     };
     mode.onchange = variant.onchange = edit;
-    firmware.onchange = pick.onchange = e => { chooseProfile(e.target.value); edit(); };
-    literal.oninput = () => {
-      close();
-      custom = true;
-      let request;
-      try { request = JSON.parse(literal.value); } catch { sync(); return; }
-      const row = profiles.find(p => p.name === request?.profile_id);
-      if (row && (row.port === 'none' ? request.port === '' : device(request.port)) &&
-          (request.variant === '' || row.boards?.some(b => b.name === request.variant)) &&
-          typeof request.mode === 'string' && Object.hasOwn(modes, request.mode)) {
-        const allowed = ['port', 'profile_id', 'variant', 'mode'];
-        if (row.why === 'not shown') allowed.push('unproven');
-        const board = request.port && boardOf(device(request.port));
-        if (board) allowed.push('board');
-        if (Object.keys(request).length === allowed.length && allowed.every(k => Object.hasOwn(request, k)) &&
-            (row.why !== 'not shown' || request.unproven === true) && (!board || request.board === board)) {
-          if (port.value !== request.port) {
-            chipRequest++;
-            detected.textContent = 'Detected: Unknown';
-          }
-          port.value = request.port;
-          chooseProfile(row.name, request.variant);
-          mode.value = request.mode;
-          custom = false;
-        }
-      }
-      sync();
-    };
-
+    firmware.onchange = e => { chooseProfile(e.target.value); edit(); };
     function blocked(plan) {
       const { request } = plan;
       const d = device(request.port);
@@ -384,7 +327,7 @@
       return row.why === 'not shown' ? '' : row.reason || '';
     }
 
-    function reason(key, index) {
+    function reason(key) {
       const why = current.registry.reason(id(key), current);
       if (why) return why;
       if (descriptor(key).handler !== id(key)) return 'Command handler unavailable.';
@@ -392,26 +335,19 @@
         if (key === 'save' && !context.save) return 'Log saving unavailable in this host.';
         return selected?.id ? '' : 'Select a submitted job.';
       }
-      if (['clear', 'up', 'down', 'add', 'queue'].includes(key) && batch) return 'Queue running.';
-      if (key === 'clear') return queue.length ? '' : 'Queue empty.';
-      if (key === 'up') return index > 0 ? '' : 'First job.';
-      if (key === 'down') return index < queue.length - 1 ? '' : 'Last job.';
       if (loading || current.connected === false) return loading ? 'Loading…' : 'Reconnect first.';
       if (key === 'refresh') return get ? '' : 'Refresh unavailable.';
       if (key === 'provision') return emit || (context.router && context.navigate) ? '' : 'Protection unavailable.';
-      if (key !== 'add' && (!post || (key !== 'chip' && !online()))) return 'Reconnect for progress.';
+      if (!post || (key !== 'chip' && !online())) return 'Reconnect for progress.';
       if (key === 'cancel' || key === 'stop') {
-        const job = key === 'stop' ? batch?.job : selected;
-        return job?.state === 'running' && job.kind !== 'detect' ? '' : 'No running job can be stopped.';
+        return selected?.state === 'running' && selected.kind !== 'detect' ? '' : 'No running job can be stopped.';
       }
       if (current.hidden || current.actionable === false) return 'Select a visible device.';
-      if (key === 'queue') return queue.length ? queue.map(blocked).find(Boolean) || '' : 'Add a job first.';
       if (key === 'retry') {
         if (!retry(selected)) return 'No alternate mode offered for this build.';
         if (selected.request.port !== draft().request.port) return 'Select the original port.';
         return blocked(selected);
       }
-      if (key === 'add') return custom ? 'Custom request. Check the fields.' : blocked(draft());
       if (!port.value) return 'Choose a port.';
       return blocked({ kind: key, request: { port: port.value }, identity: identity(device(port.value)) });
     }
@@ -419,14 +355,14 @@
     function sync() {
       const row = profile();
       title.textContent = 'Firmware' + (row?.danger ? ' · ' + row.danger : '');
-      warning.textContent = [reason('add'), row?.reason, row?.port === 'none' &&
+      warning.textContent = [blocked(draft()), row?.reason, row?.port === 'none' &&
         'The tool finds its own device. The selected port is left alone.'].filter(Boolean)
         .filter((s, i, all) => all.indexOf(s) === i).join(' ');
-      for (const [button, { key, alias, index }] of controls) {
+      for (const [button, key] of controls) {
         const item = descriptor(key);
-        const why = reason(key, index);
+        const why = reason(key);
         const badge = item?.confirmation === 'required' ? ' · ' + item.dangerClass.join(' · ') : '';
-        const label = key === 'pause' && !following ? 'Resume scroll' : alias || item?.label;
+        const label = key === 'pause' && !following ? 'Resume scroll' : item?.label;
         button.textContent = (label || 'Unavailable') + badge;
         button.classList.toggle('ws-danger', !!badge);
         button.disabled = !!why;
@@ -439,19 +375,6 @@
       const r = plan.request;
       return [target(plan), r.profile_id || operations[plan.kind][2], r.variant || (r.profile_id && 'Auto'),
         modes[r.mode], plan.caution].filter(Boolean).join(' · ');
-    }
-
-    function showQueue() {
-      for (const button of steps.querySelectorAll('button')) controls.delete(button);
-      steps.replaceChildren();
-      queue.forEach((plan, index) => {
-        const item = add(steps, 'li');
-        const row = line(item);
-        add(row, 'span', describe(plan));
-        for (const key of ['up', 'down']) controls.get(control(row, key)).index = index;
-      });
-      if (!batch) queueStatus.textContent = queue.length ? queue.length + ' ready. Review the order.' : 'Queue empty.';
-      sync();
     }
 
     function showOutput() {
@@ -498,7 +421,6 @@
         job.percentText = add(row, 'span', '', 'ws-data ws-number');
         job.note = add(entry, 'div');
         job.note.setAttribute('role', 'status');
-        if (batch && job.queued) batch.job = job;
         select(job);
       }
       if (job.percent !== null) job.meter.value = job.percent;
@@ -507,40 +429,20 @@
       job.note.className = job.status === 'Flashed and verified' ? 'ws-valid' : active(job) ? '' : 'ws-warning';
       if (review?.job === job && !active(job)) close();
       if (selected === job) showOutput();
-      if (batch?.job === job && !active(job)) {
-        if (job.state === 'completed' && job.final?.verified === true) next();
-        else pauseQueue();
-      }
       sync();
     }
 
-    function next() {
-      if (!queue.length) {
-        batch = null;
-        queueStatus.textContent = 'Queue finished. Review each result.';
-        return;
-      }
-      if (!online() || current.registry.reason(id('queue'), current) || blocked(queue[0])) return pauseQueue();
-      const plan = queue.shift();
-      queueStatus.textContent = 'Running in order · ' + queue.length + ' waiting';
-      showQueue();
-      jobs.start({ ...plan, queued: true, badge: batch.badge, revision: current.revision });
-    }
-
-    function actionData(key, index) {
-      const job = key === 'stop' ? batch?.job : selected;
+    function actionData(key) {
+      const job = selected;
       const plan = draft();
       const portName = port.value;
       switch (key) {
-        case 'queue': return { request: { literal: JSON.stringify(queue.map(p => p.request)) }, plans: queue.slice() };
         case 'retry': {
           const request = retry(job);
           return { job, request: { literal: JSON.stringify(request) },
             plans: [{ ...plan, kind: 'flash', request, backend: job.backend,
               identity: job.identity, caution: job.caution }] };
         }
-        case 'add':
-          return { request: { literal: JSON.stringify(plan.request) }, plans: [plan] };
         case 'stop': case 'cancel': return { job, request: { port: job.request.port, work: job.id } };
         case 'backup': case 'detect': case 'erase': {
           const board = boardOf(device(portName));
@@ -552,7 +454,6 @@
           return { request: target, board, plans: [{ kind: key, request }] };
         }
         case 'chip': case 'provision': return { request: { port: portName } };
-        case 'up': case 'down': return { request: { index } };
         case 'save': return { job, request: { work: job.id } };
         default: return { request: {} };
       }
@@ -578,10 +479,9 @@
       return [...notes].join(' ');
     }
 
-    function invoke(key, opener = [...controls].find(([, c]) => c.key === key)?.[0]) {
-      const index = controls.get(opener)?.index;
-      if (listeners.signal.aborted || !opener || review || !available() || reason(key, index)) return;
-      const data = actionData(key, index);
+    function invoke(key, opener = [...controls].find(([, name]) => name === key)?.[0]) {
+      if (listeners.signal.aborted || !opener || review || !available() || reason(key)) return;
+      const data = actionData(key);
       const event = { ...stamp(), id: id(key), request: data.request };
       const item = current.registry.resolve(event, current);
       const badge = item.dangerClass.join(' · ');
@@ -589,8 +489,7 @@
       if (item.confirmation === 'none' && badge !== 'STOP') return execute(action);
       review = action;
       const { plans, job } = action;
-      const question = key === 'queue' ? 'Flash these jobs in order?' :
-        key === 'stop' ? 'Request a safe stop for job ' + job.id + '?' :
+      const question = key === 'stop' ? 'Request a safe stop for job ' + job.id + '?' :
         key === 'cancel' ? 'Cancel ' + job.id + '?' :
         key === 'retry' ? 'Flash ' + plans[0].request.profile_id + ' to ' + target(plans[0]) + '?' :
         item.label;
@@ -637,24 +536,7 @@
               return await context.navigate(route.href, route);
             }
             return emit({ ...stamp(), type: 'navigate', page: 'protection', port: request.port });
-          case 'add':
-            queue.push(plans[0]);
-            return showQueue();
-          case 'clear':
-            queue.length = 0;
-            return showQueue();
-          case 'up': case 'down': {
-            const to = request.index + (key === 'up' ? -1 : 1);
-            queue.splice(to, 0, ...queue.splice(request.index, 1));
-            showQueue();
-            steps.children[to].querySelector('button:enabled')?.focus();
-            return;
-          }
-          case 'queue':
-            batch = { badge };
-            return next();
           case 'stop': case 'cancel':
-            if (batch?.job === job) pauseQueue();
             return jobs.cancel(job);
           case 'find': {
             if (!search.value) return search.focus();
@@ -692,7 +574,6 @@
       const previous = firmware.value;
       const build = variant.value;
       options(firmware, choices, previous);
-      options(pick, choices, previous);
       chooseProfile(firmware.value, build);
       edit();
     }
@@ -700,7 +581,7 @@
     async function refresh() {
       const ticket = ++generation;
       loading = true;
-      pauseQueue();
+      close();
       notice.textContent = 'Loading ports and firmware…';
       sync();
       try {
@@ -720,7 +601,7 @@
     }
 
     function disconnect() {
-      pauseQueue();
+      close();
       jobs.interrupt();
       if (available()) notice.textContent = 'Progress disconnected. Check each board. No job will restart automatically.';
       sync();
@@ -746,7 +627,7 @@
     };
     doc.addEventListener('deviceChanged', e => {
       if (e.detail?.documentId !== documentId) return;
-      pauseQueue();
+      close();
       port.value = devices.find(d => (d.id ?? d.port) === e.detail.deviceId)?.port || '';
       port.onchange();
     }, { signal: listeners.signal });
@@ -765,19 +646,17 @@
           !Number.isSafeInteger(next.revision) || next.revision <= current?.revision) return;
       generation++;
       loading = false;
-      pauseQueue();
+      close();
       current = { ...current, ...next, context: 'document' };
       body.hidden = !available();
       if (!jobs || body.hidden) {
         jobs = createJobs(post, changed);
-        queue.length = 0;
         selected = null;
         devices = profiles = [];
         cards.textContent = 'No jobs submitted.';
         search.value = '';
         showOutput();
         populate();
-        showQueue();
       }
       if (body.hidden) {
         notice.textContent = 'Access denied. Sign in as an operator.';
@@ -795,7 +674,7 @@
       ready: update(context), update, invoke,
       destroy() {
         generation++;
-        pauseQueue();
+        close();
         listeners.abort();
         for (const [name, fn] of events) socket?.off(name, fn);
         pane.remove();

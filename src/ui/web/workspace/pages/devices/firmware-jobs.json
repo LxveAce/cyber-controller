@@ -58,51 +58,6 @@
       "outputs": [{"type": "firmware-job", "redact": ["path", "serial_number"]}]
     },
     {
-      "id": "firmware-jobs.add", "label": "Add selected port and firmware", "page": "firmware",
-      "menuPath": ["Tools", "Devices", "Firmware", "Jobs", "Add selected port and firmware"], "shortcut": null,
-      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "firmware-jobs.add",
-      "requestSchema": {"literal":"string"}, "confirmation": "none",
-      "outputs": [{"type": "firmware-job", "redact": ["path", "serial_number"]}]
-    },
-    {
-      "id": "firmware-jobs.queue", "label": "Flash queue", "page": "firmware",
-      "menuPath": ["Run", "Devices", "Firmware", "Jobs", "Flash queue"], "shortcut": null,
-      "dangerClass": ["WRITES","ERASES"], "qualifiers": [], "prerequisites": [],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "firmware-jobs.queue",
-      "requestSchema": {"literal":"string"}, "confirmation": "required",
-      "outputs": [{"type": "firmware-job", "redact": ["path", "serial_number"]}]
-    },
-    {
-      "id": "firmware-jobs.clear", "label": "Clear queue", "page": "firmware",
-      "menuPath": ["Edit", "Devices", "Firmware", "Jobs", "Clear queue"], "shortcut": null,
-      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "firmware-jobs.clear",
-      "requestSchema": {}, "confirmation": "none",
-      "outputs": [{"type": "firmware-job", "redact": ["path", "serial_number"]}]
-    },
-    {
-      "id": "firmware-jobs.up", "label": "Up", "page": "firmware",
-      "menuPath": ["Tools", "Devices", "Firmware", "Jobs", "Up"], "shortcut": null,
-      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "firmware-jobs.up",
-      "requestSchema": {"index":"integer"}, "confirmation": "none",
-      "outputs": [{"type": "firmware-job", "redact": ["path", "serial_number"]}]
-    },
-    {
-      "id": "firmware-jobs.down", "label": "Down", "page": "firmware",
-      "menuPath": ["Tools", "Devices", "Firmware", "Jobs", "Down"], "shortcut": null,
-      "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "firmware-jobs.down",
-      "requestSchema": {"index":"integer"}, "confirmation": "none",
-      "outputs": [{"type": "firmware-job", "redact": ["path", "serial_number"]}]
-    },
-    {
       "id": "firmware-jobs.stop", "label": "Request safe stop", "page": "firmware",
       "menuPath": ["Run", "Devices", "Firmware", "Jobs", "Request safe stop"], "shortcut": null,
       "dangerClass": ["STOP"], "qualifiers": [], "prerequisites": [],
