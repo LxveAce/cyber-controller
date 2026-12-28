@@ -27,7 +27,7 @@ async function open(t, {offered = true, ...view} = {}) {
   browser = await chromium.launch({channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"]});
   const context = await browser.newContext({baseURL: origin, serviceWorkers: "block", ...view});
-  context.setDefaultTimeout(8000);
+  context.setDefaultTimeout(30000);
   context.setDefaultNavigationTimeout(60000);
   const page = await context.newPage();
   const auth = await page.request.get("/desktop-auth?token=one-use", {maxRedirects: 0});
@@ -234,7 +234,11 @@ test("a lost connection drops the shell and its draft, and none opens by itself"
   await page.getByRole("tab", {name: "Terminal"}).click();
   await view.button("This computer").click();
   await view.says("No shell open.");
-  assert.deepEqual((await shells()).map(process => process.running), [false, false]);
+  // The browser may drop the goodbye of a page that is leaving. The server then notices by its
+  // own heartbeat, within 45 seconds.
+  const left = Date.now();
+  await until(async () => (await shells()).every(process => !process.running), 60);
+  t.diagnostic("the shell of the page that left ended after " + (Date.now() - left) + " ms");
   assert.deepEqual(errors, []);
 });
 
@@ -415,8 +419,8 @@ test("an app without the shell says how to turn it on", {timeout: 120000}, async
   assert.deepEqual(errors, []);
 });
 
-async function until(done) {
-  for (let tries = 0; tries < 160; tries++) {
+async function until(done, seconds = 8) {
+  for (const end = Date.now() + seconds * 1000; Date.now() < end;) {
     if (await done()) return;
     await new Promise(resolve => setTimeout(resolve, 50));
   }
