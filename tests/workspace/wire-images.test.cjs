@@ -115,6 +115,7 @@ test("inspect and compare through the mounted Files pane and signed-in dispatche
   const left = page.getByLabel("Left backup");
   const right = page.getByLabel("Right backup");
   await left.locator("option").nth(3).waitFor({state: "attached"});
+  assert.match(await left.locator("option").nth(3).innerText(), /private description/);
   assert.equal(posts.length, 4);
   await left.selectOption({index: 3});
   await right.selectOption({index: 2});

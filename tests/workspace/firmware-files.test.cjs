@@ -25,7 +25,7 @@ test('Firmware owns the files pane and the registry protects every consequential
   const registry = createRegistry(snapshot, catalog);
   const current = { documentId: 'files', revision: 2, context: 'document', role: 'operator',
     host: 'browser', capabilities: {} };
-  assert.equal(manifest.commands.length, 6);
+  assert.equal(manifest.commands.length, 5);
   for (const item of manifest.commands) {
     assert.equal(item.page, 'firmware');
     const event = { documentId: 'files', revision: 2, registryRevision: 'sample', id: item.id,
@@ -68,7 +68,6 @@ test('process success alone never confirms a write', () => {
   assert.match(files.result('flash', { ...done, wrote: true, verified: false }).message, /unconfirmed/);
   assert.match(files.result('flash', { ...done, wrote: false }).message, /Nothing written/);
   assert.match(files.result('flash', { ...done, wrote: true, verified: true }).message, /Written and verified/);
-  assert.match(files.result('backup', { ...done, size_detected: false }).message, /incomplete/);
   assert.match(files.result('detect', { ...done, status: 'not_cyd', firmware_changed: true }).message, /replaced/);
   assert.equal(files.result('flash', { percent: 0 }).message, '0%');
 });
@@ -198,14 +197,9 @@ test('offline shell exercises selections, all commands, consent, progress, acces
     assert.equal(await page.evaluate(() => stops), 1);
     assert.deepEqual(await lastCall(), beforeDetect);
     await page.locator('#hide-results').click();
-    await panel.getByLabel('Backup label').fill('Lab');
-    await confirm('backup');
-    assert.ok(await page.evaluate(() => calls.some(([url, body]) => url === '/api/backup' && body.label === 'Lab')));
     await confirm('detect');
     assert.match(await panel.innerText(), /CYD panel Sample/);
-    for (const url of ['/api/backup', '/api/board/cyd']) {
-      assert.equal(await page.evaluate(u => calls.findLast(([called]) => called === u)[1].board, url), 'board-a');
-    }
+    assert.equal((await lastCall())[1].board, 'board-a');
     // Another board on the same port has another name. The review of the first one ends, and a
     // start names the board on the port now, which is the one this page shows.
     const probes = () => page.evaluate(() => calls.filter(([url]) => url === '/api/board/cyd').length);

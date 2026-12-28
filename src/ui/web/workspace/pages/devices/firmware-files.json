@@ -10,16 +10,7 @@
       "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
       "context": ["document"], "handler": "firmware-files.backups",
       "requestSchema": {}, "confirmation": "none",
-      "outputs": [{"type": "firmware-files", "redact": ["path", "ref", "label"]}]
-    },
-    {
-      "id": "firmware-files.backup", "label": "Make backup", "page": "firmware",
-      "menuPath": ["Tools", "Devices", "Firmware", "Files", "Board backups", "Make backup"], "shortcut": null,
-      "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document"], "handler": "firmware-files.backup",
-      "requestSchema": {"port": "string", "board": "string", "label": "string"}, "confirmation": "required",
-      "outputs": [{"type": "firmware-files", "redact": ["path", "ref", "label"]}]
+      "outputs": [{"type": "firmware-files", "redact": ["path", "ref"]}]
     },
     {
       "id": "firmware-files.compare", "label": "Compare backups", "page": "firmware",

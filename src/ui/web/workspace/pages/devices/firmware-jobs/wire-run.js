@@ -93,6 +93,8 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
   const offer = add(body, "div", "", "ws-secondary");
   offer.setAttribute("aria-label", "Marauder update");
   const actions = add(body, "div", "", "fj-line");
+  const label = field(actions, "Backup label (optional)", "input");
+  label.maxLength = 80;
   const buttons = new Map();
   const reasons = add(body, "ul", "", "ws-secondary");
   reasons.setAttribute("aria-label", "Why a command cannot run");
@@ -158,7 +160,7 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
     const port = board.value;
     const row = chosenRow();
     return {
-      [CHIP]: {port}, [VERSION]: {port}, [BACKUP]: {port}, [ERASE]: {port},
+      [CHIP]: {port}, [VERSION]: {port}, [BACKUP]: {port, label: label.value.trim().replace(/\s+/g, " ")}, [ERASE]: {port},
       [BUILDS]: {profile: firmware.value},
       [FLASH]: {port, profile: firmware.value, variant: build.value, mode: mode.value,
         preBackup: preBackup.checked, unproven: row?.why === "not shown" && unproven.checked},
@@ -248,6 +250,7 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
       [BUILDS, lookup], ...buttons]) {
       const reason = why(id);
       control.disabled = !!reason;
+      if (id === BACKUP) label.disabled = !!reason;
       control.title = reason;
       if (reason) delete context.requests[id];
       else context.requests[id] = id === LOOK ? {} : request(id);
@@ -282,6 +285,7 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
   }
 
   function showChoices(detail) {
+    const previousBoard = chosenBoard()?.id;
     choices = detail;
     // What was read of a board stays while the board is in the document. A version reading
     // offers an update only while the board is the one read and still connected.
@@ -295,6 +299,7 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
     }
     fill(board, detail.boards, boardText, item => item.port, "Choose a board");
     if (!board.value && detail.boards.length === 1) board.value = detail.boards[0].port;
+    if (chosenBoard()?.id !== previousBoard) label.value = "";
     // A firmware keeps its danger label, as the existing Firmware card shows it.
     const before = firmware.value;
     fill(firmware, (detail.firmware || []).filter(row => !row.portless), row => row.name +
@@ -308,7 +313,7 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
     fill(file, detail.files, item => [item.name, item.kind, item.chip, item.version]
       .filter(Boolean).join(" · "), item => item.name, detail.files ? "Choose a kept file" :
       detail.filesWhy);
-    fill(backup, detail.backups, item => [item.name, item.chip, item.flash_size, item.taken]
+    fill(backup, detail.backups, item => [item.label, item.name, item.chip, item.flash_size, item.taken]
       .filter(Boolean).join(" · "), item => item.name, detail.backups ? "Choose a backup" :
       detail.backupsWhy);
     if (detail.firmwareWhy) notice.textContent = detail.firmwareWhy;
@@ -366,6 +371,7 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
   }
 
   function started(detail, id) {
+    if (id === BACKUP) label.value = "";
     const item = choices?.boards.find(entry => entry.port === detail.port);
     if (item) {
       connection(item, false);
@@ -411,6 +417,7 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
     context = next;
     pending = null;
     if (!same) {
+      label.value = "";
       choices = builds = null;
       readings = new Map();
       notice.textContent = "";
@@ -422,6 +429,8 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
     if (!waiting && !why(LOOK)) queueMicrotask(() => { if (context === next) run(LOOK); });
   }
 
+  label.addEventListener("input", controls, options);
+  board.addEventListener("change", () => { label.value = ""; }, options);
   for (const select of [board, kind, build, mode, file, backup]) {
     select.addEventListener("change", controls, options);
   }

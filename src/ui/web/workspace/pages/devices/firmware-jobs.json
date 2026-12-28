@@ -36,7 +36,7 @@
       "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [],
       "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
       "context": ["document"], "handler": "firmware-jobs.backup",
-      "requestSchema": {"port":"string"}, "confirmation": "required",
+      "requestSchema": {"port":"string","label":"string"}, "confirmation": "required",
       "outputs": [{"type": "firmware-job", "redact": ["path", "serial_number"]}]
     },
     {

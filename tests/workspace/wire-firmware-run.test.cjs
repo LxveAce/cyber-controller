@@ -48,7 +48,7 @@ async function jobs(t) {
     await browser.close();
     await app.close();
   });
-  const page = await browser.newPage({serviceWorkers: "block", viewport: {width: 1280, height: 900}});
+  const page = await browser.newPage({serviceWorkers: "block", hasTouch: true, viewport: {width: 1280, height: 900}});
   const origin = "https://workspace.invalid";
   const path = "/work/devices/firmware?pane=jobs";
   const posts = [];
@@ -226,6 +226,43 @@ test("choose a board and a build, read the board, and start a reviewed flash tha
     await page.screenshot({path: process.env.WIRE_FIRMWARE_RUN_PROOF, fullPage: true});
   }
   await app.request({release: true});
+  assert.deepEqual(errors, []);
+});
+
+test("a backup label survives reload, choice and restore review", async t => {
+  const {app, page, board, posts, errors} = await jobs(t);
+  const label = page.getByLabel("Backup label (optional)");
+  assert.equal(await label.count(), 1);
+  assert.equal(await label.getAttribute("maxlength"), "80");
+  await board.selectOption("USB-A");
+  await label.fill("Before field update");
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({width, height: 900});
+    await label.evaluate(el => el.scrollIntoView({block: "center"}));
+    const box = await label.boundingBox();
+    assert.ok(box.x >= 0 && box.x + box.width <= width + 1);
+    if (process.env.LABEL_PROOF) {
+      await page.screenshot({path: process.env.LABEL_PROOF + "/label-" + width + ".png"});
+    }
+  }
+  await page.getByRole("button", {name: /^Backup ·/}).tap();
+  const dialog = page.getByRole("dialog");
+  await dialog.waitFor();
+  assert.equal(posts.at(-1).event.request.label, "Before field update");
+  await dialog.getByRole("button", {name: "Confirm"}).tap();
+  await page.getByRole("status", {name: "Firmware work"}).filter({hasText: "Started backup"}).waitFor();
+  assert.equal(await app.request({waitForBackup: true}), true);
+  assert.equal(await label.inputValue(), "");
+  await page.reload();
+  await board.selectOption("USB-A");
+  await page.getByLabel("Write", {exact: true}).selectOption("backup");
+  const backup = page.getByLabel("Backup", {exact: true});
+  await backup.selectOption("new.bin");
+  assert.match(await backup.locator("option:checked").innerText(), /Before field update/);
+  await page.getByRole("button", {name: /^Restore backup/}).focus();
+  await page.keyboard.press("Enter");
+  await dialog.waitFor();
+  assert.match(await dialog.innerText(), /Before field update/);
   assert.deepEqual(errors, []);
 });
 

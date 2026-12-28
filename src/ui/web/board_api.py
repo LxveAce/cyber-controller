@@ -240,20 +240,24 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
         return int(saved) if saved else 921600
 
     def started(event: str, port: str, label: str, work: Callable[[Callable, str], Any],
-                final: Callable[[Any], dict]):
+                final: Callable[[Any], dict], *, private_name: str = ""):
         """Run *work* on a separate thread and reply immediately. It receives a progress callback
         and work id. *final* turns the engine record it returns into the last event's fields.
         """
         which = {"port": port, "work": secrets.token_hex(4)}
 
+        def shown(message: str) -> str:
+            # Older backups could include the user's label in their filename.
+            return message.replace(private_name, "the selected backup") if private_name else message
+
         def progress(percent: int, message: str) -> None:
-            emit(event, {**which, "percent": percent, "message": message})
+            emit(event, {**which, "percent": percent, "message": shown(message)})
 
         def run() -> None:
             outcome = work(progress, which["work"])
             # A busy port still needs a final event. Include the work ID so the page
             # doesn't mark the job that owns the port as finished.
-            emit(event, {**which, "percent": 100 if outcome.ok else 0, "message": outcome.message,
+            emit(event, {**which, "percent": 100 if outcome.ok else 0, "message": shown(outcome.message),
                          "done": True, "success": outcome.ok, "busy": outcome.busy,
                          "not_read": outcome.not_read, "chip": outcome.chip,
                          "stopped": outcome.stopped, **final(outcome)})
@@ -414,7 +418,7 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
             return jsonify({"error": str(why)}), 409
         if not deleted:
             return jsonify({"error": f"There is no backup called {name}."}), 404
-        audit("backup_delete", user=session.get("user"), name=name)
+        audit("backup_delete", user=session.get("user"))
         return jsonify({"deleted": name})
 
     @app.route("/api/restore", methods=["POST"])
@@ -434,9 +438,8 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
             return jsonify({"error": f"There is no backup called {name}."}), 404
         # The backup the request was made on: the one it names by its SHA-256, or the one its
         # record names now. A backup put in its place, with a record of its own, is not written.
-        recorded = next((row.get("sha256") or "" for row in flash_backups.known()
-                         if row.get("name") == name), "")
-        sha256, wrong = reviewed_bytes(data, recorded)
+        saved = next((row for row in flash_backups.known() if row.get("name") == name), {})
+        sha256, wrong = reviewed_bytes(data, saved.get("sha256") or "")
         if wrong:
             return wrong
         wrong = not_meant(data, "restore", (
@@ -447,14 +450,15 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
         if wrong:
             return wrong
         target = _ImageTarget(same, sha256)
-        audit("restore", user=session.get("user"), port=port, name=name)
+        audit("restore", user=session.get("user"), port=port)
         speed = baud()
         return started(
             "restore_progress", port, "restore",
             lambda progress, work: engine.restore_outcome(port, name, progress, baud=speed,
                                                           work_id=work, same_board=target.board,
                                                           sha256=target.sha256),
-            lambda outcome: {"wrote": outcome.wrote, "verified": outcome.verified})
+            lambda outcome: {"wrote": outcome.wrote, "verified": outcome.verified},
+            private_name=name if saved.get("label") else "")
 
     @app.route("/api/erase", methods=["POST"])
     @requires_auth

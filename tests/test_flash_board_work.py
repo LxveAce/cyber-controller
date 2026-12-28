@@ -166,7 +166,7 @@ def test_a_backup_goes_into_the_store_with_its_record(bench, monkeypatch):
     sha = hashlib.sha256(b"\xa5" * MB).hexdigest()
     assert outcome == BackupOutcome(True, name=name, chip="esp32s3", size=MB, sha256=sha,
                                     size_detected=True)
-    assert name.startswith("esp32s3_20") and name.endswith("_desk.bin")
+    assert name.startswith("esp32s3_20") and name.endswith(".bin") and "desk" not in name
     assert b.ran == [["--chip", "esp32s3", "--port", PORT, "--baud", "115200", "read_flash", "0x0",
                       "0x100000", path]], "one call after the reading, for the size the board gave"
     assert backup.known() == [{
@@ -178,6 +178,14 @@ def test_a_backup_goes_into_the_store_with_its_record(bench, monkeypatch):
     assert b.said[-1] == (100, "Backup complete") and b.engine.status == FlashStatus.DONE
     assert (0, READ_5) in b.said, "esptool's lines go on to the progress"
     assert b.status_while_asked == [FlashStatus.BACKING_UP] and b.said[0] == (0, READING)
+
+
+def test_an_acl_warning_does_not_name_the_backup_label(bench, monkeypatch, caplog):
+    b = bench(reads=b"\x5a" * MB)
+    monkeypatch.setattr(win_acl, "_run_icacls", lambda *args: False)
+    outcome = b.engine.backup_outcome(PORT, b.progress, label="FieldSample")
+    assert outcome.ok and backup.known()[0]["label"] == "FieldSample"
+    assert "FieldSample" not in caplog.text
 
 
 def test_a_backup_of_a_board_that_gave_no_size_reads_4mb_and_says_it_is_a_guess(bench):

@@ -113,8 +113,9 @@ def test_chunk_is_bound_to_document_and_offset(opened):
 def test_saved_manifests_use_recorded_digests_and_report_uncertainty(opened, tmp_path):
     _, post = opened
     listing = post(LIST, {})
-    assert b"private description" not in listing.data and b".bin" not in listing.data
+    assert b".bin" not in listing.data
     rows = listing.json["result"]["backups"]
+    assert all(row["label"] == "private description" for row in rows)
 
     def manifest(data):
         digest = hashlib.sha256(data).hexdigest()

@@ -6,19 +6,17 @@
     files: ['/api/firmware-files', 'Stored firmware files'],
   };
   const jobs = {
-    backup: ['/api/backup', 'backup_progress', 'backup'],
     flash: ['/api/flash-file', 'flash_file_progress', 'flash-file'],
     detect: ['/api/board/cyd', 'cyd_progress', 'cyd-detect'],
   };
   const reviews = {
-    backup: ['Make backup', 'Save the entire flash on this computer. The copy can contain private data.'],
     flash: ['Confirm file flash', 'Overwrite firmware. You cannot undo a write in progress.'],
     detect: ['Detection overwrites the firmware', 'The temporary panel probe replaces the current firmware. Flash working firmware again afterward.'],
   };
   const providers = {
     backups: 'get',
   };
-  const local = new Set(['backups', 'backup', 'detect']);
+  const local = new Set(['backups', 'detect']);
   const automatic = ['app', 'whole image', 'esp8266 image'];
   const localReason = 'Use this computer with remote access off.';
   const unknown = 'Unknown';
@@ -85,8 +83,6 @@
     }
     const state = event.stopped ? 'Stopped' : event.success === true ? 'Completed' :
       event.success === false ? 'Failed' : 'State unknown';
-    if (action === 'backup') return { message: event.success === true ? join([state, event.name, bytes(event.size),
-      capacity(event), 'SHA-256 ' + (event.sha256 || unknown)]) : state + '. Refresh backups before retrying.' };
     if (event.wrote === false) return { message: state + '. Nothing written.' };
     if (event.wrote === true && event.verified === true) return { message: state + '. Written and verified.' };
     return { uncertain: true, message: join([state, event.wrote === true && 'Written',
@@ -166,10 +162,6 @@
     add(board.box, 'p', reviews.detect[1], 'ws-warning');
 
     const backups = section('Board backups', 'backups');
-    const make = line(backups.box);
-    const label = field(make, 'Backup label', 80);
-    const progress = status(backups.box, 'Backup progress');
-    command(make, 'backup', progress);
     add(backups.box, 'p', 'Backups stay on this computer. Estimated capacity can leave a copy incomplete.', 'ws-secondary');
     list(backups, 'backups');
 
@@ -239,7 +231,6 @@
         if (problem) return problem;
       }
       if (providers[action] && typeof current[providers[action]] !== 'function') return 'Service unavailable. Reconnect first.';
-      if (action === 'backup') request.label = label.value.trim();
       if (reviews[action] && !current.requestStop) return 'STOP ALL unavailable. Reconnect first.';
       return request;
     }
@@ -258,7 +249,6 @@
         button.setAttribute('aria-description', button.title);
       }
       for (const list of Object.values(lists)) list.select.disabled = !!busy || !list.rows.size;
-      label.disabled = buttons.get('backup').button.hidden || buttons.get('backup').button.disabled;
       address.disabled = !!busy || !here || current.role !== 'operator' || !selected('files') ||
         selected('files').kind === 'intel hex';
       warning.textContent = join([...uncertain.values()]);
@@ -324,7 +314,7 @@
       title.textContent = join([reviews[action][0], risk]);
       dialog.setAttribute('aria-label', title.textContent);
       scope.textContent = join([current.fixture && 'Offline preview', 'Revision ' + event.revision,
-        request.port && identity.textContent, request.name, request.label,
+        request.port && identity.textContent, request.name,
         request.name && details('files', selected('files')),
         action === 'flash' && (request.place ? 'As supplied at ' + request.place : 'Automatic placement')]);
       consequence.textContent = reviews[action][1];
@@ -361,7 +351,7 @@
       const { port } = request;
       const prefix = join([item.label, item.dangerClass.join(' + '), port, request.name]);
       output.textContent = prefix + ' · Requested';
-      const job = await current.boardJob(url, action === 'backup' ? request : { ...request, confirm: true }, channel);
+      const job = await current.boardJob(url, { ...request, confirm: true }, channel);
       if (ticket !== busy) return;
       if (!job?.work || job.port !== port || job.status !== status) throw Error('Unmatched job');
       const caption = join([prefix, job.work]);
@@ -373,7 +363,6 @@
         output.textContent = join([caption, outcome.message]);
         if (event.done !== true) continue;
         if (outcome.uncertain) uncertain.set(job.work, output.textContent);
-        if (action === 'backup' && event.success === true) await load('backups', ticket);
         return;
       }
       throw Error('Lost progress');
@@ -399,7 +388,7 @@
       }
       if (error?.status === 429) output.textContent = 'Request limit reached. Try again later.';
       else if (error?.status === 409) output.textContent = 'Busy or refused. Refresh before retrying.';
-      else if (jobs[action] && action !== 'backup') {
+      else if (jobs[action]) {
         output.textContent = join([device.port, 'Uncertain write. Check the board before retrying.']);
         uncertain.set(action + current.revision, output.textContent);
       } else output.textContent = 'Request failed. Refresh before retrying.';
@@ -428,7 +417,7 @@
     function reset() {
       dismiss();
       busy = null;
-      label.value = address.value = '';
+      address.value = '';
       for (const store of Object.keys(stores)) populate(store, []);
       for (const el of body.querySelectorAll('[role=status], [role=alert]')) el.textContent = '';
       identity.textContent = '';
@@ -437,7 +426,7 @@
     async function update(next) {
       if (destroyed || next.documentId !== documentId ||
           !Number.isSafeInteger(next.revision) || next.revision <= current?.revision) return;
-      if (jobs[busy?.action] && busy.action !== 'backup') {
+      if (jobs[busy?.action]) {
         uncertain.set(busy.action + current.revision, join([device.port, 'Uncertain write. Verify before retrying.']));
       }
       reset();

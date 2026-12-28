@@ -227,7 +227,11 @@
     const mode = field(form, 'Write mode');
     options(mode, Object.entries(modes));
     const tools = line(setup);
-    for (const key of ['refresh', 'chip', 'detect', 'backup', 'erase']) control(tools, key);
+    for (const key of ['refresh', 'chip', 'detect']) control(tools, key);
+    const backupLabel = add(add(tools, 'label', 'Backup label (optional)', 'fj-field'), 'input');
+    backupLabel.maxLength = 80;
+    control(tools, 'backup');
+    control(tools, 'erase');
     const detected = add(tools, 'span', 'Detected: Unknown', 'ws-secondary');
     const warning = add(setup, 'div', '', 'ws-warning');
     const bar = line(setup);
@@ -327,6 +331,7 @@
       sync();
     }
     port.onchange = () => {
+      backupLabel.value = '';
       chipRequest++;
       detected.textContent = 'Detected: Unknown';
       edit();
@@ -539,9 +544,11 @@
         case 'stop': case 'cancel': return { job, request: { port: job.request.port, work: job.id } };
         case 'backup': case 'detect': case 'erase': {
           const board = boardOf(device(portName));
-          const request = { port: portName, ...(board ? { board } : {}) };
+          const fields = { port: portName };
+          if (key === 'backup') fields.label = backupLabel.value.trim().replace(/\s+/g, ' ');
+          const request = { ...fields, ...(board ? { board } : {}) };
           if (key !== 'backup') request.confirm = true;
-          return { request: { port: portName }, board, plans: [{ kind: key, request }] };
+          return { request: fields, board, plans: [{ kind: key, request }] };
         }
         case 'chip': case 'provision': return { request: { port: portName } };
         case 'up': case 'down': return { request: { index } };
@@ -676,6 +683,7 @@
     }
 
     function populate() {
+      backupLabel.value = '';
       const chosen = devices.find(d => (d.id ?? d.port) === current.currentDevice);
       options(port, [['', 'Choose port'], ...devices.map(d => [d.port, d.port])], chosen?.port);
       detected.textContent = 'Detected: Unknown';

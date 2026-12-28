@@ -259,7 +259,7 @@ def bind(services):
         row = listed[0]
         if not flash_core.valid_sha256(row.get("sha256")):
             _refuse("No valid SHA-256 was recorded for this backup. Take a new backup.", 409)
-        return {key: row[key] for key in ("name", "size", "sha256", "chip", "flash_size",
+        return {key: row[key] for key in ("name", "label", "size", "sha256", "chip", "flash_size",
                                           "size_detected")}
 
     def build(call):
@@ -292,7 +292,10 @@ def bind(services):
         return "file:" + json.dumps(kept(call.request["name"]), sort_keys=True)
 
     def backup_target(call):
-        return "backup:" + json.dumps(saved(call.request["name"]), sort_keys=True)
+        # Subjects reach the activity log. Even the filename can contain part of the label.
+        item = saved(call.request["name"])
+        item["identity"] = _digest([item.pop("name"), item.pop("label")])
+        return "backup:" + json.dumps(item, sort_keys=True)
 
     def unchanged(call, target):
         if target not in call.subjects:
@@ -375,8 +378,8 @@ def bind(services):
 
     def backup(call):
         port, identity = reviewed(call)
-        return _started("backup", port, _post("api_backup", "/api/backup",
-                                              {"port": port, "board": identity}))
+        body = {"port": port, "board": identity, "label": call.request["label"]}
+        return _started("backup", port, _post("api_backup", "/api/backup", body))
 
     def erase(call):
         port, identity = reviewed(call)
@@ -460,11 +463,21 @@ def bind(services):
 
     def restore_words(call):
         item = _target(call, "backup")
-        return (f"Write the backup {item['name']} ({item['size']} bytes, SHA-256 "
+        row = saved(call.request["name"])
+        if _digest([row["name"], row["label"]]) != item["identity"]:
+            _refuse(CHANGED, 409)
+        label = " · " + json.dumps(row["label"], ensure_ascii=False) if row["label"] else ""
+        return (f"Write the backup {row['name']}{label} ({item['size']} bytes, SHA-256 "
                 f"{item['sha256']}, chip {item['chip'] or 'not recorded'}, "
                 f"flash {item['flash_size'] or 'not recorded'}) over everything on the board. "
                 "The app checks the file against its hash, the board's chip and its capacity "
                 "before writing, and refuses a backup that fails any of them.")
+
+    def backup_class(call):
+        label = call.request["label"]
+        if len(label) <= 80 and label.isprintable():
+            return {"WRITES"}, set()
+        return set(), set()
 
     def flash_class(call):
         request = call.request
@@ -487,6 +500,8 @@ def bind(services):
         return {"READ"}, set()
 
     builds.classify = builds_class
+    backup.classify = backup_class
+    backup.classification_error = "Use up to 80 printable characters for the backup label."
     backup.review = notes(lambda call: (
         "Read the whole flash of the board into the backup store. The board is reset into its "
         "bootloader to be read."))

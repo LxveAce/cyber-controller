@@ -56,6 +56,7 @@ class Engine(FlashEngine):
         self.hold = None
         # Set by a test: runs on the work's thread before the work holds its port.
         self.before = None
+        self.saved = threading.Event()
 
     def _note(self, work_id, same_board, *asked):
         if self.before is not None:
@@ -88,9 +89,13 @@ class Engine(FlashEngine):
 
     def backup_outcome(self, port, progress_callback=None, *, label="", baud=921600,
                        work_id="", same_board=None):
-        return self._answer(progress_callback, BackupOutcome(False),
-                            BackupOutcome(ok=True, name="new.bin", size=64), work_id, same_board,
-                            "backup", port)
+        done = BackupOutcome(ok=True, name="new.bin", size=64)
+        result = self._answer(progress_callback, BackupOutcome(False), done, work_id, same_board,
+                              "backup", port)
+        if result.ok:
+            kept_backup(result.name, label=label)
+            self.saved.set()
+        return result
 
     def restore_outcome(self, port, name, progress_callback=None, *, baud=921600, work_id="",
                         same_board=None, sha256=""):
@@ -175,11 +180,11 @@ def read_version(desk, port="USB-A"):
     return answer.json["result"]["reading"]
 
 
-def kept_backup(name="kept.bin", content=b"\x5a" * 64):
+def kept_backup(name="kept.bin", content=b"\x5a" * 64, label=""):
     path = Path(backup.folder(), name)
     path.write_bytes(content)
     backup.write_meta(str(path), chip="esp32", port="USB-A", flash_size="0x40",
-                      size_detected=True)
+                      size_detected=True, label=label)
     return path
 
 
@@ -253,7 +258,7 @@ def requests(desk=None):
     when one is given."""
     reading = {run.UPDATE: read_version(desk)} if desk else {}
     return {
-        run.BACKUP: dict(port="USB-A"),
+        run.BACKUP: dict(port="USB-A", label=""),
         run.ERASE: dict(port="USB-A"),
         run.FLASH: dict(port="USB-A", profile=MARAUDER, variant="", mode="app", preBackup=False,
                         unproven=False),
@@ -284,6 +289,36 @@ def test_production_binds_each_start_reviewed_with_the_app_classes():
     for command in (run.LOOK, run.BUILDS, run.CHIP, run.VERSION):
         assert live[command]["dangerClass"] == ["READ"]
         assert live[command]["confirmation"] == "none"
+
+
+def test_backup_label_is_optional_bounded_and_private(caplog):
+    label = "FieldSample" + "x" * 69
+    with desktop() as desk:
+        for invalid in (label + "x", "FieldSample\nchip=wrong"):
+            assert ask(desk, run.BACKUP, port="USB-A", label=invalid)().status_code == 403
+        _, _, started = reviewed(desk, run.BACKUP, port="USB-A", label=label)
+        assert started.status_code == 200
+        assert finished(desk) == [("backup", "USB-A")]
+        assert backup.known()[0]["label"] == label
+        assert "FieldSample" not in str(desk.audit.mock_calls) + caplog.text
+
+
+def test_restore_reviews_the_current_label_and_keeps_it_out_of_logs(caplog):
+    with desktop() as desk:
+        name = "esp32_OldName.bin"
+        kept_backup(name, label="FieldSample before update")
+        post = ask(desk, run.RESTORE, port="USB-A", name=name)
+        review = post().json
+        assert "FieldSample before update" in review["consequences"]
+        kept_backup(name, label="FieldSample after update")
+        assert post(review["decision"]).status_code == 403
+        assert desk.engine.asked == []
+        review, _, started = reviewed(desk, run.RESTORE, port="USB-A", name=name)
+        assert "FieldSample after update" in review["consequences"]
+        assert started.status_code == 200
+        assert finished(desk) == [("restore", "USB-A", name)]
+        assert "OldName" not in str(desk.audit.mock_calls)
+        assert "FieldSample" not in str(desk.audit.mock_calls) + caplog.text
 
 
 def test_look_lists_the_boards_the_firmware_kept_files_and_backups_and_starts_nothing():
@@ -380,7 +415,7 @@ def test_a_forged_or_replayed_start_is_refused(command):
 def test_the_job_shows_in_the_job_list_while_it_runs():
     with desktop() as desk:
         desk.engine.hold = threading.Event()
-        _, _, sent = reviewed(desk, run.BACKUP, port="USB-A")
+        _, _, sent = reviewed(desk, run.BACKUP, port="USB-A", label="")
         work = sent.json["result"]["work"]
         try:
             listed = ask(desk, "firmware-jobs.refresh")().json["result"]["ports"]
@@ -892,6 +927,9 @@ def browser():
                 peer = desk.io.test_client(desk.app, flask_test_client=desk.client,
                                            auth=data["auth"])
                 result = {}
+            elif "waitForBackup" in data:
+                desk.engine.hold.set()
+                result = desk.engine.saved.wait(10)
             elif "release" in data:
                 desk.engine.hold.set()
                 finished(desk)

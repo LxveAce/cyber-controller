@@ -153,10 +153,11 @@ def events_of(r, name):
     return [payload for event, payload in r.events if event == name]
 
 
-def kept(name="kept.bin", chip="esp32"):
+def kept(name="kept.bin", chip="esp32", label=""):
     path = Path(backup.folder(), name)
     path.write_bytes(b"\x5a" * 64)
-    backup.write_meta(str(path), chip=chip, port=PORT, flash_size="0x40", size_detected=True)
+    backup.write_meta(str(path), chip=chip, port=PORT, flash_size="0x40", size_detected=True,
+                      label=label)
     return name
 
 
@@ -477,7 +478,7 @@ def test_the_backups_are_listed_and_one_can_be_deleted(rig):
 
     assert gone.status_code == 200 and gone.get_json() == {"deleted": "a.bin"}
     assert [row["name"] for row in r.client.get("/api/backups").get_json()["backups"]] == ["b.bin"]
-    assert r.records.made == [("backup_delete", {"user": "admin", "name": "a.bin"})]
+    assert r.records.made == [("backup_delete", {"user": "admin"})]
 
 
 @pytest.mark.parametrize("name", ["no-such.bin", "a.bin.meta", "..%5Ca.bin", "a"])
@@ -612,7 +613,19 @@ def test_a_restore_that_is_meant_goes_through(rig):
         "chip": "esp32", "stopped": "",
         "wrote": True, "verified": True}
     assert r.engine.asked == [("restore", PORT, "kept.bin", 921600)]
-    assert r.records.made == [("restore", {"user": "admin", "port": PORT, "name": "kept.bin"})]
+    assert r.records.made == [("restore", {"user": "admin", "port": PORT})]
+
+
+def test_restore_keeps_labels_in_older_filenames_out_of_the_job_log(rig):
+    name = kept("esp32_FieldSample.bin", label="FieldSample")
+    words = f"Nothing was written. {name} was taken from an ESP32-S3."
+    r = rig(restore=RestoreOutcome(False, message=words, chip="esp32"))
+    r.post("/api/restore", port=PORT, name=name, confirm=True)
+    events = events_of(r, "restore_progress")
+    assert len(events) == 2
+    for event in events:
+        assert "FieldSample" not in event["message"] + event["masked"]
+        assert "ESP32-S3" in event["masked"]
 
 
 def test_a_restore_that_wrote_nothing_says_so(rig):

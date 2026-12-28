@@ -3019,14 +3019,14 @@ class FlashEngine:
         """
         return self._on_the_port(
             port, progress_callback, FlashStatus.BACKING_UP,
-            lambda: self._backup_into_the_store(port, progress_callback, label, baud),
+            lambda: self._backup_into_the_store(port, progress_callback, "", baud, label=label),
             BackupOutcome(False, busy=True, message=(
                 f"Port {port} is busy with another flash/backup/erase. No backup was made.")),
             lambda why: BackupOutcome(False, message=f"Backup failed. {why}"),
             kind="backup", work_id=work_id, same_board=same_board)
 
     def _backup_into_the_store(self, port: str, progress: ProgressCallback | None,
-                               label: str, baud: int) -> BackupOutcome:
+                               suffix: str, baud: int, *, label: str = "") -> BackupOutcome:
         on_line = _percent_adapter(progress)
 
         def ended(message: str, **what) -> BackupOutcome:
@@ -3045,7 +3045,8 @@ class FlashEngine:
         else:
             size, detected = self._assumed_4mb(on_line)
         try:
-            path = flash_backups.new_path(board.chip, label)
+            # Only an app-generated suffix belongs in a path that tools or file warnings may log.
+            path = flash_backups.new_path(board.chip, suffix)
         except OSError as refused:
             return ended("No backup was made. The store of backups could not be written to, so "
                          "the board's flash was not read. The system said: "
@@ -3081,7 +3082,7 @@ class FlashEngine:
             kept_files.secure_file(path)
             try:
                 sha = flash_backups.write_meta(path, chip=board.chip, port=port, flash_size=size,
-                                               size_detected=detected, label=label)
+                                               size_detected=detected, label=label or suffix)
             except OSError as refused:
                 # Without a record the backup can't be matched to a board for restore. Don't
                 # keep an unusable backup.

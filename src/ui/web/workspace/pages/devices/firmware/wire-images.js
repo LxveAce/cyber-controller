@@ -130,8 +130,8 @@ WorkspaceRoutes.registerExtension("firmware", "wire-images", (root, context) => 
       add(select, "option", "Choose a backup").value = "";
       for (const [index, row] of rows.entries()) {
         const time = row.taken?.replace(/(....)(..)(..)_(..)(..)(..)/, "$1-$2-$3 $4:$5:$6");
-        const text = [time || "Time unknown", row.size + " bytes",
-          row.detected === true ? "Detected size" : "Size unverified"].join(" · ");
+        const text = [row.label, time || "Time unknown", row.size + " bytes",
+          row.detected === true ? "Detected size" : "Size unverified"].filter(Boolean).join(" · ");
         add(select, "option", "#" + (index + 1) + "  " + text).value = row.key;
       }
       select.disabled = !rows.length;

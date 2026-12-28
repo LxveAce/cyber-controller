@@ -160,7 +160,7 @@ def bind(services):
         choices = _backups(call)
         if call.command["id"] == LIST:
             return dict(kind="backup-list", backups=[
-                dict(key=key, size=row["size"], detected=row["size_detected"],
+                dict(key=key, label=row["label"], size=row["size"], detected=row["size_detected"],
                      taken=row["taken"] if re.fullmatch(r"\d{8}_\d{6}", row["taken"]) else None)
                 for key, row in choices.items()
             ])

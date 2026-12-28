@@ -51,7 +51,7 @@ def opened(root):
     saved.write_bytes(DATA)
     meta = saved.with_suffix(".bin.meta")
     meta.write_text("chip=sample\ntimestamp=20261005_120000\nport=private-port\n"
-                    "label=private-label\nsize_detected=False\nsha256=" + sha256(DATA).hexdigest(),
+                    "label=Before update\nsize_detected=False\nsha256=" + sha256(DATA).hexdigest(),
                     encoding="utf-8")
     own = root / "firmware-files" / "display.bin"
     own.write_bytes(DATA)
@@ -100,6 +100,7 @@ def rows(desk):
 
 def test_roles_scope_and_keys(desk):
     saved, own = rows(desk)
+    assert "Before update" in saved["found"]
     assert "private" not in str(saved) and "incomplete" in str(saved)
     assert own["item"] == desk.own.name and own["size"] == len(DATA)
     assert read(desk.bench, saved["check"])["status"] == "ok"

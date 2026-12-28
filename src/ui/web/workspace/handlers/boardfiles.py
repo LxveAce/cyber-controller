@@ -237,6 +237,8 @@ def _shown(entry, row, operator):
     if saved:
         found = {True: "Capacity detected", False: "Estimated capacity. This copy may be incomplete.",
                  None: "Capacity detection unknown"}[row["size_detected"]]
+        if row["label"]:
+            found = _clean(row["label"]) + " · " + found
     elif found == "a file that cannot be read":
         found = "Cannot read this file."
     return Stored(entry.key.split(".")[0], entry.item, "Backup" if saved else "Own",

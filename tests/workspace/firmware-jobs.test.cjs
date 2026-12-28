@@ -327,11 +327,13 @@ test('offline shell reviews, keyboard, ordered queue, interrupted progress and o
       assert.equal((await calls()).length, 6);
       await pane.getByRole('combobox', { name: 'Port', exact: true }).selectOption('USB A');
       for (const name of [/^Erase Flash/, /^Detect board/, /^Backup/]) {
+        if (name.test('Backup')) await pane.getByLabel('Backup label').fill('Before update');
         await button(name).click();
         await accept();
         const [url, body] = (await calls()).at(-1);
         assert.ok(['/api/erase', '/api/board/cyd', '/api/backup'].includes(url), url);
         assert.equal(body.board, 'board on USB A', url);
+        if (url === '/api/backup') assert.equal(body.label, 'Before update');
       }
       await page.evaluate(() => change({ role: 'viewer' }));
       assert.match(await pane.innerText(), /Access denied/);
