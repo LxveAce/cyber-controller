@@ -1041,6 +1041,10 @@
     };
     const releases = ["pointerup", "pointercancel", "keyup"];
     for (const type of releases) doc.addEventListener(type, released, true);
+    // A press let go in another window reports no release here. Capturing would also hear each
+    // control's own blur.
+    const abandoned = () => { if (hold) holdTasks(0); };
+    doc.defaultView.addEventListener("blur", abandoned);
     panes.tasks.addEventListener("click", event => {
       if (event.detail && control(event) !== pressed) {
         event.preventDefault();
@@ -1094,6 +1098,13 @@
 
     function setStatus(next) {
       const changed = status?.instance !== next.instance || status.revision !== next.revision;
+      // A press keeps no port, run or Stop in front of someone who is no longer the operator. Their
+      // status can share the operator's revision.
+      const withheld = !!hold && next.operator !== true;
+      if (withheld) {
+        clearTimeout(hold);
+        hold = 0;
+      }
       // Another run of the app never received the stops this page sent.
       if (status?.instance !== next.instance) {
         stops.clear();
@@ -1110,7 +1121,7 @@
           if (line) line.textContent = "";
         }
       }
-      summaries(changed);
+      summaries(changed || withheld);
       return true;
     }
 
@@ -1261,6 +1272,7 @@
         notices.unsubscribe?.();
         doc.removeEventListener("openDock", openDock);
         for (const type of releases) doc.removeEventListener(type, released, true);
+        doc.defaultView.removeEventListener("blur", abandoned);
         terminalPane.invalidate();
         terminalPane.destroy?.();
         shell.remove();

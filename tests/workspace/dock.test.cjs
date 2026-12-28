@@ -445,7 +445,7 @@ test("a Stop drawn for a task that a whole list showed gone sends nothing", asyn
     let revision = 0;
     const list = (value, {instance = "test", ...fields} = {}) => {
       const at = Date.now() / 1000;
-      dock.setStatus({instance, at, revision: ++revision,
+      dock.setStatus({instance, at, revision: ++revision, operator: true,
         jobs: {at, good_for: 30, complete: true, value, ...fields}});
     };
     const button = () => pane.querySelector("button");
@@ -497,28 +497,30 @@ test("a Stop drawn for a task that a whole list showed gone sends nothing", asyn
     "a list that is not whole": passed, "the same task": passed});
 });
 
+// Each way to press a control. Each gives the release of the press it began.
+const pressing = (page, touch) => ({
+  async mouse(target) {
+    await target.hover();
+    await page.mouse.down();
+    return () => page.mouse.up();
+  },
+  async space(target) {
+    await target.focus();
+    await page.keyboard.down("Space");
+    return () => page.keyboard.up("Space");
+  },
+  async finger(target) {
+    await touch.down(target);
+    return touch.up;
+  },
+});
+
 // Each press is held past the time a list used to wait, while only the other survey changes.
 test("a slow press still stops its own survey when another one changes", async t => {
   const wifi = run => "Wi-Fi survey " + run;
   const {page, pane, arrives, show, stopped, finger, errors} =
     await tasksPage(t, {rows: [scan, scan], surveys: []});
-  const touch = await finger();
-  const presses = {
-    async mouse(target) {
-      await target.hover();
-      await page.mouse.down();
-      return () => page.mouse.up();
-    },
-    async space(target) {
-      await target.focus();
-      await page.keyboard.down("Space");
-      return () => page.keyboard.up("Space");
-    },
-    async finger(target) {
-      await touch.down(target);
-      return touch.up;
-    },
-  };
+  const presses = pressing(page, await finger());
   const got = {};
   for (const [name, press] of Object.entries(presses)) {
     for (const [change, others] of Object.entries({
@@ -541,6 +543,40 @@ test("a slow press still stops its own survey when another one changes", async t
   assert.deepEqual(errors, []);
 });
 
+test("a held press keeps no port, run or Stop on the list once operator access is lost", async t => {
+  const wifi = "Wi-Fi survey " + first;
+  const {page, pane, show, stopped, settled, finger, errors} = await tasksPage(t,
+    {rows: [backup, scan], surveys: surveys.slice(0, 1)});
+  for (const press of Object.values(pressing(page, await finger()))) {
+    await show({role: "operator"}, ["Backup of COM5", wifi]);
+    const release = await press(pane.getByRole("button", {name: "Stop " + wifi, exact: true}));
+    await show({role: "viewer"}, ["Backup", "Wi-Fi survey"]);
+    assert.equal(await pane.getByRole("button").count(), 0);
+    assert.doesNotMatch(await pane.innerHTML(), /COM5|ab12/);
+    await release();
+    await settled();
+  }
+  assert.deepEqual(stopped(), []);
+  assert.deepEqual(errors, []);
+});
+
+test("a press left behind in another window does not keep the list waiting", async t => {
+  const wifi = run => "Wi-Fi survey " + run;
+  const {page, pane, show, stopped, finger, errors} = await tasksPage(t,
+    {rows: [scan, scan], surveys: []});
+  const {mouse, space} = pressing(page, await finger());
+  for (const press of [mouse, space]) {
+    await show({role: "operator", surveys: surveys.slice(0, 2)}, [wifi(first), wifi(second)]);
+    await press(pane.getByRole("button", {name: "Stop " + wifi(second), exact: true}));
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    await show({surveys: surveys.slice(1, 2)}, [wifi(second), "Scan"]);
+    await show({role: "viewer"}, ["Wi-Fi survey", "Scan"]);
+    assert.doesNotMatch(await pane.innerHTML(), /ab12/);
+  }
+  assert.deepEqual(stopped(), []);
+  assert.deepEqual(errors, []);
+});
+
 test("the list waits for a press only as long as a reading is good for", async t => {
   const {page} = await tasksPage(t, {rows: [], surveys: []});
   const drawn = await page.evaluate(async () => {
@@ -551,7 +587,7 @@ test("the list waits for a press only as long as a reading is good for", async t
     let revision = 0;
     const list = label => {
       const at = Date.now() / 1000;
-      dock.setStatus({instance: "test", at, revision: ++revision, jobs: {at, good_for: 2, complete: true,
+      dock.setStatus({instance: "test", at, revision: ++revision, operator: true, jobs: {at, good_for: 2, complete: true,
         value: [{kind: "scan", label, stop: {id: "halt", request: {runId: label}}}]}});
     };
     const seen = [];
