@@ -784,8 +784,9 @@ def test_taking_a_name_back_while_a_stop_waits_names_what_it_was_pressed_under(
         done = page.send(row(page, name="open")["takeBack"])
         assert done.state == "done", done
         assert (PICKED + "the stop line of Ghost ESP if that is before the choice is taken back. "
-                "After, the stop line of the name that came back; if none came back or it has "
-                "none, the stop line of Ghost ESP, the name the stop was pressed under. " + UNSENT
+                "After: nothing if lxvenode came back, a node's port. Otherwise the stop line of "
+                "the name that came back; if none came back or it has none, the stop line of "
+                "Ghost ESP, the name the stop was pressed under. " + UNSENT
                 ) in done.review
         for words in (done.review, done.result["words"]):
             assert "It goes out when the port is free" not in words
@@ -798,6 +799,19 @@ def test_taking_a_name_back_while_a_stop_waits_names_what_it_was_pressed_under(
         assert foretold == (sends, (line.strip(),))
     assert conn.written == [line]
     assert desk.manager.owed_stops()[0]["firmware"] == sends
+
+
+def test_taking_a_name_back_from_a_node_says_that_a_waiting_stop_sends_nothing(desk):
+    conn = desk.plug(board=Silent(), firmware="lxvenode")
+    assert desk.manager.set_firmware("COM7", "marauder", forced=True)
+    with owed(desk):
+        page = desk.page()
+        done = page.send(row(page, name="open")["takeBack"])
+        assert done.state == "done", done
+        assert "After: nothing if lxvenode came back, a node's port." in done.review
+        assert done.result["words"].endswith("nothing will be sent.")
+        assert desk.manager.get_device("COM7").firmware == "lxvenode"
+    assert conn.written == []
 
 
 def test_a_stop_that_waited_for_a_board_that_left_was_promised_nowhere(desk):

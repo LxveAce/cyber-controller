@@ -7,6 +7,7 @@ import pytest
 from src.core import broadcast
 from src.core.broadcast import BroadcastEngine, BroadcastVerb, waiting_stop_sends
 from src.core.device_manager import Origin
+from src.protocols import PROTOCOLS
 from tests.test_broadcast import _Bus, joined_to_the_end  # noqa: F401
 from tests.test_firmware_choice_stop_lock import LineBoard
 from tests.test_target_action_run import Bench
@@ -52,6 +53,27 @@ def test_a_name_does_not_cut_a_waiting_stop_between_its_lines(monkeypatch, joine
     assert (stop["state"], stop["firmware"], stop["written"], stop["of"]) == (
         "sent", "lxveos", 3, 3)
     assert bench.dm.set_firmware(PORT, "marauder", forced=True)
+
+
+@pytest.mark.parametrize("pressed", ["marauder", "ghost-esp"])
+def test_a_waiting_stop_has_its_own_lines_those_of_the_press_or_none(
+        monkeypatch, joined_to_the_end, pressed):  # noqa: F811
+    """The older page and the review of a removal tell a person these three cases and no other."""
+    own = {"marauder": ("stopscan",), "ghost-esp": ("stop",), "bw16": ("AT+STOP",),
+           "flipper": ("\x03" * 3,), "lxveos": ("evilportal stop", "badble stop", "disarm"),
+           "quartermaster-node": ("#STOP",)}
+    bench = Bench(monkeypatch)
+    bench.plug(PORT, pressed, board=LineBoard(PORT), known=False)
+    engine = BroadcastEngine(bench.dm, _Bus(), answer_seconds=0)
+    monkeypatch.setattr(broadcast, "WAIT_SECONDS", 0.0)
+    with bench.dm.hold(PORT, bench.dm.bind(PORT)):
+        engine.dispatch(engine.plan(BroadcastVerb.STOP_ALL), origin=Origin.PERSON)
+        found = {name: waiting_stop_sends(bench.dm, PORT, name)
+                 for name in (*PROTOCOLS, "", "never-heard-of")}
+    assert found.pop("lxvenode") == (pressed, ())
+    assert {name: found.pop(name) for name in own} == {
+        name: (name, lines) for name, lines in own.items()}
+    assert set(found.values()) == {(pressed, own[pressed])}
 
 
 @pytest.mark.parametrize("before, after, forced, wire, whose", [

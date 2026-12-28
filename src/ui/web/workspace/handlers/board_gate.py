@@ -537,9 +537,10 @@ def _take_back_review(call, request):
     waiting = ""
     if now and asked:
         waiting = (f"{_picked_at_the_send(port)} {_stop_line_of(now)} if that is before the choice "
-                   "is taken back. After, the stop line of the name that came back; if none came "
-                   f"back or it has none, {_stop_line_of(asked)}, the name the stop was pressed "
-                   f"under. {WAITING_UNSENT}\n")
+                   "is taken back. After: nothing if lxvenode came back, a node's port. Otherwise "
+                   "the stop line of the name that came back; if none came back or it has none, "
+                   f"{_stop_line_of(asked)}, the name the stop was pressed under. "
+                   f"{WAITING_UNSENT}\n")
     return ("The name from before comes back if this is still the same connection. Otherwise the "
             f"board has no name, and STOP ALL skips it.\n{waiting}It may restart the board.")
 
