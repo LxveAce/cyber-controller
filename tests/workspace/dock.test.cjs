@@ -457,7 +457,18 @@ test("a Stop drawn for a task that a whole list showed gone sends nothing", asyn
       "ended, then another": () => { down(); list([]); list(partner); },
       "press begun on the row of one that ended": () => { down(); list([]); down(); list(partner); },
       "another run of the app": () => { down(); list(partner, {instance: "later"}); },
-      "still held once the rows draw again": async () => { down(); list([]); list(partner); await free(); },
+      "released, and the rows drawn again": async () => {
+        down();
+        list([]);
+        list(partner);
+        root.dispatchEvent(new PointerEvent("pointerup", {bubbles: true}));
+        await free();
+      },
+      "a button that a repaint took off the page": async () => {
+        list([...partner, {kind: "scan", label: "Scan"}]);
+        list([]);
+        list(partner);
+      },
       "a list that is not whole": () => { down(); list([], {complete: false}); list(partner); },
       "the same task": () => { down(); list(partner); },
     };
@@ -481,8 +492,84 @@ test("a Stop drawn for a task that a whole list showed gone sends nothing", asyn
   const [refused, passed] = [[[0, 1], [0, 1]], [[1, 1], [1, 1]]];
   assert.deepEqual(sent, {
     "ended, then another": refused, "press begun on the row of one that ended": refused,
-    "another run of the app": refused, "still held once the rows draw again": refused,
+    "another run of the app": refused, "released, and the rows drawn again": refused,
+    "a button that a repaint took off the page": refused,
     "a list that is not whole": passed, "the same task": passed});
+});
+
+// Each press is held past the time a list used to wait, while only the other survey changes.
+test("a slow press still stops its own survey when another one changes", async t => {
+  const wifi = run => "Wi-Fi survey " + run;
+  const {page, pane, arrives, show, stopped, finger, errors} =
+    await tasksPage(t, {rows: [scan, scan], surveys: []});
+  const touch = await finger();
+  const presses = {
+    async mouse(target) {
+      await target.hover();
+      await page.mouse.down();
+      return () => page.mouse.up();
+    },
+    async space(target) {
+      await target.focus();
+      await page.keyboard.down("Space");
+      return () => page.keyboard.up("Space");
+    },
+    async finger(target) {
+      await touch.down(target);
+      return touch.up;
+    },
+  };
+  const got = {};
+  for (const [name, press] of Object.entries(presses)) {
+    for (const [change, others] of Object.entries({
+      none: [[second, "wifi"]], replaced: [[third, "bluetooth"]], ended: [],
+    })) {
+      // The other survey is above the pressed one, so its row would move were the list drawn.
+      await show({surveys: [[second, "wifi"], [first, "wifi"]]}, [wifi(second), wifi(first)]);
+      const before = stopped().length;
+      const release = await press(pane.getByRole("button", {name: "Stop " + wifi(first), exact: true}));
+      await arrives({surveys: [...others, [first, "wifi"]]});
+      await page.waitForTimeout(1250);
+      await release();
+      await show({}, change === "none" ? [wifi(second), wifi(first)]
+        : change === "ended" ? [wifi(first), "Scan"] : ["Bluetooth survey " + third, wifi(first)]);
+      got[name + " " + change] = stopped().slice(before);
+    }
+  }
+  const own = [["wifi.stop", {runId: first}]];
+  assert.deepEqual(got, Object.fromEntries(Object.keys(got).map(name => [name, own])));
+  assert.deepEqual(errors, []);
+});
+
+test("the list waits for a press only as long as a reading is good for", async t => {
+  const {page} = await tasksPage(t, {rows: [], surveys: []});
+  const drawn = await page.evaluate(async () => {
+    const root = document.createElement("div");
+    document.body.append(root);
+    const dock = CCDock.mount(root, {documentId: "probe", revision: 1, bindings: [],
+      registry: {commands: [{id: "halt", dangerClass: ["STOP"]}], reason: () => null}});
+    let revision = 0;
+    const list = label => {
+      const at = Date.now() / 1000;
+      dock.setStatus({instance: "test", at, revision: ++revision, jobs: {at, good_for: 2, complete: true,
+        value: [{kind: "scan", label, stop: {id: "halt", request: {runId: label}}}]}});
+    };
+    const seen = [];
+    const wait = async ms => {
+      await new Promise(resolve => setTimeout(resolve, ms));
+      seen.push(root.querySelector("strong")?.textContent);
+    };
+    list("one");
+    // No release ever comes.
+    root.querySelector("strong + span + button").dispatchEvent(new PointerEvent("pointerdown", {bubbles: true}));
+    await wait(1000);
+    list("two");
+    await wait(300);
+    await wait(1200);
+    dock.destroy();
+    return seen;
+  });
+  assert.deepEqual(drawn, ["one", "one", "two"]);
 });
 
 test("a click on another control than the press began on does nothing", async t => {

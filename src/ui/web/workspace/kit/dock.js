@@ -1008,10 +1008,12 @@
     let drawn;
     let hold;
     let pressed;
+    let pointer;
     const control = event => event.target.closest("a, button");
 
-    // A touch's click is a later event and lands on whatever is under the finger by then. The
-    // rows wait for it, and a click on another control than the press began on does nothing.
+    // A press whose control is replaced before its release gives no click, and a touch's click is
+    // a later event than its release. The rows wait for both, and a click on another control than
+    // the press began on does nothing.
     function holdTasks(delay) {
       clearTimeout(hold);
       hold = setTimeout(() => {
@@ -1019,10 +1021,26 @@
         summaries();
       }, delay);
     }
+    // The browser may never report a release, so the rows wait no longer than a reading is good
+    // for.
+    const holdPress = () => holdTasks(status.jobs.good_for * 1000);
     panes.tasks.addEventListener("pointerdown", event => {
       pressed = control(event);
-      if (pressed) holdTasks(1000);
+      pointer = event.pointerId;
+      if (pressed) holdPress();
     });
+    panes.tasks.addEventListener("keydown", event => {
+      if (event.key === " " && !event.repeat && control(event)) holdPress();
+    });
+    // The release can land outside the pane.
+    const released = event => {
+      if (!hold) return;
+      if (event.type === "keyup") {
+        if (event.key === " ") holdTasks(0);
+      } else if (event.pointerId === pointer) holdTasks(1000);
+    };
+    const releases = ["pointerup", "pointercancel", "keyup"];
+    for (const type of releases) doc.addEventListener(type, released, true);
     panes.tasks.addEventListener("click", event => {
       if (event.detail && control(event) !== pressed) {
         event.preventDefault();
@@ -1055,7 +1073,8 @@
           if (!stop) continue;
           const key = stopKey(stop);
           if (stoppable) {
-            button(row, "Stop " + task.label, () => {
+            const stopButton = button(row, "Stop " + task.label, () => {
+              if (!stopButton.isConnected) return;
               const listed = doc.defaultView.WorkspaceFrame.current(status.jobs, Date.now())
                 ?.some(item => item.stop && stopKey(item.stop) === key);
               if (listed && !gone.has(key) && canStop(stop)) pressStop(stop);
@@ -1241,6 +1260,7 @@
         clearTimeout(hold);
         notices.unsubscribe?.();
         doc.removeEventListener("openDock", openDock);
+        for (const type of releases) doc.removeEventListener(type, released, true);
         terminalPane.invalidate();
         terminalPane.destroy?.();
         shell.remove();
