@@ -1,6 +1,7 @@
 """Follow the claim and the recording independently across Listen documents."""
 
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from threading import Event
 from unittest.mock import patch
@@ -8,6 +9,8 @@ from unittest.mock import patch
 import pytest
 
 from src.core.sdr import calibration, runner
+from src.core.sdr.store import JobStore
+from src.ui.web.workspace.handlers import listen_watch
 from tests.workspace.test_dispatch import bootstrap
 from tests.workspace.test_finish_retune import HZ, hold, record
 from tests.workspace.test_parity_audio_recording import desktop
@@ -155,7 +158,66 @@ def test_bound_both_lists_and_keep_manual_follow():
         result = watch(desk)
         assert len(result["runs"]) == len(result["changes"]["targets"]) == 500
         assert result["withheld"] == 1 and "omitted" in result["says"]
+        assert not result["changes"]["complete"]
         assert result["observationsWithheld"] == 49600
         assert len(result["observations"]) == 500
         assert desk.decoder.records.call_count == 5
         assert desk.send("listen.follow", dict(runId=jobs[-1].id, decoder=True)).status_code == 200
+
+
+def test_unreadable_history_does_not_change_receiver_ownership(tmp_path):
+    with radios() as desk:
+        job = replace(desk.decoder.job.return_value, id="a" * 32, receiver_id="rtlsdr:other",
+                      state="ended", ended_at=105)
+        desk.decoder.jobs.return_value = [job]
+        store = JobStore(tmp_path)
+        desk.decoder.records.side_effect = lambda _, cursor, limit: store.records(job, cursor, limit)
+        current = watch(desk)
+        assert current["runs"][0]["release"] == "released"
+        assert current["changes"]["complete"]
+        assert current["observationsWithheld"] == 1
+        assert "decoder observations" in current["says"].lower()
+        assert "Receiver status unavailable" not in current["says"]
+        desk.decoder.records.side_effect = None
+        desk.decoder.records.return_value.rows.clear()
+        short = watch(desk)
+        assert short["changes"]["complete"] and short["observationsWithheld"] == 1
+        assert "decoder observations" in short["says"].lower()
+
+
+@pytest.mark.parametrize("source", ["audio", "jobs", "observations"])
+def test_read_fault_is_logged_once_without_exception_text_and_resets(caplog, source):
+    with radios() as desk:
+        job = replace(desk.decoder.job.return_value, state="ended", ended_at=105)
+        desk.decoder.jobs.return_value = [job]
+        read = {"audio": desk.audio.snapshots, "jobs": desk.decoder.jobs,
+                "observations": desk.decoder.records}[source]
+        good = read.side_effect
+
+        def broken(*args):
+            raise FileNotFoundError("private-account/records.jsonl")
+
+        def reports():
+            return [entry for entry in caplog.records if entry.name == listen_watch.__name__]
+
+        for count in (1, 2):
+            read.side_effect = broken
+            for _ in range(2):
+                result = watch(desk)
+                assert "unavailable" in result["says"]
+            assert len(reports()) == count
+            report = reports()[-1]
+            assert report.exc_info is None
+            assert "FileNotFoundError" in report.getMessage()
+            assert "private-account" not in report.getMessage()
+            if count == 1:
+                read.side_effect = good
+                assert watch(desk)["observations"]
+                desk.decoder.jobs.return_value = [replace(job, records=2)]
+
+
+def test_update_time_has_whole_seconds_in_utc():
+    with radios() as desk:
+        result = watch(desk)
+        stamp = datetime.fromtimestamp(result["asOf"], UTC)
+        assert result["updated"] == stamp.strftime("%Y-%m-%d %H:%M:%S")

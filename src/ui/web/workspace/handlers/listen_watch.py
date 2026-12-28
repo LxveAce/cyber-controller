@@ -1,8 +1,8 @@
 """Read receiver ownership and the most recent take without starting any services."""
 
 import logging
-import time
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from itertools import count
 from threading import Lock
 from typing import Annotated
@@ -10,6 +10,7 @@ from typing import Annotated
 from src.core.redaction import Known, redact
 
 from ..kit.commands import Named, Need, Panel, Refused, Reply, Shown
+from ..kit.failure_text import where
 from .wire_listen_live import _key, _observation, audio_state, decoder_release
 
 panel = Panel("listen", "receiver-watch", "Receiver and recording", above="wire-listen-live")
@@ -105,16 +106,30 @@ class Watch:
     withheld: int
     observations_withheld: int
     ended_dropped: int
-    as_of: Annotated[float, Shown(unit="s", label="Updated (UTC)")]
+    as_of: Annotated[float, Shown(hidden=True)]
+    updated: Annotated[str, Shown(label="Updated (UTC)")]
 
 
 class Readings:
     def __init__(self):
         self.sequence = count(1)
         self.pages = {}
+        self.faults = {}
+        self.last_report = 0
         self.lock = Lock()
 
-    def observations(self, decoder, jobs):
+    def report(self, sequence, faults):
+        # A slower poll must not reopen a fault or clear one seen by a newer poll.
+        with self.lock:
+            if sequence <= self.last_report:
+                return
+            self.last_report = sequence
+            previous, self.faults = self.faults, faults
+        for key, location in faults.items():
+            if previous.get(key) != location:
+                logger.error("Could not read %s.\n%s", key[0], location)
+
+    def observations(self, decoder, jobs, faults):
         rows = []
         missing = False
         with self.lock:
@@ -135,8 +150,8 @@ class Readings:
                     else:
                         missing = True
                     rows.extend(window[:LIMIT - len(rows)])
-                except (OSError, ValueError, KeyError, RuntimeError):
-                    logger.exception("Could not read decoder observations")
+                except (OSError, ValueError, KeyError, RuntimeError) as error:
+                    faults["decoder observations", job.id] = where(error)
                     missing = True
             self.pages = keep
         return rows, missing
@@ -182,6 +197,7 @@ def watch(call, request: Empty) -> Reply[Watch]:
     cache = vars(field).setdefault("_listen_readings", Readings())
     sequence = next(cache.sequence)
     failed = set()
+    faults = {}
 
     def loaded(name):
         try:
@@ -199,8 +215,8 @@ def watch(call, request: Empty) -> Reply[Watch]:
             dropped = audio.ended_dropped()
             for snap in snapshots:
                 candidates.append((snap.ended_at, _audio(owner, snap), snap))
-        except (RuntimeError, OSError, ValueError):
-            logger.exception("Could not read audio sessions")
+        except (RuntimeError, OSError, ValueError) as error:
+            faults["audio sessions", None] = where(error)
             failed.add("listen")
     if decoder:
         try:
@@ -219,32 +235,37 @@ def watch(call, request: Empty) -> Reply[Watch]:
             ended.sort(key=lambda item: (-item[0], item[1].id))
             for at, job, release in ended[:4]:
                 candidates.append((at, _decoder(job, release), job))
-        except (RuntimeError, OSError, ValueError):
-            logger.exception("Could not read decoder jobs")
+        except (RuntimeError, OSError, ValueError) as error:
+            faults["decoder jobs", None] = where(error)
             failed.add("sdr")
-    if (failed and not candidates and (not audio or "listen" in failed)
-            and (not decoder or "sdr" in failed)):
-        raise Refused("unavailable", UNAVAILABLE)
     candidates.sort(key=lambda item: (item[0] is not None, -(item[0] or 0), item[1].run_id))
     shown = candidates[:LIMIT]
     targets = [target for _, target, _ in shown]
     rows = [_row(target, source) for _, target, source in shown]
     jobs = [source for _, target, source in shown if target.decoder]
-    observations, missing = cache.observations(decoder, jobs)
+    observations, missing = cache.observations(decoder, jobs, faults)
+    cache.report(sequence, faults)
+    if (failed and not candidates and (not audio or "listen" in failed)
+            and (not decoder or "sdr" in failed)):
+        raise Refused("unavailable", UNAVAILABLE)
     wanted = sum(min(source.records, 100) for _, target, source in candidates if target.decoder)
     withheld = len(candidates) - len(rows)
     busy = any(at is None for at, _, _ in candidates)
     notes = []
-    uncertain = failed or missing or any(target.release == "unknown" for target in targets)
+    uncertain = failed or any(target.release == "unknown" for target in targets)
     if uncertain:
         notes.append(UNAVAILABLE)
     elif not busy:
         notes.append("No receiver running. Choose one to start or open a saved recording.")
     if withheld:
         notes.append("Some runs are omitted. Check receiver status.")
+    if missing:
+        notes.append("Some decoder observations are unavailable.")
     if dropped:
         notes.append(f"{dropped} earlier results no longer shown. Refresh audio files or show gap logs.")
     changes = Changes(sequence, targets, not (uncertain or withheld))
+    now = datetime.now(UTC)
     return Reply(Watch(" ".join(notes), rows, observations, changes, withheld,
-                       wanted - len(observations), dropped, time.time()),
+                       wanted - len(observations), dropped, now.timestamp(),
+                       now.strftime("%Y-%m-%d %H:%M:%S")),
                  again=1 if busy else 2, expires=5)
