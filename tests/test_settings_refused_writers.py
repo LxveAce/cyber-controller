@@ -203,12 +203,12 @@ def test_board_add_retries_a_single_refused_read(web, cold):
     assert [row["name"] for row in on_disk()["scanners"]["nodes"]] == ["one", "two"]
 
 
-def test_board_add_does_not_restore_boards_removed_by_reset(web, cold):
+def test_board_add_retains_boards_kept_by_reset(web, cold):
     boards = registry.build(web.field)
     settings.reset_settings()
     boards.save(SECOND, name="two", ble=False, led=None)
-    assert [row["name"] for row in on_disk()["scanners"]["nodes"]] == ["two"]
-    assert [node.id for node in boards.saved()] == [SECOND]
+    assert [row["name"] for row in on_disk()["scanners"]["nodes"]] == ["one", "two"]
+    assert [node.id for node in boards.saved()] == [BOARD["id"], SECOND]
 
 
 @pytest.mark.parametrize("writer", ["add", "remove", "hub", "lists", "clip", "audio", "receiver",

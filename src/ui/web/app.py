@@ -2660,15 +2660,23 @@ def create_app(
         if data.get("reset") is True:
             local_request("Settings are reset")
             try:
-                committed, removed, removed_more = app_settings.reset_settings()
-            except Exception:
-                log.exception("settings reset failed")
+                with app_settings._WRITE_LOCK:
+                    committed, removed, removed_more = app_settings.reset_settings()
+                    body = _with_problem({"ok": True, "reset": True, "removed": removed,
+                                          "removed_more": removed_more},
+                                         view=committed, changed=True, recovery=True)
+                    if body.get("run_only"):
+                        body["message"] = "Reset for this run only. Saved settings could not be read."
+            except app_settings.SettingsHeld:
+                return jsonify(ok=False, error=app_settings.RESET_HELD), 409
+            except app_settings.ResetFailed:
                 return jsonify({"ok": False, "errors": ["write_failed"]}), 500
+            except Exception:
+                app.extensions["cc_machine"].follow_checks()
+                return jsonify(ok=False, error=app_settings.RESET_UNCERTAIN), 500
             app.extensions["cc_machine"].follow_checks()
             _audit("web_settings_reset")
-            return jsonify(_with_problem({"ok": True, "reset": True,
-                                          "removed": removed, "removed_more": removed_more},
-                                         view=committed, changed=True, recovery=True))
+            return jsonify(body)
 
         from src.core.firmware_vault import vault_dir_problem
 

@@ -161,13 +161,12 @@ def test_settings_reset_reports_changed_names_without_saved_values(_isolate):
                               headers={"X-CSRF-Token": "tok"})
     assert response.status_code == 200
     body = response.get_json()
-    assert set(body["removed"]) == {
-        "uploads.wigle_token", "uploads.wdgwars_token", "ruview.url", "ruview.token",
-        "recon.nmap_path", "future.token", "future.also_key", "serial.default_baud"}
+    assert body["removed"] == ["serial.default_baud"]
     assert body["removed_more"] == 0
     for value in saved_values:
         assert value not in response.get_data(as_text=True)
-    assert "future" not in app_settings.load_settings()
+    assert app_settings.load_settings()["future"] == {
+        "token": saved_values[5], "also_key": saved_values[6]}
 
 
 def test_settings_reset_from_defaults_reports_no_removed_fields(_isolate):
@@ -178,15 +177,16 @@ def test_settings_reset_from_defaults_reports_no_removed_fields(_isolate):
     assert response.get_json()["removed_more"] == 0
 
 
-def test_settings_reset_bounds_extra_names(_isolate):
+def test_settings_reset_keeps_extra_names_private(_isolate):
     extra = {f"field_{i:03d}_" + "x" * 90: i for i in range(70)}
     app_settings.save_settings({"future": extra})
     response = _client().post("/api/settings", json={"reset": True},
                               headers={"X-CSRF-Token": "tok"})
     assert response.status_code == 200
-    assert len(response.get_json()["removed"]) == 64
-    assert all(len(name) <= 80 for name in response.get_json()["removed"])
-    assert response.get_json()["removed_more"] == 6
+    assert response.get_json()["removed"] == []
+    assert response.get_json()["removed_more"] == 0
+    assert "field_" not in response.get_data(as_text=True)
+    assert app_settings.load_settings()["future"] == extra
 
 
 def test_depth_defaults_to_pro_and_is_saved_through_settings(_isolate):

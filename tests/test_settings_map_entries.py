@@ -30,13 +30,14 @@ def test_broken_json_is_kept_byte_for_byte_before_the_next_save(store):
     assert settings.recovery_outcome()["state"] == "saved"
 
 
-def test_held_reset_survives_another_edit(store):
+def test_held_reset_expires_on_recovery_but_a_later_edit_survives(store):
     settings.patch_map_entry("sdr", "program_paths", "old", "one")
     with patch.object(settings, "open", create=True, side_effect=PermissionError("busy")):
         settings.reset_settings()
         settings.patch_map_entry("sdr", "program_paths", "after", "two")
+    assert settings.load_settings()["sdr"]["program_paths"] == {"old": "one", "after": "two"}
     settings.patch_settings({})
-    assert json.loads(store.read_bytes())["sdr"]["program_paths"] == {"after": "two"}
+    assert json.loads(store.read_bytes())["sdr"]["program_paths"] == {"old": "one", "after": "two"}
 
 
 def test_held_entry_joins_an_external_edit(store):

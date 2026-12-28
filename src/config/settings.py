@@ -11,7 +11,7 @@ import os
 import stat
 import threading
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from pathlib import Path
@@ -121,9 +121,10 @@ _WRITTEN: set[Path] = set()
 def _not_to_write(settings_file: Path, refused: OSError) -> None:
     """Note that the system refused the settings file, so nothing is written over it and what is
     set from now on is kept in memory until the app closes."""
-    _NOT_TO_WRITE[settings_file] = refused.strerror or str(refused)
+    reason = os.strerror(refused.errno) if refused.errno else "File unavailable"
+    _NOT_TO_WRITE[settings_file] = reason
     log.warning("settings.json could not be opened (%s). It is not written over, and what is "
-                "set now holds until the app closes.", refused)
+                "set now holds until the app closes.", reason)
 
 
 def _read_saved(settings_file: Path, *, record_refusal: bool = True) -> Any:
@@ -196,12 +197,12 @@ def _digest(value: Any) -> bytes:
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).digest()
 
 
-def _with_edits(settings_file: Path) -> dict[str, Any]:
+def _with_edits(settings_file: Path, *, preserve_saved: bool = False) -> dict[str, Any]:
     raw = settled(_LAST_SETTINGS.get(settings_file, {}))
     if settings_file not in _PENDING_EDITS:
         return raw
     changes, reset = _PENDING_EDITS[settings_file]
-    return _deep_merge({} if reset else raw, changes)
+    return _deep_merge({} if reset and not preserve_saved else raw, changes)
 
 
 def _reading(settings_file: Path) -> Reading:
@@ -381,13 +382,21 @@ def patch_settings(changes: dict[str, Any], *, follow: Iterable[str] = (),
         else:
             raw = {} if reset else _with_edits(settings_file)
             committed = _deep_merge(raw, changes, follow=following)
-            _save_settings_unlocked(settings_file, committed)
-            _WRITTEN.add(settings_file)
-            if settings_file in _KEPT_AS:
-                _SAVED_AFTER_RECOVERY.add(settings_file)
-            _PENDING_EDITS.pop(settings_file, None)
-            _LAST_SETTINGS[settings_file] = copy.deepcopy(committed)
+            _commit(settings_file, committed)
         return _reading(settings_file).values
+
+
+def _remember_write(settings_file: Path, committed: dict[str, Any]) -> None:
+    _WRITTEN.add(settings_file)
+    if settings_file in _KEPT_AS:
+        _SAVED_AFTER_RECOVERY.add(settings_file)
+    _PENDING_EDITS.pop(settings_file, None)
+    _LAST_SETTINGS[settings_file] = copy.deepcopy(committed)
+
+
+def _commit(settings_file: Path, committed: dict[str, Any]) -> None:
+    _save_settings_unlocked(settings_file, committed)
+    _remember_write(settings_file, committed)
 
 
 def patch_map_entry(section: str, field: str, key: str, value: Any, *, patch=patch_settings):
@@ -395,25 +404,97 @@ def patch_map_entry(section: str, field: str, key: str, value: Any, *, patch=pat
     return patch({section: {field: MapEdits({key: value})}})
 
 
-def reset_settings() -> tuple[dict[str, Any], list[str], int]:
-    """Reset from one locked snapshot and return changed field names, never their values."""
+class ResetFailed(OSError):
+    """The saved object is unchanged after a failed write."""
+
+
+RESET_HELD = "Cannot read the settings safely. Nothing was reset."
+RESET_UNCERTAIN = "Reset could not be confirmed. Reload settings to check."
+
+
+def _reset_rows(raw: dict[str, Any]) -> tuple[Setting, ...]:
+    rows = []
+    for row in SETTINGS:
+        fields = raw.get(row.section, {}) if row.section else raw
+        if not isinstance(fields, dict):
+            raise SettingsHeld(RESET_HELD)
+        if not row.keep_on_reset and row.key in fields:
+            rows.append(row)
+    return tuple(rows)
+
+
+def _reset_input(path: Path) -> dict[str, Any]:
+    if path in _PENDING_EDITS:
+        # A pending edit could conceal a malformed section on disk or vice versa.
+        _reset_rows(_LAST_SETTINGS.get(path, {}))
+        _reset_rows(_PENDING_EDITS[path][0])
+    # A replacement held during a refusal must not hide saved keys from a reset.
+    return _with_edits(path, preserve_saved=True)
+
+
+def reset_state() -> bytes:
+    """Compare reset reviews in memory, including rejected values and unknown members."""
     with _WRITE_LOCK:
-        before = load_settings()
-        committed = patch_settings({"_disclaimer_ack": bool(before["_disclaimer_ack"])}, reset=True)
-        names = []
-        for section, old in before.items():
-            new = committed.get(section)
-            if isinstance(old, dict):
-                if not old and section not in committed:
-                    names.append(section)
-                else:
-                    for key, value in old.items():
-                        if not isinstance(new, dict) or key not in new or value != new[key]:
-                            names.append(f"{section}.{key}")
-            elif section not in committed or old != new:
-                names.append(section)
-        names.sort()
-        return committed, [name[:80] for name in names[:64]], max(0, len(names) - 64)
+        load_settings()
+        path = paths.file("settings")
+        if path in _NOT_TO_WRITE:
+            raise SettingsHeld(RESET_HELD)
+        raw = _reset_input(path)
+        _reset_rows(raw)
+        return _digest(raw)
+
+
+def _hold_reset(path: Path, rows: tuple[Setting, ...]) -> None:
+    # The first successful read replaces this view. Never queue its removals for a later save.
+    if path in _LAST_SETTINGS:
+        _LAST_SETTINGS[path] = _deep_merge(settled(_LAST_SETTINGS[path]), {}, follow=rows)
+    if path in _PENDING_EDITS:
+        edits, _ = _PENDING_EDITS.pop(path)
+        kept = _deep_merge(edits, {}, follow=rows)
+        if kept:
+            _PENDING_EDITS[path] = kept, False
+    _WRITTEN.discard(path)
+
+
+def _commit_reset(path: Path, committed: dict[str, Any]) -> None:
+    before = _LAST_SETTINGS[path]
+    if _digest(committed) == _digest(before):
+        _PENDING_EDITS.pop(path, None)
+        return
+    try:
+        _commit(path, committed)
+    except Exception:
+        # Replacement may have completed. In that case pending edits must not replay.
+        after = _read_saved(path, record_refusal=False)
+        if isinstance(after, dict):
+            if _digest(after) == _digest(before):
+                raise ResetFailed() from None
+            if _digest(after) == _digest(committed):
+                _remember_write(path, committed)
+        raise
+
+
+def reset_settings(
+    *, check: Callable[[bytes], None] | None = None,
+) -> tuple[dict[str, Any], list[str], int]:
+    """Check and remove only ordinary choices from one locked snapshot."""
+    with _WRITE_LOCK:
+        current = load_settings()
+        path = paths.file("settings")
+        raw = _reset_input(path)
+        rows = _reset_rows(raw)
+        if path in _NOT_TO_WRITE:
+            if check is not None:
+                raise SettingsHeld(RESET_HELD)
+            _hold_reset(path, rows)
+        else:
+            if check is not None:
+                check(_digest(raw))
+            if not rows and path not in _PENDING_EDITS and not older(_LAST_SETTINGS[path]):
+                return current, [], 0
+            _commit_reset(path, _deep_merge(raw, {}, follow=rows))
+        names = sorted(row.name for row in rows)
+        return _reading(path).values, names[:64], max(0, len(names) - 64)
 
 
 def _save_settings_unlocked(settings_file: Path, settings: dict[str, Any]) -> None:

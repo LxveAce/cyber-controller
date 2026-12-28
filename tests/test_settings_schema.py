@@ -291,8 +291,13 @@ def test_replacement_reset_and_repair(store):
     assert json.loads(store.read_bytes()) == raw
     S.patch_settings({"serial": {"default_baud": 9600}})
     assert json.loads(store.read_bytes()) == {**raw, "serial": {"default_baud": 9600}}
+    before = store.read_bytes()
+    with pytest.raises(S.SettingsHeld):
+        S.reset_settings()
+    assert store.read_bytes() == before
+    S.patch_settings({"gps": {"source": "auto"}})
     S.reset_settings()
-    assert json.loads(store.read_bytes()) == {"_disclaimer_ack": True}
+    assert json.loads(store.read_bytes()) == {"_disclaimer_ack": True, "future": raw["future"]}
 
 
 def test_only_the_store_and_qt_can_replace_settings():

@@ -25,6 +25,7 @@ class Setting:
     kind: Kind
     default: Any
     was: tuple[Any, ...] = ()
+    keep_on_reset: bool = False
 
     @property
     def name(self) -> str:
@@ -82,12 +83,12 @@ SETTINGS = (
     Setting("hostradio", "deep_scan_plan", "text", "balanced"),
     Setting("hostradio", "deep_scan_adapter", "text", "auto"),
     Setting("hostradio", "tshark_path", "text", ""),
-    Setting("scanners", "nodes", "list", []),
+    Setting("scanners", "nodes", "list", [], keep_on_reset=True),
     Setting("scanners", "country", "text", "US"),
     Setting("scanners", "bands", "list", ["2.4", "5"]),
     Setting("scanners", "ble", "flag", False),
     Setting("sdr", "program_paths", "map", {}),
-    Setting("sdr", "receivers", "map", {}),
+    Setting("sdr", "receivers", "map", {}, keep_on_reset=True),
     Setting("listen", "freq_hz", "whole", 0),
     Setting("listen", "mode", "text", "fm"),
     Setting("listen", "squelch", "whole", 0),
@@ -99,9 +100,9 @@ SETTINGS = (
     Setting("lora", "networks", "list", []),
     Setting("lora", "sending", "flag", False),
     Setting("lora", "tx_dbm", "whole", 17),
-    Setting("lora", "alias_mt", "text", ""),
-    Setting("lora", "alias_mc", "text", ""),
-    Setting("lora", "mt_node_id", "whole", 0),
+    Setting("lora", "alias_mt", "text", "", keep_on_reset=True),
+    Setting("lora", "alias_mc", "text", "", keep_on_reset=True),
+    Setting("lora", "mt_node_id", "whole", 0, keep_on_reset=True),
     Setting("lora", "lorawan", "flag", False),
     Setting("alerts", "enabled", "flag", True),
     Setting("alerts", "categories", "list", []),
@@ -118,16 +119,16 @@ SETTINGS = (
         "alpr", "camera", "samsung_tag", "google_tag", "tile", "ring", "hacker",
         "karr",
     ]),
-    Setting("uploads", "wigle_token", "text", ""),
-    Setting("uploads", "wdgwars_token", "text", ""),
-    Setting("uploads", "wardrift_key", "text", ""),
-    Setting("uploads", "wardrift_reporter", "text", ""),
-    Setting("uploads", "wardrift_sequence", "whole", 0),
+    Setting("uploads", "wigle_token", "text", "", keep_on_reset=True),
+    Setting("uploads", "wdgwars_token", "text", "", keep_on_reset=True),
+    Setting("uploads", "wardrift_key", "text", "", keep_on_reset=True),
+    Setting("uploads", "wardrift_reporter", "text", "", keep_on_reset=True),
+    Setting("uploads", "wardrift_sequence", "whole", 0, keep_on_reset=True),
     Setting("uploads", "auto_upload", "flag", False),
-    Setting("ruview", "url", "text", ""),
-    Setting("ruview", "token", "text", ""),
+    Setting("ruview", "url", "text", "", keep_on_reset=True),
+    Setting("ruview", "token", "text", "", keep_on_reset=True),
     Setting(None, "_interface_mode_ack", "flag", False),
-    Setting(None, "_disclaimer_ack", "flag", False),
+    Setting(None, "_disclaimer_ack", "flag", False, keep_on_reset=True),
 )
 
 BY_NAME = {row.name: row for row in SETTINGS}

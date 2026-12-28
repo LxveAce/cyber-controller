@@ -411,7 +411,8 @@ def test_reset_report_and_write_use_one_locked_snapshot(store, monkeypatch):
         result = settle(first, reset_outcome)
         if second is not None:
             settle(second, write_outcome)
-    assert result[1] == ["uploads.wigle_token"]
+    assert result[1] == []
+    assert result[0]["uploads"]["wigle_token"] == "old-token"
     assert result[2] == 0
     assert snapshot_locked == [True]
     assert settings.load_settings()["future"]["token"] == "new-token"
