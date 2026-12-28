@@ -158,15 +158,13 @@ def reservations_and_a_hold():
     holds = [None, *itertools.product(("erase", "detect"), ("", "a", "b"), (True, False))]
     for count in range(3):
         for reserved in itertools.product(jobs, repeat=count):
-            named = [job for _kind, job in reserved if job]
-            if len(named) == len(set(named)):
-                for hold in holds:
-                    yield reserved, hold
+            for hold in holds:
+                yield reserved, hold
 
 
 def test_a_key_reaches_a_row_only_with_the_words_of_its_own_job():
     pairs, wrong = list(reservations_and_a_hold()), []
-    assert len(pairs) == 455
+    assert len(pairs) == 559
     for reserved, hold in pairs:
         tracker = WorkTracker()
         for number, (kind, job) in enumerate(reserved):
@@ -176,9 +174,11 @@ def test_a_key_reaches_a_row_only_with_the_words_of_its_own_job():
                 for number, (kind, _job) in enumerate(reserved)]
         if hold is not None:
             kind, work_id, writing = hold
-            own = next((row for row, (_kind, job) in zip(rows, reserved, strict=True)
-                        if job and job == work_id), None)
-            if own is None:
+            named = [row for row, (_kind, job) in zip(rows, reserved, strict=True)
+                     if job and job == work_id]
+            if len(named) == 1:
+                own, = named
+            else:
                 own = [kind, "COM_A", "on", "", ""]
                 rows.append(own)
             own[3:] = ["writing" if writing else "reading", "key"]

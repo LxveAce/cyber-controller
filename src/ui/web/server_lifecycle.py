@@ -286,16 +286,17 @@ def tracked_board_work(tracker, engine) -> tuple[CloseWork, ...]:
     """Join dispatch reservations to the board engine's current write phase.
 
     A row's key lets End cut that write, so a reservation takes a key only from the hold with
-    its own job id. A shared port proves nothing: a job lets go of its port before its last
-    event is sent, and another can hold it by then. Without that id the hold and the
-    reservation are a row each."""
+    its own job id, and only when no other reservation has that id. A shared port proves
+    nothing: a job lets go of its port before its last event is sent, and another can hold it
+    by then. Otherwise the hold and the reservation are a row each."""
     holds = list(engine.close_work())
+    entries = [entry for entry in tracker.snapshot() if entry.must_finish]
+    jobs = [entry.job for entry in entries]
     result = []
-    for entry in tracker.snapshot():
-        if not entry.must_finish:
-            continue
+    for entry in entries:
         kind, target = entry.kind, entry.target
-        row = next((hold for hold in holds if entry.job and hold["id"] == entry.job), None)
+        own = entry.job and jobs.count(entry.job) == 1
+        row = next((hold for hold in holds if own and hold["id"] == entry.job), None)
         if row:
             holds.remove(row)
         phase = ("writing" if row["writing"] else "reading") if row else "unknown"

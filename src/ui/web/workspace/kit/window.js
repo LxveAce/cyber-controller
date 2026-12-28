@@ -241,6 +241,9 @@
     stop.prepend(win.CCWorkspaceTokens.symbol("stop-all"));
     bar.append(title, stop);
     const content = element("div", "", "ws-window-content");
+    content.tabIndex = 0;
+    content.setAttribute("role", "region");
+    content.setAttribute("aria-labelledby", title.id);
     const feedback = element("p", "", "ws-warning");
     feedback.setAttribute("role", "status");
     const actions = element("div", "", "ws-window-actions");
@@ -554,7 +557,7 @@
       if (dialog.open) {
         if (shortcut(event, current.host, bindings) === "window.quit") event.preventDefault();
         if (key === "Tab") {
-          const nodes = [...dialog.querySelectorAll("button:enabled")];
+          const nodes = [...dialog.querySelectorAll("button:enabled, .ws-window-content")];
           const index = nodes.indexOf(target);
           nodes[(index + (event.shiftKey ? -1 : 1) + nodes.length) % nodes.length].focus();
           event.preventDefault();

@@ -341,6 +341,57 @@ test("another job in the place of a reviewed one needs a new decision", async t 
   assert.deepEqual(calls.at(-1), ["end-now", {confirm: "end-this-work", work: [{...board, job: "b2"}]}]);
 });
 
+test("the keyboard reads the whole work list before it ends the work", async t => {
+  const {page, calls, dialog, button, set, poll} = await workspaceClose(t, "webview", "operator");
+  await page.waitForFunction(() => answers.length === 1);
+  await page.setViewportSize({width: 1280, height: 800});
+  const work = Array.from({length: 14}, (_, n) => ({...board, target: "SIM-" + n, job: "j" + n}));
+  set({...busy, work});
+  await page.route("**/api/desktop-close/request", route => route.fulfill({json: {...busy, work}}));
+  const list = dialog.getByRole("region", {name: "Work is still running"});
+  const at = async (node, name) => assert.ok(await node.evaluate(n => n === document.activeElement), name);
+  await page.keyboard.press("Control+q");
+  await dialog.waitFor();
+  await at(button("Keep the app open"), "Keep");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  const ring = {"STOP ALL": button("STOP ALL"), list, "Go back": button("Go back"), Yes: button("Yes, end")};
+  await at(ring["Go back"], "first focus");
+  for (const [keys, names] of [["Tab", ["Yes", "STOP ALL", "list", "Go back"]],
+    ["Shift+Tab", ["list", "STOP ALL", "Yes", "Go back", "list"]]]) {
+    for (const name of names) {
+      await page.keyboard.press(keys);
+      await at(ring[name], `${keys} to ${name}`);
+    }
+  }
+  const lastRow = () => {
+    const box = document.querySelector(".ws-window-content").getBoundingClientRect();
+    const row = [...document.querySelectorAll(".ws-window-work")].at(-1).getBoundingClientRect();
+    return row.top >= box.top && row.bottom <= box.bottom;
+  };
+  assert.equal(await page.evaluate(lastRow), false);
+  await page.keyboard.press("End");
+  await page.waitForFunction(lastRow);
+  // The same jobs in another order draw the rows again.
+  for (const rows of [work, [work[1], work[0], ...work.slice(2)]]) {
+    set({...busy, work: rows});
+    await poll();
+    assert.ok(await page.evaluate(lastRow));
+    await at(list, "the list after a status");
+  }
+  if (process.env.WINDOW_PICTURES) {
+    await page.screenshot({path: path.join(process.env.WINDOW_PICTURES, "review-list-1280.png")});
+  }
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Space");
+  await dialog.waitFor({state: "hidden"});
+  const ended = calls.filter(([verb]) => verb === "end-now");
+  assert.equal(ended.length, 1);
+  assert.deepEqual(ended[0][1].work.map(row => row.job).sort(), work.map(row => row.job).sort());
+});
+
 async function classicClose(t, options) {
   const made = await workspaceClose(t, "webview", "operator", options);
   await made.page.route("**/static/**", route => {
@@ -601,11 +652,14 @@ test("offline shell handles busy and native close, focus, failure, host changes 
       await focus("Keep the app open");
       await fit();
       await key("Shift+Tab");
+      assert.equal(await page.evaluate(() => document.activeElement.className), "ws-window-content");
+      await key("Shift+Tab");
       await focus("STOP ALL");
       await key("Shift+Tab");
       await focus("Check status");
       await key("Tab");
       await focus("STOP ALL");
+      await key("Tab");
       await key("Tab");
       await key("Tab");
       await key("Tab");
