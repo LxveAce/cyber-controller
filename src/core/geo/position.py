@@ -75,7 +75,9 @@ def _snapshot(fix, details, selected):
     status.update(status="fix", fix=fix.to_json(), latitude=fix.lat, longitude=fix.lon,
                   speed=fix.speed_mps, utc=details.get("utc") or fix.time_utc,
                   # Only a dated fix says how far off the system clock is.
-                  utc_monotonic=details.get("at") if details.get("utc") else None)
+                  utc_monotonic=details.get("at") if details.get("utc") else None,
+                  utc_received=(details.get("received")
+                                if details.get("utc") and details.get("steady") else None))
     if fix.source == "gpsd":
         for name in ("altMSL", "altHAE", "epx", "epy", "epv"):
             status[name] = details.get(name)

@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from functools import reduce
 from operator import xor
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -34,10 +35,10 @@ class Rig:
         status = self.position.status()
         assert status["usable"] and status["utc"] == sent, status
 
-    def slow(self, monkeypatch, owner, name, seconds, *, after=False):
-        """Let the clocks run on by *seconds* once, before or after the named step."""
+    def slow(self, monkeypatch, owner, name, seconds, *, after=False, times=1):
+        """Let the clocks run on by *seconds*, before or after the named step."""
         step = getattr(owner, name)
-        pauses = [seconds]
+        pauses = [seconds] * times
 
         def paused(*args, **kwargs):
             pause = pauses.pop() if pauses else 0
@@ -141,6 +142,31 @@ def test_a_pause_is_not_an_offset(rig, monkeypatch, pause, fix_during):
     rig.check(group["stem"], 90, [0])
 
 
+@pytest.mark.parametrize("after", (False, True))
+def test_two_stalled_clock_readings_are_not_used(rig, monkeypatch, after):
+    rig.gps(90)
+    rig.slow(monkeypatch, captures.time, "time", 3, after=after, times=2)
+    rig.check(rig.start(), 90, [0])
+
+
+@pytest.mark.parametrize("after", (False, True))
+def test_a_kept_offset_waits_for_a_clean_clock_reading(rig, monkeypatch, after):
+    rig.gps(90)
+    rig.start()
+    assert rig.app.capture(False)["ok"]
+    rig.now += 6
+    rig.slow(monkeypatch, captures.time, "time", 3, after=after, times=2)
+    stem = rig.start()
+    assert service.stem_time(stem) == T and not rig.library._active.dated
+    rig.now += 6
+    rig.batch()
+    stem = rig.library.status()["stem"]
+    assert rig.library._active.dated
+    assert rig.app.capture(False)["ok"]
+    assert service.stem_time(stem) == T + 90
+    assert avr.parse(rig.library.read(stem, "avr").splitlines()[-1])[0] == (rig.now - T) * HZ
+
+
 @pytest.mark.parametrize("pause", PAUSES)
 def test_a_pause_does_not_move_drive_times(rig, monkeypatch, pause):
     owner, name, after = PAUSES[pause]
@@ -149,23 +175,54 @@ def test_a_pause_does_not_move_drive_times(rig, monkeypatch, pause):
     changes = []
     rig.app._ctx.hub.subscribe("aircraft", changes.append)
     rig.app._drive = service._Drive("drive", T)
-    rig.slow(monkeypatch, service.time if owner == "clock" else owner, name, 3, after=after)
+    rig.slow(monkeypatch, captures.time if owner == "clock" else owner, name, 3, after=after)
     rig.batch()
     plane, = changes
     assert plane.last_seen == T + 91
 
 
+def stall_every_clock(rig, monkeypatch, times):
+    rig.gps(90)
+    rig.slow(monkeypatch, gps_tracker.time, "time", 1, times=times)
+    rig.slow(monkeypatch, captures.time, "time", 1, times=2)
+
+
+def test_a_recording_stays_provisional_until_the_clocks_run(rig, monkeypatch):
+    stall_every_clock(rig, monkeypatch, 2)
+    assert service.stem_time(rig.start()) == T and not rig.library._active.dated
+    rig.gps(90)
+    assert rig.app.capture(False)["ok"]
+    group, = rig.library.list()
+    rig.check(group["stem"], 90, [0])
+
+
+def test_a_drive_waits_until_the_clocks_run(rig, monkeypatch):
+    # The batch reads the position twice, once for the fix and once for its date.
+    stall_every_clock(rig, monkeypatch, 4)
+    changes = []
+    rig.app._ctx.hub.subscribe("aircraft", changes.append)
+    rig.app._drive = service._Drive("drive", T)
+    rig.batch()
+    assert not changes and rig.app._drive.shift is None
+    rig.gps(90)
+    rig.batch()
+    assert changes[-1].last_seen == rig.now + 90
+
+
 @pytest.mark.parametrize("after", (False, True))
-def test_a_reading_places_the_fix_when_it_was_heard(rig, monkeypatch, after):
+@pytest.mark.parametrize("times", (1, 2))
+def test_a_reading_places_the_fix_when_it_was_heard(rig, monkeypatch, after, times):
     rig.gps(90)
     rig.now += 1
-    rig.slow(monkeypatch, gps_tracker.time, "time", 2, after=after)
+    rig.slow(monkeypatch, gps_tracker.time, "time", 2, after=after, times=times)
     fix, details = rig.tracker.readings()["fake"]
     assert fix.time_utc == T and details["received"] == T
 
 
-def test_a_sentence_is_timed_before_the_port_is_looked_up(rig, monkeypatch):
-    rig.slow(monkeypatch, rig.tracker, "_prints_from_air", 3)
+@pytest.mark.parametrize("step", ("sum_is_right", "parse_nmea", "_prints_from_air"))
+def test_a_sentence_is_timed_before_it_is_checked(rig, monkeypatch, step):
+    owner = rig.tracker if step == "_prints_from_air" else gps_tracker
+    rig.slow(monkeypatch, owner, step, 3)
     rig.gps(90)
     rig.check(rig.start(), 90, [0])
 
@@ -182,16 +239,19 @@ def test_only_a_receiver_date_sets_the_offset(rig):
     rig.check(group["stem"], 90, [0])
 
 
-def test_gps_service_time_is_paired_with_its_arrival(monkeypatch):
-    clock = SimpleNamespace(now=T)
+def test_a_gps_service_message_is_timed_before_it_is_decoded(rig, monkeypatch):
+    monkeypatch.setattr(gpsd, "time", SimpleNamespace(time=rig.time, monotonic=rig.monotonic))
+    rig.slow(monkeypatch, gpsd.json, "loads", 3)
+    rig.position._pref = "gpsd"
+    watch = rig.position._watch = gpsd.Watch()
+    stream = Mock()
+    stream.recv.side_effect = [
+        b'{"class":"TPV","mode":3,"time":"2025-01-01T00:00:04Z","lat":45,"lon":-73}\n', b""]
 
-    def slow_time():
-        clock.now += 3
-        return clock.now
+    def report(fix, details):
+        rig.position._gpsd = fix, details
 
-    monkeypatch.setattr(gpsd, "time", SimpleNamespace(
-        time=slow_time, monotonic=lambda: clock.now - T + 100))
-    receiver = gpsd._Receiver()
-    receiver.update({"class": "TPV", "mode": 3, "lat": 45, "lon": -73,
-                     "time": "2025-01-01T00:00:00Z"})
-    assert receiver.details["utc"] == T and receiver.details["at"] == 100
+    watch._receive(stream, report)
+    details = rig.position._gpsd[1]
+    assert details["at"] == 100 and details["received"] == T
+    rig.check(rig.start(), 4, [0])

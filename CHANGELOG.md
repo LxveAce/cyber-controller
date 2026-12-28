@@ -95,7 +95,8 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - The Orbic card now installs rayhunter only at this computer, after you confirm which device the password goes to. It stops if that device or the network changes first, and on macOS, where the app cannot confirm the device. Installer lines with the password are left out. Reports of a running recording or an unfinished analysis are marked incomplete.
 - Aircraft captures keep the right times when the disk is slow as recording starts. The delay no longer moves every saved time.
 - An aircraft capture started after the GPS fix is lost now gives new raw frames the right times.
-- A short pause of the computer no longer shifts GPS-corrected aircraft times by a few seconds. A first GPS fix as a capture starts no longer misplaces its live frames.
+- A delay while a received GPS message is checked or decoded no longer moves GPS-corrected aircraft times.
+- A first GPS fix as an aircraft capture starts no longer misplaces its live frames.
 - Receiver checks now explain when STOP ALL cancels a check before it starts.
 - In Scanner nodes, you can make a wired board the hub again after unpairing it. Repeated pairing requests from the same board no longer cancel its review. Check board explains when the hub refuses to relay a request.
 - A status update could take the keyboard focus or a tap away from a Stop in Tasks. The list now stays put during a press, and a press never passes to another job.

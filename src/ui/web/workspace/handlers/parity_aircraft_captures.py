@@ -247,7 +247,7 @@ class Recording:
         delta = self.active.shift - self.initial_shift
         if delta:
             clock = f"GPS corrected {delta:+d} s"
-        elif library._offset is None:
+        elif not self.active.dated:
             clock = "Provisional system time"
         else:
             clock = "GPS time"

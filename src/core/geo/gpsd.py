@@ -61,7 +61,9 @@ class _Receiver:
         self.details = {}
         self.fix = None
 
-    def update(self, row: dict) -> bool:
+    def update(self, row: dict, heard: tuple[float, float, bool] | None = None) -> bool:
+        """Take one message. *heard* is the monotonic and wall time at which its bytes arrived,
+        and whether both were read without a pause."""
         kind = row.get("class")
         if kind == "DEVICES":
             devices = row.get("devices")
@@ -96,14 +98,14 @@ class _Receiver:
         mode = row.get("mode")
         if type(mode) is int and mode in (2, 3) and ("lat" not in row or "lon" not in row):
             return False
-        at, received = time.monotonic(), time.time()
+        at, received, steady = heard or (time.monotonic(), time.time(), False)
         utc = _utc(row.get("time"))
         self.fix = _position(row, dict(self.details, stamp=received if utc is None else utc))
         if self.fix:
-            self.details.update(received=received, at=at, utc=utc,
+            self.details.update(received=received, at=at, utc=utc, steady=steady,
                                 invalid_time=row.get("time") is not None and utc is None)
         else:
-            for key in ("received", "at", "utc", "invalid_time"):
+            for key in ("received", "at", "utc", "steady", "invalid_time"):
                 self.details.pop(key, None)
         self.details["mode"] = mode if type(mode) is int and 0 <= mode <= 3 else 0
         for key in ("altHAE", "altMSL", "epx", "epy", "epv"):
@@ -154,6 +156,9 @@ class Watch:
                 data = stream.recv(8192)
             except TimeoutError:
                 continue
+            # Message time is paired with these stamps, so decoding must not delay them.
+            at, received = time.monotonic(), time.time()
+            heard = at, received, time.monotonic() - at < 0.1
             if not data:
                 return
             batch = lines.feed(data)
@@ -166,6 +171,6 @@ class Watch:
                     row = json.loads(line)
                 except (ValueError, RecursionError):
                     continue
-                if isinstance(row, dict) and receiver.update(row):
+                if isinstance(row, dict) and receiver.update(row, heard):
                     deadline = time.monotonic() + 15.0
                     report(receiver.fix, receiver.details.copy())

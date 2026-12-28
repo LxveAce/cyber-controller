@@ -32,13 +32,26 @@ _TICKS = 12_000_000
 _MIN_TIME = 1704067200
 
 
-def gps_offset(position) -> float | None:
-    """How far GPS time is ahead of the monotonic clock, or None without a dated fix."""
+def gps_sample(position) -> tuple[float, int | None] | None:
+    """How far a dated fix is ahead of the monotonic clock and, as it arrived, the system clock.
+
+    The second is None when the clocks stalled at its arrival too.
+    """
     status = position.status()
     at = status.get("utc_monotonic")
     if not status.get("usable") or at is None or status["utc"] < _MIN_TIME:
         return None
-    return status["utc"] - at
+    received = status.get("utc_received")
+    return status["utc"] - at, None if received is None else round(status["utc"] - received)
+
+
+def clock_shift(offset, arrival) -> int | None:
+    """Whole seconds the system clock is behind GPS, from *arrival* while the clocks stall."""
+    pair = read_clocks(time.time, time.monotonic)
+    if pair is None:
+        return arrival
+    system, monotonic = pair
+    return round(monotonic + offset - system)
 
 
 def _point(row) -> tuple[str, str, AircraftPoint]:
@@ -98,6 +111,7 @@ class _Capture:
     size: int
     synced: float
     shift: int
+    dated: bool  # GPS time set the shift
 
 
 class CaptureLibrary:
@@ -136,16 +150,14 @@ class CaptureLibrary:
         return stem
 
     def _clock(self):
-        """The time now and how many whole seconds the system clock is behind it."""
+        """The time now and the seconds the system clock is behind GPS, None while not known."""
+        arrival = None
         if self._position is not None:
-            offset = gps_offset(self._position)
-            if offset is not None:
-                self._offset = offset
-        system, monotonic = read_clocks(time.time, time.monotonic)
-        if self._offset is None:
-            return system, 0
-        now = monotonic + self._offset
-        return now, round(now - system)
+            sample = gps_sample(self._position)
+            if sample is not None:
+                self._offset, arrival = sample
+        shift = None if self._offset is None else clock_shift(self._offset, arrival)
+        return time.time() + (shift or 0), shift
 
     def start(self, routes, frames) -> str:
         """Seed with (ICAO, callsign, AircraftPoint) and (UTC seconds, frame hex) rows."""
@@ -153,7 +165,8 @@ class CaptureLibrary:
             if self._active:
                 return self._active.stem
             self.reason = ""
-            now, shift = self._clock()
+            now, known = self._clock()
+            shift = known or 0
             if now < _MIN_TIME:
                 raise ValueError("Set the clock or wait for GPS time before recording")
             self.root.mkdir(parents=True, exist_ok=True)
@@ -173,7 +186,8 @@ class CaptureLibrary:
             files.atomic_write(self._part(stem, "track"), track)
             files.atomic_write(self._part(stem, "avr"), raw)
             active = self._active = _Capture(
-                stem, base, len(track) + len(raw), time.monotonic(), shift)
+                stem, base, len(track) + len(raw), time.monotonic(), shift,
+                known is not None)
             self._check_limits()
             # A first GPS fix during that check renames the recording.
             return active.stem
@@ -215,10 +229,13 @@ class CaptureLibrary:
                 self._correct_clock()
 
     def _correct_clock(self):
-        if self._offset is not None or self._position is None:
-            return
         active = self._active
+        if active.dated or self._position is None:
+            return
         _, shift = self._clock()
+        if shift is None:
+            return
+        active.dated = True
         delta = shift - active.shift
         if abs(delta) < 2:
             return

@@ -7,9 +7,8 @@ from dataclasses import dataclass, field
 from src.config.settings_schema import rejected_in
 from src.core.field import codec
 from src.core.field.files import LiveRing
-from src.core.field.geo import read_clocks
 
-from .captures import gps_offset
+from .captures import clock_shift, gps_sample
 from .feed import SOURCES, Feed
 from .files import stem_time
 from .tracker import AircraftTracker, range_bearing
@@ -31,11 +30,9 @@ _DETAIL = {
 
 
 def _clock_shift(position):
-    offset = gps_offset(position)
-    if offset is None:
-        return 0
-    system, monotonic = read_clocks(time.time, time.monotonic)
-    return round(monotonic + offset - system)
+    """Seconds the system clock is behind GPS, 0 without a dated fix and None while clocks stall."""
+    sample = gps_sample(position)
+    return clock_shift(*sample) if sample else 0
 
 
 @dataclass
@@ -51,6 +48,8 @@ class _Drive:
                 self.since = time.time()
                 return False
             self.shift = _clock_shift(position)
+            if self.shift is None:
+                return False
             self.since += self.shift
         return True
 

@@ -71,6 +71,7 @@ class PortFix:
 class _Sentence:
     kind: str
     at: float
+    received: float
     second: int
     utc: float | None
     fix: Fix | None
@@ -101,7 +102,8 @@ def _decimal(text: str) -> float | None:
     return float(text)
 
 
-def _checked_sentence(line: str, port: str, parsed: GpsFix, at: float, sure: bool) -> _Sentence | None:
+def _checked_sentence(line: str, port: str, parsed: GpsFix, at: float, received: float,
+                      sure: bool) -> _Sentence | None:
     line = line.rstrip("\r\n")
     body, _, checksum = line.partition("*")
     if (len(line) > 128 or not line.isascii() or len(checksum) != 2
@@ -113,7 +115,7 @@ def _checked_sentence(line: str, port: str, parsed: GpsFix, at: float, sure: boo
     if len(parts) < 10:
         return None
     if (gga and parts[6] not in ("1", "2", "3", "4", "5")) or (not gga and parts[2] != "A"):
-        return _Sentence(kind, at, 0, None, None)
+        return _Sentence(kind, at, received, 0, None, None)
     i = 2 if gga else 3
     if (not re.fullmatch(r"(?:[01]\d|2[0-3])[0-5]\d[0-5]\d(?:\.\d+)?", parts[1])
             or not re.fullmatch(r"\d{2}[0-5]\d(?:\.\d+)?", parts[i])
@@ -121,11 +123,11 @@ def _checked_sentence(line: str, port: str, parsed: GpsFix, at: float, sure: boo
             or parts[i + 1] not in ("N", "S") or parts[i + 3] not in ("E", "W")):
         return None
     if not parsed.has_fix:
-        return _Sentence(kind, at, 0, None, None)
+        return _Sentence(kind, at, received, 0, None, None)
     clock = parts[1]
     second = int(clock[:2]) * 3600 + int(clock[2:4]) * 60 + int(clock[4:6])
     utc = None
-    fields = dict(time_utc=time.time(), lat=parsed.lat, lon=parsed.lon,
+    fields = dict(time_utc=received, lat=parsed.lat, lon=parsed.lon,
                   source=f"nmea:{port}", sure=sure)
     if gga:
         if parts[7] and not parts[7].isdigit():
@@ -142,7 +144,7 @@ def _checked_sentence(line: str, port: str, parsed: GpsFix, at: float, sure: boo
         knots = _decimal(parts[7])
         fields.update(quality="2d", speed_mps=knots * 0.514444 if knots is not None else None,
                       track_deg=_decimal(parts[8]))
-    return _Sentence(kind, at, second, utc, Fix.from_json(fields))
+    return _Sentence(kind, at, received, second, utc, Fix.from_json(fields))
 
 
 class GpsTracker:
@@ -195,10 +197,10 @@ class GpsTracker:
         Fast-rejects anything that isn't a GGA/RMC sentence before the parser runs, so this stays
         cheap on a firmware pumping scan/attack chatter that has nothing to do with GPS.
         """
+        # Receiver time is paired with these stamps, so no check or wait may delay them.
+        at, received = self._clock(), time.time()
         if not line or ("GGA" not in line and "RMC" not in line) or not sum_is_right(line):
             return
-        # Receiver time is paired with this stamp, so parsing and waiting must not delay it.
-        at = self._clock()
         try:
             fix = parse_nmea(line)
         except Exception:
@@ -213,7 +215,7 @@ class GpsTracker:
                 self._fixes.pop(port, None)
                 self._fixes[port] = PortFix(fix, at, air)
             try:
-                sentence = _checked_sentence(line, port, fix, at, air == ())
+                sentence = _checked_sentence(line, port, fix, at, received, air == ())
             except (ValueError, OverflowError, OSError):
                 return
             if sentence is None:
@@ -236,13 +238,16 @@ class GpsTracker:
     def readings(self) -> dict[str, tuple[Fix | None, dict]]:
         """Keep the receipt stamp stable even as the wall clock offset changes."""
         with self._lock:
-            now, clock = read_clocks(time.time, self._clock)
+            pair = read_clocks(time.time, self._clock)
+            clock = pair[1] if pair else self._clock()
             readings = {}
             for port, s in self._sentences.items():
                 age = clock - s.at
-                fix = replace(s.fix, time_utc=now - age) if s.fix else None
+                received = pair[0] - age if pair else s.received
+                fix = replace(s.fix, time_utc=received) if s.fix else None
                 readings[port] = fix, {"at": s.at, "age": age, "utc": s.utc, "air": s.air,
-                                       "link": self._links.get(port), "received": now - age}
+                                       "link": self._links.get(port), "received": received,
+                                       "steady": pair is not None}
             return readings
 
     def fix_of(self, port: str) -> Fix | None:
