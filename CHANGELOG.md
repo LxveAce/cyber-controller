@@ -79,6 +79,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 ### Fixed
 
+- In the workspace, a start that was asked for before STOP ALL or a disarm and is still waiting for the same board is no longer sent after it. It is refused and says the stop came first. A repeated STOP ALL or disarm is left out only when another one was written to the board after it was pressed. STOP ALL presses that give up waiting for a busy board share one owed stop, sent when the board is let go.
 - Receiver checks now explain when STOP ALL cancels a check before it starts.
 - In Scanner nodes, you can make a wired board the hub again after unpairing it. Repeated pairing requests from the same board no longer cancel its review. Check board explains when the hub refuses to relay a request.
 - A status update could take the keyboard focus or a tap away from a Stop in Tasks. The list now stays put during a press, and a press never passes to another job.
