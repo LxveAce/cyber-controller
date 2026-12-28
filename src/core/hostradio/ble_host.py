@@ -132,6 +132,10 @@ def _no_bleak() -> str:
     return "Host Bluetooth LE needs the optional bleak package."
 
 
+def _last_heard() -> BoundedTable:
+    return BoundedTable(4096, retire_first=lambda entry: (entry["last"],))
+
+
 class BleHostScanner:
     def __init__(self, hub):
         self._hub = hub
@@ -142,6 +146,7 @@ class BleHostScanner:
         self._reason = ""
         self._recovery = "idle"
         self._restarts = self._malformed = self._observations = 0
+        self._seen = _last_heard()
 
     def available(self) -> tuple[bool, str]:
         try:
@@ -183,6 +188,7 @@ class BleHostScanner:
             self._reason = ""
             self._recovery = "idle"
             self._restarts = self._malformed = self._observations = 0
+            self._seen = _last_heard()
             self._thread = Thread(target=self._run, name="Bluetooth LE", daemon=True)
             self._thread.start()
         return {"ok": True, "reason": ""}
@@ -199,6 +205,9 @@ class BleHostScanner:
             reason = "Bluetooth LE adapter timed out."
         except Exception:
             reason = "Bluetooth LE scan failed. Check the adapter and Bluetooth service."
+        finally:
+            with self._lock:
+                self._seen = _last_heard()
         with self._lock:
             if self._recovery != "release_unconfirmed":
                 self._recovery = "manual"
@@ -207,7 +216,6 @@ class BleHostScanner:
     async def _scan(self):
         from bleak import BleakScanner
 
-        seen = BoundedTable(4096, retire_first=lambda entry: (entry["last"],))
         reason = ""
         for attempt in range(_MAX_RESTARTS + 1):
             with self._lock:
@@ -217,7 +225,7 @@ class BleHostScanner:
                 if attempt:
                     self._recovery = "retrying"
                     self._reason = f"{reason}. Restarting Bluetooth LE ({attempt}/{_MAX_RESTARTS})."
-            reason = await self._listen(BleakScanner, seen)
+            reason = await self._listen(BleakScanner)
             with self._lock:
                 if self._recovery == "release_unconfirmed":
                     return
@@ -227,7 +235,7 @@ class BleHostScanner:
                 self._reason = (f"{reason} after {_MAX_RESTARTS} restarts. "
                                 "Check the adapter and Bluetooth service, then try again.")
 
-    async def _listen(self, scanner_type, seen: BoundedTable) -> str:
+    async def _listen(self, scanner_type) -> str:
         last = monotonic()
         task = None
 
@@ -246,9 +254,12 @@ class BleHostScanner:
                     self._recovery = "recovered"
                     self._reason = ""
                 reading = (row.rssi, row.name, row.mfgr_id, row.address_type, row.advertisement_hex)
-                previous = seen.get(row.address)
-                seen.put(row.address, {"last": last, "reading": reading})
-                if previous and previous["reading"] == reading:
+                previous = self._seen.get(row.address)
+                repeat = previous is not None and previous["reading"] == reading
+                self._seen.put(row.address, {
+                    "last": last, "reading": reading, "heard_at": row.heard_at,
+                    "published_at": previous["published_at"] if repeat else row.heard_at})
+                if repeat:
                     return
                 self._observations += 1
             self._hub.publish("observation", row)
@@ -285,6 +296,16 @@ class BleHostScanner:
                     self._recovery = "release_unconfirmed"
                     self._reason = ("Bluetooth LE release was not confirmed. "
                                     "Check the adapter and restart the app.")
+
+    def repeat_age(self, address: str, heard_at: float) -> float | None:
+        """How long ago an advertisement equal to the one published at *heard_at* was last heard,
+        itself included. None when no scan runs, or when the last reading of *address* in this
+        scan is another."""
+        with self._lock:
+            entry = self._seen.get(address)
+            if entry is None or entry["published_at"] != heard_at:
+                return None
+            return max(0.0, time() - entry["heard_at"])
 
     def _request_stop(self):
         with self._lock:
