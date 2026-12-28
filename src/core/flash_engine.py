@@ -20,6 +20,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import shutil
 import string
 import tarfile
@@ -31,7 +32,7 @@ from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
-from typing import Callable, Mapping, NamedTuple, Optional
+from typing import Callable, Container, Mapping, NamedTuple, Optional
 
 from src.core import backup as flash_backups
 from src.core import (
@@ -1237,6 +1238,8 @@ class _Work:
     over: bool = False
     ownership: ExitStack = field(default_factory=ExitStack)
     image: tuple[str, str] | None = None
+    #: Names this one hold of the port. ``id`` can be empty, and two holds can share it.
+    key: str = field(default_factory=lambda: secrets.token_hex(8))
 
     def check_image(self) -> None:
         if self.image is None:
@@ -1318,8 +1321,8 @@ class FlashEngine:
         with self._lock:
             for port in tuple(self._busy_ports):
                 self._holder(port)
-            return tuple({"port": port, "kind": work.kind, "writing": work.writing,
-                          "over": work.over}
+            return tuple({"port": port, "kind": work.kind, "id": work.id, "key": work.key,
+                          "writing": work.writing, "over": work.over}
                          for port, work in self._busy_ports.items())
 
     def wait_for_close(self, timeout: float) -> None:
@@ -1330,6 +1333,16 @@ class FlashEngine:
             if remaining <= 0:
                 raise TimeoutError("still running after the close wait: "
                                    + ", ".join(row["port"] for row in running))
+            time.sleep(min(0.05, remaining))
+
+    def wait_for_writes(self, timeout: float) -> None:
+        """Wait for tools that are writing. A port that only ended work still holds is let be."""
+        deadline = time.monotonic() + timeout
+        while running := [row["port"] for row in self.close_work()
+                          if row["writing"] and not row["over"]]:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("still writing after the close wait: " + ", ".join(running))
             time.sleep(min(0.05, remaining))
 
     def held_ports(self) -> list[str]:
@@ -1459,6 +1472,19 @@ class FlashEngine:
             for work in self._busy_ports.values():
                 if not work.writing:
                     work.stop.set()
+
+    def stop_for_close(self, reviewed: Container[str]) -> None:
+        """Ask all work to stop, but of the work that writes only what *reviewed* names by its
+        ``key`` in ``close_work``. Looking and asking are one step: a job that has begun to write
+        since the review, or that has taken the port of a reviewed one, is left to finish."""
+        with self._lock:
+            asked = [work for work in self._busy_ports.values()
+                     if not work.over and work.can_stop
+                     and (not work.writing or work.key in reviewed)]
+            for work in asked:
+                work.stop.set()
+        for work in asked:
+            log.info("the %s on %s was asked to stop", work.kind, work.port)
 
     def let_work_in(self) -> None:
         """Let work run again that comes in after ``cancel_all``: a window is opened on this

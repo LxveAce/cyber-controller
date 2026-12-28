@@ -659,13 +659,13 @@ def create_app(
 
     request_log.register(app, behind_proxy=bool(trusted_proxy_ips))
 
-    def _dispatch_board(run, label, *, kind, target, relation="on"):
+    def _dispatch_board(run, label, *, kind, target, relation="on", job=""):
         with _start_lock:
             if _closing.is_set():
                 abort(503)
             return work.dispatch(
                 lambda go: threading.Thread(target=go, daemon=True).start(), run, label,
-                must_finish=True, kind=kind, target=target, relation=relation)
+                must_finish=True, kind=kind, target=target, relation=relation, job=job)
 
     tell = functools.partial(tool_lines.ToolLines(Known.here()).tell, socketio)
     board_api.register(
@@ -3267,7 +3267,7 @@ def create_app(
 
         _dispatch_board(flash_thread, f"flash on {port}" if port else f"flash with {row.label}",
                         kind="flash", target=port or row.label,
-                        relation="on" if port else "with")
+                        relation="on" if port else "with", job=flash_id)
         return jsonify({"status": "flashing", **which})
 
     @app.route("/api/variants")
@@ -5372,7 +5372,19 @@ def create_app(
         os_work.begin_close()
         _stop_cancellable_work()
 
+    # Set when End asks work to stop: the limit runs from then for all that it leaves running.
+    end_deadline = None
+
     def _finish_close() -> None:
+        nonlocal end_deadline
+        # A retry after a failed close is given a limit of its own.
+        deadline, end_deadline = end_deadline, None
+        if deadline is None:
+            deadline = time.monotonic() + server_lifecycle.FLASH_WAIT_SECONDS
+
+        def left(most=float("inf")):
+            return max(0.0, min(most, deadline - time.monotonic()))
+
         def logged(step, message):
             for error in _each((step,)):
                 log.error(message, exc_info=error)
@@ -5388,9 +5400,8 @@ def create_app(
             del _gps_connections[ident]
 
         # An active request can still be writing firmware after the listener closes.
-        wait = server_lifecycle.FLASH_WAIT_SECONDS
-        logged(lambda: os_work.wait_for_close(wait), "OS write close wait ended")
-        failed = _each((lambda: callbacks.close(timeout=wait),))
+        logged(lambda: os_work.wait_for_close(left()), "OS write close wait ended")
+        failed = _each((lambda: callbacks.close(timeout=left()),))
 
         # A polling client may never return for the close sentinel.
         engine = socketio.server.eio
@@ -5404,7 +5415,8 @@ def create_app(
 
         # A handler may have started work after the first stop.
         failed.extend(_each((_stop_cancellable_work,
-                             lambda: work.close(server_lifecycle.STOP_WAIT_SECONDS, wait))))
+                             lambda: work.close(left(server_lifecycle.STOP_WAIT_SECONDS), left()),
+                             lambda: flash_engine.wait_for_writes(left()))))
         logged(lambda: field_ctx.close_all(), "Some field services could not close")
         logged(lambda: recon_service.close(), "the scans that could not be saved were not tried at close")
 
@@ -5433,18 +5445,9 @@ def create_app(
         flash_engine.wait_for_close(max(0, deadline - time.monotonic()))
 
     def _stop_for_explicit_close(reviewed):
-        failed = []
-        for row in server_lifecycle.tracked_board_work(work, flash_engine):
-            try:
-                # The engine decides under its own lock, so a job that has just begun to write
-                # is left to finish unless the person was told that it writes.
-                flash_engine.cancel(row.target, meant=(row.kind, row.target) in reviewed)
-            except Exception as exc:
-                failed.append(exc)
-        try:
-            os_work.begin_close()
-        except Exception as exc:
-            failed.append(exc)
+        nonlocal end_deadline
+        end_deadline = time.monotonic() + server_lifecycle.FLASH_WAIT_SECONDS
+        failed = _each((lambda: flash_engine.stop_for_close(reviewed), os_work.begin_close))
         if failed:
             raise ExceptionGroup("some work could not be asked to stop", failed)
 

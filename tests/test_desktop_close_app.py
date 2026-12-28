@@ -2,14 +2,17 @@
 
 import sys
 import threading
+from contextlib import ExitStack
+from types import SimpleNamespace
 
 import pytest
 from test_web_close_path import desktop as desktop_fixture  # noqa: F401
 from test_web_close_path import isolated_auth  # noqa: F401
 
-from src.core import tool_process
+from src.core import flash_engine, os_work, tool_process
 from src.core.os_work import _Job
-from src.ui.web import field_wiring
+from src.ui.web import app as webapp
+from src.ui.web import field_wiring, server_lifecycle
 
 SLOW_TOOL = """import time
 for block in range(20):
@@ -20,21 +23,21 @@ print("all written", flush=True)
 
 
 class SlowFlash:
-    """A flash whose tool is a real child process, held short of its write until ``write``."""
+    """Board work whose tool is a real child process, held short of its write until ``write``."""
 
-    def __init__(self, live, port="COM_LATE"):
-        self.engine, self.port = live.engine, port
+    def __init__(self, live, port="COM_LATE", kind="flash", tracked=True):
+        self.engine, self.port, self.kind = live.engine, port, kind
         self.lines, self.code = [], None
         self.reserved, self.go, self.writing = (threading.Event() for _ in range(3))
         self.release = live.app.extensions["cc_runtime_work"].reserve(
-            "flash", must_finish=True, kind="flash", target=port)
+            kind, must_finish=True, kind=kind, target=port) if tracked else lambda: None
         self.thread = threading.Thread(target=self.run, daemon=True)
         self.thread.start()
         assert self.reserved.wait(5)
 
     def run(self):
         try:
-            with self.engine._port_guard(self.port, "flash"):
+            with self.engine._port_guard(self.port, self.kind):
                 self.reserved.set()
                 self.go.wait(20)
                 mark = self.engine._writing()
@@ -107,8 +110,108 @@ def test_end_stops_a_reviewed_write_and_a_job_that_has_not_begun_to_write(reques
     assert reading.code is None and reading.lines == []
 
 
+@pytest.mark.parametrize("kind, port, reported", [
+    ("erase", "COM_LATE", False), ("flash", "COM_LATE", False), ("flash", "COM_LATE", True),
+    ("erase", "COM_LATE", True), ("flash", "COM_OTHER", True)])
+def test_end_never_cuts_the_job_that_came_after_the_reviewed_one(request, kind, port, reported):
+    """A job frees its port before its last event is sent, so another can start in between."""
+    live = request.getfixturevalue("desktop_fixture")()
+    live.app.extensions["cc_close_hold"].on_safe(lambda: None)
+    path = "/api/desktop-close/"
+    with ExitStack() as first:
+        release = live.app.extensions["cc_runtime_work"].reserve(
+            "flash", must_finish=True, kind="flash", target="COM_LATE")
+        first.callback(release)
+        with live.engine._port_guard("COM_LATE", "flash"):
+            assert live.engine._writing()
+            assert live.post(path + "request", {}).json["requested"]
+            work = live.post(path + "status", {}).json["work"]
+            assert [(row["kind"], row["phase"]) for row in work] == [("flash", "writing")]
+        if reported:
+            release()
+        later = SlowFlash(live, port, kind)
+        later.write()
+        end_reviewed(live, work)
+    live.server.close()
+    assert later.lines[-1] == "all written" and later.code == 0
+
+
+def test_end_does_not_take_an_unknown_job_for_a_reviewed_write(request):
+    live = request.getfixturevalue("desktop_fixture")()
+    live.app.extensions["cc_close_hold"].on_safe(lambda: None)
+    path = "/api/desktop-close/"
+    with ExitStack() as reservation:
+        reservation.callback(live.app.extensions["cc_runtime_work"].reserve(
+            "flash", must_finish=True, kind="flash", target="COM_LATE"))
+        assert live.post(path + "request", {}).json["requested"]
+        work = live.post(path + "status", {}).json["work"]
+        assert [row["phase"] for row in work] == ["unknown"]
+        started = SlowFlash(live, tracked=False)
+        started.write()
+        end_reviewed(live, work)
+        started.thread.join(10)
+    assert started.lines[-1] == "all written" and started.code == 0
+
+
+def test_the_exit_waits_for_a_write_that_only_the_engine_knows(request):
+    live = request.getfixturevalue("desktop_fixture")()
+    live.app.extensions["cc_close_hold"].on_safe(lambda: None)
+    path = "/api/desktop-close/"
+    job = SlowFlash(live, tracked=False)
+    assert live.post(path + "request", {}).json["requested"]
+    work = live.post(path + "status", {}).json["work"]
+    job.write()
+    end_reviewed(live, work)
+    live.server.close()
+    assert job.lines[-1] == "all written" and job.code == 0
+
+
+def test_everything_end_leaves_running_shares_one_fifteen_minute_limit(request, monkeypatch):
+    live = request.getfixturevalue("desktop_fixture")()
+    live.app.extensions["cc_close_hold"].on_safe(lambda: None)
+    path = "/api/desktop-close/"
+    now, waits = [0.0], []
+    clock = SimpleNamespace(monotonic=lambda: now[0], time=lambda: now[0],
+                            sleep=lambda seconds: now.__setitem__(0, now[0] + 30))
+    service, tracker = (live.app.extensions[name] for name in ("cc_os_work", "cc_runtime_work"))
+    image = _Job("image", "owner", {"name": "External SSD", "size": 4096, "identity": "disk"},
+                 "unused", SimpleNamespace(cleanup=lambda: None))
+
+    def image_ends(timeout):
+        waits.append(("image", timeout))
+        now[0] += min(850, timeout)
+        image.phase, image.terminal = "success", True
+
+    def board_goes_on(timeout):
+        waits.append(("board", timeout))
+        now[0] += timeout
+
+    image.phase = "writing"
+    image.thread = SimpleNamespace(join=image_ends, is_alive=lambda: False)
+    service._jobs["image"] = image
+    release = tracker.reserve("flash", must_finish=True, kind="flash", target="COM_LATE")
+    try:
+        with live.engine._port_guard("COM_LATE", "flash"):
+            assert live.post(path + "request", {}).json["requested"]
+            work = live.post(path + "status", {}).json["work"]
+            assert live.engine._writing()
+            for module in (webapp, server_lifecycle, os_work, flash_engine):
+                monkeypatch.setattr(module, "time", clock)
+            monkeypatch.setattr(tracker._condition, "wait", board_goes_on)
+            end_reviewed(live, work)
+            now[0] += 20
+            with pytest.raises(server_lifecycle.DesktopCleanupError, match="still running") as late:
+                live.server.close()
+            assert waits == [("image", 880), ("board", 30)] and now[0] == 900
+            assert not live.engine._busy_ports["COM_LATE"].stop.is_set()
+    finally:
+        release()
+    late.value.retry_cleanup()
+    assert live.app.config["cc_runtime_cleanup"].closed
+
+
 @pytest.mark.parametrize("work", [None, "COM_LATE", [None, "x", {"phase": "writing"},
-                                  {"kind": [], "target": {}, "phase": "writing"}]])
+                                  {"job": [], "phase": "writing"}, {"job": "", "phase": "writing"}]])
 def test_end_cuts_no_write_when_the_reviewed_rows_cannot_be_read(request, work):
     live = request.getfixturevalue("desktop_fixture")()
     live.app.extensions["cc_close_hold"].on_safe(lambda: None)
@@ -146,11 +249,11 @@ def test_wait_does_not_interrupt_a_write_and_only_confirmed_end_asks_it_to_stop(
     closed, calls = [], []
     hold.on_safe(lambda: closed.append(True))
 
-    def cannot_stop(port, *, meant=False):
-        calls.append((port, meant))
+    def cannot_stop(reviewed):
+        calls.append(reviewed)
         raise RuntimeError("tool is still running")
 
-    monkeypatch.setattr(live.engine, "cancel", cannot_stop)
+    monkeypatch.setattr(live.engine, "stop_for_close", cannot_stop)
     with live.engine._port_guard("board A", "flash"):
         assert live.engine._writing()
         path = "/api/desktop-close/"
@@ -164,7 +267,7 @@ def test_wait_does_not_interrupt_a_write_and_only_confirmed_end_asks_it_to_stop(
         answer = live.post(path + "end-now", {"confirm": "end-this-work", "work": work}).json
         assert answer["may_close"] and "could not be asked to stop" in answer["error"]
         assert answer["work"][0]["phase"] == "writing"
-        assert calls == [("board A", True)] and closed == [True]
+        assert calls == [{live.engine.close_work()[0]["key"]}] and closed == [True]
 
 
 def test_desktop_close_route_holds_board_work_then_fences_on_choice(request):
@@ -243,6 +346,30 @@ def test_one_live_answer_names_board_erase_and_os_write(request):
     finally:
         release()
         del os_work._jobs[job.work_id]
+
+
+def test_a_job_started_from_a_board_page_is_one_row_with_the_engine_s_key(request, monkeypatch):
+    live = request.getfixturevalue("desktop_fixture")()
+    holding, go = threading.Event(), threading.Event()
+
+    def backup_outcome(port, _progress, *, work_id, **_kw):
+        with live.engine._port_guard(port, "backup", work_id):
+            holding.set()
+            go.wait(10)
+        return flash_engine.BackupOutcome(False)
+
+    monkeypatch.setattr(live.engine, "backup_outcome", backup_outcome)
+    try:
+        assert live.post("/api/backup", {"port": live.conn.port}).status_code == 200
+        assert holding.wait(5)
+        job, = live.engine.close_work()
+        row, = live.post("/api/desktop-close/status", {}).json["work"]
+        assert job["id"] and (row["kind"], row["phase"], row["job"]) == (
+            "backup", "reading", job["key"])
+        tracked, = live.app.extensions["cc_runtime_work"].snapshot()
+        assert tracked.job == job["id"]
+    finally:
+        go.set()
 
 
 def test_untracked_board_write_still_holds_the_chosen_close(request):

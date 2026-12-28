@@ -102,6 +102,30 @@ def test_a_meshtastic_uf2_build_with_the_word_is_flashed_with_the_chip_of_its_bo
     assert rig.devices.closed == [] and rig.devices.scans == 0
 
 
+def test_a_close_shows_a_flash_with_no_port_as_the_one_job_that_writes(rig, monkeypatch):
+    writing, go = threading.Event(), threading.Event()
+    held = flash_backends.held_as("uf2")
+
+    def flash_outcome(port, profile, progress_callback=None, *, work_id, **_kw):
+        with rig.engine._port_guard(held, "flash", work_id):
+            assert rig.engine._writing()
+            writing.set()
+            go.wait(10)
+        return FlashOutcome(True)
+
+    monkeypatch.setattr(rig.engine, "flash_outcome", flash_outcome)
+    try:
+        assert _post(rig, profile_id=MESHTASTIC, variant="rak4631", unproven=True).status_code == 200
+        assert writing.wait(5)
+        job, = rig.engine.close_work()
+        row, = rig.app.extensions["cc_close_hold"].status().work
+        assert (row.kind, row.relation, row.target, row.phase, row.job) == (
+            "flash", "with", "A UF2 bootloader", "writing", job["key"])
+    finally:
+        go.set()
+        rig.close()
+
+
 def test_a_uf2_drive_choice_is_private_to_one_flash(rig, monkeypatch):
     from src.core import flash_badges
 

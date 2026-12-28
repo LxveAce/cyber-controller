@@ -15,10 +15,10 @@
       throw new TypeError("Invalid close status");
     }
     const work = value.work.map(item => {
-      const { kind, target, phase, consequence, stoppable, relation = "on" } = item;
-      if (![kind, target, phase, consequence, relation].every(v => typeof v === "string") ||
+      const { kind, target, phase, consequence, stoppable, relation = "on", job = "" } = item;
+      if (![kind, target, phase, consequence, relation, job].every(v => typeof v === "string") ||
           typeof stoppable !== "boolean") throw new TypeError("Invalid work record");
-      return Object.freeze({ kind, target, phase, consequence, stoppable, relation });
+      return Object.freeze({ kind, target, phase, consequence, stoppable, relation, job });
     });
     return Object.freeze({ requested: value.requested, waiting: value.waiting,
       may_close: value.may_close, error: value.error, work: Object.freeze(work) });
@@ -41,8 +41,8 @@
 
   function changed(previous, next) {
     if (next.error && next.error !== previous.error) return true;
-    // Jobs have no IDs. Match each row at most once, independent of display order.
-    const key = row => JSON.stringify([row.kind, row.relation, row.target, row.phase, row.consequence]);
+    // Only a job that has a port has an ID. Match each row at most once, independent of display order.
+    const key = row => JSON.stringify([row.job, row.kind, row.relation, row.target, row.phase, row.consequence]);
     const remaining = previous.work.map(key);
     return next.work.some(row => {
       const index = remaining.indexOf(key(row));

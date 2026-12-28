@@ -10,6 +10,7 @@ from src.ui.web.server_lifecycle import (
     WorkTracker,
     close_work_facts,
     os_close_work,
+    reviewed_writes,
     tracked_board_work,
 )
 
@@ -109,6 +110,35 @@ def test_tracked_board_work_changes_from_unknown_to_erase():
             assert "erase" in writing.consequence
     finally:
         release()
+
+
+def test_a_job_whose_last_event_is_pending_does_not_name_the_next_one_on_its_port():
+    tracker, engine = WorkTracker(), FlashEngine()
+    release = tracker.reserve("flash on board A", must_finish=True, kind="flash",
+                              target="board A", job="first")
+    try:
+        with engine._port_guard("board A", "flash", "first"):
+            assert engine._writing()
+            row, = tracked_board_work(tracker, engine)
+            first, = engine.close_work()
+            assert (row.kind, row.phase, row.job) == ("flash", "writing", first["key"])
+        with engine._port_guard("board A", "erase", "second"):
+            assert engine._writing()
+            second, = engine.close_work()
+            assert second["key"] != first["key"]
+            assert [(row.kind, row.phase, row.job)
+                    for row in tracked_board_work(tracker, engine)] == [
+                ("flash", "unknown", ""), ("erase", "writing", second["key"])]
+        with engine._port_guard("board A", "backup"):
+            row, = tracked_board_work(tracker, engine)
+            assert (row.kind, row.phase) == ("flash", "reading")
+    finally:
+        release()
+
+
+def test_only_a_job_shown_as_writing_is_a_reviewed_write():
+    rows = [{"job": phase, "phase": phase} for phase in ("writing", "unknown", "reading", "stopped")]
+    assert reviewed_writes(rows) == {"writing"}
 
 
 def test_tracked_work_does_not_parse_its_display_label():
@@ -249,7 +279,7 @@ def test_explicit_close_asks_stop_and_reaches_teardown_once_with_held_port():
                             stop_now=stopped.append)
     hold.on_safe(lambda: teardown.append(True))
     assert not hold.request().may_close
-    reviewed = frozenset({("erase", "board A")})
+    reviewed = frozenset({"the erase"})
     assert hold.end_now(reviewed).may_close
     assert hold.request().may_close
     assert hold.end_now().may_close

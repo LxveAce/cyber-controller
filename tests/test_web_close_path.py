@@ -975,7 +975,9 @@ def test_the_bounded_wait_for_work_still_runs_when_a_stop_fails(desktop, monkeyp
     finally:
         release.set()
     assert crack_gone.wait(HANG), "the crack was not let go"
-    assert waits == [(0.3, server_lifecycle.FLASH_WAIT_SECONDS)], "the wait was skipped"
+    (stop, finish), = waits
+    limit = server_lifecycle.FLASH_WAIT_SECONDS
+    assert stop == 0.3 and limit - HANG < finish <= limit, "the wait was skipped"
     assert closing.error is not None, "a stop that failed must be reported"
     assert "could be told to stop" in str(closing.error)
     assert any(isinstance(error, PermissionError) for error in causes(closing.error))

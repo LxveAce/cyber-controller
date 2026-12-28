@@ -8,6 +8,7 @@ opened or written.
 from __future__ import annotations
 
 from types import SimpleNamespace
+from unittest.mock import ANY
 
 import pytest
 
@@ -79,7 +80,8 @@ def write_an_image(engine: FlashEngine, said: list[str], device: str = MEDIA) ->
 
 
 def the_close_sees(writing: bool) -> tuple:
-    return ({"port": MEDIA, "kind": "sd-image", "writing": writing, "over": False},)
+    return ({"port": MEDIA, "kind": "sd-image", "id": "", "key": ANY, "writing": writing,
+             "over": False},)
 
 
 @pytest.mark.parametrize("system", SYSTEMS)

@@ -34,6 +34,8 @@ class CloseWork:
     consequence: str
     stoppable: bool
     relation: str = "on"
+    #: The engine's key for the job, or "" while no tool of its has a port.
+    job: str = ""
 
 
 @dataclass(frozen=True)
@@ -52,6 +54,8 @@ class TrackedWork:
     kind: str
     target: str
     relation: str = "on"
+    #: The id its route gave the job, which the engine knows it by too.
+    job: str = ""
 
 
 def close_work_facts(kind: str, phase: str) -> tuple[str, bool]:
@@ -68,16 +72,16 @@ def close_work_facts(kind: str, phase: str) -> tuple[str, bool]:
     return "This work can stop before writing to the board.", True
 
 
-def reviewed_writes(rows: Any) -> frozenset[tuple[str, str]]:
-    """The kind and target of each write that a page's review of ending work named.
+def reviewed_writes(rows: Any) -> frozenset[str]:
+    """The jobs that a page's review of ending work showed as writing.
 
-    A row that cannot be read names nothing, so no write is cut on its word."""
+    A job in an unknown phase was not shown to write, and a row that cannot be read names
+    nothing: neither lets a write be cut."""
     if not isinstance(rows, list):
         return frozenset()
-    return frozenset(
-        (row["kind"], row["target"]) for row in rows
-        if isinstance(row, dict) and row.get("phase") in ("writing", "unknown")
-        and isinstance(row.get("kind"), str) and isinstance(row.get("target"), str))
+    return frozenset(row["job"] for row in rows
+                     if isinstance(row, dict) and row.get("phase") == "writing"
+                     and isinstance(row.get("job"), str) and row["job"])
 
 
 class FallbackClose:
@@ -119,7 +123,7 @@ class DesktopCloseHold:
                  begin_close: Callable[[], None],
                  before_request: Callable[[], list[str]] = lambda: [],
                  wait: Callable[[], None] | None = None,
-                 stop_now: Callable[[frozenset[tuple[str, str]]], None] = lambda reviewed: None):
+                 stop_now: Callable[[frozenset[str]], None] = lambda reviewed: None):
         self._active = active
         self._begin_close = begin_close
         self._before_request = before_request
@@ -237,9 +241,9 @@ class DesktopCloseHold:
                                  daemon=True).start()
             return self._decision()
 
-    def end_now(self, reviewed: frozenset[tuple[str, str]] = frozenset()) -> CloseDecision:
-        """Close without waiting for work to be safe. Only the *reviewed* writes may be cut: one
-        that began after the person was asked goes on, and teardown waits for it."""
+    def end_now(self, reviewed: frozenset[str] = frozenset()) -> CloseDecision:
+        """Close without waiting for work to be safe. Only the writes of the *reviewed* jobs may
+        be cut: any other goes on, and teardown waits for it."""
         with self._lock:
             if self._forced:
                 return self._decision()
@@ -279,24 +283,34 @@ class DesktopCloseHold:
 
 
 def tracked_board_work(tracker, engine) -> tuple[CloseWork, ...]:
-    """Join dispatch reservations to the board engine's current write phase."""
+    """Join dispatch reservations to the board engine's current write phase.
+
+    A job keeps its reservation until its last event is sent, when another can have its port, so
+    a reservation with a job id is not joined to work the engine knows by another id."""
     running = {row["port"]: row for row in engine.close_work()}
     result = []
     for entry in tracker.snapshot():
         if not entry.must_finish:
             continue
         kind, target = entry.kind, entry.target
-        row = running.pop(target, None)
+        port = next((port for port, row in running.items()
+                     if entry.job and row["id"] == entry.job), target)
+        row = running.get(port)
+        if row and entry.job and row["id"] not in ("", entry.job):
+            row = None
+        elif row:
+            del running[port]
         phase = ("writing" if row["writing"] else "reading") if row else "unknown"
         if row and row["over"]:
             phase = "unknown"
         consequence, stoppable = close_work_facts(kind, phase)
-        result.append(CloseWork(kind, target, phase, consequence, stoppable, entry.relation))
+        result.append(CloseWork(kind, target, phase, consequence, stoppable, entry.relation,
+                                row["key"] if row else ""))
     for row in running.values():
         phase = "unknown" if row["over"] else "writing" if row["writing"] else "reading"
         kind = row["kind"] or "board work"
         consequence, stoppable = close_work_facts(kind, phase)
-        result.append(CloseWork(kind, row["port"], phase, consequence, stoppable))
+        result.append(CloseWork(kind, row["port"], phase, consequence, stoppable, job=row["key"]))
     return tuple(result)
 
 
@@ -383,11 +397,11 @@ class WorkTracker:
 
     def reserve(self, label: str = _UNNAMED_WORK, *,
                 must_finish: bool = False, kind: str = "work",
-                target: str = "", relation: str = "on") -> Callable[[], None]:
+                target: str = "", relation: str = "on", job: str = "") -> Callable[[], None]:
         """Note work the close waits for, and give the call that lets it go. Work that must
         finish and writes no board, such as a backup, is reserved here with ``must_finish``."""
         release, _live = self._reserve(
-            TrackedWork(label, must_finish, kind, target or label, relation))
+            TrackedWork(label, must_finish, kind, target or label, relation, job))
         return release
 
     def reserve_write(self, label: str, *, kind: str, target: str,
@@ -432,9 +446,10 @@ class WorkTracker:
 
     def dispatch(self, start: Callable[[Callable[[], None]], Any], work: Callable[[], None],
                  label: str = _UNNAMED_WORK, *, must_finish: bool = False,
-                 kind: str = "work", target: str = "", relation: str = "on") -> Any:
+                 kind: str = "work", target: str = "", relation: str = "on",
+                 job: str = "") -> Any:
         return dispatch_owned(start, work, self.reserve(
-            label, must_finish=must_finish, kind=kind, target=target, relation=relation))
+            label, must_finish=must_finish, kind=kind, target=target, relation=relation, job=job))
 
     def close(self, timeout: float, must_finish_timeout: float | None = None) -> None:
         """Refuse new work, then wait for what is running.

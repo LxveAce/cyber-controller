@@ -219,7 +219,7 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
             emit("sd_progress", {"work": work_id, "device": device, "done": True,
                                  "verified": ok, "message": message})
 
-        dispatch(run, f"sd image on {device}", kind="sd-image", target=device)
+        dispatch(run, f"sd image on {device}", kind="sd-image", target=device, job=work_id)
         return jsonify({"work": work_id, "device": device})
 
     def word_asked(what: str, message: str):
@@ -264,7 +264,7 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
 
         # The route let go of the app's connection on the port as it handed the board over: it
         # would keep esptool from opening the port.
-        dispatch(run, f"{label} on {port}", kind=label, target=port)
+        dispatch(run, f"{label} on {port}", kind=label, target=port, job=which["work"])
         return jsonify({"status": label, **which})
 
     @app.route("/api/board", methods=["POST"])
