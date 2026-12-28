@@ -354,6 +354,34 @@ class _StopAnswer:
             self._open = False
 
 
+def _waiting_pick(pressed: str, lines: tuple[str, ...],
+                  firmware: str) -> tuple[str, tuple[str, ...]]:
+    """Whose stop, and which lines, a STOP ALL that waited sends a board named *firmware*.
+
+    As on a press that waits, it is the stop of the name the board has at the send: a line of the
+    older name may do nothing on it. A board without a stop of its own gets the *lines* it was
+    *pressed* with, and a node's port gets none."""
+    from src.protocols import resolve_protocol_name
+    if resolve_protocol_name(firmware) == "lxvenode":
+        return pressed, ()
+    _, row = broadcast_capability(firmware, BroadcastVerb.STOP_ALL)
+    return (pressed, lines) if row is None else (firmware, (*row[0], row[1]))
+
+
+def waiting_stop_sends(dm: Any, port: str,
+                       firmware: str | None = None) -> tuple[str, tuple[str, ...]] | None:
+    """Whose stop, and which lines, the STOP ALL that waits for the live connection on *port*
+    would send if the board were named *firmware* when the port is free: by default the name it
+    has now, and with ``""`` no name. ``None`` when none waits."""
+    waits = dm.waiting_stop(port)
+    if waits is None:
+        return None
+    if firmware is None:
+        device = dm.get_device(port)
+        firmware = device.firmware if device is not None else ""
+    return _waiting_pick(*waits, firmware)
+
+
 class BroadcastEngine:
     """Resolves a verb to per-device native commands and fans them out simultaneously."""
 
@@ -377,7 +405,7 @@ class BroadcastEngine:
 
     def _send_owed_stop(self, owed: dict) -> dict:
         from src.core.action_resolver import send_chosen_stop
-        from src.protocols import get_protocol_module, resolve_protocol_name
+        from src.protocols import get_protocol_module
         port, binding = owed["port"], owed["binding"]
         if self._dm.bind(port) != binding:
             return {"state": "not_sent", "detail": "The connection changed. Nothing was sent."}
@@ -389,15 +417,11 @@ class BroadcastEngine:
         conn = binding.conn
 
         def lines_for(firmware: str) -> tuple[tuple[str, ...], str]:
-            # The board may have another name than when the stop was asked for. As on a press
-            # that waits, it gets the stop of the name it has now: a line of the older name may
-            # do nothing on it. Without one it still gets the line it was owed.
             nonlocal whose, lines, module, listen
-            if resolve_protocol_name(firmware) == "lxvenode":
+            picked, its_lines = _waiting_pick(whose, lines, firmware)
+            if not its_lines:
                 return (), "The port belongs to a node now. Nothing was sent."
-            _, row = broadcast_capability(firmware, BroadcastVerb.STOP_ALL)
-            if row is not None:
-                whose, lines = firmware, (*row[0], row[1])
+            whose, lines = picked, its_lines
             module = listener.module = get_protocol_module(whose)
             listen = (callable(getattr(module, "stop_answer", None))
                       and binding.wire is not None and binding.wire.conn is conn

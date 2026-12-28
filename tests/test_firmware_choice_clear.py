@@ -1,14 +1,17 @@
 """Clearing a choice restores this connection's earlier name without retaining proof."""
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 import pytest
 
+from src.core import broadcast
 from src.core.broadcast import BroadcastEngine, BroadcastVerb
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import Origin, PortState
 from src.core.flash_engine import FlashEngine
 from src.ui.web.app import create_app
-from tests.test_broadcast import _Bus
+from tests.test_broadcast import _Bus, joined_to_the_end  # noqa: F401
 from tests.test_target_action_run import Bench, Board
 from tests.test_web_send_gate import Audit
 
@@ -38,6 +41,16 @@ def connected(monkeypatch, tmp_path, firmware="marauder", *, known=False, audit=
 def choose(client, name):
     return client.post("/api/device/firmware", json={"port": PORT, "firmware": name},
                        headers={"X-CSRF-Token": "tok"})
+
+
+@contextmanager
+def a_waiting_stop(monkeypatch, dm):
+    """A STOP ALL that waits because another run holds the port."""
+    monkeypatch.setattr(broadcast, "WAIT_SECONDS", 0.0)
+    engine = BroadcastEngine(dm, _Bus(), answer_seconds=0)
+    with dm.hold(PORT, dm.bind(PORT)):
+        engine.dispatch(engine.plan(BroadcastVerb.STOP_ALL), origin=Origin.PERSON)
+        yield
 
 
 @pytest.mark.parametrize("known", [False, True])
@@ -152,6 +165,26 @@ def test_a_name_is_refused_between_the_lines_of_a_stop(monkeypatch, tmp_path, as
     device = bench.dm.get_device(PORT)
     assert (device.firmware, device.firmware_forced) == ("lxveos", True)
     assert choose(client, asked).status_code == 200
+
+
+STILL_WAITS = (f" A STOP ALL pressed earlier still waits for {PORT} and is not skipped. Unless the "
+               "board is named again first, its line will be the stop line of ")
+
+
+@pytest.mark.parametrize("before, removed", [("", "ghost-esp"), ("marauder", "marauder"),
+                                             ("bruce", "ghost-esp")])
+def test_a_name_says_which_line_a_waiting_stop_has_now(
+        monkeypatch, tmp_path, joined_to_the_end, before, removed):  # noqa: F811
+    bench, board, client = connected(monkeypatch, tmp_path, firmware=before)
+    plain = choose(client, "ghost-esp").get_json()["message"]
+    with a_waiting_stop(monkeypatch, bench.dm):
+        assert choose(client, "ghost-esp").get_json()["message"] == (
+            plain + STILL_WAITS + "ghost-esp.")
+        cleared = choose(client, "").get_json()["message"]
+        assert cleared.endswith(STILL_WAITS + removed + ".")
+    assert board.wire == [{"ghost-esp": "stop", "marauder": "stopscan"}[removed]]
+    assert choose(client, "ghost-esp").get_json()["message"] == plain
+    assert choose(client, "").get_json()["message"] == cleared.partition(" A STOP ALL pressed")[0]
 
 
 def test_earlier_name_does_not_follow_choice_to_a_new_connection(monkeypatch, tmp_path):

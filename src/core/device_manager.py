@@ -1992,6 +1992,16 @@ class DeviceManager:
         with self._lock:
             return self._pending_stop_id(port, bound)
 
+    def waiting_stop(self, port: str) -> tuple[str, tuple[str, ...]] | None:
+        """The firmware and the lines of the STOP ALL that waits for the live connection on
+        *port*, as it was pressed. ``None`` once it began to go out."""
+        bound = self.bind(port)
+        with self._lock:
+            stop = self._owed_stops.get(port)
+            if stop is None or stop["state"] != "owed" or stop["binding"] != bound:
+                return None
+            return stop["firmware"], stop["lines"]
+
     def set_owed_stop_changed(self, changed: Callable[[dict], None]) -> None:
         self._owed_changed = changed
 

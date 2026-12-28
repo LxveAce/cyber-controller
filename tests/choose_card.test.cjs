@@ -68,6 +68,17 @@ test('the consequences precede an unticked confirmation and no choice posts with
   assert.deepEqual(JSON.parse(JSON.stringify(p.posts)), [{ url: '/api/device/firmware', body: { port: 'COM7', firmware: 'marauder' } }]);
 });
 
+test('what a name does to a waiting stop is said before the tick and before the removal', () => {
+  const said = 'A STOP ALL that waits for this board takes the stop line of the name the board has ' +
+    'when its port is free. ';
+  const choosing = template.indexOf(said + 'Choosing a name now can change that line.');
+  const removing = template.indexOf(said + 'Removing your choice now can change that line.');
+  assert.ok(choosing > template.indexOf('id="firmware-choice-form"'));
+  assert.ok(choosing < template.indexOf('firmware-choice-confirm'));
+  assert.ok(removing > template.indexOf('id="firmware-choice-made"'));
+  assert.ok(removing < template.indexOf('firmware-choice-clear'));
+});
+
 test('a choice is labelled unproven and can be removed', async () => {
   const p = page();
   p.ctx.renderIdentifyPanel(board({ firmware: 'marauder', firmware_forced: true }));

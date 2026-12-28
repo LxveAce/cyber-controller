@@ -24,6 +24,7 @@ from src.core.broadcast import (
     KIND_UNSUPPORTED,
     BroadcastPlan,
     BroadcastVerb,
+    waiting_stop_sends,
 )
 from src.core.device_manager import (
     RESET_BOARD,
@@ -238,6 +239,20 @@ def _owes(call, port: str) -> str:
     if bound is None or manager.pending_stop_id(port, bound) is None:
         return ""
     return f"An earlier STOP ALL still waits for {port}."
+
+
+WAITING_UNSENT = ("It can also end unsent. The activity record says what was sent, or that nothing "
+                  "was.")
+
+
+def _stop_line_of(sends: tuple[str, tuple[str, ...]]) -> str:
+    whose, lines = sends
+    return f"the stop line of {_named(whose) or whose}" if lines else "nothing"
+
+
+def _picked_at_the_send(port: str) -> str:
+    return (f"A STOP ALL already waits for {port}. Its line is picked when the port is free, by the "
+            f"name {port} has then:")
 
 
 def _stop_words(device: Device, name: str | None, through: bool,
@@ -482,9 +497,23 @@ def _set_firmware(port: str, firmware: str) -> Said:
 def _name_review(call, request):
     port, _, _ = _free(call, request.board)
     name = FIRMWARE_WORDS[request.firmware.value]
-    owes = _owes(call, port)
-    stop = (f"{owes} When the port is free it gets the stop line of {name}." if owes else
-            f"STOP ALL sends it the stop line of {name}.")
+    # Whether the stop goes before this name is in or after is not known here, so the review
+    # names the line of each side.
+    manager = call.services.field.device_manager
+    now = waiting_stop_sends(manager, port)
+    then = waiting_stop_sends(manager, port, request.firmware.value)
+    stop = f"STOP ALL sends it the stop line of {name}."
+    if now and then:
+        before, after = _stop_line_of(now), _stop_line_of(then)
+        if before == after:
+            stop = (f"A STOP ALL already waits for {port}. Its line is {before}, before this name is "
+                    "in and after.")
+        else:
+            if now[1] and then[1]:
+                after = after.removeprefix("the stop line ")
+            stop = (f"{_picked_at_the_send(port)} {before} if that is before this name is in, "
+                    f"{after} if after.")
+        stop += f" {WAITING_UNSENT}"
     return (f"The app will speak to {port} as {name}. A command in the wrong dialect may do nothing "
             "or something else. A board at a password prompt can count a wrong line as a wrong "
             "password. The name is your word, not the board's.\n"
@@ -501,25 +530,25 @@ def name_by_hand(call, request: Name) -> Said:
     return _set_firmware(port, request.firmware.value)
 
 
-def _still_goes(call, port: str) -> str:
-    owes = _owes(call, port)
-    return f"{owes} It goes out when the port is free." if owes else ""
-
-
 def _take_back_review(call, request):
     port, _, _ = _free(call, request.board)
-    return "\n".join(filter(None, (
-        "The name from before comes back if this is still the same connection. Otherwise the "
-        "board has no name, and STOP ALL skips it.",
-        _still_goes(call, port), "It may restart the board.")))
+    manager = call.services.field.device_manager
+    now, asked = waiting_stop_sends(manager, port), waiting_stop_sends(manager, port, "")
+    waiting = ""
+    if now and asked:
+        waiting = (f"{_picked_at_the_send(port)} {_stop_line_of(now)} if that is before the choice "
+                   "is taken back. After, the stop line of the name that came back; if none came "
+                   f"back or it has none, {_stop_line_of(asked)}, the name the stop was pressed "
+                   f"under. {WAITING_UNSENT}\n")
+    return ("The name from before comes back if this is still the same connection. Otherwise the "
+            f"board has no name, and STOP ALL skips it.\n{waiting}It may restart the board.")
 
 
 @PANEL.action("boardGate.takeBack", WRITES, label="Take back my choice", menu=MENU, context=CONTEXT,
               subjects=_naming_subjects, review=_take_back_review)
 def take_back(call, request: OneBoard) -> Said:
     port = _checked(call, request, _naming_subjects)
-    said = _set_firmware(port, "")
-    return Said(f"{said.words} {_still_goes(call, port)}".strip())
+    return _set_firmware(port, "")
 
 
 def _note(call, request) -> tuple[str, str, Subject]:

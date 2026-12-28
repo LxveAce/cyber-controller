@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from src.core import broadcast
-from src.core.broadcast import BroadcastEngine, BroadcastVerb
+from src.core.broadcast import BroadcastEngine, BroadcastVerb, waiting_stop_sends
 from src.core.device_manager import Origin
 from tests.test_broadcast import _Bus, joined_to_the_end  # noqa: F401
 from tests.test_firmware_choice_stop_lock import LineBoard
@@ -53,10 +53,16 @@ def test_a_new_name_does_not_lose_an_owed_stop(
     engine = BroadcastEngine(bench.dm, bus, answer_seconds=0)
     monkeypatch.setattr(broadcast, "WAIT_SECONDS", 0.0)
 
+    assert waiting_stop_sends(bench.dm, PORT) is None
     with bench.dm.hold(PORT, bench.dm.bind(PORT)):
-        engine.dispatch(engine.plan(BroadcastVerb.STOP_ALL), origin=Origin.PERSON)
+        plan = engine.plan(BroadcastVerb.STOP_ALL)
+        engine.dispatch(plan, origin=Origin.PERSON)
+        assert waiting_stop_sends(bench.dm, PORT) == (before, plan.concrete[0].lines)
+        foretold = waiting_stop_sends(bench.dm, PORT, after)
         assert bench.dm.set_firmware(PORT, after, forced=forced)
+        assert waiting_stop_sends(bench.dm, PORT) == foretold == (whose, tuple(wire))
         assert board.wire == []
+    assert waiting_stop_sends(bench.dm, PORT) is None
 
     stop, = bench.dm.owed_stops()
     assert board.wire == wire

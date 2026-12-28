@@ -5,7 +5,7 @@ from typing import Callable
 
 from flask import jsonify, session
 
-from src.core.broadcast import BroadcastVerb, broadcast_capability
+from src.core.broadcast import BroadcastVerb, broadcast_capability, waiting_stop_sends
 from src.core.device_manager import DeviceManager, PortState, can_choose_firmware
 from src.protocols import PROTOCOLS, resolve_protocol_name
 
@@ -102,6 +102,12 @@ def register(app, *, dm: DeviceManager, requires_auth, requires_csrf,
                            "and send it nothing until Identify names it. "
                            "The board may still be transmitting. "
                            "The app has not proved what this board runs.")
+        if (waits := waiting_stop_sends(dm, port)) is not None:
+            whose, lines = waits
+            message += (f" A STOP ALL pressed earlier still waits for {port} and is not skipped. "
+                        "Unless the board is named again first, "
+                        + (f"its line will be the stop line of {whose}." if lines else
+                           "nothing will be sent."))
         details = {"user": session.get("user"), "port": port,
                    "from_firmware": transition["from"], "to_firmware": transition["to"]}
         if requested.strip():
