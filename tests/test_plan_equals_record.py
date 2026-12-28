@@ -148,8 +148,9 @@ def _facts(folder: str, case, variant=rules.STORED):
 
 def _starts(told: dict) -> list[dict]:
     touches = {"reads board": "board read", "writes board": "board write"}
+    steps = [step for step in (*told["reads"], told["write"]) if step["kind"] == "RunTool"]
     return [{"program": step["program"]["start"], "args": step["argv"],
-             "touches": touches[step["touches"]]} for step in (*told["reads"], told["write"])]
+             "touches": touches[step["touches"]]} for step in steps]
 
 
 def _handed(request, known) -> dict:
@@ -165,6 +166,9 @@ def _handed(request, known) -> dict:
             "message": answer.reason, "choose_from": [b.name for b in answer.choose_from],
             "try_mode": answer.try_mode}}
     told = answer.describe()
+    if isinstance(answer.write, Refused):
+        return {"starts": _starts(told), "files": told["files"], "refused": {
+            "message": answer.write.reason, "choose_from": [], "try_mode": answer.write.try_mode}}
     argv = told["write"]["argv"]
     return {
         "starts": _starts(told),
@@ -320,6 +324,34 @@ def test_a_backup_before_an_unread_board_waits_for_its_size():
     after = resolve(*_marauder(pre_backup=True))
     assert after.describe()["reads"][0]["argv"][-3:] == ["0x0", "0x400000", "<backup>"]
     assert replace(after, reads=before.reads) == before
+
+
+@pytest.mark.parametrize("asked", [
+    {}, {"mode": "app"}, {"mode": "app", "erase_first": True}, {"build": "no_such.bin"},
+    {"build": ""}, {"release": Release(not_asked="GitHub is busy.")}],
+    ids=["full", "app", "app and erase", "another build", "no build", "no release"])
+def test_a_backup_with_no_flash_size_saves_the_first_4_mb_and_then_stops(asked):
+    """The old path makes this backup before it looks at anything else of the flash."""
+    known = {"known": {"release": asked["release"]}} if "release" in asked else {}
+    job = {name: value for name, value in asked.items() if name != "release"}
+    plan = resolve(*_marauder(flash_mb=None, pre_backup=True, **job, **known))
+    assert isinstance(plan, Plan)
+    assert [step.argv for step in plan.reads] == [(
+        "--chip", "esp32", "--port", Port("COM7"), "--baud", "921600", "read-flash", "0x0",
+        "0x400000", File("first 4 MB of the flash"))]
+    assert plan.reads[0].touches == "reads board" and plan.files == ()
+    stop = plan.write
+    assert isinstance(stop, Refused) and not _work_in(stop)
+    assert stop.why == "no flash size" and stop.chip == "esp32"
+    assert "4 MB were read" in stop.reason and stop.reason.endswith("Nothing was written.")
+    told = plan.describe()
+    assert told["reads"][0]["argv"][-1] == "<first 4 MB of the flash>"
+    assert told["write"]["kind"] == "Refused" and told["write"]["reason"] == stop.reason
+
+
+def test_a_flash_with_no_flash_size_and_no_backup_reads_nothing():
+    assert resolve(*_marauder(flash_mb=None)).why == "no flash size"
+    assert isinstance(resolve(*_marauder(flash_mb=None, mode="app")).write, RunTool)
 
 
 def test_a_named_board_bounds_each_file_by_the_flash_it_declares():

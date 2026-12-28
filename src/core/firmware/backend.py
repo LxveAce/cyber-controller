@@ -111,10 +111,11 @@ class Asked:
 
 @dataclass(frozen=True, slots=True)
 class Planned:
-    """The files a job needs, the starts of the tool that write nothing, and the one write."""
+    """The files a job needs, the starts of the tool that write nothing, and the one write, or why
+    there is none after those starts."""
 
     files: tuple[FileRef, ...]
-    write: Write | None
+    write: Write | Refused | None
     reads: tuple[RunTool, ...] = ()
 
 

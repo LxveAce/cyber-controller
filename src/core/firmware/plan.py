@@ -227,8 +227,10 @@ class Plan:
     files: tuple[FileRef, ...]
     #: The starts that write nothing to the board, in their order, before the write.
     reads: tuple[RunTool, ...]
-    #: None for a job that writes to no board and no drive.
-    write: Write | None
+    #: None for a job that writes to no board and no drive. A ``Refused`` where the reads are worth
+    #: having and no write may follow them. It stands in the place of the write, so that a run which
+    #: does not know of it cannot take the end of the reads for a flash that was done.
+    write: Write | Refused | None
     declared: Declared | None = None
     profile: str = ""
     board: str = ""
@@ -278,7 +280,7 @@ def _plain(value: object) -> object:
         case tuple():
             return [_plain(each) for each in value]
     if is_dataclass(value):
-        kind = {"kind": type(value).__name__} if isinstance(value, Write) else {}
+        kind = {"kind": type(value).__name__} if isinstance(value, Write | Refused) else {}
         return kind | {each.name: _plain(getattr(value, each.name)) for each in fields(value)}
     if value is None or isinstance(value, (str, int, float)):
         return value
@@ -368,11 +370,13 @@ def resolve(request: Request, known: Known) -> Plan | Refused:
         case Planned(files=files, reads=reads, write=last):
             pass
     if isinstance(build, Refused):
-        return build
+        if not isinstance(last, Refused):
+            return build
+        build = None  # nothing is written, so none has to be chosen
     steps = []
     for step in (*reads, last):
         step = _on_target(step, request, known.volumes)
-        if isinstance(step, Refused):
+        if isinstance(step, Refused) and step is not last:
             return step
         steps.append(step)
     declared = board.flash_chip if board else None
@@ -567,9 +571,10 @@ def _not_read(target: Target, board: BoardRead) -> str:
     return f"{first} {words}" + (f" {before}: {said}" if said and before else "")
 
 
-def _on_target(step: Write | None, request: Request, volumes: Mapping[str, str],
+def _on_target(step: Write | Refused | None, request: Request, volumes: Mapping[str, str],
                ) -> Write | Refused | None:
-    """*step*, which a backend plans without a target, on the target of *request*."""
+    """*step*, which a backend plans without a target, on the target of *request*. A ``Refused``
+    that the backend planned comes back as it is."""
     target = request.target
     match step:
         case RunTool(argv=argv) if Port() in argv:

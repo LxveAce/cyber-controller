@@ -29,6 +29,7 @@ BACKEND = Backend(
 _BAUD = 921600
 _TABLE_AT, _TABLE_BYTES = 0x8000, 0xC00
 _BOARDS_TABLE = "the board's partition table"
+_FIRST_4_MB, _4_MB = "first 4 MB of the flash", 0x400000
 _NAMES_OF_5 = {**flash_core._COMMANDS_OF_5, **flash_core._OPTIONS_OF_5,
                "default_reset": "default-reset", "hard_reset": "hard-reset"}
 
@@ -52,6 +53,14 @@ def plan_flash(asked: Asked) -> Planned | Refused:
 
     if not asked.program.start:
         return refused(flash_core.tool_not_started("esptool"), "no tool")
+    unsized = board is not None and not board.flash_mb
+    if unsized and job.pre_backup:
+        # Before all that is about the build: what is saved here is of use to the person whatever
+        # else would refuse the flash.
+        return Planned((), refused(
+            "Pre-flash backup did not pass: The size of the flash could not be read, so 4 MB were "
+            "read. If the board has more, this backup is cut short. Nothing was written.",
+            "no flash size"), (_backup(asked, hex(_4_MB), _FIRST_4_MB),))
     whole, alone = image.model == "merged-single-bin", asked.mode == "app"
     boots = whole or _has_boot_files(image, chip) or bool(build and build.support_members)
     if alone and asked.erase_first:
@@ -71,7 +80,6 @@ def plan_flash(asked: Asked) -> Planned | Refused:
             f"{flash_core.chip_label(chip)}. App only requires a board already running this "
             "firmware. For a first installation, check the board maker's documentation.",
             "no boot files", "app")
-    unsized = board is not None and not board.flash_mb
     if unsized and not alone and not whole:
         return refused(
             "Nothing was written. The board did not say how much flash it has, so the app cannot "
@@ -79,11 +87,6 @@ def plan_flash(asked: Asked) -> Planned | Refused:
             "past the end of the flash leaves a board that does not start. Reconnect the board "
             "and try again, or flash the app alone to a board already running this firmware.",
             "no flash size", "app")
-    if unsized and job.pre_backup:
-        return refused(
-            "Nothing was written. The board did not say how much flash it has, so a backup "
-            "before the flash could be cut short. Reconnect the board and try again, or flash "
-            "without the backup.", "no flash size")
     if build is None:
         return Planned((), None)
 
@@ -95,8 +98,7 @@ def plan_flash(asked: Asked) -> Planned | Refused:
     reads: list[RunTool] = []
     if job.pre_backup:
         size = hex(board.flash_mb * 1024 * 1024) if board else FromBoard("flash size")
-        reads.append(_start(asked, "reads board", "--baud", str(_BAUD), "read_flash", "0x0", size,
-                            File("backup")))
+        reads.append(_backup(asked, size, "backup"))
     if alone:
         reads.append(_start(asked, "reads board", "read_flash", hex(_TABLE_AT),
                             hex(_TABLE_BYTES), File(_BOARDS_TABLE)))
@@ -122,6 +124,10 @@ def _start(asked: Asked, touches: Literal["reads board", "writes board"], *words
         words = tuple(_NAMES_OF_5.get(word, word) if isinstance(word, str) else word
                       for word in words)
     return RunTool(asked.program, ("--chip", asked.chip, "--port", Port(), *words), touches)
+
+
+def _backup(asked: Asked, size: Arg, role: str) -> RunTool:
+    return _start(asked, "reads board", "--baud", str(_BAUD), "read_flash", "0x0", size, File(role))
 
 
 _Placed = list[tuple[Arg, FileRef]]
