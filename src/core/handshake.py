@@ -126,9 +126,9 @@ TOOK = "took {firmware}"
 #: to a board it knew no firmware of, and to one that keeps the firmware it was known to run.
 NAMES_TWO_TOOK_NEITHER = (
     "{port} printed lines that name both {first} and {second}. A device nearby can send a name "
-    "that looks like a firmware's own line, so the app took neither. While it has no name, a "
-    "new press of STOP ALL sends it nothing. Identify can name it when its answer names one "
-    "firmware.")
+    "that looks like a firmware's own line, so the app took neither. While the board has no "
+    "name, a new press of STOP ALL sends it nothing. Identify can name it when its answer names "
+    "one firmware.")
 NAMES_TWO_KEPT = (
     "{port} printed lines that name both {first} and {second}. A device nearby can send a name "
     "that looks like a firmware's own line, so the app took neither and kept {had}. This answer "

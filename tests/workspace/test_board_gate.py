@@ -133,8 +133,7 @@ def row(page, port="COM7", name="waiting"):
 
 def test_nothing_waits(desk):
     result = desk.page().send(READ).result
-    assert result == {"waiting": [], "said": [], "open": [], "openSaid": [], "notes": [],
-                      "noteWords": []}
+    assert result == {"waiting": [], "said": [], "open": [], "notes": [], "noteWords": []}
 
 
 def feed(conn, line):
@@ -641,15 +640,22 @@ def stop_all(desk):
             if conn.written[before[port]:]}
 
 
-def test_what_stop_all_does_is_said_before_and_after_a_name(desk):
+def test_the_panel_leaves_what_stop_all_plans_to_stop_all(desk):
+    desk.plug(board=Silent())
+    desk.plug("COM8", board=Silent(), firmware="marauder")
+    result = desk.page().send(READ).result
+    assert "openSaid" not in result
+    assert len(result["open"]) == 2 and not any("stop" in item for item in result["open"])
+    assert board_gate.PANEL.note == (
+        "A name you give lasts until you take it back, unplug the board or close the app. While a "
+        "board has no name, a new press of STOP ALL sends it nothing.")
+
+
+def test_a_name_changes_what_stop_all_sends_and_the_review_says_so(desk):
     desk.plug(board=Silent())
     page = desk.page()
     found = row(page, name="open")
-    assert (found["firmware"], found["named"], found["stop"], found["takeBack"]) == (
-        None, "Nobody", "Nothing without a name", None)
-    assert rows(page, "openSaid") == [
-        "While COM7 has no name, a new press of STOP ALL sends it nothing. It may still be "
-        "transmitting."]
+    assert (found["firmware"], found["named"], found["takeBack"]) == (None, "Nobody", None)
     assert stop_all(desk) == {}
 
     done = page.send(found["name"], firmware="ghost-esp")
@@ -665,15 +671,14 @@ def test_what_stop_all_does_is_said_before_and_after_a_name(desk):
         "It may restart the board."]
     page = desk.page()
     found = row(page, name="open")
-    assert (found["firmware"], found["named"], found["stop"]) == (
-        "Ghost ESP", "You, not proven", "The stop line of Ghost ESP")
-    assert rows(page, "openSaid") == []
+    assert (found["firmware"], found["named"]) == ("Ghost ESP", "You, not proven")
     assert stop_all(desk) == {"COM7": ["stop\n"]}
 
     back = page.send(found["takeBack"])
     assert back.state == "done" and back.review.endswith(
         "The name from before comes back if this is still the same connection. Otherwise the board "
-        "has no name, and a new press of STOP ALL sends it nothing.\nIt may restart the board.")
+        "has no name, and while it has none a new press of STOP ALL sends it nothing.\n"
+        "It may restart the board.")
     assert row(desk.page(), name="open")["named"] == "Nobody"
     assert stop_all(desk) == {}
 
@@ -684,58 +689,22 @@ def test_a_stop_of_several_lines_is_counted(desk):
     done = page.send(row(page, name="open")["name"], firmware="lxveos")
     assert ("\nWhile COM7 has this name, STOP ALL sends it only the 3 stop lines of LxveOS. The "
             "app cannot tell whether the board stopped.\n") in done.review
-    assert row(desk.page(), name="open")["stop"] == "The 3 stop lines of LxveOS"
-
-
-@pytest.mark.parametrize("firmware, planner, cell, said", (
-    ("marauder", None, "Not known", "The app cannot say what STOP ALL would send COM7."),
-    ("marauder", "its own", "The stop line of ESP32 Marauder", None),
-    ("lxvenode", "its own", "Nothing through a node",
-     "STOP ALL sends nothing through COM7 while it is a node's port. The board behind it may still "
-     "be transmitting: stop it at the board itself."),
-    ("bruce", "its own", "Nothing: no stop line for it",
-     "STOP ALL has no stop line for Bruce. COM7 may still be transmitting."),
-    ("marauder", "a flash", "Nothing while a flash uses it",
-     "STOP ALL skips COM7 while a flash uses it."),
-    ("", "its own", "Nothing without a name",
-     "While COM7 has no name, a new press of STOP ALL sends it nothing. It may still be "
-     "transmitting."),
-    ("marauder", "no reason", "Nothing now",
-     "STOP ALL plans nothing for COM7 now. COM7 may still be transmitting.")),
-    ids=("no planner", "planned", "a node", "no stop line", "a flash", "no name", "else"))
-def test_the_row_says_what_the_planner_answers(desk, firmware, planner, cell, said):
-    desk.plug(board=Silent(), firmware=firmware)
-    own = board_gate._stop_plan
-    plans = {None: lambda: None, "its own": own, "a flash": own,
-             "no reason": lambda: Mock(concrete=[], kinds={})}
-    with (patch.object(board_gate, "_stop_plan", plans[planner]),
-          patch.object(desk.app.config["cc_hub"].broadcast, "_busy",
-                       lambda _port: planner == "a flash")):
-        page = desk.page()
-        assert row(page, name="open")["stop"] == cell
-        assert rows(page, "openSaid") == ([said] if said else [])
 
 
 @pytest.mark.parametrize("through", (False, True), ids=("a port", "a node"))
-def test_a_stop_already_owed_is_not_said_to_go_out_again(desk, through):
+def test_a_second_press_while_a_stop_waits_sends_nothing_more(desk, through):
     conn = desk.plug(board=Silent(), firmware="lxvenode" if through else "marauder")
     port = "COM7"
     if through:
         port = "node:6"
         desk.manager.attach_connection(Device(port=port, firmware="marauder", connected=True),
                                        NodeLink(conn, b"k" * 32, 6), owner="test")
-    stop = lambda: row(desk.page(), port, "open")["stop"]  # noqa: E731
-    assert stop() == "The stop line of ESP32 Marauder"
+    desk.page()
     with (patch("src.core.broadcast.WAIT_SECONDS", 0.0),
           desk.manager.hold(port, desk.manager.bind(port))):
         assert stop_all(desk) == {}
-        assert stop() == "An earlier one has not ended"
-        assert rows(desk.page(), "openSaid")[-1] == (
-            f"An earlier STOP ALL for {port} has not ended. Until it ends, another press sends "
-            f"{port} nothing more. {port} may still be transmitting.")
         assert stop_all(desk) == {}
     assert len(conn.written) == 1
-    assert stop() == "The stop line of ESP32 Marauder"
 
 
 @contextmanager
@@ -789,7 +758,6 @@ def test_a_name_given_while_a_stop_waits_says_what_it_sends_under_each(
             waits(by_name) + " The app cannot tell whether the board stopped.")
         assert done.result["words"].endswith(still_waits(sends))
         assert conn.written == []
-        assert row(desk.page(), name="open")["stop"] == "An earlier one has not ended"
     assert conn.written == wire
     found, = desk.manager.owed_stops()
     assert (found["state"], found["firmware"], found["firmware_chosen"], len(found["lines"])) == (
@@ -835,7 +803,7 @@ def test_taking_a_name_back_while_a_stop_waits_says_what_it_sends_under_each(
         assert done.state == "done", done
         assert done.review.split("\n")[-3:] == [
             "The name from before comes back if this is still the same connection. Otherwise the "
-            "board has no name, and a new press of STOP ALL sends it nothing.",
+            "board has no name, and while it has none a new press of STOP ALL sends it nothing.",
             waits("under the name it has now, only the stop line of Ghost ESP; under lxvenode, a "
                   "node's port, nothing; under another name with stop lines of its own, only those "
                   "lines; under any other name, or no name, only the stop line of Ghost ESP, as "
@@ -844,7 +812,6 @@ def test_taking_a_name_back_while_a_stop_waits_says_what_it_sends_under_each(
         assert done.result["words"].startswith("Firmware choice cleared for COM7.")
         assert done.result["words"].endswith(after)
         assert desk.manager.get_device("COM7").firmware == before
-        assert row(desk.page(), name="open")["stop"] == "An earlier one has not ended"
     assert conn.written == wire
 
 
@@ -904,15 +871,13 @@ def test_the_panel_does_not_say_that_a_stop_waits_while_its_lines_go_out(desk):
         page = desk.page()
         shown = page.send(READ).result
         review = page.send(shown["open"][0]["name"], confirm=False, firmware="marauder").review
-        seen.append((shown["open"][0]["stop"], shown["openSaid"], "waits" in json.dumps(shown),
-                     "STOP ALL already waits" in review, len(conn.written)))
+        seen.append(("waits" in json.dumps(shown), "STOP ALL already waits" in review,
+                     len(conn.written)))
         engine.dispatch(engine.plan(BroadcastVerb.STOP_ALL), origin=Origin.PERSON)
 
     with patch.object(desk.manager, "wait_for_answer", look), owed(desk):
         pass
-    said = ("An earlier STOP ALL for COM7 has not ended. Until it ends, another press sends COM7 "
-            "nothing more. COM7 may still be transmitting.")
-    assert seen == [("An earlier one has not ended", [said], False, False, went) for went in (1, 2)]
+    assert seen == [(False, False, went) for went in (1, 2)]
     assert conn.written == ["evilportal stop\n", "badble stop\n", "disarm\n"]
 
 
@@ -966,7 +931,7 @@ def test_another_answer_does_not_change_the_name_and_a_new_connection_ends_it(de
     assert done.result["words"].startswith("COM7 runs Ghost ESP."), done
     page = desk.page()
     found = row(page, name="open")
-    assert (found["named"], found["stop"]) == ("You, proven", "The stop line of Ghost ESP")
+    assert found["named"] == "You, proven"
 
     desk.manager.close_connection("COM7")
     assert rows(desk.page(), "open") == []
@@ -1036,7 +1001,7 @@ def test_a_board_plugged_in_again_is_not_asked_on_the_older_review(desk):
     assert desk.ports["COM7"].written == []
 
 
-def test_the_stop_column_is_what_stop_all_sends_through_a_node(desk):
+def test_stop_all_reaches_only_a_named_board_behind_a_node(desk):
     node = desk.plug(board=Silent(), firmware="lxvenode")
     for number, firmware in ((5, "node"), (6, "marauder"), (7, "bruce")):
         desk.manager.attach_connection(
@@ -1045,13 +1010,7 @@ def test_the_stop_column_is_what_stop_all_sends_through_a_node(desk):
     desk.plug("COM8", board=Silent(), firmware="bruce")
     page = desk.page()
     found = {item["board"]: item for item in rows(page, "open")}
-    assert {port: item["stop"] for port, item in found.items()} == {
-        "COM7": "Nothing through a node", "node:5": "Nothing through a node",
-        "node:6": "The stop line of ESP32 Marauder", "node:7": "Nothing through a node",
-        "COM8": "Nothing: no stop line for it"}
     assert [port for port, item in found.items() if item["name"]] == ["COM8"]
-    assert ("STOP ALL sends nothing through node:5 while it is a node's port. The board behind it "
-            "may still be transmitting: stop it at the board itself.") in rows(page, "openSaid")
     # The one line that leaves goes to node 6, sealed, over the port of its gateway.
     sealed, write = [], NodeLink.write
 

@@ -6,8 +6,11 @@ const {open} = require("./panel-page.cjs");
 
 const inventory = "/work/devices/inventory";
 const marker = "20characters-marker-";
+const NOTE = "A name you give lasts until you take it back, unplug the board or close the app. " +
+  "While a board has no name, a new press of STOP ALL sends it nothing.";
 const button = (scope, name) => scope.getByRole("button", {name: new RegExp("^" + name + "(?: ·|$)")});
 const region = page => page.locator('[data-result="boardGate.read"]');
+const section = page => page.locator(':has(> [data-result="boardGate.read"])');
 const field = (page, name) => page.locator(`[data-family="boardGate.${name[0]}"] [data-field="${name[1]}"]`);
 const row = (page, port) => region(page).locator("tbody tr[data-path]").filter({hasText: port});
 
@@ -109,14 +112,13 @@ test("A wrong password costs one try, leaves no trace, and the right one starts 
 test("A name given by hand changes what STOP ALL sends, and can be taken back", {timeout: 120000}, async t => {
   const view = await boards(t);
   const {page} = view;
-  await page.getByText("While COM8 has no name, a new press of STOP ALL sends it nothing.", {exact: false}).first().waitFor();
-  assert.match(await row(page, "COM8").innerText(), /Nobody[\s\S]*Nothing without a name/);
-  assert.match(await region(page).innerText(), /STOP ALL plan/i);
+  await section(page).getByText(NOTE, {exact: true}).waitFor();
+  assert.match(await row(page, "COM8").innerText(), /Nobody/);
+  assert.doesNotMatch(await section(page).innerText(), /STOP ALL plan/i);
   await field(page, ["name", "firmware"]).selectOption({label: "Ghost ESP"});
   await button(row(page, "COM8"), "Name by hand").tap();
   assert.match(await review(page, "Confirm"), /While COM8 has this name, STOP ALL sends it only the stop line of Ghost ESP\./);
   await row(page, "COM8").filter({hasText: "You, not proven"}).waitFor();
-  assert.match(await row(page, "COM8").innerText(), /The stop line of Ghost ESP/);
   await picture(page, "named");
   await button(row(page, "COM8"), "Take back my choice").tap();
   // A name changes the page's list of boards, so the page reads it again before the next review.

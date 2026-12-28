@@ -18,15 +18,8 @@ from flask import current_app
 from werkzeug.exceptions import HTTPException
 
 from src.core.broadcast import (
-    KIND_BEHIND_NODE,
-    KIND_FIRMWARE_UNKNOWN,
-    KIND_FLASHING,
-    KIND_UNSUPPORTED,
-    BroadcastPlan,
-    BroadcastVerb,
     only_stop_of,
     stop_lines,
-    stop_of,
     waiting_stop_sends,
 )
 from src.core.device_manager import (
@@ -60,7 +53,8 @@ from ..kit.providers import board_id
 from .wire_ports import _scope
 
 PANEL = Panel("inventory", "board-gate", "Locked and unnamed boards", dock="main", note=(
-    "A name you give lasts until you take it back, unplug the board or close the app."))
+    "A name you give lasts until you take it back, unplug the board or close the app. While a "
+    "board has no name, a new press of STOP ALL sends it nothing."))
 CONTEXT = ("grid", "document")
 MENU = ("Tools", "Devices", "Inventory", "Locked and unnamed boards")
 BoardKey = Annotated[Key, re.compile("[0-9a-f]{64}"), Shown(hidden=True)]
@@ -121,7 +115,6 @@ class Unproven:
     firmware: Annotated[str | None, Shown(empty="Not known")]
     named: Annotated[Literal["Nobody", "Remembered, not proven", "You, not proven", "You, proven"],
                      Shown(label="Named by")]
-    stop: Annotated[str, Shown(label="STOP ALL plan")]
     identify: Offer | None
     name: Offer | None
     take_back: Offer | None
@@ -142,7 +135,6 @@ class Boards:
     said: Annotated[list[str], Shown(label="What the waiting boards said", empty="")]
     open: Annotated[list[Unproven], Shown(label="Connected boards whose firmware is not proven",
                                           empty="Every connected board is identified.")]
-    open_said: Annotated[list[str], Shown(label="What STOP ALL leaves out", empty="")]
     notes: Annotated[list[Note], Shown(label="To check yourself", empty="Nothing to check.")]
     note_words: Annotated[list[str], Shown(label="What to check", empty="")]
 
@@ -228,15 +220,9 @@ def _named(firmware: str) -> str | None:
     return PROTOCOL_DISPLAY_NAMES.get(known, known) if known and known != "generic" else None
 
 
-def _stop_plan() -> BroadcastPlan | None:
-    """What STOP ALL would do now, as its own planner decides it. Nothing is sent."""
-    hub = current_app.config.get("cc_hub")
-    return hub.broadcast.plan(BroadcastVerb.STOP_ALL) if hub is not None else None
-
-
 def _owes(call, port: str) -> str:
     """Says that a STOP ALL for the board on *port* waits or is going out, or nothing. It is
-    there whatever name the board has, so a plan by its name does not tell."""
+    there whatever name the board has."""
     manager = call.services.field.device_manager
     bound = manager.bind(port)
     if bound is None or manager.pending_stop_id(port, bound) is None:
@@ -257,41 +243,9 @@ def _waiting_words(port: str, by_name: str) -> str:
             "only some of these lines, or none. The activity record says how it ends.")
 
 
-def _stop_words(device: Device, name: str | None, through: bool,
-                plan: BroadcastPlan | None, owes: str) -> tuple[str, str]:
-    """What STOP ALL's own *plan* has for *device*, for the row, and a sentence when that is
-    nothing. *through* is for a board reached over a node, *owes* says that an earlier one has
-    not ended (:func:`_owes`)."""
-    port = device.port
-    quiet = f"{port} may still be transmitting."
-    if plan is None:
-        return "Not known", f"The app cannot say what STOP ALL would send {port}."
-    if owes:
-        return "An earlier one has not ended", (
-            f"{owes} Until it ends, another press sends {port} nothing more. {quiet}")
-    for command in plan.concrete:
-        if command.port == port:
-            words = stop_of(name, command.lines)
-            return words[0].upper() + words[1:], ""
-    kind = plan.kinds.get(port)
-    if through or kind == KIND_BEHIND_NODE:
-        return "Nothing through a node", (
-            f"STOP ALL sends nothing through {port} while it is a node's port. The board behind it "
-            "may still be transmitting: stop it at the board itself.")
-    if kind == KIND_UNSUPPORTED:
-        return "Nothing: no stop line for it", f"STOP ALL has no stop line for {name}. {quiet}"
-    if kind == KIND_FLASHING:
-        return "Nothing while a flash uses it", f"STOP ALL skips {port} while a flash uses it."
-    if kind == KIND_FIRMWARE_UNKNOWN:
-        return "Nothing without a name", (
-            f"While {port} has no name, a new press of STOP ALL sends it nothing. It may still be "
-            "transmitting.")
-    return "Nothing now", f"STOP ALL plans nothing for {port} now. {quiet}"
-
-
-def _unproven(call, key: str, device: Device, plan) -> tuple[Unproven, str] | None:
+def _unproven(call, key: str, device: Device) -> Unproven | None:
     """The row of a connected board that is not at a gate and not identified by its own answer
-    alone, with what STOP ALL leaves out."""
+    alone."""
     manager = call.services.field.device_manager
     port, state = device.port, manager.port_state(device.port)
     if state is None or state is PortState.GATED:
@@ -303,15 +257,14 @@ def _unproven(call, key: str, device: Device, plan) -> tuple[Unproven, str] | No
     # A node link writes through its gateway's port. Its board is named by its own answer only.
     through = bool(getattr(manager.get_connection(port), "gateway_port", None))
     node = through or resolve_protocol_name(device.firmware) == "lxvenode"
-    stop, said = _stop_words(device, name, through, plan, _owes(call, port))
     acts = call.access.role == "operator"
     return Unproven(
         key, port, name,
         "Nobody" if name is None else "Remembered, not proven" if not chosen
-        else "You, proven" if proven else "You, not proven", stop,
+        else "You, proven" if proven else "You, not proven",
         identify.offer(board=key) if acts else None,
         name_by_hand.offer(board=key) if acts and not node else None,
-        take_back.offer(board=key) if acts and chosen else None), said
+        take_back.offer(board=key) if acts and chosen else None)
 
 
 def _notes(call) -> dict[str, tuple[str, str, bool]]:
@@ -535,7 +488,7 @@ def _take_back_review(call, request):
             "under another name with stop lines of its own, only those lines; under any other "
             f"name, or no name, {_only(asked)}, as when STOP ALL was pressed")) + "\n"
     return ("The name from before comes back if this is still the same connection. Otherwise the "
-            "board has no name, and a new press of STOP ALL sends it nothing.\n"
+            "board has no name, and while it has none a new press of STOP ALL sends it nothing.\n"
             f"{waiting}It may restart the board.")
 
 
@@ -588,15 +541,13 @@ def put_aside(call, request: PutAside) -> Said:
 def read(call, request: Empty) -> Reply[Boards]:
     manager = call.services.field.device_manager
     acts = call.access.role == "operator"
-    waiting, said, unproven, left_out = [], [], [], []
-    plan = _stop_plan()
+    waiting, said, unproven = [], [], []
     for key, device in _boards(call):
         port = device.port
         watch = manager.gate(port)
         if watch is None:
-            if found := _unproven(call, key, device, plan):
-                unproven.append(found[0])
-                left_out += filter(None, found[1:])
+            if found := _unproven(call, key, device):
+                unproven.append(found)
             continue
         shows, takes = _shows(port, watch)
         waiting.append(Waiting(key, port, shows, watch.attempts_left, unlock.offer(
@@ -608,4 +559,4 @@ def read(call, request: Empty) -> Reply[Boards]:
                           put_aside.offer(note=key, label=f"I checked {port}")
                           if acts and can else None))
         words.append(told if port in told else f"{port}: {told}")
-    return Reply(Boards(waiting, said, unproven, left_out, notes, words), again=2)
+    return Reply(Boards(waiting, said, unproven, notes, words), again=2)

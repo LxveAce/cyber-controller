@@ -35,9 +35,9 @@ MARAUDER = "ESP32 Marauder"
 def two(first: str, second: str) -> str:
     """What a board not known yet is told when *first* and *second* both claim its lines."""
     return (f"{PORT} printed lines that name both {first} and {second}. A device nearby can send "
-            "a name that looks like a firmware's own line, so the app took neither. While it "
-            "has no name, a new press of STOP ALL sends it nothing. Identify can name it when its "
-            "answer names one firmware.")
+            "a name that looks like a firmware's own line, so the app took neither. While the "
+            "board has no name, a new press of STOP ALL sends it nothing. Identify can name it "
+            "when its answer names one firmware.")
 
 
 def kept(first: str, second: str, had: str) -> str:
