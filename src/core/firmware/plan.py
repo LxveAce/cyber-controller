@@ -239,6 +239,10 @@ class Plan:
     mode: Literal["", "app", "full"] = ""
     #: The profile's label. A plan shows it and refuses nothing for it.
     danger: str = ""
+    #: What this comes to if the board, once it is read, does not tell the size of its flash. Set
+    #: for a flash with a backup first. It is shown and hashed with the rest, so that the person
+    #: has said yes to it before the board is asked.
+    if_no_size: Plan | None = None
 
     def describe(self) -> dict:
         """The plan as plain values, to be shown, compared and hashed. It has no path of this
@@ -264,6 +268,8 @@ class Plan:
 
 def _plain(value: object) -> object:
     match value:
+        case Plan():
+            return value.describe()
         case Port(name=name):
             return name or "<port>"
         case File(role=role, prefix=prefix):
@@ -308,7 +314,9 @@ def resolve(request: Request, known: Known) -> Plan | Refused:
 
     Before the board's partition table is read, the plan has a ``FromBoard`` for each place that
     the table gives. Once ``BoardRead.place`` is known the same request has them filled. A review
-    is held to the plan without that place, as nothing else changes with it.
+    is held to the plan without that place, as nothing else changes with it. A board that does not
+    tell its flash size changes more, and the plan it then has is the ``if_no_size`` of the plan
+    that was reviewed.
     """
     job, read = request.job, known.board
     chip = read.chip if read else ""
@@ -379,6 +387,9 @@ def resolve(request: Request, known: Known) -> Plan | Refused:
         if isinstance(step, Refused) and step is not last:
             return step
         steps.append(step)
+    if_no_size = None
+    if isinstance(job, Firmware) and job.pre_backup and not isinstance(last, Refused):
+        if_no_size = resolve(request, replace(known, board=BoardRead(chip)))
     declared = board.flash_chip if board else None
     size = declared.size_mb if declared else None
     return Plan(
@@ -388,7 +399,8 @@ def resolve(request: Request, known: Known) -> Plan | Refused:
         reads=tuple(steps[:-1]), write=steps[-1],
         declared=Declared(declared, size is not None) if declared else None,
         profile=profile.id if profile else "", board=board.name if board else "", chip=chip,
-        build=build, mode=mode, danger=profile.danger if profile else "")
+        build=build, mode=mode, danger=profile.danger if profile else "",
+        if_no_size=if_no_size)
 
 
 def dry_run(request: Request, registry: Registry, *, board: BoardRead | None = None,

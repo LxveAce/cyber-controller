@@ -46,6 +46,7 @@ from src.core.firmware.plan import (
     dry_run,
     resolve,
 )
+from src.core.firmware.pipeline import Result
 from src.core.firmware.request import (
     Backup,
     Confirm,
@@ -347,6 +348,39 @@ def test_a_backup_with_no_flash_size_saves_the_first_4_mb_and_then_stops(asked):
     told = plan.describe()
     assert told["reads"][0]["argv"][-1] == "<first 4 MB of the flash>"
     assert told["write"]["kind"] == "Refused" and told["write"]["reason"] == stop.reason
+
+
+@pytest.mark.parametrize("job", [
+    {}, {"mode": "app"}, {"erase_first": True}, {"board": 'ESP32 CYD 2.4" Guition'},
+    {"asks": {"baud": 460800}}], ids=["full", "app", "erase", "a named board", "a speed"])
+@pytest.mark.parametrize("read", [False, True], ids=["unread", "read"])
+def test_what_a_board_with_no_flash_size_comes_to_is_in_the_plan_that_is_reviewed(job, read):
+    reviewed = resolve(*_marauder(read=read, pre_backup=True, **job))
+    comes_to = resolve(*_marauder(flash_mb=None, pre_backup=True, **job))
+    assert isinstance(comes_to.write, Refused) and comes_to.if_no_size is None
+    assert reviewed.if_no_size == comes_to
+    assert reviewed.describe()["if_no_size"] == comes_to.describe()
+    assert reviewed.if_no_size.digest() == comes_to.digest()
+    assert replace(reviewed, if_no_size=None).digest() != reviewed.digest()
+
+
+def test_no_other_plan_has_a_second_way_to_end():
+    assert resolve(*_marauder()).if_no_size is None
+    assert resolve(*_marauder(read=False, mode="app")).if_no_size is None
+
+
+def test_a_second_press_with_a_backup_first_is_a_yes_to_the_same_plan():
+    first, known = _marauder(read=False, pre_backup=True)
+    again = ask(first.job, OnPort("COM7", same_board=lambda: True), work_id="w2",
+                reviewed=resolve(first, known).digest())
+    assert resolve(again, known).digest() == again.reviewed
+
+
+def test_the_end_of_the_short_backup_is_told_as_a_flash_that_was_not_done():
+    plan = resolve(*_marauder(flash_mb=None, pre_backup=True))
+    told = Result("flash", plan.write, plan, backup_name="short.bin").as_event()
+    assert (told["success"], told["wrote"], told["backup_name"]) == (False, False, "short.bin")
+    assert told["message"] == plan.write.reason
 
 
 def test_a_flash_with_no_flash_size_and_no_backup_reads_nothing():
