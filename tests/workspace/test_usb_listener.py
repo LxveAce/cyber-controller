@@ -206,7 +206,8 @@ def test_saved_damage_and_discovery_failure(rig):
 def test_usb_open_failure_leaves_preferences_alone(rig, monkeypatch, reason):
     choice = pick(rig)
     monkeypatch.setattr(session, "_no_usb", _WHY_NO_USB)
-    monkeypatch.setattr(session, "find_spec", lambda name: None if reason == "missing" else object())
+    packaged = None if reason == "missing" else object()
+    monkeypatch.setattr(session, "find_spec", lambda name: packaged)
     monkeypatch.setattr(session.radios, "backend_missing", lambda: reason == "backend")
     rig.usb.side_effect = session.radios.RadioOpenError(reason)
     result = rig.desk.send(choice, **OPTIONS)

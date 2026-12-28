@@ -84,7 +84,7 @@ def _from_libusb():
     for item in devices:
         chain = item.port_numbers
         name = {"product": "", "serial": ""}
-        # Two controllers can hold the same chain, and a wrong name sets a wrong pin and power limit.
+        # Two controllers can hold the same chain. A wrong name sets a wrong pin and power limit.
         if chain and listed[chain] == described[chain] == 1:
             name = next(entry for entry in named if entry["chain"] == chain)
         # No real port is 0, so an address cannot pass for one.
