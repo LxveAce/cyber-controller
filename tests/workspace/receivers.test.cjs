@@ -13,8 +13,7 @@ const receivers = require(path.join(workspace, 'pages/devices/receivers.js'));
 
 const catalog = {
   pages: ['receivers'], roles: ['operator', 'viewer'], contexts: ['document'], capabilities: [],
-  handlers: ['refresh', 'apply']
-    .map(action => 'receivers.' + action),
+  handlers: ['receivers.refresh'],
 };
 const snapshot = { version: manifest.version, commands: manifest.commands, disabled: {}, revision: 'demo' };
 
@@ -55,10 +54,8 @@ test('radio routes to Receivers with classified, role-bound commands', () => {
   for (const command of registry.commands) {
     const viewer = { role: 'viewer', host: 'browser', context: 'document', capabilities: {} };
     assert.equal(!registry.reason(command.id, viewer), command.id === 'receivers.refresh');
-    const action = command.id.split('.')[1];
-    const write = ['apply'].includes(action);
-    assert.deepEqual(command.dangerClass, [write ? 'WRITES' : 'READ']);
-    assert.equal(command.confirmation, write ? 'required' : 'none');
+    assert.deepEqual(command.dangerClass, ['READ']);
+    assert.equal(command.confirmation, 'none');
   }
 });
 
@@ -117,22 +114,13 @@ test('offline shell handles keyboard, roles, revisions and overflow', async t =>
           devices: fixture.sdr.receivers.rows, document: { shown: 2, total: 2, selected: 0 } };
         WorkspaceFrame.mount(document).update(initial);
         window.calls = [];
-        window.approved = false;
         window.view = WorkspaceRoutes.mountComponent(CCReceivers, document.querySelector('#document'), {
           ...initial, registry: CCCommandRegistry.createRegistry(snapshot, catalog), fixture,
-          confirm: async () => window.approved,
           simulate: async event => {
             calls.push(event);
             if (window.delay) return new Promise(resolve => { window.finish = resolve; });
-            if (event.id === 'receivers.refresh') return { fixture };
-            if ('ppm' in event.request) {
-              if (window.applying) await new Promise(resolve => { window.applied = resolve; });
-              const row = fixture.sdr.receivers.rows.find(r => r.id === event.request.receiver_id);
-              row.ppm_applied = event.request.ppm;
-              row.ppm_pending = null;
-              return { ppm_applied: row.ppm_applied, fixture };
-            }
-            return { ok: false, detail: 'No response.' };
+            if (event.id !== 'receivers.refresh') throw Error('Unexpected command');
+            return { fixture };
           },
         });
       }, { snapshot, catalog, fixture: sample() });
@@ -156,29 +144,12 @@ test('offline shell handles keyboard, roles, revisions and overflow', async t =>
       await button('Refresh').focus();
       await page.keyboard.press('Enter');
       assert.equal((await calls())[0].id, 'receivers.refresh');
-      await button('Refresh').focus();
-      await page.keyboard.press('Tab');
-      assert.ok(await button('Apply 3 ppm · WRITES').evaluate(el => el.matches(':focus-visible')));
+      assert.ok(await button('Refresh').evaluate(el => el.matches(':focus-visible')));
       await fits();
       const png = await page.screenshot();
-      await button('Apply 3 ppm · WRITES').click();
-      assert.match(await root.innerText(), /Cancelled/);
+      assert.equal(await button('Apply 3 ppm · WRITES').count(), 0);
+      await page.evaluate(() => view.invoke('apply', 'a'));
       assert.equal((await calls()).length, 1);
-      await page.evaluate(() => {
-        window.approved = new Promise(resolve => { window.approve = resolve; });
-      });
-      await button('Apply 3 ppm · WRITES').click();
-      await page.keyboard.press('Control+Shift+F12');
-      await page.evaluate(() => { approve(true); });
-      assert.equal((await calls()).length, 1);
-      assert.match(await root.innerText(), /Cancelled/);
-      await page.evaluate(() => { window.approved = window.applying = true; });
-      await button('Apply 3 ppm · WRITES').click();
-      await page.waitForFunction(() => window.applied);
-      await page.keyboard.press('Control+Shift+F12');
-      await page.evaluate(() => { window.applying = false; applied(); });
-      assert.match(await root.innerText(), /Applied 3 ppm · Pending none/);
-      assert.equal((await calls()).at(-1).request.ppm, 3);
       assert.equal(await button('Stop').count(), 0);
       assert.equal(await root.getByLabel('rtl_test path').count(), 0);
       const data = sample();
@@ -187,7 +158,8 @@ test('offline shell handles keyboard, roles, revisions and overflow', async t =>
       data.sdr.receivers.rows[0].measurement.ppm_pending = 0;
       await change(2, data);
       assert.equal(await root.locator('b').count(), 0);
-      assert.equal(await button('Apply 0 ppm · WRITES').count(), 1);
+      assert.match(await root.innerText(), /Pending 0 ppm/);
+      assert.equal(await button('Apply 0 ppm · WRITES').count(), 0);
       for (const width of [1024, 640, 480]) {
         await page.setViewportSize({ width, height: 600 });
         await fits();
@@ -202,7 +174,7 @@ test('offline shell handles keyboard, roles, revisions and overflow', async t =>
       const remote = sample();
       remote.sdr.state.local = false;
       await change(4, remote, { role: 'operator' });
-      assert.ok(await button('Apply 3 ppm · WRITES').isDisabled());
+      assert.equal(await button('Apply 3 ppm · WRITES').count(), 0);
       assert.doesNotMatch(await root.innerText(), /Demo\/rtl_test/);
       await change(5, { ...sample(), synthetic: false });
       assert.doesNotMatch(await root.innerText(), /Bench A/);

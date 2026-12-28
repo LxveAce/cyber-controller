@@ -105,6 +105,22 @@ test("Receivers reviews two clocks, keeps cancelled values and rejects a superse
   await text(/Estimate -13 ppm/);
   await text(/Passed.*Samples received/);
   await text(/6 readings/);
+  await page.locator("#menus").getByRole("menuitem", {name: "Tools", exact: true}).click();
+  for (const label of ["Devices", "Receivers"]) {
+    await page.getByRole("menu").getByText(label, {exact: true}).click();
+  }
+  await page.getByRole("menuitem", {name: /^Replace correction/}).waitFor();
+  assert.equal(await page.getByRole("menuitem", {name: /^Apply correction/}).count(), 0);
+  await page.mouse.click(1, 1);
+  await page.keyboard.press("Control+k");
+  const search = page.getByRole("combobox", {name: "Find a page or command"});
+  await search.fill("receivers.diagnostics.replace");
+  await search.press("Enter");
+  await dialog.waitFor();
+  assert.match(await dialog.innerText(), /0 ppm to -13 ppm/);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({state: "hidden"});
+  assert.deepEqual(writes, []);
   await review(replace, 0, -13);
   await page.keyboard.press("Escape");
   await text(/cancelled/i);

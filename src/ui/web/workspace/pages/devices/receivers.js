@@ -47,21 +47,11 @@
     });
   }
 
-  function outcome(action, request, reply) {
-    const unknown = 'Result unknown. Refresh to check.';
-    if (action === 'refresh') return reply?.fixture?.synthetic === true ? 'Preview refreshed.' : unknown;
-    if (action === 'apply') {
-      if (request.ppm !== reply?.ppm_applied) return unknown;
-    }
-    if (reply.run_only) return 'This change lasts until the app closes.';
-    return 'Applied ' + request.ppm + ' ppm.';
-  }
-
   function mount(host, context) {
-    const { documentId, simulate, confirm } = context;
+    const { documentId, simulate } = context;
     let current = { ...context, revision: context.revision - 1 };
     let pending, destroyed = false;
-    const controls = [];
+    let refresh;
 
     function add(parent, tag, text, cls) {
       const node = host.ownerDocument.createElement(tag);
@@ -88,88 +78,55 @@
       add(line, 'span', value ?? 'Unknown', style);
     }
 
-    function reason(control) {
-      const { item, blocked } = control;
-      return current.registry.reason(item.id, current) ||
+    function reason() {
+      return current.registry.reason('receivers.refresh', current) ||
         (current.connected === false && 'Reconnect to refresh.') ||
         (!simulate && 'Preview controls unavailable.') ||
-        (pending && 'Wait for the current request.') ||
-        (item.confirmation === 'required' && !confirm && 'Review unavailable.') ||
-        (typeof blocked === 'function' ? blocked() : blocked);
+        (pending && 'Wait for the current request.');
     }
 
     function enable() {
-      for (const control of controls) {
-        const why = reason(control);
-        const { button } = control;
-        button.disabled = !!why;
-        button.title = why || '';
-        button.setAttribute('aria-description', why || control.target || button.textContent);
-      }
+      if (!refresh) return;
+      const why = reason();
+      refresh.disabled = !!why;
+      refresh.title = why || '';
+      refresh.setAttribute('aria-description', why || refresh.textContent);
     }
 
-    function command(parent, action, target, request, blocked, consequence) {
-      const item = current.registry.commands.find(c => c.id === 'receivers.' + action);
-      if (!item || !item.roles.includes(current.role) || !item.hosts.includes(current.host)) return;
-      const label = action === 'apply' ? 'Apply ' + request.ppm + ' ppm' : item.label;
-      const risk = item.confirmation === 'required' ? ' · ' + item.dangerClass.join(', ') : '';
-      const button = add(parent, 'button', label + risk, risk ? 'ws-warning' : '');
-      button.type = 'button';
-      const control = { button, action, item, target, request, blocked, consequence };
-      controls.push(control);
-      button.onclick = () => invoke(action, target);
-    }
-
-    async function invoke(action, target) {
-      if (destroyed) return;
-      const matches = controls.filter(c => c.action === action && (target == null || c.target === target));
-      if (matches.length !== 1) {
-        result.textContent = 'Choose the action beside the receiver.';
-        return;
-      }
-      const control = matches[0];
-      const blocked = reason(control);
+    async function invoke(action) {
+      if (destroyed || !refresh || action !== 'refresh') return;
+      const blocked = reason();
       if (blocked) {
         result.textContent = blocked;
         return;
       }
       const { registry, revision } = current;
-      const { item, request, consequence, button } = control;
-      const event = Object.freeze({ id: item.id, registryRevision: registry.revision, documentId, revision,
-        request: Object.freeze(request) });
+      const event = Object.freeze({ id: 'receivers.refresh', registryRevision: registry.revision,
+        documentId, revision, request: Object.freeze({}) });
       if (registry.resolve(event, current).handler !== event.id) throw Error('Unexpected receiver handler');
-      const title = [button.textContent, control.target].filter(Boolean).join(' · ');
-      const focused = host.ownerDocument.activeElement === button;
+      const focused = host.ownerDocument.activeElement === refresh;
       pending = event;
-      result.textContent = title + '…';
+      result.textContent = 'Refreshing…';
       enable();
       try {
-        if (item.confirmation === 'required') {
-          const confirmation = WorkspaceRoutes.confirmationSignal(host.ownerDocument);
-          const approved = await confirm(item, event, consequence);
-          if (pending !== event) return;
-          if (confirmation.aborted || approved !== true) {
-            result.textContent = 'Cancelled. Review the current request.';
-            return;
-          }
-        }
         const reply = await simulate(event);
         if (pending !== event) return;
-        if (reply?.fixture?.synthetic === true) render(reply.fixture);
-        result.textContent = title + ' · ' + outcome(action, event.request, reply);
+        if (reply?.fixture?.synthetic === true) {
+          render(reply.fixture);
+          result.textContent = 'Preview refreshed.';
+        } else {
+          result.textContent = 'Result unknown. Refresh to check.';
+        }
       } catch (error) {
         if (pending !== event) return;
         if ([401, 403].includes(error.status)) return render(null, 'Access denied. Sign in again.');
-        result.textContent = title + (error.status === 409 ? ' · Busy. Refresh to check the owner.'
-          : ' · Result unknown. Refresh to check.');
+        result.textContent = error.status === 409 ? 'Busy. Refresh to check the owner.'
+          : 'Result unknown. Refresh to check.';
       } finally {
         if (pending === event) {
           pending = null;
           enable();
-          if (focused && host.ownerDocument.activeElement === host.ownerDocument.body) {
-            const next = controls.find(c => c.action === action && c.target === control.target && !c.button.disabled);
-            (next || controls[0])?.button.focus();
-          }
+          if (focused && host.ownerDocument.activeElement === host.ownerDocument.body) refresh?.focus();
         }
       }
     }
@@ -208,13 +165,6 @@
         if (row.measurement) fact(section, 'Clock', row.measurement.detail,
           row.measurement.ok === false ? 'ws-warning' : '');
       }
-      const buttons = add(section, 'div', null, 'rx-actions');
-      const blocked = !local ? 'Controls are local only.' : row.busy;
-      if (rtl && Number.isInteger(pendingPpm) && Math.abs(pendingPpm) <= 200 &&
-          row.measurement?.ok === true && row.measurement.ppm_pending === pendingPpm) {
-        command(buttons, 'apply', row.id, { receiver_id: row.id, ppm: pendingPpm }, blocked,
-          'Save the measured correction of ' + pendingPpm + ' ppm for ' + row.id + '.');
-      }
     }
 
     function adapters(radio) {
@@ -240,7 +190,7 @@
     }
 
     function render(fixture, problem) {
-      controls.length = 0;
+      refresh = null;
       bar.replaceChildren(status);
       devices.replaceChildren();
       details.replaceChildren();
@@ -260,7 +210,9 @@
         'Active decoders ' + (sdr.state.active ?? 'Unknown'), current.role === 'viewer' && 'Read only',
         !local && current.role === 'operator' && 'Checks and settings are local only',
         current.connected === false && 'Stale · Reconnect to refresh'].filter(Boolean).join(' · ');
-      command(bar, 'refresh', null, {});
+      refresh = add(bar, 'button', 'Refresh');
+      refresh.type = 'button';
+      refresh.onclick = () => invoke('refresh');
       if (!rows.length) add(devices, 'p', 'No receivers detected. Refresh to check again.', 'rx-result');
       if (!sdr.state.available) add(devices, 'p', 'Decoder service unavailable.', 'rx-result ws-warning');
       for (const row of rows) receiver(row, local);
