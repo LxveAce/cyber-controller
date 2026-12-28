@@ -8,6 +8,8 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 ### Added
 
+- Firmware Jobs shows masked tool output for the selected job. Find a line, pause scrolling or save the log with its verdict.
+
 - In Devices > LoRa, choose a USB radio, confirm the receiving frequencies and stop listening from the workspace.
 - In Devices > Accessories, get qFlipper on Windows, update official firmware, and back up or restore Flipper Zero internal storage. Interrupted backups stay listed without a restore button. Erase and wipe each explain what will be lost. If an operation fails, check the latest qFlipper messages on the page.
 - In Library, unlock a handheld once and choose completed logs to preview. Save selected copies as a new recording, even after disconnecting.

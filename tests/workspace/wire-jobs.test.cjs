@@ -39,7 +39,7 @@ async function choose(page, labels) {
   }
 }
 
-test("review current work and request one safe stop through the mounted Jobs pane", async t => {
+async function openJobs(t) {
   const browser = await chromium.launch({channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
   const app = flask();
@@ -47,7 +47,7 @@ test("review current work and request one safe stop through the mounted Jobs pan
     await browser.close();
     await app.close();
   });
-  const page = await browser.newPage({serviceWorkers: "block", viewport: {width: 1280, height: 800}});
+  const page = await browser.newPage({hasTouch: true, serviceWorkers: "block", viewport: {width: 1280, height: 800}});
   const origin = "https://workspace.invalid";
   const path = "/work/devices/firmware?pane=jobs";
   const posts = [];
@@ -109,6 +109,12 @@ test("review current work and request one safe stop through the mounted Jobs pan
   assert.equal(await raw.evaluate(node => node.getBoundingClientRect().bottom <=
     document.querySelector(".firmware-jobs").getBoundingClientRect().top), true);
 
+  return {app, page, peer, posts, raw, report, jobs, events, hint, errors, progress};
+}
+
+test("review current work and request one safe stop through the mounted Jobs pane", async t => {
+  const {app, page, peer, posts, raw, report, jobs, events, hint, errors, progress} = await openJobs(t);
+  await jobs.locator("summary").filter({hasText: "Raw progress"}).click();
   const first = await progress(37);
   await events.filter({hasText: /37/}).waitFor();
   const frame = JSON.parse(await events.textContent());
@@ -235,5 +241,120 @@ test("review current work and request one safe stop through the mounted Jobs pan
   assert.equal(await report.count(), 0);
   assert.equal(posts.length, 3);
   assert.equal((await app.request({counts: true})).cancel, 1);
+  assert.deepEqual(errors, []);
+});
+
+test("selected job follows, searches and exports only its masked lines", async t => {
+  const {page, peer, jobs, posts, errors, events, app} = await openJobs(t);
+  const port = page.getByLabel("Job port");
+  const work = page.getByLabel("Job ID", {exact: true});
+  const log = jobs.getByLabel("Tool output", {exact: true});
+  const save = jobs.getByRole("button", {name: "Save flash log"});
+  const find = jobs.getByLabel("Find", {exact: true});
+  const stop = jobs.getByRole("button", {name: /Request safe stop/});
+  const state = jobs.locator(".fj-notice");
+  const id = "1abc1234";
+  const send = (masked, extra = {}) => peer.send("42" + JSON.stringify(["flash_progress",
+    {port: "USB-B", flash: id, message: "private-message", masked, ...extra}]));
+  await port.selectOption("USB-B");
+  await work.fill(id);
+  await send(undefined, {percent: 5});
+  await state.filter({hasText: /5%/}).waitFor();
+  assert.equal(await log.innerText(), "No tool lines received.");
+  assert.ok(await save.isDisabled());
+  assert.ok(await stop.isEnabled());
+  assert.ok(await events.isHidden());
+  await send("Connecting to board");
+  await send("wrong port", {port: "USB-A"});
+  await send("wrong job", {flash: "00001111"});
+  await send("Waiting for response");
+  await log.filter({hasText: "Waiting"}).waitFor();
+  assert.equal(await log.innerText(), "Connecting to board\nWaiting for response");
+  await peer.close();
+  await jobs.getByText(/Progress lost/).waitFor();
+  await jobs.getByText("Progress connected").waitFor();
+  const gap = "Connection lost here. Lines may be missing.";
+  const error = "A fatal error occurred: No serial data received.";
+  await send(error);
+  await send("[hint] Check the USB cable and board connection.");
+  await send("[exit 2]", {done: true, wrote: false, success: false, message: "Flash failed."});
+  await state.filter({hasText: /Flash failed/}).waitFor();
+  await log.filter({hasText: "[exit 2]"}).waitFor();
+  const lines = ["Connecting to board", "Waiting for response", gap, error,
+    "[hint] Check the USB cable and board connection.", "[exit 2]"];
+  assert.equal(await log.innerText(), lines.join("\n"));
+  assert.ok(await stop.isDisabled());
+  assert.doesNotMatch(await events.textContent(), /masked|fatal error|private-/);
+  assert.doesNotMatch(await page.locator("#document").textContent(), /private-/);
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({width, height: width === 390 ? 1024 : 900});
+    await stop.evaluate(node => node.parentElement.scrollIntoView({block: "start"}));
+    assert.ok(await log.evaluate(node => node.scrollWidth <= node.clientWidth));
+    if (process.env.JOBLOG_PROOF) {
+      await page.screenshot({path: process.env.JOBLOG_PROOF + "/failed-" + width + ".png"});
+    }
+  }
+  await find.fill("BOARD");
+  for (const [key, number] of [["Enter", 2], ["Enter", 1], ["Shift+Enter", 2]]) {
+    await find.press(key);
+    assert.equal(await jobs.getByText(number + " of 2").count(), 1);
+    assert.equal((await log.locator("mark").innerText()).toLowerCase(), "board");
+  }
+  await find.fill("[EXIT 2]");
+  assert.equal(await log.locator("mark").innerText(), "[exit 2]");
+  await find.fill("missing value");
+  await jobs.getByText("No matches").waitFor();
+  const downloading = page.waitForEvent("download");
+  await save.tap();
+  const download = await downloading;
+  assert.equal(download.suggestedFilename(), "flash-" + id + ".txt");
+  assert.equal(require("node:fs").readFileSync(await download.path(), "utf8"),
+    ["Port USB-B", "Job ID " + id, "0 earlier lines dropped", ...lines, await state.innerText(), ""].join("\n"));
+  await work.fill("00001111");
+  assert.equal(await log.innerText(), "wrong job\n" + gap);
+  await port.selectOption("USB-A");
+  await work.fill(id);
+  assert.equal(await log.innerText(), "wrong port\n" + gap);
+  await port.selectOption("USB-B");
+  await work.fill("22222222");
+  const line = (masked, extra) => send(masked, {flash: "22222222", ...extra});
+  for (let i = 0; i < 300; i++) line("Writing at 0x" + i.toString(16) + " " + i + "%");
+  await log.filter({hasText: "299%"}).waitFor();
+  assert.equal(await log.innerText(), "Writing at 0x12b 299%");
+  const different = i => "Row " + i + (i % 2 ? " odd" : " even");
+  for (let i = 1; i <= 1001; i++) line(different(i));
+  await log.filter({hasText: different(1001)}).waitFor();
+  assert.deepEqual((await log.innerText()).split("\n"), Array.from({length: 1000}, (_, i) => different(i + 2)));
+  await jobs.getByText("2 earlier lines dropped").waitFor();
+  assert.equal((await events.textContent()).split("\n").length, 128);
+  await jobs.getByRole("button", {name: "Pause scroll"}).tap();
+  await log.evaluate(node => { node.scrollTop = 300; });
+  const held = await log.evaluate(node => node.scrollTop);
+  await line("<b>café</b>", {done: true, success: false, wrote: false});
+  await jobs.getByText("1 new line", {exact: true}).waitFor();
+  assert.equal(await log.locator("b").count(), 0);
+  assert.ok(await stop.isDisabled());
+  assert.ok(await log.evaluate((node, top) => node.scrollTop <= top && node.scrollTop > 0, held));
+  await jobs.getByRole("button", {name: "Resume scroll"}).tap();
+  assert.ok(await log.evaluate(node => node.scrollTop + node.clientHeight >= node.scrollHeight - 1));
+  const full = page.waitForEvent("download");
+  await save.press("Enter");
+  const bytes = require("node:fs").readFileSync(await (await full).path());
+  assert.ok(bytes.includes(Buffer.from("3 earlier lines dropped\n" + different(3) + "\n")));
+  assert.ok(bytes.includes(Buffer.from("\n<b>café</b>\n" + await state.innerText() + "\n")));
+  assert.equal(posts.length, 1);
+  await app.request({replace: true});
+  await jobs.getByRole("button", {name: "Refresh jobs"}).click();
+  await log.filter({hasText: "No tool lines received."}).waitFor();
+  await port.selectOption("USB-B");
+  await work.fill(id);
+  assert.ok(await save.isDisabled());
+  await peer.send("42" + JSON.stringify(["restore_progress", {
+    port: "USB-B", work: id, masked: "Read backup\r\nCheck contents", message: "private-path"
+  }]));
+  await log.filter({hasText: "Check contents"}).waitFor();
+  assert.equal(await log.innerText(), "Read backup\nCheck contents");
+  await page.evaluate(() => window.workspace.destroy());
+  assert.equal(await log.count(), 0);
   assert.deepEqual(errors, []);
 });

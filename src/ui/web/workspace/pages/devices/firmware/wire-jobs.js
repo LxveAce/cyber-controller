@@ -31,10 +31,6 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
   const raw = host.querySelector(".work-results pre");
   const previous = raw && {maxBlockSize: raw.style.maxBlockSize, overflow: raw.style.overflow};
   const body = add(root, "div", "", "fj-inset");
-  const events = add(body, "pre", "", "ws-raw");
-  events.setAttribute("aria-label", "Raw progress");
-  events.style.maxBlockSize = "var(--ws-dock-open)";
-  events.style.whiteSpace = "pre-wrap";
   if (raw) {
     raw.style.maxBlockSize = getComputedStyle(root).getPropertyValue("--ws-dock-open");
     raw.style.overflow = "auto";
@@ -70,6 +66,124 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
   add(body, "div", "A write or erase in progress continues. Keep the board connected. " +
     "A tool exit alone cannot verify board contents.", "ws-secondary");
 
+  const tools = add(body, "div", "", "fj-line");
+  add(tools, "strong", "Tool output");
+  const identity = add(tools, "span", "", "ws-secondary ws-data");
+  const omitted = add(tools, "span", "", "ws-warning");
+  const search = add(body, "div", "", "fj-line");
+  const find = add(add(search, "label", "Find", "fj-field"), "input");
+  find.type = "search";
+  find.autocomplete = "off";
+  const count = add(search, "span", "", "ws-secondary");
+  count.setAttribute("role", "status");
+  const pause = add(search, "button", "Pause scroll");
+  const waiting = add(search, "span", "", "ws-secondary");
+  const save = add(search, "button", "Save flash log");
+  const output = add(body, "pre", "", "ws-raw");
+  output.setAttribute("aria-label", "Tool output");
+  output.tabIndex = 0;
+  output.style.maxBlockSize = "calc(var(--ws-dock-open) + 2 * var(--ws-raw-line))";
+  output.style.whiteSpace = "pre-wrap";
+  output.style.margin = "0";
+  output.style.padding = "var(--ws-gap-sm)";
+  output.style.background = "var(--ws-header)";
+  const details = add(body, "details");
+  add(details, "summary", "Raw progress");
+  const events = add(details, "pre", "", "ws-raw");
+  events.setAttribute("aria-label", "Raw progress");
+  events.style.maxBlockSize = "var(--ws-dock-open)";
+  events.style.whiteSpace = "pre-wrap";
+
+  const logs = new Map();
+  const gap = "Connection lost here. Lines may be missing.";
+  let shown, pausedAt = null, match = 0;
+  let drawing;
+
+  function append(portName, id, line) {
+    if (!logs.has(portName)) logs.set(portName, new Map());
+    const jobs = logs.get(portName);
+    if (!jobs.has(id)) jobs.set(id, {lines: [], dropped: 0});
+    const log = jobs.get(id);
+    const shape = JSON.stringify(line.split(/0x[0-9a-f]+|\d+/gi));
+    if (shape === log.shape && line !== log.lines.at(-1)) log.lines.pop();
+    log.shape = shape;
+    log.lines.push(line);
+    if (log.lines.length > 1000) {
+      log.lines.shift();
+      ++log.dropped;
+    }
+  }
+
+  function drawLog(step = 0) {
+    const log = logs.get(port.value)?.get(work.value);
+    if (shown !== log) {
+      shown = log;
+      pausedAt = null;
+      find.value = "";
+      match = 0;
+    }
+    identity.textContent = log ? port.value + " · " + work.value : "";
+    save.disabled = pause.disabled = find.disabled = !log;
+    const lines = log?.lines || [];
+    const total = (log?.dropped || 0) + lines.length;
+    omitted.textContent = log?.dropped ? droppedText(log) : "";
+    pause.textContent = pausedAt == null ? "Pause scroll" : "Resume scroll";
+    const unread = pausedAt == null ? 0 : total - pausedAt;
+    waiting.textContent = unread ? unread + (unread === 1 ? " new line" : " new lines") : "";
+    const text = lines.join("\n");
+    const query = find.value;
+    const hits = [];
+    if (query) {
+      const literal = new RegExp(query.replace(/[.*+?^$()|[\]{}\\]/g, "\\$&"), "giu");
+      for (const hit of text.matchAll(literal)) hits.push(hit.index);
+    }
+    const top = pausedAt == null ? 0 : output.scrollTop;
+    count.textContent = query ? "No matches" : "";
+    if (hits.length) {
+      match = (match + step + hits.length) % hits.length;
+      count.textContent = (match + 1) + " of " + hits.length;
+      const start = hits[match];
+      output.textContent = text.slice(0, start);
+      const mark = add(output, "mark", text.slice(start, start + query.length));
+      output.append(text.slice(start + query.length));
+      output.scrollTop = output.scrollTop + mark.getBoundingClientRect().top - output.getBoundingClientRect().top -
+        output.clientHeight / 2;
+    } else {
+      output.textContent = log ? text : "No tool lines received.";
+      output.scrollTop = pausedAt == null ? output.scrollHeight : top;
+    }
+  }
+
+  function droppedText(log) {
+    return log.dropped + (log.dropped === 1 ? " earlier line dropped" : " earlier lines dropped");
+  }
+
+  find.addEventListener("input", () => { match = 0; drawLog(); }, options);
+  find.addEventListener("keydown", e => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    drawLog(e.shiftKey ? -1 : 1);
+  }, options);
+  pause.addEventListener("click", () => {
+    pausedAt = pausedAt == null ? shown.lines.length + shown.dropped : null;
+    if (pausedAt == null) find.value = "";
+    drawLog();
+  }, options);
+  save.addEventListener("click", () => {
+    const lines = ["Port " + port.value, "Job ID " + work.value, droppedText(shown),
+      ...shown.lines, state.textContent, ""];
+    const link = doc.createElement("a");
+    link.download = "flash-" + work.value + ".txt";
+    link.href = URL.createObjectURL(new Blob([lines.join("\n")], {type: "text/plain;charset=utf-8"}));
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 0);
+  }, options);
+
+  const resize = new ResizeObserver(() => {
+    if (pausedAt == null && !find.value) output.scrollTop = output.scrollHeight;
+  });
+  resize.observe(output);
+
   const endings = new WeakMap();
   const kinds = {
     flash_progress: "flash", flash_busy: "flash", flash_file_progress: "flash-file",
@@ -97,8 +211,10 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
     events.textContent = frames.map(frame => JSON.stringify(frame)).join("\n");
     const ids = new Set(frames.filter(frame => frame.data.port === port.value)
       .map(frame => frame.data.flash || frame.data.work));
+    for (const key of logs.get(port.value)?.keys() || []) ids.add(key);
     choices.replaceChildren();
     for (const id of ids) add(choices, "option").value = id;
+    drawLog();
   }
 
   function controls(empty = false) {
@@ -138,13 +254,19 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
     const field = event === "flash_progress" || event === "flash_busy" ? "flash" : "work";
     if (typeof data?.[field] !== "string" || !/^[0-9a-f]{8}$/.test(data[field]) ||
         ![...port.options].some(item => item.value && item.value === data.port)) return;
+    if (typeof data.masked === "string") {
+      for (const line of data.masked.split(/\r\n?|\n/)) append(data.port, data[field], line);
+    }
     const kind = kinds[event];
     const end = event === "flash_busy" ? {...data, busy: true} : data;
     const text = event === "flash_busy" || data.done === true ?
       CCFirmwareEnd(kind, end, "monitor").text : null;
     // Tool messages can include local paths and board identifiers.
+    const log = logs.get(data.port)?.get(data[field]);
+    if (text && log) log.finished = true;
     const safe = {};
     for (const [key, value] of Object.entries(data)) {
+      if (key === "masked") continue;
       const reason = key === "stopped" && ["", "silent", "cancelled", "timed out",
         "output held", "not gone"].includes(value);
       const scalar = !["serial_number", "path"].includes(key) &&
@@ -159,14 +281,25 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
       ++dropped;
       loss.textContent = "Dropped " + dropped + " earlier progress " + (dropped === 1 ? "record" : "records");
     }
-    showProgress();
     controls();
+    if (!drawing) drawing = requestAnimationFrame(() => {
+      drawing = null;
+      showProgress();
+    });
   }
 
   function connect() {
     if (life.signal.aborted || unsubscribe || !context.connected ||
         context.registry.reason(refreshId, context)) return;
-    const lost = () => { connection.textContent = "Progress lost. Board state unknown."; };
+    const lost = () => {
+      connection.textContent = "Progress lost. Board state unknown.";
+      for (const [name, jobs] of logs) {
+        for (const [id, log] of jobs) {
+          if (!log.finished && log.lines.at(-1) !== gap) append(name, id, gap);
+        }
+      }
+      drawLog();
+    };
     const events = {
       connect() { connection.textContent = "Progress connected"; },
       disconnect: lost,
@@ -187,9 +320,10 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
       receipt = detail;
     } else if (Array.isArray(detail?.ports) && "observed_at" in detail) {
       const selected = port.selectedOptions[0]?.dataset.device;
-      const current = new Set(detail.ports.map(item => item.id));
+      const current = new Map(detail.ports.map(item => [item.port, item.id]));
       const removed = new Set([...port.options].filter(option =>
-        option.value && !current.has(option.dataset.device)).map(option => option.value));
+        option.value && current.get(option.value) !== option.dataset.device).map(option => option.value));
+      for (const name of removed) logs.delete(name);
       frames = frames.filter(frame => !removed.has(frame.data.port));
       if (removed.has(receipt?.port)) receipt = null;
       observed.textContent = "Port snapshot at " + new Date(detail.observed_at * 1000).toLocaleTimeString();
@@ -239,6 +373,7 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
     context = next;
     pending = null;
     receipt = started = null;
+    logs.clear();
     frames = [];
     dropped = 0;
     observed.textContent = loss.textContent = work.value = "";
@@ -261,7 +396,10 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
     showProgress();
     controls();
   }, options);
-  work.addEventListener("input", controls, options);
+  work.addEventListener("input", () => {
+    controls();
+    drawLog();
+  }, options);
   host.addEventListener("result", result, options);
   refresh.addEventListener("click", () => invoke(refreshId), options);
   stop.addEventListener("click", () => invoke(stopId), options);
@@ -270,6 +408,10 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
     update,
     unmount() {
       life.abort();
+      resize.disconnect();
+      cancelAnimationFrame(drawing);
+      logs.clear();
+      shown = null;
       unsubscribe?.();
       for (const id of [refreshId, stopId, cancelId]) delete context.requests[id];
       if (raw) Object.assign(raw.style, previous);
