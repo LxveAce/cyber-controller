@@ -481,10 +481,15 @@ def programs_named_in(source: str):
             loops.setdefault(node.target.id, []).append(_texts(node.iter, constants))
     named, unsaid = set(), []
     for node in ast.walk(tree):
-        if not isinstance(node, ast.Call) or not node.args:
+        if not isinstance(node, ast.Call):
+            continue
+        called = getattr(node.func, "attr", None) or getattr(node.func, "id", "")
+        if called == "get_exec_path":
+            unsaid.append(node.lineno)
+            continue
+        if not node.args:
             continue
         first = node.args[0]
-        called = getattr(node.func, "attr", None) or getattr(node.func, "id", "")
         if called == "which":
             words = _texts(first, constants)
             looped = loops.get(first.id, [None]) if isinstance(first, ast.Name) else [None]
@@ -521,9 +526,14 @@ def test_the_reading_of_a_file_for_its_programs():
     assert unsaid == [10, 11]
 
 
+def test_a_manual_path_search_needs_a_list_of_programs():
+    assert programs_named_in("for folder in os.get_exec_path(): pass") == (set(), [1])
+
+
 def _names_from_elsewhere() -> dict:
     """List the possible names for each dynamic lookup so new lookup sites require review."""
     from src.core import crack_pipeline, flash_backends
+    from src.core.sdr import programs
 
     crackers = {crack_pipeline.CONVERTER, crack_pipeline.HASHCAT, crack_pipeline.AIRCRACK}
     asked_by_a_profile = set()
@@ -534,6 +544,7 @@ def _names_from_elsewhere() -> dict:
     of_a_backend = {name for backend in flash_backends.BACKENDS.values()
                     for name in backend.programs}
     return {
+        "src/core/sdr/programs.py": set(programs.PROGRAM_NAMES),
         "src/core/crack_pipeline.py": crackers,
         "src/core/tool_installer.py": crackers,
         "src/core/flash_backends.py": asked_by_a_profile | of_a_backend,
