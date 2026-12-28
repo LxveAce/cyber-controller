@@ -55,7 +55,8 @@ def test_rendered_workspace(monkeypatch, tmp_path, desktop):
                             if (desktop or not name.startswith("desktop-close-"))
                             and name != "open-workspace"]
         assert len(set(page.ids)) == len(page.ids)
-        assert page.focus == source.focus
+        assert page.focus == [(name, index) for name, index in source.focus
+                              if desktop or not (name or "").startswith("desktop-close-")]
         assert ("first-run-text", "0") in page.focus
         nonce = page.scripts[0]["nonce"]
         assert nonce and f"'nonce-{nonce}'" in response.headers["Content-Security-Policy"]
