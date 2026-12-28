@@ -11,6 +11,7 @@ from process_completion import has_exited
 
 from src.core import flash_core, tool_process
 from src.core.backends import adb_backend
+from tests.support.orbic import confirmed, stand_in
 
 
 def test_limit_network_installer_exit_zero_with_held_child_reports_failure(
@@ -26,7 +27,7 @@ def test_limit_network_installer_exit_zero_with_held_child_reports_failure(
     monkeypatch.setenv("CC_WEB_USER", "admin")
     monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
     monkeypatch.setattr(adb_backend, "find_installer", lambda: sys.executable)
-    monkeypatch.setattr(adb_backend, "orbic_subnet_conflict", lambda _ip: {"conflict": False})
+    stand_in(monkeypatch)
     script = tmp_path / "orbic"
     pidfile = tmp_path / "child.pid"
     script.write_text(
@@ -40,7 +41,8 @@ def test_limit_network_installer_exit_zero_with_held_child_reports_failure(
         encoding="utf-8",
     )
     monkeypatch.chdir(tmp_path)
-    app, _sio = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool())
+    app, _sio = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool(),
+                           host_shell_loopback=True)
     client = app.test_client()
     with client.session_transaction() as session:
         session["authenticated"] = True
@@ -63,10 +65,9 @@ def test_limit_network_installer_exit_zero_with_held_child_reports_failure(
 
     monkeypatch.setattr(tool_process.OwnedTree, "end", observe_end)
     try:
-        response = client.post(
-            "/api/rayhunter/install", headers={"X-CSRF-Token": csrf},
-            json={"admin_password": "stand-in-password"},
-        )
+        response = confirmed(
+            lambda path, body: client.post(path, json=body, headers={"X-CSRF-Token": csrf}),
+            {"admin_password": "stand-in-password"})
         body = response.get_json()
         lines = body["log"]
         assert response.status_code == 200

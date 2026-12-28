@@ -1,0 +1,3 @@
+[
+  {"table": "SWEPT", "route": "api_rayhunter_install", "method": "POST", "path": "/api/rayhunter/install", "body": {}}
+]

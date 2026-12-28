@@ -19,6 +19,7 @@ from src.core import flash_core, qflipper_tool, tool_process
 from src.core.backends import adb_backend
 from src.ui.web import server_lifecycle
 from src.ui.web.server_lifecycle import CloseWork
+from tests.support.orbic import CLEAR, confirmed, stand_in
 from tests.test_a_write_is_marked_when_its_tool_starts import RUNNER_AT, place_of, port_named
 from tests.test_web_send_gate import _creds, rig, settings  # noqa: F401
 
@@ -63,7 +64,7 @@ def here(rig, monkeypatch):  # noqa: F811
     """The app, with qFlipper-cli found, and requests made at this computer."""
     monkeypatch.setattr(qflipper_tool, "find_qflipper",
                         lambda: qflipper_tool.QFlipperTools(CLI, None, "PATH"))
-    rig.start()
+    rig.start(host_shell_loopback=True)
     return rig
 
 
@@ -300,21 +301,20 @@ def test_a_qflipper_write_is_refused_while_a_backup_runs(here, monkeypatch, tmp_
 
 
 def install(web):
-    return web.post("/api/rayhunter/install",
-                    {"admin_password": "a-password-of-a-test", "admin_ip": "192.168.1.1"})
+    return confirmed(web.post,
+                     {"admin_password": "a-password-of-a-test", "admin_ip": "192.168.1.1"})
 
 
 def test_a_rayhunter_install_is_named_by_the_close_and_held_until_it_ends(
         rig, monkeypatch):  # noqa: F811
-    rig.start()
+    rig.start(host_shell_loopback=True)
     seen = []
 
-    def installs(password, on_line, *, mark, admin_ip, admin_username):
+    def installs(password, on_line, *, mark, admin_ip, admin_username, **checks):
         seen.append(rig.app.extensions["cc_close_hold"].request())
         return adb_backend.Installed(0, True)
 
-    monkeypatch.setattr(adb_backend, "orbic_subnet_conflict", lambda admin_ip: {
-        "conflict": False})
+    stand_in(monkeypatch)
     monkeypatch.setattr(adb_backend, "install_orbic_network", installs)
 
     answer = install(rig)
@@ -329,14 +329,19 @@ def test_a_rayhunter_install_is_named_by_the_close_and_held_until_it_ends(
 
 def test_a_rayhunter_install_let_in_before_the_close_began_is_not_started(
         rig, monkeypatch):  # noqa: F811
-    rig.start()
+    rig.start(host_shell_loopback=True)
     installed = []
 
-    def conflict_as_the_close_begins(admin_ip):
-        rig.app.extensions["cc_begin_close"]()
-        return {"conflict": False}
+    asked = []
 
-    monkeypatch.setattr(adb_backend, "orbic_subnet_conflict", conflict_as_the_close_begins)
+    def networks_as_the_close_begins(address):
+        asked.append(address)
+        if len(asked) > 1:
+            rig.app.extensions["cc_begin_close"]()
+        return dict(CLEAR)
+
+    stand_in(monkeypatch)
+    monkeypatch.setattr(adb_backend, "orbic_networks", networks_as_the_close_begins)
     monkeypatch.setattr(adb_backend, "install_orbic_network",
                         lambda *args, **kwargs: installed.append(args)
                         or adb_backend.Installed(0, True))
@@ -349,14 +354,13 @@ def test_a_rayhunter_install_let_in_before_the_close_began_is_not_started(
 
 
 def test_a_rayhunter_install_that_raises_is_let_go(rig, monkeypatch):  # noqa: F811
-    rig.start()
+    rig.start(host_shell_loopback=True)
     rig.app.testing = False
 
-    def raises(password, on_line, *, mark, admin_ip, admin_username):
+    def raises(password, on_line, *, mark, admin_ip, admin_username, **checks):
         raise RuntimeError("the stand-in of the installer broke")
 
-    monkeypatch.setattr(adb_backend, "orbic_subnet_conflict", lambda admin_ip: {
-        "conflict": False})
+    stand_in(monkeypatch)
     monkeypatch.setattr(adb_backend, "install_orbic_network", raises)
 
     answer = install(rig)
@@ -370,12 +374,11 @@ def test_a_qflipper_write_runs_beside_a_rayhunter_install(here, monkeypatch, tmp
     not."""
     tool, second = Tool(here, monkeypatch), []
 
-    def installs(password, on_line, *, mark, admin_ip, admin_username):
+    def installs(password, on_line, *, mark, admin_ip, admin_username, **checks):
         second.append(apart(lambda: control(here, "wipe", tmp_path)))
         return adb_backend.Installed(0, True)
 
-    monkeypatch.setattr(adb_backend, "orbic_subnet_conflict", lambda admin_ip: {
-        "conflict": False})
+    stand_in(monkeypatch)
     monkeypatch.setattr(adb_backend, "install_orbic_network", installs)
 
     install(here)
@@ -392,7 +395,7 @@ ADDRESS = "192.168.8.1"
 
 def test_the_rayhunter_installer_is_told_the_orbic_the_close_holds(rig, monkeypatch):  # noqa: F811
     """Follow the requested Orbic address to the fake installer and its reservation."""
-    rig.start()
+    rig.start(host_shell_loopback=True)
     seen = []
 
     def run(argv, on_line, **how):
@@ -401,12 +404,11 @@ def test_the_rayhunter_installer_is_told_the_orbic_the_close_holds(rig, monkeypa
         return 0
 
     monkeypatch.setattr(adb_backend, "find_installer", lambda: "C:/tools/rayhunter-installer.exe")
-    monkeypatch.setattr(adb_backend, "orbic_subnet_conflict", lambda admin_ip: {
-        "conflict": False})
+    stand_in(monkeypatch)
     monkeypatch.setattr(tool_process, "run", run)
 
-    answer = rig.post("/api/rayhunter/install",
-                      {"admin_password": "a-password-of-a-test", "admin_ip": ADDRESS})
+    answer = confirmed(rig.post,
+                       {"admin_password": "a-password-of-a-test", "admin_ip": ADDRESS})
 
     assert answer.status_code == 200
     (told, work), = seen
@@ -452,8 +454,7 @@ def a_qflipper_op(op: str):
 def a_rayhunter_install(web, monkeypatch, tmp_path):
     monkeypatch.setattr(adb_backend, "find_installer",
                         lambda: "C:/tools/rayhunter-installer.exe")
-    monkeypatch.setattr(adb_backend, "orbic_subnet_conflict", lambda admin_ip: {
-        "conflict": False})
+    stand_in(monkeypatch)
     return (lambda: install(web)), (("Rayhunter install", "the Orbic at 192.168.1.1"),)
 
 
@@ -499,7 +500,7 @@ def test_a_reserved_start_is_held_while_its_tool_runs(
     the tracker made with its reservation, live while the tool runs and dead once the request
     has answered; a backup reads the Flipper and says so, with no mark.
     """
-    rig.start()
+    rig.start(host_shell_loopback=True)
     ask, named = WITNESSES[(file, place)][way](rig, monkeypatch, tmp_path)
     module, name, ended = RUNNER_AT[STARTED_WITH[(file, place)]]
     before, witnessed, inside, handed = getattr(module, name), [], [], []

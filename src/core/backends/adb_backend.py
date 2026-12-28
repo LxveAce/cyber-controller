@@ -15,6 +15,7 @@ A deactivated SIM must be inserted for the device to boot its radio stack. Check
 ``adb forward tcp:8080 tcp:8080``.
 """
 
+import ctypes
 import functools
 import inspect
 import ipaddress
@@ -22,6 +23,8 @@ import json
 import os
 import re
 import shutil
+import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -33,6 +36,7 @@ import zipfile
 from contextlib import ExitStack, contextmanager
 from typing import Callable, Dict, Iterator, List, NamedTuple, Optional, Tuple
 
+import psutil
 import requests
 
 from src.core import downloads, flash_core, kept_files, releases, tool_process
@@ -1282,3 +1286,71 @@ def orbic_networks(admin_ip: str = "192.168.1.1") -> Optional[Dict]:
     except Exception:  # noqa: BLE001 - None says that the check failed
         return None
     return out
+
+
+class OrbicDevice(NamedTuple):
+    """Which device answers at an address, and the way to it from this computer."""
+
+    adapter: str
+    source: str
+    mac: str
+
+
+def _source_address(admin_ip: str) -> str:
+    # Connecting a datagram socket asks the system for its route and sends nothing.
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.connect((admin_ip, 80))
+        return probe.getsockname()[0]
+
+
+class _Neighbour(ctypes.Structure):
+    """Windows' MIB_IPNET_ROW2, with its socket address as seven words."""
+
+    _fields_ = [("address", ctypes.c_uint32 * 7), ("interface", ctypes.c_uint32),
+                ("luid", ctypes.c_uint64), ("physical", ctypes.c_ubyte * 32),
+                ("length", ctypes.c_uint32), ("state", ctypes.c_int32),
+                ("flags", ctypes.c_ubyte), ("reached", ctypes.c_uint32)]
+
+
+def _hardware_address(admin_ip: str, source: str, api=None) -> Optional[str]:
+    if os.name != "nt":
+        from src.core.recon.neighbours import read_neighbours
+        return read_neighbours().get(admin_ip)
+    api = api or ctypes.WinDLL("iphlpapi")
+    there, here = socket.inet_aton(admin_ip), socket.inet_aton(source)
+
+    def socket_address(packed):
+        return (ctypes.c_uint32 * 7).from_buffer_copy(
+            struct.pack("<HH4s20x", socket.AF_INET, 0, packed))
+
+    route = (ctypes.c_uint32 * 14)()  # MIB_IPFORWARDROW: 4 is the interface, 5 is 3 with no gateway
+    if (api.GetBestRoute(*(ctypes.c_uint32(int.from_bytes(ip, "little")) for ip in (there, here)),
+                         ctypes.byref(route)) or route[5] != 3):
+        return None
+    # SendARP can answer from the cache, which still names a device that has since been swapped.
+    # This call drops the cached entry and asks the network.
+    found = _Neighbour(address=socket_address(there), interface=route[4])
+    if api.ResolveIpNetEntry2(ctypes.byref(found), ctypes.byref(socket_address(here))):
+        return None
+    octets = found.physical[:6]
+    return ":".join(f"{octet:02x}" for octet in octets) if found.length == 6 and any(octets) else None
+
+
+def orbic_device(admin_ip: str = "192.168.1.1", *, source_of=_source_address,
+                 adapters=psutil.net_if_addrs, mac_of=_hardware_address) -> Optional[OrbicDevice]:
+    """The device a password sent to *admin_ip* would reach now. None when it is not on a network
+    of this computer's own, or its hardware address cannot be read. The address alone names no
+    device: many home routers have the same one."""
+    try:
+        source = source_of(admin_ip)
+        near = [(name, entry.address) for name, entries in adapters().items() for entry in entries
+                if entry.family == socket.AF_INET and entry.netmask and ipaddress.ip_address(admin_ip)
+                in ipaddress.ip_interface(f"{entry.address}/{entry.netmask}").network]
+        used = [name for name, address in near if address == source != admin_ip]
+        # Outside Windows the table read does not say which adapter an entry is from.
+        if len(used) != 1 or (os.name != "nt" and len(near) > 1):
+            return None
+        mac = mac_of(admin_ip, source)
+    except (OSError, ValueError, psutil.Error):
+        return None
+    return OrbicDevice(used[0], source, mac) if mac else None

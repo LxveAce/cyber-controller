@@ -24,7 +24,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - In Devices > Receivers, choose a local receiver program or restore automatic lookup. A missing saved program now blocks new starts instead of running another copy. Check aircraft readiness shows which programs answered and their versions.
 - In Devices > LoRa, choose a USB radio, confirm the receiving frequencies and stop listening from the workspace.
 - In Devices > Accessories, get qFlipper on Windows, update official firmware, and back up or restore Flipper Zero internal storage. Interrupted backups stay listed without a restore button. Erase and wipe each explain what will be lost. If an operation fails, check the latest qFlipper messages on the page.
-- In Devices > Accessories, check an Orbic RC400L and its network, open the rayhunter dashboard, and see battery, storage and recordings. Read or download a redacted report for any listed recording. Install rayhunter after reviewing the address, network conflicts and restart. If the installer ends unclearly, the app asks you to check the device.
+- In Devices > Accessories, check an Orbic RC400L and its network, open the rayhunter dashboard, and see battery, storage and recordings. Read or download a redacted report for any listed recording. Install rayhunter after reviewing the address, the device that answers there, network conflicts and the restart. If the installer ends unclearly, the app asks you to check the device.
 - In Library, unlock a handheld once and choose completed logs to preview. Save selected copies as a new recording, even after disconnecting.
 - In Capture > Library, preview interrupted aircraft journals with matching exports. Recover just the missing files in a separate recording, up to 32 inputs and 64 MiB together.
 - In Capture > Library, preview up to 100 logs together. Choose which originals to save as a new recording and see which rows could not be read.
@@ -84,6 +84,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 ### Fixed
 
 - In the workspace, a start that was asked for before STOP ALL or a disarm and is still waiting for the same board is no longer sent after it. It is refused and says the stop came first. One write to a board can answer more than one press of the same kind. STOP ALL presses that give up waiting for a busy board share one pending stop, which the app tries to send before it lets the board go.
+- The Orbic card now installs rayhunter only at this computer, after you confirm which device the password goes to. It stops if that device or the network changes first. Installer lines with the password are left out. Reports of a running recording or an unfinished analysis are marked incomplete.
 - Receiver checks now explain when STOP ALL cancels a check before it starts.
 - In Scanner nodes, you can make a wired board the hub again after unpairing it. Repeated pairing requests from the same board no longer cancel its review. Check board explains when the hub refuses to relay a request.
 - A status update could take the keyboard focus or a tap away from a Stop in Tasks. The list now stays put during a press, and a press never passes to another job.

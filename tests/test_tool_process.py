@@ -1104,7 +1104,8 @@ def client(monkeypatch, tmp_path):
     from src.security.web_auth import new_csrf_token
     from src.ui.web.app import create_app
 
-    app, _sio = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool())
+    app, _sio = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool(),
+                           host_shell_loopback=True)
     client = app.test_client()
     with client.session_transaction() as session:
         session["authenticated"] = True
@@ -1182,17 +1183,18 @@ def test_an_installer_that_hangs_ends_the_install_with_its_answer(bounded, clien
     receives the installer's arguments.
     """
     from src.core.backends import adb_backend
+    from tests.support.orbic import confirmed, stand_in
 
     cut_after("Logging in...\n")
     monkeypatch.setattr(adb_backend, "find_installer", lambda *args, **kw: sys.executable)
-    monkeypatch.setattr(adb_backend, "orbic_subnet_conflict", lambda admin_ip: {"conflict": False})
+    stand_in(monkeypatch)
     (tmp_path / "orbic").write_text("print('Logging in...', flush=True)\n" + SLEEPS,
                                     encoding="utf-8")
     monkeypatch.chdir(tmp_path)
 
-    answer = bounded(lambda: client.post("/api/rayhunter/install", headers={
-        "X-CSRF-Token": client.csrf}, json={"admin_password": PASSWORD,
-                                            "admin_ip": "192.168.1.1"}))
+    answer = bounded(lambda: confirmed(
+        lambda path, body: client.post(path, json=body, headers={"X-CSRF-Token": client.csrf}),
+        {"admin_password": PASSWORD, "admin_ip": "192.168.1.1"}))
 
     body = answer.get_json()
     assert answer.status_code == 200 and (body["ok"], body["rc"]) == (False, -1)

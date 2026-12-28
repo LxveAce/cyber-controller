@@ -401,6 +401,48 @@ def fetch_report(admin_ip: str, name: str, *, manifest: Optional[Dict[str, Any]]
     return parse_analysis_report(raw, max_bytes=max_bytes)
 
 
+#: Why a report can still change, as the loss that then marks its coverage.
+RECORDING, REBUILDING, UNPROVEN = "recording-active", "analysis-active", "analysis-unknown"
+
+
+def _names(value: Any) -> bool:
+    return isinstance(value, list) and all(isinstance(name, str) for name in value)
+
+
+def _analysis_loss(admin_ip: str, name: str) -> Optional[str]:
+    """The device lists each recording as finished from its start or from the recording's end, and
+    queues it again for a new analysis. A state that does not say so proves nothing."""
+    state = fetch_json(admin_ip, "/api/analysis") or {}
+    queued, finished, running = state.get("queued"), state.get("finished"), state.get("running", "")
+    if not (_names(queued) and _names(finished)
+            and (running is None or (isinstance(running, str) and running))):
+        return UNPROVEN
+    if name == running or name in queued:
+        return REBUILDING
+    return None if name in finished else UNPROVEN
+
+
+def read_report(admin_ip: str, name: str, manifest: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """``fetch_report``, incomplete while the report can still change, with the reason under
+    ``unsettled``. A new analysis empties the file and fills it again, and the device serves what
+    is there, so the state is read on both sides of the report."""
+    current = manifest.get("current_entry", "") if isinstance(manifest, dict) else ""
+    loss = None
+    if any(entry["name"] == name and live for entry, live in recordings(manifest)):
+        loss = RECORDING
+    elif current is not None and not isinstance(current, dict):
+        loss = UNPROVEN
+    loss = loss or _analysis_loss(admin_ip, name)
+    parsed = fetch_report(admin_ip, name, manifest=manifest)
+    if parsed is None:
+        return None
+    parsed["unsettled"] = loss = loss or _analysis_loss(admin_ip, name)
+    if loss:
+        known = [] if parsed["complete"] else parsed["coverage"].split(",")
+        parsed.update(complete=False, coverage=",".join(sorted([loss, *known])))
+    return parsed
+
+
 def build_report_export(snapshot: Dict[str, Any], parsed: Dict[str, Any], *, cc_version: str,
                         exported_at: str, selected_recording: Optional[str] = None,
                         capture_interval: Optional[str] = None,

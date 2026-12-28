@@ -1,20 +1,16 @@
 """Check an Orbic RC400L on the local network, read its rayhunter reports and install rayhunter."""
 
-import html
-import json
 import re
-from base64 import b64encode
 from collections import OrderedDict
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from hashlib import new, sha256
+from hashlib import sha256
 from threading import Lock
 from typing import Annotated
-from urllib.parse import quote, quote_plus
 
 from flask import g
 
-from src.core import rayhunter_monitor, tool_process
+from src.core import orbic_install, rayhunter_monitor, tool_process
 from src.core.backends import adb_backend
 from src.core.redaction import Known
 
@@ -34,12 +30,10 @@ from ..kit.commands import (
 from ..kit.web_context import Service
 from .flippercare import _recent
 
-ADDRESS = "192.168.1.1"
-SUBNET = "192.168.1.x"
+ADDRESS = orbic_install.DEFAULT
 MENU = ("Tools", "Devices", "Accessories", "Orbic / rayhunter")
 RUN = Service("cc_rayhunter_install", "rayhunter installer")
 UNKNOWN = "Unknown"
-CHANGED = "The network or the installer changed. Check status and review again."
 CAPTURE = ("An answer does not prove that rayhunter is capturing. "
            "Capture needs a deactivated SIM and live traffic.")
 HEURISTIC = ("Warnings are heuristic and can be false positives. They do not prove an IMSI catcher "
@@ -58,6 +52,13 @@ LOSSES = {
     "truncated-events": "The report has over 20,000 events. The rest was not counted.",
     "unknown-severity": "Events of an unknown severity are not counted.",
     "unsupported-report-version": "This report version is not supported. Counts may be wrong.",
+}
+FINAL = {
+    None: "Yes",
+    rayhunter_monitor.RECORDING: "No. The recording is still running.",
+    rayhunter_monitor.REBUILDING: "No. A new analysis of this recording is waiting or running.",
+    rayhunter_monitor.UNPROVEN: "Unknown. The device did not say that the analysis has finished, so the "
+                                "report may be partial.",
 }
 panel = Panel("accessories", "orbiccare", "Orbic / rayhunter", above="wire-accessories")
 
@@ -133,6 +134,7 @@ class Report:
     recording: str
     read: Annotated[str, Shown(label="Read")]
     coverage: str
+    final: str
     high: Annotated[int | None, Shown(empty=UNKNOWN)]
     medium: Annotated[int | None, Shown(empty=UNKNOWN)]
     low: Annotated[int | None, Shown(empty=UNKNOWN)]
@@ -196,10 +198,7 @@ def _when(value):
 
 def _text(value, limit=40):
     """Words from the device or an adapter, on one line and of a bounded length."""
-    if not isinstance(value, str):
-        return UNKNOWN
-    clean = " ".join("".join(char if char.isprintable() else " " for char in value).split())
-    return clean[:limit] or UNKNOWN
+    return orbic_install.one_line(value, limit) or UNKNOWN
 
 
 def _number(value, high=2**53 - 1):
@@ -218,35 +217,11 @@ def _sample(call, answered):
         return _sampled.get(page)
 
 
-@dataclass(frozen=True)
-class Network:
-    words: str
-    conflict: bool | None
-
-
-def _network():
-    found = adb_backend.orbic_networks(ADDRESS)
-    if found is None:
-        return Network(f"Unknown. Other networks on {SUBNET} could not be checked, so this address "
-                       "may reach a different device.", None)
-    usb = _text(found["orbic_iface"], 80) if found["orbic_iface"] else ""
-    others = sorted({_text(name, 80) for name in found["other_ifaces"]})
-    if len(others) > (0 if usb else 1):
-        return Network(f"Conflict. {' and '.join(others)} also on {SUBNET}, so this address may reach a "
-                       "different device. Disconnect every other network on it.", True)
-    if usb:
-        return Network(f"No conflict found. {usb} is on {SUBNET}.", False)
-    if others:
-        return Network(f"No conflict found. {others[0]} is on {SUBNET}. Make sure it is the "
-                       "Orbic's own network.", False)
-    return Network(f"No adapter is on {SUBNET}. Connect to the Orbic over USB or Wi-Fi.", False)
-
-
 def _status(call):
     live = adb_backend.orbic_status(ADDRESS)
     running, reached = live["running"], live["reachable"]
     return Status(
-        _now(), ADDRESS, _network().words,
+        _now(), ADDRESS, orbic_install.network_words(adb_backend.orbic_networks(ADDRESS)),
         "Answers" if reached else "No answer",
         "Running" if running else "Not confirmed. Another service may use this address."
         if reached else UNKNOWN,
@@ -361,18 +336,8 @@ def _gap(older, entry):
     return ""
 
 
-def _unsettled(name):
-    """Why this report may be half written. A new analysis empties the file before it fills it, and
-    the device serves what is there, so a short report would otherwise look complete."""
-    state = rayhunter_monitor.fetch_json(ADDRESS, "/api/analysis")
-    if not isinstance(state, dict) or not {"running", "queued"} <= state.keys():
-        return "Unknown. The analysis state did not answer, so the report may be partial."
-    queued = state["queued"] if isinstance(state["queued"], list) else []
-    if name == state["running"] or name in queued:
-        return "Not final. A new analysis of this recording is waiting or running."
-    return ""
-
-
+#: The file itself may be half written then, which a file sent on would not show.
+REDONE = (rayhunter_monitor.REBUILDING, rayhunter_monitor.UNPROVEN)
 NO_REPORT = "No report arrived. Its analysis may be missing. Choose Live view before trying again."
 
 
@@ -382,24 +347,23 @@ def report(call, request: Pick) -> Report:
     parsed = None
     if isinstance(picked, Picked):
         name = picked.entry["name"]
-        unsettled = _unsettled(name)
-        parsed = rayhunter_monitor.fetch_report(ADDRESS, name, manifest=picked.manifest)
+        parsed = rayhunter_monitor.read_report(ADDRESS, name, picked.manifest)
     if parsed is None:
         listed = isinstance(picked, Picked)
         reason = NO_REPORT if listed else picked + " Choose Live view."
         return Report(listed, name if listed else UNKNOWN, _now(), "Unknown. " + reason,
-                      None, None, None, None, None, None, [], HEURISTIC, None)
+                      UNKNOWN, None, None, None, None, None, None, [], HEURISTIC, None)
     counts, levels = parsed["counts"], parsed["counts"]["by_level"]
-    gaps = [] if parsed["complete"] else [LOSSES.get(loss, loss) for loss in parsed["coverage"].split(",")]
-    if picked.live:
-        gaps.append("The recording was still running, so the report is not final.")
+    unsettled = parsed["unsettled"]
+    gaps = [] if parsed["complete"] else [LOSSES.get(loss, loss) for loss in parsed["coverage"].split(",")
+                                          if loss != unsettled]
     if picked.gap:
         gaps.append(picked.gap)
-    coverage = unsettled or (
-        "Complete" if parsed["complete"] else "Incomplete. Counts cover only what was read.")
-    return Report(True, name, _now(), coverage, levels["High"], levels["Medium"], levels["Low"],
-                  counts["informational"], counts["skipped"], parsed["total_rows"], gaps, HEURISTIC,
-                  None if unsettled else export.offer(label="Export HTML", key=request.key))
+    coverage = "Complete" if parsed["complete"] else "Incomplete. Counts cover only what was read."
+    return Report(True, name, _now(), coverage, FINAL[unsettled], levels["High"], levels["Medium"],
+                  levels["Low"], counts["informational"], counts["skipped"], parsed["total_rows"], gaps,
+                  HEURISTIC,
+                  None if unsettled in REDONE else export.offer(label="Export HTML", key=request.key))
 
 
 @panel.query("accessories.orbic.export", label="Export HTML", menu=MENU, context=("document",))
@@ -408,88 +372,52 @@ def export(call, request: Pick) -> Export:
     if not isinstance(picked, Picked):
         return Export(False, "Nothing was exported. " + picked + " Choose Live view.", None)
     name = picked.entry["name"]
-    if unsettled := _unsettled(name):
-        return Export(True, "Nothing was exported. " + unsettled, None)
-    parsed = rayhunter_monitor.fetch_report(ADDRESS, name, manifest=picked.manifest)
+    parsed = rayhunter_monitor.read_report(ADDRESS, name, picked.manifest)
     if parsed is None:
         return Export(True, "Nothing was exported. " + NO_REPORT, None)
+    if parsed["unsettled"] in REDONE:
+        return Export(True, "Nothing was exported. " + FINAL[parsed["unsettled"]], None)
     made = rayhunter_monitor.export_report(ADDRESS, name, parsed, picked.manifest)
     call.audit("rayhunter_export", detailed=False)
     coverage = "Complete coverage." if parsed["complete"] else "Incomplete coverage."
-    if picked.live:
+    if parsed["unsettled"]:
         coverage += " The recording was still running."
     return Export(True, f"{coverage} Event messages are left out of the file.",
                   Document(f"rayhunter-{name}.html", len(made["html"].encode()), made["digest"],
                            made["html"]))
 
 
-@dataclass(frozen=True)
-class Target:
-    subject: Subject
-    review: str
-
-
-def _target(network):
-    installer = adb_backend.find_installer()
-    source = ("Uses the installer already on this computer." if installer else
-              "Downloads the official rayhunter installer to this computer and checks its SHA-256.")
-    review = "\n".join((
-        f"Orbic RC400L at {ADDRESS}, the default address.", network.words, source,
-        "Installs the rayhunter service on the hotspot, then restarts it. Its connections drop during "
-        "the restart.",
-        "The installer receives the admin password as a process argument. Other programs on this "
-        "computer can read it while the installer runs."))
-    target = ("RC400L", ADDRESS, network, installer, review)
-    return Target(Subject("orbic", _digest(target)), review)
-
-
-def _reviewed():
-    # One request asks for the subject and the words, and each network check starts PowerShell.
-    if "cc_orbic_network" not in g:
-        g.cc_orbic_network = _network()
-    return _target(g.cc_orbic_network)
+def _plan():
+    # One request asks for the subject and the words, and each check reads the adapters again.
+    if "cc_orbic_plan" not in g:
+        try:
+            g.cc_orbic_plan = orbic_install.plan(ADDRESS)
+        except orbic_install.Refused as error:
+            raise Refused("conflict", str(error)) from None
+    return g.cc_orbic_plan
 
 
 def _subjects(call, request):
-    return (_reviewed().subject,)
+    return (Subject("orbic", _plan().digest),)
 
 
 def _review(call, request):
-    return _reviewed().review
-
-
-def _forms(password):
-    raw = password.encode(errors="replace")
-    hashes = [new(name, raw, usedforsecurity=False).hexdigest() for name in ("md5", "sha1", "sha256")]
-    forms = {password, quote(raw, safe=""), quote_plus(raw), json.dumps(password)[1:-1],
-             repr(password)[1:-1], html.escape(password), b64encode(raw).decode().rstrip("="),
-             raw.hex(), *hashes}
-    return [form.casefold() for form in forms]
-
-
-def _output(log, password):
-    """The installer's last lines, without any that hold the password as typed or encoded."""
-    forms = _forms(password)
-    lines = [line for item in log if not isinstance(item, tool_process.CommandEcho)
-             for line in item.splitlines() if not any(form in line.casefold() for form in forms)]
-    return _recent(lines, replace(Known.here(), secrets=(password,)), None)
+    return _plan().review
 
 
 @panel.action("accessories.orbic.install", ADMIN, WRITES, label="Install rayhunter",
               menu_path=(*MENU, "Install rayhunter"), context=("document",),
               subjects=_subjects, review=_review)
 def install(call, request: Password) -> Operation:
-    log = []
-
-    def check():
-        if call.stopped():
-            raise Refused("conflict", "STOP ALL was pressed. The installer did not start.")
-        if _target(_network()).subject.encode() not in call.subjects:
-            raise Refused("conflict", CHANGED + " The installer did not start.")
-
-    done = call.services.get(RUN)(request.admin_password, log.append, ADDRESS, before_start=check)
-    if done is None:
+    subject, = call.subjects
+    try:
+        ran = call.services.get(RUN)(request.admin_password, ADDRESS, subject.removeprefix("orbic:"),
+                                     stopped=call.stopped)
+    except orbic_install.Refused as error:
+        raise Refused("conflict", str(error)) from None
+    if ran is None:
         raise Refused("conflict", "The app is closing. The installer did not start.")
+    done, lines, _networks = ran
     if done.wrote is False:
         outcome = "The installer did not start. The Orbic was not changed."
         after = "Check the output before trying again."
@@ -501,4 +429,5 @@ def install(call, request: Password) -> Operation:
         after = "The installer may have changed the Orbic before it ended."
     ended = done.wrote is not False and not isinstance(done.code, tool_process.Cut)
     return Operation(outcome, done.code if ended else None, done.wrote, after,
-                     _output(log, request.admin_password), refresh.offer(label="Check again"))
+                     _recent(lines, replace(Known.here(), secrets=(request.admin_password,)), None),
+                     refresh.offer(label="Check again"))

@@ -1773,49 +1773,79 @@ def create_app(
     @app.route("/api/rayhunter/install", methods=["POST"])
     @requires_auth
     @requires_csrf
+    @gate_api.refusals
     def api_rayhunter_install():
-        """Install rayhunter on the Orbic RC400L via the official network installer (provisioning it
-        first if needed). Auth+CSRF gated; the admin password is used but never logged. This modifies
-        the hotspot (installs a daemon + reboots) — the caller submitting it is the authorization."""
-        from src.core import rayhunter_monitor
-        from src.core.backends import adb_backend
+        """Answer with the review of an install and its digest, or run the install when ``confirm``
+        carries the digest of what the review would still say. The answer never holds the password.
+        """
+        from src.core import orbic_install, rayhunter_monitor
+        # The gate below asks too. Asked first here, it comes before anything in the request counts.
+        local_request("Rayhunter is installed")
         data = _json_body()
-        pw = str(data.get("admin_password", ""))
-        if not pw:
-            return jsonify({"error": "admin_password is required (the Orbic's WiFi/admin password)"}), 400
         admin_ip = str(data.get("admin_ip") or "192.168.1.1")
         refused = rayhunter_monitor.address_refusal(admin_ip)
         if refused:
             return jsonify({"error": refused}), 400
-        admin_user = str(data.get("admin_username") or "admin")
-        # Warn about subnet overlap because 192.168.1.1 may point to a different device.
-        conflict = adb_backend.orbic_subnet_conflict(admin_ip)
-        _audit("rayhunter_install", user=session.get("user"), admin_ip=admin_ip)  # never the password
-        log_lines: list[str] = []
-        if conflict.get("conflict"):
-            log_lines.append(
-                "[warn] another network shares the Orbic's subnet (" + ", ".join(
-                    conflict.get("other_ifaces") or [])
-                + "); if the install can't log in, disconnect it or run CC as administrator.")
-        installed = _run_rayhunter_install(pw, lambda ln: log_lines.append(str(ln)), admin_ip, admin_user)
-        if installed is None:
+        try:
+            ran = _run_rayhunter_install(
+                str(data.get("admin_password") or ""), admin_ip, str(data.get("confirm")),
+                admin_user=str(data.get("admin_username") or "admin"))
+        except orbic_install.Refused as refused:
+            answer = {"error": str(refused)}
+            if refused.plan:
+                answer.update(review=refused.plan.review, confirm=refused.plan.digest)
+            return jsonify(answer), refused.status
+        if ran is None:
             return _closing_answer()
+        installed, log_lines, networks = ran
+        conflict = networks or {"conflict": False, "orbic_iface": None, "other_ifaces": []}
+        if conflict["conflict"]:
+            log_lines.insert(0, "[warn] another network shares the Orbic's subnet ("
+                             + ", ".join(conflict["other_ifaces"]) + "); if the install can't log in, "
+                             "disconnect it or run CC as administrator.")
         return jsonify({"ok": installed.code == 0, "rc": installed.code,
                         "wrote": installed.wrote, "conflict": conflict, "log": log_lines})
 
-    def _run_rayhunter_install(password, on_line, admin_ip, admin_user="admin", **options):
-        """Install rayhunter while the app stays open for it. None says the app is closing."""
+    def _run_rayhunter_install(password, admin_ip, approved, *, admin_user="admin", stopped=None):
+        """The one gate both Orbic pages install through: an operator at this computer, who
+        confirmed what the review would still say, while the app stays open for it. Returns how it
+        ended, the lines without the password and the networks found. None says the app is closing.
+        """
+        from src.core import orbic_install
         from src.core.backends import adb_backend
+        local_request("Rayhunter is installed")
+        if not gate_api.allows_operator(node_provision.current_vault):
+            raise orbic_install.Refused(403, "Unlock the access gate first.")
+        plan = orbic_install.plan(admin_ip, admin_user)
+        if approved != plan.digest:
+            raise orbic_install.Refused(
+                428, "Review this install and confirm it. " + orbic_install.NOT_STARTED, plan)
+        if not password:
+            raise orbic_install.Refused(
+                400, "admin_password is required (the Orbic's WiFi/admin password)")
+
+        def check():
+            if stopped and stopped():
+                raise orbic_install.Refused(409, "STOP ALL was pressed. " + orbic_install.NOT_STARTED)
+            if not plan.unchanged():
+                raise orbic_install.Refused(
+                    409, "The network or the device at this address changed. Review the install again. "
+                    + orbic_install.NOT_STARTED)
+
         with _start_lock:
             if _closing.is_set():
                 return None
             release, mark = work.reserve_write("Rayhunter install", kind="Rayhunter install",
                                                target=f"the Orbic at {admin_ip}")
+        said: list[str] = []
         try:
-            return adb_backend.install_orbic_network(password, on_line, mark=mark, admin_ip=admin_ip,
-                                                     admin_username=admin_user, **options)
+            _audit("rayhunter_install", user=session.get("user"), admin_ip=admin_ip)
+            installed = adb_backend.install_orbic_network(
+                password, said.append, mark=mark, admin_ip=admin_ip, admin_username=admin_user,
+                allow_provision=not plan.ready, before_start=check)
         finally:
             release()
+        return installed, orbic_install.without(said, password), plan.networks
 
     app.extensions["cc_rayhunter_install"] = _run_rayhunter_install
 
@@ -1843,7 +1873,7 @@ def create_app(
         if not name or not rayhunter_monitor._valid_report_name(name):
             return None, None, (jsonify({"error": "invalid report name"}), 400)
         manifest = rayhunter_monitor.fetch_json(admin_ip, "/api/qmdl-manifest")
-        parsed = rayhunter_monitor.fetch_report(admin_ip, name, manifest=manifest)
+        parsed = rayhunter_monitor.read_report(admin_ip, name, manifest)
         if parsed is None:
             return None, manifest, (jsonify({"error": "report unavailable (unreachable, unknown name, "
                                              "or over budget)"}), 502)

@@ -12,6 +12,15 @@ window.CCViews["device-orbic"] = function (ctx) {
     p.textContent = text || "";
     p.style.color = isErr ? "var(--red)" : "";
   }
+  // postJSON gives up the body of a refusal, and the review comes in one. No password is sent for it.
+  function installReview() {
+    return fetch("/api/rayhunter/install", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": window.CSRF_TOKEN || "" },
+      credentials: "same-origin",
+      body: "{}",
+    }).then(function (r) { return r.json(); });
+  }
   function renderOrbic(d) {
     var body = document.getElementById("orbic-body");
     var status = document.getElementById("orbic-status");
@@ -120,11 +129,20 @@ window.CCViews["device-orbic"] = function (ctx) {
       var pwEl = document.getElementById("orbic-pw");
       var pw = pwEl ? pwEl.value : "";
       if (!pw) { orbicLog("Enter the Orbic's admin / WiFi password first.", true); return; }
-      if (!window.confirm("Install rayhunter on the Orbic? This modifies the hotspot (installs a daemon and reboots it).")) return;
       btn.disabled = true;
-      btn.textContent = "Installing…";
-      orbicLog("Installing rayhunter over the network… (~1 min, the Orbic reboots at the end)");
-      postJSON("/api/rayhunter/install", { admin_password: pw }).then(function (r) {
+      orbicLog("Checking the network and the device…");
+      installReview().then(function (asked) {
+        if (!asked.confirm) return Promise.reject(asked.message || asked.error);
+        if (!window.confirm(asked.review)) {
+          orbicLog("");
+          btn.disabled = false;
+          return null;
+        }
+        btn.textContent = "Installing…";
+        orbicLog("Installing rayhunter over the network… (~1 min, the Orbic reboots at the end)");
+        return postJSON("/api/rayhunter/install", { admin_password: pw, confirm: asked.confirm });
+      }).then(function (r) {
+        if (!r) return;
         orbicLog((r.log || []).join("\n") + "\n" + (r.ok ? "Install complete." : "Install failed (rc " + r.rc + ")."), !r.ok);
         if (pwEl) pwEl.value = "";
         initOrbic();

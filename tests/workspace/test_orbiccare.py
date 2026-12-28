@@ -14,6 +14,7 @@ import pytest
 
 from src.core import tool_process
 from src.core.backends import adb_backend
+from tests.support.orbic import ORBIC
 from tests.workspace.bench import Bench
 from tests.workspace.test_dispatch import factory, sign_in
 
@@ -72,7 +73,7 @@ def replies():
                         entry(DONE, "2026-01-01T02:00:00.123456789+00:00",
                               "2026-01-01T03:00:00.123456789+00:00", 9)],
             "current_entry": entry(LIVE, "2026-01-01T04:00:00.123456789+00:00", None, 0)},
-        "/api/analysis": {"queued": [OLD], "running": None, "finished": [DONE]},
+        "/api/analysis": {"queued": [OLD], "running": None, "finished": [OLD, DONE]},
         "/api/analysis-report/" + DONE: FULL,
         "/api/analysis-report/" + LIVE: ndjson(HEADER, "malformed", row(None, observation("Medium"))),
     }
@@ -80,7 +81,7 @@ def replies():
 
 @contextmanager
 def opened():
-    state = SimpleNamespace(replies=replies(), asked=[], networks=dict(CLEAR), starts=[], holds=[],
+    state = SimpleNamespace(replies=replies(), asked=[], networks=dict(CLEAR), device=ORBIC, starts=[], holds=[],
                             code=0, gone=True, lines=[])
 
     def get(url, *, timeout, allow_redirects, stream):
@@ -115,6 +116,7 @@ def opened():
         patch("subprocess.Popen", side_effect=AssertionError),
         patch.object(adb_backend.requests, "get", get),
         patch.object(adb_backend, "orbic_networks", lambda address: state.networks),
+        patch.object(adb_backend, "orbic_device", lambda address: state.device, create=True),
         patch.object(adb_backend, "find_installer", return_value="C:/private/installer.exe") as state.find,
         patch.object(adb_backend, "provision_installer",
                      return_value="C:/private/installer.exe") as state.provision,
@@ -255,14 +257,14 @@ def test_a_long_list_says_how_many_are_left_out(desk):
 def test_reports_show_counts_coverage_and_gaps_without_messages(desk):
     live, done, _ = read(desk, "snapshot")["recordings"]
     full = read(desk, done["report"])
-    assert full["coverage"] == "Complete" and full["recording"] == DONE
+    assert full["coverage"] == "Complete" and full["recording"] == DONE and full["final"] == "Yes"
     assert (full["high"], full["medium"], full["low"], full["skipped"], full["rows"]) == (1, 0, 1, 1, 3)
     assert full["gaps"] == ["The list has no recording from 2026-01-01 01:00:00 UTC to 2026-01-01 02:00:00 UTC."]
     assert "heuristic" in full["note"] and full["export"]["$offer"] == PREFIX + "export"
     partial = read(desk, live["report"])
     assert partial["coverage"].startswith("Incomplete") and partial["medium"] == 1
     assert "Unreadable lines are not counted." in partial["gaps"]
-    assert any("still running" in gap for gap in partial["gaps"])
+    assert partial["final"] == "No. The recording is still running."
     assert "private-observation" not in str((full, partial))
 
 
@@ -271,7 +273,7 @@ def test_export_is_escaped_redacted_and_carries_its_digest(desk):
     desk.asked.clear()
     made = read(desk, done["export"])
     assert desk.asked == ["/api/qmdl-manifest", "/api/analysis", "/api/analysis-report/" + DONE,
-                          "/api/system-stats"]
+                          "/api/analysis", "/api/system-stats"]
     text = made["file"]["html"]
     assert made["file"]["name"] == f"rayhunter-{DONE}.html"
     assert made["file"]["digest"] in text and made["file"]["size"] == len(text.encode())
@@ -280,6 +282,44 @@ def test_export_is_escaped_redacted_and_carries_its_digest(desk):
     assert "Complete coverage" in made["outcome"]
     desk.audit.assert_any_call("rayhunter_export", workspace_command=PREFIX + "export",
                                scope="accessories", subjects=(), detailed=False)
+
+
+def test_a_report_of_a_running_recording_is_not_complete(desk):
+    live, _, _ = read(desk, "snapshot")["recordings"]
+    desk.replies["/api/analysis-report/" + LIVE] = ndjson(HEADER, row(observation("Low"), None))
+    found = read(desk, live["report"])
+    assert found["coverage"].startswith("Incomplete") and found["low"] == 1
+    assert found["final"] == "No. The recording is still running."
+    made = read(desk, live["export"])
+    assert "Incomplete coverage (recording-active)" in made["file"]["html"]
+    assert made["outcome"].startswith("Incomplete coverage.")
+
+
+@pytest.mark.parametrize("state", [
+    {"queued": DONE, "running": None, "finished": [DONE]}, {"queued": [], "running": None},
+    {"queued": [], "running": 7, "finished": [DONE]}, {"queued": [[DONE]], "running": None, "finished": [DONE]},
+    {"queued": [], "running": "", "finished": [DONE]}, {"queued": {}, "running": None, "finished": [DONE]}])
+def test_a_malformed_analysis_state_proves_nothing(desk, state):
+    _, done, _ = read(desk, "snapshot")["recordings"]
+    desk.replies["/api/analysis"] = state
+    found = read(desk, done["report"])
+    assert found["final"].startswith("Unknown") and found["coverage"] != "Complete"
+    assert found["export"] is None and read(desk, done["export"])["file"] is None
+
+
+def test_an_analysis_that_starts_during_the_read_is_seen(desk):
+    _, done, _ = read(desk, "snapshot")["recordings"]
+    settled = desk.replies["/api/analysis"]
+    path = "/api/analysis-report/" + DONE
+
+    class Starting(dict):
+        def __getitem__(self, key):
+            if key == path:
+                self["/api/analysis"] = {**settled, "running": DONE}
+            return super().__getitem__(key)
+
+    desk.replies = Starting(desk.replies)
+    assert read(desk, done["report"])["final"].startswith("No. A new analysis")
 
 
 @pytest.mark.parametrize("state", [{"queued": [], "running": DONE, "finished": []},
@@ -293,7 +333,8 @@ def test_a_report_that_may_be_half_rebuilt_is_not_called_complete(desk, state):
     else:
         desk.replies["/api/analysis"] = state
     found = read(desk, done["report"])
-    assert found["coverage"].startswith("Unknown" if state is None else "Not final")
+    assert found["final"].startswith("Unknown" if state is None else "No.")
+    assert found["coverage"].startswith("Incomplete")
     assert found["high"] == 0 and found["export"] is None
     made = read(desk, done["export"])
     assert made["file"] is None and made["listed"] is True
@@ -342,13 +383,16 @@ def test_install_review_names_the_device_and_what_changes(desk):
     desk.networks = CONFLICT
     review = install(desk, confirm=False)
     assert review.status == 428 and not desk.starts
-    for words in ("RC400L", "192.168.1.1", "Conflict.", "Home Ethernet", "already on this computer",
+    for words in ("RC400L", "192.168.1.1", ORBIC.mac, ORBIC.source, "Conflict.", "Home Ethernet", "already on this computer",
                   "restarts it", "process argument"):
         assert words in review.review
     desk.find.return_value = None
     assert "Downloads the official rayhunter installer" in install(desk, confirm=False).review
     assert not desk.provision.called
-    assert "private" not in review.review and PASSWORD not in review.review
+    desk.device = None
+    unknown = install(desk)
+    assert unknown.state == "refused" and "No device could be identified" in unknown.reason
+    assert not desk.starts and "private" not in review.review and PASSWORD not in review.review
 
 
 def test_install_holds_the_close_and_keeps_the_password_out_of_everything(desk):
@@ -426,12 +470,36 @@ def after_the_review(desk, change):
         return install(desk)
 
 
-def test_a_network_changed_after_the_review_cancels_it(desk):
-    answer = after_the_review(desk, lambda: setattr(desk, "networks", CONFLICT))
+def test_a_first_install_starts_the_installer_it_downloaded(desk):
+    desk.find.return_value = None
+
+    def download(on_line):
+        desk.find.return_value = "C:/private/new/installer.exe"
+        return desk.find.return_value
+
+    desk.provision.side_effect = download
+    assert install(desk).result["wrote"] is True
+    assert [argv[0] for argv in desk.starts] == ["C:/private/new/installer.exe"]
+
+
+#: The same adapter names and /24, but the password would go to another machine.
+MOVED = {
+    "another device": ("device", ORBIC._replace(mac="02:00:00:00:00:02")),
+    "another adapter": ("device", ORBIC._replace(adapter="Ethernet")),
+    "another own address": ("device", ORBIC._replace(source="192.168.1.51")),
+    "no device": ("device", None),
+    "another network": ("networks", CONFLICT),
+    "unknown networks": ("networks", None),
+}
+
+
+@pytest.mark.parametrize("moved", MOVED)
+def test_a_connection_changed_after_the_review_cancels_it(desk, moved):
+    answer = after_the_review(desk, lambda: setattr(desk, *MOVED[moved]))
     assert answer.review and answer.state == "refused" and not desk.starts
 
 
-@pytest.mark.parametrize("change", ["network", "stop"])
+@pytest.mark.parametrize("change", [*MOVED, "stop"])
 def test_a_change_or_stop_during_the_download_prevents_the_start(desk, change):
     desk.find.return_value = None
 
@@ -439,7 +507,8 @@ def test_a_change_or_stop_during_the_download_prevents_the_start(desk, change):
         if change == "stop":
             desk.app.extensions["cc_field"].ask_to_stop()
         else:
-            desk.networks = None
+            setattr(desk, *MOVED[change])
+        desk.find.return_value = "installer.exe"
         return "installer.exe"
 
     desk.provision.side_effect = download

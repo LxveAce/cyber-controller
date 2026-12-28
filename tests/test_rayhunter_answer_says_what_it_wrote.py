@@ -11,6 +11,7 @@ import pytest
 from src.core import tool_process
 from src.core.backends import adb_backend
 from src.ui.web import server_lifecycle
+from tests.support.orbic import confirmed, stand_in
 from tests.test_web_send_gate import HDR, _creds, rig, settings  # noqa: F401
 
 INSTALLER = "C:/tools/rayhunter-installer.exe"
@@ -28,9 +29,8 @@ UNDER_WAY = ("[error] An install of RayHunter is already under way. Try again wh
 def orbic(rig, monkeypatch):  # noqa: F811
     monkeypatch.setattr(server_lifecycle, "FLASH_WAIT_SECONDS", 0)
     monkeypatch.setattr(adb_backend, "find_installer", lambda: INSTALLER)
-    monkeypatch.setattr(adb_backend, "orbic_subnet_conflict", lambda admin_ip: {
-        "conflict": False})
-    rig.start()
+    stand_in(monkeypatch)
+    rig.start(host_shell_loopback=True)
     return rig
 
 
@@ -61,7 +61,7 @@ def test_the_answer_says_what_the_log_says_was_written(orbic, monkeypatch, endin
     code, speaks, answer, last = ENDINGS[ending]
     installer(monkeypatch, code, speaks)
 
-    body = orbic.post("/api/rayhunter/install", BODY).get_json()
+    body = confirmed(orbic.post, BODY).get_json()
 
     assert (body["ok"], body["rc"], body["wrote"]) == answer
     errors = [line for line in body["log"] if line.startswith("[error] ")]
@@ -87,7 +87,7 @@ def test_an_install_with_no_installer_wrote_nothing(orbic, monkeypatch, way):
     monkeypatch.setattr(adb_backend, "find_installer", lambda: None)
     monkeypatch.setattr(adb_backend, "provision_installer", fetch)
 
-    body = orbic.post("/api/rayhunter/install", BODY).get_json()
+    body = confirmed(orbic.post, BODY).get_json()
 
     assert (body["ok"], body["rc"], body["wrote"]) == (False, 1, False)
     assert body["log"][-1] == last
@@ -111,13 +111,14 @@ def test_a_second_install_while_one_runs_is_refused_and_wrote_nothing(orbic, mon
             session["authenticated"] = True
             session["cred_gen"] = orbic.app.extensions["cc_web_credentials"].generation
             session["csrf"] = "tok"
-        answers.append(client.post("/api/rayhunter/install", json=BODY, headers=HDR).get_json())
+        answers.append(confirmed(
+            lambda path, body: client.post(path, json=body, headers=HDR), BODY).get_json())
 
     running = threading.Thread(target=first, daemon=True)
     running.start()
     try:
         assert entered.wait(timeout=60)
-        second = orbic.post("/api/rayhunter/install", BODY).get_json()
+        second = confirmed(orbic.post, BODY).get_json()
     finally:
         finish.set()
         running.join(timeout=60)

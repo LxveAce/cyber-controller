@@ -132,6 +132,75 @@ def test_an_unchecked_network_is_not_reported_as_clear(monkeypatch):
     assert a.orbic_subnet_conflict() == clear
 
 
+HERE, THERE = "192.168.1.50", "192.168.1.1"
+
+
+def adapter(address, netmask="255.255.255.0"):
+    return [SimpleNamespace(family=a.socket.AF_INET, address=address, netmask=netmask)]
+
+
+def test_the_device_is_named_by_its_route_and_hardware_address(monkeypatch):
+    asked = []
+
+    def mac(*ask):
+        asked.append(ask)
+        return "02:00:00:00:00:01"
+
+    def found(adapters, source=HERE, mac=mac):
+        return a.orbic_device(THERE, source_of=lambda ip: source, adapters=lambda: adapters, mac_of=mac)
+
+    alone = {"Wi-Fi": adapter(HERE), "Ethernet": adapter("10.0.0.2")}
+    both = {"Wi-Fi": adapter(HERE), "Ethernet": adapter("192.168.1.60")}
+    monkeypatch.setattr(a.os, "name", "nt")
+    assert found(alone) == a.OrbicDevice("Wi-Fi", HERE, "02:00:00:00:00:01")
+    assert found(both, "192.168.1.60").adapter == "Ethernet"
+    assert asked == [(THERE, HERE), (THERE, "192.168.1.60")]
+    # Through a gateway, through a tunnel, to this computer itself, and with no answer.
+    assert found(alone, "10.0.0.2") is None
+    assert found({"VPN": adapter(HERE, "255.255.255.255")}) is None
+    assert found({"Wi-Fi": adapter(THERE)}, THERE) is None
+    assert found(alone, mac=lambda *ask: None) is None
+    assert len(asked) == 2
+
+    def no_route(ip):
+        raise OSError("no route")
+
+    assert a.orbic_device(THERE, source_of=no_route, adapters=dict, mac_of=mac) is None
+    # The table read outside Windows does not say which adapter an entry is from.
+    monkeypatch.setattr(a.os, "name", "posix")
+    assert found(alone).adapter == "Wi-Fi" and found(both) is None
+
+
+class Iphlpapi:
+    """Windows' two calls, answering in the structures they are handed."""
+
+    def __init__(self, *, direct=True, code=0, mac=b"\x02\0\0\0\0\x01"):
+        self.direct, self.code, self.mac, self.asked = direct, code, mac, []
+
+    def GetBestRoute(self, to, source, route):
+        self.asked.append((to.value.to_bytes(4, "little"), source.value.to_bytes(4, "little")))
+        route._obj[4], route._obj[5] = 7, 3 if self.direct else 4
+        return 0
+
+    def ResolveIpNetEntry2(self, row, source):
+        found = row._obj
+        self.asked.append((found.interface, bytes(found.address)[:8], bytes(source._obj)[:8]))
+        found.physical[:len(self.mac)] = self.mac
+        found.length = len(self.mac)
+        return self.code
+
+
+def test_the_hardware_address_is_asked_of_the_network_on_the_route_in_use(monkeypatch):
+    monkeypatch.setattr(a.os, "name", "nt")
+    api = Iphlpapi()
+    assert a.ctypes.sizeof(a._Neighbour) == 88
+    assert a._hardware_address(THERE, HERE, api) == "02:00:00:00:00:01"
+    there, here = bytes([192, 168, 1, 1]), bytes([192, 168, 1, 50])
+    assert api.asked == [(there, here), (7, b"\x02\0\0\0" + there, b"\x02\0\0\0" + here)]
+    for other in (Iphlpapi(direct=False), Iphlpapi(code=67), Iphlpapi(mac=bytes(6)), Iphlpapi(mac=b"")):
+        assert a._hardware_address(THERE, HERE, other) is None
+
+
 @pytest.mark.parametrize("allow", [True, False])
 def test_the_last_check_runs_after_the_download_and_can_prevent_the_start(monkeypatch, allow):
     happened = []
@@ -340,7 +409,8 @@ def test_rayhunter_api_rejects_malformed_admin_ip(monkeypatch, tmp_path):
     from src.security.web_auth import new_csrf_token
     from src.ui.web.app import create_app
 
-    app, _sio = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool())
+    app, _sio = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool(),
+                           host_shell_loopback=True)
     client = app.test_client()
     with client.session_transaction() as sess:
         sess["authenticated"] = True

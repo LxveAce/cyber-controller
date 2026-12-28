@@ -229,7 +229,7 @@ POST	/api/qm/link/unlock	qm_link_unlock	signed in	header or body	this computer a
 GET	/api/quick-commands	api_quick_commands	signed in							
 GET	/api/rayhunter	api_rayhunter	signed in							
 GET	/api/rayhunter/export	api_rayhunter_export	signed in							
-POST	/api/rayhunter/install	api_rayhunter_install	signed in	header or body						
+POST	/api/rayhunter/install	api_rayhunter_install	signed in	header or body	this computer alone					
 GET	/api/rayhunter/report	api_rayhunter_report	signed in							
 GET	/api/rayhunter/snapshot	api_rayhunter_snapshot	signed in							
 POST	/api/recon/check	recon_check	signed in	header or body	asked in the view: a command that is not one of the profiles					

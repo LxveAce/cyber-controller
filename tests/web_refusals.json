@@ -735,6 +735,20 @@
       "challenge": null,
       "audit": []
     },
+    "POST /api/rayhunter/install behind a trusted proxy": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"Rayhunter is installed only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
+    "POST /api/rayhunter/install relayed": {
+      "status": 403,
+      "type": "application/json",
+      "body": "{\"error\":\"not_here\",\"message\":\"Rayhunter is installed only at this computer: in the app's own window, or in a browser on it while the app is open to this computer alone. On this computer, use 127.0.0.1 or localhost with the same port.\"}\n",
+      "challenge": null,
+      "audit": []
+    },
     "POST /api/restore behind a trusted proxy": {
       "status": 403,
       "type": "application/json",
@@ -2760,6 +2774,14 @@
       "relayed": "DELETE /api/qm/link relayed",
       "no Host": "DELETE /api/qm/link relayed",
       "network": "DELETE /api/qm/link behind a trusted proxy"
+    },
+    "POST /api/rayhunter/install": {
+      "behind a trusted proxy": "POST /api/rayhunter/install behind a trusted proxy",
+      "open to network": "POST /api/rayhunter/install behind a trusted proxy",
+      "forwarded": "POST /api/rayhunter/install behind a trusted proxy",
+      "relayed": "POST /api/rayhunter/install relayed",
+      "no Host": "POST /api/rayhunter/install relayed",
+      "network": "POST /api/rayhunter/install behind a trusted proxy"
     },
     "POST /api/recon/check": {
       "conditional place": "POST /api/recon/check conditional place",

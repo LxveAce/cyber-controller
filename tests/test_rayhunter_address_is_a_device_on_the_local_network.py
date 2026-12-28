@@ -7,6 +7,7 @@ import pytest
 
 from src.core import rayhunter_monitor
 from src.core.backends import adb_backend
+from tests.support.orbic import stand_in
 from tests.test_web_send_gate import _creds, rig, settings  # noqa: F401
 
 REFUSED = {
@@ -31,10 +32,9 @@ def web(rig, monkeypatch):  # noqa: F811
     monkeypatch.setattr(adb_backend.requests, "get", get)
     monkeypatch.setattr(adb_backend, "install_orbic_network",
                         lambda *a, **k: installed.append(k.get("admin_ip")))
-    monkeypatch.setattr(adb_backend, "orbic_subnet_conflict", lambda admin_ip: {
-        "conflict": False})
+    stand_in(monkeypatch)
     monkeypatch.setattr(adb_backend, "find_installer", lambda: None)
-    rig.start()
+    rig.start(host_shell_loopback=True)
     rig.fetched, rig.installed = fetched, installed
     return rig
 
