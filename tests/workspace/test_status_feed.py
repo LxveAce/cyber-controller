@@ -330,3 +330,253 @@ def test_viewer_payload_withholds_actions_alerts_and_log():
         assert local["operator"] and not remote["operator"]
         assert remote["jobs"]["value"][0]["stop"] is None
         assert remote["log"]["value"] is None and remote["alerts"]["value"] is None
+
+
+WIFI_RUN, OTHER_RUN = "20261227-104500-ab12", "20261227-104733-ab12"
+
+
+def _tasks(*rows, surveys=None, stoppable=None, **options):
+    from src.ui.web.server_lifecycle import TrackedWork
+    from src.ui.web.workspace.kit.status import Sources, snapshot
+
+    sources = Sources(lambda: None, work=lambda: [TrackedWork(*row) for row in rows],
+                      surveys=lambda: surveys or {}, stoppable=lambda: stoppable or {})
+    return snapshot(sources, **options).jobs
+
+
+@pytest.mark.parametrize("kind, title, named", [
+    ("flash", "Firmware flash", "Firmware flash on COM5"),
+    ("backup", "Backup", "Backup of COM5"),
+    ("restore", "Restore", "Restore to COM5"),
+    ("erase", "Erase", "Erase on COM5"),
+    ("flash-file", "Firmware file write", "Firmware file write on COM5"),
+    ("cyd-detect", "CYD panel detection", "CYD panel detection on COM5"),
+])
+def test_board_work_names_what_it_does_and_its_port_only_in_detail(kind, title, named):
+    plain, = _tasks(("private", True, kind, "com5")).value
+    detailed, = _tasks(("private", True, kind, "com5"), details=True).value
+    assert (plain.label, plain.page, plain.must_finish) == (title, "firmware", True)
+    assert (detailed.label, detailed.page, detailed.kind) == (named, "firmware", kind)
+    for target in ("", "COM0", "COM05", "COM123456", "COM5\n", "COM5 private", "COM\u0665",
+                   "/dev/ttyUSB0", "private"):
+        line, = _tasks(("private", True, kind, target), details=True).value
+        assert line.label == title
+
+
+@pytest.mark.parametrize("kind, title, page", [
+    ("sd-image", "SD card write", "os-images"), ("crack", "Password recovery", "recovery"),
+    ("tool-enable", "Bundled tool setup", "recovery"),
+    ("tool-install", "Tool installation", "recovery"), ("scan", "Scan", None),
+    ("work", "Background work", None), ("macro", "Macro being played", None),
+    ("sdr", "SDR jobs", None), ("qFlipper install", "qFlipper install", "accessories"),
+    ("qFlipper update", "qFlipper update", "accessories"),
+    ("qFlipper backup", "qFlipper backup", "accessories"),
+    ("qFlipper restore", "qFlipper restore", "accessories"),
+    ("qFlipper wipe", "qFlipper wipe", "accessories"),
+    ("Rayhunter install", "Rayhunter install", "accessories"),
+])
+def test_other_work_reads_the_same_with_and_without_detail(kind, title, page):
+    for details in (False, True):
+        line, = _tasks(("private install", False, kind, "COM5"), details=details).value
+        assert (line.kind, line.label, line.page) == (kind, title, page)
+
+
+def test_work_of_an_unknown_kind_is_background_work():
+    for kind in ("", "private", "FLASH", "flash ", "qFlipper private", None):
+        line, = _tasks(("aircrack-ng install", False, kind, "COM5"), details=True).value
+        assert (line.kind, line.label, line.page) == ("work", "Background work", None)
+
+
+def test_a_flipper_erase_is_told_from_a_board_erase_by_its_exact_label():
+    rows = (("qFlipper erase", True, "erase", "the Flipper over USB"),
+            ("qFlipper erase private", True, "erase", "COM5"),
+            ("erase on COM12", True, "erase", "COM12"))
+    detailed = _tasks(*rows, details=True).value
+    assert [(line.kind, line.label, line.page) for line in detailed] == [
+        ("erase", "qFlipper erase", "accessories"), ("erase", "Erase on COM5", "firmware"),
+        ("erase", "Erase on COM12", "firmware")]
+    assert [line.label for line in _tasks(*rows).value] == ["qFlipper erase", "Erase", "Erase"]
+
+
+def test_each_survey_is_named_by_the_run_its_stop_asks_for():
+    from src.ui.web.workspace.kit.status import Stop
+
+    rows = [("private", False, "scan", "private")] * 4
+    surveys = {WIFI_RUN: "wifi", OTHER_RUN: "wifi", "20261227-104733-cd34": "bluetooth"}
+    for order in (list(surveys), list(reversed(surveys))):
+        lines = _tasks(*rows, surveys={key: surveys[key] for key in order}, details=True).value
+        for key, line in zip(order, lines, strict=False):
+            wifi = surveys[key] == "wifi"
+            assert line.label == ("Wi-Fi survey " if wifi else "Bluetooth survey ") + key
+            assert line.page == ("wifi" if wifi else "ble")
+            assert line.stop == Stop("wifi.stop" if wifi else "ble.stopSurvey", {"runId": key})
+        assert (lines[3].label, lines[3].page, lines[3].stop) == ("Scan", None, None)
+    plain = _tasks(*rows, surveys=surveys).value
+    assert [line.label for line in plain] == ["Wi-Fi survey"] * 2 + ["Bluetooth survey", "Scan"]
+    assert [line.stop for line in plain] == [
+        Stop("wifi.stop", {"runId": WIFI_RUN}), Stop("wifi.stop", {"runId": OTHER_RUN}),
+        Stop("ble.stopSurvey", {"runId": "20261227-104733-cd34"}), None]
+    odd, = _tasks(rows[0], surveys={WIFI_RUN + "\nprivate": "wifi"}, details=True).value
+    assert odd.label == "Wi-Fi survey"
+
+
+def test_two_boards_keep_their_names_in_a_partial_list(caplog):
+    from src.ui.web.server_lifecycle import TrackedWork
+    from src.ui.web.workspace.kit.status import Sources, snapshot
+
+    rows = (TrackedWork("private", True, "backup", "COM5"),
+            TrackedWork("private", True, "flash", "COM12"),
+            TrackedWork("private", False, "scan", "private"))
+    failed = Mock(side_effect=OSError("private"))
+    status = snapshot(Sources(lambda: None, work=lambda: rows, surveys=failed, images=failed,
+                              stoppable=lambda: {"COM12": "1234abcd"}), details=True)
+    assert not status.jobs.complete
+    assert [(line.label, line.stop and line.stop.request) for line in status.jobs.value] == [
+        ("Backup of COM5", None), ("Firmware flash on COM12", {"port": "COM12", "work": "1234abcd"}),
+        ("Scan", None)]
+    assert "private" not in str(status)
+
+
+def test_readers_with_and_without_detail_share_one_revision():
+    from src.ui.web.server_lifecycle import TrackedWork
+    from src.ui.web.workspace.kit.status import Sources, snapshot
+
+    rows = [TrackedWork("private", True, "backup", "COM5"),
+            TrackedWork("qFlipper erase", True, "erase", "the Flipper over USB")]
+    sources = Sources(lambda: None, work=lambda: rows)
+    seen = [snapshot(sources, details=details, home=not details) for details in (True, False) * 3]
+    assert {status.revision for status in seen} == {1}
+    assert [line.label for line in seen[-1].jobs.value] == ["Backup", "qFlipper erase"]
+    rows[0] = TrackedWork("private", True, "backup", "COM6")
+    assert snapshot(sources, details=True).revision == 2
+
+
+def test_stop_all_receipts_keep_their_words():
+    from src.ui.web.workspace.kit.status import JOB_LABELS
+
+    assert {kind: JOB_LABELS[kind] for kind in (
+        "handheld_logs", "macro", "drive", "boards", "sdr", "listen", "aircraft", "capture_library", "lora",
+        "lora_sender", "hostradio", "host_ble", "deepscan", "scanners", "alert_watch", "recon",
+        "finder", "uploads", "qm_hub", "live_capture", "audio", "image", "work")} == {
+        "handheld_logs": "the handheld log link",
+        "macro": "the macro being played", "drive": "the Drive session",
+        "boards": "the boards' feed to Drive", "sdr": "the SDR jobs", "listen": "Listen",
+        "aircraft": "the aircraft receiver", "capture_library": "the aircraft recording",
+        "lora": "LoRa listening", "lora_sender": "the LoRa message being sent",
+        "hostradio": "this computer's radios", "host_ble": "this computer's Bluetooth LE scan",
+        "deepscan": "the deep scan", "scanners": "the scanner nodes",
+        "alert_watch": "the Drive alert watch", "recon": "the field survey",
+        "finder": "the signal finder", "uploads": "the upload queue",
+        "qm_hub": "the partner session", "live_capture": "the live capture",
+        "audio": "Audio recording", "image": "OS image", "work": "Background work"}
+
+
+def test_every_task_page_is_in_the_catalogue():
+    import json
+
+    from src.ui.web.workspace.kit.status import JOB_WORDS
+
+    routes = json.loads((ROOT / "src/ui/web/workspace/kit/routes.json").read_text(encoding="utf-8"))
+    pages = {page["slug"] for stage in routes["stages"] for page in stage["pages"]}
+    assert {words.page for words in JOB_WORDS.values()} - {None} <= pages
+
+
+def test_only_the_operator_reads_which_board_and_which_run():
+    from src.ui.web.server_lifecycle import TrackedWork
+
+    with factory() as app:
+        app.config["WORKSPACE_ENABLED"] = True
+        client, headers = sign_in(app)
+        sources = app.extensions["cc_workspace_status"]
+        sources.surveys = lambda: {WIFI_RUN: "wifi"}
+        sources.work = lambda: (TrackedWork("private", True, "backup", "COM5"),
+                                TrackedWork("private", False, "scan", "private"))
+        labels = lambda reply: [row["label"] for row in reply["jobs"]["value"]]  # noqa: E731
+        plain = ["Backup", "Wi-Fi survey"]
+        local = client.get(PATH).json
+        assert labels(local) == ["Backup of COM5", "Wi-Fi survey " + WIFI_RUN]
+        remote = client.get(PATH, headers={"Forwarded": "for=192.0.2.1"})
+        assert labels(remote.json) == plain
+        assert all(row["stop"] is None for row in remote.json["jobs"]["value"])
+        assert b"COM5" not in remote.data and WIFI_RUN.encode() not in remote.data
+        assert remote.json["revision"] == local["revision"]
+
+        socket = app.extensions["socketio"]
+        peer = socket.test_client(app, flask_test_client=client,
+                                  auth={"csrf": headers["X-CSRF-Token"]})
+        socket.start_background_task = Mock()
+        peer.emit("watch_workspace_status")
+        assert labels(peer.get_received()[0]["args"][0]) == [
+            "Backup of COM5", "Wi-Fi survey " + WIFI_RUN]
+        watch, = socket.start_background_task.call_args.args
+        app.extensions["cc_field"].local_only = False
+        watch(wait=Mock(side_effect=[False, True]))
+        pushed = peer.get_received()[0]["args"][0]
+        assert not pushed["operator"] and labels(pushed) == plain
+        assert "COM5" not in str(pushed) and WIFI_RUN not in str(pushed)
+        assert labels(client.get(PATH).json) == plain
+        peer.disconnect()
+
+
+@pytest.mark.parametrize("route, data, kind, title", [
+    ("/api/crack/run", {"capture_key": "saved"}, "crack", "Password recovery"),
+    ("/api/crack/file", {}, "crack", "Password recovery"),
+    ("/api/crack/enable-bundled/async", {"pack": "ac"}, "tool-enable", "Bundled tool setup"),
+    ("/api/crack/install-tool/async", {"tool": "aircrack-ng"}, "tool-install", "Tool installation"),
+])
+def test_cracks_and_tool_jobs_say_what_they_are_from_the_start(monkeypatch, tmp_path, route, data,
+                                                             kind, title):
+    from functools import partial
+    from types import SimpleNamespace
+
+    from src.core import crack_pipeline, tool_bundle, tool_installer, tool_jobs
+    from tests.workspace import test_dispatch
+
+    words = tmp_path / "private.txt"
+    words.write_text("private\n", encoding="utf-8")
+    kept, left = [], Mock()
+    monkeypatch.setattr(crack_pipeline, "validate_crack_input", lambda *_args: None)
+    monkeypatch.setattr(crack_pipeline, "hashline_from_capture", lambda _record: "private")
+    monkeypatch.setattr(crack_pipeline, "write_hc22000", lambda *_args: None)
+    monkeypatch.setattr(tool_bundle, "list_packs",
+                        lambda: [SimpleNamespace(name="ac", tool="private")])
+    monkeypatch.setattr(tool_bundle, "acquire_destination", lambda dest: dest)
+    monkeypatch.setattr(tool_bundle, "release_destination", left)
+    monkeypatch.setattr(tool_installer, "installable_tools", lambda: ["aircrack-ng"])
+    monkeypatch.setattr(tool_installer, "spec_for",
+                        lambda _tool: Mock(tool="private", archive="zip"))
+
+    def start(_registry, _tool, _dest, _owner, _worker, *, on_finish, ownership):
+        ownership.registered = True
+        kept.append(on_finish)
+        return "0" * 32
+
+    monkeypatch.setattr(tool_jobs.JobRegistry, "start", start)
+    monkeypatch.setattr(crack_pipeline, "run_native", lambda *_args, **_options:
+                        crack_pipeline.CrackResult(detail="stopped"))
+    record = Mock(ssid="private", bssid="private")
+    monkeypatch.setattr(test_dispatch, "create_app", partial(
+        test_dispatch.create_app, capture_store=Mock(get=lambda _key: record)))
+    with factory() as app:
+        app.config["WORKSPACE_ENABLED"] = True
+        client, headers = sign_in(app)
+        socket = app.extensions["socketio"]
+        monkeypatch.setattr(socket, "start_background_task", kept.append)
+        work = app.extensions["cc_runtime_work"]
+        reply = client.post(route, headers=headers,
+                            json={"consent": True, "path": str(words), "wordlist": str(words), **data})
+        assert reply.status_code == 202, reply.json
+        entries, shown = work.snapshot(), client.get(PATH)
+        # The app's close waits for what is still reserved, so it ends before anything is asserted.
+        end, = kept
+        end()
+        assert work.snapshot() == ()
+        entry, = entries
+        assert (entry.kind, entry.must_finish, entry.relation) == (kind, False, "on")
+        assert entry.label == {"crack": "crack", "tool-enable": "private enable",
+                               "tool-install": "private install"}[kind]
+        line, = shown.json["jobs"]["value"]
+        assert line == {"kind": kind, "label": title, "must_finish": False, "progress": None,
+                        "stop": None, "page": "recovery"}
+        assert b"private" not in shown.data
+        assert left.call_count == (1 if kind.startswith("tool-") else 0)

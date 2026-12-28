@@ -112,12 +112,12 @@ def test_recording_leases_storage_queue_and_jobs(tmp_path):
         assert first["drive"] == {"active": False}
         assert first["receivers"] == [] and first["uploads"]["waiting"] == []
         assert first["freeBytes"] == 128 * 1024**2
-        assert first["jobs"] == [{"kind": "backup", "label": "backup", "mustFinish": False}]
+        assert first["jobs"] == [{"kind": "backup", "label": "Backup", "mustFinish": False}]
         assert not desk.drive.running()
         record = change(desk)
         second = read(desk)
         assert second["jobsComplete"]
-        assert {row["kind"] for row in second["jobs"]} == {"backup", "board", "drive", "alert_watch"}
+        assert {row["kind"] for row in second["jobs"]} == {"backup", "work", "drive", "alert_watch"}
         assert second["drive"]["id"] == record
         assert second["drive"]["state"] == "waiting"
         assert second["drive"]["positionAge"] == 123

@@ -93,7 +93,7 @@ async function disclose(panel, title, evidence) {
 test("Home status links both samples to records and refuses expired reads", async t => {
   const {page, panel, calls, inputs} = await shell(t);
   await disclose(panel, "Drive recordings · 0", /No Drive recording/);
-  await disclose(panel, "Jobs · 1", /backup/);
+  await disclose(panel, "Jobs · 1", /Backup/);
   await disclose(panel, "Receivers in use · 0", /No receiver/);
   await disclose(panel, "Uploads · 0 waiting", /Manual.*Idle/);
   await disclose(panel, "Storage · 128 MiB free", /134217728 bytes/);
@@ -103,7 +103,7 @@ test("Home status links both samples to records and refuses expired reads", asyn
   await panel.getByRole("button", {name: "Refresh home status"}).press("Enter");
   await panel.getByText("Drive recordings · 1", {exact: true}).waitFor();
   await disclose(panel, "Drive recordings · 1", /waiting.*123 s old/s);
-  await disclose(panel, "Jobs · 4", /board.*Must finish before closing.*Drive alert watch.*Drive session/s);
+  await disclose(panel, "Jobs · 4", /Background work.*Must finish before closing.*Drive alert watch.*Drive session/s);
   await disclose(panel, "Receivers in use · 1", /rtlsdr.*2 leases/);
   await disclose(panel, "Uploads · 1 waiting", /wigle.*pending/);
   await disclose(panel, "Storage · 64 MiB free", /67108864 bytes/);

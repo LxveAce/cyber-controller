@@ -1937,7 +1937,7 @@ def create_app(
         try:
             _audit("crack_enable_bundled_async", user=session.get("user"), tool=pack.tool)
             worker = _make_enable_worker(pack, lease)
-            release_work = work.reserve(f"{pack.tool} enable")
+            release_work = work.reserve(f"{pack.tool} enable", kind="tool-enable")
 
             def finish_job():
                 try:
@@ -2001,7 +2001,7 @@ def create_app(
         try:
             _audit("crack_install_tool_async", user=session.get("user"), tool=tool)
             worker = _make_install_worker(spec, lease)
-            release_work = work.reserve(f"{spec.tool} install")
+            release_work = work.reserve(f"{spec.tool} install", kind="tool-install")
 
             def finish_job():
                 try:
@@ -2508,7 +2508,7 @@ def create_app(
                 _emit(f"[error] {exc}")
                 socketio.emit("crack_done", {"cracked": False, "key": key, "detail": str(exc)})
 
-        release_work = work.reserve("crack")
+        release_work = work.reserve("crack", kind="crack")
 
         def _end_crack() -> None:
             # Release the slot even if launch failed. A child process we can't see
@@ -2537,7 +2537,8 @@ def create_app(
     crack_file_api.register(
         app, socketio, requires_auth=requires_auth, requires_csrf_header=requires_csrf_header,
         audit=_audit, owner=_crack_run, owner_lock=_crack_lock, start_lock=_start_lock,
-        closing=_closing, closing_answer=_closing_answer, reserve=work.reserve,
+        closing=_closing, closing_answer=_closing_answer,
+        reserve=lambda label: work.reserve(label, kind="crack"),
         behind_proxy=bool(trusted_proxy_ips))
 
     @app.route("/api/gate-status")

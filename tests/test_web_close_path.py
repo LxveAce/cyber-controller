@@ -914,8 +914,9 @@ def let_go_of(monkeypatch, label):
     and fail on it."""
     gone, reserve = threading.Event(), WorkTracker.reserve
 
-    def reserve_and_watch(tracker, name=server_lifecycle._UNNAMED_WORK, *, must_finish=False):
-        release = reserve(tracker, name, must_finish=must_finish)
+    def reserve_and_watch(tracker, name=server_lifecycle._UNNAMED_WORK, *, must_finish=False,
+                          kind="work"):
+        release = reserve(tracker, name, must_finish=must_finish, kind=kind)
         if name != label:
             return release
 

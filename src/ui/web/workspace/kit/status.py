@@ -14,6 +14,8 @@ from flask import copy_current_request_context, request
 from src.core import diagnostics, log_files
 from src.core.alerts.notices import KINDS, Notice, Tally, WatchNotices
 from src.core.drive.service import free_bytes
+from src.core.qflipper_tool import CONTROL_OPS
+from src.core.recon.model import SCAN_ID_RE
 from src.ui.web.door import SignedIn
 
 logger = logging.getLogger(__name__)
@@ -55,6 +57,7 @@ class JobLine:
     must_finish: bool = False
     progress: float | None = None
     stop: Stop | None = None
+    page: str | None = None
 
 
 @dataclass(frozen=True)
@@ -213,30 +216,81 @@ def read_notices(services: Sources, read=None) -> Alerts:
                   placement="top" if saved.get("placement") == "top" else "bottom")
 
 
-JOB_LABELS = {
-    "handheld_logs": "the handheld log link",
-    "macro": "the macro being played", "drive": "the Drive session",
-    "boards": "the boards' feed to Drive", "sdr": "the SDR jobs", "listen": "Listen",
-    "aircraft": "the aircraft receiver", "capture_library": "the aircraft recording",
-    "lora": "LoRa listening", "lora_sender": "the LoRa message being sent",
-    "hostradio": "this computer's radios", "host_ble": "this computer's Bluetooth LE scan",
-    "deepscan": "the deep scan", "scanners": "the scanner nodes",
-    "alert_watch": "the Drive alert watch", "recon": "the field survey",
-    "finder": "the signal finder", "uploads": "the upload queue", "qm_hub": "the partner session",
-    "live_capture": "the live capture", "audio": "Audio recording", "macro_recording": "Macro recording",
-    "image": "OS image", "wifi": "Wi-Fi survey", "bluetooth": "Bluetooth survey",
-    "scan": "Scan", "work": "Background work",
+@dataclass(frozen=True)
+class JobWords:
+    title: str
+    page: str | None = None
+    receipt: str | None = None
+
+
+# A STOP ALL receipt names work inside a sentence, so its words can differ from the title.
+JOB_WORDS = {
+    "handheld_logs": JobWords("Handheld log link", receipt="the handheld log link"),
+    "macro": JobWords("Macro being played", receipt="the macro being played"),
+    "drive": JobWords("Drive session", receipt="the Drive session"),
+    "boards": JobWords("Boards' feed to Drive", receipt="the boards' feed to Drive"),
+    "sdr": JobWords("SDR jobs", receipt="the SDR jobs"),
+    "listen": JobWords("Listen"),
+    "aircraft": JobWords("Aircraft receiver", receipt="the aircraft receiver"),
+    "capture_library": JobWords("Aircraft recording", receipt="the aircraft recording"),
+    "lora": JobWords("LoRa listening"),
+    "lora_sender": JobWords("LoRa message being sent", receipt="the LoRa message being sent"),
+    "hostradio": JobWords("Computer radios", receipt="this computer's radios"),
+    "host_ble": JobWords("Computer Bluetooth LE scan", receipt="this computer's Bluetooth LE scan"),
+    "deepscan": JobWords("Deep scan", receipt="the deep scan"),
+    "scanners": JobWords("Scanner nodes", receipt="the scanner nodes"),
+    "alert_watch": JobWords("Drive alert watch", receipt="the Drive alert watch"),
+    "recon": JobWords("Field survey", receipt="the field survey"),
+    "finder": JobWords("Signal finder", receipt="the signal finder"),
+    "uploads": JobWords("Upload queue", receipt="the upload queue"),
+    "qm_hub": JobWords("Partner session", receipt="the partner session"),
+    "live_capture": JobWords("Live capture", receipt="the live capture"),
+    "audio": JobWords("Audio recording"),
+    "macro_recording": JobWords("Macro recording"),
+    "image": JobWords("OS image", "os-images"),
+    "wifi": JobWords("Wi-Fi survey", "wifi"),
+    "bluetooth": JobWords("Bluetooth survey", "ble"),
+    "scan": JobWords("Scan"),
+    "work": JobWords("Background work"),
+    "flash": JobWords("Firmware flash", "firmware"),
+    "backup": JobWords("Backup", "firmware"),
+    "restore": JobWords("Restore", "firmware"),
+    "erase": JobWords("Erase", "firmware"),
+    "flash-file": JobWords("Firmware file write", "firmware"),
+    "cyd-detect": JobWords("CYD panel detection", "firmware"),
+    "sd-image": JobWords("SD card write", "os-images"),
+    "crack": JobWords("Password recovery", "recovery"),
+    "tool-enable": JobWords("Bundled tool setup", "recovery"),
+    "tool-install": JobWords("Tool installation", "recovery"),
+    "Rayhunter install": JobWords("Rayhunter install", "accessories"),
+    **{f"qFlipper {op}": JobWords(f"qFlipper {op}", "accessories")
+       for op in ("install", *CONTROL_OPS)},
 }
+JOB_LABELS = {kind: words.receipt or words.title for kind, words in JOB_WORDS.items()}
+
+ON_PORT = {"flash": "on", "backup": "of", "restore": "to", "erase": "on", "flash-file": "on",
+           "cyd-detect": "on"}
 
 FIELD_JOBS = ("hostradio", "host_ble", "deepscan", "scanners", "qm_hub", "aircraft",
               "lora", "finder", "recon", "uploads", "listen", "alert_watch")
 
 
-def _job(kind, must_finish=False, stop=None):
-    return JobLine(kind, JOB_LABELS.get(kind, kind), must_finish, stop=stop)
+def _job(kind, must_finish=False, stop=None, *, target="", label="", details=False):
+    # A Flipper's erase is reserved under the kind of a board's, so only its label tells it apart.
+    name = label if (kind, label) == ("erase", "qFlipper erase") else kind
+    if name not in JOB_WORDS:
+        kind = name = "work"
+    words = JOB_WORDS[name]
+    title = words.title
+    # The tracker's target can hold a path or a device name. Only a port or a run id is shown.
+    if details and name in ON_PORT and re.fullmatch("COM[1-9][0-9]{0,4}", target, re.IGNORECASE):
+        title += f" {ON_PORT[name]} {target.upper()}"
+    elif details and name in ("wifi", "bluetooth") and SCAN_ID_RE.fullmatch(target):
+        title += " " + target
+    return JobLine(kind, title, must_finish, stop=stop, page=words.page)
 
 
-def _runtime_jobs(rows, surveys, stoppable):
+def _runtime_jobs(rows, surveys, stoppable, *, details=False):
     # Survey ids come from the active registry. The tracker also counts those scans.
     active = iter(surveys.items())
     for row in rows:
@@ -245,16 +299,25 @@ def _runtime_jobs(rows, surveys, stoppable):
             if survey:
                 key, mode = survey
                 command = "wifi.stop" if mode == "wifi" else "ble.stopSurvey"
-                yield _job(mode, stop=Stop(command, {"runId": key}))
+                yield _job(mode, stop=Stop(command, {"runId": key}), target=key, details=details)
                 continue
         work = stoppable.get(row.target)
         stop = None
         if row.must_finish and isinstance(work, str) and re.fullmatch("[0-9a-f]{8}", work):
             stop = Stop("firmware-jobs.stop", {"port": row.target, "work": work})
-        yield _job(row.kind, row.must_finish, stop)
+        yield _job(row.kind, row.must_finish, stop, target=row.target, label=row.label,
+                   details=details)
 
 
-def snapshot(services: Sources, *, home=False) -> Status:
+def _without_details(status):
+    if status.jobs.value is None:
+        return status
+    rows = tuple(replace(row, label=_job(row.kind, label=row.label).label)
+                 for row in status.jobs.value)
+    return replace(status, jobs=replace(status.jobs, value=rows))
+
+
+def snapshot(services: Sources, *, home=False, details=False) -> Status:
     with services.lock:
         previous = services.last
         failures = []
@@ -323,7 +386,8 @@ def snapshot(services: Sources, *, home=False) -> Status:
         live = service("live_capture", running, idle)
         surveys = read("surveys", services.surveys).value or {}
         stoppable = read("board jobs", services.stoppable).value or {}
-        runtime = read("runtime", lambda: tuple(_runtime_jobs(services.work(), surveys, stoppable)))
+        runtime = read("runtime", lambda: tuple(_runtime_jobs(
+            services.work(), surveys, stoppable, details=True)))
         extra = []
         for run, record in audio.value or ():
             stop = Stop("listen.finishAudio", {"runId": run, "record": record}) if record else None
@@ -373,8 +437,9 @@ def snapshot(services: Sources, *, home=False) -> Status:
         if status != previous or services.causes != causes:
             status = replace(status, revision=revision + 1)
         services.causes = causes
+        # Every reader's sample is compared in full, so readers shown less share its revision.
         services.last = status
-        return services.last
+        return status if details else _without_details(status)
 
 
 def register(app, bp, services, requires_auth, enabled):
@@ -395,12 +460,12 @@ def register(app, bp, services, requires_auth, enabled):
     app.extensions["cc_workspace_status"] = sources
 
     def payload():
-        status = snapshot(sources)
+        operator = services.role() == "operator"
+        status = snapshot(sources, details=operator)
         drive = status.drive
         if drive.value:
             drive = replace(drive, value=DriveLine(drive.value.active, drive.value.state,
                                                   warnings=drive.value.warnings))
-        operator = services.role() == "operator"
         if not operator:
             restricted = Reading(None, None, unknown_because="Local operator access required.")
             jobs = status.jobs
