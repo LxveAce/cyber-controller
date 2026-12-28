@@ -52,7 +52,7 @@ test("retired commands have no script references or descriptors", () => {
   }
   assert.deepEqual(found, []);
   const items = require("./declared_items.json").commands;
-  assert.equal(items.length, 473);
+  assert.equal(items.length, 474);
   assert.deepEqual(items.filter(item => removed.has(item.id)), []);
 });
 
@@ -116,6 +116,6 @@ for (const host of ["browser", "webview", "qtwebengine"]) for (const role of ["o
     }
     assert.deepEqual(failures, []);
     const browser = host === "browser";
-    assert.equal(grey, role === "operator" ? (browser ? 88 : 92) : (browser ? 6 : 7));
+    assert.equal(grey, role === "operator" ? (browser ? 86 : 90) : (browser ? 6 : 7));
   });
 }
