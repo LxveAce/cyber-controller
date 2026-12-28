@@ -333,8 +333,9 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
     end.onclick = () => halt(request);
   }
 
-  function inventory(report) {
+  function inventory(report, problem = "") {
     const prior = receiver.value;
+    const choice = receiver.selectedOptions[0];
     const savedGain = gain.value;
     devices.clear();
     receiver.replaceChildren();
@@ -352,6 +353,12 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
       option.dataset.serialId = row.serialId;
       if (row.active) remember({...row.active, receiver: row.key});
     }
+    if (prior && !devices.has(prior)) {
+      // Preserve the selected key without offering a missing device as a new choice.
+      choice.disabled = true;
+      receiver.prepend(choice);
+      problem = "Receiver missing. Refresh or choose another receiver.";
+    }
     const first = report.receivers.find(row => row.active) ||
       devices.get(targets.find(row => row.phase === "finishing")?.receiver) ||
       report.receivers.find(row => !row.busy && !row.ambiguous);
@@ -364,7 +371,7 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
     showIdentity();
     hint.textContent = report.receivers.filter(row => row.hint)
       .map(row => row.label + " · " + row.hint).join(" ");
-    blocked = prior && !devices.has(prior) ? "Receiver missing. Refresh or choose another receiver." : "";
+    blocked = problem;
     if (!run && !prior) {
       status.textContent = report.reason || (receiver.value ? "Receiver available." :
         "No unambiguous free receiver. Check driver access and other programs.");
@@ -373,14 +380,14 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
   }
 
   function invalidate() {
-    if (check) {
+    if (check?.target) {
       check.cancelled = true;
       blocked = "Refresh receivers to check availability.";
     }
     accept.checked = false;
   }
 
-  async function checkFree(target) {
+  function checkFree(target) {
     const key = target.receiver;
     if (checked.has(target.runId) || !key || key !== receiver.value) return;
     checked.add(target.runId);
@@ -389,28 +396,54 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
       blocked = "Refresh receivers to check availability.";
       return;
     }
-    const ticket = check = {};
-    blocked = "Checking the same receiver…";
-    publish();
-    const answer = await context.attempt("listen.discover", {});
-    if (check !== ticket || life.signal.aborted) return;
+    discover(target);
+  }
+
+  function endCheck() {
+    const ticket = check;
     check = null;
+    if (pending === ticket) pending = null;
+    return ticket;
+  }
+
+  async function discover(target) {
+    if (!target) {
+      if (!context.requests["listen.discover"]) return;
+      refusal = ready = "";
+    }
+    endCheck();
+    const ticket = check = {target};
+    if (!target) pending = ticket;
+    blocked = target ? "Checking the same receiver…" : "Checking receivers…";
+    publish();
+    // Use the menu's read queue so only the newest receiver list reaches heard().
+    const {documentId, revision, registry} = context;
+    await context.emit({type: "invoke", command: {id: "listen.discover", request: {},
+      documentId, revision, registryRevision: registry.revision}}, undefined, false);
+    if (check !== ticket || life.signal.aborted) return;
+    // No list arrived. A cancelled or refused read says nothing about presence.
+    endCheck();
+    if (!ticket.cancelled) blocked = reasons.unknown;
+    if (!latest) status.textContent = blocked;
+    publish();
+  }
+
+  function discovered(report) {
+    const ticket = endCheck();
+    if (!ticket?.target) return inventory(report);
+    const target = ticket.target;
+    const key = target.receiver;
     if (ticket.cancelled || receiver.value !== key || latest?.runId !== target.runId ||
         latest.release !== "released") return;
-    const rows = answer.result?.receivers?.filter(row => row.key === key);
-    const row = rows?.[0];
-    if (!row || rows.length !== 1 || row.ambiguous || row.busy) {
-      blocked = answer.reason || (!row ? "Receiver missing. Refresh or choose another receiver." :
-        row.busy ? reasons.occupied : "Ambiguous receiver. Refresh receivers.");
-    } else {
-      devices.set(key, row);
-      receiver.selectedOptions[0].textContent = row.label;
-      showIdentity();
-      blocked = "";
-      accept.checked = false;
-      ready = "Receiver free. Check settings and acknowledge to start.";
+    const rows = report.receivers.filter(row => row.key === key);
+    const row = rows[0];
+    if (!row) return inventory(report);
+    if (rows.length !== 1 || row.ambiguous || row.busy) {
+      return inventory(report, row.busy ? reasons.occupied : "Ambiguous receiver. Refresh receivers.");
     }
-    publish();
+    accept.checked = false;
+    ready = "Receiver free. Check settings and acknowledge to start.";
+    inventory(report);
   }
 
   function actual(next) {
@@ -489,10 +522,7 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
   }, listening);
 
   function heard({detail: report}) {
-    if (report?.receivers) {
-      if (!check) inventory(report);
-      return;
-    }
+    if (Array.isArray(report?.receivers)) return discovered(report);
     if (report?.started) {
       const cancelled = starting?.cancelled || pending?.cancelled;
       starting = null;
@@ -599,13 +629,21 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
     }
   }
 
-  refresh.onclick = () => submit("listen.discover");
+  refresh.onclick = () => discover();
   start.onclick = () => submit(start.dataset.command);
   gate.onclick = () => submit("listen.gate");
   volume.oninput = mute.oninput = adjust;
   adjust();
-  serial.oninput = async () => {
+  function edit() {
     context.emit("cancelConfirmation");
+    // The shell has retired the current read. A later list belongs to a new request.
+    if (check?.target) {
+      endCheck();
+      blocked = reasons.unknown;
+    }
+  }
+  serial.oninput = async () => {
+    edit();
     invalidate();
     chosen = true;
     latest = null;
@@ -652,7 +690,7 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
   };
   panel.oninput = event => {
     if (event.target === keep || event.target === volume || event.target === mute || event.target === serial) return;
-    context.emit("cancelConfirmation");
+    edit();
     publish();
   };
   host.addEventListener("result", heard, listening);
@@ -702,7 +740,7 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
   if (refresh.disabled) status.textContent = refresh.title;
   else {
     status.textContent = "Checking receivers…";
-    submit("listen.discover");
+    discover();
   }
   return {
     update(next) {

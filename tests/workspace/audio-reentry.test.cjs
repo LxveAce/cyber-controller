@@ -124,6 +124,132 @@ test("a pending stop holds the choice until one fresh check, then needs a new re
   assert.deepEqual(errors, []);
 });
 
+async function releaseCheck(page, check) {
+  const entry = await check.arrived;
+  const response = page.waitForResponse(reply =>
+    reply.request().headers()["x-workspace-request"] === entry.requestId);
+  check.release();
+  await (await response).finished();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+}
+
+for (const via of ["button", "menu command"]) {
+  test("manual refresh replaces a pending check even if the old list arrives last via " + via, async t => {
+    const {begin, button, page, hold, tell, select, live, notice, start, calls} = await desk(t);
+    await begin();
+    const key = await select.inputValue();
+    await tell("missing");
+    const check = hold(row => row.id === "listen.discover");
+    await button("Stop receiver").tap();
+    assert.ok(!(await check.arrived).reply.result.receivers.some(row => row.key === key));
+    await tell("only first");
+    if (via === "button") {
+      const refresh = button("Refresh receivers");
+      await refresh.tap();
+      await refresh.and(page.locator(":enabled")).waitFor();
+    } else await page.evaluate(() => window.workspace.attempt("listen.discover", {}));
+    const count = await select.locator("option").count();
+    assert.equal(calls("discover").length, 3);
+    assert.ok(calls("discover").at(-1).reply.result.receivers.some(row => row.key === key));
+    assert.ok(!await notice.isChecked());
+    await releaseCheck(page, check);
+    assert.equal(await select.inputValue(), key);
+    assert.equal(count, 1);
+    assert.equal(await select.locator("option").count(), 1);
+    assert.doesNotMatch(await live.innerText(), /Receiver missing|Checking the same receiver/);
+    await notice.check();
+    assert.ok(await start.isEnabled());
+  });
+}
+
+test("a menu refresh after a change of receiver updates the new choice", async t => {
+  const {begin, button, page, hold, select, tell, start, notice} = await desk(t);
+  await begin();
+  const check = hold(row => row.id === "listen.discover");
+  await button("Stop receiver").tap();
+  await check.arrived;
+  await select.selectOption({label: "RTL-SDR #7"});
+  // Restoring the new receiver's frequency is itself an edit that retires earlier reads.
+  await page.getByText("Defaults · RTL-SDR #7").waitFor();
+  const key = await select.inputValue();
+  await tell("missing");
+  const answer = await page.evaluate(() => window.workspace.attempt("listen.discover", {}));
+  assert.equal(answer.state, "done");
+  assert.equal(answer.result.receivers.length, 1);
+  await releaseCheck(page, check);
+  assert.equal(await select.inputValue(), key);
+  assert.equal(await select.locator("option").count(), 1);
+  await notice.check();
+  assert.ok(await start.isEnabled());
+});
+
+test("an edit retiring the check leaves availability unknown", async t => {
+  const {begin, button, page, hold, live, notice, start} = await desk(t);
+  await begin();
+  const check = hold(row => row.id === "listen.discover");
+  await button("Stop receiver").tap();
+  await check.arrived;
+  await live.getByLabel("Frequency (Hz)").fill("100000000");
+  await releaseCheck(page, check);
+  await notice.check();
+  assert.ok(await start.isDisabled());
+  assert.match(await start.getAttribute("title"), /Refresh.*check/);
+  assert.doesNotMatch(await live.innerText(), /Receiver missing/);
+});
+
+test("a busy receiver in the fresh check blocks Start before the next status", async t => {
+  const {begin, button, page, hold, tell, select, notice, start} = await desk(t);
+  await begin();
+  const key = await select.inputValue();
+  const poll = hold(row => row.id === "listen.watch");
+  await poll.arrived;
+  const stop = hold(row => row.id === "listen.halt");
+  const check = hold(row => row.id === "listen.discover");
+  await button("Stop receiver").tap();
+  assert.ok((await stop.arrived).reply.result.released);
+  await tell("only first");
+  await tell("claim");
+  stop.release();
+  assert.ok((await check.arrived).reply.result.receivers.find(row => row.key === key).busy);
+  await releaseCheck(page, check);
+  await notice.check();
+  assert.ok(await start.isDisabled());
+  assert.equal(await start.getAttribute("title"), "A different job has this receiver.");
+  assert.equal(await select.locator("option").count(), 1);
+  await tell("free");
+  poll.release();
+});
+
+test("incomplete ownership blocks an acknowledged idle receiver until status recovers", async t => {
+  const {live, notice, start, tell, page} = await desk(t);
+  await live.getByText("Receiver available.").waitFor();
+  await notice.check();
+  assert.ok(await start.isEnabled());
+  await tell("unavailable");
+  await page.locator('[data-result="listen.watch"]').getByText(/Receiver status unavailable/).waitFor();
+  assert.ok(await start.isDisabled());
+  assert.match(await start.getAttribute("title"), /Receiver status unavailable/);
+  await tell("recover");
+  await start.and(page.locator(":enabled")).waitFor();
+});
+
+test("unreadable decoder history on another receiver still allows Start after refresh", async t => {
+  const {live, page, tell, button, start, notice} = await desk(t);
+  await live.getByText("Receiver available.").waitFor();
+  await tell("history");
+  const status = page.locator('[data-result="listen.watch"]');
+  await status.getByText("rtl_433", {exact: true}).first().waitFor();
+  const refresh = button("Refresh receivers");
+  await refresh.tap();
+  await refresh.and(page.locator(":enabled")).waitFor();
+  await notice.check();
+  assert.ok(await start.isEnabled());
+  assert.match(await status.innerText(), /decoder observations/i);
+  assert.match(await status.innerText(), /Updated \(UTC\)\s+\d{4}-\d\d-\d\d \d\d:\d\d:\d\d/);
+  assert.equal(await status.locator('[data-path="asOf"]').count(), 0);
+  assert.equal(await page.locator(".ws-result").filter({hasText: "Refresh receivers"}).count(), 0);
+});
+
 for (const action of ["select", "stop all", "leave"]) {
   test("a late receiver check cannot undo " + action, async t => {
     const {page, hold, live, start, notice, select, begin, button, calls, errors} = await desk(t);
@@ -131,7 +257,7 @@ for (const action of ["select", "stop all", "leave"]) {
     const first = await select.inputValue();
     const check = hold(entry => entry.id === "listen.discover");
     await button("Stop receiver").tap();
-    const entry = await check.arrived;
+    await check.arrived;
     if (action === "select") {
       await select.selectOption({label: "RTL-SDR #7"});
       assert.notEqual(await select.inputValue(), first);
@@ -139,13 +265,8 @@ for (const action of ["select", "stop all", "leave"]) {
       assert.ok(await start.isEnabled());
     } else if (action === "stop all") await page.locator("#stop-all").tap();
     else await page.reload();
-    const response = action !== "leave" && page.waitForResponse(reply =>
-      reply.request().headers()["x-workspace-request"] === entry.requestId);
-    check.release();
-    if (response) {
-      await (await response).finished();
-      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    }
+    if (action === "leave") check.release();
+    else await releaseCheck(page, check);
     await live.waitFor();
     if (action !== "leave") {
       await page.waitForFunction(() => !document.body.innerText.includes("Checking the same receiver"));
@@ -166,8 +287,17 @@ test("leave during a submitted recording and stop the exact logged take after re
   const {begin, page, live, calls, hold, requests, errors} = view;
   const run = await begin();
   const sent = hold(entry => entry.id === "listen.logAudio" && entry.decision);
+  let keepAtSend;
+  await page.route("**/api/work/invoke", async route => {
+    const request = route.request();
+    if (request.postDataJSON().id === "listen.logAudio" && request.headers()["x-workspace-decision"]) {
+      keepAtSend = await view.keep.isChecked();
+    }
+    return route.fallback();
+  });
   await record(view, true);
   const first = (await sent.arrived).reply.result.logs[0];
+  assert.equal(keepAtSend, true);
   await page.reload();
   sent.release();
   const pcm = requests.filter(url => url.endsWith("/pcm")).length;

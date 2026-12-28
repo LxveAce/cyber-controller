@@ -10,6 +10,7 @@ from threading import Event
 from unittest.mock import patch
 
 from src.core.field import files
+from src.core.field.sdr import DecoderJob
 from src.core.sdr import runner
 from tests.workspace.panel_shell import respond
 from tests.workspace.test_dispatch import INVOKE
@@ -59,6 +60,18 @@ def serve(desk):
             failed.set()
         elif value == "missing":
             desk.inventory.return_value = [SECOND]
+        elif value == "only first":
+            desk.inventory.return_value = [RTL]
+        elif value == "unavailable":
+            desk.field._failed["sdr"] = (0, "offline")
+        elif value == "recover":
+            desk.field._failed.pop("sdr")
+        elif value == "history":
+            job = DecoderJob(id="a" * 32, receiver_id=SECOND.id, decoder="rtl_433",
+                             options={"frequency_hz": 433920000}, state="ended",
+                             started_at=100, ended_at=101, end_words="", records=1,
+                             dropped=0, program="rtl_433")
+            desk.decoder._jobs[job.id] = job
         elif value == "none":
             desk.inventory.return_value = []
         elif value == "hold disk":
