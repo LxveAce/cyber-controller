@@ -5,6 +5,8 @@ import time
 from dataclasses import asdict, dataclass
 from typing import Annotated
 
+from src.core.qmnode import controls
+
 from ..kit.commands import (
     ERASES,
     TX,
@@ -139,8 +141,8 @@ class _State:
                         close_pairing.offer(hub=key, seconds=0) if self.active else None,
                         [Wired(i, i, row["port"],
                                make.offer(id=i, port=row["port"], blocked=_make_reason(self.nodes, i))
-                               if operator and i != key else None,
-                               unpair.offer(id=i) if operator and (i != key or active) else None)
+                               if operator and i != self.active else None,
+                               unpair.offer(id=i) if operator else None)
                          for i, row in self.wired.items()],
                         [_member(m, self.active, links, self.issues.get(m.id))
                          for m in self.members.values()])
@@ -166,7 +168,8 @@ class _State:
                  self.active, self.nodes.saved_row(key)]
         if isinstance(request, Member):
             member = self.members[request.id]
-            facts.extend([member.id, member.state, member.requested_at, member.via, member.foreign,
+            # A repeat renews freshness in _member without changing who asked.
+            facts.extend([member.id, member.state, member.via, member.foreign,
                           self.issues.get(member.id), self.nodes.saved_row(member.id)])
         return _subject("hub", key, *facts), row["port"]
 
@@ -193,7 +196,8 @@ def _checked(call, request):
 def _review(call, request):
     state, port = _checked(call, request)
     if isinstance(request, Make):
-        previous = f" It replaces {state.remembered}." if state.remembered else ""
+        previous = (f" It replaces {state.remembered}."
+                    if state.remembered and state.remembered != request.id else "")
         return f"Makes {request.id} on {port} the hub and saves it here.{previous} {RADIO}"
     if isinstance(request, Board):
         return (f"Clears pairing on {request.id} on {port}. The board must rejoin before it can "
@@ -217,6 +221,9 @@ def _answer(result, message):
     if result.get("state") in ("waiting", "unanswered"):
         raise Uncertain("No answer. Check the board and hub before trying again.")
     if not result["ok"]:
+        if result.get("passed_on") is False:
+            reason = controls._REFUSED.get(result.get("detail"), "The hub refused the request.")
+            raise Refused("conflict", f"The hub did not pass it on. {reason}")
         raise Refused("conflict", result.get("reason") or "The board refused the request.")
     return Status(message)
 

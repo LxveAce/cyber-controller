@@ -11,13 +11,22 @@ from src.core import device_manager
 from src.core.qmnode import feed, hub, link, registry, run
 from src.models.device import Device
 from tests.test_qm_hub import Vault
-from tests.test_qm_link import BOARD, CHILD, Board, Clock
+from tests.test_qm_link import BOARD, CHILD, Board, Clock, command_line, identity, marked
 from tests.workspace import bench, panel_shell
 from tests.workspace import test_wire_broadcast_send as broadcast
 
 
 def forbidden(*args, **kwargs):
     raise AssertionError("Unexpected hardware, socket or process")
+
+
+class RadioBoard(Board):
+    def answer(self, line):
+        if line == command_line("TO", CHILD, "HELLO"):
+            if reason := self.refuses.pop("TO", None):
+                return [self.numbered("A", "TO,err," + reason)]
+            return [self.numbered("A", "TO,ok,"), marked(f"R,{CHILD},@A,2,HELLO,ok,")]
+        return super().answer(line)
 
 
 class ScannerBoards(broadcast.Boards):
@@ -38,7 +47,7 @@ class ScannerBoards(broadcast.Boards):
         return None
 
     def attach(self, port="COM7", key=BOARD, firmware=""):
-        self.devices[port] = Board(key)
+        self.devices[port] = RadioBoard(key)
         self.dm.add_device(Device(port=port, firmware=firmware, vid="303A", pid="1001"))
         return self.devices[port]
 
@@ -79,6 +88,13 @@ class ScannerBoards(broadcast.Boards):
 def told(rig, action):
     if action == "attach":
         rig.attach()
+    elif action == "request":
+        rig.conns["COM7"].emit(rig.devices["COM7"].numbered("J", f"{CHILD},-60,1.3.0,c5"))
+    elif action == "member":
+        board = rig.devices["COM7"]
+        rig.conns["COM7"].emit(board.numbered("N", f"{CHILD},up,100,-60,1,0"))
+        rig.conns["COM7"].emit(marked(f"R,{CHILD}," + identity(CHILD).split("*")[0]))
+        board.refuses["TO"] = "busy"
     elif action == "duplicate":
         rig.nodes.save(CHILD, name="West", ble=False, led=None)
     elif action == "refuse":
@@ -94,6 +110,9 @@ def told(rig, action):
 
 
 if __name__ == "__main__":
+    manifest = dict(version="1.3.0", first=[dict(chip="c5")],
+                    verification="The sample files match.", update=dict(why="No update supplied."))
     with (patch.dict(os.environ, CC_WEB_USER="admin", CC_WEB_PASS="test-pass-123"),
+          patch("src.ui.web.scanners_api.firmware.read_manifest", return_value=manifest),
           patch.object(panel_shell, "Boards", ScannerBoards)):
         panel_shell.serve(bench.COLLECT, told)

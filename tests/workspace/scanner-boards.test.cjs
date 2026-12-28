@@ -111,6 +111,94 @@ for (const width of [390, 1280]) {
   });
 }
 
+for (const width of [390, 1280]) {
+  test("touch handles a repeated request, relay refusal and folder check at " + width, async t => {
+    const view = await ready(t);
+    const {page} = view;
+    await page.setViewportSize({width, height: 800});
+    await review(page, "open", /Opens COM7/);
+    await press(page, "close").waitFor();
+    await page.reload();
+    await review(page, "make", /COM7/);
+    await review(page, "pair", /60 seconds/);
+    await page.getByText(/Pairing opened/).first().waitFor();
+    await view.tell("request");
+    const picture = async (key, label) => {
+      await press(page, key).evaluate(el => el.scrollIntoView({block: "center"}));
+      if (process.env.SCANNER_SHOTS) {
+        await page.screenshot({path: path.join(process.env.SCANNER_SHOTS, width + "-" + label + ".png")});
+      }
+    };
+    await picture("admit", "request");
+    await press(page, "admit").tap();
+    await confirm(page).waitFor();
+    assert.match(await page.locator("dialog[open]").textContent(), /0a0b0c0d0e0f.*a1b2c3d4e5f6/);
+    await view.tell("request");
+    await confirm(page).tap();
+    await page.getByText(/The hub accepted the request/).first().waitFor();
+    await view.tell("member");
+    await picture("check", "member");
+    await review(page, "check", /0a0b0c0d0e0f/);
+    await page.getByText(/The hub did not pass it on. The hub is busy/).first().waitFor();
+    await review(page, "check", /0a0b0c0d0e0f/);
+    await page.getByText(/The board answered/).first().waitFor();
+    await review(page, "forget", /does not clear pairing/);
+    await page.getByText(/The hub forgot the board/).first().waitFor();
+    await review(page, "unpair", /must rejoin/);
+    await press(page, "make").waitFor();
+    assert.ok(await press(page, "unpair").isEnabled());
+    await review(page, "make", /COM7/);
+    await press(page, "pair").waitFor();
+    const folder = page.locator('input[data-field="folder"]');
+    const sample = path.resolve(path.parse(process.cwd()).root, "offline", "sample-builds");
+    await folder.fill(sample);
+    await page.locator('button[data-command="scanners.folder"]').tap();
+    await page.getByText("The sample files match.", {exact: true}).waitFor();
+    assert.equal(await folder.inputValue(), "");
+    assert.doesNotMatch(await page.locator("body").textContent(), /sample-builds/);
+    const statuses = key => view.invokes.filter(i => i.id === "scanners." + key).map(i => i.status);
+    assert.deepEqual(statuses("admit"), [428, 200]);
+    assert.deepEqual(statuses("check"), [428, 409, 428, 200]);
+    assert.deepEqual(statuses("forget"), [428, 200]);
+    assert.deepEqual(statuses("folder"), [200]);
+    assert.deepEqual(view.errors, []);
+  });
+}
+
+test("menus and palette explain missing scanner choices without sending", async t => {
+  const view = await open(t, config);
+  const {page} = view;
+  await page.getByRole("link", {name: "Open Firmware jobs"}).waitFor();
+  for (const [key, label, hint] of [
+    ["identify", /^Identify/, "Boards and ports: Choose one from a result."],
+    ["admit", /^Admit/, "Radio hub: Choose one from a result."],
+    ["folder", /^Check folder/, "Use the Check scanner firmware panel to send this."]
+  ]) {
+    await page.locator(".palette-trigger").click();
+    const search = page.locator(".ws-palette input");
+    await search.fill("scanners." + key);
+    const option = page.locator(".palette-option[aria-selected=true]");
+    assert.ok((await option.innerText()).includes(hint));
+    assert.ok(await option.isDisabled());
+    await search.press("Enter");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("F10");
+    for (const name of ["Tools", "Devices", "Scanner nodes"]) {
+      await page.getByRole("menuitem", {name, exact: true}).focus();
+      await page.keyboard.press("Enter");
+    }
+    const item = page.getByRole("menuitem", {name: label});
+    assert.equal(await item.getAttribute("aria-description"), hint);
+    assert.ok(await item.isDisabled());
+    await item.focus();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("F10");
+    assert.equal(await confirm(page).count(), 0);
+    assert.ok(!view.invokes.some(i => i.id === "scanners." + key));
+  }
+  assert.deepEqual(view.errors, []);
+});
+
 async function tabTo(page, target) {
   await target.waitFor();
   for (let n = 0; n < 120; n++) {

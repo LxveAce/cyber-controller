@@ -193,10 +193,171 @@ def report(rig, record, age=0):
     hub._on_record("COM7", SimpleNamespace(id=BOARD), record, time.time() - age)
 
 
+def during_review(rig, desk, offer, change):
+    post = rig.client.post
+
+    def exchange(*args, **kwargs):
+        response = post(*args, **kwargs)
+        if response.status_code == 428:
+            change()
+        return response
+
+    with patch.object(rig.client, "post", exchange):
+        result = desk.send(offer)
+    assert result.review
+    return result
+
+
+@pytest.mark.parametrize("change", ["replug", "restart"])
+def test_same_board_on_the_same_port_needs_a_new_review(rig, change):
+    from tests.test_qm_link import command_line
+
+    board = opened(rig)
+    desk = page(rig)
+    choice = fleet(rig, BOARD)["detail"]["identify"]
+    before, = rig.links.links()
+    route = rig.links.reach(BOARD)
+    sent = len(rig.written)
+
+    def replace_link():
+        if change == "replug":
+            assert rig.links.close_port("COM7")["ok"]
+            with patch.object(rig.links, "_wall", return_value=before["opened_at"] + 1):
+                assert rig.links.open_port("COM7", "scanners")["ok"]
+        else:
+            board.seq = 0
+            rig.conns["COM7"].emit(board.numbered("L", "boot"))
+            rig.links.pump()
+
+    result = during_review(rig, desk, choice, replace_link)
+    after, = rig.links.links()
+    assert rig.links.reach(BOARD) == route
+    assert after["opened_at"] == before["opened_at"] + (change == "replug")
+    assert after["restarts"] == before["restarts"] + (change == "restart")
+    assert result.status == 403 and result.reason == "Decision expired or changed."
+    assert rig.written[sent:] == [command_line("HELLO")]
+
+
+def test_radio_hub_save_failure_after_ack_is_uncertain(rig):
+    from src.ui.web.workspace.handlers import scanner_boards
+
+    opened(rig)
+    desk = page(rig)
+    choice = radio(desk)["wired"][0]["make"]
+    before = len(rig.written)
+    # The dispatcher also returns 503 for a plain uncaught exception.
+    with (patch.object(rig.nodes, "set_hub", side_effect=ValueError("not saved")) as save,
+          patch.object(scanner_boards, "Uncertain", wraps=scanner_boards.Uncertain) as uncertain):
+        result = desk.send(choice)
+    save.assert_called_once_with(BOARD)
+    uncertain.assert_called_once()
+    assert result.status == 503 and result.state == "unknown"
+    assert len(rig.written) == before + 1 and rig.written[-1].startswith("#HUB,")
+    assert not radio(desk)["pair"]
+    assert rig.vault.data["qm_hub_keys"][BOARD] not in repr((result, desk.unseen()))
+
+
+@pytest.mark.parametrize(("attribute", "different"), [("_hub_id", CHILD), ("_port", "COM8")])
+def test_radio_hub_checks_the_live_identity_even_after_a_clean_report(rig, attribute, different):
+    make_hub(rig)
+    desk = page(rig)
+    service = rig.field.service("qm_hub")
+    pair = radio(desk)["pair"]
+    before = len(rig.written)
+    with (patch.object(service, "discrepancies", return_value=[]),
+          patch.object(service, attribute, different)):
+        assert not radio(desk)["pair"]
+        assert desk.send(pair).state == "refused"
+    assert len(rig.written) == before
+
+
+def test_radio_hub_rechecks_the_choice_after_dispatch_accepts_it(rig):
+    make_hub(rig)
+    desk = page(rig)
+    pair = radio(desk)["pair"]
+    before = len(rig.written)
+    audit = rig.field.audit
+
+    def rename(action, **facts):
+        audit(action, **facts)
+        if action == "workspace_started":
+            rig.nodes.save(BOARD, name="Changed", ble=False, led=None)
+
+    with patch.object(rig.field, "audit", rename):
+        result = desk.send(pair)
+    assert result.review and result.code == "stale"
+    assert len(rig.written) == before
+
+
+def test_radio_hub_can_be_made_again_after_unpair(rig):
+    make_hub(rig)
+    desk = page(rig)
+    wired = radio(desk)["wired"][0]
+    assert not wired["make"]
+    assert desk.send(wired["unpair"]).status == 200
+    hub = radio(desk)
+    assert rig.nodes.last_hub() == BOARD and not hub["pair"]
+    row = hub["wired"][0]
+    assert row["make"] and row["unpair"]
+    made = desk.send(row["make"])
+    assert made.status == 200 and "replaces" not in made.review
+    assert radio(desk)["pair"]
+
+
+@pytest.mark.parametrize("action", ["admit", "forget"])
+def test_radio_hub_repeated_request_keeps_the_same_review(rig, action):
+    from tests.test_qm_link import command_line
+
+    board = make_hub(rig)
+    desk = page(rig)
+
+    def request():
+        rig.conns["COM7"].emit(board.numbered("J", f"{CHILD},-60,1.3.0,c5"))
+
+    with patch.object(rig.links, "_wall", return_value=time.time() - 10):
+        request()
+    choice = radio(desk)["members"][0][action]
+    before = len(rig.written)
+    result = during_review(rig, desk, choice, request)
+    assert result.status == 200, result
+    assert rig.written[before:] == [command_line(action.upper(), CHILD)]
+
+
+def test_radio_hub_changed_foreign_mark_requires_a_new_review(rig):
+    make_hub(rig)
+    desk = page(rig)
+    report(rig, wire.Candidate(1, CHILD, -60, "1.3.0", "c5"))
+    choice = radio(desk)["members"][0]["admit"]
+    before = len(rig.written)
+    foreign = wire.Candidate(2, CHILD, -60, "jcmk", "c5")
+    result = during_review(rig, desk, choice, lambda: report(rig, foreign))
+    assert result.status == 403 and result.reason == "Decision expired or changed."
+    assert len(rig.written) == before
+
+
+@pytest.mark.parametrize(("detail", "reason"), [
+    ("busy", "The hub is busy. Try again."),
+    ("node", "The hub does not know that board."),
+])
+def test_radio_hub_check_names_the_relay_refusal(rig, detail, reason):
+    from tests.test_qm_link import identity, marked
+
+    board = make_hub(rig)
+    desk = page(rig)
+    rig.conns["COM7"].emit(board.numbered("N", f"{CHILD},up,100,-60,1,0"))
+    rig.conns["COM7"].emit(marked(f"R,{CHILD}," + identity(CHILD).split("*")[0]))
+    rig.nodes.save(CHILD, name="East", ble=False, led=None)
+    offer = radio(desk)["members"][0]["check"]
+    board.refuses["TO"] = detail
+    result = desk.send(offer)
+    assert result.state == "refused"
+    assert result.reason == "The hub did not pass it on. " + reason
+
+
 def test_radio_hub_from_pairing_to_forgetting_and_unpairing(rig):
     from tests.test_qm_link import command_line, identity, marked
 
-    board = make_hub(rig)
+    make_hub(rig)
     desk = page(rig)
     hub = radio(desk)
     for key, seconds in (("pair", 60), ("closePairing", 0)):
@@ -212,9 +373,7 @@ def test_radio_hub_from_pairing_to_forgetting_and_unpairing(rig):
     rig.conns["COM7"].emit(marked(f"R,{CHILD}," + identity(CHILD).split("*")[0]))
     member = radio(desk)["members"][0]
     assert not member["admit"]
-    answer = [board.numbered("A", "TO,ok,"), marked(f"R,{CHILD},@A,2,HELLO,ok,")]
-    with patch.object(board, "answer", return_value=answer):
-        assert desk.send(member["check"]).status == 200
+    assert desk.send(member["check"]).status == 200
     assert rig.written[-1] == command_line("TO", CHILD, "HELLO")
     assert desk.send(member["forget"]).status == 200
     assert "not reported" in radio(desk)["members"][0]["state"].lower()
@@ -228,6 +387,7 @@ def test_radio_hub_requires_a_live_matching_target(rig):
     desk = page(rig)
     status = radio(desk)
     assert not status["pair"] and "not reported" in status["status"]
+    assert status["wired"][0]["make"] and status["wired"][0]["unpair"]
     before = list(rig.written)
     for choice, args in (("pair", dict(hub=BOARD, seconds=60)),
                          ("make", dict(id=CHILD, port="COM7")),
@@ -281,7 +441,7 @@ def test_radio_hub_rejects_a_board_still_saved_as_wireless(rig):
     assert not rig.vault.data and rig.written == before
 
 
-def test_radio_hub_changed_request_is_not_admitted(rig):
+def test_radio_hub_stale_request_is_not_admitted(rig):
     make_hub(rig)
     desk = page(rig)
     before = list(rig.written)
@@ -293,17 +453,9 @@ def test_radio_hub_changed_request_is_not_admitted(rig):
     assert desk.send("scanners.close-pairing", hub=BOARD, seconds=60).state == "refused"
     assert desk.send("scanners.pair", hub=CHILD, seconds=60).state == "refused"
     report(rig, candidate)
-    post = rig.client.post
-
-    def change(*args, **kwargs):
-        response = post(*args, **kwargs)
-        if response.status_code == 428:
-            report(rig, candidate, age=10)
-        return response
-
-    with patch.object(rig.client, "post", change):
-        result = desk.send("scanners.admit", id=CHILD, hub=BOARD)
-    assert result.review and result.state == "refused"
+    choice = radio(desk)["members"][0]["admit"]
+    result = during_review(rig, desk, choice, lambda: report(rig, candidate, age=31))
+    assert result.state == "refused" and result.code == "stale"
     assert rig.written == before
 
 

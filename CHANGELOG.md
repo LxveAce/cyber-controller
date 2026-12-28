@@ -70,6 +70,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 ### Fixed
 
 - Receiver checks now explain when STOP ALL cancels a check before it starts.
+- In Scanner nodes, you can make a wired board the hub again after unpairing it. Repeated pairing requests from the same board no longer cancel its review. Check board explains when the hub refuses to relay a request.
 - Workspace tables no longer widen the page when you shrink the window or switch panes.
 - The Terminal link to exclude earlier serial lines now focuses the history field even when Help is already open. Reloading keeps that field in focus.
 - If a page clears a command's inputs while the palette or a menu is open, choosing the command now shows the page's instructions for completing it.
