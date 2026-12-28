@@ -8,12 +8,10 @@ serial output is read-only telemetry that the BW16 forwards into that web UI.
 So this protocol is **informational only**: it parses boot / mode / nRF status lines into ``info`` /
 ``status`` events and identifies the firmware on its banner. :meth:`get_commands` returns an EMPTY
 list because BlueJammer-V2 exposes no interactive serial CLI — this parser is telemetry-only and
-never keys the transmitter over the serial monitor. Operate/mode control is NOT absent from Cyber
-Controller, though: it lives on a separate, consent-gated surface — the BlueJammer panel in the Qt
-device tab, which drives the device's own web UI via ``core.bluejammer_control``. There, arm/mode
-sits behind an RF-shielded-enclosure attestation + a per-press confirm, STOP/Idle is ungated, and it
-is fail-safe: nothing is sent until a control map captured from the user's own hardware is loaded.
-That surface is intentionally not wired through this serial parser.
+never keys the transmitter over the serial monitor. Mode control is kept apart from this parser in
+``core.bluejammer_control``, which drives the device's own web UI. It refuses a jamming mode
+unless the caller passes ``confirm_unsafe``, never holds back STOP/Idle, and sends nothing until a
+control map captured from the user's own hardware is loaded. No page offers it yet.
 """
 
 from __future__ import annotations

@@ -15,7 +15,7 @@
     "ap_ssid": "BlueJ-V2_by_@emensta",
     "ap_pass": "NoConn1337",
     "modes": ["Bluetooth", "BLE", "WiFi", "RC/Drone", "Idle"],
-    "note": "CONTROL SURFACE: the device is operated from this self-hosted web UI after joining its AP, plus the physical button. There is NO serial command channel. CC's in-app BlueJammer panel (Qt device tab) POSTs to the web UI's mode endpoints as a consent-gated surface — gated behind an RF-shielded-enclosure attestation + a per-press illegal-tx confirmation, with STOP/Idle ungated. It is fail-safe: the exact endpoints are closed-source, so nothing is sent until a validated control map captured on real hardware is loaded."
+    "note": "CONTROL SURFACE: the device is operated from this self-hosted web UI after joining its AP, plus the physical button. There is NO serial command channel. The workspace has no BlueJammer-V2 controls yet. To stop it, choose Idle in the web UI, press the button or disconnect power. Operating an RF jammer is illegal on air (47 U.S.C. §333). Use it only on hardware you own, in an authorized, RF-shielded enclosure."
   },
   "firmware_urls": {
     "repo": "https://github.com/EmenstaNougat/BlueJammer-V2",
