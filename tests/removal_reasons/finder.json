@@ -9,6 +9,11 @@
       "reason": "WORKING_STATE",
       "counts": {"popleft": 1},
       "why": "Finder counts the reports of the last seconds, so the time of an older report leaves the count and no reading is lost."
+    },
+    "_Source.add": {
+      "reason": "WORKING_STATE",
+      "counts": {"a slice kept": 1},
+      "why": "The meter smooths over a receiver's five newest readings, and the history of the hunt keeps its own rows."
     }
   }
 }
