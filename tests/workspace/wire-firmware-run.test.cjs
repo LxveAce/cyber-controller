@@ -161,6 +161,26 @@ for (const width of [390, 1280]) {
   });
 }
 
+test("switching boards keeps an in-flight chip reading with its original board", async t => {
+  const {app, page, board, errors} = await jobs(t);
+  const chip = page.getByRole("button", {name: "Detect chip"});
+  const facts = page.getByRole("status", {name: "On the board"});
+  await board.selectOption("USB-A");
+  await page.route("**/api/work/invoke", async route => {
+    if (route.request().postDataJSON().id === "firmware-jobs.chip") await board.selectOption("USB-B");
+    await route.fallback();
+  });
+  await chip.click();
+  await page.waitForFunction(button => !button.disabled, await chip.elementHandle());
+  assert.equal(await board.inputValue(), "USB-B");
+  assert.doesNotMatch(await facts.textContent(), /esp32|4 MB flash/);
+  await board.selectOption("USB-A");
+  assert.match(await facts.textContent(), /Chip esp32 · 4 MB flash/);
+  assert.doesNotMatch(await page.getByRole("status", {name: "Firmware work"}).textContent(), /Not read/);
+  assert.deepEqual(await app.request({asked: true}), [["board", "USB-A"]]);
+  assert.deepEqual(errors, []);
+});
+
 test("no automatic retry when the CYD start reply is lost", async t => {
   const {app, page, board, panel, posts, errors} = await jobs(t, {loseReceipt: true});
   await board.selectOption("USB-A");

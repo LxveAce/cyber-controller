@@ -461,7 +461,9 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
   for (const select of [board, kind, build, mode, file, backup]) {
     select.addEventListener("change", controls, options);
   }
-  board.addEventListener("change", () => context.emit("cancelConfirmation"), options);
+  board.addEventListener("change", () => {
+    if (pending === DETECT) context.emit("cancelConfirmation");
+  }, options);
   firmware.addEventListener("change", () => {
     forgetBuilds();
     controls();
