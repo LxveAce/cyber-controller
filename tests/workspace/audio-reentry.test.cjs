@@ -120,21 +120,29 @@ for (const action of ["select", "stop all", "leave"]) {
     await button("Stop receiver").tap();
     const entry = await check.arrived;
     if (action === "select") {
-      await select.selectOption({index: 1});
+      await select.selectOption({label: "RTL-SDR #7"});
       assert.notEqual(await select.inputValue(), first);
+      await notice.check();
+      assert.ok(await start.isEnabled());
     } else if (action === "stop all") await page.locator("#stop-all").tap();
     else await page.reload();
     const response = action !== "leave" && page.waitForResponse(reply =>
       reply.request().headers()["x-workspace-request"] === entry.requestId);
     check.release();
-    if (response) await (await response).finished();
+    if (response) {
+      await (await response).finished();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    }
     await live.waitFor();
     if (action !== "leave") {
       await page.waitForFunction(() => !document.body.innerText.includes("Checking the same receiver"));
       assert.ok(!await live.getByText(/Receiver free/).isVisible());
-      if (action === "select") assert.notEqual(await select.inputValue(), first);
     }
-    assert.ok(await start.isDisabled() && !await notice.isChecked());
+    if (action === "select") {
+      assert.notEqual(await select.inputValue(), first);
+      assert.equal(await select.locator("option:checked").innerText(), "RTL-SDR #7");
+      assert.ok(await start.isEnabled() && await notice.isChecked());
+    } else assert.ok(await start.isDisabled() && !await notice.isChecked());
     assert.equal(calls("start").length, 2);
     assert.deepEqual(errors, []);
   });
