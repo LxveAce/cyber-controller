@@ -1,9 +1,5 @@
 "use strict";
 
-// Devices / Firmware / Jobs: choose a board, see what is on it, and start a backup, a flash, a
-// Marauder update, a restore or an erase through the routes of the existing Firmware card. Each
-// start is reviewed by the app. The job then shows in the job list beside this panel, with its
-// progress and its Stop.
 WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) => {
   const doc = root.ownerDocument;
   const host = root.closest("#document") || root.parentElement;
@@ -12,6 +8,7 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
   const LOOK = "firmware-jobs.look";
   const BUILDS = "firmware-jobs.builds";
   const CHIP = "firmware-jobs.chip";
+  const DETECT = "firmware-jobs.detect";
   const VERSION = "firmware-jobs.version";
   const BACKUP = "firmware-jobs.backup";
   const ERASE = "firmware-jobs.erase";
@@ -19,7 +16,7 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
   const UPDATE = "firmware-jobs.update";
   const FILE = "firmware-jobs.flashFile";
   const RESTORE = "firmware-jobs.restore";
-  const STARTS = [BACKUP, FLASH, UPDATE, FILE, RESTORE, ERASE];
+  const STARTS = [DETECT, BACKUP, FLASH, UPDATE, FILE, RESTORE, ERASE];
   const VERSION_TEXT = /^v[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}$/;
   let context = initial;
   let pending = null;
@@ -69,6 +66,11 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
   const facts = add(body, "div", "", "fj-notice");
   facts.setAttribute("role", "status");
   facts.setAttribute("aria-label", "On the board");
+  const panel = add(body, "div", "", "fj-line");
+  const identify = add(panel, "button", "Detect CYD panel · WRITES · ERASES", "ws-danger");
+  identify.type = "button";
+  add(panel, "span", "Overwrites the board's firmware. Install working firmware again separately.",
+    "ws-warning");
 
   const source = add(body, "div", "", "fj-line");
   const kind = field(source, "Write");
@@ -102,7 +104,7 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
   const actions = add(body, "div", "", "fj-line");
   const label = field(actions, "Backup label (optional)", "input");
   label.maxLength = 80;
-  const buttons = new Map();
+  const buttons = new Map([[DETECT, identify]]);
   const reasons = add(body, "ul", "", "ws-secondary");
   reasons.setAttribute("aria-label", "Why a command cannot run");
   for (const [id, label] of [[BACKUP, "Backup · WRITES"], [FLASH, "Flash build · WRITES · ERASES"],
@@ -168,6 +170,7 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
     const row = chosenRow();
     return {
       [CHIP]: {port}, [VERSION]: {port}, [BACKUP]: {port, label: label.value.trim().replace(/\s+/g, " ")}, [ERASE]: {port},
+      [DETECT]: {port, board: chosenBoard()?.panelId},
       [BUILDS]: {profile: firmware.value},
       [FLASH]: {port, profile: firmware.value, variant: build.value, mode: mode.value,
         preBackup: preBackup.checked, unproven: row?.why === "not shown" && unproven.checked},
@@ -193,6 +196,11 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
     }
     if (!item) return choices.boards.length ? "Choose a board." : "No board is registered. " +
       "Scan ports and connect one in Inventory.";
+    if (id === DETECT) {
+      if (!context.live.connected()) return "Waiting for job progress to connect.";
+      return item.panelId && choices.boards.filter(row => row.port === item.port).length === 1 ?
+        "" : "Reload boards and choose one board.";
+    }
     if (id === CHIP || id === BACKUP || id === ERASE) return "";
     if (id === VERSION) {
       return item.firmware === "marauder" ? "" : "The app does not know this board as a " +
@@ -292,7 +300,7 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
   }
 
   function showChoices(detail) {
-    const previousBoard = chosenBoard()?.id;
+    const previous = chosenBoard();
     choices = detail;
     // What was read of a board stays while the board is in the document. A version reading
     // offers an update only while the board is the one read and still connected.
@@ -305,8 +313,10 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
       }
     }
     fill(board, detail.boards, boardText, item => item.port, "Choose a board");
-    if (!board.value && detail.boards.length === 1) board.value = detail.boards[0].port;
-    if (chosenBoard()?.id !== previousBoard) label.value = "";
+    if (previous && previous.panelId !== chosenBoard()?.panelId) context.emit("cancelConfirmation");
+    if (previous && previous.id !== chosenBoard()?.id) board.value = "";
+    else if (!board.value && detail.boards.length === 1) board.value = detail.boards[0].port;
+    if (chosenBoard()?.id !== previous?.id) label.value = "";
     // A firmware keeps its danger label, as the existing Firmware card shows it.
     const before = firmware.value;
     fill(firmware, (detail.firmware || []).filter(row => !row.portless), row => row.name +
@@ -358,7 +368,8 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
       queueMicrotask(() => { if (current === context && !why(LOOK)) run(LOOK); });
       return;
     }
-    if (detail?.kind === "firmware-look") showChoices(detail);
+    if (detail?.kind === "firmware-start" && detail.job === "cyd-detect") started(detail, DETECT);
+    else if (detail?.kind === "firmware-look") showChoices(detail);
     else if (detail?.kind === "firmware-builds" && detail.profile === firmware.value) showBuilds(detail);
     else if (detail?.kind === "firmware-board" || detail?.kind === "firmware-version") {
       const item = choices?.boards.find(entry => entry.id === detail.board);
@@ -379,12 +390,19 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
 
   function started(detail, id) {
     if (id === BACKUP) label.value = "";
-    const item = choices?.boards.find(entry => entry.port === detail.port);
+    const item = choices?.boards.find(entry => entry.port === detail.port &&
+      (id !== DETECT || entry.id === detail.deviceId));
     if (item) {
       connection(item, false);
+      if (id === DETECT) item.panelId = null;
       const previous = readings.get(item.id);
       if (id === BACKUP && previous) readings.set(item.id, {...previous, reading: ""});
       else readings.delete(item.id);
+    }
+    if (id === DETECT) {
+      notice.textContent = "CYD detection on " + detail.port + " · job " + detail.work +
+        ". Follow progress in Firmware jobs. Keep the board connected until the final result.";
+      return;
     }
     notice.textContent = "Started " + detail.job + " on " + detail.port + " · job " +
       detail.work + ". Progress and Stop are in the job list. " + (id === BACKUP ? "" :
@@ -406,7 +424,9 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
       if (current === context && !life.signal.aborted) pending = null;
     }
     if (current !== context || life.signal.aborted) return;
-    if (writes) {
+    if (id === DETECT) {
+      if (reply.state === "refused") notice.textContent = reply.reason || "Not started.";
+    } else if (writes) {
       if (reply.state === "done" && reply.result?.kind === "firmware-start") started(reply.result, id);
       else if (reply.state === "unknown") {
         notice.textContent = "The outcome is unknown. The job may have started. Check the job " +
@@ -441,12 +461,34 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
   for (const select of [board, kind, build, mode, file, backup]) {
     select.addEventListener("change", controls, options);
   }
+  board.addEventListener("change", () => context.emit("cancelConfirmation"), options);
   firmware.addEventListener("change", () => {
     forgetBuilds();
     controls();
   }, options);
   for (const box of [preBackup, unproven]) box.addEventListener("change", controls, options);
   host.addEventListener("result", result, options);
+  host.addEventListener("chooseFirmware", () => {
+    kind.value = "build";
+    controls();
+    firmware.focus();
+  }, options);
+  host.addEventListener("workspaceCommandUnknown", ({detail}) => {
+    if (detail !== DETECT) return;
+    notice.textContent = "No receipt. Detection may have started. Firmware change unknown. " +
+      "Keep the board connected and check Jobs.";
+    readings.clear();
+    board.value = "";
+    label.value = "";
+    controls();
+  }, options);
+  let connected = context.live.connected();
+  const unwatch = context.live.watch(() => {
+    if (connected === context.live.connected()) return;
+    connected = context.live.connected();
+    if (!connected && pending === DETECT) context.emit("cancelConfirmation");
+    controls();
+  });
   reload.addEventListener("click", () => run(LOOK), options);
   detect.addEventListener("click", () => run(CHIP), options);
   read.addEventListener("click", () => run(VERSION), options);
@@ -457,6 +499,7 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
     update,
     unmount() {
       life.abort();
+      unwatch();
       for (const id of [LOOK, BUILDS, CHIP, VERSION, ...STARTS]) delete context.requests[id];
       root.replaceChildren();
     }

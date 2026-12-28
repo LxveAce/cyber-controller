@@ -42,7 +42,8 @@
     {
       "id": "firmware-files.detect", "label": "Detect CYD panel", "page": "firmware",
       "menuPath": ["Tools", "Devices", "Firmware", "Files", "Board", "Detect CYD panel"], "shortcut": null,
-      "dangerClass": ["WRITES","ERASES"], "qualifiers": [], "prerequisites": [],
+      "dangerClass": ["WRITES","ERASES"], "qualifiers": [],
+      "prerequisites": [{"capability":"fixture","equals":true,"reason":"Detect the CYD panel in Firmware jobs."}],
       "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
       "context": ["document"], "handler": "firmware-files.detect",
       "requestSchema": {"port": "string", "board": "string"}, "confirmation": "required",

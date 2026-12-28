@@ -19,9 +19,16 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
   }
 
   if (initial.scope !== "firmware-jobs") {
-    const link = add(root, "a", initial.scope === "firmware-files" && initial.role === "operator"
+    const files = initial.scope === "firmware-files" && initial.role === "operator";
+    const link = add(root, "a", files
       ? "Back up, restore or erase a board in Jobs" : "Review jobs and port ownership");
     link.href = "/work/devices/firmware?pane=jobs";
+    if (files) {
+      const device = new URLSearchParams(doc.location.search).get("device");
+      const panel = add(add(root, "p"), "a", "Detect CYD panel in Jobs · WRITES · ERASES");
+      panel.href = link.href + (device ? "&device=" + encodeURIComponent(device) : "");
+      panel.after(" · Detection overwrites the firmware.");
+    }
     return {update() {}, unmount() { root.replaceChildren(); }};
   }
 
@@ -63,6 +70,8 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
   const stop = add(fields, "button", "Request safe stop · STOP");
   const state = add(body, "div", "", "fj-notice");
   state.setAttribute("role", "status");
+  const manual = add(body, "button", "Choose firmware manually");
+  manual.addEventListener("click", () => host.dispatchEvent(new CustomEvent("chooseFirmware")), options);
   add(body, "div", "A write or erase in progress continues. Keep the board connected. " +
     "A tool exit alone cannot verify board contents.", "ws-secondary");
 
@@ -186,6 +195,8 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
   resize.observe(output);
 
   const endings = new WeakMap();
+  const detections = new Map();
+  let panels = {};
   const kinds = {
     flash_progress: "flash", flash_busy: "flash", flash_file_progress: "flash-file",
     restore_progress: "restore", erase_progress: "erase", backup_progress: "backup",
@@ -208,6 +219,20 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
     return [job.kind, job.phase, ...badges].join(" · ");
   }
 
+  function panelEnd(data) {
+    const variant = typeof data.variant === "string" && Object.hasOwn(panels, data.variant)
+      ? panels[data.variant] : "";
+    const message = CCFirmwareEnd("cyd-detect", data, "monitor").text;
+    let report = "Panel identification is inconclusive.";
+    if (data.busy === true || message.startsWith("Port busy.")) report = "Port busy. Detection did not start.";
+    else if (data.success === false || message.startsWith("Detection failed.")) report = "Detection failed.";
+    else if (data.status === "cyd" && variant) report = "Panel identified. " + variant + ".";
+    else if (data.status === "not_cyd") report = "Probe reported no CYD display.";
+    const change = data.firmware_changed === true ? "Firmware changed. Install working firmware again separately." :
+      data.firmware_changed === false ? "Firmware did not change." : "Firmware change unknown.";
+    return report + " " + change + (data.status === "cyd" && variant ? "" : " Choose the panel manually.");
+  }
+
   function showProgress() {
     events.textContent = frames.map(frame => JSON.stringify(frame)).join("\n");
     const ids = new Set(frames.filter(frame => frame.data.port === port.value)
@@ -221,20 +246,30 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
   function controls(empty = false) {
     const selected = port.value && /^[0-9a-f]{8}$/.test(work.value);
     const matches = data => data?.port === port.value && (data.flash || data.work) === work.value;
-    const final = selected && frames.find(frame => matches(frame.data) && endings.has(frame));
-    const latest = frames.findLast(frame => matches(frame.data));
+    const detection = detections.get(port.value);
+    const ours = matches(detection);
+    const panel = ours || frames.some(frame => frame.event === "cyd_progress" &&
+      matches(frame.data));
+    const relevant = frame => matches(frame.data) && (!panel || frame.event === "cyd_progress");
+    const final = selected && frames.find(frame => relevant(frame) && endings.has(frame));
+    const latest = frames.findLast(relevant);
     const last = latest?.data;
     const reply = matches(receipt) ? receipt.receipt : null;
+    const outcome = ours ? detection.end : endings.get(final);
+    manual.hidden = !panel || !outcome;
     refresh.disabled = !!pending || !context.connected || !!context.registry.reason(refreshId, context);
-    stop.disabled = !!pending || !selected || !!final || latest?.event === "cyd_progress" ||
-      !!context.registry.reason(stopId, context);
+    stop.disabled = !!pending || !selected || !!final || panel ||
+      port.selectedOptions[0]?.dataset.detecting === "yes" || !!context.registry.reason(stopId, context);
     for (const id of [stopId, cancelId]) {
       if (stop.disabled) delete context.requests[id];
       else context.requests[id] = {port: port.value, work: work.value};
     }
     CCFirmwareDisplay.display(state);
-    if (final) {
-      state.textContent = endings.get(final);
+    if (outcome) {
+      state.textContent = outcome;
+    } else if (panel) {
+      state.textContent = (last && context.live.connected() ? "Detecting CYD panel. " : "") +
+        "No final result. Firmware change unknown. Keep the board connected.";
     } else if (empty === true) {
       state.textContent = "No current result. Board state unknown.";
     } else if (reply?.error === "confirm_required") {
@@ -255,13 +290,15 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
     const field = event === "flash_progress" || event === "flash_busy" ? "flash" : "work";
     if (typeof data?.[field] !== "string" || !/^[0-9a-f]{8}$/.test(data[field]) ||
         ![...port.options].some(item => item.value && item.value === data.port)) return;
-    if (typeof data.masked === "string") {
+    if (event !== "cyd_progress" && typeof data.masked === "string") {
       for (const line of data.masked.split(/\r\n?|\n/)) append(data.port, data[field], line);
     }
     const kind = kinds[event];
     const end = event === "flash_busy" ? {...data, busy: true} : data;
     const text = event === "flash_busy" || data.done === true ?
-      CCFirmwareEnd(kind, end, "monitor").text : null;
+      (event === "cyd_progress" ? panelEnd(data) : CCFirmwareEnd(kind, end, "monitor").text) : null;
+    const detection = detections.get(data.port);
+    if (event === "cyd_progress" && detection?.work === data.work && text) detection.end ||= text;
     // Tool messages can include local paths and board identifiers.
     const log = logs.get(data.port)?.get(data[field]);
     if (text && log) log.finished = true;
@@ -294,6 +331,7 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
         context.registry.reason(refreshId, context)) return;
     const lost = () => {
       connection.textContent = "Progress lost. Board state unknown.";
+      controls();
       for (const [name, jobs] of logs) {
         for (const [id, log] of jobs) {
           if (!log.finished && log.lines.at(-1) !== gap) append(name, id, gap);
@@ -311,9 +349,31 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
   }
 
   function result({detail}) {
+    if (detail?.kind === "firmware-look") {
+      panels = detail.panels;
+      return;
+    }
     if (detail?.kind === "firmware-start" && /^[0-9a-f]{8}$/.test(detail.work)) {
-      // A job started beside this list: show the ports again and select it for its Stop.
-      started = {port: detail.port, work: detail.work};
+      started = detail;
+      if (detail.job === "cyd-detect") {
+        const option = [...port.options].find(item => item.value === detail.port);
+        if (option && option.dataset.device !== detail.deviceId) {
+          started = null;
+          return;
+        }
+        // The socket can beat the HTTP reply. Keep the first matching end beyond log eviction.
+        const early = frames.find(frame => frame.event === "cyd_progress" && endings.has(frame) &&
+          frame.data.port === detail.port && frame.data.work === detail.work);
+        detections.set(detail.port, {...detail, end: endings.get(early)});
+        if (option) {
+          port.value = detail.port;
+          work.value = detail.work;
+          started = null;
+          showProgress();
+          controls();
+          state.scrollIntoView({block: "nearest"});
+        }
+      }
       const current = context;
       queueMicrotask(() => { if (current === context) invoke(refreshId); });
       return;
@@ -324,7 +384,10 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
       const current = new Map(detail.ports.map(item => [item.port, item.id]));
       const removed = new Set([...port.options].filter(option =>
         option.value && current.get(option.value) !== option.dataset.device).map(option => option.value));
-      for (const name of removed) logs.delete(name);
+      for (const name of removed) {
+        logs.delete(name);
+        detections.delete(name);
+      }
       frames = frames.filter(frame => !removed.has(frame.data.port));
       if (removed.has(receipt?.port)) receipt = null;
       observed.textContent = "Port snapshot at " + new Date(detail.observed_at * 1000).toLocaleTimeString();
@@ -344,11 +407,16 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
         add(row, "td", item.jobs.map(job => job.consequence).join(" "));
         const option = add(port, "option", item.port);
         option.dataset.device = item.id;
+        if (item.jobs.some(job => ["detect", "cyd-detect"].includes(job.kind))) {
+          option.dataset.detecting = "yes";
+        }
         option.selected = item.id === selected;
       }
-      if (started && [...port.options].some(option => option.value === started.port)) {
-        port.value = started.port;
-        work.value = started.work;
+      if (started) {
+        if (current.has(started.port) && (!started.deviceId || current.get(started.port) === started.deviceId)) {
+          port.value = started.port;
+          work.value = started.work;
+        } else detections.delete(started.port);
         started = null;
       }
       if (!port.value) work.value = "";
@@ -375,6 +443,7 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
     pending = null;
     receipt = started = null;
     logs.clear();
+    detections.clear();
     frames = [];
     dropped = 0;
     observed.textContent = loss.textContent = work.value = "";

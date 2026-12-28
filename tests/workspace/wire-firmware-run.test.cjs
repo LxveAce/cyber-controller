@@ -14,7 +14,7 @@ const {chromium} = require("playwright-core");
 const MINE = new Set(["firmware-jobs.look", "firmware-jobs.builds", "firmware-jobs.chip",
   "firmware-jobs.version", "firmware-jobs.backup", "firmware-jobs.erase",
   "firmware-jobs.flashBuild", "firmware-jobs.update", "firmware-jobs.flashFile",
-  "firmware-jobs.restore"]);
+  "firmware-jobs.restore", "firmware-jobs.detect"]);
 
 function flask() {
   const child = spawn("py", ["-3.12", "-m", "tests.workspace.test_wire_firmware_run"], {
@@ -40,7 +40,7 @@ function flask() {
   };
 }
 
-async function jobs(t) {
+async function jobs(t, {viaFiles = 0, loseReceipt = false} = {}) {
   const browser = await chromium.launch({channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
   const app = flask();
@@ -48,9 +48,11 @@ async function jobs(t) {
     await browser.close();
     await app.close();
   });
-  const page = await browser.newPage({serviceWorkers: "block", hasTouch: true, viewport: {width: 1280, height: 900}});
+  const page = await browser.newPage({serviceWorkers: "block", hasTouch: true,
+    viewport: {width: viaFiles || 1280, height: 900}});
   const origin = "https://workspace.invalid";
   const path = "/work/devices/firmware?pane=jobs";
+  const files = "/work/devices/firmware?pane=files";
   const posts = [];
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
@@ -60,7 +62,7 @@ async function jobs(t) {
     const pagePath = url.pathname + url.search;
     const describe = pagePath === "/api/work/describe?page=firmware" && req.method() === "GET";
     if (url.origin !== origin || !(describe || url.pathname.startsWith("/work/assets/") ||
-        [path, "/static/vendor/socket.io.min.js", "/api/work/commands", "/api/work/invoke"]
+        [path, files, "/static/vendor/socket.io.min.js", "/api/work/commands", "/api/work/invoke"]
           .includes(pagePath))) {
       errors.push(url.pathname);
       return route.abort();
@@ -73,12 +75,26 @@ async function jobs(t) {
     if (body && MINE.has(JSON.parse(body).id)) {
       posts.push({event: JSON.parse(body), headers, status: response.status,
         reply: JSON.parse(response.body)});
+      if (posts.at(-1).reply.result?.job === "cyd-detect") {
+        if (loseReceipt) return route.abort();
+        const events = await app.request({panelEnd: true});
+        for (const event of events) await peer.send("42" + JSON.stringify([event.name, ...event.args]));
+        const work = posts.at(-1).reply.result.work;
+        await page.getByLabel("Raw progress").filter({hasText: work}).waitFor({state: "attached"});
+      }
     }
     await route.fulfill(response);
   }, {socket: true});
-  await require("./jobs-peer.cjs")(page, origin, app);
+  const peer = await require("./jobs-peer.cjs")(page, origin, app);
   page.setDefaultNavigationTimeout(90000);
-  await page.goto(origin + path);
+  if (viaFiles) {
+    await page.goto(origin + files);
+    const link = page.getByRole("link", {name: /Detect CYD panel in Jobs/});
+    await link.waitFor();
+    assert.deepEqual(await app.request({asked: true}), []);
+    await link.tap();
+    await page.waitForURL(origin + path);
+  } else await page.goto(origin + path);
   const panel = page.locator(".firmware-jobs").filter({has: page.getByLabel("Board", {exact: true})});
   const board = page.getByLabel("Board", {exact: true});
   await board.locator("option", {hasText: "USB-A"}).waitFor({state: "attached"});
@@ -89,6 +105,85 @@ async function jobs(t) {
 
   return {app, page, posts, errors, board, panel};
 }
+
+for (const width of [390, 1280]) {
+  test("review CYD detection from Files and Jobs with keys and touch at " + width, async t => {
+    const {app, page, board, panel, posts, errors} = await jobs(t, {viaFiles: width});
+    await page.getByText("Progress connected", {exact: true}).first().waitFor();
+    const button = panel.getByRole("button", {name: /^Detect CYD panel · WRITES · ERASES/});
+    assert.ok(await button.isDisabled());
+    await board.selectOption("USB-A");
+    const dialog = page.getByRole("dialog");
+    await button.press("Enter");
+    await dialog.waitFor();
+    await dialog.getByRole("button", {name: "Cancel"}).tap();
+    await panel.getByText("Not started.", {exact: true}).waitFor();
+    assert.deepEqual(await app.request({asked: true}), []);
+    await button.tap();
+    await dialog.waitFor();
+    await dialog.getByRole("button", {name: "Cancel"}).press("Enter");
+    await panel.getByText("Not started.", {exact: true}).waitFor();
+    assert.deepEqual(await app.request({asked: true}), []);
+    await page.keyboard.press("F10");
+    for (const name of ["Tools", "Devices", "Firmware", "Jobs", /^Detect CYD panel/]) {
+      await page.getByRole("menuitem", {name, exact: typeof name === "string"}).press("Enter");
+    }
+    await dialog.waitFor();
+    const review = await dialog.innerText();
+    assert.match(review, /WRITES · ERASES.*USB-A.*marauder.*overwrites.*working firmware.*separately/s);
+    assert.doesNotMatch(review, /private-number/);
+    assert.ok(await dialog.evaluate(node => [node, ...node.querySelectorAll("pre")]
+      .every(part => part.scrollWidth <= part.clientWidth && part.scrollHeight <= part.clientHeight)));
+    assert.doesNotMatch(review, /[0-9a-f]{64}/);
+    const proof = process.env.CYD_PROOF;
+    if (proof) await page.screenshot({path: proof + "/review-" + width + ".png"});
+    await app.request({panelError: true});
+    const confirm = dialog.getByRole("button", {name: "Confirm"});
+    if (width === 390) await confirm.tap();
+    else await confirm.press("Enter");
+    const state = page.getByRole("status").filter({hasText: /Detection failed.*Firmware change unknown/});
+    await state.waitFor();
+    assert.deepEqual(await app.request({asked: true}), [["detect", "USB-A"]]);
+    const calls = posts.filter(post => post.event.id === "firmware-jobs.detect");
+    assert.deepEqual(calls.map(post => post.status), [428, 428, 428, 200]);
+    assert.deepEqual(calls.at(-1).event.request, calls.at(-2).event.request);
+    assert.equal(calls.at(-1).event.request.board, posts[0].reply.result.boards[0].panelId);
+    assert.equal(await page.getByLabel("Job ID", {exact: true}).inputValue(), calls.at(-1).reply.result.work);
+    assert.equal(await page.getByLabel("Job port").inputValue(), "USB-A");
+    assert.ok(await page.getByRole("button", {name: /Request safe stop/}).isDisabled());
+    assert.ok(await state.evaluate(node => node.scrollWidth <= node.clientWidth));
+    assert.deepEqual(errors, []);
+    await state.evaluate(node => node.scrollIntoView({block: "center"}));
+    if (proof) await page.screenshot({path: proof + "/uncertain-" + width + ".png"});
+    await page.getByRole("button", {name: "Choose firmware manually"}).tap();
+    assert.ok(await panel.getByLabel("Firmware", {exact: true}).evaluate(el => el === document.activeElement));
+    assert.deepEqual(await app.request({asked: true}), [["detect", "USB-A"]]);
+  });
+}
+
+test("no automatic retry when the CYD start reply is lost", async t => {
+  const {app, page, board, panel, posts, errors} = await jobs(t, {loseReceipt: true});
+  await board.selectOption("USB-A");
+  const detect = panel.getByRole("button", {name: /^Detect CYD panel/});
+  await detect.click();
+  const review = page.getByRole("dialog");
+  await review.waitFor();
+  await board.selectOption("USB-B", {force: true});
+  await review.waitFor({state: "hidden"});
+  assert.deepEqual(await app.request({asked: true}), []);
+  const label = page.getByLabel("Backup label (optional)");
+  await label.fill("Before update");
+  await detect.click();
+  await review.getByRole("button", {name: "Confirm"}).click();
+  await panel.getByText(/No receipt.*Firmware change unknown/).waitFor();
+  assert.equal(await label.inputValue(), "");
+  await app.request({panelEnd: true});
+  assert.deepEqual(await app.request({asked: true}), [["detect", "USB-B"]]);
+  assert.deepEqual(posts.filter(post => post.event.id === "firmware-jobs.detect")
+    .map(post => post.status), [428, 428, 200]);
+  assert.equal(await detect.isDisabled(), true);
+  assert.deepEqual(errors, []);
+});
 
 test("choose a board and a build, read the board, and start a reviewed flash that shows in the job list", async t => {
   const {app, page, posts, errors, board, panel} = await jobs(t);

@@ -17,6 +17,11 @@ test('Firmware owns the jobs pane and every write requires operator review', () 
   assert.equal(manifest.slug, 'firmware-jobs');
   assert.equal(manifest.page, 'firmware');
   const registry = createRegistry(snapshot, catalog);
+  const detect = commands.find(c => c.id === 'firmware-jobs.detect');
+  assert.deepEqual(detect.requestSchema, { port: 'string', board: 'string' });
+  assert.deepEqual(detect.dangerClass, ['WRITES', 'ERASES']);
+  assert.equal(detect.label, 'Detect CYD panel');
+  assert.deepEqual(commands.find(c => c.id === 'firmware-jobs.chip').dangerClass, ['READ']);
   for (const name of ['queue', 'retry', 'detect', 'erase', 'backup', 'provision']) {
     const command = registry.commands.find(c => c.id === 'firmware-jobs.' + name);
     assert.equal(command.confirmation, 'required');
@@ -253,7 +258,7 @@ test('offline shell reviews, keyboard, ordered queue, interrupted progress and o
       assert.equal(await page.evaluate(() => document.activeElement.textContent), 'STOP ALL');
       await page.keyboard.press('Escape');
       assert.ok(await button(/^Erase Flash/).evaluate(b => b.matches(':focus-visible')));
-      await button(/^Detect board/).click();
+      await button(/^Detect CYD panel/).click();
       assert.match(await dialog.innerText(), /overwrites/);
       await dialog.getByText('STOP ALL').click();
       assert.equal(await page.evaluate(() => stops), 1);
@@ -326,7 +331,7 @@ test('offline shell reviews, keyboard, ordered queue, interrupted progress and o
       assert.ok(await button(/^Flash queue/).isDisabled());
       assert.equal((await calls()).length, 6);
       await pane.getByRole('combobox', { name: 'Port', exact: true }).selectOption('USB A');
-      for (const name of [/^Erase Flash/, /^Detect board/, /^Backup/]) {
+      for (const name of [/^Erase Flash/, /^Detect CYD panel/, /^Backup/]) {
         if (name.test('Backup')) await pane.getByLabel('Backup label').fill('Before update');
         await button(name).click();
         await accept();

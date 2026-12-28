@@ -22,13 +22,13 @@
       "outputs": [{"type": "firmware-job", "redact": ["path", "serial_number"]}]
     },
     {
-      "id": "firmware-jobs.detect", "label": "Detect board (CYD)", "page": "firmware",
-      "menuPath": ["Tools", "Devices", "Firmware", "Jobs", "Detect board (CYD)"], "shortcut": null,
+      "id": "firmware-jobs.detect", "label": "Detect CYD panel", "page": "firmware",
+      "menuPath": ["Tools", "Devices", "Firmware", "Jobs", "Detect CYD panel"], "shortcut": null,
       "dangerClass": ["WRITES","ERASES"], "qualifiers": [], "prerequisites": [],
       "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
       "context": ["document"], "handler": "firmware-jobs.detect",
-      "requestSchema": {"port":"string"}, "confirmation": "required",
-      "outputs": [{"type": "firmware-job", "redact": ["path", "serial_number"]}]
+      "requestSchema": {"port":"string", "board":"string"}, "confirmation": "required",
+      "outputs": [{"type": "firmware-job", "redact": ["path", "serial_number", "board"]}]
     },
     {
       "id": "firmware-jobs.backup", "label": "Backup", "page": "firmware",

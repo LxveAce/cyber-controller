@@ -15,7 +15,7 @@ const commands = [...manifest.commands, ...hosts.commands];
 const catalog = {
   pages: ['firmware', 'inventory'], handlers: commands.map(c => c.handler),
   roles: ['operator', 'viewer'], contexts: ['document', 'filePath', 'folderPath', 'savePath', 'tray'],
-  capabilities: [],
+  capabilities: ['fixture'],
 };
 const snapshot = { version: 1, revision: 'sample', commands, disabled: {} };
 
@@ -24,8 +24,11 @@ test('Firmware owns the files pane and the registry protects every consequential
   assert.equal(router.resolve('/work/devices/firmware?pane=files').fallback, undefined);
   const registry = createRegistry(snapshot, catalog);
   const current = { documentId: 'files', revision: 2, context: 'document', role: 'operator',
-    host: 'browser', capabilities: {} };
+    host: 'browser', capabilities: { fixture: true } };
   assert.equal(manifest.commands.length, 5);
+  assert.match(registry.reason('firmware-files.detect', { ...current, capabilities: {} }),
+    /Detect the CYD panel in Firmware jobs/);
+  assert.ok(!require('./declared_items.json').commands.some(c => c.id === 'firmware-files.detect'));
   for (const item of manifest.commands) {
     assert.equal(item.page, 'firmware');
     const event = { documentId: 'files', revision: 2, registryRevision: 'sample', id: item.id,
@@ -76,7 +79,8 @@ async function mountSample({ snapshot, catalog }) {
   const device = { id: 'board-a', port: 'USB A', label: 'Test board A', connected: true };
   const sample = {
     documentId: 'files', revision: 1, connected: true, localOnly: true, madeHere: true,
-    fixture: true, role: 'operator', host: 'qtwebengine', devices: [device], currentDevice: device.id,
+    fixture: true, capabilities: { fixture: true }, role: 'operator', host: 'qtwebengine',
+    devices: [device], currentDevice: device.id,
     registry: CCCommandRegistry.createRegistry(snapshot, catalog), session: 'Offline sample',
     page: 'Firmware', breadcrumb: 'Devices / Firmware · Files', jobs: [], recordings: 0, warnings: 0,
     safety: null,

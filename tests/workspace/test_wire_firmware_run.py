@@ -42,6 +42,8 @@ from tests.job_events import local_events
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, OfflineField, bootstrap, sign_in
 
 PAGE = "/work/devices/firmware?pane=jobs"
+FILES = "/work/devices/firmware?pane=files"
+DETECT = "firmware-jobs.detect"
 MARAUDER = "ESP32 Marauder"
 STARTS = [run.BACKUP, run.ERASE, run.FLASH, run.UPDATE, run.FILE, run.RESTORE]
 
@@ -54,6 +56,7 @@ class Engine(FlashEngine):
         super().__init__(**kwargs)
         self.asked = []
         self.hold = None
+        self.panel_error = False
         # Set by a test: runs on the work's thread before the work holds its port.
         self.before = None
         self.saved = threading.Event()
@@ -122,6 +125,8 @@ class Engine(FlashEngine):
 
         def probe(port, **_how):
             self.asked.append(("detect", port))
+            if self.panel_error:
+                raise OSError("simulated missing response")
             return CydResult(responded=True)
         with patch("src.core.cyd_detect.detect_cyd", probe):
             return super().detect_cyd(port, **how)
@@ -273,6 +278,132 @@ def finished(desk):
     desk.app.extensions["cc_begin_close"]()
     desk.app.extensions["cc_finish_close"]()
     return desk.engine.asked
+
+
+@pytest.mark.parametrize("page, command", [(FILES, "firmware-files.detect"), (PAGE, DETECT)])
+def test_no_disabled_panel_detection_in_either_menu(page, command):
+    with desktop() as desk:
+        boot = bootstrap(desk.client, page)[1]
+        menu = desk.client.get(COMMANDS, headers={"X-Workspace-Document": boot["documentId"]}).json
+        assert command not in menu["disabled"], menu["disabled"].get(command)
+        ids = {item["id"] for item in menu["commands"]}
+        assert (command in ids) == (page == PAGE)
+        assert finished(desk) == []
+
+
+def panel_request(desk):
+    row = ask(desk, run.LOOK)().json["result"]["boards"][0]
+    return dict(port=row["port"], board=row["panelId"])
+
+
+def test_only_the_confirmed_panel_review_starts_detection_once():
+    with desktop() as desk:
+        desk.manager.get_device("USB-A").name = "Bench display\n\u202e" + "x" * 120
+        request = panel_request(desk)
+        post = ask(desk, DETECT, **request)
+        assert post(headers={}).status_code == 403
+        assert post(request={"port": "USB-A"}).status_code == 409
+        for wrong in (dict(board="Bench display"), dict(port="USB-B")):
+            assert post(request=request | wrong).status_code in (403, 409)
+        erase = ask(desk, run.ERASE, port="USB-A")
+        assert post(erase().json["decision"]).status_code == 403
+        assert erase(post().json["decision"]).status_code == 403
+        review = post()
+        assert review.status_code == 428
+        words = review.json["consequences"]
+        for phrase in ("Write or change", "Erase data", "Bench display", "USB-A", "marauder",
+                       "overwrites", "working firmware", "separately", "Keep the board connected"):
+            assert phrase in words
+        assert "private-number" not in words and "\u202e" not in words and "x" * 65 not in words
+        assert post(headers=desk.headers | {
+            "X-Workspace-Decision": review.json["decision"]}).status_code == 403
+        assert desk.engine.asked == []
+        decision = post().json["decision"]
+        sent = post(decision)
+        assert sent.status_code == 200, sent.json
+        started = sent.json["result"]
+        assert started["job"] == "cyd-detect" and started["port"] == "USB-A"
+        assert started["kind"] == "firmware-start" and len(started["work"]) == 8
+        assert post(decision).status_code == 403
+        assert finished(desk) == [("detect", "USB-A")]
+        end, = [data for name, data in desk.events if name == "cyd_progress" and data["done"]]
+        assert end["work"] == started["work"] and end["status"] == "not_cyd"
+        assert end["firmware_changed"] is True
+
+
+def test_panel_review_is_local_and_requires_the_same_operator_and_document():
+    with desktop() as desk:
+        assert desk.app.test_client().post(INVOKE, json={}).status_code == 401
+        request = panel_request(desk)
+        post = ask(desk, DETECT, **request)
+        field = desk.app.extensions["cc_field"]
+        for header in ("X-Forwarded-For", "Forwarded", "X-Real-IP", "X-Forwarded-Host"):
+            assert post(post().json["decision"], headers=desk.headers | {
+                header: "127.0.0.1"}).status_code == 403
+        for blocked in (patch.object(field, "local_only", False),
+                        patch.object(field, "behind_proxy", True),
+                        patch.dict(desk.client.environ_base, REMOTE_ADDR="192.0.2.3"),
+                        patch("src.ui.web.gate_api.state", return_value={"locked": True})):
+            decision = post().json["decision"]
+            with blocked:
+                assert post(decision).status_code == 403
+        decision = post().json["decision"]
+        with patch.object(field, "limited", return_value=True):
+            assert post(decision).status_code == 429
+        decision = post().json["decision"]
+        assert post(decision, headers={"X-CSRF-Token": "wrong"}).status_code == 403
+        other = bootstrap(desk.client, PAGE)[1]
+        assert ask(desk, DETECT, boot=other, **request)(post().json["decision"]).status_code == 403
+        decision = post().json["decision"]
+        desk.manager.add_device(Device("USB-C"))
+        assert post(decision).status_code == 409
+        assert finished(desk) == []
+
+
+def test_a_panel_request_cannot_leave_its_board_or_use_a_stale_list():
+    with desktop() as desk:
+        request = panel_request(desk)
+        other = shown(desk)["USB-B"]
+        only = bootstrap(desk.client, PAGE + "&device=" + other)[1]
+        assert ask(desk, DETECT, boot=only, **request)().status_code == 403
+        desk.manager.get_device(request["port"]).serial_number = "replaced"
+        assert ask(desk, DETECT, **request)().status_code == 409
+        assert finished(desk) == []
+
+
+@pytest.mark.parametrize("change", ["vid", "pid", "serial_number", "generation", "connection",
+                                   "ambiguous", "at handoff", "before reservation"])
+def test_panel_selection_must_still_identify_one_board(change):
+    with desktop() as desk:
+        manager = desk.manager
+        port = "USB-A"
+        connect(desk)
+        post = ask(desk, DETECT, **panel_request(desk))
+        decision = post().json["decision"]
+        if change == "generation":
+            manager.add_device(replace(manager.get_device(port)))
+        elif change == "connection":
+            connect(desk)
+        elif change == "at handoff":
+            changed_at_the_route(desk, "api_detect_cyd", lambda: another_board_on(desk))
+        elif change == "before reservation":
+            desk.engine.before = lambda: another_board_on(desk)
+        elif change == "ambiguous":
+            rows = manager.list_devices()
+            manager.list_devices = lambda: rows + [rows[0]]
+            desk.boot = bootstrap(desk.client, PAGE)[1]
+            assert ask(desk, DETECT, **panel_request(desk))().status_code in (403, 409)
+        else:
+            setattr(manager.get_device(port), change, "replacement")
+        sent = post(decision)
+        if change == "before reservation":
+            assert sent.status_code == 200
+        else:
+            assert sent.status_code in (403, 409), sent.json
+        assert finished(desk) == []
+        if change == "before reservation":
+            end, = [data for name, data in desk.events if name == "cyd_progress" and data["done"]]
+            assert end["firmware_changed"] is False and end["status"] == "unknown"
 
 
 def test_production_binds_each_start_reviewed_with_the_app_classes():
@@ -920,7 +1051,8 @@ def test_the_board_list_still_says_whether_a_board_is_connected():
 def exchange(desk, data):
     path = data["path"]
     assert path.startswith("/work/assets/") or path in (
-        PAGE, COMMANDS, INVOKE, "/static/vendor/socket.io.min.js", "/api/work/describe?page=firmware")
+        PAGE, FILES, COMMANDS, INVOKE, "/static/vendor/socket.io.min.js",
+        "/api/work/describe?page=firmware")
     if path == INVOKE:
         response = desk.client.post(path, headers=data["headers"], data=data["body"])
     else:
@@ -947,6 +1079,15 @@ def browser():
         kept_backup()
         kept_file()
         desk.engine.hold = threading.Event()
+        ended = threading.Event()
+        emit = desk.io.emit
+
+        def watch(name, payload=None, **how):
+            emit(name, payload, **how)
+            if name == "cyd_progress" and payload.get("done"):
+                ended.set()
+
+        desk.io.emit = watch
         peer = None
         for line in sys.stdin:
             data = json.loads(line)
@@ -957,6 +1098,12 @@ def browser():
             elif "waitForBackup" in data:
                 desk.engine.hold.set()
                 result = desk.engine.saved.wait(10)
+            elif "panelError" in data:
+                desk.engine.panel_error = data["panelError"]
+                result = {}
+            elif "panelEnd" in data:
+                assert ended.wait(10)
+                result = [e for e in peer.get_received() if e["name"] == "cyd_progress"]
             elif "release" in data:
                 desk.engine.hold.set()
                 finished(desk)

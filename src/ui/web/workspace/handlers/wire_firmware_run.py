@@ -1,14 +1,4 @@
-"""Start firmware work on a board from Devices / Firmware / Jobs through the app's own routes.
-
-Every start posts the request the Firmware card of the existing pages posts, to ``/api/flash``,
-``/api/flash-file``, ``/api/backup``, ``/api/restore`` or ``/api/erase``. The checks, refusals,
-consent words, activity log lines, work tracking and progress events stay exactly as those
-routes make them, and the job shows in the job list beside this panel with its Stop.
-
-The review of each start is bound to the board, and to the build, the kept file or the backup
-with its hash. Between the confirmation and the start the handler looks again, and a choice that
-changed meanwhile is refused before the route is asked.
-"""
+"""Bind firmware reviews to the selected board and recheck before calling the existing views."""
 
 import hashlib
 import json
@@ -19,7 +9,9 @@ from flask import abort, current_app, make_response
 
 from src.core import backup as flash_backups
 from src.core import firmware_files, flash_backends, flash_badges, flash_core
+from src.core.cyd_detect import VARIANT_LABELS
 from src.core.device_manager import usb_identity
+from src.core.port_arbitration import canonical_port
 from src.protocols import resolve_protocol_name
 
 from ..kit.dispatch import fixed_view
@@ -29,6 +21,7 @@ LOOK = "firmware-jobs.look"
 BUILDS = "firmware-jobs.builds"
 CHIP = "firmware-jobs.chip"
 VERSION = "firmware-jobs.version"
+DETECT = "firmware-jobs.detect"
 BACKUP = "firmware-jobs.backup"
 ERASE = "firmware-jobs.erase"
 FLASH = "firmware-jobs.flashBuild"
@@ -154,12 +147,23 @@ def bind(services):
     def reading_id(port, reading=None):
         return current_app.extensions["cc_version_reading_id"](port, reading)
 
+    def panel_id(port, identity):
+        # A reconnect can keep both the registered board and its USB details.
+        bound = devices().bind(port)
+        link = None
+        if bound:
+            link = (id(bound.conn), bound.epoch, bound.wire.opened_at if bound.wire else None)
+        return _digest([identity, link])
+
     def boards(call):
         found = []
         for device in devices().list_devices():
             ids = services.subjects(replace(call, request={"port": device.port}))
             if ids:
+                identity = firmware_target(device.port, devices().generation(device.port),
+                                           usb_identity(device))
                 found.append(dict(id=ids[0], port=device.port, firmware=_firmware(device),
+                                  panelId=panel_id(device.port, identity),
                                   connected=bool(device.connected),
                                   readingId=reading_id(device.port)))
         return found
@@ -183,12 +187,22 @@ def bind(services):
             _refuse(CHANGED, 409)
         return firmware_target(port, choice.generation, usb_identity(device))
 
-    def reviewed(call):
+    def reviewed(call, target=selected):
         port, row = read_board_id(call)
-        identity = selected(call)
+        identity = target(call)
         if row not in call.subjects or identity not in call.subjects:
             _refuse(CHANGED, 409)
         return port, identity
+
+    def panel_target(call):
+        port = call.request["port"]
+        key = canonical_port(port)
+        if sum(canonical_port(d.port) == key for d in devices().list_devices()) != 1:
+            _refuse(CHOOSE_BOARD, 409)
+        identity = selected(call)
+        if call.request["board"] != panel_id(port, identity):
+            _refuse("The board or its connection changed. Reload boards and choose again.", 409)
+        return identity
 
     def rows():
         status, data = _read("api_firmware_list", "/api/firmware-list")
@@ -316,7 +330,7 @@ def bind(services):
         backups_why = None if backups is not None else _said(data, "Backups unavailable.")
         update = [row["name"] for row in listing or () if row["id"] == MARAUDER
                   and not row["portless"]]
-        return dict(kind="firmware-look", boards=boards(call), firmware=listing,
+        return dict(kind="firmware-look", boards=boards(call), panels=VARIANT_LABELS, firmware=listing,
                     firmwareWhy=None if listing is not None else "The firmware list could not "
                     "be read.", files=files, filesWhy=files_why, backups=backups,
                     backupsWhy=backups_why, update=update[0] if update else None,
@@ -389,6 +403,12 @@ def bind(services):
                                              {"port": port, "board": identity,
                                               "confirm": True}))
 
+    def detect(call):
+        port, identity = reviewed(call, panel_target)
+        data = _post("api_detect_cyd", "/api/board/cyd",
+                     {"port": port, "board": identity, "confirm": True})
+        return dict(_started("cyd-detect", port, data), deviceId=call.subjects[0])
+
     def flash(call):
         port, identity = reviewed(call)
         unchanged(call, build(call))
@@ -447,6 +467,19 @@ def bind(services):
         words.append("This overwrites the device firmware and cannot be undone mid-write.")
         return " ".join(word for word in words if word)
 
+    def panel_words(call):
+        def label(text):
+            return "".join(c if c.isprintable() else " " for c in text[:64]).strip()
+
+        port, device = board(call)
+        name = "Board" if device.name == f"Device@{port}" else label(device.name) or "Board"
+        known = label(_firmware(device)) or "unknown firmware"
+        return (f"{name} on {port}, known to the app as {known}.\n\n"
+                "CYD screen detection overwrites this board's firmware with a display probe. "
+                "You must install working firmware again separately. "
+                "Keep the board connected until the final result. An interrupted write can "
+                "leave the board unable to boot.")
+
     def update_words(call):
         danger = _danger(marauder())
         return (f"Update Marauder on the board to build "
@@ -500,7 +533,15 @@ def bind(services):
         row_of(call.request["profile"])
         return {"READ"}, set()
 
+    def panel_class(call):
+        if call.access.capabilities.get("local") and flash_core.valid_sha256(call.request["board"]):
+            return {"WRITES", "ERASES"}, set()
+        return set(), set()
+
     builds.classify = builds_class
+    detect.classify = panel_class
+    detect.subjects = lambda call: (panel_target(call),)
+    detect.review = panel_words
     backup.classify = backup_class
     backup.classification_error = "Use up to 80 printable characters for the backup label."
     backup.review = notes(lambda call: (
@@ -516,5 +557,5 @@ def bind(services):
     flash_file.subjects = lambda call: (selected(call), file_target(call))
     restore.review = notes(restore_words)
     restore.subjects = lambda call: (selected(call), backup_target(call))
-    return {LOOK: look, BUILDS: builds, CHIP: chip, VERSION: version, BACKUP: backup,
+    return {LOOK: look, BUILDS: builds, CHIP: chip, VERSION: version, DETECT: detect, BACKUP: backup,
             ERASE: erase, FLASH: flash, UPDATE: update, FILE: flash_file, RESTORE: restore}

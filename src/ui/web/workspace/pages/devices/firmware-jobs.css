@@ -119,6 +119,12 @@
   white-space: pre-wrap;
 }
 
+body:has(.firmware-jobs) > dialog > pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
 @media (max-width: 980px) {
   .firmware-jobs .fj-split { grid-template-columns: minmax(0, 1fr); }
 }

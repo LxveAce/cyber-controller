@@ -548,7 +548,8 @@
           if (key === 'backup') fields.label = backupLabel.value.trim().replace(/\s+/g, ' ');
           const request = { ...fields, ...(board ? { board } : {}) };
           if (key !== 'backup') request.confirm = true;
-          return { request: fields, board, plans: [{ kind: key, request }] };
+          const target = key === 'detect' ? { port: portName, board } : fields;
+          return { request: target, board, plans: [{ kind: key, request }] };
         }
         case 'chip': case 'provision': return { request: { port: portName } };
         case 'up': case 'down': return { request: { index } };

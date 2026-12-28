@@ -185,7 +185,8 @@ test("review current work and request one safe stop through the mounted Jobs pan
     ["flash_progress", {wrote: true, message: "/private-path/abcd1234"}, unknown],
     ["flash_busy", {}, "Busy. This job did not start."],
     ["backup_progress", {success: true, message: "private-name"}, "Backup saved."],
-    ["cyd_progress", {message: "Panel identified."}, "Panel identified."],
+    ["cyd_progress", {message: "Panel identified."},
+      "Panel identification is inconclusive. Firmware change unknown. Choose the panel manually."],
   ];
   const key = i => (0xabc00000 + i).toString(16);
   for (const [i, [channel, data]] of results.entries()) {
@@ -216,7 +217,7 @@ test("review current work and request one safe stop through the mounted Jobs pan
   await events.filter({hasText: /"timestamp":125}}$/}).waitFor();
   assert.doesNotMatch(await state.textContent(), /The tool/);
   await work.fill(key(results.length - 1));
-  assert.equal(await state.textContent(), "Panel identified.");
+  assert.equal(await state.textContent(), results.at(-1)[2]);
   await peer.close();
   await page.getByText(/Progress lost/).first().waitFor();
   await hint.first().waitFor();
@@ -241,6 +242,72 @@ test("review current work and request one safe stop through the mounted Jobs pan
   assert.equal(await report.count(), 0);
   assert.equal(posts.length, 3);
   assert.equal((await app.request({counts: true})).cancel, 1);
+  assert.deepEqual(errors, []);
+});
+
+test("CYD progress belongs to the reviewed job even without a final report", async t => {
+  const {page, peer, jobs, events, errors, app, posts, report} = await openJobs(t);
+  const state = jobs.locator(".fj-notice");
+  const stop = jobs.getByRole("button", {name: /Request safe stop/});
+  const port = "USB-B";
+  const work = "bead0001";
+  const send = (data, event = "cyd_progress") =>
+    peer.send("42" + JSON.stringify([event, {port, work, done: true, ...data}]));
+  const snapshot = posts[0].reply.result;
+  snapshot.ports[1].jobs = [{kind: "cyd-detect", phase: "writing", consequence: "Firmware changes"}];
+  await page.evaluate(snapshot => {
+    const root = document.querySelector("#document");
+    root.dispatchEvent(new CustomEvent("result", {detail: snapshot}));
+  }, snapshot);
+  assert.match(await report.textContent(), /cyd-detect · writing · WRITES · ERASES/);
+  await page.evaluate(detail => document.querySelector("#document").dispatchEvent(
+    new CustomEvent("result", {detail})), {
+    kind: "firmware-start", job: "cyd-detect", port, work, deviceId: snapshot.ports[1].id
+  });
+  await state.filter({hasText: /No final result.*Firmware change unknown/}).waitFor();
+  assert.ok(await stop.isDisabled());
+  await send({work: "bead0002", status: "not_cyd", firmware_changed: true});
+  await send({port: "USB-A", status: "not_cyd", firmware_changed: true});
+  await send({success: true}, "backup_progress");
+  await send({done: false, percent: 42});
+  await events.filter({hasText: /"percent":42/}).waitFor({state: "attached"});
+  assert.match(await state.textContent(), /Detecting.*Firmware change unknown/);
+  assert.ok(await stop.isDisabled());
+  await peer.close();
+  await page.getByText(/Progress lost/).first().waitFor();
+  assert.match(await state.textContent(), /No final result.*Firmware change unknown/);
+  const changes = [[true, /Firmware changed.*working firmware/],
+    [false, /Firmware did not change/], [undefined, /Firmware change unknown/]];
+  const outcomes = [
+    [{status: "cyd", variant: "cyd_2432S028"}, /ILI9341/],
+    [{status: "not_cyd"}, /no CYD display/],
+    [{status: "unknown"}, /inconclusive/],
+    [{status: "unknown", message: "Port busy. Detection did not start."}, /Port busy/],
+    [{status: "unknown", message: "Detection failed. The firmware state is unknown; check the board before retrying."}, /Detection failed/],
+    [{status: "cyd", variant: "private-variant"}, /inconclusive/]
+  ];
+  let n = 0;
+  const input = page.getByLabel("Job ID", {exact: true});
+  for (const [data, summary] of outcomes) for (const [firmware_changed, effect] of changes) {
+    const key = (0xdeed0000 + n++).toString(16);
+    await send({...data, firmware_changed, work: key, label: "private-label"});
+    await events.filter({hasText: key}).waitFor({state: "attached"});
+    await input.fill(key);
+    const text = await state.textContent();
+    assert.match(text, summary);
+    assert.match(text, effect);
+    assert.doesNotMatch(text, /private/);
+    assert.ok(await stop.isDisabled());
+  }
+  await input.fill(work);
+  await send({status: "not_cyd", firmware_changed: false});
+  await state.filter({hasText: /no CYD display.*Firmware did not change/}).waitFor();
+  await send({status: "cyd", variant: "cyd_2432S028", firmware_changed: true});
+  for (const event of await app.request({burst: true})) peer.send("42" + JSON.stringify([event.name, ...event.args]));
+  await events.filter({hasText: /"timestamp":125}}$/}).waitFor({state: "attached"});
+  assert.match(await state.textContent(), /no CYD display.*Firmware did not change/);
+  assert.ok(await stop.isDisabled());
+  assert.equal((await app.request({counts: true})).cancel, 0);
   assert.deepEqual(errors, []);
 });
 
