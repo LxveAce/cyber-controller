@@ -368,6 +368,70 @@ def test_a_second_password_while_the_first_is_answered_is_not_sent(desk):
     assert answers[0].state == "done" and conn.written == ["unlock first\n"]
 
 
+def older(desk, password, port="COM7"):
+    """An unlock from an older page, which reviews nothing."""
+    with desk.client.session_transaction() as kept:
+        token = kept["csrf"]
+    return desk.client.post("/api/device/gate-unlock", json={"port": port, "password": password},
+                            headers={"X-CSRF-Token": token})
+
+
+def before_the_route(desk, change):
+    """Run *change* after the last look of the command and before its password is written."""
+    ask = board_gate._ask
+
+    def late(*args, **kwargs):
+        change()
+        return ask(*args, **kwargs)
+    return patch.object(board_gate, "_ask", late)
+
+
+def test_an_older_page_that_used_a_try_ends_the_review_at_the_write(desk):
+    conn = desk.plug(max_attempts=2)
+    page = desk.page()
+    offer = row(page)["unlock"]
+    with before_the_route(desk, lambda: older(desk, "older")):
+        late = page.send(offer, password="wrong too")
+    assert late.state == "refused" and "Nothing was sent" in late.reason, late
+    assert conn.written == ["unlock older\n"] and not conn.board.erased
+
+
+def test_a_board_plugged_in_again_gets_no_password_at_the_write(desk):
+    desk.plug()
+    page = desk.page()
+    offer = row(page)["unlock"]
+    with before_the_route(desk, desk.replug):
+        late = page.send(offer, password="wrong")
+    assert late.state == "refused" and "Nothing was sent" in late.reason, late
+    assert desk.ports["COM7"].written == []
+
+
+def test_a_password_of_an_older_page_that_is_still_answered_holds_this_one_back(desk):
+    conn = desk.plug(max_attempts=2)
+    page = desk.page()
+    offer = row(page)["unlock"]
+    held, go, write = threading.Event(), threading.Event(), conn.write
+
+    def slow(text):
+        held.set()
+        assert go.wait(10)
+        write(text)
+    conn.write = slow
+    thread = threading.Thread(target=lambda: desk.manager.unlock_gate("COM7", "older"))
+    thread.start()
+    try:
+        assert held.wait(10)
+        timer = threading.Timer(1, go.set)      # so that a wrong build ends too
+        timer.start()
+        late = page.send(offer, password="wrong")
+    finally:
+        go.set()
+        thread.join(10)
+    assert (late.state, late.reason) == (
+        "refused", "COM7 is still answering an earlier password. This one was not sent.")
+    assert conn.written == ["unlock older\n"] and not conn.board.erased
+
+
 def test_a_page_opened_on_one_board_reaches_no_other(desk):
     desk.plug("COM7")
     other = desk.plug("COM8")
@@ -439,6 +503,13 @@ def test_an_unlock_whose_route_fails_is_not_known(desk):
     assert done.state == "unknown" and "hunter2" not in done.reason
 
 
+class Echo(Gate):
+    """Prints back what it is sent, as a cable or a terminal firmware may."""
+
+    def write(self, data, now):
+        return [Printed(now, data.decode().strip())] + super().write(data, now)
+
+
 WORDS = ("20characters-marker-", "a", "password")
 
 
@@ -471,19 +542,12 @@ def everything(desk, page, caplog, password):
                              for entry in page.unseen()], default=str))
     texts.append(json.dumps(desk.audited, default=str))
     texts += [record.getMessage() for record in caplog.records]
-    # Random names and the clock, which no password decides.
-    return [re.sub(r"nonce-[^']+|\b\d{10}\.\d+", "...", text.replace(page.document, "the page"))
+    # Random names, the clock and the count of connections, which no password decides.
+    return [re.sub(r"nonce-[^']+|\b\d{10}\.\d+|(?<=gate)\W+\(\d+", "...", text.replace(page.document, "the page"))
             for text in texts]
 
 
 def run_marker(caplog, password):
-    class Echo(Gate):
-        """Prints back what it is sent, as a cable or a terminal firmware may."""
-
-        def write(self, data, now):
-            from tests.support.sim_gate import Printed
-            return [Printed(now, data.decode().strip())] + super().write(data, now)
-
     log = diagnostics.install_ring_handler(level=logging.DEBUG)
     log.clear()
     with station() as desk, caplog.at_level(logging.DEBUG):

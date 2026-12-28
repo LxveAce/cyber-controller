@@ -4063,6 +4063,8 @@ def create_app(
         A write that began and then failed, or a whole line whose answer the app failed to read,
         is ``unknown``, 502: the gate may have counted it, and the safety state says so for the
         port, as the device manager keeps it, until the board answers an unlock of it.
+        A caller that showed a person the gate sends its ``reviewed`` standing: once the gate is
+        no longer as it was then, nothing is sent, 409.
         An unlock the board does not answer is ``no-answer``, and the safety state says it too
         once its connection ends before the board has answered."""
         if not cmd_limiter.allow(_client_ip()):
@@ -4074,6 +4076,9 @@ def create_app(
             return jsonify({"error": "port and password are required"}), 400
         if len(password) > _MAX_COMMAND_LEN:
             return jsonify({"error": "password too long"}), 400
+        reviewed = data.get("reviewed")
+        if reviewed is not None and not isinstance(reviewed, str):
+            return jsonify({"error": "reviewed must be text"}), 400
         if not _known_port(port):
             return jsonify({"error": f"Unknown/unregistered port: {port}"}), 400
         if flash_engine.is_port_busy(port):
@@ -4082,7 +4087,7 @@ def create_app(
         from src.core.deadman_auth import UNLOCKED
 
         try:
-            answer = device_manager.unlock_gate(port, password)
+            answer = device_manager.unlock_gate(port, password, reviewed=reviewed)
         except SendRefused as refusal:
             return jsonify({"error": str(refusal)}), 409
         except UnlockMayHaveCounted as broke:

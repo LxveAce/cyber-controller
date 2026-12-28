@@ -309,6 +309,18 @@ class GateWatch:
             return self._await_link_prompt
 
     @property
+    def unlocking(self) -> bool:
+        """Whether a password is on its way to this board or its answer is still awaited."""
+        return self._one_unlock.locked()
+
+    @property
+    def standing(self) -> tuple:
+        """What a person weighs before an unlock, read at one moment."""
+        with self._changed:
+            return (self.gatings, self.attempts_left, self.erase_asked, self.relay, self.doubt,
+                    self._mask_failed, self._await_link_prompt)
+
+    @property
     def password_sent(self) -> bool:
         """Whether a password went out on this connection. It is masked in what the board
         prints since."""

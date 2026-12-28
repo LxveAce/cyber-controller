@@ -385,6 +385,20 @@ def test_a_gate_known_from_a_refusal_alone_is_not_said_to_be_away(plug):
     assert conn.written == [] and conn.board.attempts_spent == 1
 
 
+def test_an_unlock_goes_only_to_the_gate_it_was_reviewed_on(plug):
+    manager, conn, _behind = plug("hunter2", max_attempts=9)
+    reviewed = manager.gate_standing("SIM1")
+    assert manager.unlock_gate("SIM1", "one", timeout=0.2, settle=0, reviewed=reviewed) == REFUSED
+
+    for change in (lambda: None, lambda: conn.typed(b"two\n"), conn.power_on):
+        change()
+        with pytest.raises(SendRefused, match="changed after it was reviewed. Nothing was sent."):
+            manager.unlock_gate("SIM1", "hunter2", timeout=0.2, settle=0, reviewed=reviewed)
+    assert conn.written == ["unlock one\n"]
+    now = manager.gate_standing("SIM1")
+    assert manager.unlock_gate("SIM1", "hunter2", timeout=0.2, settle=0, reviewed=now) == UNLOCKED
+
+
 def test_a_wipe_typed_in_the_terminal_before_the_gate_was_known_stops_at_the_question(plug):
     # The board booted before the port opened, so the app never saw the prompt and the port is
     # not gated. A person can type anything into it.

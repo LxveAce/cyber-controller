@@ -10,9 +10,8 @@ import hashlib
 import json
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import Enum
-from threading import Lock
 from typing import Annotated, Literal
 
 from flask import current_app
@@ -147,34 +146,6 @@ class Boards:
 @dataclass(frozen=True)
 class Said:
     words: Annotated[str, Shown(hidden=True)]
-
-
-@dataclass
-class _Port:
-    """What a review of one port is held to beside the gate's own facts."""
-
-    #: Held while a password is on its way and its answer is read.
-    sending: Lock = field(default_factory=Lock)
-    bound: ConnectionBinding | None = None
-    #: Goes up with each connection, link change and answered password. A connection's own
-    #: counts start again when the port is opened again, and a gate can refuse without a count.
-    number: int = 0
-
-
-_counting = Lock()
-
-
-def _port(port: str) -> _Port:
-    return current_app.extensions.setdefault("cc_board_gate", {}).setdefault(port, _Port())
-
-
-def _number(port: str, bound: ConnectionBinding) -> int:
-    kept = _port(port)
-    with _counting:
-        if kept.bound != bound:
-            kept.bound = bound
-            kept.number += 1
-        return kept.number
 
 
 def _boards(call) -> Iterator[tuple[str, Device]]:
@@ -324,27 +295,28 @@ def _notes(call) -> dict[str, tuple[str, str, bool]]:
 
 
 def _gate(call, board: str):
-    port, bound = _connected(call, board)
-    watch = call.services.field.device_manager.gate(port)
+    port, _ = _connected(call, board)
+    manager = call.services.field.device_manager
+    watch = manager.gate(port)
     if watch is None:
         raise Refused("conflict", f"{port} is not waiting for a password now. Nothing was sent.")
     shows, takes = _shows(port, watch)
     if not takes:
         raise Refused("conflict", f"{_said(port, watch)} The password was not sent.")
-    subject = Subject("board-gate", board, (
-        ("connection", str(_number(port, bound))), ("epoch", str(bound.epoch)),
-        ("gatings", str(watch.gatings)), ("tries", str(watch.attempts_left)),
-        ("erase", str(watch.erase_asked)), ("sure", str(gate_is_sure(watch))),
-        ("relay", str(watch.relay)), ("shows", shows)))
-    return port, watch, subject
+    if watch.unlocking:
+        raise Refused("conflict", f"{port} is still answering an earlier password. This one was "
+                      "not sent.")
+    standing = manager.gate_standing(port)
+    return port, watch, standing, Subject("board-gate", board, (
+        ("gate", standing), ("shows", shows), ("tries", str(watch.attempts_left))))
 
 
 def _unlock_subjects(call, request):
-    return (_gate(call, request.board)[2],)
+    return (_gate(call, request.board)[3],)
 
 
 def _unlock_review(call, request):
-    port, watch, _ = _gate(call, request.board)
+    port, watch, _, _ = _gate(call, request.board)
     words = [f"Send this password once to {port}.", _tries(watch.attempts_left),
              "It says nothing when it starts to erase."]
     if not gate_is_sure(watch):
@@ -409,23 +381,13 @@ def _unlock_words(call, port: str, status: int, data: dict) -> str:
 @PANEL.action("boardGate.unlock", WRITES, ERASES, label="Unlock", menu=MENU, context=CONTEXT,
               fixed=True, subjects=_unlock_subjects, review=_unlock_review)
 def unlock(call, request: Unlock) -> Said:
-    port, _, _ = _gate(call, request.board)
-    kept = _port(port)
-    if not kept.sending.acquire(blocking=False):
-        raise Refused("conflict", f"{port} is still answering an earlier password. This one was "
-                      "not sent.")
-    try:
-        if _gate(call, request.board)[2].encode() not in call.subjects:
-            raise Refused("stale", CHANGED)
-        try:
-            status, data = _ask("api_gate_unlock", "/api/device/gate-unlock", port=port,
-                                password=request.password)
-        finally:
-            # Not before the answer: until then a second password is told of this one.
-            with _counting:
-                kept.number += 1
-    finally:
-        kept.sending.release()
+    port, _, standing, subject = _gate(call, request.board)
+    if subject.encode() not in call.subjects:
+        raise Refused("stale", CHANGED)
+    # The device manager compares the standing again as it writes: an older page can send a
+    # password meanwhile, and the board can be plugged in again.
+    status, data = _ask("api_gate_unlock", "/api/device/gate-unlock", port=port,
+                        password=request.password, reviewed=standing)
     return Said(_unlock_words(call, port, status, data))
 
 
@@ -439,7 +401,7 @@ def _free(call, board: str) -> tuple[str, Device, Subject]:
     if state is PortState.GATED:
         raise Refused("conflict", f"{port} waits for a password now. Nothing was sent.")
     return port, device, Subject("board-firmware", board, (
-        ("connection", str(_number(port, bound))), ("epoch", str(bound.epoch)),
+        ("connection", str(getattr(bound.wire, "number", None))), ("epoch", str(bound.epoch)),
         ("firmware", device.firmware), ("chosen", str(device.firmware_forced)),
         ("state", state.value)))
 

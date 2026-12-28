@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import inspect
+import itertools
 import logging
 import threading
 import time
@@ -697,6 +698,16 @@ class _Wire:
     #: The unlock line last written whole to this board, until the board answers it: the port
     #: it was asked for, its place among the unlock lines, and what the gate had said then.
     unanswered: tuple[str, int, tuple] | None = None
+    #: Tells this connection from every other: its own counts start again when a port is opened
+    #: again.
+    number: int = field(default_factory=itertools.count(1).__next__)
+    #: Unlock lines started on this connection. A gate can refuse one without a count of its own.
+    unlocks: int = 0
+
+    @property
+    def standing(self) -> str:
+        """The gate as a review found it (see :meth:`DeviceManager.gate_standing`)."""
+        return repr((self.number, self.epoch, self.unlocks, *self.watch.standing))
 
     @property
     def state(self) -> PortState:
@@ -2091,8 +2102,15 @@ class DeviceManager:
         if wire is not None and self._state(bound.conn, wire) is not PortState.IDENTIFIED:
             wire.watch.wait_for_prompt(GATE_SETTLE_SECONDS)
 
+    def gate_standing(self, port: str) -> str:
+        """What an unlock of *port* was reviewed on: its connection, the gate as it stands and
+        the unlocks sent to it. Any page's unlock changes it. Empty with no connection."""
+        with self._lock:
+            wire = self._wire_for(port)
+        return wire.standing if wire is not None else ""
+
     def unlock_gate(self, port: str, password: str, *, timeout: float = 5.0,
-                    settle: float = GATE_SETTLE_SECONDS) -> str | None:
+                    settle: float = GATE_SETTLE_SECONDS, reviewed: str | None = None) -> str | None:
         """Answer the Dead Man's Switch prompt on *port* with *password*. This is the one write a
         gated port accepts. Returns what the device said (see :meth:`GateWatch.unlock`).
 
@@ -2106,9 +2124,13 @@ class DeviceManager:
         where it stands: such an answer, its prompt again, or an answer only its firmware
         gives. A person can put that one aside (:meth:`dismiss_unlock`).
 
+        *reviewed* is the :meth:`gate_standing` a person was shown. The password goes out only
+        while that still holds, because the try it can cost may since have become the last.
+
         Raises:
             SendRefused: The port is not waiting at a prompt, or its board is asking to confirm
-                an erase and the password would erase it. Nothing was written.
+                an erase and the password would erase it, or the gate is not as *reviewed*.
+                Nothing was written.
             UnlockMayHaveCounted: It broke after its line may have reached the gate.
         """
         with self._lock:
@@ -2148,6 +2170,11 @@ class DeviceManager:
                     raise SendRefused(GATE_MASK_UNCERTAIN.format(port=wire.watch.port))
                 if wire.watch.awaiting_link_prompt:
                     raise SendRefused(GATE_LINK_CHANGED.format(port=wire.watch.port))
+                if reviewed is not None and wire.standing != reviewed:
+                    raise SendRefused(
+                        f"The gate on {port} changed after it was reviewed. Nothing was sent. "
+                        "Review it again.")
+                wire.unlocks += 1
                 with self._lock:
                     self._unlock_lines += 1
                     place = self._unlock_lines
