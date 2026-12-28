@@ -316,6 +316,20 @@ test("selected job follows, searches and exports only its masked lines", async t
   await work.fill(id);
   assert.equal(await log.innerText(), "wrong port\n" + gap);
   await port.selectOption("USB-B");
+  await work.fill("11111111");
+  const more = masked => send(masked, {flash: "11111111"});
+  for (let i = 0; i < 50; i++) more(i % 2 ? "Writing " + i : "Waiting " + i);
+  await log.filter({hasText: "Writing 49"}).waitFor();
+  await find.fill("Waiting");
+  for (const message of ["Still running", "Checking"]) {
+    await log.evaluate(node => { node.scrollTop = 420; });
+    if (message === "Checking") await jobs.getByRole("button", {name: "Pause scroll"}).tap();
+    await more(message);
+    await log.filter({hasText: message}).waitFor();
+    assert.equal(await log.evaluate(node => node.scrollTop), 420);
+  }
+  await find.press("Enter");
+  assert.equal(await log.evaluate(node => node.scrollTop), 0);
   await work.fill("22222222");
   const line = (masked, extra) => send(masked, {flash: "22222222", ...extra});
   for (let i = 0; i < 300; i++) line("Writing at 0x" + i.toString(16) + " " + i + "%");

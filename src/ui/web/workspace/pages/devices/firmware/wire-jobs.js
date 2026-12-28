@@ -114,7 +114,7 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
     }
   }
 
-  function drawLog(step = 0) {
+  function drawLog(step) {
     const log = logs.get(port.value)?.get(work.value);
     if (shown !== log) {
       shown = log;
@@ -137,20 +137,21 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
       const literal = new RegExp(query.replace(/[.*+?^$()|[\]{}\\]/g, "\\$&"), "giu");
       for (const hit of text.matchAll(literal)) hits.push(hit.index);
     }
-    const top = pausedAt == null ? 0 : output.scrollTop;
+    const top = output.scrollTop;
     count.textContent = query ? "No matches" : "";
     if (hits.length) {
-      match = (match + step + hits.length) % hits.length;
+      match = (match + (step ?? 0) + hits.length) % hits.length;
       count.textContent = (match + 1) + " of " + hits.length;
       const start = hits[match];
       output.textContent = text.slice(0, start);
       const mark = add(output, "mark", text.slice(start, start + query.length));
       output.append(text.slice(start + query.length));
-      output.scrollTop = output.scrollTop + mark.getBoundingClientRect().top - output.getBoundingClientRect().top -
+      if (step === undefined) output.scrollTop = top;
+      else output.scrollTop += mark.getBoundingClientRect().top - output.getBoundingClientRect().top -
         output.clientHeight / 2;
     } else {
       output.textContent = log ? text : "No tool lines received.";
-      output.scrollTop = pausedAt == null ? output.scrollHeight : top;
+      output.scrollTop = pausedAt == null && !query ? output.scrollHeight : top;
     }
   }
 
@@ -158,7 +159,7 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
     return log.dropped + (log.dropped === 1 ? " earlier line dropped" : " earlier lines dropped");
   }
 
-  find.addEventListener("input", () => { match = 0; drawLog(); }, options);
+  find.addEventListener("input", () => { match = 0; drawLog(0); }, options);
   find.addEventListener("keydown", e => {
     if (e.key !== "Enter") return;
     e.preventDefault();
