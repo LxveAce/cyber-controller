@@ -100,6 +100,36 @@ test("review, cancel, confirm once and reopen the saved choices", {timeout: 1800
   assert.deepEqual(errors, []);
 });
 
+test("a successful retry clears the reset refusal in the panel and at the top", async t => {
+  const {page, tell, hold} = await open(t, options);
+  const confirm = dialog(page).getByRole("button", {name: "Confirm", exact: true});
+  const announcement = page.locator("#command-announcement");
+  const message = panelOf(page).locator("p[data-family='preferences.reset']");
+  await button(page).tap();
+  await dialog(page).waitFor();
+  await tell("seed");
+  await confirm.tap();
+  await message.filter({hasText: "Refused."}).waitFor();
+  const refused = await message.textContent();
+  assert.equal(await announcement.textContent(), refused);
+
+  const storage = await page.evaluate(() => window.workspace.attempt("preferences.bleStorage"));
+  assert.equal(storage.state, "done");
+  assert.equal(await announcement.textContent(), refused);
+  await button(page).tap();
+  await dialog(page).waitFor();
+  assert.equal(await announcement.textContent(), refused);
+  const heldRefreshes = ["machine.read", "uploadKeys.read"].map(name => hold(entry => entry.id === name));
+  try {
+    await confirm.tap();
+    await panelOf(page).getByText("Settings reset.", {exact: true}).waitFor();
+    assert.equal(await message.textContent(), "");
+    assert.equal(await announcement.textContent(), "");
+  } finally {
+    for (const read of heldRefreshes) read.release();
+  }
+});
+
 test("a lost answer reloads the settings without a second reset", {timeout: 90000}, async t => {
   const {page, errors, invokes, tell} = await open(t, options);
   await tell("seed");

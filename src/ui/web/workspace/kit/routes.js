@@ -849,6 +849,7 @@
     const resultViews = [];
     let grid, resultGrid;
     const status = get("command-announcement");
+    let announcedRefusal;
     if (route.slug === "packets" && win.location.hash === "#choose-capture") {
       identity.notice = "This link is unavailable. Choose the local capture again.";
       win.history.replaceState(win.history.state, "", route.href);
@@ -990,7 +991,7 @@
       return {registry, state};
     }
 
-    async function refresh(valid) {
+    async function refresh(valid, id) {
       const {registry, state} = await loadContext();
       if (!valid() || state?.documentId !== snapshot.documentId ||
           !Number.isSafeInteger(state.revision)) return;
@@ -1009,7 +1010,7 @@
       composed.files(restoreFiles());
       tabs?.recheck();
       for (const view of views) view.update?.(snapshot);
-      return refuse("The page changed. Check the updated selection and try again.", "Refused. ");
+      return refuse(id, "The page changed. Check the updated selection and try again.", "Refused. ");
     }
 
     async function requestWithdrawal(data) {
@@ -1217,7 +1218,7 @@
             return await outcome(from(addressed(id, request)), {quiet: true});
           } catch (error) {
             win.console.error("Panel send failed.", op, error);
-            return told(refuse("Check the command inputs and try again."), {state: "refused",
+            return told(refuse(id, "Check the command inputs and try again."), {state: "refused",
               requestId: null, code: "invalid", reason: "Check the command inputs and try again."});
           }
         },
@@ -1439,8 +1440,9 @@
       return Object.freeze({state: "refused", reason});
     }
 
-    function refuse(reason, lead = "") {
+    function refuse(id, reason, lead = "") {
       status.textContent = lead + reason;
+      announcedRefusal = {id, node: status.firstChild};
       return refusedFor(reason);
     }
 
@@ -1465,8 +1467,8 @@
       return false;
     }
 
-    function offline() {
-      return refuse("Offline. Command was not sent.");
+    function offline(id) {
+      return refuse(id, "Offline. Command was not sent.");
     }
 
     // What settle has always returned for each detailed outcome, so its callers see no change.
@@ -1522,7 +1524,7 @@
         command = access.registry.resolve(event, access);
       } catch {
         command = access.registry.commands?.find(item => item.id === event.id);
-        const said = mapCommand ? REFUSED : refuse(access.registry.reason(event.id, access) ||
+        const said = mapCommand ? REFUSED : refuse(event.id, access.registry.reason(event.id, access) ||
           "Check the command inputs and reopen the menu.");
         refreshAfter(command);
         return detailOf(said);
@@ -1555,7 +1557,7 @@
         return detacher ? {state: "done", result: detacher.invoke(event)} : REFUSED;
       }
       if (!canSend(command)) {
-        return told(offline(), {state: "refused", requestId: null, code: "offline",
+        return told(offline(event.id), {state: "refused", requestId: null, code: "offline",
           reason: "Offline. Command was not sent."});
       }
       const panel = askedBy.get(event) || "shell";
@@ -1567,7 +1569,7 @@
       const ticket = lane === "read" ? reads.take(panel, command.id) : null;
       const act = lane === "act" ? gate.begin(command, panel) : null;
       if (act?.refused) {
-        return told(refuse(act.refused), {state: "refused", requestId: null, code: "gate",
+        return told(refuse(event.id, act.refused), {state: "refused", requestId: null, code: "gate",
           reason: act.refused});
       }
       let said = UNKNOWN;
@@ -1589,6 +1591,7 @@
     }
 
     async function exchange(event, command, quiet, own, ticket, act) {
+      const refusalAtStart = announcedRefusal;
       // Still wanted: the page shows the display revision it was asked under, and no newer read
       // of its panel, edit, stop or other act has ended it. Nothing ends a committed act.
       const current = () => !signal.aborted && snapshot.revision === event.revision &&
@@ -1645,7 +1648,7 @@
           }
           if (!current()) return finish(REFUSED, undefined, superseded);
           if (!canSend(command)) {
-            return finish(offline(), undefined, {state: "refused", requestId: null, code: "offline",
+            return finish(offline(event.id), undefined, {state: "refused", requestId: null, code: "offline",
               reason: "Offline. Command was not sent."});
           }
           act.commit();
@@ -1656,7 +1659,7 @@
         if (ran()) return finish(interrupted(), undefined, {state: "unknown", requestId: posted});
         if (!current()) return finish(REFUSED, undefined, superseded);
         const reason = reviewed ? "Not sent. Check the connection." : "Interrupted. State unknown.";
-        return finish(refuse(reason), undefined, {state: "refused", requestId: posted,
+        return finish(refuse(event.id, reason), undefined, {state: "refused", requestId: posted,
           code: "unavailable", reason});
       }
       // Whatever was pressed meanwhile, the reply of a command that may have run is kept.
@@ -1679,12 +1682,12 @@
         }
         const reason = given || "Command unavailable.";
         if (reply?.reopen) return finish(offerReopen(reason), reply, refusal("closed", reason));
-        let said = refuse(reason, reply?.interrupted ? "" : "Refused. ");
+        let said = refuse(event.id, reason, reply?.interrupted ? "" : "Refused. ");
         let detail = refusal("unavailable", reason);
         if (response.status === 409 && reply?.stale && reviewed) {
-          try { said = await refresh(current) || said; }
+          try { said = await refresh(current, event.id) || said; }
           catch (error) {
-            if (current()) said = refuse(error?.older === true ? error.message :
+            if (current()) said = refuse(event.id, error?.older === true ? error.message :
               "Could not refresh the command list.", "Refused. ");
           }
           if (said.reason && detail.state === "refused") detail = {...detail, code: "stale", reason: said.reason};
@@ -1700,7 +1703,7 @@
         snapshot = {...snapshot, devices: reply.result.devices};
         drawBoards(live.state());
         if (reply.revision !== wireRevision) {
-          try { await refresh(current); }
+          try { await refresh(current, event.id); }
           catch (error) {
             if (error?.older !== true) return finish(lost(), undefined, {state: "unknown", requestId: posted});
             status.textContent = error.message;
@@ -1712,6 +1715,11 @@
       if (!quiet) render(reply.result, event.id, own);
       const done = {state: "done", result: reply.result};
       if (reply.requestId !== posted) return finish(done, reply, misaddressed());
+      if (quiet && refusalAtStart?.id === event.id && announcedRefusal === refusalAtStart &&
+          status.firstChild === refusalAtStart.node) {
+        status.textContent = "";
+        announcedRefusal = null;
+      }
       return finish(done, reply, {state: "done", requestId: posted, result: reply.result,
         ...(typeof reply.again === "number" ? {again: reply.again} : {}),
         ...(typeof reply.expires === "number" ? {expires: reply.expires} : {})});

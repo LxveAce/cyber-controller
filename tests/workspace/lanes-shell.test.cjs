@@ -73,6 +73,9 @@ async function shell({route, capabilities, newer = false, frameStatus = () => {}
     }},
     fetch(url, options) {
       if (url === "/api/work/status") return Promise.resolve(Response.json(status()));
+      if (url === "/api/work/outcomes/seen") {
+        return Promise.resolve(Response.json({seen: JSON.parse(options.body).requestIds}));
+      }
       if (url === "/api/work/commands") {
         return Promise.resolve(Response.json({registry: newer ? {version: 999} : {}, document: {documentId: "doc",
           revision: 3, context: "owed", capabilities: {owed: true}}}));
@@ -94,7 +97,8 @@ async function shell({route, capabilities, newer = false, frameStatus = () => {}
         const queue = waiting.get(body.id) || [];
         queue.push(refused => resolve(refused
           ? Response.json({error: "Refused here.", refused: true}, {status: 403})
-          : Response.json({id: body.id, documentId: "doc", revision: body.revision, result})));
+          : Response.json({id: body.id, documentId: "doc", revision: body.revision, result,
+            requestId: options.headers["X-Workspace-Request"]})));
         waiting.set(body.id, queue);
       });
     }};
@@ -190,6 +194,21 @@ test("a newer command list keeps the withdrawal warning and asks for a reload", 
 });
 
 const nodesPage = () => shell({route: {slug: "nodes", stage: "devices"}, capabilities: {}});
+
+test("a quiet retry leaves a newer refusal with the same words in place", async () => {
+  const page = await nodesPage();
+  const id = "preferences.bleStorage";
+  const first = page.app.attempt(id);
+  await page.release(id, true);
+  assert.equal((await first).state, "refused");
+  const retry = page.app.attempt(id);
+  const other = page.app.attempt("nodes.refresh");
+  await page.release("nodes.refresh", true);
+  assert.equal((await other).state, "refused");
+  await page.release(id);
+  assert.equal((await retry).state, "done");
+  assert.equal(page.announced(), "Refused. Refused here.");
+});
 
 const settled = () => new Promise(resolve => setTimeout(resolve, 10));
 
