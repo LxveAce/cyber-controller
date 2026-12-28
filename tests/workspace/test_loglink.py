@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
+from time import monotonic, sleep
 from unittest.mock import patch
 
 import pytest
@@ -321,7 +322,10 @@ def test_expiry_and_stop(device, link_service):
         links.prepare(owner, "127.0.0.1", port, lambda: True)
     with patch.object(handheld_logs, "IDLE", 0.1):
         links.prepare(owner, "127.0.0.1", port, live)
-        links.timer.join(3)
+        # Windows' coarse clock can put a timer just ahead of the deadline; a second one then ends the link.
+        limit = monotonic() + 3
+        while links.links and monotonic() < limit:
+            sleep(0.01)
         assert not links.links
     generation, _ = links.prepare(owner, "127.0.0.1", port, live)
     entered, release = Event(), Event()
