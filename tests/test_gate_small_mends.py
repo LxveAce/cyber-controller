@@ -1,17 +1,21 @@
 """A file another program holds for a moment does not end a sign-in, is not taken for a damaged
-gate and costs nobody their count."""
+gate and costs nobody their count. No command ends on a character its output cannot hold."""
 from __future__ import annotations
 
 import errno
+import io
 import json
 import logging
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 from support.gate_home import GateHome
 
-from src.security import file_lock, web_lockout
+from src import app
+from src.security import access_gate, file_lock, web_lockout
 from src.security import physical_key as pk
 
 IN_USE = ("access denied: the gate's settings are in use by another program; "
@@ -19,6 +23,17 @@ IN_USE = ("access denied: the gate's settings are in use by another program; "
 GATE, WEB = "access_gate.json", "web_lockout.json"
 OWNER, STRANGER = "192.168.4.10", "192.168.4.66"
 ALWAYS = 10 ** 6
+ROOT = Path(__file__).resolve().parents[1]
+#: The app's command with a key found in a folder whose name ASCII does not hold.
+COMMAND = """
+import sys
+from pathlib import Path
+from src import app
+from src.security import physical_key as pk
+pk._N = 2 ** 4
+pk.present_key_drive = lambda *_: pk.KeyDrive(Path("E:/Cl\\u00e9"), True)
+sys.exit(app.main(sys.argv[1:]))
+"""
 
 
 def held(winerror: int = 32) -> PermissionError:
@@ -249,3 +264,59 @@ def test_a_web_lock_and_the_known_addresses_outlast_a_file_held_for_a_moment(
 
     assert web_lockout.status(STRANGER)["locked"] is True
     assert kept(home.state / WEB) == before and before["known"] == [OWNER]
+
+
+@pytest.fixture
+def ascii_pipe(monkeypatch):
+    """Called inside the test: pytest puts its own output back between set-up and the test."""
+    def put_in_place():
+        pipe = io.TextIOWrapper(io.BytesIO(), encoding="ascii", errors="strict")
+        monkeypatch.setattr(sys, "stdout", pipe)
+
+        def written() -> str:
+            pipe.flush()
+            return pipe.buffer.getvalue().decode("ascii")
+        return written
+    return put_in_place
+
+
+def test_the_status_prints_where_the_output_holds_only_ascii(home, ascii_pipe):
+    written = ascii_pipe()
+
+    assert access_gate.status_cli() == 0
+
+    assert "=== Cyber Controller: access gate status ===" in written()
+
+
+def test_a_folder_name_the_output_cannot_hold_is_written_as_an_escape(
+        home, ascii_pipe, monkeypatch):
+    home.with_key()
+    monkeypatch.setattr(pk, "present_key_drive", lambda *_: pk.KeyDrive(Path("E:/Cl\u00e9"), True))
+    written = ascii_pipe()
+    app._plain_output()
+
+    assert access_gate.status_cli() == 0
+
+    assert "Cl\\xe9" in written()
+
+
+@pytest.mark.parametrize("stream", [None, io.StringIO()])
+def test_an_output_that_is_no_text_stream_of_the_system_is_left_alone(monkeypatch, stream):
+    monkeypatch.setattr(sys, "stdout", stream)
+
+    app._plain_output()
+
+    assert sys.stdout is stream
+
+
+@pytest.mark.parametrize("words, says", [("--gate-status", "Cl\\xe9"), ("--help", "127.0.0.1")])
+def test_a_command_ends_well_where_its_output_holds_only_ascii(home, words, says):
+    home.with_key()
+    done = subprocess.run(
+        [sys.executable, "-c", COMMAND, words], cwd=ROOT, capture_output=True, text=True,
+        encoding="utf-8", timeout=120,
+        env={**os.environ, "PYTHONIOENCODING": "ascii", "CC_DATA_DIR": str(home.root / "data")})
+
+    assert done.returncode == 0, done.stderr
+    assert says in done.stdout
+    assert "Traceback" not in done.stderr

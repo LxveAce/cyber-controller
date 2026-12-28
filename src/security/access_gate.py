@@ -630,7 +630,7 @@ def status_cli() -> int:
     if state["vault_kept_open"]:
         held["ok"] = ("kept, and opened by the app itself. Nothing but the file permissions "
                       "protects it. Set a password or make a key to protect it again")
-    print("=== Cyber Controller — access gate status ===")
+    print("=== Cyber Controller: access gate status ===")
     if state["state"] == "wiped":
         print("  gate       : WIPED. The app will not start")
         print("  " + after_a_wipe())
@@ -1045,7 +1045,7 @@ def set_password_cli() -> int:
     pw = getpass.getpass("  New admin password: ")
     pw2 = getpass.getpass("  Confirm: ")
     if not pw or pw != pw2:
-        print("Passwords empty or do not match — aborted.", file=sys.stderr)
+        print("Passwords empty or do not match. Aborted.", file=sys.stderr)
         return 2
     try:
         gate_admin.change_password(pw, authority, alone=alone)
@@ -1131,7 +1131,7 @@ def create_key_cli(key_drive: str | None = None) -> int:
         elif raw:
             target = raw
         else:
-            print("No drive chosen — aborted.", file=sys.stderr)
+            print("No drive chosen. Aborted.", file=sys.stderr)
             return 2
     # The vault is opened before anything is written: a new key has to be given a slot in it,
     # and a key that replaces the only factor would otherwise leave nothing that opens it.
@@ -1149,8 +1149,8 @@ def create_key_cli(key_drive: str | None = None) -> int:
         return 1
     print(f"\nPhysical key {kid} written to {target} (as {pk.KEY_FILENAME}).")
     print("It opens the encrypted vault." if vault.is_provisioned() else "")
-    print("Keep this USB safe. Anyone with this file (or a copy) holds the key — this deters casual")
-    print("access; it is not proof against an adversary who can copy the USB.")
+    print("Keep this USB safe. Anyone with this file (or a copy) holds the key. This deters casual")
+    print("access. It is not proof against an adversary who can copy the USB.")
     _print_policy_hint()
     return 0
 

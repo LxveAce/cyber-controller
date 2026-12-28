@@ -6,6 +6,7 @@ import argparse
 import atexit
 import contextlib
 import importlib.util
+import io
 import logging
 import multiprocessing
 import os
@@ -129,7 +130,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--host",
         default="127.0.0.1",
-        help="Web UI bind address (default: 127.0.0.1 — local only). "
+        help="Web UI bind address (default: 127.0.0.1, local only). "
              "Use 0.0.0.0 for LAN ONLY with CC_WEB_ALLOW_LAN=1 (TLS recommended).",
     )
     parser.add_argument(
@@ -1042,6 +1043,14 @@ def _run_bundled_esptool(arguments: list[str]) -> int:
         sys.argv = kept
 
 
+def _plain_output() -> None:
+    """A character the terminal's or the pipe's encoding lacks is written as an escape and
+    never ends a command in a traceback. Standard error does this already."""
+    out = sys.stdout
+    if isinstance(out, io.TextIOWrapper):
+        out.reconfigure(errors="backslashreplace")
+
+
 def main(argv: list[str] | None = None) -> int:
     # Restore arguments and scrub the token before any code can read sys.argv or spawn a child.
     _handoff = _relaunch_handoff(argv)
@@ -1079,6 +1088,7 @@ def main(argv: list[str] | None = None) -> int:
                     setattr(sys, _name, open(os.devnull, "w", encoding="utf-8"))
         return _run_bundled_esptool(_argv[1:])
 
+    _plain_output()
     args = _parse_args(argv)
     refusal = _refused_together(args)
     if refusal:
@@ -1179,7 +1189,7 @@ def _start(args: argparse.Namespace, log_file: str | None) -> int:
                 return 1  # Scripts must see a failure when the change is blocked.
         elif _pk.is_configured():
             if not _ag.enforce("console"):
-                print("Access denied — authenticate to modify the access gate.", file=sys.stderr)
+                print("Access denied: authenticate to modify the access gate.", file=sys.stderr)
                 return 1  # Scripts must see a failure when the change is blocked.
     if args.gate_status:
         return _ag.status_cli()
