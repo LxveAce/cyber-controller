@@ -64,25 +64,41 @@ test("a handheld link lasts for this Library document only", {timeout: 100000}, 
     await panel.getByText(/123456.wigle.csv/).first().waitFor();
     await panel.locator("summary:text-is('Raw')").click();
     const raw = await panel.locator(".ws-raw pre").innerText();
-    assert.ok(!raw.includes("123456") && !raw.includes("wigle.csv"));
+    assert.ok(!raw.includes("123456") && !raw.includes("wigle.csv") && !raw.includes(invokes.at(-1).request.generation));
     const storage = await page.evaluate(() => JSON.stringify([sessionStorage, localStorage, location.href]));
     for (const hidden of ["127.0.0.1", "123456", "wigle.csv", invokes.at(-1).request.generation]) {
       assert.ok(!storage.includes(hidden));
     }
     await panel.locator("summary:text-is('Raw')").click();
-    for (const width of [1280, 390]) {
-      await page.setViewportSize({width, height: 900});
-      for (const size of ["normal", "largest"]) {
-        await page.locator("#workspace").evaluate((node, size) => node.dataset.textSize = size, size);
-        await address.evaluate(input => input.scrollIntoView({block: "center"}));
-        await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
-        const box = await panel.boundingBox();
-        assert.ok(box.x >= -1 && box.x + box.width <= width + 1, JSON.stringify(box));
-        assert.ok(await panel.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
-        if (process.env.LINK_PROOF)
-          await page.screenshot({path: process.env.LINK_PROOF + "/" + width + "-" + size + ".png"});
+    async function pictures(area, suffix) {
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({width, height: 900});
+        for (const size of ["normal", "largest"]) {
+          await page.locator("#workspace").evaluate((node, size) => node.dataset.textSize = size, size);
+          await area.evaluate(input => input.scrollIntoView({block: "center"}));
+          await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+          const box = await panel.boundingBox();
+          assert.ok(box.x >= -1 && box.x + box.width <= width + 1, JSON.stringify(box));
+          assert.ok(await panel.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+          if (process.env.LINK_PROOF)
+            await page.screenshot({path: process.env.LINK_PROOF + "/" + width + "-" + size + suffix + ".png"});
+        }
       }
     }
+    const logs = panel.locator('[data-field="indices"] input');
+    assert.equal(await logs.count(), 1);
+    assert.ok(!await logs.isChecked());
+    await pictures(logs, "");
+    await button("preview").tap();
+    assert.equal(invokes.filter(event => event.id === "library.preview").length, 0);
+    await logs.tap();
+    await button("preview").tap();
+    const include = panel.locator('[data-field="include"] input');
+    await include.waitFor();
+    assert.ok(!await include.isChecked());
+    await pictures(include, "-preview");
+    await include.tap();
+    await panel.getByLabel("Session name").fill("Handheld trip");
     const late = hold(event => event.id === "library.refresh");
     await button("refresh").tap();
     await late.arrived;
@@ -91,6 +107,10 @@ test("a handheld link lasts for this Library document only", {timeout: 100000}, 
     late.release();
     assert.equal((await link()).linked, false);
     assert.ok(await button("refresh").isHidden());
+    assert.ok(await include.isChecked());
+    await button("import").tap();
+    await dialog.getByRole("button", {name: "Confirm", exact: true}).tap();
+    await panel.getByText(/Imported as/).waitFor();
     await prepare();
     await pin.fill("000001");
     await page.locator("#stop-all").tap();
@@ -98,7 +118,7 @@ test("a handheld link lasts for this Library document only", {timeout: 100000}, 
     await prepare();
     const leaving = hold(event => event.id === "library.disconnect");
     await page.reload();
-    await leaving.arrived;
+    assert.equal((await leaving.arrived).status, 200);
     leaving.release();
     await address.waitFor();
     assert.equal((await link()).linked, false);

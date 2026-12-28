@@ -19,6 +19,10 @@ class LinkError(ValueError):
     pass
 
 
+class UnavailableLog(LinkError):
+    """A single file failed, but the session can still serve another file."""
+
+
 class Locked(LinkError):
     pass
 
@@ -110,14 +114,14 @@ class HandheldLink:
             content_type = response.getheader("Content-Type", "").lower()
             length = response.getheader("Content-Length")
             if length is not None and (not length.isdigit() or int(length) > MAX_LOG):
-                raise LinkError("The response is too large.")
+                raise UnavailableLog("The response is too large.")
             data = response.read(MAX_LOG + 1)
             if self.guard:
                 self.guard(None)
                 if length is not None and len(data) != int(length):
-                    raise LinkError("Incomplete reply from the handheld.")
+                    raise UnavailableLog("Incomplete reply from the handheld.")
             if len(data) > MAX_LOG:
-                raise LinkError("The response is too large.")
+                raise UnavailableLog("The response is too large.")
             return response.status, content_type, response.getheader("Set-Cookie"), data
         except (OSError, http.client.HTTPException) as error:
             raise LinkError("The handheld did not answer. Keep its setup screen open.") from error
@@ -178,8 +182,14 @@ class HandheldLink:
         if not isinstance(name, str) or not LOG_NAME.fullmatch(name):
             raise LinkError("Choose a listed log filename.")
         status, content_type, _, data = self._request("GET", "/log/" + name)
+        if self.guard:
+            body = data[:512].removeprefix(b"\xef\xbb\xbf").lstrip().lower()
+            if status in (401, 403, 429) or b"/unlock" in body and b"<form" in body:
+                raise LinkError("Session ended. Reopen setup on the handheld.")
+            if body.startswith(b"<") or content_type.partition(";")[0].strip() != "text/csv":
+                raise UnavailableLog("Expected a completed CSV file.")
         if status != 200 or "text/csv" not in content_type or not data:
-            raise LinkError("The log is unavailable. Finish the drive and retry.")
+            raise UnavailableLog("The log is unavailable. Finish the drive and retry.")
         return data
 
     def close(self):

@@ -85,6 +85,104 @@ def test_one_review(desk, device):
         assert secret not in audit
 
 
+def test_preview_and_save(desk, device):
+    port, handler = device
+    bench = desk.bench
+    listed = result(bench, connect(bench, port), pin="123456")
+    offer = listed["preview"]
+    for indices in ([], [0], [2], [1, 1], [NAME]):
+        assert bench.send(offer, indices=indices).state == "refused"
+    newer = result(bench, listed["refresh"])
+    assert bench.send(offer, indices=[1]).state == "refused"
+    with patch.object(handler, "do_GET", lambda self: self.answer(200, test_logimport.LOG, "text/csv")):
+        preview = result(bench, newer["preview"], indices=[1])
+    assert preview["files"][0]["eligible"]
+    assert "folder" not in preview["save"]["fixed"]
+    result(bench, DISCONNECT)
+    args = dict(include=[1], name="Copied", changed=False)
+    assert bench.send(preview["save"], origin="upload", **args).state == "refused"
+    saved = result(bench, preview["save"], **args)
+    item = desk.store.load(saved["id"])
+    assert item.files[0].origin == "handheld"
+    assert desk.store.read_file(item.id, "originals", NAME) == test_logimport.LOG
+    assert not desk.client.application.extensions["cc_staged"].copies
+
+
+def test_partial_then_replace_and_leave(desk, device):
+    port, handler = device
+    bench = desk.bench
+    store = desk.client.application.extensions["cc_staged"]
+    names = [NAME.replace("123456", str(110000 + i)) for i in range(4)]
+    hits = []
+
+    def serve(request):
+        if request.path == "/":
+            return request.answer(200, "".join(f'<a href="/log/{name}">log</a>' for name in names).encode())
+        hits.append(request.path)
+        if request.path == "/log/" + names[1]:
+            return request.answer(200, b"<html>error</html>", "text/csv")
+        if request.path == "/log/" + names[2]:
+            return request.answer(404)
+        request.answer(200, test_logimport.LOG, "text/csv")
+
+    with patch.object(handler, "do_GET", serve):
+        listed = result(bench, connect(bench, port), pin="123456")
+        fetch = listed["preview"]
+        copied = result(bench, fetch, indices=[1, 2, 3, 4])
+        assert hits == ["/log/" + name for name in names]
+        assert all(name in copied["note"] for name in names[1:3])
+        assert len(store.copies) == 2 and len(copied["files"]) == 2
+        args = dict(include=[1], name="Another trip", changed=False)
+        local = test_logimport.upload(bench, [(NAME, test_logimport.LOG)])
+        assert bench.send(copied["save"], **args).state == "refused"
+        upload = result(bench, "library.choose", files=local)
+        preview = result(bench, fetch, indices=[1])
+        assert bench.send(upload["save"], **args).state == "refused"
+        result(bench, "library.clear")
+        assert not store.copies and bench.send(preview["save"], **args).state == "refused"
+        result(bench, fetch, indices=[4])
+        result(bench, DISCONNECT, leaving=True)
+        assert not store.copies
+
+
+def test_stop_during_group(desk, device, link_service):
+    port, handler = device
+    bench = desk.bench
+    store = desk.client.application.extensions["cc_staged"]
+    names = [NAME.replace("123456", str(120000 + i)) for i in range(3)]
+    hits = []
+
+    def serve(request):
+        if request.path == "/":
+            return request.answer(200, "".join(f'<a href="/log/{name}">log</a>' for name in names).encode())
+        hits.append(request.path)
+        if len(hits) == 2:
+            assert len(store.copies) == 1
+            link_service.cancel_all()
+            return
+        request.answer(200, test_logimport.LOG, "text/csv")
+
+    with patch.object(handler, "do_GET", serve):
+        offer = result(bench, connect(bench, port), pin="123456")["preview"]
+        assert bench.send(offer, indices=[1, 2, 3]).state == "refused"
+    assert len(hits) == 2 and not store.copies and not store.pending and not link_service.links
+
+
+def test_clear_while_first_log_is_arriving(desk, device):
+    port, handler = device
+    bench = desk.bench
+    store = desk.client.application.extensions["cc_staged"]
+    offer = result(bench, connect(bench, port), pin="123456")["preview"]
+
+    def clear(request):
+        store.clear_field(next(iter(store.pending)))
+        request.answer(200, test_logimport.LOG, "text/csv")
+
+    with patch.object(handler, "do_GET", clear):
+        assert bench.send(offer, indices=[1]).state == "refused"
+    assert not store.pending and not store.copies
+
+
 def test_rejection_and_lockout(desk, device, link_service):
     port, handler = device
     bench = desk.bench
@@ -257,9 +355,18 @@ if __name__ == "__main__":
         TemporaryDirectory() as folder,
         test_logimport.library(Path(folder)) as state,
         contextmanager(handheld.__wrapped__)() as peer,
-        contextmanager(device.__wrapped__)(peer) as (port, _),
+        contextmanager(device.__wrapped__)(peer) as (port, server),
         contextmanager(link_service.__wrapped__)(state) as links,
     ):
+        serve = server.do_GET
+
+        def download(request):
+            if request.path == "/log/" + NAME:
+                request.answer(200, test_logimport.LOG, "text/csv")
+            else:
+                serve(request)
+
+        server.do_GET = download
         for line in sys.stdin:
             message = json.loads(line)
             if message.get("tell") == "link":

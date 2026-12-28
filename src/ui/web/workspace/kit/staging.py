@@ -76,7 +76,9 @@ def _temporary():
 
 
 class Store:
-    def __init__(self, clock=monotonic, *, retire=None):
+    def __init__(self, clock=monotonic, *, retire=None, alternatives=()):
+        self.alternatives = frozenset(alternatives)
+        self.pending = {}
         self.retire = retire
         self.clock = clock
         self.lock = threading.Lock()
@@ -115,6 +117,9 @@ class Store:
             self.retire(login, document)
         with self.lock:
             self.closed |= stop
+            for owner in list(self.pending):
+                if ((login is None or login == owner.login) and (document is None or document == owner.document)):
+                    self.pending.pop(owner)
             for item in self.copies.values():
                 if ((login is None or item.owner.login == login)
                         and (document is None or item.owner.document == document)):
@@ -123,6 +128,7 @@ class Store:
 
     def clear_field(self, owner):
         with self.lock:
+            self.pending.pop(owner, None)
             for item in self.copies.values():
                 if item.owner == owner:
                     item.revoked = True
@@ -137,11 +143,47 @@ class Store:
                         copy.revoked = True
             self._sweep()
 
-    def _reserve(self, owner, name, size, first, count, total):
+    def _replace(self, owner):
+        def matches(other):
+            return ((other.login, other.document, other.field) == (owner.login, owner.document, owner.field)
+                    and (other.command == owner.command or {other.command, owner.command} <= self.alternatives))
+
+        for other in list(self.pending):
+            if matches(other):
+                self.pending.pop(other)
+        for item in self.copies.values():
+            if matches(item.owner):
+                item.revoked = True
+        self._sweep()
+
+    @contextmanager
+    def selection(self, owner):
+        # A replacement or Clear may arrive even before the first byte does.
+        ticket = object()
+        with self.lock:
+            self._replace(owner)
+            self.pending[owner] = ticket
+
+        def check():
+            with self.lock:
+                if self.pending.get(owner) is not ticket:
+                    raise Refused("missing", FILE_GONE)
+
+        try:
+            yield ticket, check
+            check()
+        finally:
+            with self.lock:
+                if self.pending.get(owner) is ticket:
+                    self.pending.pop(owner)
+
+    def _reserve(self, owner, name, size, first, count, total, ticket=None):
         with self.lock:
             self._sweep()
             if self.closed:
                 raise Refused("conflict", "The application is closing.")
+            if ticket is not None and self.pending.get(owner) is not ticket:
+                raise Refused("missing", FILE_GONE)
             if first:
                 leader = self._get(owner, first)
                 if not leader or leader.first != first or leader.previewed:
@@ -151,13 +193,8 @@ class Store:
                     raise Refused("invalid", f"Choose up to {count} files at a time.")
                 if total and sum(c.ref.size for c in group) + size > total:
                     raise Refused("invalid", "Choose a smaller group and save it separately.")
-            else:
-                for item in self.copies.values():
-                    who = item.owner
-                    if (who.login, who.document, who.command, who.field) == (
-                            owner.login, owner.document, owner.command, owner.field):
-                        item.revoked = True
-            self._sweep()
+            elif ticket is None:
+                self._replace(owner)
             used = sum(c.ref.size for c in self.copies.values())
             mine = sum(c.ref.size for c in self.copies.values() if c.owner.login == owner.login)
             if mine + size > SESSION_BYTES or used + size > APP_BYTES:
@@ -169,8 +206,8 @@ class Store:
             self._sweep()
             return item
 
-    def receive(self, owner, name, size, read, check, *, first="", count=100, total=None):
-        item = self._reserve(owner, name, size, first, count, total)
+    def receive(self, owner, name, size, read, check, *, first="", count=100, total=None, ticket=None):
+        item = self._reserve(owner, name, size, first, count, total, ticket)
         ready = False
         try:
             item.handle = _temporary()
@@ -225,6 +262,13 @@ class Store:
         with self.lock:
             item = self._get(owner, key)
             return item.ref if item else None
+
+    def reviewed_from(self, owners, key):
+        with self.lock:
+            item = self.copies.get(key)
+            if not item or item.owner not in owners:
+                raise Refused("missing", FILE_GONE)
+        return self.reviewed(item.owner, key)
 
     def reviewed(self, owner, key):
         with self.lock:

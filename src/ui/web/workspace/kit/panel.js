@@ -424,6 +424,7 @@
     }
 
     function masked(field, value) {
+      if (field.hidden && field.type === "key" && specs.get(key)?.privateResults) return "[withheld]";
       return ["secret", "line"].includes(field.type) && typeof value === "string"
         ? "[" + value.length + " characters]" : value;
     }
@@ -879,23 +880,28 @@
               const reset = family.inputs.get(source.reset);
               if (reset) reset.node.querySelector("input").checked = false;
               count();
-              changed();
+              if (source.onPress) mark(family);
+              else changed();
             };
-            return {node: set, clear() {}, read: selected, focus: () => set.querySelector("input:enabled")?.focus(),
+            return {node: set, clear() {}, read() {
+              const values = selected();
+              return source.onPress && !values.length ? undefined : values;
+            }, focus: () => set.querySelector("input:enabled")?.focus(),
               populate(results) {
                 const next = source.rows(results);
                 if (next === rows) return;
                 rows = next;
                 set.replaceChildren(legend);
                 if (!rows) return;
-                for (const row of rows) {
+                for (const [position, row] of rows.entries()) {
                   const option = add(set, "label");
                   const box = add(option, "input");
                   box.type = "checkbox";
-                  box.value = row.index;
-                  box.disabled = !row.eligible;
-                  box.checked = row.eligible;
-                  add(option, "span", row.index + ". " + row.name + (row.reason ? " — " + row.reason : ""));
+                  const index = typeof row === "string" ? position + 1 : row.index;
+                  box.value = index;
+                  box.disabled = row.eligible === false;
+                  box.checked = !box.disabled && (source.checked?.(results) ?? true);
+                  add(option, "span", index + ". " + (row.name ?? row) + (row.reason ? " — " + row.reason : ""));
                 }
                 count();
               }};
@@ -1092,10 +1098,11 @@
 
     // Independent steps can replace an earlier result only on success. A stop
     // retires the affected replies immediately, even while a read is pending.
-    const leave = specs.get(key)?.stopOnLeave;
+    const exit = specs.get(key)?.stopOnLeave;
+    const leave = exit?.id;
     function stopOnLeave() {
-      if (leave && specs.get(key).replaces?.(leave)?.some(id => families.get(id)?.result || families.get(id)?.reading))
-        context.stopOnLeave?.(leave, {}, result => !!result);
+      if (exit?.when.some(id => families.get(id)?.result || families.get(id)?.reading))
+        context.stopOnLeave?.(leave, exit.request, result => !!result);
     }
     function retireResults(id, result) {
       const replaced = specs.get(key)?.replaces?.(id, result);

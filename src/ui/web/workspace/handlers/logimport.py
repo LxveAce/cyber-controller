@@ -1,5 +1,6 @@
 """Log previews, handheld links and reviewed recordings in Capture > Library."""
 
+import io
 import json
 import re
 from contextlib import ExitStack
@@ -66,7 +67,6 @@ class Message:
 @dataclass(frozen=True)
 class Save:
     ref: Annotated[Key, re.compile("[a-f0-9]{64}"), Shown(hidden=True)]
-    folder: Annotated[bool | None, Shown(hidden=True)]
     include: Annotated[list[int], Limit(low=1, high=100)]
     name: Annotated[Text, Limit(low=1, high=64), Shown(label="Session name")]
     changed: Annotated[bool, Shown(label="Save changed files in this new session")]
@@ -105,13 +105,16 @@ class Saved:
 
 @dataclass(frozen=True)
 class Selection:
+    owner: staging.Owner
     files: tuple[tuple[str, SourceFile], ...]
     rows: list[dict]
 
 
-def _owner(call, folder):
-    return staging.Owner(staging.session_id(), call.user, call.document_id,
-                         "library.folder" if folder else "library.choose", "files", call.revision)
+PICKS = ("library.choose", "library.folder", "library.preview")
+
+
+def _owner(call, command):
+    return staging.Owner(staging.session_id(), call.user, call.document_id, command, "files", call.revision)
 
 
 def _store(call):
@@ -133,20 +136,19 @@ def _eligible(row):
     return not row["duplicate"] and row["kind"] != FileKind.UNKNOWN
 
 
-def _preview(call, request, folder):
+def _preview(call, refs, owner, origin):
     staged = call.services.get(STAGED)
-    owner = _owner(call, folder)
     files = []
     try:
         with ExitStack() as held:
-            for file in request.files:
+            for file in refs:
                 item = held.enter_context(staged.borrow(owner, file.key))
                 if not files:
                     first = item
-                info = log_import.inspect_file(file.name, _read(item), "folder" if folder else "upload")
+                info = log_import.inspect_file(file.name, _read(item), origin)
                 files.append((file.key, info))
             rows = log_import.compare(_store(call), files)
-            first.preview = Selection(tuple(files), rows)
+            first.preview = Selection(owner, tuple(files), rows)
     except log_import.ReviewRequired as error:
         raise Refused("conflict", str(error)) from error
     except (ValueError, OSError, OverflowError) as error:
@@ -155,7 +157,7 @@ def _preview(call, request, folder):
                    row["rows_ok"], row["rows_bad"], log_import.reason(row), _eligible(row))
                for i, row in enumerate(rows, 1)]
     eligible = sum(r.eligible for r in entries)
-    offer = save.offer(ref=files[0][0], folder=folder) if eligible else None
+    offer = save.offer(ref=files[0][0]) if eligible else None
     note = f"{eligible} of {len(entries)} eligible."
     if any(r.kind.startswith(("aircraft_", "mesh_")) for r in entries):
         note += " The last entry for each aircraft or mesh node is used. All selected originals are kept."
@@ -167,26 +169,30 @@ def _preview(call, request, folder):
 @panel.query("library.choose", label="Choose files", menu=MENU, context=("grid",), roles=("operator",),
              needs=LOCAL, load="edit", classify=lambda call, request: ({READ}, set()))
 def choose(call, request: Pick) -> Preview:
-    return _preview(call, request, False)
+    return _preview(call, request.files, _owner(call, "library.choose"), "upload")
 
 
 @panel.query("library.folder", label="Preview folder", menu=MENU, context=("grid",), roles=("operator",),
              needs=LOCAL, load="edit", classify=lambda call, request: ({READ}, set()))
 def folder(call, request: Folder) -> Preview:
-    return _preview(call, request, True)
+    return _preview(call, request.files, _owner(call, "library.folder"), "folder")
 
 
 @panel.query("library.clear", label="Clear preview", menu=("Edit", "Capture", "Library"),
              context=("grid",), roles=("operator",), needs=LOCAL,
              classify=lambda call, request: ({READ}, set()))
 def clear(call, request: Empty) -> Message:
-    for directory in (False, True):
-        call.services.get(STAGED).clear_field(_owner(call, directory))
+    _clear_selection(call)
     return Message("Preview cleared.")
 
 
+def _clear_selection(call):
+    for command in PICKS:
+        call.services.get(STAGED).clear_field(_owner(call, command))
+
+
 def _selection(call, request):
-    item = call.services.get(STAGED).reviewed(_owner(call, request.folder), request.ref)
+    item = call.services.get(STAGED).reviewed_from([_owner(call, command) for command in PICKS], request.ref)
     if not isinstance(item.preview, Selection):
         raise Refused("missing", CHANGED)
     return item.preview
@@ -237,8 +243,8 @@ def _review(call, request):
               subjects=_subjects, review=_review)
 def save(call, request: Save) -> Saved:
     staged = call.services.get(STAGED)
-    owner = _owner(call, request.folder)
     selection = _selection(call, request)
+    owner = selection.owner
     with ExitStack() as held:
         def reviewed():
             rows, subject = _plan(call, request, selection)
@@ -432,8 +438,9 @@ class Refresh:
 @dataclass(frozen=True)
 class LogList:
     message: str
-    logs: Annotated[list[str], Shown(label="Logs", empty="")]
+    logs: Annotated[list[str], Shown(hidden=True)]
     refresh: Offer | None
+    preview: Offer | None = None
     retry: Annotated[bool, Shown(hidden=True)] = False
 
 
@@ -494,7 +501,8 @@ def _list_logs(call, request, **options):
     note = f"Setup page answered at {page.target}. Device identity is unverified. {listed}"
     if page.more:
         note += f" {page.more} more not shown."
-    return LogList(note, list(page.names), refresh.offer(generation=request.generation, listing=page.revision))
+    fixed = dict(generation=request.generation, listing=page.revision)
+    return LogList(note, list(page.names), refresh.offer(**fixed), preview.offer(**fixed) if page.names else None)
 
 
 @panel.action("library.unlock", SHARES, label="Unlock and list logs", menu=TOOLS,
@@ -512,9 +520,70 @@ def refresh(call, request: Refresh) -> LogList:
     return _list_logs(call, request, listing=request.listing)
 
 
+@dataclass(frozen=True)
+class Fetch:
+    generation: LinkKey
+    listing: LinkKey
+    indices: Annotated[list[int], Limit(low=1, high=60), Shown(label="Handheld logs")]
+
+
+@panel.query("library.preview", label="Preview selected logs", menu=MENU, context=("grid",),
+             roles=("operator",), needs=LOCAL, classify=lambda call, request: ({READ}, set()))
+def preview(call, request: Fetch) -> Preview:
+    service, link = _links(call)
+    owner = _owner(call, "library.preview")
+    staged = call.services.get(STAGED)
+    refs, failures = [], []
+    handed_off = False
+    try:
+        with service.download(link, request.generation, request.listing, request.indices, call.stopped) as files:
+            with staged.selection(owner) as (ticket, active):
+                def current():
+                    active()
+                    if call.stopped() or call.services.role() != "operator":
+                        raise handheld_logs.LinkError(handheld_logs.ENDED)
+
+                for name, data, problem in files(current):
+                    current()
+                    if problem:
+                        failures.append(f"{name} — {problem}")
+                        continue
+                    try:
+                        item = staged.receive(owner, name, len(data), io.BytesIO(data).read, current,
+                                              first=refs[0].key if refs else "", ticket=ticket)
+                    except Refused as error:
+                        if error.why != "conflict":
+                            raise
+                        failures.append(f"{name} — {error.description}")
+                    except OSError:
+                        failures.append(f"{name} — {STORAGE}")
+                    else:
+                        refs.append(item.ref)
+                view = _preview(call, refs, owner, "handheld") if refs else Preview([], "No files copied.", None)
+                current()
+                if failures:
+                    retry = "Save completed copies before retrying failed logs." if refs else "Check setup and try again."
+                    note = " ".join([view.note, *failures, retry])
+                    view = Preview(view.files, note, view.save)
+        handed_off = True
+        return view
+    except handheld_logs.LinkError as error:
+        raise Refused("conflict", str(error)) from error
+    finally:
+        if refs and not handed_off:
+            staged.clear(owner, refs[0].key)
+
+
+@dataclass(frozen=True)
+class End:
+    leaving: Annotated[bool | None, Shown(hidden=True)]
+
+
 @panel.action("library.disconnect", STOP, label="Disconnect", menu=TOOLS,
               context=("grid",), needs=LOCAL, classify=lambda call, request: ({STOP}, set()))
-def disconnect(call, request: Empty) -> Message:
+def disconnect(call, request: End) -> Message:
     service, owner = _links(call)
     service.revoke(owner.login, owner.document)
+    if request.leaving:
+        _clear_selection(call)
     return Message("Disconnected here. Close setup on the handheld when finished.")

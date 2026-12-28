@@ -290,6 +290,7 @@ class FieldDocuments:
 
 
 def mount(app, field):
+    from ..handlers.logimport import PICKS
     from ..handlers.wire_frames import Captures
     from . import development, envelope, routes, staging
 
@@ -303,7 +304,7 @@ def mount(app, field):
         if links is not None:
             links.revoke(login, document)
 
-    app.extensions["cc_staged"] = staging.Store(retire=retire)
+    app.extensions["cc_staged"] = staging.Store(retire=retire, alternatives=PICKS)
 
     captures = Captures()
     documents = FieldDocuments(field, captures)

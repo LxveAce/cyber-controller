@@ -8,7 +8,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 - In Devices > LoRa, choose a USB radio, confirm the receiving frequencies and stop listening from the workspace.
 - In Devices > Accessories, get qFlipper on Windows, update official firmware, and back up or restore Flipper Zero internal storage. Interrupted backups stay listed without a restore button. Erase and wipe each explain what will be lost. If an operation fails, check the latest qFlipper messages on the page.
-- In Library, check a handheld’s setup address, unlock it once and refresh its log list until you disconnect.
+- In Library, unlock a handheld once and choose completed logs to preview. Save selected copies as a new recording, even after disconnecting.
 - In Capture > Library, preview interrupted aircraft journals with matching exports. Recover just the missing files in a separate recording, up to 32 inputs and 64 MiB together.
 - In Capture > Library, preview up to 100 logs together. Choose which originals to save as a new recording and see which rows could not be read.
 - In Capture > Library, view a recording's GPS trail while it grows. Save the displayed points privately on this computer and reopen them with gaps preserved.

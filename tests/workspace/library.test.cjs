@@ -14,7 +14,7 @@ const { createRouter } = require(path.join(root, 'kit/routes.js'));
 const catalog = {
   pages: ['library'], contexts: ['document'], roles: ['operator', 'viewer'],
   capabilities: ['madeHere', 'localOnly'],
-  handlers: ['browse', 'preview'].map(key => 'library.' + key)
+  handlers: ['browse'].map(key => 'library.' + key)
 };
 const snapshot = { version, revision: 'sample', commands, disabled: {} };
 const current = { documentId: 'sample', revision: 1, context: 'document', role: 'operator',
@@ -58,11 +58,12 @@ test('registry enforces local, desktop, role, classification and revision constr
   }
   assert.ok(registry.reason('library.browse', current));
   assert.equal(registry.reason('library.browse', { ...current, host: 'webview' }), null);
-  const event = { id: 'library.preview', documentId: 'sample', revision: 1,
-    registryRevision: 'sample', request: { log: 'sample.csv' } };
-  assert.deepEqual(registry.resolve(event, current).dangerClass, ['READ']);
-  assert.throws(() => registry.resolve({ ...event, revision: 0 }, current), /stale/);
-  assert.throws(() => registry.resolve({ ...event, request: {} }, current), /request/);
+  const event = { id: 'library.browse', documentId: 'sample', revision: 1,
+    registryRevision: 'sample', request: {} };
+  const desktop = { ...current, host: 'webview' };
+  assert.deepEqual(registry.resolve(event, desktop).dangerClass, ['READ']);
+  assert.throws(() => registry.resolve({ ...event, revision: 0 }, desktop), /stale/);
+  assert.throws(() => registry.resolve({ ...event, request: {extra: 1} }, desktop), /request/);
 });
 
 test('closed and interrupted drives keep their distinct state and imported files cannot resume', () => {

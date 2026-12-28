@@ -72,6 +72,7 @@ def test_review_and_save(desk):
     saved = result(bench, preview["save"], **fields)
     item = desk.store.load(saved["id"])
     assert item.origin == "import" and item.state == "stopped" and item.row_policy == "full"
+    assert all(file.origin == "upload" for file in item.files)
     assert item.counts["rows"] == 2 and len(item.files) == len(item.parts) == 2
     assert desk.store.read_file(item.id, "originals", NAME) == LOG + b"broken\n"
     assert all(s in desk.store.list() for s in before)
