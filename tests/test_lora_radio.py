@@ -178,7 +178,7 @@ def pyusb(monkeypatch):
     for name, module in (("usb", package), ("usb.core", core), ("usb.util", util)):
         monkeypatch.setitem(sys.modules, name, module)
     monkeypatch.setattr(radios, "_usb_devices", _ASK_PYUSB)
-    monkeypatch.setattr(radios, "_no_backend", False)
+    monkeypatch.setattr(radios, "_library_fault", "")
     monkeypatch.setattr(radios, "_names_failed", False)
     return package
 
@@ -194,7 +194,16 @@ def windows(pyusb, monkeypatch):
         return pyusb.described
 
     monkeypatch.setattr(windows_usb, "described", described)
-    return pyusb
+    yield pyusb
+    assert set(pyusb.events) <= {"find"}, "the listing touched a device"
+
+
+class NoPyUsb:
+    """Answers for PyUSB as Python does where it is not installed."""
+
+    def find_spec(self, name, path, target=None):
+        if name == "usb":
+            raise ModuleNotFoundError("No module named 'usb'", name="usb")
 
 
 class Listed:
@@ -261,6 +270,17 @@ def test_windows_rows_are_sorted_and_a_radio_without_a_port_is_kept(windows):
     assert radios.list_radios() == rows
 
 
+def test_bus_ten_is_listed_after_bus_two(windows):
+    windows.bus = [Listed(10, 1, (1,)), Listed(2, 1, (1, 2))]
+    assert [row["port"] for row in radios.list_radios()] == ["2-1.2", "10-1"]
+
+
+def test_a_name_that_grows_in_capitals_is_clipped(windows):
+    windows.bus = [Listed(2, 7, (3, 1))]
+    windows.described = [record((3, 1), "\u00df" * 64)]
+    assert radios.list_radios()[0]["product"] == "S" * 64
+
+
 def test_an_uncertain_name_is_left_blank(windows, monkeypatch, caplog):
     windows.bus = [Listed(1, 4, (3,)), Listed(2, 7, (3,))]
     windows.described = [record((3,))]
@@ -283,13 +303,15 @@ def test_an_uncertain_name_is_left_blank(windows, monkeypatch, caplog):
         assert [names() for _ in range(3)] == [blank[:1]] * 3
     entry, = caplog.records
     assert "the device tree could not be read" in entry.getMessage()
+    assert set(windows.events) == {"find"}
 
 
 def test_a_missing_library_lists_nothing_and_is_remembered(windows, monkeypatch):
     with monkeypatch.context() as absent:
-        absent.setitem(sys.modules, "usb", None)
-        absent.setitem(sys.modules, "usb.core", None)
-        assert radios.list_radios() == [] and not radios.backend_missing()
+        for name in ("usb", "usb.core", "usb.util"):
+            absent.delitem(sys.modules, name)
+        absent.setattr(sys, "meta_path", [NoPyUsb(), *sys.meta_path])
+        assert radios.list_radios() == [] and not radios.library_fault()
     asked = []
 
     def find(**kwargs):
@@ -297,8 +319,16 @@ def test_a_missing_library_lists_nothing_and_is_remembered(windows, monkeypatch)
         raise NoBackendError("No backend available")
 
     windows.core.find = find
-    assert radios.list_radios() == [] and radios.backend_missing()
+    assert radios.list_radios() == [] and radios.library_fault() == "backend"
     assert radios.list_radios() == [] and len(asked) == 1
+
+
+@pytest.mark.parametrize("part", ["usb.core", "usb.util"])
+def test_a_library_that_does_not_load_is_told_from_an_absent_one(windows, monkeypatch, part):
+    with monkeypatch.context() as damaged:
+        damaged.setitem(sys.modules, part, None)
+        assert radios.list_radios() == [] and radios.library_fault() == "broken"
+    assert radios.list_radios() == [] and not radios.library_fault()
 
 
 def test_a_failed_enumeration_reaches_the_caller(windows):
@@ -387,8 +417,17 @@ def test_an_open_without_libusb_says_so_and_releases_the_owner(plugged):
     plugged.core.find = find
     with pytest.raises(radios.RadioOpenError) as failed:
         plugged.open()
-    assert failed.value.reason == "backend" and radios.backend_missing()
+    assert failed.value.reason == "backend" and radios.library_fault() == "backend"
     assert plugged.events == ["claim owner", "release owner"]
+
+
+def test_an_adapter_that_is_no_radio_is_not_told_as_absent(plugged, monkeypatch):
+    plugged.info.update(product="USB UART-LPT", kind="generic")
+    monkeypatch.setattr(Ch341Bridge, "probe", lambda self: False)
+    with pytest.raises(radios.RadioOpenError) as failed:
+        plugged.open()
+    assert failed.value.reason == "unsupported"
+    assert plugged.events == OPENED
 
 
 def test_a_nameless_radio_is_named_by_its_open_handle(plugged):

@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 
 _VENDOR, _PRODUCT = 0x1A86, 0x5512
 _SYSFS = Path("/sys/bus/usb/devices")
-_no_backend = False
+_library_fault = ""
 _names_failed = False
 
 
@@ -40,7 +40,7 @@ def _kind(product):
 
 
 def _row(port, bus, address, product, serial):
-    product = product.strip()[:64].upper()
+    product = product.strip().upper()[:64]
     return {"port": port, "bus": bus, "address": address, "product": product,
             "serial": serial.strip()[:32], "kind": _kind(product)}
 
@@ -108,26 +108,38 @@ def _windows_names():
         return []
 
 
-def _usb_devices() -> list:
-    """Every CH341 that PyUSB sees."""
-    global _no_backend
-    # PyUSB searches the path and logs an error on each miss.
-    if _no_backend:
-        raise RadioOpenError("backend")
+def _load_pyusb():
+    global _library_fault
     try:
         import usb.core
+        import usb.util
     except ImportError as exc:
+        # An installed package that does not load must not pass for one that is not there.
+        _library_fault = "" if exc.name == "usb" else "broken"
         raise RadioOpenError("missing") from exc
+    if _library_fault == "broken":
+        _library_fault = ""
+    return usb
+
+
+def _usb_devices() -> list:
+    """Every CH341 that PyUSB sees."""
+    global _library_fault
+    # PyUSB searches the path and logs an error on each miss.
+    if _library_fault == "backend":
+        raise RadioOpenError("backend")
+    usb = _load_pyusb()
     try:
         return list(usb.core.find(find_all=True, idVendor=_VENDOR, idProduct=_PRODUCT))
     except usb.core.NoBackendError as exc:
-        _no_backend = True
+        _library_fault = "backend"
         raise RadioOpenError("backend") from exc
 
 
-def backend_missing() -> bool:
-    """Whether PyUSB found no libusb, at a listing or an open in this process."""
-    return _no_backend
+def library_fault() -> str:
+    """What the last listing or open found wrong with an installed PyUSB: "broken" when it did
+    not load, "backend" when it has no libusb."""
+    return _library_fault
 
 
 def _handle_name(device):
@@ -157,11 +169,7 @@ def open_radio(info, owner):
                      and item["address"] == info.get("address")), None)
     if matching is None:
         raise RadioOpenError("absent")
-    try:
-        import usb.core
-        import usb.util
-    except ImportError as exc:
-        raise RadioOpenError("missing") from exc
+    usb = _load_pyusb()
 
     receiver_id = "lora-usb:" + matching["port"]
     try:

@@ -5,6 +5,7 @@ no private name, so only a test can say no.
 from __future__ import annotations
 
 import ast
+import builtins
 from functools import cache
 from pathlib import Path
 
@@ -19,21 +20,21 @@ SRC = Path(__file__).resolve().parents[1] / "src"
 PORT_LIBRARY = {"core/serial_handler.py", "core/device_manager.py", "core/device_detect.py",
                 "core/cyd_detect.py", "core/lora/windows_usb.py"}
 
-#: All that the lister of USB radios may take from the library, and all that it may call. A name
-#: that can open a port is in neither.
+#: All that the lister of USB radios may import, read from an object, and use of the built-in
+#: names. A call can go through any value, so the names are held and not the calls.
 USB_LISTER = SRC / "core/lora/windows_usb.py"
-USB_DECLARATIONS = {
-    "DIGCF_PRESENT", "GUID", "HDEVINFO", "PSP_DEVINFO_DATA", "SP_DEVINFO_DATA",
-    "SPDRP_LOCATION_PATHS", "SetupDiDestroyDeviceInfoList", "SetupDiEnumDeviceInfo",
-    "SetupDiGetClassDevs", "SetupDiGetDeviceInstanceId", "SetupDiGetDeviceRegistryProperty",
-    "setupapi"}
-USB_CALLS = {
-    "SetupDiDestroyDeviceInfoList", "SetupDiEnumDeviceInfo", "SetupDiGetClassDevs",
-    "SetupDiGetDeviceInstanceId", "SetupDiGetDeviceRegistryProperty", "get_property",
-    "GUID", "SP_DEVINFO_DATA", "PropertyKey", "OSError", "WinError", "POINTER", "BYTE * 8",
-    "ULONG", "byref", "c_void_p", "create_unicode_buffer", "sizeof",
-    "_chain", "_present", "_serial", "append", "findall", "fullmatch", "len", "map",
-    "partition", "range", "rpartition", "startswith", "tuple", "upper"}
+USB_IMPORTS = {"ctypes as ct", "re", "uuid", "collections.abc.Iterator", "ctypes.wintypes"} | {
+    "serial.tools.list_ports_windows." + name for name in (
+        "DIGCF_PRESENT", "SP_DEVINFO_DATA", "SPDRP_LOCATION_PATHS",
+        "SetupDiDestroyDeviceInfoList", "SetupDiEnumDeviceInfo", "SetupDiGetClassDevs",
+        "SetupDiGetDeviceInstanceId", "SetupDiGetDeviceRegistryProperty", "setupapi")}
+USB_ATTRIBUTES = {
+    "SetupDiGetDevicePropertyW", "argtypes", "restype", "cbSize", "value",
+    "Structure", "POINTER", "WinError", "byref", "sizeof", "create_unicode_buffer",
+    "c_ubyte", "c_void_p", "BOOL", "DWORD", "ULONG", "UUID", "bytes_le",
+    "append", "findall", "fullmatch", "partition", "rpartition", "startswith", "upper"}
+USB_BUILTINS = {"ImportError", "OSError", "dict", "int", "len", "list", "map", "range", "str",
+                "tuple"}
 
 def _names_the_port_library(tree: ast.AST) -> bool:
     for node in ast.walk(tree):
@@ -63,28 +64,33 @@ def test_only_the_named_modules_import_the_port_library():
 
 
 def _beyond_listing_usb(source: str) -> set[str]:
-    """What this source takes from the port library, or calls, that listing USB devices does not."""
-    beyond = set()
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.ImportFrom) and node.module == "serial.tools.list_ports_windows":
-            beyond |= {f"import {alias.name} as {alias.asname}" for alias in node.names
-                       if alias.name not in USB_DECLARATIONS or alias.asname}
-        elif isinstance(node, (ast.Import, ast.ImportFrom)) and _names_the_port_library(node):
-            beyond.add(ast.unparse(node))
-        elif isinstance(node, ast.Call):
-            func = node.func
-            name = (func.attr if isinstance(func, ast.Attribute)
-                    else ast.unparse(func).rpartition(".")[2])
-            if name not in USB_CALLS:
-                beyond.add(f"{name}()")
-        elif (isinstance(node, ast.Attribute) and ast.unparse(node.value) == "setupapi"
-              and node.attr != "SetupDiGetDevicePropertyW"):
-            beyond.add(f"setupapi.{node.attr}")
-        # A call listed by name holds only while that name is bound to nothing else.
-        elif isinstance(node, ast.Assign) and any(
-                ast.unparse(target) in USB_CALLS for target in node.targets) and (
-                ast.unparse(node) != "get_property = setupapi.SetupDiGetDevicePropertyW"):
-            beyond.add(ast.unparse(node))
+    """What this source imports, reads or names that listing USB devices does not need."""
+    nodes = list(ast.walk(ast.parse(source)))
+    used, bound = set(), set()
+    for node in nodes:
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            module = "." * node.level + f"{node.module or ''}." if isinstance(
+                node, ast.ImportFrom) else ""
+            for alias in node.names:
+                bound.add(alias.asname or alias.name)
+                used.add(module + alias.name + (f" as {alias.asname}" if alias.asname else ""))
+        elif isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+            bound.add(node.name)
+        elif isinstance(node, ast.arg):
+            bound.add(node.arg)
+        elif isinstance(node, ast.ExceptHandler):
+            bound.add(node.name)
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            bound.add(node.id)
+    beyond = used - USB_IMPORTS
+    beyond |= {node.attr for node in nodes if isinstance(node, ast.Attribute)} - USB_ATTRIBUTES
+    # A built-in name that is bound again still reads the built-in one first.
+    own = bound - set(dir(builtins))
+    beyond |= {node.id for node in nodes if isinstance(node, ast.Name)} - own - USB_BUILTINS
+    # The whole library may be used for its one function and not be handed on.
+    read = {id(node.value) for node in nodes if isinstance(node, ast.Attribute)}
+    beyond |= {node.id for node in nodes if isinstance(node, ast.Name)
+               and node.id == "setupapi" and id(node) not in read}
     return beyond
 
 
@@ -104,6 +110,15 @@ def test_the_usb_lister_can_open_no_port():
     "open('COM1', 'wb')",
     "importlib.import_module('serial')",
     "serial_handler.SerialHandler().connect()",
+    "tuple(map(open, paths))",
+    "for open in (open,): pass",
+    "len = open",
+    "import os as ct",
+    "from os import open as upper",
+    "getattr(ct, 'windll')",
+    "setupapi['CreateFileW']",
+    "other = setupapi",
+    "described.__globals__['__builtins__']",
 ])
 def test_the_usb_lister_check_finds_a_way_to_a_port(added):
     assert _beyond_listing_usb(USB_LISTER.read_text(encoding="utf-8") + added + "\n")

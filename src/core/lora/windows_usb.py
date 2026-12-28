@@ -2,11 +2,24 @@
 
 import ctypes as ct
 import re
+import uuid
 from collections.abc import Iterator
 from ctypes import wintypes
 
 _ALL_CLASSES = 4
 _STRING = 0x12
+
+
+class _PropertyKey(ct.Structure):
+    _fields_ = [("fmtid", ct.c_ubyte * 16), ("pid", wintypes.ULONG)]
+
+
+# DEVPKEY_Device_BusReportedDeviceDesc
+_REPORTED_NAME = _PropertyKey((ct.c_ubyte * 16)(
+    *uuid.UUID("540b947e-8b40-45bc-a8a2-6a0b894cbda2").bytes_le), 4)
+_PROPERTY_ARGUMENTS = (ct.c_void_p, ct.c_void_p, ct.POINTER(_PropertyKey),
+                       ct.POINTER(wintypes.ULONG), ct.c_void_p, wintypes.DWORD,
+                       ct.POINTER(wintypes.DWORD), wintypes.DWORD)
 
 
 def described(vendor: int, product: int) -> list[dict]:
@@ -37,9 +50,6 @@ def _present(enumerator: str) -> Iterator[tuple[str, str, str]]:
     try:
         from serial.tools.list_ports_windows import (
             DIGCF_PRESENT,
-            GUID,
-            HDEVINFO,
-            PSP_DEVINFO_DATA,
             SP_DEVINFO_DATA,
             SPDRP_LOCATION_PATHS,
             SetupDiDestroyDeviceInfoList,
@@ -52,17 +62,11 @@ def _present(enumerator: str) -> Iterator[tuple[str, str, str]]:
     except ImportError as exc:
         raise OSError("pyserial does not give the Windows device calls") from exc
 
-    class PropertyKey(ct.Structure):
-        _fields_ = [("fmtid", GUID), ("pid", wintypes.ULONG)]
-
     get_property = setupapi.SetupDiGetDevicePropertyW
-    get_property.argtypes = [HDEVINFO, PSP_DEVINFO_DATA, ct.POINTER(PropertyKey),
-                             ct.POINTER(wintypes.ULONG), ct.c_void_p, wintypes.DWORD,
-                             ct.POINTER(wintypes.DWORD), wintypes.DWORD]
-    get_property.restype = wintypes.BOOL
-    # DEVPKEY_Device_BusReportedDeviceDesc
-    reported = PropertyKey(GUID(0x540B947E, 0x8B40, 0x45BC, (wintypes.BYTE * 8)(
-        0xA8, 0xA2, 0x6A, 0x0B, 0x89, 0x4C, 0xBD, 0xA2)), 4)
+    # The function is shared, and two views can list at once.
+    if get_property.argtypes is None:
+        get_property.restype = wintypes.BOOL
+        get_property.argtypes = _PROPERTY_ARGUMENTS
 
     devices = SetupDiGetClassDevs(None, enumerator, None, DIGCF_PRESENT | _ALL_CLASSES)
     # A failure is -1 here, and pyserial's own check looks for 0.
@@ -81,8 +85,9 @@ def _present(enumerator: str) -> Iterator[tuple[str, str, str]]:
             has_path = SetupDiGetDeviceRegistryProperty(
                 devices, ct.byref(info), SPDRP_LOCATION_PATHS, None, ct.byref(location),
                 ct.sizeof(location), None)
-            has_name = get_property(devices, ct.byref(info), ct.byref(reported), ct.byref(kind),
-                                    ct.byref(name), ct.sizeof(name), None, 0)
+            has_name = get_property(
+                devices, ct.byref(info), ct.byref(_REPORTED_NAME), ct.byref(kind),
+                ct.byref(name), ct.sizeof(name), None, 0)
             yield (instance.value if has_id else "", location.value if has_path else "",
                    name.value if has_name and kind.value == _STRING else "")
     finally:

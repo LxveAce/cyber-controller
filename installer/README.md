@@ -24,8 +24,8 @@ To add it later, close Cyber Controller and run Setup again.
 
 - Bluetooth LE includes Bleak and its Windows Runtime bindings.
 - USB radio support installs PyUSB. On Windows the app lists a USB LoRa radio through the
-  libusb 1.0 library and opens it through the WinUSB driver. Setup installs neither; the LoRa
-  page says which one is missing.
+  libusb 1.0 library and opens it through the WinUSB driver. Setup installs neither. The LoRa
+  page says when the library is missing. A driver problem shows only when you start listening.
 - The Wi-Fi audit tools component installs the tool packs and their manifests under
   `_internal\src\config\tools`. Setup lists each tool and version from its manifest.
   The app unpacks a tool only when you enable it.

@@ -75,6 +75,8 @@ def pyserial(monkeypatch):
         return fake.handle
 
     def enum(handle, index, info):
+        # Windows refuses a record that does not give its own size.
+        assert info._obj.cbSize == ctypes.sizeof(Info)
         fake.at = index
         return index < len(fake.rows)
 
@@ -88,7 +90,10 @@ def pyserial(monkeypatch):
         buffer._obj.value = fake.rows[fake.at][1]
         return True
 
-    def reported(handle, info, key, kind, buffer, size, needed, flags):
+    def reported(*given):
+        handle, info, key, kind, buffer, size, needed, flags = given
+        for declared, value in zip(reported.argtypes, given, strict=True):
+            declared.from_param(value)
         assert bytes(key._obj).hex() == "7e940b54408bbc45a8a26a0b894cbda204000000"
         value = fake.rows[fake.at][2]
         if value is None:
@@ -96,6 +101,7 @@ def pyserial(monkeypatch):
         kind._obj.value, buffer._obj.value = value
         return True
 
+    reported.argtypes = None
     fake.SetupDiGetClassDevs, fake.SetupDiEnumDeviceInfo = class_devs, enum
     fake.SetupDiGetDeviceInstanceId = instance_id
     fake.SetupDiGetDeviceRegistryProperty = location
@@ -111,6 +117,17 @@ def test_the_device_tree_is_walked_and_closed(pyserial):
     assert list(windows_usb._present("USB")) == [
         (STICK, PATH, "MeshStick 1262"), ("USB\\ROOT", "", ""), (STICK, PATH, "")]
     assert pyserial.closed == [77]
+
+
+def test_two_listings_at_once_share_one_binding(pyserial):
+    pyserial.rows = [(STICK, PATH, (0x12, "MeshStick 1262"))] * 2
+    first = windows_usb._present("USB")
+    named = next(first)
+    declared = pyserial.setupapi.SetupDiGetDevicePropertyW.argtypes
+    assert list(windows_usb._present("USB")) == [named, named]
+    assert list(first) == [named]
+    assert pyserial.setupapi.SetupDiGetDevicePropertyW.argtypes is declared
+    assert pyserial.closed == [77, 77]
 
 
 def test_a_refused_device_tree_is_a_read_failure(pyserial, monkeypatch):

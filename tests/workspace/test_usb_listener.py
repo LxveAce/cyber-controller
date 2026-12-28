@@ -55,6 +55,20 @@ def connected():
             service.close()
 
 
+@contextmanager
+def library_state(packaged, fault):
+    """The app's own words for this state of PyUSB.
+
+    ``monkeypatch`` is undone after ``rig`` and would put its stand-in back for good.
+    """
+    with (
+        patch.object(session, "_no_usb", _WHY_NO_USB),
+        patch.object(session, "find_spec", return_value=object() if packaged else None),
+        patch.object(session.radios, "library_fault", return_value=fault),
+    ):
+        yield
+
+
 @pytest.fixture
 def rig():
     with connected() as rig:
@@ -131,12 +145,10 @@ def test_missing_radio_and_viewer(rig):
     (False, True, "USB radios need the optional PyUSB package."),
     (True, False, "USB radios need the libusb 1.0 library"),
 ])
-def test_an_empty_list_names_the_missing_library(rig, monkeypatch, packaged, library, said):
+def test_an_empty_list_names_the_missing_library(rig, packaged, library, said):
     rig.devices.return_value = []
-    monkeypatch.setattr(session, "_no_usb", _WHY_NO_USB)
-    monkeypatch.setattr(session, "find_spec", lambda name: object() if packaged else None)
-    monkeypatch.setattr(session.radios, "backend_missing", lambda: not library)
-    view = rig.desk.send("lora.radios")
+    with library_state(packaged, "" if library else "backend"):
+        view = rig.desk.send("lora.radios")
     assert view.result["status"].startswith(said) and not view.result["choices"]
     rig.usb.assert_not_called()
 
@@ -203,14 +215,11 @@ def test_saved_damage_and_discovery_failure(rig):
 
 @pytest.mark.parametrize("reason", ["denied", "busy", "absent", "missing", "backend", "driver",
                                     "unsupported"])
-def test_usb_open_failure_leaves_preferences_alone(rig, monkeypatch, reason):
+def test_usb_open_failure_leaves_preferences_alone(rig, reason):
     choice = pick(rig)
-    monkeypatch.setattr(session, "_no_usb", _WHY_NO_USB)
-    packaged = None if reason == "missing" else object()
-    monkeypatch.setattr(session, "find_spec", lambda name: packaged)
-    monkeypatch.setattr(session.radios, "backend_missing", lambda: reason == "backend")
     rig.usb.side_effect = session.radios.RadioOpenError(reason)
-    result = rig.desk.send(choice, **OPTIONS)
+    with library_state(reason != "missing", "backend" if reason == "backend" else ""):
+        result = rig.desk.send(choice, **OPTIONS)
     assert result.state == "refused" and " " in result.reason
     assert not rig.service.running()
     rig.field.patch_settings.assert_not_called()

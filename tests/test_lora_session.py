@@ -248,15 +248,21 @@ def test_a_missing_usb_library_is_said_where_the_radio_would_be(listener, monkey
     assert service.status()["reason"] == ""
 
 
-def test_a_missing_libusb_is_named_with_setup_only_where_setup_installed(listener, monkeypatch):
+def test_a_library_fault_is_named_with_setup_only_where_setup_installed(listener, monkeypatch):
     service, *_ = listener
     library = ("USB radios need the libusb 1.0 library, and it was not found on this computer. "
                "Add it, then restart Cyber Controller.")
+    damaged = "PyUSB is installed here but could not be loaded. Install it again."
+    by_setup = ("USB radio support could not be loaded. "
+                "Run Setup again and tick USB radio support.")
     monkeypatch.setattr(session, "find_spec", lambda name: object())
-    monkeypatch.setattr(session.radios, "backend_missing", lambda: True)
-    for platform, kind, said in (("win32", "source", library), ("linux", "onedir", library),
-                                 ("win32", "onedir", library + " Setup does not install it.")):
+    for fault, platform, kind, said in (
+            ("backend", "win32", "source", library), ("backend", "linux", "onedir", library),
+            ("backend", "win32", "onedir", library + " Setup does not install it."),
+            ("broken", "win32", "source", damaged), ("broken", "linux", "onedir", damaged),
+            ("broken", "win32", "onedir", by_setup)):
         with monkeypatch.context() as system:
+            system.setattr(session.radios, "library_fault", lambda: fault)
             system.setattr(sys, "platform", platform)
             system.setattr(self_update, "installed_kind", lambda: kind)
             assert session._no_usb() == service.status()["reason"] == said
@@ -272,7 +278,8 @@ def test_a_missing_libusb_is_named_with_setup_only_where_setup_installed(listene
 def test_an_open_that_fails_says_why_in_a_sentence(listener, monkeypatch, reason, said):
     service, *_ = listener
     monkeypatch.setattr(session, "find_spec", lambda name: object())
-    monkeypatch.setattr(session.radios, "backend_missing", lambda: reason == "backend")
+    monkeypatch.setattr(session.radios, "library_fault",
+                        lambda: "backend" if reason == "backend" else "")
     monkeypatch.setattr(self_update, "installed_kind", lambda: "source")
 
     def failing(device, owner):
@@ -281,3 +288,18 @@ def test_an_open_that_fails_says_why_in_a_sentence(listener, monkeypatch, reason
     monkeypatch.setattr(session.radios, "open_radio", failing)
     request = {"radio_id": "lora:1-4", "country": "US", "networks": ["meshtastic"]}
     assert service.start(None, request) == {"ok": False, "reason": said}
+
+
+@pytest.mark.parametrize("fault, said", [("backend", "libusb 1.0 library"),
+                                         ("broken", "could not be loaded"), ("", "absent")])
+def test_a_start_with_nothing_listed_names_the_library_and_a_drive_still_waits(
+        listener, monkeypatch, fault, said):
+    service, *_ = listener
+    monkeypatch.setattr(session, "find_spec", lambda name: object())
+    monkeypatch.setattr(session.radios, "library_fault", lambda: fault)
+    monkeypatch.setattr(session.radios, "list_radios", lambda: [])
+    request = {"country": "US", "networks": ["meshtastic"]}
+    for radio_id in ("auto", "lora:1-4"):
+        refused = service.start(None, dict(request, radio_id=radio_id))
+        assert not refused["ok"] and said in refused["reason"]
+    assert service.start(7, request)["running"]

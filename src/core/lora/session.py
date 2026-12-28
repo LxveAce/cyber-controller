@@ -204,11 +204,16 @@ def _no_usb() -> str:
     Setup is named only in the copy it installed: no other copy can get the package from it.
     """
     packaged = find_spec("usb") is not None
-    if packaged and not radios.backend_missing():
+    fault = radios.library_fault()
+    if packaged and not fault:
         return ""
     from ..self_update import installed_kind
 
     from_setup = sys.platform == "win32" and installed_kind() == "onedir"
+    if packaged and fault == "broken":
+        return ("USB radio support could not be loaded. Run Setup again and tick USB radio support."
+                if from_setup else
+                "PyUSB is installed here but could not be loaded. Install it again.")
     if packaged:
         return ("USB radios need the libusb 1.0 library, and it was not found on this computer. "
                 "Add it, then restart Cyber Controller."
@@ -416,7 +421,9 @@ class LoraService:
             except radios.RadioOpenError as exc:
                 self._reservation.close()
                 if session_id is None or radio_id != "auto" or exc.reason != "absent":
-                    return {"ok": False, "reason": exc.reason}
+                    # Without its library no radio is listed, plugged in or not.
+                    unlisted = _no_usb() if exc.reason == "absent" else ""
+                    return {"ok": False, "reason": unlisted or exc.reason}
             except (OSError, RuntimeError, ValueError):
                 if radio:
                     _close_radio(radio)
