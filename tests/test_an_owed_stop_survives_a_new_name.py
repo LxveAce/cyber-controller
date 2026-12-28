@@ -14,6 +14,28 @@ from tests.test_target_action_run import Bench
 PORT = "TEST_PORT"
 
 
+def test_a_name_does_not_cut_a_waiting_stop_between_its_lines(monkeypatch, joined_to_the_end):  # noqa: F811
+    bench = Bench(monkeypatch)
+    board = bench.plug(PORT, "lxveos", board=LineBoard(PORT), known=False)
+    engine = BroadcastEngine(bench.dm, _Bus(), answer_seconds=0)
+    monkeypatch.setattr(broadcast, "WAIT_SECONDS", 0.0)
+    named = []
+
+    def name_it(_binding):
+        named.append(bench.dm.set_firmware(PORT, "marauder", forced=True))
+
+    with bench.dm.hold(PORT, bench.dm.bind(PORT)):
+        engine.dispatch(engine.plan(BroadcastVerb.STOP_ALL), origin=Origin.PERSON)
+        monkeypatch.setattr(bench.dm, "wait_for_answer", name_it)
+
+    stop, = bench.dm.owed_stops()
+    assert named == [False, False]
+    assert board.wire == ["evilportal stop", "badble stop", "disarm"]
+    assert (stop["state"], stop["firmware"], stop["written"], stop["of"]) == (
+        "sent", "lxveos", 3, 3)
+    assert bench.dm.set_firmware(PORT, "marauder", forced=True)
+
+
 @pytest.mark.parametrize("before, after, forced, wire, whose", [
     ("marauder", "ghost-esp", True, ["stop"], "ghost-esp"),
     ("marauder", "lxveos", True, ["evilportal stop", "badble stop", "disarm"], "lxveos"),

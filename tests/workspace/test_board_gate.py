@@ -759,6 +759,25 @@ def test_a_stop_that_went_out_after_the_review_ends_the_review_of_a_name(desk):
     assert desk.manager.get_device("COM7").firmware == "marauder"
 
 
+def test_a_name_is_refused_while_the_lines_of_a_stop_go_out(desk):
+    conn = desk.plug(board=Silent(), firmware="lxveos")
+    page, done = desk.page(), []
+
+    def name_it(_binding):
+        done.append(page.send(row(page, name="open")["name"], firmware="marauder"))
+
+    with patch.object(desk.manager, "wait_for_answer", name_it):
+        with owed(desk):
+            page = desk.page()
+            before = row(page, name="open")
+    assert [(reply.state, reply.code, reply.reason) for reply in done] == [
+        ("refused", "conflict", "STOP ALL is being sent to COM7. The name was not changed. Choose "
+                                "it again when the stop has ended.")] * 2
+    assert conn.written == ["evilportal stop\n", "badble stop\n", "disarm\n"]
+    found = row(desk.page(), name="open")
+    assert (found["firmware"], found["named"]) == (before["firmware"], before["named"])
+
+
 def test_the_name_from_before_comes_back(desk):
     desk.plug(board=Silent(), firmware="marauder")
     page = desk.page()

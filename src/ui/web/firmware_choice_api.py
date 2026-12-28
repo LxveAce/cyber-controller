@@ -60,6 +60,11 @@ def register(app, *, dm: DeviceManager, requires_auth, requires_csrf,
             if accepted:
                 name = restored
         if not accepted:
+            if transition.get("refused") == "stop":
+                kept = ("The name was not changed. Choose it again" if name else
+                        "Your choice was not removed. Remove it again")
+                return jsonify({"error": f"STOP ALL is being sent to {port}. {kept} when the "
+                                         "stop has ended."}), 409
             if dm.port_state(port) is PortState.GATED:
                 return jsonify({"error": f"Unlock the board on {port} or disconnect it before "
                                          "changing its firmware choice."}), 409

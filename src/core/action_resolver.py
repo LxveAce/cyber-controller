@@ -653,7 +653,9 @@ def send_chosen_stop(dm: DeviceManager, port: str, binding: ConnectionBinding,
                      lines_for: Callable[[str], tuple[tuple[str, ...], str]],
                      origin: Origin, *, wait: float, stopping: Stop,
                      before_write: BeforeWrite | None = None) -> ChosenStopRun:
-    """Select STOP ALL under the port hold, then admit each line against that generation.
+    """Select STOP ALL under the port hold, then admit each line against that generation. A
+    person's naming of the board is refused from the first of several lines to the last
+    (:meth:`DeviceManager.stop_with_more_lines`). A name the app gives by itself ends the stop.
     *before_write* is called as each line is about to be written (see ``_write_lines``)."""
     written, heard = 0, True
     selection = None
@@ -663,7 +665,8 @@ def send_chosen_stop(dm: DeviceManager, port: str, binding: ConnectionBinding,
         return ChosenStopRun(outcome, written, detail, selection, lines)
 
     try:
-        with dm.hold(port, binding, wait=wait):
+        with (dm.hold(port, binding, wait=wait),
+              dm.stop_with_more_lines(port) as more_to_come):
             with dm.firmware_choice(port):
                 selection = dm.stop_selection(port)
                 if selection is None:
@@ -674,6 +677,8 @@ def send_chosen_stop(dm: DeviceManager, port: str, binding: ConnectionBinding,
                 if refusal := next(filter(None, (_never_sent(port, line) for line in lines)), ""):
                     return done("refused", 0, refusal)
                 stopping.last = len(lines) == 1
+                if len(lines) > 1:
+                    more_to_come()
                 went, refusal, uncertain, heard = _write_lines(
                     dm, port, binding, lines[:1], origin, stopping, before_write)
                 written += went

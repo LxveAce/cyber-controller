@@ -880,6 +880,8 @@ class DeviceManager:
         self._build_locks: dict[str, threading.Lock] = {}
         self._firmware_locks: dict[str, threading.RLock] = {}
         self._firmware_generation: dict[str, int] = {}
+        # Ports whose STOP ALL has more lines to come (see stop_with_more_lines()).
+        self._more_stop_lines: set[str] = set()
         self._choice_before: dict[str, tuple[Device, Any, int, str]] = {}
         self._probe_tokens: dict[str, _Probe] = {}
         # port -> the serial connection this manager opened, with its gate watch and write lock.
@@ -1177,7 +1179,8 @@ class DeviceManager:
 
         Return False if the port is missing or *require_live* finds no open connection.
         As in Identify, reject an automatic non-node name if this connection showed a
-        node. Otherwise return True. On a live connection update DTR and the line ending
+        node. Refuse a person's choice between the lines of a STOP ALL, and put
+        ``refused: stop`` in *transition*. Otherwise return True. On a live connection update DTR and the line ending
         immediately, even during a port hold (see :meth:`_set_line`).
         """
         with self.firmware_choice(port):
@@ -1190,6 +1193,8 @@ class DeviceManager:
                     return False
                 wire = self._wire_for(port)
                 if forced and wire is not None and wire.watch.gated:
+                    return False
+                if forced and self._refused_by_a_stop(port, transition):
                     return False
                 if not forced and firmware != dev.firmware and _not_taken(wire, conn, firmware):
                     return False
@@ -1209,7 +1214,8 @@ class DeviceManager:
 
     def clear_firmware_choice(self, port: str, *,
                               transition: dict[str, str] | None = None) -> str | None:
-        """Give this connection its pre-choice name back, or refuse when no choice is in force."""
+        """Give this connection its pre-choice name back, or refuse when no choice is in force
+        or between the lines of a STOP ALL, as :meth:`set_firmware` does."""
         with self.firmware_choice(port):
             with self._lock:
                 dev = self._devices.get(port)
@@ -1217,6 +1223,8 @@ class DeviceManager:
                 wire = self._wire_for(port)
                 if (dev is None or conn is None or not conn.is_connected or not dev.firmware_forced
                         or (wire is not None and wire.watch.gated)):
+                    return None
+                if self._refused_by_a_stop(port, transition):
                     return None
                 before = self._choice_before.get(port)
                 epoch = wire.epoch if wire is not None else 0
@@ -1235,6 +1243,30 @@ class DeviceManager:
         if changed:
             self._fire_changed(dev)
         return restored
+
+    @contextmanager
+    def stop_with_more_lines(self, port: str) -> Iterator[Callable[[], None]]:
+        """The writing of one STOP ALL to *port*, whose writer calls what this gives when more
+        lines follow the first. From then to the end of the block a person's naming of the
+        board is refused: a name can restart the board, and the lines left would go to one that
+        is starting, or not at all. Call it inside the :meth:`firmware_choice` that writes the
+        first line, so that no name comes between."""
+        def more_to_come() -> None:
+            with self._lock:
+                self._more_stop_lines.add(port)
+        try:
+            yield more_to_come
+        finally:
+            with self._lock:
+                self._more_stop_lines.discard(port)
+
+    def _refused_by_a_stop(self, port: str, transition: dict[str, str] | None) -> bool:
+        """Call with the firmware choice and the lock held."""
+        if port not in self._more_stop_lines:
+            return False
+        if transition is not None:
+            transition["refused"] = "stop"
+        return True
 
     @contextmanager
     def firmware_choice(self, port: str) -> Iterator[None]:

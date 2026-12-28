@@ -51,7 +51,7 @@ def test_stop_of_a_proved_name_chosen_by_hand_does_not_call_it_unverified(bench)
     assert "unverified" not in result.detail
 
 
-def test_stop_reports_a_choice_changed_between_lines(bench, monkeypatch):
+def test_stop_reports_a_name_the_app_gave_between_lines(bench, monkeypatch):
     board = bench.plug("TEST_PORT", "lxveos", board=ChoiceBoard("TEST_PORT"), known=False)
     bench.dm.set_firmware("TEST_PORT", "lxveos", forced=True)
     engine = BroadcastEngine(bench.dm, _Bus())
@@ -59,7 +59,7 @@ def test_stop_reports_a_choice_changed_between_lines(bench, monkeypatch):
     original = bench.dm.wait_for_answer
 
     def change_after_first(binding):
-        bench.dm.set_firmware("TEST_PORT", "ghost-esp", forced=True)
+        assert bench.dm.set_firmware("TEST_PORT", "ghost-esp", forced=False)
         return original(binding)
 
     monkeypatch.setattr(bench.dm, "wait_for_answer", change_after_first)

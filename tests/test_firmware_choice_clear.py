@@ -5,11 +5,12 @@ import pytest
 
 from src.core.broadcast import BroadcastEngine, BroadcastVerb
 from src.core.cross_comm import EventBus, TargetPool
-from src.core.device_manager import PortState
+from src.core.device_manager import Origin, PortState
 from src.core.flash_engine import FlashEngine
 from src.ui.web.app import create_app
 from tests.test_broadcast import _Bus
 from tests.test_target_action_run import Bench, Board
+from tests.test_web_send_gate import Audit
 
 PORT = "TEST_PORT"
 
@@ -19,13 +20,13 @@ class LineBoard(Board):
         self.dtr = value
 
 
-def connected(monkeypatch, tmp_path, firmware="marauder", *, known=False):
+def connected(monkeypatch, tmp_path, firmware="marauder", *, known=False, audit=None):
     bench = Bench(monkeypatch)
     board = bench.plug(PORT, firmware, board=LineBoard(PORT), known=known)
     monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
     monkeypatch.setenv("CC_WEB_USER", "admin")
     monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
-    app, _ = create_app(bench.dm, FlashEngine(), EventBus(), TargetPool())
+    app, _ = create_app(bench.dm, FlashEngine(), EventBus(), TargetPool(), audit=audit)
     client = app.test_client()
     with client.session_transaction() as session:
         session["authenticated"] = True
@@ -126,6 +127,31 @@ def test_clear_without_an_earlier_name_says_stop_will_skip(monkeypatch, tmp_path
     assert plan.concrete == []
     assert "may still be transmitting" in plan.skipped[0][2]
     assert board.wire == []
+
+
+@pytest.mark.parametrize("asked, words", [
+    ("marauder", "The name was not changed. Choose it again when the stop has ended."),
+    ("", "Your choice was not removed. Remove it again when the stop has ended.")],
+    ids=["a choice", "a removal"])
+def test_a_name_is_refused_between_the_lines_of_a_stop(monkeypatch, tmp_path, asked, words):
+    audit = Audit()
+    bench, board, client = connected(monkeypatch, tmp_path, firmware="", audit=audit)
+    assert choose(client, "lxveos").status_code == 200
+    before = list(audit.records)
+    replies = []
+    monkeypatch.setattr(bench.dm, "wait_for_answer",
+                        lambda _binding: replies.append(choose(client, asked)))
+
+    engine = BroadcastEngine(bench.dm, _Bus())
+    result, = engine.dispatch(engine.plan(BroadcastVerb.STOP_ALL), origin=Origin.PERSON)
+
+    assert [(reply.status_code, reply.get_json()) for reply in replies] == [
+        (409, {"error": f"STOP ALL is being sent to {PORT}. {words}"})] * 2
+    assert (result.status, len(board.wire)) == ("sent", 3)
+    assert audit.records == before
+    device = bench.dm.get_device(PORT)
+    assert (device.firmware, device.firmware_forced) == ("lxveos", True)
+    assert choose(client, asked).status_code == 200
 
 
 def test_earlier_name_does_not_follow_choice_to_a_new_connection(monkeypatch, tmp_path):
