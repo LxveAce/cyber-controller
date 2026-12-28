@@ -1,0 +1,10 @@
+[
+  {
+    "table": "ALLOWED",
+    "file": "ui/web/workspace/handlers/flippercare.py",
+    "function": "_finish",
+    "receiver": "marker",
+    "writer": "write",
+    "why": "The digest of a finished backup goes to a local record file beside the copied data."
+  }
+]
