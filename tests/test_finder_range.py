@@ -169,6 +169,41 @@ def test_a_pin_follows_the_candidate_and_starts_from_its_last_reading(bench):
     assert bench.lookalikes() == [TAG]
 
 
+def test_a_pinned_device_that_states_no_type_is_never_left_for_another(bench):
+    bench.hear()
+    bench.follow()
+    bench.hear(-75, NEXT, type="")
+    assert bench.finder.pin(f"bluetooth::{NEXT}").radio == Radio("bluetooth", "", NEXT)
+    bench.now += 7
+    assert bench.finder.look().state == "coasting"
+    assert not moved(bench, THIRD)
+    bench.hear(-75, NEXT)
+    bench.now += 7
+    assert bench.finder.look().state == "searching"
+
+
+@pytest.mark.parametrize("port", ["COM7", "COM8"])
+def test_a_pin_leaves_the_readings_of_the_old_address_behind(bench, port):
+    bench.hear()
+    bench.follow()
+    bench.hear(-75, NEXT)
+    bench.now += 5
+    bench.hear(-50, source=SourceRef("board", port))
+    look = bench.finder.pin(f"bluetooth:random:{NEXT}")
+    assert (look.state, look.heard, look.raw) == ("coasting", bench.now - 5, -75)
+
+
+def test_the_hunt_waits_six_seconds_before_it_moves(bench):
+    bench.hear()
+    bench.follow()
+    bench.now += 5.9
+    assert bench.finder.look().state == "coasting"
+    assert not moved(bench)
+    bench.now = 1006.0
+    assert bench.finder.look().state == "searching"
+    assert moved(bench)
+
+
 def test_a_pin_that_is_no_candidate_is_refused(bench):
     with pytest.raises(LookupError):
         bench.finder.pin(f"bluetooth:random:{NEXT}")

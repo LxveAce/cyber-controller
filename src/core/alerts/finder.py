@@ -123,6 +123,7 @@ class Look:
     heard: float | None
     repeated: bool
     raw: float | None
+    raw_source: str | None
     smoothed: float | None
     peak: float | None
     level: int | None
@@ -183,7 +184,8 @@ class _History:
                 self._lost.add(oldest.at, now)
 
     def rows(self, now):
-        return tuple(row for row in self._rows if now - row.at <= SPAN)
+        # A receiver may hand a reading over late, and the page draws them in order of time.
+        return tuple(sorted((row for row in self._rows if now - row.at <= SPAN), key=lambda row: row.at))
 
     def dropped(self, now):
         return self._lost.count(now)
@@ -193,18 +195,19 @@ class _Source:
     """What one receiver gave of the device followed."""
 
     def __init__(self):
-        self.ring = LiveRing(5)
+        self.newest = []
         self.lately = _Lately(10)
         self.total = 0
 
     def add(self, heard, rssi, now):
-        self.ring.add((heard, rssi))
+        # A late report takes its place in time, so it never stands for the newest.
+        self.newest = sorted([*self.newest, (heard, rssi)], key=lambda row: row[0])[-5:]
         self.lately.add(heard, now)
         self.total += 1
 
     @property
     def last(self):
-        return self.ring.items()[-1]
+        return self.newest[-1]
 
 
 def _named(source):
@@ -228,7 +231,6 @@ class Finder:
         self.radio = radio
         self.name = ""
         self.started = now
-        self.raw = None
         self.smoothed = None
         self.peak = None
         self.level = 0
@@ -237,7 +239,6 @@ class Finder:
         self.best = None
         self.moves = 0
         self.fingerprint = None
-        self.random_address = False
         self.reference = None
         self.sources = {}
         self.history = LiveRing(240)
@@ -301,6 +302,8 @@ class Finder:
         self.moves += 1
         # Each beacon states the power of its own antenna.
         self.reference = None
+        # What a receiver heard of the old address says nothing of this one.
+        self.sources = {}
         self._recorded.add(Marker, now, "address", radio.address, now=now)
 
     def stop(self):
@@ -377,7 +380,7 @@ class Finder:
         row["total"] += 1
         row["fingerprint"] = self._fingerprint(observation) or row["fingerprint"]
         row["varies"] = row["varies"] or observation.rssi != row["first_rssi"]
-        row["last"][source] = observation
+        row["last"][source] = max(observation, row["last"].get(source, observation), key=lambda last: last.heard_at)
         return row["radio"]
 
     def _source_heard(self, name, at, address, now):
@@ -410,7 +413,7 @@ class Finder:
     def _moves_to(self, radio, now):
         """Whether *radio* is the device followed under its next address."""
         heard, _ = self._heard(now)
-        if not self.random_address or heard is None or now - heard < 6:
+        if self.radio.address_type != "random" or heard is None or now - heard < 6:
             return False
         # One heard beside the device is another device, however silent the first is now.
         return [row["radio"] for row in self._alike(now)
@@ -422,8 +425,6 @@ class Finder:
         self.name = getattr(observation, "name", "") or self.name
         if self.fingerprint is None:
             self.fingerprint = self._fingerprint(observation)
-        if self.radio.kind == "bluetooth" and getattr(observation, "address_type", ""):
-            self.random_address = observation.address_type == "random"
         source = _named(getattr(observation, "source", None))
         self.sources.setdefault(source, _Source()).add(heard, rssi, now)
         payload = getattr(observation, "advertisement_hex", None)
@@ -434,7 +435,6 @@ class Finder:
             return
         value = median(row[1] for row in self._recent(lead, now))
         self.smoothed = value if self.smoothed is None else self.smoothed * 0.6 + value * 0.4
-        self.raw = rssi
         self.history.add((heard, self.smoothed))
         self._recorded.add(Heard, heard, source, rssi, self.smoothed, now=now)
         if self.peak is None or self.smoothed > self.peak:
@@ -460,8 +460,7 @@ class Finder:
 
     def _recent(self, name, now):
         """A source's readings of the last ten seconds. One heard again counts by its repeat."""
-        rows = self.sources[name].ring.items()
-        *older, last = rows
+        *older, last = self.sources[name].newest
         recent = [row for row in older if now - row[0] <= 10]
         if now - self._source_heard(name, last[0], self.radio.address, now) <= 10:
             recent.append(last)
@@ -474,6 +473,13 @@ class Finder:
             if rows:
                 candidates.append((len(rows), max(row[0] for row in rows), name))
         return max(candidates)[2] if candidates else None
+
+    def _raw(self):
+        """The newest reading and the source that took it."""
+        if not self.sources:
+            return None, None
+        name, source = max(self.sources.items(), key=lambda item: item[1].last[0])
+        return source.last[1], name
 
     def _reference(self):
         return -36 if self.radio.kind == "wifi" else -48
@@ -537,7 +543,7 @@ class Finder:
         age = now - heard
         if age <= 2.5:
             return "live"
-        if self.random_address and age >= 6 and self.fingerprint is not None:
+        if self.radio.address_type == "random" and age >= 6 and self.fingerprint is not None:
             return "searching"
         return "coasting" if age <= 12 else "lost"
 
@@ -581,10 +587,11 @@ class Finder:
             state = self._state(now)
             heard, repeated = self._heard(now)
             holds = state in ("live", "coasting", "searching")
+            raw, raw_source = self._raw() if holds else (None, None)
             return Look(
                 as_of=now, since=self._since, state=state, radio=self.radio, name=self.name,
                 started=self.started, heard=heard, repeated=repeated,
-                raw=self.raw if holds else None, smoothed=self.smoothed if holds else None,
+                raw=raw, raw_source=raw_source, smoothed=self.smoothed if holds else None,
                 peak=self.peak, level=self.level if holds else None, trend=self._trend(now),
                 trim=self.trim, moves=self.moves, sources=self._source_reads(now),
                 nearby=self._nearby_now(now),
@@ -605,7 +612,7 @@ class Finder:
             page = self.history.since(int(cursor))
             recent = [row for row in self.history.items() if now - row[0] <= 30]
             return {"key": self.key, "address": self.radio and self.radio.address, "state": state,
-                    "rssi": self.raw if state == "live" else None,
+                    "rssi": self._raw()[0] if state == "live" else None,
                     "smoothed": self.smoothed if state in ("live", "coasting", "searching") else None,
                     "level": self.level if state in ("live", "coasting", "searching") else 0,
                     "word": WORDS[self.level] if state in ("live", "coasting") else state.upper(),

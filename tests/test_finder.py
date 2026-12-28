@@ -323,6 +323,41 @@ def test_a_late_report_does_not_make_the_device_older(clock, hub, finder):
     assert finder.look().heard == clock.now and finder.read()["state"] == "live"
 
 
+def test_a_late_report_of_one_receiver_does_not_replace_its_newer_one(clock, hub, finder):
+    finder.begin(Radio("wifi", "", TAG))
+    hub.publish("observation", wifi(clock, -60))
+    hub.publish("observation", wifi(clock, -80, heard=clock.now - 4))
+    look = finder.look()
+    assert (look.state, look.heard, look.raw) == ("live", clock.now, -60)
+    source, = look.sources
+    assert (source.total, source.at, source.rssi) == (2, clock.now, -60)
+    assert [row.at for row in look.history] == [clock.now - 4, clock.now]
+    row, = look.nearby
+    assert (row.total, row.at, row.heard, row.rssi) == (2, clock.now, clock.now, -60)
+    finder.stop()
+    assert finder.begin(Radio("wifi", "", TAG)).raw == -60
+
+
+@pytest.mark.parametrize("age,state", [(0, "live"), (2.5, "live"), (2.6, "coasting"), (12, "coasting"), (12.1, "lost")])
+def test_how_long_a_reading_keeps_the_meter(clock, hub, finder, age, state):
+    finder.begin(Radio("wifi", "", TAG))
+    hub.publish("observation", wifi(clock))
+    clock.now += age
+    assert finder.look().state == state
+
+
+def test_the_last_reading_names_its_receiver_and_not_the_leading_one(clock, hub, finder):
+    finder.begin(Radio("wifi", "", TAG))
+    assert finder.look().raw_source is None
+    for _ in range(3):
+        hub.publish("observation", wifi(clock, -60))
+    clock.now += 1
+    hub.publish("observation", wifi(clock, -80, source=BOARD))
+    look = finder.look()
+    assert [source.name for source in look.sources if source.leads] == ["host_wifi:wlan0"]
+    assert (look.raw, look.raw_source) == (-80, "board:COM7")
+
+
 @pytest.fixture
 def scan(clock, hub, monkeypatch):
     """The real Bluetooth scanner over a simulated radio, and a Finder that asks it for repeats."""
