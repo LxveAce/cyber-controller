@@ -796,6 +796,7 @@ class Opened:
                 return self.is_connected and self.dtr
 
             def write(self, text):
+                self.dtr_at_write = self.dtr_taken
                 super().write(text)
                 if self.answers.get(text):
                     answered.set()
@@ -1170,6 +1171,7 @@ class Ending(Board):
 
     def write(self, text):
         self.before(text)
+        self.dtr_at_write = self.dtr_taken
         self.went.append((text, self._end))
         super().write(text)
         if self._end == "\r" and text in self.answering:
@@ -1255,6 +1257,7 @@ class Noted(Board):
         self.dtr = value
 
     def write(self, text):
+        self.dtr_at_write = self.dtr_taken
         self.events.append(("write", text))
         super().write(text)
 

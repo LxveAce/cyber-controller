@@ -253,7 +253,7 @@ NOT_KNOWN_WHAT_PRINTS_FROM_THE_AIR = (
 #: ``device_manager.FLIPPER_LINE_LOW``).
 STOP_ALL_LINE_LOW = (
     "Ctrl+C went to {port} three times while the Flipper's command line was not open on this "
-    "connection, because the port's DTR line is low. A Flipper on firmware 1.3 or later has not "
+    "connection, because the port's DTR line was low. A Flipper on firmware 1.3 or later has not "
     "taken it. Whether the Flipper stopped is not known. Press Identify while the Flipper is "
     "idle, or mark the board as a Flipper Zero, and press STOP ALL again. Or stop it at the "
     "Flipper: press Back to leave an app.")

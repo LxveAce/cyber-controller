@@ -21,6 +21,9 @@ PROMPT_LINE = "suicide-gate: enter `unlock <password>` (or just the password). `
 
 
 class FakeSerial:
+    #: Its DTR line, low as a port opens unless a person said the board is a Flipper.
+    dtr = False
+
     def __init__(self, port="COM7", baud=115200, line_ending="\n"):
         self.port = port
         self.line_ending = line_ending
@@ -56,6 +59,7 @@ class FakeSerial:
         return self.dtr
 
     def write(self, text):
+        self.dtr_at_write = self.dtr_taken
         self.wire.append(text + self.line_ending)
 
 

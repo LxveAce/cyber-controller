@@ -219,6 +219,7 @@ class HeldBoard:
             cb(False)
 
     def write(self, text):
+        self.dtr_at_write = self.dtr_taken
         self.events.append("write starts")
         self.writing.set()
         self.release.wait()

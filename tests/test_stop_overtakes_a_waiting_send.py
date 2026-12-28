@@ -751,8 +751,7 @@ def test_a_stop_whose_last_line_failed_covers_no_press(desk, board, monkeypatch)
 
 def test_a_stop_a_flipper_may_not_have_read_covers_no_press(desk, monkeypatch):  # noqa: F811
     board = desk.board(PORT, "flipper")
-    for line in ("dtr_taken", "dtr_at_write"):
-        monkeypatch.setattr(type(board), line, property(lambda self: False))
+    monkeypatch.setattr(type(board), "dtr_taken", property(lambda self: False))
     desk.start()
     with held_port(desk, monkeypatch) as queue:
         replies = [press(desk, queue.pool) for _ in range(2)]
@@ -767,12 +766,10 @@ def test_a_stop_a_flipper_may_not_have_read_covers_no_press(desk, monkeypatch): 
 def test_a_flipper_s_line_that_opens_after_a_stop_makes_no_cover_of_it(
         desk, monkeypatch):  # noqa: F811
     board = desk.board(PORT, "flipper")
-    now, at_write, write = [False], [None], board.write_bytes
+    now, write = [False], board.write_bytes
     monkeypatch.setattr(type(board), "dtr_taken", property(lambda self: now[0]))
-    monkeypatch.setattr(type(board), "dtr_at_write", property(lambda self: at_write[0]))
 
     def and_the_line_opens(payload):
-        at_write[0] = now[0]
         write(payload)
         now[0] = True
     monkeypatch.setattr(board, "write_bytes", and_the_line_opens)
@@ -781,6 +778,9 @@ def test_a_flipper_s_line_that_opens_after_a_stop_makes_no_cover_of_it(
         replies = [press(desk, queue.pool) for _ in range(2)]
         at_the_port(desk, replies, 2)
     assert outcomes(*replies) == ["sent", "sent"]
+    low = flipper.STOP_ALL_LINE_LOW.format(port=PORT)
+    assert sorted(reply.result().json["results"][0]["detail"] == low for reply in replies) == [
+        False, True]
     assert len(board.wire) == 2
 
 

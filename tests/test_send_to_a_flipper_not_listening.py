@@ -33,7 +33,7 @@ LINE_LOW = FLIPPER_LINE_LOW.format(port="COM8")
 def words():
     return (
         "The Flipper's command line was not open on COM8 when this was sent, because the "
-        "port's DTR line is low. A Flipper on firmware 1.3 or later has not run it, and whether "
+        "port's DTR line was low. A Flipper on firmware 1.3 or later has not run it, and whether "
         "it runs it once the command line opens is not known. A Flipper on older firmware may "
         "have run it without answering. Press Identify while the Flipper is idle, or mark the "
         "board as a Flipper Zero, to open the command line. Before you send this again, check on "

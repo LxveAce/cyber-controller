@@ -310,7 +310,7 @@ def test_stop_all_waits_for_a_run_that_holds_a_flipper_and_presses_after_it(
 def stop_all_line_low_words(port):
     return (
         f"Ctrl+C went to {port} three times while the Flipper's command line was not open on "
-        "this connection, because the port's DTR line is low. A Flipper on firmware 1.3 or later "
+        "this connection, because the port's DTR line was low. A Flipper on firmware 1.3 or later "
         "has not taken it. Whether the Flipper stopped is not known. Press Identify while the "
         "Flipper is idle, or mark the board as a Flipper Zero, and press STOP ALL again. Or stop "
         "it at the Flipper: press Back to leave an app.")
@@ -319,7 +319,7 @@ def stop_all_line_low_words(port):
 def line_low_words(port):
     return (
         f"The Flipper's command line was not open on {port} when this was sent, because the "
-        "port's DTR line is low. A Flipper on firmware 1.3 or later has not run it, and whether "
+        "port's DTR line was low. A Flipper on firmware 1.3 or later has not run it, and whether "
         "it runs it once the command line opens is not known. A Flipper on older firmware may "
         "have run it without answering. Press Identify while the Flipper is idle, or mark the "
         "board as a Flipper Zero, to open the command line. Before you send this again, check on "
@@ -446,7 +446,7 @@ def test_stop_all_from_the_workspace_waits_for_a_run_that_holds_a_flipper(
 
 
 def test_a_line_that_falls_as_the_presses_go_is_not_said_to_be_low(bench):  # noqa: F811
-    # Report low DTR only if it was low both before and after the write.
+    # The line that counts is the one the presses went on.
     board = a_flipper(bench)
     board.on_write = lambda: bench.dm.set_firmware("COM4", "flipper", forced=False)
     eng = BroadcastEngine(bench.dm, _Bus(), answer_seconds=0)
@@ -458,7 +458,7 @@ def test_a_line_that_falls_as_the_presses_go_is_not_said_to_be_low(bench):  # no
         ("sent", chosen_words(sent_words("COM4")))]
 
 
-def test_a_line_that_rises_as_the_presses_go_is_not_said_to_be_low(bench):  # noqa: F811
+def test_a_line_that_rises_as_the_presses_go_is_said_to_have_been_low(bench):  # noqa: F811
     board = bench.plug("COM4", "flipper", board=FlipperBoard("COM4"), known=False)
     board.on_write = lambda: bench.dm.set_firmware("COM4", "flipper", forced=True)
     eng = BroadcastEngine(bench.dm, _Bus(), answer_seconds=0)
@@ -467,7 +467,8 @@ def test_a_line_that_rises_as_the_presses_go_is_not_said_to_be_low(bench):  # no
 
     assert board.dtr is True
     assert [(r.status, r.detail) for r in results] == [
-        ("sent", not_proven(sent_words("COM4"), "COM4"))]
+        ("sent", not_proven(stop_all_line_low_words("COM4"), "COM4"))]
+    assert "press STOP ALL again" in results[0].detail
 
 
 def test_any_intent_to_a_flipper_whose_line_is_low_says_so(bench):  # noqa: F811
@@ -564,6 +565,39 @@ def test_a_line_the_port_took_low_is_read_low():
     run = send_held(dm, conn.port, dm.bind(conn.port), (CTRL_C * 3,), PERSON)
 
     assert run == ("sent", 1, line_low_words("COM-TEST"))
+
+
+@pytest.mark.parametrize("line", ["subghz rx", CTRL_C * 3], ids=["a typed line", "three presses"])
+@pytest.mark.parametrize("after", [False, True], ids=["low after it", "high after it"])
+@pytest.mark.parametrize("during", [False, True], ids=["low at the write", "high at the write"])
+def test_the_line_as_the_write_went_says_whether_the_command_line_was_open(during, after, line):
+    conn = real_connection()
+    dm, port = managed(conn), conn._serial
+    conn.set_dtr(during)
+    write = port.write
+
+    def and_the_line_moves(payload):
+        size = write(payload)
+        conn.set_dtr(after)
+        return size
+    port.write = and_the_line_moves
+
+    run = send_held(dm, conn.port, dm.bind(conn.port), (line,), PERSON)
+
+    assert run == ("sent", 1, "" if during else line_low_words("COM-TEST"))
+    assert conn.dtr_taken is after and len(port.written) == 1
+
+
+@pytest.mark.parametrize("at_write", [False, True], ids=["it fell", "it rose"])
+def test_a_line_that_moves_just_before_the_write_is_read_as_the_write_went(at_write):
+    conn = real_connection()
+    dm = managed(conn)
+    conn.set_dtr(not at_write)
+    dm.on_command_writing(lambda _port, _line: conn.set_dtr(at_write))
+
+    run = send_held(dm, conn.port, dm.bind(conn.port), ("subghz rx",), PERSON)
+
+    assert run == ("sent", 1, "" if at_write else line_low_words("COM-TEST"))
 
 
 class HandedIn:

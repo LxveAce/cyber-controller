@@ -103,7 +103,7 @@ PROOF_ENDED = ("The app no longer holds proof that {port} runs {firmware}. Press
 #: runs it all the same, and only its answers wait for DTR.
 FLIPPER_LINE_LOW = (
     "The Flipper's command line was not open on {port} when this was sent, because the port's "
-    "DTR line is low. A Flipper on firmware 1.3 or later has not run it, and whether it runs it "
+    "DTR line was low. A Flipper on firmware 1.3 or later has not run it, and whether it runs it "
     "once the command line opens is not known. A Flipper on older firmware may have run it "
     "without answering. Press Identify while the Flipper is idle, or mark the board as a "
     "Flipper Zero, to open the command line. Before you send this again, check on the Flipper "
@@ -344,7 +344,7 @@ class Delivered(WriteResult):
     _DISPOSITION = WriteDisposition.HOST_WRITE_COMPLETE
 
     #: False only for a board whose command line opens while the port's DTR line is high, when
-    #: the line was low before the write and after it (see :data:`FLIPPER_LINE_LOW`).
+    #: the line was low as the write went (see :data:`FLIPPER_LINE_LOW`).
     line_open: bool
 
 
@@ -2405,7 +2405,6 @@ class DeviceManager:
             nonlocal line_open, began
             # A frame is no line typed at the command line, so the DTR line says nothing of it.
             needs_high = own and not isinstance(what, bytes) and holds_dtr_for(dev.firmware)
-            low = needs_high and not conn.dtr_taken
             on = self.bind(port) if isinstance(stop, Stop) else None
             if on is not None and self.stop_order.covered(port, stop.kind, on, stop.since):
                 stop.covered = True
@@ -2445,9 +2444,8 @@ class DeviceManager:
                             except Exception as failure:
                                 log.error("take-back of a line to %s failed (%s)", port,
                                           type(failure).__name__)
-            line_open = not (low and not conn.dtr_taken)
-            if (written and on is not None and stop.last
-                    and (not needs_high or conn.dtr_at_write)):
+            line_open = not needs_high or conn.dtr_at_write
+            if written and line_open and on is not None and stop.last:
                 self.stop_order.reached(port, stop.kind, on)
             return written
 

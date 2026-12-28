@@ -28,12 +28,16 @@ class _FakeConn:
         """The line as the port took it: a stand-in takes every line it is asked for."""
         return self.dtr
 
+    #: The line as the last write went, as the real connection reads it.
+    dtr_at_write = False
+
     def __init__(self, connected: bool = True) -> None:
         self.is_connected = connected
         self.line_ending = "\n"
         self.written: list[str] = []
 
     def write(self, command: str) -> None:
+        self.dtr_at_write = self.dtr_taken
         self.written.append(command)
 
 

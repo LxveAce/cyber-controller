@@ -52,7 +52,8 @@ class FakeSerial:
         """The line as the port took it: a stand-in takes every line it is asked for."""
         return self.dtr
 
-    dtr_at_write = dtr_taken
+    #: The line as the last write went, as the real connection reads it.
+    dtr_at_write = False
 
     def __init__(self, port, line_ending="\n", reply=()):
         self.port = port
@@ -91,12 +92,14 @@ class FakeSerial:
         self.dtr = value
 
     def write(self, text):
+        self.dtr_at_write = self.dtr_taken
         self.wire.append(text + self.line_ending)
         for line in self._reply:
             self.emit(line)
 
     def write_bytes(self, payload):
         """Bytes as they are, one write as one item."""
+        self.dtr_at_write = self.dtr_taken
         self.wire.append(payload)
 
 
