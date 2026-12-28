@@ -7,11 +7,12 @@ import pytest
 
 from src.core import action_resolver, broadcast, safety
 from src.core.broadcast import BroadcastVerb, broadcast_capability
-from src.core.device_manager import Origin, PortRunning, SendRefused
+from src.core.device_manager import Origin, PortRunning, Presses, SendRefused, Stop
 from src.core.serial_handler import WriteDisposition, WriteErrorCode, WriteReceipt
 from src.core.stop_order import DISARM, STOP_ALL as EVERYTHING, StopOrder
 from src.protocols import flipper
 from src.ui.web import arm_api
+from tests.test_ctrl_c_press import managed, real_connection
 from tests.test_stop_before_a_start import COMMAND, PORT, REFUSED, typed
 from tests.test_stop_before_the_body import INTENT, WAIT, Sender, second_client, soon
 from tests.test_web_target_actions import _creds, safety_settings  # noqa: F401
@@ -750,7 +751,8 @@ def test_a_stop_whose_last_line_failed_covers_no_press(desk, board, monkeypatch)
 
 def test_a_stop_a_flipper_may_not_have_read_covers_no_press(desk, monkeypatch):  # noqa: F811
     board = desk.board(PORT, "flipper")
-    monkeypatch.setattr(type(board), "dtr_taken", property(lambda self: False))
+    for line in ("dtr_taken", "dtr_at_write"):
+        monkeypatch.setattr(type(board), line, property(lambda self: False))
     desk.start()
     with held_port(desk, monkeypatch) as queue:
         replies = [press(desk, queue.pool) for _ in range(2)]
@@ -760,6 +762,53 @@ def test_a_stop_a_flipper_may_not_have_read_covers_no_press(desk, monkeypatch): 
         assert reply.result().json["results"][0]["detail"] == flipper.STOP_ALL_LINE_LOW.format(
             port=PORT)
     assert len(board.wire) == 2
+
+
+def test_a_flipper_s_line_that_opens_after_a_stop_makes_no_cover_of_it(
+        desk, monkeypatch):  # noqa: F811
+    board = desk.board(PORT, "flipper")
+    now, at_write, write = [False], [None], board.write_bytes
+    monkeypatch.setattr(type(board), "dtr_taken", property(lambda self: now[0]))
+    monkeypatch.setattr(type(board), "dtr_at_write", property(lambda self: at_write[0]))
+
+    def and_the_line_opens(payload):
+        at_write[0] = now[0]
+        write(payload)
+        now[0] = True
+    monkeypatch.setattr(board, "write_bytes", and_the_line_opens)
+    desk.start()
+    with held_port(desk, monkeypatch) as queue:
+        replies = [press(desk, queue.pool) for _ in range(2)]
+        at_the_port(desk, replies, 2)
+    assert outcomes(*replies) == ["sent", "sent"]
+    assert len(board.wire) == 2
+
+
+@pytest.mark.parametrize("during", [False, True])
+def test_only_the_line_while_a_stop_goes_out_says_whether_a_flipper_could_read_it(during):
+    conn = real_connection(PORT)
+    dm, port = managed(conn), conn._serial
+    conn.set_dtr(during)
+    write = port.write
+
+    def and_the_line_moves(payload):
+        size = write(payload)
+        conn.set_dtr(not during)
+        return size
+    port.write = and_the_line_moves
+    since = dm.stop_order.admit().place
+
+    def stop_all():
+        stop = Stop(EVERYTHING, since=since)
+        return dm.send(PORT, Presses(3), origin=Origin.PERSON, stop=stop).delivered, stop.covered
+
+    assert stop_all() == (True, False)
+    assert dm.stop_order.covered(PORT, EVERYTHING, dm.bind(PORT), since) is during
+    port.write = write
+    if not during:
+        assert stop_all() == (True, False)
+    assert stop_all() == (False, True)
+    assert port.written == [b"\x03\x03\x03"] * (1 if during else 2)
 
 
 def test_a_line_that_was_refused_does_not_undo_the_stop_before_it(

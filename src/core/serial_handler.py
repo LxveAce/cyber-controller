@@ -418,6 +418,9 @@ class SerialConnection:
         # The open handle and the DTR line set on it with success. pyserial keeps a value it
         # could not set, so the handle's own is no proof.
         self._dtr_set: tuple[object, bool] | None = None
+        #: Whether the port had a high DTR line while the last payload was written to it. The
+        #: line can move as soon as a write ends, so asking ``dtr_taken`` after one is too late.
+        self.dtr_at_write = False
         #: When the reader last got bytes from the port, by ``time.monotonic``; ``None`` until then.
         self.heard_at: float | None = None
 
@@ -1718,6 +1721,7 @@ class SerialConnection:
                         ManagedSerialUnavailable("Managed serial changed before write"),
                         NotSentReason.CHANGED, self._changed_under_it(), transaction.requested)
 
+            self.dtr_at_write = self.dtr_taken
             # The marker precedes the helper call. A control exception before actual adapter entry
             # is conservatively uncertain; the call opcode remains protected by this ``with`` so an
             # exception escaping any nested helper header still releases the non-reentrant lock.

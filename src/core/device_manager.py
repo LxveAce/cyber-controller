@@ -2324,8 +2324,8 @@ class DeviceManager:
         def put() -> bool:
             nonlocal line_open, began
             # A frame is no line typed at the command line, so the DTR line says nothing of it.
-            low = (own and not isinstance(what, bytes) and holds_dtr_for(dev.firmware)
-                   and not conn.dtr_taken)
+            needs_high = own and not isinstance(what, bytes) and holds_dtr_for(dev.firmware)
+            low = needs_high and not conn.dtr_taken
             on = self.bind(port) if isinstance(stop, Stop) else None
             if on is not None and self.stop_order.covered(port, stop.kind, on, stop.since):
                 stop.covered = True
@@ -2366,7 +2366,8 @@ class DeviceManager:
                                 log.error("take-back of a line to %s failed (%s)", port,
                                           type(failure).__name__)
             line_open = not (low and not conn.dtr_taken)
-            if written and line_open and on is not None and stop.last:
+            if (written and on is not None and stop.last
+                    and (not needs_high or conn.dtr_at_write)):
                 self.stop_order.reached(port, stop.kind, on)
             return written
 

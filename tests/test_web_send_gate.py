@@ -52,6 +52,8 @@ class FakeSerial:
         """The line as the port took it: a stand-in takes every line it is asked for."""
         return self.dtr
 
+    dtr_at_write = dtr_taken
+
     def __init__(self, port, line_ending="\n", reply=()):
         self.port = port
         self.line_ending = line_ending
