@@ -260,6 +260,9 @@ class GateWatch:
         self.gated = False
         # Times the gate has shown. Proof of a firmware from before the last one is void.
         self.gatings = 0
+        # Lines of the gate itself. A board that prints its prompt again has restarted, and what
+        # a person read of it before says nothing of it now.
+        self.spoken = 0
         self.prompt = ""
         self.notice = ""
         #: True while the board asks for its password to confirm an erase.
@@ -317,8 +320,8 @@ class GateWatch:
     def standing(self) -> tuple:
         """What a person weighs before an unlock, read at one moment."""
         with self._changed:
-            return (self.gatings, self.attempts_left, self.erase_asked, self.relay, self.doubt,
-                    self._mask_failed, self._await_link_prompt)
+            return (self.gatings, self.spoken, self.attempts_left, self.erase_asked, self.relay,
+                    self.doubt, self._mask_failed, self._await_link_prompt)
 
     @property
     def password_sent(self) -> bool:
@@ -439,6 +442,7 @@ class GateWatch:
         if kind in _GATE_SPEAKS:
             if not self.gated:
                 self.gatings += 1
+            self.spoken += 1
             self.gated, self._said = True, line.strip()
             # A refusal in answer to the unlock a person sent is the gate's own: it is real.
             self.doubt = () if kind == REFUSED and self._unlock_sent else doubt

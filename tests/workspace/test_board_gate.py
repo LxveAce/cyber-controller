@@ -408,6 +408,23 @@ def test_a_board_plugged_in_again_gets_no_password_at_the_write(desk):
     assert desk.ports["COM7"].written == []
 
 
+@pytest.mark.parametrize("late", (False, True), ids=("before the command", "at the write"))
+def test_a_prompt_printed_again_ends_the_review(desk, late):
+    conn = desk.plug()
+    page = desk.page()
+    offer = row(page)["unlock"]
+    if late:
+        with before_the_route(desk, conn.power_on):
+            reply = page.send(offer, password="wrong")
+    else:
+        desk.between_confirm_and_act(conn.power_on)
+        reply = page.send(offer, password="wrong")
+    assert reply.state == "refused" and "Nothing was sent" in reply.reason, reply
+    assert conn.written == []
+    assert page.send(row(page)["unlock"], password="hunter2").state == "done"
+    assert conn.board.unlocked
+
+
 def test_a_password_of_an_older_page_that_is_still_answered_holds_this_one_back(desk):
     conn = desk.plug(max_attempts=2)
     page = desk.page()
