@@ -16,12 +16,12 @@
     --font: 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
     --mono: 'Consolas', 'JetBrains Mono', 'Fira Code', monospace;
 
-    /* Keep these sizes and both media queries in sync with src/ui/qt/layout_profile.py.
+    /* Keep these widths in sync with the two max-width queries below.
        Media queries cannot read custom properties. */
-    --bp-compact: 600px;   /* Below COMPACT_MAX, layout_profile uses the phone layout. */
-    --bp-regular: 1024px;  /* At REGULAR_MAX, layout_profile switches from tablet to desktop. */
-    --touch-target: 44px;  /* layout_profile TOUCH_TARGET_PT */
-    --pointer-target: 28px;/* layout_profile POINTER_TARGET_PT */
+    --bp-compact: 600px;
+    --bp-regular: 1024px;
+    --touch-target: 44px;
+    --pointer-target: 28px;
 }
 
 * {
@@ -522,7 +522,7 @@ select.form-control {
 }
 
 
-@media (max-width: 1024px) {   /* --bp-regular (layout_profile REGULAR_MAX) */
+@media (max-width: 1024px) {   /* --bp-regular */
     .nav-toggle {
         display: block;
     }
@@ -583,7 +583,7 @@ select.form-control {
     }
 }
 
-@media (max-width: 600px) {   /* --bp-compact (layout_profile COMPACT_MAX) */
+@media (max-width: 600px) {   /* --bp-compact */
     .card-grid {
         grid-template-columns: repeat(2, 1fr);
         gap: 8px;

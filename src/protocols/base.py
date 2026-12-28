@@ -85,14 +85,11 @@ class CommandInfo:
             monitor / sniff dump / wardrive tail / video) that a constrained
             LoRa/compact relay link (LxveNode) can't carry. The Operate console
             disables these buttons when the active device is on such a link
-            (see ``src.ui.qt.link_strip.stream_blocked``). Default False, so
+            (see ``src.core.node_link.stream_blocked``). Default False, so
             every non-streaming verb — and every firmware that never sets it —
             is unaffected; the flag is inert on a normal USB/Wi-Fi link.
-        featured: True to name this a PRIMARY verb for the Operate-Home one-tap
-            strip (``src.ui.qt.operate_featured``). Default False; when no verb
-            in a catalog sets it, Home derives its curated set from an intent
-            heuristic instead, so leaving it off never changes behaviour. Lets a
-            protocol later declare its own home actions the clean way.
+        featured: True when the protocol recommends this verb as a primary
+            action. Defaults to False.
     """
 
     name: str

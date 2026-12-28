@@ -18,9 +18,7 @@ matches (``src/control/protocol.h`` kCmd* / ``serial_cmd.cpp``): ``SET-ENGINE``,
 firmware answered them ``unknown-cmd`` (dead buttons), so they stay out. (``STATUS`` is a real
 ``kCmdStatus`` verb — grounded @ LxveAce/BlueStress e96a08a; a prior comment wrongly dropped it.)
 
-* ``driver_type = "text-cli"`` — an honest statement that it HAS a sendable command channel. NOT
-  ``controlmap``, which ``network_tab.py`` renders as a "web-UI / no serial commands" badge —
-  true for BlueJammer/nRF but a lie for BlueStress, which genuinely has a serial CLI.
+* ``driver_type = "text-cli"`` reflects the firmware's serial command interface.
 * :meth:`get_commands` exposes the real dispatcher verbs. The config/safety/status/calibration
   verbs key no carrier (``danger=""``). The two emit verbs — ``START`` (keys the carrier) and
   ``CHAR`` (transmits a scripted stimulus) — carry ``danger="illegal-tx"`` so

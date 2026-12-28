@@ -1,5 +1,5 @@
 """XYZ tiles for the Flock map. Tile and camera coordinates share the Web Mercator plane ``[0,
-WORLD_PX]`` used by flock_heatmap_tab.world_px. Tile math needs no reprojection, Qt or I/O.
+WORLD_PX]``. Tile math needs no reprojection, Qt or I/O.
 
 Read ``~/.cyber-controller/map-tiles/<provider>/{z}/{x}/{y}.png`` first. Offline, leave
 missing tiles blank. Online access requires opt-in. Respect provider policy with a
@@ -23,8 +23,7 @@ from src.core import kept_files, local_paths
 from src.core.field import files
 from src.core.storage import paths
 
-# Earth's equatorial circumference in metres. This must match flock_heatmap_tab._WORLD_PX or
-# map tiles and camera markers will drift apart.
+# Use the same equatorial circumference in metres for tiles and markers to prevent drift.
 WORLD_PX: float = 40_075_016.0
 
 TILE_SIZE: int = 256          # standard slippy-tile edge in pixels
@@ -123,9 +122,11 @@ def tile_xy(lat: float, lon: float, z: int) -> Tuple[int, int]:
 
 
 def tile_world_rect(x: int, y: int, z: int) -> Tuple[float, float, float]:
-    """The ``(world_x, world_y, size)`` rectangle a tile occupies in the shared ``world_px`` plane. Because
-    both this and ``flock_heatmap_tab.world_px`` use the same normalized web-mercator × :data:`WORLD_PX`, the
-    tile aligns exactly with the projected cameras. *size* is the tile's edge in world units."""
+    """Return ``(world_x, world_y, size)`` in the shared Web Mercator plane.
+
+    Multiply normalized marker coordinates by :data:`WORLD_PX` to align them with the tile.
+    *size* is the tile's edge in world units.
+    """
     z = clamp_zoom(z)
     size = WORLD_PX / float(1 << z)
     return x * size, y * size, size

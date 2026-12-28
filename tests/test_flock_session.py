@@ -13,7 +13,7 @@ FIX_A = "$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47"   # 
 FIX_B = "$GPGGA,123520,4808.000,N,01132.000,E,1,08,0.9,545.4,M,46.9,M,,*00"   # ~48.1333, 11.53333
 NO_FIX = "$GPGGA,123521,,,,,0,00,,,M,,M,,*00"                                  # fix quality 0 -> has_fix False
 
-# Flock-You detection lines (JSON + the two proven human-mirror shapes from test_flock_you_protocol.py).
+# The two human-readable detection formats are covered in test_flock_you_events.py.
 DET_WEAK = '{"event":"detection","mac_address":"AA:BB:CC:DD:EE:FF","ssid":"Flock","rssi":-70,"channel":6,"oui":"AABBCC","detection_method":"oui","frequency":2437}'
 DET_STRONG = '{"event":"detection","mac_address":"AA:BB:CC:DD:EE:FF","ssid":"FlockCam2","rssi":-40,"channel":6,"oui":"AABBCC","detection_method":"oui","frequency":2437}'
 DET_OTHER = '{"event":"detection","mac_address":"11:22:33:44:55:66","rssi":-50,"channel":1}'

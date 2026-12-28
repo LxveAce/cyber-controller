@@ -173,11 +173,9 @@ def _isolate_desktop_ports(monkeypatch):
 def _isolate_captures_dir(tmp_path, monkeypatch):
     """Keep EVERY test off the real ``~/.cyber-controller/captures``.
 
-    Window/hub-based tests build the hub with ``captures_persist_path = captures_dir()/captures.json``
-    (``main_window.py``), so without this they write placeholder captures into the user's ACTUAL data
-    dir — which pollutes app data and flaked ``test_home_summary`` (it reads that same real file). This
-    points ``CC_CAPTURES_DIR`` at a fresh per-test tmp dir through ``captures_dir``'s own env-override
-    path, so no test touches app data and each test starts with an empty capture store. Tests that
+    The hub can persist placeholder captures in ``captures_dir()/captures.json``.
+    Give each test a fresh ``CC_CAPTURES_DIR`` so those writes cannot reach the user's
+    data or affect another test that reads the same file. Tests that
     specifically exercise ``captures_dir`` itself (``test_install``) re-set or clear the env in their own
     body, so this fixture is transparent to them.
     """
@@ -896,14 +894,9 @@ def _wait_for_started_threads() -> None:
 def reap_qt_workers() -> None:
     """Join background QThreads left running on any built-but-never-closed top-level widget.
 
-    Some widgets start a worker QThread at CONSTRUCTION — clearest is ``FlashTab`` whose
-    ``_VariantLoader`` hits the network for variants (DeviceTab/CrackLabTab workers are the same
-    shape). A test that BUILDS such a widget but never closes it leaves the thread running; when
-    CPython later GCs the widget, Qt aborts ("QThread: Destroyed while thread is still running") —
-    a native EXIT=127 with no traceback. It is a RACE: random/CI order usually lets a later test's
-    ``processEvents`` finish the thread first, so it only bites in fixed order (the intermittent
-    flake). Production is correct (``closeEvent`` -> ``shutdown()`` joins every worker); this reaps
-    the TEST-only leak so it can't crash a *later* test.
+    Some widgets start a worker on construction. Tests that skip the normal close
+    event also skip its worker shutdown. Qt can then abort during a later test if
+    Python collects the widget before the thread finishes.
 
     ORDER MATTERS: join every reapable widget's workers FIRST, THEN pump, THEN drop leftovers.
     Pumping before joining is the crash window — a still-running worker's queued cross-thread signal

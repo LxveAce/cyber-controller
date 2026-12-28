@@ -5,9 +5,8 @@ away in Settings. It is orthogonal to the Simple/Pro dual-depth (which controls 
 feature): ``Full Stack + Pro`` == today's full UI. **Fail-open:** an empty/unconfigured/Full-Stack loadout
 shows everything, so a missing or broken config never hides functionality.
 
-This module is pure (no Qt) so it unit-tests without a display. The GUI consumes ``visible_tabs()``
-(tab-level de-bloat — see ``main_window.apply_loadout``) and persists the loadout in ``settings.json``
-under ``interface.loadout``. Firmware-level filtering (``firmware_visible()`` / ``filter_firmwares()``)
+``visible_tabs()`` derives tab visibility from the loadout saved under ``interface.loadout``
+in ``settings.json``. Firmware-level filtering (``firmware_visible()`` / ``filter_firmwares()``)
 is pure logic that no picker consumes yet: wiring it into the Flash firmware list and the
 command-palette firmware entries is a tracked follow-up (the same surface-granularity tradeoff as
 the per-sub-tab gating noted in ``TAB_REQUIREMENTS``).
@@ -51,7 +50,7 @@ TAB_REQUIREMENTS: "dict[str, object]" = {
     "Settings": ALWAYS,
 }
 
-# Canonical tab order (matches main_window._tab_registry / nav_model.visible_nav); re-inserts tabs in order.
+# Keep the relative order stable when a loadout hides or reveals tabs.
 TAB_ORDER = (
     "DEVICE", "HUNT", "OPERATE", "CRACK", "MAP", "Terminal", "Settings",
 )
