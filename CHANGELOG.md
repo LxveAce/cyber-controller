@@ -158,7 +158,6 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - The analyzer file pickers now reject the same reserved Windows names.
 - Writing an OS image to a card refuses the disk the computer runs from. Before the first byte it lists the cards again and checks the chosen card's size and identity, then checks the drive it opened: its size on Linux and macOS, its disk identity on Windows. It refuses a card whose volumes are still mounted.
 - Downloaded OS images are kept in a private folder inside the app's own folder, not in the shared temporary folder. An image kept from an earlier write is checked against its recorded hash before it is used again.
-- On Linux and macOS the older software tab no longer writes through `sudo dd` with none of these checks. Writing a card there needs the app to run with administrator rights, and the refusal says so.
 - The safety lamp waits for a fresh reading before showing SAFE when a page opens, after STOP ALL and after any command that can change what the app is doing. If the read fails, the reading is over 30 seconds old or a newer change has overtaken it, the lamp shows NOT SURE and explains why.
 - A workspace command that fails says that it failed and gives a reference to its log entry, in words different from an interrupted one.
 - When the access state cannot be read, stop commands still go through and every other command is refused with that reason. The page no longer treats the person as a viewer without saying why.
@@ -222,6 +221,10 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - When a write keeps the desktop window open, the workspace shows what is running and what each close choice does. File > Quit works on every desktop page. In the workspace, Ctrl+Q does nothing while a text field, a list or the terminal has the focus.
 - Ending work to close the app cuts only the writes the question showed. A write that began after it goes on to its end, for up to 15 minutes, before the app exits.
 - On the older pages, the question about ending work is asked again when that work changes, and its buttons stay in reach below a long list.
+
+### Removed
+
+- The old desktop tab window is removed. The app's graphical interface is the web workspace, in a desktop window or a browser.
 
 ## [2.1.0-beta.3] (2026-12-16)
 

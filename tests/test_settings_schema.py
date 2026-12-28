@@ -300,10 +300,10 @@ def test_replacement_reset_and_repair(store):
     assert json.loads(store.read_bytes()) == {"_disclaimer_ack": True, "future": raw["future"]}
 
 
-def test_only_the_store_and_qt_can_replace_settings():
+def test_only_the_store_can_replace_settings():
     root = Path(__file__).resolve().parents[1] / "src"
     for path in root.rglob("*.py"):
-        if path == root / "config/settings.py" or path.is_relative_to(root / "ui/qt"):
+        if path == root / "config/settings.py":
             continue
         code = path.read_text("utf-8")
         if "save_settings" not in code:

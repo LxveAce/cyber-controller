@@ -376,9 +376,7 @@ def _from_a_pool(node) -> bool:
 
 def test_only_a_person_removes_a_target(calls_by_function):
     assert calls_by_function[_from_a_pool] == {
-        ("ui/qt/cross_comm_tab.py", "_on_clear_pool"), ("ui/qt/device_dashboard.py", "_clear_pool"),
-        ("ui/qt/targets_tab.py", "_on_clear"), ("ui/web/app.py", "api_target_remove"),
-        ("ui/web/app.py", "api_targets_clear")}
+        ("ui/web/app.py", "api_target_remove"), ("ui/web/app.py", "api_targets_clear")}
 
 
 def test_the_target_that_went_and_the_new_one_are_published_with_the_list_let_go(full):

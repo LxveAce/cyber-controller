@@ -1,5 +1,4 @@
-"""Result handling with simulated tools and offscreen Qt. No hardware, GPU or external
-recovery tools are used.
+"""Result handling with simulated tools. No hardware, GPU or external recovery tools are used.
 """
 
 from __future__ import annotations

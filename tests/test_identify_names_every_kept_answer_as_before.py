@@ -109,8 +109,8 @@ def test_every_kept_answer_names_what_it_named_before():
                     False, "", "no-cli"), where
                 assert result.note.endswith(" The app kept ESP32 Marauder."), where
                 assert (device.firmware, device.driver_type) == ("marauder", "text-cli"), where
-    assert len(held) == len(TABLE) == 172
-    assert kinds["kept"] >= 30
+    assert len(held) == len(TABLE) == 164
+    assert kinds["kept"] >= 28
     assert kinds["two"] == 4
 
 
@@ -128,4 +128,4 @@ def test_a_board_known_to_run_the_firmware_a_kept_answer_names_is_proven_by_it_a
         assert (result.firmware, result.identified, result.health, result.banner,
                 device.firmware) == (firmware, identified, health, banner, left), entry["where"]
         assert result.not_sure != "two", entry["where"]
-    assert len(proven) == 139
+    assert len(proven) == 134

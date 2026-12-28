@@ -13,7 +13,7 @@ from pathlib import Path
 from tests.rows_loader import Rows
 
 ROOT = Path(__file__).resolve().parents[1]
-LEFT_OUT = ("src/ui/qt/", "src/ui/tk/")
+LEFT_OUT = ("src/ui/tk/",)
 LEVELS = {"debug", "info", "warning", "warn", "error", "exception", "critical"}
 PRIVATE = {"ssid", "essid", "password", "passwd", "psk", "pwd", "token", "secret", "key",
            "command", "cmd", "pre_cmd", "command_template", "line", "payload", "raw", "lat",
@@ -372,10 +372,9 @@ def test_a_message_the_same_function_built_from_a_private_name_is_found(tmp_path
     )) == ['log.info(joined)', 'log.debug(joined)']
 
 
-def test_the_qt_and_tk_windows_are_not_read(tmp_path):
+def test_the_tk_window_is_not_read(tmp_path):
     line = 'import logging\nlogging.getLogger("x").info("%s", ssid)\n'
-    root = _tree(tmp_path, {"src/ui/qt/tab.py": line, "src/ui/tk/tab.py": line,
-                            "src/ui/web/page.py": line})
+    root = _tree(tmp_path, {"src/ui/tk/tab.py": line, "src/ui/web/page.py": line})
 
     assert private_calls(root) == [
         ("src/ui/web/page.py", 'logging.getLogger("x").info("%s", ssid)')]

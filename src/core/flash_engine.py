@@ -1216,8 +1216,8 @@ class _Work:
     """The work that holds a port, and what a cancel needs to know of it."""
 
     port: str
-    #: What it is: "flash", "board", "backup", "restore", "erase" or "flash-file", or for the
-    #: Qt tab's own work "detect" or "sd-image".
+    #: What it is: "flash", "board", "backup", "restore", "erase" or "flash-file", or, when
+    #: the engine itself names it, "detect" or "sd-image".
     kind: str
     #: The id its route gave it, or "" for work that was given none.
     id: str

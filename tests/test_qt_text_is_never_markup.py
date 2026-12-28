@@ -411,31 +411,6 @@ def test_every_entry_says_why_in_words_the_list_knows():
     assert {entry[3] for entry in KNOWN} <= {APP_OWN, *KINDS.values()}
 
 
-def _names_in(text: str) -> set[str]:
-    return {ast.unparse(node) for node in ast.walk(ast.parse(text, mode="eval"))
-            if isinstance(node, (ast.Name, ast.Attribute))}
-
-
-@pytest.mark.parametrize("file, function, name, kind", [
-    ("src/ui/qt/operate_home.py", "_HomeSummary.set_summary", "lc", "AIR"),
-    ("src/ui/qt/software_tab.py", "SoftwareTab._on_flash", "name", "BOARD"),
-    ("src/ui/qt/software_tab.py", "SoftwareTab._on_resolved", "resolved.version", "REPLY"),
-    ("src/ui/qt/crack_lab_tab.py", "CrackLabTab._refresh_tools", "parts", "TOOL"),
-])
-def test_text_from_outside_is_not_called_the_apps_own_words(file, function, name, kind):
-    kinds = {entry[3] for entry in KNOWN
-             if entry[:2] == (file, function) and name in _names_in(entry[2])}
-
-    assert kinds == {KINDS[kind]}
-
-
-def test_a_port_is_text_from_a_board_wherever_it_is_shown():
-    kinds = {entry[3] for entry in KNOWN if "port" in _names_in(entry[2])}
-
-    assert KINDS["BOARD"] in kinds
-    assert kinds <= {KINDS["BOARD"], KINDS["ERROR"], KINDS["TYPED"]}
-
-
 #: The files of the packaging that name a module to start.
 PACKAGING = ("pyproject.toml", "build.py")
 
@@ -449,8 +424,7 @@ def _modules(sources: dict[str, str]) -> dict[str, str]:
 
 
 def _module_named(text: str, modules: dict[str, str]) -> str | None:
-    """The longest module *text* begins with: ``src.ui.qt.main_window:launch_qt`` names
-    ``src.ui.qt.main_window``."""
+    """The longest module *text* begins with: ``src.app:main`` names ``src.app``."""
     name = text.partition(":")[0]
     while name:
         if name in modules:
@@ -573,7 +547,7 @@ def test_the_entry_points_are_read_from_the_packaging_and_the_source():
     assert {"src.core.mission_runner", "src.core.suicide_setup"} <= set(found)
 
 
-TAB = "src/ui/qt/some_tab.py"
+TAB = "src/ui/panes/some_pane.py"
 HEAD = "from PyQt5.QtWidgets import QLabel, QTextEdit\nfrom src.ui.qtshell.plain_text import *\n"
 
 
@@ -671,9 +645,9 @@ def test_a_function_that_shows_its_own_parameter_is_checked_at_each_call_of_it()
     primer = ("from PyQt5.QtWidgets import QLabel\n\n"
               "def chip(text):\n    label = QLabel(text)\n    label.setObjectName('chip')\n"
               "    return label\n")
-    launcher = "from src.ui.qt.primer import chip\n\ndef card(dev):\n    return chip(dev.name)\n"
+    launcher = "from src.ui.panes.primer import chip\n\ndef card(dev):\n    return chip(dev.name)\n"
 
-    shown, _ = sweep({"src/ui/qt/primer.py": primer, "src/ui/launcher.py": launcher})
+    shown, _ = sweep({"src/ui/panes/primer.py": primer, "src/ui/launcher.py": launcher})
 
     assert [(v.file, v.function, v.text) for v in shown] == [
         ("src/ui/launcher.py", "card", "dev.name")]
@@ -735,18 +709,18 @@ def test_a_function_that_passes_its_text_on_and_is_never_called_shows_nothing():
     assert _found("def say(text):\n    return QLabel(text)\n") == []
 
 
-def test_a_new_value_in_a_tab_is_not_let_through_by_the_list():
+def test_a_new_value_in_a_pane_is_not_let_through_by_the_list():
     added = Shown(TAB, "T.f", "name", 1, "QLabel")
 
     assert unlisted([added]) == [added]
 
 
-def test_an_entry_taken_out_of_the_list_lets_its_value_fail(tree):
-    shown, _ = tree
-    entry = KNOWN[len(KNOWN) // 2]
-    fewer = [e for e in KNOWN if e is not entry]
+def test_an_entry_taken_out_of_the_list_lets_its_value_fail():
+    shown = [Shown(TAB, "T.f", "name", 1, "QLabel"), Shown(TAB, "T.g", "port", 2, "QLabel")]
+    known = [(TAB, "T.f", "name", APP_OWN), (TAB, "T.g", "port", KINDS["BOARD"])]
 
-    assert [v.key for v in unlisted(shown, fewer)] == [entry[:3]]
+    assert unlisted(shown, known) == []
+    assert [v.key for v in unlisted(shown, known[1:])] == [(TAB, "T.f", "name")]
 
 
 def test_an_entry_whose_call_went_away_is_named():
@@ -755,25 +729,25 @@ def test_an_entry_whose_call_went_away_is_named():
     assert stale([], [entry]) == [entry]
 
 
-TABS = "src/ui/qt/gate_setup_dialog.py"
-DEBT = [(TABS, "GateSetupDialog._save", "str(exc)", KINDS["ERROR"])]
+PANE = "src/ui/panes/setup_dialog.py"
+DEBT = [(PANE, "GateSetupDialog._save", "str(exc)", KINDS["ERROR"])]
 PYPROJECT = '[project.scripts]\ncyber-controller = "src.app:main"\n'
 
 
 def _doors_of(sources: dict[str, str], known=DEBT) -> list[str]:
-    return doors(known, {TABS: "", **sources}, {"pyproject.toml": PYPROJECT, "build.py": ""})
+    return doors(known, {PANE: "", **sources}, {"pyproject.toml": PYPROJECT, "build.py": ""})
 
 
 @pytest.mark.parametrize("sources", [
-    {"src/app.py": "from src.ui.qt.gate_setup_dialog import GateSetupDialog\n"
+    {"src/app.py": "from src.ui.panes.setup_dialog import GateSetupDialog\n"
                    "GateSetupDialog().exec_()\n"},
-    {"src/app.py": "from src.ui.qt import gate_setup_dialog\n"},
-    {"src/app.py": "import src.ui.qt.gate_setup_dialog\n"},
-    {"src/app.py": "WINDOW = 'src.ui.qt.gate_setup_dialog:GateSetupDialog'\n"},
-    {"src/app.py": "WINDOW = 'src.ui.qt.gate_setup_dialog.GateSetupDialog'\n"},
+    {"src/app.py": "from src.ui.panes import setup_dialog\n"},
+    {"src/app.py": "import src.ui.panes.setup_dialog\n"},
+    {"src/app.py": "WINDOW = 'src.ui.panes.setup_dialog:GateSetupDialog'\n"},
+    {"src/app.py": "WINDOW = 'src.ui.panes.setup_dialog.GateSetupDialog'\n"},
     {"src/app.py": "def main():\n    from src.ui import dialogs\n",
-     "src/ui/dialogs.py": "import importlib\nimportlib.import_module('src.ui.qt.chooser')\n",
-     "src/ui/qt/chooser.py": "from . import gate_setup_dialog\n"},
+     "src/ui/dialogs.py": "import importlib\nimportlib.import_module('src.ui.panes.chooser')\n",
+     "src/ui/panes/chooser.py": "from . import setup_dialog\n"},
 ])
 def test_a_file_that_holds_an_entry_is_a_door_when_a_launch_reaches_it(sources):
     assert len(_doors_of(sources)) == 1
@@ -781,35 +755,35 @@ def test_a_file_that_holds_an_entry_is_a_door_when_a_launch_reaches_it(sources):
 
 def test_a_door_names_its_entry_and_the_way_a_launch_reaches_it():
     found = _doors_of({"src/app.py": "def main():\n    from src.ui import dialogs\n",
-                       "src/ui/dialogs.py": "from src.ui.qt.gate_setup_dialog import Dialog\n"})
+                       "src/ui/dialogs.py": "from src.ui.panes.setup_dialog import Dialog\n"})
 
     assert found == [
-        "src/ui/qt/gate_setup_dialog.py GateSetupDialog._save: str(exc)\n    reached: "
+        "src/ui/panes/setup_dialog.py GateSetupDialog._save: str(exc)\n    reached: "
         "pyproject.toml [project.scripts] cyber-controller > src.app > src.ui.dialogs > "
-        "src.ui.qt.gate_setup_dialog"]
+        "src.ui.panes.setup_dialog"]
 
 
 def test_an_entry_of_the_apps_own_words_is_a_door_too():
-    own = [(TABS, "GateSetupDialog._refresh", "access_gate.state_line()", APP_OWN)]
+    own = [(PANE, "GateSetupDialog._refresh", "access_gate.state_line()", APP_OWN)]
 
-    assert _doors_of({"src/app.py": "import src.ui.qt.gate_setup_dialog\n"}, own)
+    assert _doors_of({"src/app.py": "import src.ui.panes.setup_dialog\n"}, own)
 
 
 def test_a_file_that_holds_an_entry_and_that_no_launch_reaches_is_no_door():
-    tabs = {"src/ui/qt/main_window.py": "from src.ui.qt import gate_setup_dialog\n"}
+    panes = {"src/ui/panes/window.py": "from src.ui.panes import setup_dialog\n"}
 
     assert _doors_of({"src/app.py": "from src.ui import dialogs\n", "src/ui/dialogs.py": "",
-                      **tabs}) == []
+                      **panes}) == []
 
 
 @pytest.mark.parametrize("pyproject, build, source", [
-    ('[project.gui-scripts]\ncc-gui = "src.ui.qt.gate_setup_dialog:main"\n', "", ""),
-    ("", "cmd = ['--hidden-import', 'src.ui.qt.gate_setup_dialog']\n", ""),
-    ("", "_ENTRY = _ROOT / 'src' / 'ui' / 'qt' / 'gate_setup_dialog.py'\n", ""),
+    ('[project.gui-scripts]\ncc-gui = "src.ui.panes.setup_dialog:main"\n', "", ""),
+    ("", "cmd = ['--hidden-import', 'src.ui.panes.setup_dialog']\n", ""),
+    ("", "_ENTRY = _ROOT / 'src' / 'ui' / 'panes' / 'setup_dialog.py'\n", ""),
     ("", "", "if __name__ == '__main__':\n    GateSetupDialog().exec_()\n"),
 ])
 def test_a_file_that_holds_an_entry_is_a_door_when_the_packaging_starts_it(pyproject, build,
                                                                            source):
-    found = doors(DEBT, {TABS: source}, {"pyproject.toml": pyproject, "build.py": build})
+    found = doors(DEBT, {PANE: source}, {"pyproject.toml": pyproject, "build.py": build})
 
     assert len(found) == 1

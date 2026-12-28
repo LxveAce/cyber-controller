@@ -12,7 +12,6 @@ import json
 from collections import Counter
 from functools import cache
 from pathlib import Path
-from types import MappingProxyType
 
 import pytest
 
@@ -27,10 +26,6 @@ LAYER = {"core/serial_handler.py", "core/device_manager.py", "core/drivers/__ini
 
 # What the tree calls its files, pipes, archives and paths today.
 NOT_A_BOARD = {"f", "fh", "fout", "out", "os", "tmp", "stream", "self.out", "proc.stdin"}
-
-# No launch path imports the Qt tab window. Its direct writes are unreachable.
-QT_WINDOW = {"ui/qt/device_tab.py", "ui/qt/main_window.py",
-             "ui/qt/operate_tab.py", "ui/qt/targets_tab.py", "ui/qt/wardrive_tab.py"}
 
 # A prepared Meshtastic connection writes as soon as it opens. Nothing calls
 # prepare_mesh_session in src. Any caller must first get approval for those writes from the
@@ -169,7 +164,7 @@ def _unexplained(sites):
     out = []
     seen = Counter()
     for rel, function, receiver, writer in sites:
-        if rel in QT_WINDOW or rel in NOT_WIRED_IN:
+        if rel in NOT_WIRED_IN:
             continue
         if rel not in LAYER and writer not in SERIAL_ONLY and receiver in NOT_A_BOARD:
             continue
@@ -273,63 +268,7 @@ def test_every_allowance_still_names_a_real_site():
         rel == key[0] and (function == key[1] or function.startswith(key[1] + "."))
         for rel, function in sites if len(key) == 2)]
     assert not stale, f"ALLOWED lists a site that no longer writes: {stale}"
-    assert (QT_WINDOW | NOT_WIRED_IN) <= files, "a file allowance no longer has a write in it"
-
-
-def _module_of(path: Path) -> str:
-    parts = ("src", *path.relative_to(SRC).with_suffix("").parts)
-    return ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
-
-
-@cache
-def _imports():
-    """module -> the src modules it imports, anywhere in its body."""
-    modules = {_module_of(path): path for path in SRC.rglob("*.py")}
-    graph: dict[str, set[str]] = {name: set() for name in modules}
-
-    def known(name: str):
-        return [name] if name in modules else []
-
-    for name, path in modules.items():
-        package = name if path.name == "__init__.py" else name.rpartition(".")[0]
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    graph[name].update(known(alias.name))
-            elif isinstance(node, ast.ImportFrom):
-                base = node.module or ""
-                if node.level:
-                    anchor = package.split(".")[:len(package.split(".")) - (node.level - 1)]
-                    base = ".".join([*anchor, base] if base else anchor)
-                graph[name].update(known(base))
-                for alias in node.names:
-                    graph[name].update(known(f"{base}.{alias.name}"))
-    return MappingProxyType(modules), MappingProxyType({
-        name: frozenset(edges) for name, edges in graph.items()})
-
-
-def _reached_from(graph, roots):
-    seen, queue = set(), list(roots)
-    while queue:
-        name = queue.pop()
-        if name in seen:
-            continue
-        seen.add(name)
-        queue.extend(graph[name])
-    return seen
-
-
-def test_no_launch_path_reaches_the_qt_tab_window():
-    modules, graph = _imports()
-    sealed = {name for name, path in modules.items()
-              if path.relative_to(SRC).as_posix() in QT_WINDOW}
-    assert len(sealed) == len(QT_WINDOW)
-    # Everything outside src/ui/qt is a possible start: the app, the web workspace, the core.
-    roots = [name for name in modules if not name.startswith("src.ui.qt") and name not in sealed]
-    reached = _reached_from(graph, roots) & sealed
-    assert not reached, (
-        f"{sorted(reached)} can now be imported from the app. Their direct serial writes are "
-        "allowed only while nothing can run them: route them through DeviceManager.send_text")
+    assert NOT_WIRED_IN <= files, "a file allowance no longer has a write in it"
 
 
 def test_nothing_uses_the_unwired_mesh_owner():
@@ -353,15 +292,3 @@ def test_nothing_uses_the_unwired_mesh_owner():
     calls = [node for node in ast.walk(serial_layer) if isinstance(node, ast.Call)
              and isinstance(node.func, ast.Attribute) and node.func.attr == "prepare_mesh_session"]
     assert not calls, "the serial layer now prepares a mesh session on its own"
-
-
-def test_nothing_outside_the_qt_package_names_a_sealed_module_in_a_string():
-    # importlib.import_module("src.ui.qt.main_window") would not show up as an import.
-    names = {"src." + rel[:-3].replace("/", ".") for rel in QT_WINDOW}
-    for path in SRC.rglob("*.py"):
-        rel = path.relative_to(SRC).as_posix()
-        if rel.startswith("ui/qt/"):
-            continue
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.Constant) and isinstance(node.value, str):
-                assert node.value not in names, f"{rel} names {node.value} in a string"

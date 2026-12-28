@@ -30,7 +30,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 #: The trees that are not read.
-NOT_READ = ("src/ui/qt/", "src/ui/tk/", "src/ui/tui/")
+NOT_READ = ("src/ui/tk/", "src/ui/tui/")
 
 #: A person deletes it, by a route or by a wipe they armed.
 A_PERSONS_ACT = "A_PERSONS_ACT"
@@ -130,8 +130,8 @@ REMOVALS = {
                                             "The oldest signal samples of a device past the "
                                             "graph's length."),
         "BleAnalyzerModel._evict_stalest": Removal(WORKING_STATE, {"evict": 1},
-                                                   "The device heard longest ago in a view the "
-                                                   "Qt tab alone builds."),
+                                                   "The device heard longest ago in the live "
+                                                   "analysis view."),
         "BleAnalyzerModel.prune": Removal(WORKING_STATE, {"prune": 1},
                                           "Devices not heard for a while, in the same view."),
     },
@@ -304,7 +304,7 @@ REMOVALS = {
                               "before and not written to its end."),
         "backup_config_dir": Removal(WRITES_ITS_NEW_COPY, {"move": 1},
                                      "The app's folder, moved to a name no folder has and kept, "
-                                     "when a person starts afresh in the Qt window."),
+                                     "when a person asks to start afresh."),
     },
     "src/core/kept_files.py": {
         "remove_file": Removal(A_PERSONS_ACT, {"os.remove": 1},
@@ -490,8 +490,8 @@ REMOVALS = {
     },
     "src/core/wifi_analyzer.py": {
         "WifiAnalyzerModel._evict_stalest": Removal(WORKING_STATE, {"evict": 1},
-                                                    "The access point heard longest ago in a "
-                                                    "view the Qt tab alone builds."),
+                                                    "The access point heard longest ago in the "
+                                                    "live analysis view."),
         "WifiAnalyzerModel.prune": Removal(WORKING_STATE, {"prune": 1},
                                            "Access points not heard for a while, in the same "
                                            "view."),
@@ -1046,7 +1046,7 @@ def test_the_reading_passes_over_what_keeps_or_removes_nothing():
 
 
 def test_the_trees_that_are_not_read(tmp_path):
-    for folder in ("qt", "tk", "tui", "web"):
+    for folder in ("tk", "tui", "web"):
         (tmp_path / "src" / "ui" / folder).mkdir(parents=True)
         (tmp_path / "src" / "ui" / folder / "tab.py").write_text("import os\nos.remove('a')\n")
     (tmp_path / "src" / "ui" / "qtlike.py").write_text("import os\nos.remove('a')\n")

@@ -28,10 +28,6 @@ READERS = {
     "src/ui/web/static/views/device-dash.js",
     # The workspace shows reported capabilities and telemetry as text in device details.
     "src/ui/web/workspace/pages/devices/inventory.js",
-    # Qt device details and lamp.
-    "src/ui/qt/device_dashboard.py",
-    "src/ui/qt/device_tab.py",
-    "src/ui/qt/operate_tab.py",
 }
 
 READERS.update(Rows(__file__, READERS="file why").additions("READERS", READERS, "file"))

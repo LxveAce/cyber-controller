@@ -321,7 +321,7 @@ CALLED_FROM = {
 #: there to be marked.
 ANOTHER_HOLDER = {
     ("src/core/os_catalog.py", "write_prepared_image"): (
-        "The OS workspace's own jobs, its Qt tab and its command line write a drive through it."),
+        "The OS workspace's own jobs and its command line write a drive through it."),
     ("src/core/tails.py", "flash_local_image"): "The command line writes a Tails drive with it.",
 }
 #: A place that hands a write on as a value, and the place where that value is called: the

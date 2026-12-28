@@ -1,6 +1,6 @@
 """The correlator accepts a matching capture from any port within its time window. A nearby device
-can put that text in a name, so capture.confirmed cannot prove success. Only the Qt window may
-read it until the source can be trusted.
+can put that text in a name, so capture.confirmed cannot prove success. Nothing may read it until
+the source can be trusted.
 """
 from __future__ import annotations
 
@@ -9,10 +9,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 TOPIC = "capture.confirmed"
-NOT_READ = ("src/ui/qt/",)
 
 READER_ADDED = (
-    "something outside src/ui/qt reads 'capture.confirmed'. A capture that a name could have "
+    "something reads 'capture.confirmed'. A capture that a name could have "
     "written (a board that prints names from the air can print a handshake line) must first "
     "confirm nothing, and only then may a page say that a deauth worked.")
 
@@ -32,8 +31,6 @@ def readers(root: Path) -> list[str]:
     found = []
     for path in sorted((root / "src").rglob("*.py")):
         name = path.relative_to(root).as_posix()
-        if name.startswith(NOT_READ):
-            continue
         tree = ast.parse(path.read_text(encoding="utf-8"))
         skip = _docstrings(tree)
         published = set()
@@ -60,10 +57,6 @@ def test_a_reader_added_to_the_web_app_is_found(tmp_path):
     web = tmp_path / "src" / "ui" / "web"
     web.mkdir(parents=True)
     (web / "app.py").write_text(
-        'def wire(bus, cb):\n    bus.subscribe("capture.confirmed", cb)\n', encoding="utf-8")
-    qt = tmp_path / "src" / "ui" / "qt"
-    qt.mkdir(parents=True)
-    (qt / "main_window.py").write_text(
         'def wire(bus, cb):\n    bus.subscribe("capture.confirmed", cb)\n', encoding="utf-8")
     (tmp_path / "src" / "core.py").write_text(
         '"""It publishes capture.confirmed."""\n'

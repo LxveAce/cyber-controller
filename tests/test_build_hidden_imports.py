@@ -138,7 +138,7 @@ def test_what_of_qt_a_folder_build_holds_is_found_wherever_it_is(build_script, t
     for held in ("_internal/PyQt5/Qt5/bin", "_internal/PyQt5-5.15.11.dist-info"):
         (folder / held).mkdir(parents=True)
     (folder / "_internal/PyQt5/Qt5/bin/Qt5Core.dll").write_bytes(b"")
-    (folder / "_internal/src/ui/qt").mkdir(parents=True)
+    (folder / "_internal/src/ui/qtshell").mkdir(parents=True)
 
     assert [path.relative_to(folder).as_posix() for path in build_script._qt_left_in(folder)] == [
         "_internal/PyQt5", "_internal/PyQt5-5.15.11.dist-info"]
@@ -197,8 +197,8 @@ def _calls_an_importer(path):
 
 
 def test_nothing_the_app_starts_is_imported_by_a_computed_name():
-    # PyInstaller cannot see computed imports. Account for each here, including why none pulls
-    # in the Qt tab window. New imports may need --hidden-import or --collect-submodules.
+    # PyInstaller cannot see computed imports. Account for each here. New imports may need
+    # --hidden-import or --collect-submodules.
     known = {
         # Every protocol module it can name is also imported by a statement at the top of the file.
         "src/protocols/__init__.py",
@@ -207,12 +207,12 @@ def test_nothing_the_app_starts_is_imported_by_a_computed_name():
     }
     found = {path.relative_to(ROOT).as_posix()
              for path in (ROOT / "src").rglob("*.py")
-             if "src/ui/qt/" not in path.as_posix() and _calls_an_importer(path)}
+             if _calls_an_importer(path)}
     extra = ROWS.additions("known", known, "file")
     for where, row in ROWS.tables["known"]:
         assert row["why"] != "<explain>", where
     ROWS.check(found, known | extra.keys(), lambda file:
-               "How does the build include these imports without pulling in the Qt tab window?\n"
+               "How does the build include these imports?\n"
                + ROWS.hint(file, "known", file=file, why="<explain>"))
 
 

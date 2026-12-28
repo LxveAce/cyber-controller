@@ -56,13 +56,13 @@ def test_target_action_question_takes_the_words_of_the_board_it_writes_to():
                                                  safety.LAB_ONLY)
 
 
-#: Qt sends without the preliminary number lookup used by the workspace.
+#: What ask_words_without_check says in place of the note that the board is asked its number first.
 NOT_ASKED = ("This window does not ask the board which network the number stands for now "
              "before it sends the action.")
 
 
 def test_target_action_question_says_the_window_does_not_ask_the_board_its_number():
-    """Replace the workspace lookup notice only where Qt skips that lookup. Preserve other board
+    """Replace the lookup note only for an action that has a lookup to skip. Preserve other board
     notes.
     """
     from src.core.action_resolver import OfferedAction, PortActions, ask_words_without_check

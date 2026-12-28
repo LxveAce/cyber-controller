@@ -20,8 +20,6 @@ from src.core.storage import paths
 
 ROOT = Path(__file__).resolve().parents[1]
 OWNER = "src/core/storage/paths.py"
-#: The older window has its own spelling of the folder and is not part of the app that starts.
-APART = "src/ui/qt/"
 
 #: The files that may build a name on ``install.config_dir()``, with the one that defines it.
 ON_CONFIG_DIR = {
@@ -54,11 +52,11 @@ CHANGES = {"open", "touch", "mkdir", "write_text", "write_bytes", "read_text", "
 
 @functools.lru_cache(maxsize=1)
 def sources() -> dict[str, ast.Module]:
-    """Every module of the app but the owner and the older window, by its path from the top."""
+    """Every module of the app but the owner, by its path from the top."""
     read = {}
     for path in sorted((ROOT / "src").rglob("*.py")):
         name = path.relative_to(ROOT).as_posix()
-        if name != OWNER and not name.startswith(APART):
+        if name != OWNER:
             read[name] = ast.parse(path.read_text(encoding="utf-8"), name)
     return read
 
@@ -233,7 +231,7 @@ def old_path_uses() -> list[str]:
     for top in ("src", "tests"):
         for file in sorted((ROOT / top).rglob("*.py")):
             name = file.relative_to(ROOT).as_posix()
-            if name.startswith(APART) or file == Path(__file__).resolve():
+            if file == Path(__file__).resolve():
                 continue
             source = file.read_text(encoding="utf-8")
             if any(word in source for word in (*OLD_PATHS, *LOCAL_PATHS)):
