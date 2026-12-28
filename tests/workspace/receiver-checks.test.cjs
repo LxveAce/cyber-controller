@@ -211,8 +211,9 @@ test("Receivers shows measured results, refuses stale input and stops on request
   await refused;
   await page.reload();
   await panel.waitFor();
-  assert.match(await page.locator("body").innerText(), /Receiver stop.*not confirmed/);
+  const warning = page.locator(".unseen-line").filter({hasText: /Stop receiver check.*result was not seen/});
+  await warning.getByRole("button", {name: "Dismiss"}).click();
   await page.reload();
   await panel.waitFor();
-  assert.doesNotMatch(await page.locator("body").innerText(), /Receiver stop/);
+  assert.equal(await warning.count(), 0);
 });

@@ -619,7 +619,7 @@
 
     // Acts an earlier document sent whose results it never showed. Stored text is data: it is
     // cut short and set as text, and an entry of any other shape is dropped.
-    function restoreUnseen() {
+    async function restoreUnseen() {
       const key = "workspace.unseen";
       const clip = value => text(value).slice(0, 80);
       let storage, items;
@@ -633,6 +633,12 @@
         storage.setItem(key, JSON.stringify({session: snapshot.receiptKey, items}));
       } catch {
         return;
+      }
+      if (items.some(item => item.leaving)) {
+        const released = await adapters.outcomes.released(items);
+        if (life.signal.aborted) return;
+        for (const entry of released) adapters.outcomes.shown({...entry, heard: true});
+        items = items.filter(entry => !released.includes(entry));
       }
       for (const entry of items) {
         const page = clip(entry.page);

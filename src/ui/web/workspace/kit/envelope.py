@@ -136,9 +136,11 @@ class Entry:
     finished: float | None
     reason: str | None
     seen: bool
+    released: bool = False
 
     def wire(self) -> dict:
-        return {"requestId": self.request_id, "id": self.command, "label": self.label,
+        return {**({"released": True} if self.released else {}),
+                "requestId": self.request_id, "id": self.command, "label": self.label,
                 "documentId": self.document_id, "lane": self.lane, "state": self.state,
                 "started": self.started, "finished": self.finished, "reason": self.reason}
 
@@ -201,7 +203,8 @@ class Outcomes:
         try:
             key, entry = self._start(invocation, lane)
             try:
-                yield
+                result = {}
+                yield result
             except HTTPException as error:
                 state, reason = "refused", error.description
                 raise
@@ -210,7 +213,8 @@ class Outcomes:
         finally:
             if entry is not None:
                 self._close(key, entry, state, reason,
-                            withhold if state == "refused" and reason is not None else None)
+                            withhold if state == "refused" and reason is not None else None,
+                            state == "done" and result.get("released", False))
                 if lane == "stop" and self._on_stop is not None:
                     self._on_stop(entry.label)
 
@@ -229,7 +233,7 @@ class Outcomes:
             self._entries[key] = entry
         return key, entry
 
-    def _close(self, key, entry, state, reason, withhold) -> None:
+    def _close(self, key, entry, state, reason, withhold, released=False) -> None:
         """End *entry* as *state* and give its id back. The state is known from how the act
         left; only the time and a refusal's withheld reason can fail. Each is read on its
         own, and a failure is logged by where it happened and gives a fallback: the start
@@ -245,6 +249,7 @@ class Outcomes:
             with self._lock:
                 self._running.discard(key)
                 if entry.state == "running":
+                    entry.released = released
                     self._end(entry, state, finished, kept)
 
     def _end(self, entry, state, finished, reason) -> None:
@@ -318,8 +323,12 @@ class _Recorded:
         # A declared command's reason may hold its request's text: it is kept withheld.
         withhold = getattr(self._handler, "__dict__", {}).get("withhold")
         with self._outcomes.act(invocation, lane, withhold and (
-                lambda reason: withhold(reason, invocation))):
-            return self._handler(invocation)
+                lambda reason: withhold(reason, invocation))) as outcome:
+            result = self._handler(invocation)
+            if lane == "stop" and isinstance(result, dict) and result.get("released") is True:
+                run = invocation.request.get("runId")
+                outcome["released"] = bool(run and result.get("runId") == run)
+            return result
 
 
 def _guarded(where: str, read: Callable[[], Any], fallback: Any) -> Any:

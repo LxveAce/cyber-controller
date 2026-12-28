@@ -20,8 +20,9 @@
     }
 
     // Save before sending because a crash or reload can leave no chance to write on pagehide.
-    function sent({requestId, label, page, port}) {
+    function sent({requestId, label, page, port, leaving}) {
       const entry = {key: requestId, requestId, label, page, time: Date.now()};
+      if (leaving) entry.leaving = leaving;
       if (typeof port === "string" && port) entry.port = port;
       try {
         if (!session) throw new Error("No session to keep the entry under.");
@@ -71,9 +72,9 @@
       }, 1000);
     }
 
-    function shown({key, requestId, heard}) {
+    function shown({key, requestId, heard}, {leaving = false} = {}) {
       // A late reply cannot be shown on the departing page, so the next page still needs it.
-      if (signal.aborted) return;
+      if (signal.aborted && !leaving) return;
       if (key && session) {
         try {
           save(entries().filter(entry => entry?.key !== key));
@@ -81,7 +82,8 @@
           console.error("Could not clear the sent act.", error);
         }
       }
-      if (heard) acknowledge(requestId);
+      if (leaving) post([requestId], true);
+      else if (heard) acknowledge(requestId);
     }
 
     function destroy() {
@@ -89,7 +91,24 @@
       flush(true);
     }
 
-    return {sent, shown, destroy};
+    async function released(items) {
+      const pending = items.filter(item => item.leaving);
+      if (!pending.length) return [];
+      try {
+        const response = await fetch("/api/work/outcomes", {headers, signal,
+          credentials: "same-origin", cache: "no-store"});
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        const {unseen} = await response.json();
+        return pending.filter(item => unseen.some(row => row.lane === "stop" &&
+          row.state === "done" && row.released === true && row.requestId === item.requestId &&
+          row.id === item.leaving.id && row.documentId === item.leaving.documentId));
+      } catch (error) {
+        if (!signal.aborted) console.error("Could not verify the previous stop.", error);
+        return [];
+      }
+    }
+
+    return {sent, shown, released, destroy};
   }
 
   const api = {mount};

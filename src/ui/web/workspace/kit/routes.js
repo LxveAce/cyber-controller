@@ -909,22 +909,6 @@
       fetch: path => win.fetch(path,
         {credentials: "same-origin", cache: "no-store", headers, signal})});
     snapshot.live = live;
-    const stopKey = "workspace.pendingStop";
-    let stopSequence = 0;
-    function warnStop() {
-      const warning = add(get("announcements"), "div",
-        "Receiver stop was not confirmed. Check Receivers before starting another check.");
-      warning.className = "ws-warning";
-    }
-    try {
-      if (storage?.getItem(stopKey)) {
-        warnStop();
-        storage.removeItem(stopKey);
-      }
-    } catch (error) {
-      win.console.error("Could not read the previous stop status.", error);
-    }
-
     let viewport;
     const mapReads = new Map();
     let resources = new AbortController();
@@ -950,7 +934,7 @@
     // The frame says a page failed right after its cancelConfirmation, before any reply can come.
     doc.addEventListener("workspacePageFailed", () => reads.retireAll(), {signal});
     let refreshStatus;
-    const frame = win.WorkspaceFrame.mount(doc, {initial: snapshot, invoke, emit: frameEvent, requestWithdrawal,
+    const frame = win.WorkspaceFrame.mount(doc, {initial: snapshot, invoke, emit: frameEvent, requestWithdrawal, outcomes,
       refreshStatus: () => refreshStatus?.(),
       openAlerts: (id, from) => dock.openAlerts(id, from),
       fetch: (url, options) => win.fetch(url, options), csrf: () => csrf});
@@ -1314,25 +1298,23 @@
 
     async function stopOnLeave(id, data, confirmed) {
       const event = {...addressed(id, data), revision: wireRevision};
-      const marker = event.documentId + "." + ++stopSequence;
-      // A navigation can discard the response even when the keepalive request is sent.
-      try {
-        storage?.setItem(stopKey, marker);
-      } catch (error) {
-        win.console.error("Could not save the pending stop.", error);
-      }
+      const request = requestId();
+      const command = snapshot.registry.commands.find(item => item.id === id);
+      const key = outcomes.sent({requestId: request, label: command?.label || id, page: page.label,
+        leaving: {id, documentId: event.documentId}});
       try {
         const response = await postCommand(JSON.stringify(event),
-          {keepalive: true, mode: "same-origin", redirect: "error"});
+          {keepalive: true, mode: "same-origin", redirect: "error"}, {}, request);
         if (!response.ok) throw new Error("Stop returned HTTP " + response.status);
         const reply = await response.json();
-        if (reply.id !== id || reply.documentId !== event.documentId || !confirmed(reply.result)) {
+        if (reply.requestId !== request || reply.id !== id || reply.documentId !== event.documentId ||
+            !confirmed(reply.result)) {
           throw new Error("Missing stop confirmation.");
         }
-        if (storage?.getItem(stopKey) === marker) storage.removeItem(stopKey);
+        outcomes.shown({key, requestId: request, heard: true}, {leaving: true});
       } catch (error) {
         win.console.error("Stop on leaving was not confirmed.", error);
-        if (!signal.aborted) warnStop();
+        if (!signal.aborted) status.textContent = "Stop on leaving was not confirmed.";
       } finally {
         if (!signal.aborted) frame.refreshSafety?.();
       }
@@ -1525,6 +1507,9 @@
       const stamps = new Map(Array.from((panel && hearing.get(panel)) || [], entry =>
         [entry, entry.stamp(event.id, event.request)]));
       const result = await settled(event, quiet, own, access, onResult);
+      if (result.state === "refused" && !signal.aborted) {
+        host.dispatchEvent(new win.CustomEvent("workspaceCommandRefused", {detail: event.id}));
+      }
       if (result.state === "unknown" && !signal.aborted) {
         host.dispatchEvent(new win.CustomEvent("workspaceCommandUnknown", {detail: event.id}));
       }
@@ -1642,6 +1627,7 @@
         if (act?.phase !== "committed") return postCommand(body, {signal}, extra, id);
         key = outcomes.sent({requestId: id, label: command.label, page: page.label,
           port: event.request?.port});
+        host.dispatchEvent(new win.CustomEvent("workspaceCommandSent", {detail: command.id}));
         return postCommand(body, keepalive ? {keepalive: true} : {}, extra, id);
       };
       const reviewed = command.confirmation === "required";

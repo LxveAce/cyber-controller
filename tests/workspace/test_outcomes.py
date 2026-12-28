@@ -123,6 +123,21 @@ def record(outcomes, handler, *calls):
     return results
 
 
+def test_only_a_confirmed_release_of_the_requested_run_clears_a_leave_warning():
+    outcomes = envelope.Outcomes(lambda: 1.0)
+    app = Flask(__name__)
+    call = invocation("ace", "doc", "radio.stop")
+    call.command["dangerClass"] = ["STOP"]
+    call.request = {"runId": "a"}
+    for number, reply in enumerate([{"runId": "a", "halted": True},
+                                    {"runId": "b", "released": True},
+                                    {"runId": "a", "released": True}]):
+        handler = outcomes.recording(lambda _: reply, commands.lane_of)
+        with app.test_request_context(headers={envelope.REQUEST_HEADER: f"leave-test-{number}"}):
+            assert handler(call) == reply
+    assert [e.wire().get("released") for e in outcomes.unseen("ace")] == [None, None, True]
+
+
 def test_the_wrapper_closes_each_way_out_and_keeps_what_the_core_reads():
     outcomes = envelope.Outcomes(lambda: 1.0)
 
