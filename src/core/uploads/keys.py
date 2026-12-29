@@ -9,7 +9,8 @@ from __future__ import annotations
 import json
 import logging
 import os
-from collections.abc import Iterator
+import stat
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -357,26 +358,59 @@ def _may_hold(file: Path) -> bool:
                 if isinstance(uploads, dict) else uploads)
 
 
+def _settings_names() -> tuple[Path, Path, Path]:
+    """The settings, the second name of an old copy, and the temp file they are written through."""
+    main = paths.file("settings")
+    return (main, main.with_name(main.name + physical_key.SECOND_NAME),
+            main.with_suffix(".json.tmp"))
+
+
 def files_with_a_key() -> list[Path]:
     """Every file in the clear that may hold a key: the settings, the temp file of a write that
-    failed, and the copies set aside because they could not be read."""
-    main = paths.file("settings")
-    return [file for file in sorted(main.parent.glob(main.stem + ".*"))
-            if file.is_file() and _may_hold(file)]
+    failed, and the copies set aside because they could not be read. A file that cannot be looked
+    at is among them, and so is the folder when it cannot be listed: neither is known to be
+    clean."""
+    main, *others = _settings_names()
+    unknown = []
+    try:
+        names = {main.parent / name for name in os.listdir(main.parent)
+                 if name.lower().startswith(main.stem + ".")}
+    except FileNotFoundError:
+        return []
+    except OSError:
+        names, unknown = {main, *others}, [main.parent]
+    found = []
+    for file in sorted(names):
+        try:
+            if stat.S_ISDIR(os.stat(file).st_mode):
+                continue
+        except FileNotFoundError:
+            continue
+        except OSError:
+            found.append(file)
+            continue
+        if _may_hold(file):
+            found.append(file)
+    return found + unknown
 
 
-def strip_settings() -> None:
+def strip_settings(destroy: Callable[[Path], bool]) -> None:
     """For the duress wipe: write the settings again without the keys. The old file is left under
     its second name, still with them, for the caller to overwrite and delete.
 
-    A wipe that was cut off between the two files left only the second, so it is read then.
+    *destroy* overwrites and deletes a file. The other copies go by it first: a write goes through
+    two of their names and would replace what lies there without overwriting it. When one of those
+    two stays, nothing is written. A wipe that was cut off between the two files left only the
+    second name, so it is read then.
     """
-    main = paths.file("settings")
-    second = main.with_name(main.name + physical_key.SECOND_NAME)
+    main, second, temp = _settings_names()
     with settings._WRITE_LOCK:
         whole = main.exists()
         source = main if whole else second
-        if not _may_hold(source):
+        for file in files_with_a_key():
+            if file not in (source, main.parent):
+                destroy(file)
+        if not _may_hold(source) or any(_may_hold(file) for file in {second, temp} - {source}):
             return
         saved = json.loads(source.read_bytes())
         uploads = saved.get("uploads")

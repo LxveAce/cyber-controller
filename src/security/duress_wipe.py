@@ -74,7 +74,7 @@ def _strip_settings() -> None:
     from src.core.uploads import keys
 
     try:
-        keys.strip_settings()
+        keys.strip_settings(_destroy)
     except Exception as exc:  # noqa: BLE001 (the file still holds a key, so it goes whole)
         # The words of the error may hold what was read from the file.
         log.error("duress wipe: the upload keys could not be taken out of the settings (%s), so "

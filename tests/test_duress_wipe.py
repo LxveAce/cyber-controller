@@ -528,6 +528,8 @@ def keys_everywhere(home) -> dict:
     places["failed write"].write_bytes(main.read_bytes())
     places["damaged"].write_bytes(main.read_bytes()[:-3])
     places["damaged, no key"].write_text('{"serial": {"default_baud": 96', encoding="utf-8")
+    places["earlier wipe"] = home.state / "settings.json.wiping"
+    places["earlier wipe"].write_bytes(main.read_bytes())
     return places
 
 
@@ -539,15 +541,21 @@ def holding_a_key(home) -> list:
 def test_the_wipe_takes_the_upload_keys_wherever_they_lie_and_keeps_the_settings(
         home, monkeypatch):
     places = keys_everywhere(home)
-    assert len(holding_a_key(home)) == 3
-    destroyed, real = [], pk._secure_delete
-    monkeypatch.setattr(pk, "_secure_delete", lambda file: destroyed.append(
-        (file.name, KEY.encode() in file.read_bytes() if file.exists() else False)) or real(file))
+    held = {file.name: file.stat().st_ino for file in holding_a_key(home)}
+    assert len(held) == 4
+    destroyed, real = set(), pk._secure_delete
+
+    def destroys(file):
+        if file.exists() and KEY.encode() in file.read_bytes():
+            destroyed.add(file.stat().st_ino)
+        return real(file)
+
+    monkeypatch.setattr(pk, "_secure_delete", destroys)
 
     fail(home, 3)
 
     assert holding_a_key(home) == [] and duress_wipe.left() == []
-    assert ("settings.json.wiping", True) in destroyed, "the old settings were not overwritten"
+    assert destroyed == set(held.values()), "a file with a key was replaced and not overwritten"
     saved = json.loads(places["settings"].read_text("utf-8"))
     assert saved["serial"]["default_baud"] == 9600 and saved["uploads"] == {"auto_upload": True}
     assert not places["damaged"].exists() and places["damaged, no key"].exists()
@@ -589,6 +597,56 @@ def test_a_key_that_stays_is_said_and_the_reset_takes_it(home, monkeypatch):
     monkeypatch.setattr(pk, "_secure_delete", real)
     assert duress_wipe.reset() == [] and holding_a_key(home) == []
     assert json.loads(places["settings"].read_text("utf-8"))["serial"]["default_baud"] == 9600
+
+
+def test_a_leftover_that_cannot_be_destroyed_is_not_written_over(home, monkeypatch):
+    places = keys_everywhere(home)
+    held, real = places["failed write"].stat().st_ino, pk._secure_delete
+    monkeypatch.setattr(pk, "_secure_delete", lambda file: file.name != "settings.json.tmp"
+                        and real(file))
+
+    fail(home, 3)
+
+    assert duress_wipe.left() == [places["failed write"]] == holding_a_key(home)
+    assert places["failed write"].stat().st_ino == held
+
+
+@pytest.mark.parametrize("fault", ["the folder cannot be listed", "a file cannot be looked at"])
+def test_a_wipe_that_could_not_look_is_not_complete(home, monkeypatch, fault):
+    places = keys_everywhere(home)
+    state, damaged = str(home.state), str(places["damaged"])
+    listing, stat, scan = os.listdir, os.stat, os.scandir
+
+    def refuses(real, wanted):
+        def call(path=".", *args, **kwargs):
+            if os.fspath(path) == wanted:
+                raise PermissionError("held")
+            return real(path, *args, **kwargs)
+        return call
+
+    with monkeypatch.context() as patch:
+        if fault.startswith("the folder"):
+            patch.setattr(os, "listdir", refuses(listing, state))
+            patch.setattr(os, "scandir", refuses(scan, state))
+        else:
+            patch.setattr(os, "stat", refuses(stat, damaged))
+            patch.setattr(pk, "_secure_delete", lambda file, real=pk._secure_delete:
+                          str(file) != damaged and real(file))
+        fail(home, 3)
+        assert duress_wipe.left() != []
+        assert "did not finish" in access_gate.after_a_wipe()
+    assert not (home.state / "vault.enc").exists() and not (home.state / "secure").exists()
+
+    assert duress_wipe.reset() == [] and holding_a_key(home) == []
+
+
+def test_a_folder_named_like_the_settings_does_not_hold_up_a_wipe(home):
+    armed(home)
+    (home.state / "settings.old").mkdir()
+
+    fail(home, 3)
+
+    assert duress_wipe.left() == []
 
 
 def test_a_wipe_cut_off_between_the_two_settings_files_loses_neither(home, monkeypatch):
