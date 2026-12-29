@@ -475,7 +475,8 @@ def test_a_new_address_is_shut_without_being_named(gate, monkeypatch, safety_set
 
 def test_every_older_read_that_goes_on_is_one_the_workspace_makes(ws):
     scripts = {path: path.read_text("utf-8") for path in WORKSPACE.rglob("*.js")}
-    everything = "\n".join(scripts.values())
+    # The workspace's shell loads this one from the older pages' folder.
+    everything = "\n".join([*scripts.values(), (WORKSPACE.parent / "static/sign_out.js").read_text("utf-8")])
     rules = {row.endpoint: row.rule for row in ws.app.access() if "GET" in row.methods}
     for endpoint, why in WHILE_SHUT.items():
         if isinstance(why, Shows) and not endpoint.startswith(("gate_", "api_gate_")):

@@ -53,6 +53,7 @@
     {% if workspace_served %}
     <a class="btn sm" id="open-workspace" href="/work/settings/appearance" title="Open the new workspace at Settings / Appearance, where you choose which GUI opens after sign-in">Workspace</a>
     {% endif %}
+    <button class="btn sm" type="button" id="sign-out" data-csrf="{{ csrf_token }}" hidden>Sign out</button>
     <button class="icon-btn" title="Settings" aria-label="Settings"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 13a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.04 1.56V21a2 2 0 0 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.56-1.04H3a2 2 0 0 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1.04-1.56V3a2 2 0 0 1 4 0v.09A1.7 1.7 0 0 0 15 4.6a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9v.09a1.7 1.7 0 0 0 1.56 1.04H21a2 2 0 0 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z"/></svg></button>
     <section class="stop-result" id="stop-all-panel" aria-labelledby="stop-all-title" hidden>
       <div class="stop-result-head">
@@ -256,6 +257,7 @@
 <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='flash_queue.js') }}"></script>
 <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='os_images.js') }}"></script>
 <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='stop_all.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='sign_out.js') }}"></script>
 <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='setup.js') }}"></script>
 <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='event_log.js') }}"></script>
 <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='map_files.js') }}"></script>

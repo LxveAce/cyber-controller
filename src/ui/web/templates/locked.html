@@ -18,6 +18,7 @@
     <button class="btn stop-all" type="button" id="stop-all" aria-controls="stop-all-panel">STOP ALL</button>
     <a class="btn" href="">Try again</a>
     {% if workspace_served %}<a class="btn" href="/work/devices/inventory">Open the workspace</a>{% endif %}
+    <button class="btn" type="button" id="sign-out" data-csrf="{{ csrf_token }}" hidden>Sign out</button>
   </p>
   <p>Boards may still be transmitting. A write does not confirm a stop.</p>
   <section class="stop-result" id="stop-all-panel" aria-labelledby="stop-all-title" hidden>
@@ -30,5 +31,6 @@
   </section>
 </main>
 <script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='stop_all.js') }}"></script>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='sign_out.js') }}"></script>
 </body>
 </html>

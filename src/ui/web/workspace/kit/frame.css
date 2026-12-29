@@ -113,6 +113,7 @@ button svg, .stage svg {
 #workspace[data-density="touch"] #menus button { min-height: 44px; }
 #session, #connection { color: var(--secondary); font-size: 12px; white-space: nowrap; }
 #session { margin-left: auto; overflow: hidden; text-overflow: ellipsis; }
+#sign-out { flex: none; }
 #popup {
   position: absolute;
   top: 100%;

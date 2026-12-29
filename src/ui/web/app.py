@@ -397,11 +397,20 @@ def create_app(
     # In-process callers need the live generation. Never serialize this object into a response.
     app.extensions["cc_web_credentials"] = creds
 
-    # A password change, clear or restart invalidates cookies from the previous generation.
-    # Passive serial subscribers and live shells may never send another event, so track each
-    # socket's generation at connect time and disconnect stale sockets on rotation.
-    _connected_sids: dict[str, str] = {}
+    # A password change, clear or restart invalidates cookies from the previous generation, and a
+    # sign-out one sign-in. Passive serial subscribers and live shells may never send another
+    # event, so track each socket's generation and sign-in at connect time and disconnect the
+    # sockets of an ended one.
+    _connected_sids: dict[str, tuple[str, bytes | None]] = {}
+    # The cookie holds the whole session, so a copy of it stays good until its sign-in is named
+    # here. The generation says when the name can be forgotten.
+    _ended: dict[bytes, str] = {}
     _sids_lock = threading.Lock()
+
+    def _sign_in_name() -> bytes | None:
+        from src.ui.web.workspace.kit.staging import session_id
+
+        return session_id() if "csrf" in session else None
 
     def _clear_login():
         if "csrf" in session and "cc_staged" in app.extensions:
@@ -409,14 +418,16 @@ def create_app(
             app.extensions["cc_staged"].revoke(session_id())
         session.clear()
 
-    def _session_generation_ok() -> bool:
-        """True iff the current request's session carries the live credential generation."""
-        return csrf_valid(creds.generation, session.get("cred_gen"))
+    def _session_live() -> bool:
+        """True iff the current request's session carries the live credential generation and was
+        not signed out."""
+        return (csrf_valid(creds.generation, session.get("cred_gen"))
+                and _sign_in_name() not in _ended)
 
     def _revoke_other_sessions() -> None:
         """Disconnect sockets with a stale credential generation.
 
-        Read creds.generation under _sids_lock, where connect also rechecks it before
+        creds.generation is read under _sids_lock, where connect also rechecks it before
         registering a socket. A change or clear may have overtaken the caller. Using the
         caller's generation could drop a newer session or spare a stale one.
 
@@ -425,10 +436,15 @@ def create_app(
         """
         if "cc_staged" in app.extensions:
             app.extensions["cc_staged"].revoke()
+        _drop_sockets(lambda generation, _name: not csrf_valid(creds.generation, generation))
         with _sids_lock:
-            live_generation = creds.generation
-            stale = [sid for sid, gen in _connected_sids.items()
-                     if not csrf_valid(live_generation, gen)]
+            for name in [n for n, gen in _ended.items() if not csrf_valid(creds.generation, gen)]:
+                del _ended[name]
+
+    def _drop_sockets(ended: Callable[[str, bytes | None], bool]) -> None:
+        """Disconnect every socket whose generation and sign-in *ended* picks."""
+        with _sids_lock:
+            stale = [sid for sid, made in _connected_sids.items() if ended(*made)]
             for sid in stale:
                 _connected_sids.pop(sid, None)
         socketio.settle(stale)
@@ -555,11 +571,20 @@ def create_app(
                             workspace_served=development.served(app.config)),
             423, {"Retry-After": str(closed.wait), "Cache-Control": "no-store"})
 
+    def _challenge() -> Response:
+        return Response("Authentication required.\n", 401,
+                        {"WWW-Authenticate": 'Basic realm="Cyber Controller"'})
+
     def requires_auth(f):
         @functools.wraps(f)
         def decorated(*args, **kwargs):
+            if session.get("signed_out") and request.authorization:
+                # The browser sends the password it remembers. Refused once, unread, it forgets
+                # that one and asks the person.
+                session.clear()
+                return _challenge()
             if session.get("authenticated"):
-                if _session_generation_ok():
+                if _session_live():
                     _ensure_csrf()
                     return f(*args, **kwargs)
                 # A stale cookie triggers a new challenge. The cookie alone doesn't count
@@ -603,11 +628,7 @@ def create_app(
                 (auth.username or "").encode("utf-8"), creds.username.encode("utf-8"))
             _audit_counted("web_auth_fail", user=(creds.username if named else None),
                            presented=bool(auth))
-            return Response(
-                "Authentication required.\n",
-                401,
-                {"WWW-Authenticate": 'Basic realm="Cyber Controller"'},
-            )
+            return _challenge()
 
         return app.guarded(decorated, Made(SignedIn(), app.token_of(f)))
 
@@ -943,7 +964,7 @@ def create_app(
         """
         csrf_token = session.get("csrf")
         cred_gen = session.get("cred_gen")
-        if not isinstance(csrf_token, str) or not csrf_token or not _session_generation_ok():
+        if not isinstance(csrf_token, str) or not csrf_token or not _session_live():
             return None
         msg = json.dumps([_TOOL_JOB_OWNER_DOMAIN.decode(), csrf_token, str(cred_gen)]).encode("utf-8")
         return hmac.new(_tool_job_owner_key, msg, hashlib.sha256).hexdigest()
@@ -2927,6 +2948,32 @@ def create_app(
         _audit("first_run_acknowledged", user=session.get("user"))
         return jsonify(_with_problem({"due": False}, changed=True))
 
+    window_sign_in = "This window signed in without a password. Close the app to end it."
+
+    @app.route("/api/sign-out")
+    @requires_auth
+    def api_sign_out_offer():
+        window = bool(session.get("desktop"))
+        return jsonify({"offered": not window, "why": window_sign_in if window else None})
+
+    @app.route("/api/sign-out", methods=["POST"])
+    @requires_auth
+    @requires_csrf
+    def api_sign_out():
+        """End this sign-in, in every tab and every copy of its cookie. A request that is running
+        goes on."""
+        if session.get("desktop"):
+            return jsonify({"error": window_sign_in}), 409
+        user, ended = session.get("user"), _sign_in_name()
+        with _sids_lock:
+            _ended[ended] = session["cred_gen"]
+        _drop_sockets(lambda _generation, name: name == ended)
+        _clear_login()
+        session["signed_out"] = True
+        _audit("web_sign_out", user=user)
+        return jsonify({"ok": True, "note": "Signed out of this browser, every tab. Work that is "
+                                            "running goes on. Sign in again to stop it."})
+
     @app.route("/api/version")
     @requires_auth
     def api_version():
@@ -3441,7 +3488,7 @@ def create_app(
         if (request.url_rule is None or request.blueprint == "workspace"
                 or app.while_shut(request.endpoint) is not None):
             return None
-        if not (session.get("authenticated") and _session_generation_ok()):
+        if not (session.get("authenticated") and _session_live()):
             request_ctx._cc_unjudged = True
             return None
         return _shut_answer()
@@ -5145,7 +5192,7 @@ def create_app(
 
     def _socket_authed() -> bool:
         # Check every event so a stale socket can't act while revocation is in progress.
-        return bool(session.get("authenticated")) and _session_generation_ok()
+        return bool(session.get("authenticated")) and _session_live()
 
     from src.ui.web.workspace.kit import status as workspace_status
 
@@ -5173,17 +5220,16 @@ def create_app(
                 return False
             # Check again under the revocation lock. A password change during the handshake
             # could otherwise let a stale socket register after the sweep.
-            sess_gen = session.get("cred_gen")
             with _sids_lock:
-                if not csrf_valid(creds.generation, sess_gen):
-                    log.warning("Rejected WebSocket whose generation rotated mid-connect (%s)",
+                if not _session_live():
+                    log.warning("Rejected WebSocket whose sign-in ended mid-connect (%s)",
                                 request_log.where(bool(trusted_proxy_ips)))
                     _audit_counted("ws_reject_stale_gen")
                     return False
                 # No disconnect callback comes for a page that left as its handshake ended.
                 for left in [sid for sid in _connected_sids if socketio.gone(sid)]:
                     del _connected_sids[left]
-                _connected_sids[request.sid] = sess_gen
+                _connected_sids[request.sid] = session["cred_gen"], _sign_in_name()
             socketio.take(request.sid)
             if gate_api.made_here(bool(trusted_proxy_ips)):
                 join_room(crack_file_api.HERE)
@@ -5193,7 +5239,7 @@ def create_app(
             # Refusal makes Socket.IO remove any membership added after cleanup.
             if socketio.gone(request.sid):
                 return False
-            # A password change since the check above took this socket off the list.
+            # A password change or a sign-out since the check above took this socket off the list.
             with _sids_lock:
                 if request.sid not in _connected_sids:
                     return False
@@ -5523,7 +5569,7 @@ def create_app(
             was made by the request's own sign-in. Called under _sids_lock."""
             environ = socketio.server.get_environ(sid)
             if (environ is None or not socketio.taken(sid) or socketio.gone(sid)
-                    or not csrf_valid(_connected_sids.get(sid), session.get("cred_gen"))):
+                    or not csrf_valid(_connected_sids.get(sid, ("", None))[0], session.get("cred_gen"))):
                 return False
             handshake = app.request_class(environ, populate_request=False)
             return _shell_owner(app.session_interface.open_session(app, handshake)) == _shell_owner()

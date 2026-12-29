@@ -13,6 +13,7 @@
   {% endif %}
   {% for script in scripts %}<script defer nonce="{{ csp_nonce }}" src="/work/assets/{{ script }}"></script>
   {% endfor %}
+  <script defer nonce="{{ csp_nonce }}" src="/static/sign_out.js"></script>
   {% else %}
   <link rel="stylesheet" href="{{ asset_root }}/frame.css">
   {% endif %}
@@ -24,6 +25,7 @@
     <div class="menu-line">
       <nav id="menus" role="menubar" aria-label="Application"></nav>
       <span id="session"></span>
+      <button id="sign-out" data-csrf="{{ boot['csrf'] if boot else '' }}" hidden>Sign out</button>
       <span id="connection" role="status">Offline</span>
       <button id="reconnect">Reconnect</button>
       <a id="existing-pages" href="/reform?workspace=legacy">Existing pages</a>

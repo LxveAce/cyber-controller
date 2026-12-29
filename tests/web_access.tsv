@@ -314,6 +314,8 @@ GET	/api/sensing	api_sensing	signed in		hidden
 GET	/api/session-activity	session_activity	signed in		hidden						
 GET	/api/settings	api_settings_get	signed in		hidden						
 POST	/api/settings	api_settings_post	signed in	header or body	refused	asked in the view: a reset, or a changed WiGLE token					
+GET	/api/sign-out	api_sign_out_offer	signed in		shows: whether this session can sign out						
+POST	/api/sign-out	api_sign_out	signed in	header or body	goes on: ends this browser's sign-in						
 GET	/api/system-health	api_system_health	signed in		hidden						
 GET	/api/tails	api_tails	signed in		hidden						
 GET	/api/targets	api_targets	signed in		hidden						

@@ -839,8 +839,8 @@ def _sweep(tmp_path, monkeypatch, check):
 COUNTS = {
     "unknown name": 3, "wrong password": 3, "sign-in limit": 3,
     "local lockout": 3, "shared lockout": 3,
-    "no session": 383, "token alone": 383, "older session": 393, "hidden": 22, "closing": 392,
-    "no token": 201, "wrong token": 201, "body only": 201, "session + token": 201,
+    "no session": 385, "token alone": 385, "older session": 395, "hidden": 22, "closing": 394,
+    "no token": 202, "wrong token": 202, "body only": 202, "session + token": 202,
     "no queue": 5, "decision without session": 1, "decision without token": 1,
     "forwarded": 96, "behind a trusted proxy": 96, "relayed": 96, "no Host": 96,
     "network": 96, "open to network": 89, "conditional place": 25, "other branch": 14,
@@ -904,7 +904,7 @@ def test_refusals(tmp_path, monkeypatch):
     assert FIELD <= BY_NAME.keys()
     assert Counter(r.admission for r in ROUTES if r.admission) == {"uploads": 5, "scans": 2, "macros": 1}
     assert Counter(r.token for r in ROUTES if r.token) == {
-        "header or body": 179, "header": 21, "header or body, after the place": 1}
+        "header or body": 180, "header": 21, "header or body, after the place": 1}
 
 
 def test_wrong_changes(tmp_path, monkeypatch):
