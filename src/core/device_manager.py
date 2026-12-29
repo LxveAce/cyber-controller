@@ -2583,17 +2583,19 @@ class DeviceManager:
         return self._send_as_before(port, Presses(presses), origin=origin, bound=bound,
                                     stop=stop, before_write=before_write)
 
-    def send_bytes(self, port: str, conn: Any, payload: bytes, *, origin: Origin) -> None:
+    def send_bytes(self, port: str, conn: Any, payload: bytes, *, origin: Origin,
+                   unless: Callable[[], bool] | None = None) -> None:
         """Write raw bytes to the stream device on *conn*, the live connection of *port*, through
         :meth:`send`. For a framed binary link such as Meshtastic.
 
         Raises:
-            SendRefused: Not admitted, *conn* was replaced, or it has no byte channel.
+            SendRefused: Not admitted, *conn* was replaced, it has no byte channel, or *unless*
+                refused the write under the port's lock.
         """
         if conn is None:
             # Without a connection to send on, send would take the port's live one.
             raise SendRefused(NO_CHANNEL.format(port=port, channel="byte"))
-        self._send_as_before(port, payload, origin=origin, only_on=conn, stop=None)
+        self._send_as_before(port, payload, origin=origin, only_on=conn, stop=None, unless=unless)
 
     def identify(self, port: str, *, origin: Origin, timeout: float = 0.8,
                  settle: float = GATE_SETTLE_SECONDS):

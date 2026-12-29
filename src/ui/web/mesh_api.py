@@ -18,7 +18,7 @@ from typing import Any, Callable
 from flask import jsonify, request, session
 
 from src.core.mesh_messages import MeshMessages, MessageRefused, send
-from src.ui.web import mesh_status_api
+from src.ui.web import field_wiring, mesh_status_api
 from src.ui.web.board_api import CONFIRM
 
 #: A node's id as Meshtastic writes it: "!" and the node number in eight hex digits.
@@ -68,8 +68,8 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
         "mesh_message_dropped", {"port": port, "id": message_id})
 
     def transmit(port, text, *, channel, to, reviewed=None, stopped=None):
-        extra = {} if reviewed is None else {"reviewed": reviewed, "stopped": stopped}
-        sent = send(device_manager, hub(), store, port, text, channel=channel, to=to, **extra)
+        sent = send(device_manager, hub(), store, port, text, channel=channel, to=to,
+                    reviewed=reviewed, stopped=stopped)
         words = sent.pop("words")
         try:
             audit("mesh_message_sent", user=session.get("user"), port=port, channel=sent["channel"],
@@ -133,7 +133,7 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
     @app.route("/api/mesh/messages", methods=["POST"])
     @requires_auth
     @requires_csrf
-    def api_mesh_send():
+    def api_mesh_send(*, stopped=field_wiring.not_admitted):
         """Send a message from the node on a port as the person's own, to everyone on a channel
         or to one node, and keep it. A refusal says why in the core's words. A board at its
         Dead Man's Switch gate is a 409 with ``gated``."""
@@ -153,11 +153,14 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
         text = data.get("text")
         try:
             return jsonify(transmit(port, text if isinstance(text, str) else "",
-                                    channel=channel, to=to))
+                                    channel=channel, to=to, stopped=stopped))
         except MessageRefused as refusal:
             if refusal.gated:
                 return jsonify({"error": str(refusal), "gated": True}), 409
-            return jsonify({"error": str(refusal)}), 400
+            return jsonify({"error": str(refusal)}), 409 if refusal.overtaken else 400
+
+    field_wiring.admitted_on_arrival(
+        app, "api_mesh_send", "stopped", device_manager.stop_order.admit)
 
     @app.route("/api/mesh/messages/<message_id>", methods=["DELETE"])
     @requires_auth

@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from src.core.device_manager import Origin, PortGated, SendRefused
+from src.core.stop_order import Admission
 from src.protocols import meshtastic_proto as mp
 from src.protocols.stream_framer import StreamFramer
 
@@ -190,18 +191,22 @@ class ReviewedNode:
 class MessageRefused(Exception):
     """A message was not sent. The text says why in plain words and ends by saying, once, that
     nothing went out. A reason that says so in its middle, as the gate's does, has it moved to
-    the end. ``gated`` says that the board is at its Dead Man's Switch gate."""
+    the end. ``gated`` says that the board is at its Dead Man's Switch gate. If a stop
+    overtook the message, its reason already says that nothing went out."""
 
-    def __init__(self, why: str, *, gated: bool = False) -> None:
-        said = why.replace(f" {_NOTHING_SENT}", "")
-        stop = "" if said.endswith(".") else "."
-        super().__init__(f"{said}{stop} {_NOTHING_SENT}")
+    def __init__(self, why: str, *, gated: bool = False, overtaken: bool = False) -> None:
+        if not overtaken:
+            said = why.replace(f" {_NOTHING_SENT}", "")
+            stop = "" if said.endswith(".") else "."
+            why = f"{said}{stop} {_NOTHING_SENT}"
+        super().__init__(why)
         self.gated = gated
+        self.overtaken = overtaken
 
 
 def send(dm, hub, store: MeshMessages, port: str, text: str, *,
          channel: int | None = None, to: int | None = None,
-         reviewed: ReviewedNode | None = None, stopped: Callable[[], bool] | None = None) -> dict:
+         reviewed: ReviewedNode | None = None, stopped: Admission | None = None) -> dict:
     """Send a message as the person's own, from the node on *port*, and keep it.
 
     *channel* none is the node's primary channel. *to* none is everyone on the channel. Both are
@@ -267,17 +272,26 @@ def _utf8_size(text: str) -> int | None:
         return None
 
 
-def _write(dm, port: str, backend, frame: bytes, stopped: Callable[[], bool] | None) -> str:
+def _write(dm, port: str, backend, frame: bytes, stopped: Admission | None) -> str:
     """Write *frame* on the connection *backend* is attached to. Gives ``sent``, or ``uncertain``
     when the write failed in a way that does not say whether any of it reached the node."""
     conn = dm.get_connection(port)
     if getattr(conn, "mesh_backend", None) is not backend:
         raise MessageRefused("The connection on this port changed.")
-    if stopped and stopped():
-        raise MessageRefused("STOP ALL arrived before the write.")
+    held = ""
+    check = {}
+    if stopped is not None:
+        def refuse_write() -> bool:
+            nonlocal held
+            held = stopped.refusal(port, "message")
+            return bool(held)
+
+        check["unless"] = refuse_write
     try:
-        dm.send_bytes(port, conn, frame, origin=Origin.PERSON)
+        dm.send_bytes(port, conn, frame, origin=Origin.PERSON, **check)
     except SendRefused as refusal:
+        if held:
+            raise MessageRefused(held, overtaken=True) from None
         if dm.get_connection(port) is not conn:
             raise MessageRefused("The connection on this port changed.") from None
         raise MessageRefused(str(refusal), gated=isinstance(refusal, PortGated)) from None

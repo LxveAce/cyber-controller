@@ -118,11 +118,11 @@ class Writes:
         self.real, self.tried, self.raises = dm.send_bytes, [], None
         dm.send_bytes = self
 
-    def __call__(self, port, conn, payload, *, origin):
+    def __call__(self, port, conn, payload, *, origin, unless=None):
         self.tried.append((port, conn, payload, origin))
         if self.raises is not None:
             raise self.raises
-        self.real(port, conn, payload, origin=origin)
+        self.real(port, conn, payload, origin=origin, unless=unless)
 
 
 def a_rig(monkeypatch, tmp_path, request, clock=None, audit=None):
