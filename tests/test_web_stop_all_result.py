@@ -84,6 +84,10 @@ def test_a_stop_that_picked_no_line_marks_no_firmware(ws, monkeypatch):  # noqa:
 
     assert (result["status"], result["kind"]) == ("owed", "owed")
     assert result["detail"] == broadcast.OWED_STOP.format(port="COM7")
+    assert result["detail"] == (
+        "STOP ALL has not gone to COM7: another action holds it. The board may still be "
+        "transmitting. When the port is free, the app checks whether it can send the stop."
+    )
     assert not {"firmware_chosen", "firmware_unproven"} & set(result)
     assert conn.wire == ["stopscan\n"]
 

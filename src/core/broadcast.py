@@ -197,7 +197,7 @@ class BroadcastStatus(StrEnum):
     SKIPPED = "skipped"
     #: The broadcast waits for a person to confirm it; nothing was sent.
     NEEDS_CONFIRM = "needs-confirm"
-    #: STOP ALL is owed: it goes the moment the action that holds the port lets go.
+    #: When the port is free, the app checks whether it can send the owed STOP ALL.
     OWED = "owed"
     #: Another STOP ALL was written after this one was pressed; nothing was written again.
     ALREADY_STOPPING = "already_stopping"
@@ -247,8 +247,8 @@ KIND_FLASHING = "flashing"
 KIND_NOT_CONNECTED = "not_connected"
 KIND_BUSY = "busy"
 KIND_OWED = "owed"
-OWED_STOP = ("STOP ALL has not gone to {port}: another action holds it. It will be sent "
-             "the moment that action lets go, unless you withdraw it or the board disconnects.")
+OWED_STOP = ("STOP ALL has not gone to {port}: another action holds it. The board may still be "
+             "transmitting. When the port is free, the app checks whether it can send the stop.")
 ALREADY_OWED = "STOP ALL is already owed for {port}. Nothing was sent for this press."
 ALREADY_STOPPING = ("Another STOP ALL was written to {port} after this one was pressed. "
                     "Nothing was written again for this press.")
