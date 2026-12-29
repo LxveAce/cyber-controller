@@ -2406,8 +2406,13 @@ class DeviceManager:
             # A frame is no line typed at the command line, so the DTR line says nothing of it.
             needs_high = own and not isinstance(what, bytes) and holds_dtr_for(dev.firmware)
             on = self.bind(port) if isinstance(stop, Stop) else None
-            named = self.generation(port)
-            if on is not None and self.stop_order.covered(port, stop.kind, on, stop.since, named):
+            with self._lock:
+                # A name needs this lock, and a disarm keeps none off: one that landed between
+                # the read and the decision would leave the press out for the old name's stop.
+                named = self._firmware_generation.get(port, 0)
+                covered = on is not None and self.stop_order.covered(
+                    port, stop.kind, on, stop.since, named)
+            if covered:
                 stop.covered = True
                 raise SendRefused(f"{port} was stopped after this was asked for. Nothing was sent.")
             if unless is not None and unless():

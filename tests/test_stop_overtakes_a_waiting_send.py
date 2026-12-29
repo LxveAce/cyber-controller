@@ -652,19 +652,51 @@ def test_a_press_that_waited_is_sent_once_the_board_has_another_name(
     assert board.wire == WIRE[stop] + [ANEW[stop]]
 
 
-def test_a_name_given_and_given_back_ends_the_cover_too(desk, board, monkeypatch):  # noqa: F811
-    placed, go = first_press_waits(desk, monkeypatch, "checked")
+@pytest.mark.parametrize("stop", WIRE)
+def test_a_name_given_and_given_back_ends_the_cover_too(
+        desk, board, monkeypatch, stop):  # noqa: F811
+    placed, go = first_press_waits(desk, monkeypatch, stop)
     with ThreadPoolExecutor(2) as pool:
-        first = press(desk, pool)
+        first = press(desk, pool, stop)
         try:
             assert placed.wait(WAIT)
-            assert outcome(press(desk, pool)) == "sent"
+            assert outcome(press(desk, pool, stop)) == "sent"
             assert desk.dm.set_firmware(PORT, "marauder", forced=True)
             assert desk.dm.set_firmware(PORT, "lxveos", forced=True)
         finally:
             go.set()
         assert outcome(first) == "sent"
-    assert board.wire == STOP_ALL * 2
+    assert board.wire == WIRE[stop] * 2
+
+
+def test_a_name_that_lands_before_a_waiting_disarm_is_decided_sends_it(
+        desk, board, monkeypatch):  # noqa: F811
+    placed, go = first_press_waits(desk, monkeypatch, "disarm")
+    dm, landed, naming = desk.dm, [], []
+    before, covered = dm.generation(PORT), dm.stop_order.covered
+
+    def as_a_name_arrives(*asked):
+        monkeypatch.setattr(dm.stop_order, "covered", covered)
+        # A name needs this lock: it lands now, or not before the cover is decided.
+        landed.append(dm._lock.acquire(timeout=1))
+        if landed[0]:
+            dm._lock.release()
+        naming.append(pool.submit(dm.set_firmware, PORT, "marauder", forced=True))
+        if landed[0]:
+            soon(lambda: dm.generation(PORT) != before)
+        return covered(*asked)
+    with ThreadPoolExecutor(3) as pool:
+        first = press(desk, pool, "disarm")
+        try:
+            assert placed.wait(WAIT)
+            assert outcome(press(desk, pool, "disarm")) == "sent"
+            monkeypatch.setattr(dm.stop_order, "covered", as_a_name_arrives)
+        finally:
+            go.set()
+        assert outcome(first) == ("sent" if landed[0] else "already_stopping")
+        assert naming[0].result(WAIT)
+    assert board.wire == ["disarm\n"] * (1 + landed[0])
+    assert dm.get_device(PORT).firmware == "marauder"
 
 
 def test_a_name_given_as_a_disarm_goes_out_ends_its_cover(desk, board, monkeypatch):  # noqa: F811
