@@ -261,7 +261,7 @@ def adopt(main: Survey, staging: Survey, manifest: DriveSession,
         number = _Drive(db, drive.id).n
         _insert(db, "part", f"session, {_PART}", [
             (number, *part.to_json().values()) for part in drive.parts])
-        # The next part's number has a column of its own, which a drive is not read back with.
+        # A folder may not say its next part's number, and the store always does.
         if replace(_load(db, drive.id), next_part=None) != replace(drive, next_part=None):
             raise refused
     return staged
