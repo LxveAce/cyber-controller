@@ -91,11 +91,11 @@ Flashing with cc2538-bsl, hackrf_spiflash, nRF DFU and dfu-util has yet to be va
 | Firmware | Purpose | Chips / boards | Backend |
 | --- | --- | --- | --- |
 | **ESP32 Marauder** | Wi-Fi and Bluetooth LE research | ESP32 / S2 / S3 / C5 / C6 | esptool |
-| Bruce | Wireless and infrared tools | ESP32, S3, C5, C6 | esptool |
+| Bruce | Wireless and infrared tools | ESP32, S3, C5, C6, P4 | esptool |
 | GhostESP | Wi-Fi and Bluetooth LE tools | ESP32, S2, S3, C3, C5, C6 | esptool |
 | ESP32-DIV | Wireless tools with on-board controls | ESP32 CYD or DIV v1, S3 for v2 | esptool |
 | ESP-AT | AT command modem | ESP32, S2, S3, C3 | esptool, local file |
-| M5Launcher | Firmware and SD app launcher by bmorcelli | ESP32, S3, C5, C6 | esptool |
+| M5Launcher | Firmware and SD app launcher by bmorcelli | ESP32, S3, C3, C5, C6, P4, S31 | esptool |
 | M5Stick NEMO | Wireless tools | StickC Plus2, Cardputer, StickS3 | esptool |
 | T-REX | Handheld terminal | T-Deck and T-Deck Plus | esptool |
 | ESP32 Bit Pirate | Hardware bus tools | XIAO ESP32-S3, Cardputer, T-Embed | esptool |

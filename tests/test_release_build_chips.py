@@ -8,6 +8,7 @@ firmware's own build files give its board at that tag:
 """
 import io
 import zipfile
+from pathlib import Path
 from typing import NamedTuple
 
 import pytest
@@ -151,6 +152,16 @@ ONCE_WRONG = {
               "seeedstudio-wio-tracker-l2 WaveSentry-R1 waveshare-esp32-c3-lcd-147 "
               "waveshare-esp32-p4-wifi6-touch-lcd-5 xteink-x3-x4 xteink-x4pro",
 }
+
+
+@pytest.mark.parametrize("name,release", [("Bruce", BRUCE), ("M5Launcher", LAUNCHER)])
+def test_readme_lists_the_chips_with_release_builds(name, release):
+    readme = Path(__file__).resolve().parents[1] / "README.md"
+    row, = (line for line in readme.read_text(encoding="utf-8").splitlines()
+            if line.startswith(f"| {name} |"))
+    chips = {chip.strip() for chip in row.split("|")[3].split(",")}
+    assert chips == {chip.removeprefix("esp32").upper() or "ESP32"
+                     for chip in release.chips().values()}
 
 
 @pytest.mark.parametrize("profile,name,chip,size_mb,mode,freq", [
