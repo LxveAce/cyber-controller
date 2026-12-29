@@ -53,7 +53,7 @@ const NO_ANSWER = { port: 'COM9', percent: 0, done: true, success: false, wrote:
   message: 'Nothing was written. The board did not answer, so its chip is not known. Hold BOOT '
     + 'while you press Flash, and check the cable and the port.' };
 
-function page(answer = {}, listed = { variants: EVERY_BUILD }) {
+function page(answer = {}, listed = { variants: EVERY_BUILD }, modes = []) {
   const byId = {};
   for (const id of ['fw-jobs', 'fw-ports', 'fw-port-msg', 'fw-log', 'fw-bar', 'fw-status', 'fw-pct', 'fw-bootcallout']) {
     byId[id] = new El();
@@ -76,7 +76,8 @@ function page(answer = {}, listed = { variants: EVERY_BUILD }) {
     document: {
       getElementById: id => byId[id] || null,
       createElement: () => new El(),
-      querySelectorAll: selector => ({ '.fw-variant': [picker, other], '.fw-flash': [button, orphan] }[selector] || []),
+      querySelectorAll: selector => ({ '.fw-variant': [picker, other], '.fw-flash': [button, orphan],
+        '.fw-mode': modes }[selector] || []),
       querySelector: selector => ({ '.fw-variant[data-profile="Marauder"]': picker,
         '.fw-variant[data-profile="Bruce"]': other }[selector] || null),
     },
@@ -510,6 +511,49 @@ test('a flash names the board the device list showed on its port when the person
   await settle();
   assert.deepEqual(plain(p.posts), [{ url: '/api/flash', body: { port: 'COM9', profile_id: 'Marauder',
     variant: '', board: 'b'.repeat(64) } }]);
+});
+
+const MODE_WORDS = {
+  '': 'The profile chooses the mode and may erase the whole flash. Settings and user data are not guaranteed to remain.',
+  app: 'App only leaves the boot files in place and requests no full erase. It does not promise to preserve settings or user data. A profile requiring an erase is refused.',
+  full: 'Full requests the app and boot files where available. It may replace boot files and erase settings and user data. A missing boot chain is refused.',
+};
+
+function modeControl(value, own) {
+  const review = new El();
+  const select = new El({ value, dataset: { profile: 'Marauder', mode: own },
+    parentElement: { parentElement: { querySelector: selector => selector === '.fw-mode-review' ? review : null } } });
+  return { select, review };
+}
+
+for (const [value, own, words, mode] of [
+  ['', 'full', 'The profile chooses Full. ' + MODE_WORDS.full, 'full'],
+  ['', 'app', 'The profile chooses App only. ' + MODE_WORDS.app, 'app'],
+  ['app', 'full', MODE_WORDS.app, 'app'],
+  [undefined, undefined, MODE_WORDS[''], undefined]]) {
+  test(`the question names the mode that is sent: chosen ${value}, the profile's ${own}`, async () => {
+    const p = page({}, undefined, own ? [modeControl(value, own).select] : []);
+    const asked = [];
+    p.context.window.confirm = text => { asked.push(text); return true; };
+    p.button.fire('click');
+    await settle();
+    assert.equal(asked.length, 1);
+    assert.ok(asked[0].startsWith('Flash Marauder to COM9?\n\n' + words + '\n\n'), asked[0]);
+    assert.deepEqual(plain(p.posts), [{ url: '/api/flash',
+      body: { port: 'COM9', profile_id: 'Marauder', variant: '', ...(mode ? { mode } : {}) } }]);
+  });
+}
+
+test('the line under the mode control names the mode the profile chooses', () => {
+  const { select, review } = modeControl('', 'full');
+  page({}, undefined, [select]);
+  assert.equal(review.textContent, 'The profile chooses Full. ' + MODE_WORDS.full);
+  select.value = 'app';
+  select.fire('change');
+  assert.equal(review.textContent, MODE_WORDS.app);
+  select.value = '';
+  select.fire('change');
+  assert.equal(review.textContent, 'The profile chooses Full. ' + MODE_WORDS.full);
 });
 
 test('a flash that was written and not verified says only that it was flashed', async () => {

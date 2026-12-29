@@ -89,7 +89,7 @@
                   <select class="field fw-variant" data-profile="{{ row.name }}" aria-label="Build of {{ row.name }} for your board"><option value="">No build chosen</option></select>
                   {% if row.backend == 'esptool' %}
                   <label class="field-note">Flash mode for {{ row.name }}
-                    <select class="field fw-mode" data-profile="{{ row.name }}" aria-label="Flash mode for {{ row.name }}">
+                    <select class="field fw-mode" data-profile="{{ row.name }}" data-mode="{{ row.mode }}" aria-label="Flash mode for {{ row.name }}">
                       <option value="">Profile setting</option>
                       <option value="app">App only</option>
                       <option value="full">Full boot chain</option>

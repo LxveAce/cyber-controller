@@ -132,6 +132,18 @@ test("absent or private text uses the final evidence alone", () => {
   }
 });
 
+test("a flash is written in the mode asked for, else the profile's own, else one nobody can name", () => {
+  const { flashMode, modeWords } = globalThis.CCFirmwareDisplay;
+  assert.deepEqual(Object.keys(modeWords), ["", "app", "full"]);
+  const names = { app: "App only", full: "Full" };
+  for (const asked of ["", "app", "full", undefined, "dio"]) for (const own of ["", "app", "full", undefined, "dio"]) {
+    const expected = names[asked] ? { mode: asked, words: modeWords[asked] } :
+      names[own] ? { mode: own, words: "The profile chooses " + names[own] + ". " + modeWords[own] } :
+        { mode: "", words: modeWords[""] };
+    assert.deepEqual(flashMode(asked, own), expected, JSON.stringify([asked, own]));
+  }
+});
+
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");

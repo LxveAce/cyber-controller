@@ -159,7 +159,25 @@
     }
   }
 
+  const modeWords = {
+    "": "The profile chooses the mode and may erase the whole flash. Settings and user data are not guaranteed to remain.",
+    app: "App only leaves the boot files in place and requests no full erase. It does not promise to preserve settings or user data. A profile requiring an erase is refused.",
+    full: "Full requests the app and boot files where available. It may replace boot files and erase settings and user data. A missing boot chain is refused."
+  };
+  const overwrites = "This overwrites the device firmware and cannot be undone mid-write.";
+  const bootHelp = "For manual download mode, hold BOOT, tap EN/RST once, then release BOOT when the board connects.";
+
+  // What a flash is written in when the page asks for *asked* and the profile's own mode is *own*.
+  // A page sends the mode it named, so a profile file changed since cannot change the write.
+  function flashMode(asked, own) {
+    if (asked === "app" || asked === "full") return { mode: asked, words: modeWords[asked] };
+    if (own !== "app" && own !== "full") return { mode: "", words: modeWords[""] };
+    const name = own === "app" ? "App only" : "Full";
+    return { mode: own, words: "The profile chooses " + name + ". " + modeWords[own] };
+  }
+
   globalThis.CCFirmwareEnd = firmwareEnd;
-  globalThis.CCFirmwareDisplay = { display, flashOptions, refused, boardUnknown, driveUnknown };
+  globalThis.CCFirmwareDisplay = { display, flashOptions, refused, boardUnknown, driveUnknown,
+    flashMode, modeWords, overwrites, bootHelp };
   if (typeof module !== "undefined") module.exports = firmwareEnd;
 })();

@@ -14,7 +14,7 @@
     const stopButton = root.querySelector("#fw-queue-stop");
     const message = root.querySelector("#fw-queue-message");
     const list = root.querySelector("#fw-queue-jobs");
-    const { display, refused, boardUnknown } = CCFirmwareDisplay;
+    const { display, refused, boardUnknown, flashMode } = CCFirmwareDisplay;
     const jobs = [];
     let running = false;
     let active = null;
@@ -28,13 +28,17 @@
       profileSelect.appendChild(option);
     });
 
+    function modeOf(job) {
+      return job.mode || (job.writes ? job.writes + ", the profile's mode" : "profile mode");
+    }
+
     function render() {
       list.textContent = "";
       jobs.forEach(function (job, index) {
         const item = document.createElement("li");
         item.className = "field-row";
         const label = document.createElement("span");
-        const details = [job.port, job.profile, job.variant, job.mode || "profile mode", job.status === "Ended" && job.id].filter(Boolean);
+        const details = [job.port, job.profile, job.variant, modeOf(job), job.status === "Ended" && job.id].filter(Boolean);
         item.appendChild(label);
         if (job.status === "Ended") display(label, { text: job.result, facts: job.facts }, details);
         else label.textContent = [...details, job.status].join(" · ");
@@ -75,8 +79,10 @@
         return;
       }
       const row = button.closest(".fwrow");
+      const select = row?.querySelector(".fw-mode");
+      const mode = select?.value || "";
       jobs.push({ port, board, profile, variant: row?.querySelector(".fw-variant")?.value || "",
-        mode: row?.querySelector(".fw-mode")?.value || "", status: "Ready", id: null });
+        mode, writes: flashMode(mode, select?.dataset?.mode).mode, status: "Ready", id: null });
       message.textContent = "Review the order, then flash the queue.";
       render();
     });
@@ -122,7 +128,7 @@
       early = [];
       render();
       const request = { port: active.port, profile_id: active.profile, variant: active.variant };
-      if (active.mode) request.mode = active.mode;
+      if (active.writes) request.mode = active.writes;
       if (active.board) request.board = active.board;
       const job = active;
       ctx.postJSON("/api/flash", request).then(function (reply) {
@@ -173,7 +179,7 @@
       if (!ready.length) return;
       const review = ready.map(job => job.port + " · " + job.profile +
         (job.variant ? " · " + job.variant : " · build chosen by profile") +
-        " · " + (job.mode || "profile mode")).join("\n");
+        " · " + modeOf(job)).join("\n");
       if (!window.confirm("Flash these jobs in order?\n\n" + review +
           "\n\nEach write may erase settings and cannot be interrupted mid-write. Keep each board connected until its final result.")) return;
       ready.forEach(job => { job.id = null; job.stopAsked = false; });

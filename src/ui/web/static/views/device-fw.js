@@ -7,7 +7,7 @@ window.CCViews["device-fw"] = function (ctx) {
   } = ctx;
 
   // Firmware card: how a flash ended.
-  const { display, flashOptions, refused, boardUnknown } = CCFirmwareDisplay;
+  const { display, flashOptions, refused, boardUnknown, flashMode, modeWords, overwrites, bootHelp } = CCFirmwareDisplay;
 
   function flashEnding(d) {
     const ending = CCFirmwareEnd("flash", d);
@@ -518,20 +518,15 @@ window.CCViews["device-fw"] = function (ctx) {
       dismiss.hidden = false;
     }
 
-    const modeReview = {
-      "": "The profile chooses the mode and may erase the whole flash. Settings and user data are not guaranteed to remain.",
-      app: "App only leaves the boot files in place and requests no full erase. It does not promise to preserve settings or user data. A profile requiring an erase is refused.",
-      full: "Full requests the app and boot files where available. It may replace boot files and erase settings and user data. A missing boot chain is refused."
-    };
     function showModeReview(select) {
       const review = select.parentElement?.parentElement?.querySelector(".fw-mode-review");
-      if (review) review.textContent = modeReview[select.value] || modeReview[""];
+      if (review) review.textContent = flashMode(select.value, select.dataset.mode).words;
     }
     document.querySelectorAll(".fw-mode").forEach(function (select) {
       select.addEventListener("change", function () { showModeReview(select); });
+      showModeReview(select);
     });
 
-    const bootHelp = "For manual download mode, hold BOOT, tap EN/RST once, then release BOOT when the board connects.";
     const DL_MARKERS = ["failed to connect", "wrong boot mode", "no serial data received",
                         "invalid head of packet", "a fatal error occurred", "could not open",
                         "the board did not answer"];
@@ -653,15 +648,16 @@ window.CCViews["device-fw"] = function (ctx) {
           return input.dataset.profile === profile;
         });
         var preBackup = Boolean(backupChoice && backupChoice.checked);
-        if (!Object.hasOwn(modeReview, mode)) return;
-        var review = updating || modeReview[mode];
+        if (!Object.hasOwn(modeWords, mode)) return;
+        var written = flashMode(mode, modeSelect?.dataset.mode);
+        var review = updating || written.words;
         var target = portless ? "the device found by its tool" : fwPort;
         // The name the app gives the board the list shows on the port. The flash is for that
         // board: another one put on the port after the confirmation gets nothing.
         var shownRow = portless ? null : devices.find(function (d) { return d.port === targetPort; });
         var shownBoard = shownRow && typeof shownRow.board === "string" ? shownRow.board : "";
         if (!window.confirm((updating ? "Update " + profile + " on " : "Flash " + profile + " to ") +
-            target + "?\n\n" + review + (preBackup ? "\n\nFirst back up the board. A failed backup stops before flashing." : "") + "\n\nThis overwrites the device firmware and cannot be undone mid-write." + (portless ? "" : "\n\n" + bootHelp))) return;
+            target + "?\n\n" + review + (preBackup ? "\n\nFirst back up the board. A failed backup stops before flashing." : "") + "\n\n" + overwrites + (portless ? "" : "\n\n" + bootHelp))) return;
         if (modeRetry) modeRetry.hidden = true;
         if (modeResult) modeResult.textContent = "";
         retryJob = null;
@@ -681,7 +677,7 @@ window.CCViews["device-fw"] = function (ctx) {
         if (preBackup) request.pre_backup = true;
         var driveChoice = portless ? window.CCUF2?.takeDrive() : "";
         if (driveChoice) request.uf2_drive = driveChoice;
-        if (mode) request.mode = mode;
+        if (written.mode) request.mode = written.mode;
         if (readingToken) request.reading = readingToken;
         if (shownBoard) request.board = shownBoard;
         postJSON("/api/flash", request)
@@ -795,7 +791,7 @@ window.CCViews["device-fw"] = function (ctx) {
       if (job === current) {
         if (modeResult) {
           var actual = ending.uncertain ? "" : d.mode || job.mode;
-          modeResult.textContent = (actual && modeReview[actual] ? modeReview[actual] : "") +
+          modeResult.textContent = (actual && modeWords[actual] ? modeWords[actual] : "") +
             (ending.canChoose && (d.try_mode === "app" || d.try_mode === "full") ?
               " The app offers " + (d.try_mode === "app" ? "app only" : "full boot chain") + " as another mode." : "");
         }
