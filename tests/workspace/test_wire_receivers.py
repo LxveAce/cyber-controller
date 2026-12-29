@@ -232,8 +232,9 @@ def test_restore_readback_after_cancellation(swapped):
     with receiver() as desk:
         result = compare(desk)["adapter"]
         assert result["check"] == desk.check and desk.check["verified"]
-        assert result["restoration"]["restored"] and not result["uncertain"]
+        assert not result["restoration"]["restored"] and not result["uncertain"]
         wifi._owners.release(desk.claim)
+        assert compare(desk)["adapter"]["restoration"]["restored"]
         failed = finish(desk, swapped)
         result = compare(desk)["adapter"]
         assert result["check"] == failed and not failed["verified"]

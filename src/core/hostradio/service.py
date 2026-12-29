@@ -77,8 +77,8 @@ def _listener_radios(adapters: list[dict], status: dict) -> set[str]:
 @dataclass
 class _DeepRecord:
     identity: tuple | None
-    radio: str
     interface: str
+    radio: str
     frames: int | None
     dropped: int | None
     reason: str
@@ -92,14 +92,18 @@ class _DeepRecord:
 
     @property
     def restored(self):
-        # A later deep scan that still holds the adapter may leave it in another mode. A sweep
-        # never does, and refusing its adapter here would end the recording that sweeps.
-        return (self.managed and not self.uncertain
-                and _owners.owner_of(self.radio) != "deepscan")
+        return self.managed and not self.uncertain
+
+    @property
+    def settling(self):
+        return self.pending is not None and self.pending.claim is not None
 
     def status(self):
+        # Work that holds the adapter now may change its mode. `restored` leaves that out, since
+        # it also decides who may use the adapter, and would end the recording that sweeps on it.
+        free = _owners.owner_of(self.radio) is None
         return dict(interface=self.interface, frames=self.frames, dropped=self.dropped,
-                    reason=self.reason, uncertain=self.uncertain, restored=self.restored)
+                    reason=self.reason, uncertain=self.uncertain, restored=self.restored and free)
 
 
 @dataclass
@@ -305,8 +309,11 @@ class HostRadioService:
         inventory = {a["interface"]: a for a in adapters}
         for name, record in self._deep_records.items():
             adapter = inventory.get(name, {})
+            # What was read while a later deep scan held the adapter says nothing of how that
+            # scan leaves it. The record's own reader reads the mode again before it lets go.
+            borrowed = _owners.owner_of(record.radio) == "deepscan" and not record.settling
             record.managed = bool(
-                (adapter.get("guid") or adapter.get("mac"))
+                not borrowed and (adapter.get("guid") or adapter.get("mac"))
                 and record.identity == _identity(adapter)
                 and adapter.get("type") == "managed" and not adapter.get("reason"))
 
@@ -323,7 +330,7 @@ class HostRadioService:
                 row = listener.record()
                 reason = self._listener_stops.get(name) or row["pause_reason"] or row["error"]
                 self._deep_records[name] = _DeepRecord(
-                    identity=inventory.get(name), radio=_radio(listener.adapter), interface=name,
+                    identity=inventory.get(name), interface=name, radio=_radio(listener.adapter),
                     frames=row["frames"], dropped=row["dropped"],
                     reason=reason or "Drive stopped",
                     pending=listener if row["restoration_uncertain"] else None)
@@ -448,10 +455,6 @@ class HostRadioService:
                     # for this lock.
                     if refusal := self._overtaken(stopped):
                         return refusal
-                    with self._lock:
-                        # Asked before the start, whose readers claim adapters given back earlier.
-                        unsettled = {name: row for name, row in self._deep_records.items()
-                                     if not row.restored}
                     late = False
                     try:
                         if key == "host_ble":
@@ -475,7 +478,8 @@ class HostRadioService:
                     self._owned.append((service, identities, run))
                     if key == "deepscan":
                         with self._lock:
-                            self._deep_records = unsettled
+                            self._deep_records = {name: row for name, row in self._deep_records.items()
+                                                  if not row.restored}
                             # Keep the exact cancellation handles from this drive, never a later
                             # listener that reused an interface name.
                             self._drive_listeners = {w.adapter["interface"]: w for w in run}
@@ -634,6 +638,8 @@ class HostRadioService:
                         if worker.power_state == "pausing" or (
                                 worker.power_state == "resuming"
                                 and not self._confirmed(worker, monotonic())):
+                            # No sweep was tried, so this is not one of the recording's retries.
+                            worker.usb_retries -= 1
                             raise wifi_sweep.ScanError("USB headroom no longer confirmed.")
                     if not any(_same_usb(worker.adapter, a) and not a.get("reason") for a in inventory):
                         raise wifi_sweep.ScanError("USB adapter unavailable or changed.")

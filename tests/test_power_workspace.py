@@ -225,16 +225,65 @@ def test_stop_all_still_stops_a_reader_started_after_the_drives_own(drive, deep)
     assert not drive.host.running() and not deep.running()
 
 
-def test_a_later_wifi_drive_keeps_the_adapter_a_deep_scan_gave_back(drive, deep):
-    host = drive.host
+@pytest.fixture
+def given_back(drive, deep):
+    """A drive has ended whose deep scan reader gave its adapter back."""
     reader = deep.reader(1)
     deep.record(reader)
     reader.release("verified")
-    host.stop()
+    drive.host.stop()
+
+
+def test_a_later_wifi_drive_keeps_the_adapter_a_deep_scan_gave_back(drive, given_back):
+    host = drive.host
     assert host.start("next", {})["ok"]
     worker = host._workers["extra"]
-    assert refreshed(host)[0]["restored"]
+    assert not refreshed(host)[0]["restored"]
     assert host._workers["extra"] is worker and not worker.stop.is_set()
+    assert not host.adapters()[1].get("reason")
+    host.stop()
+    service._owners.release(worker.claim)
+    assert refreshed(host)[0]["restored"]
+
+
+def test_an_adapter_is_not_called_restored_during_a_sweep_by_hand(drive, given_back, monkeypatch):
+    seen = []
+
+    def sweep(scanner):
+        seen.append(refreshed(drive.host)[0]["restored"])
+        return []
+
+    monkeypatch.setattr(service.wifi_sweep.Scanner, "sweep", sweep)
+    assert drive.host.sweep_now("extra")["ok"]
+    assert seen == [False] and refreshed(drive.host)[0]["restored"]
+
+
+def test_a_reading_taken_while_a_later_deep_scan_held_the_adapter_restores_nothing(
+        drive, deep, given_back):
+    later = deep.claim(deep.reader(1))
+    deep._listeners = [later]
+    assert not refreshed(drive.host)[0]["restored"]
+    later.stop.set()
+    later.release("idle")
+    assert not drive.host.status()["deep_records"][0]["restored"]
+    assert refreshed(drive.host)[0]["restored"]
+
+
+def test_a_drive_does_not_take_the_readers_of_a_scan_still_finishing(drive, monkeypatch):
+    scan = deepscan.DeepScan(drive.ctx)
+    drive.ctx.service = {"deepscan": scan}.get
+    monkeypatch.setattr(deepscan, "_tshark", lambda ctx: (None, "Offline."))
+    ending = deepscan._Listener(drive.adapters[1], [], frames=17)
+    ending.stop.set()
+    alive = Mock(return_value=True)
+    ending.thread = SimpleNamespace(is_alive=alive, join=lambda timeout=None: None)
+    scan._listeners = [ending]
+    request = {"wifi": False, "deep_scan": True}
+    said = drive.host.start("trip", request)
+    assert (said["ok"], said["reason"]) == (False, "Deep scan is still finishing. Try again.")
+    assert not drive.host.running() and not drive.host.stop()["deep_records"]
+    alive.return_value = False
+    assert drive.host.start("trip", request)["reason"] == "Offline."
 
 
 def test_a_second_deep_scan_replaces_the_record_of_an_adapter_given_back(drive, deep):
@@ -460,25 +509,28 @@ def test_usb_power_trials_stop_and_manual_sweep_still_needs_headroom(drive, monk
     assert states(drive.report())["extra"] == "given_up"
 
 
-@pytest.mark.parametrize("expires", ["before the retry", "during the adapter check"])
-def test_a_retry_waits_when_either_recovery_reading_has_expired(drive, monkeypatch, expires):
+@pytest.mark.parametrize("lost", ["before the retry", "during the adapter check", "to an overload"])
+def test_a_retry_waits_when_its_recovery_readings_no_longer_hold(drive, monkeypatch, lost):
     host = drive.host
     host.start("trip", {})
+    worker, *_ = job = drive.threads[1]["args"]
+    worker.usb_retries = service._USB_RETRY_LIMIT - 1
     drive.report()
     drive.report(300)
     drive.clock[0] += 58
     assert states(drive.report(300))["extra"] == "resuming"
-    worker, *_ = job = drive.threads[1]["args"]
     sweep = Mock(return_value=[])
     monkeypatch.setattr(service.wifi_sweep.Scanner, "sweep", sweep)
 
     def inventory():
-        if expires == "during the adapter check":
+        if lost == "during the adapter check":
             drive.clock[0] = 162
+        elif lost == "to an overload":
+            drive.report()
         return drive.adapters
 
     monkeypatch.setattr(service.wifi_inventory, "wifi_adapters", inventory)
-    if expires == "before the retry":
+    if lost == "before the retry":
         drive.clock[0] = 162
 
     def one_pass():
@@ -487,8 +539,9 @@ def test_a_retry_waits_when_either_recovery_reading_has_expired(drive, monkeypat
 
     one_pass()
     assert drive.clock[0] == 162 and not sweep.called
-    # A retry that never began is not one of the few a recording gets.
-    assert worker.usb_retries == (0 if expires == "before the retry" else 1)
+    # Without a sweep it is not one of the few retries a recording gets.
+    assert worker.usb_retries == service._USB_RETRY_LIMIT - 1 and not worker.given_up
+    assert bool(worker.error) is (lost != "before the retry")
     assert states(host.status())["extra"] == "paused"
     monkeypatch.setattr(service.wifi_inventory, "wifi_adapters", lambda: drive.adapters)
     drive.report(300)

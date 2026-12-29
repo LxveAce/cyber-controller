@@ -476,9 +476,15 @@ class DeepScan:
                 return {"ok": False, "reason": "Deep scan is closed"}
             if self._stopping:
                 return {"ok": False, "reason": "Deep scan is stopping"}
+            readers = self._completed + self._listeners
             if any(not w.stop.is_set() or w.claim is not None or w.thread and w.thread.is_alive()
-                   for w in self._completed + self._listeners):
-                return self.status()
+                   for w in readers):
+                state = self.status()
+                if state["ok"] and all(w.stop.is_set() for w in readers):
+                    # Nothing runs or was started. A drive told otherwise would take the
+                    # readers that are ending for its own.
+                    state.update(ok=False, reason="Deep scan is still finishing. Try again.")
+                return state
             if self._listeners:
                 self._completed = self._listeners
             # Also in place of an empty list, which someone may hold from readers().
