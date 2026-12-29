@@ -1781,7 +1781,11 @@ def create_app(
         from src.core import orbic_install, rayhunter_monitor
         # The gate below asks too. Asked first here, it comes before anything in the request counts.
         local_request("Rayhunter is installed")
-        data = _json_body()
+        # An empty object asks for the review. A body that cannot be read must not pass for one:
+        # the review looks for the device on the network.
+        data = request.get_json(force=True, silent=True)
+        if not isinstance(data, dict):
+            return jsonify({"error": "Send a JSON object. " + orbic_install.NOT_STARTED}), 400
         admin_ip = str(data.get("admin_ip") or "192.168.1.1")
         refused = rayhunter_monitor.address_refusal(admin_ip)
         if refused:

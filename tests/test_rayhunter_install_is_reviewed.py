@@ -63,6 +63,25 @@ def test_an_install_waits_for_the_review_it_confirms(orbic, monkeypatch):
     assert "rayhunter's own installer" in orbic.post(ROUTE, BODY).get_json()["error"]
 
 
+@pytest.mark.parametrize("body", [b"", b"[" * 50_000, b"{", b"null", b"[]", b'"192.168.1.1"'],
+                         ids=["none", "too deep", "cut off", "null", "a list", "text"])
+def test_a_body_that_is_no_object_is_refused_before_the_network_is_read(orbic, monkeypatch, body):
+    looked = []
+    for name in ("orbic_networks", "orbic_device", "find_installer"):
+        monkeypatch.setattr(adb_backend, name, lambda *args, name=name: looked.append(name))
+
+    answer = orbic.client.post(ROUTE, data=body, content_type="application/json", headers=HDR)
+
+    assert answer.status_code == 400 and "did not start" in answer.get_json()["error"]
+    assert looked == orbic.started == orbic.provisioned == []
+
+
+def test_a_review_is_asked_for_with_an_empty_object(orbic):
+    """The older page asks so, before the password is needed."""
+    asked = orbic.post(ROUTE, {})
+    assert asked.status_code == 428 and ORBIC.mac in asked.get_json()["review"]
+
+
 def test_a_device_changed_during_the_download_gets_no_password(orbic, monkeypatch):
     here = {"installer": None, "device": ORBIC}
     monkeypatch.setattr(adb_backend, "find_installer", lambda: here["installer"])
