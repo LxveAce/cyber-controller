@@ -13,6 +13,7 @@ from src.core.field.hub import FieldHub
 from src.core.qmnode import feed, link, registry
 from src.core.qmnode.controls import request_control
 from src.core.qmnode.link import BAUD, IDLE_HELLO_S, SILENT_S, UNANSWERED_S, QmLinks
+from src.core.serial_handler import PortInUse
 from src.protocols.quartermaster_node import NAME, QuartermasterNodeProtocol, command_line
 
 PORT, OTHER = "test-port", "test-port-2"
@@ -163,6 +164,19 @@ def test_a_port_is_named_by_its_answer_and_ready_at_its_acknowledgment():
         {"port": PORT, "usb": "native", "named": True, "linked": True, "in_use": False}]
     assert at.links.close_port(PORT)["ok"]
     assert not connection.listeners
+
+
+def test_a_held_port_reports_the_conflict_without_system_details(monkeypatch):
+    bench = Bench(**{PORT: ""})
+
+    def refused(port, baud, owner):
+        raise PortInUse("private system detail")
+
+    monkeypatch.setattr(bench, "open_connection", refused)
+    answer = linked(bench).links.open_port(PORT, "scanners")
+
+    assert answer == {"ok": False, "reason": PortInUse.message}
+    assert bench.sent == []
 
 
 def test_a_port_no_node_answers_on_is_released_and_a_gate_is_sent_nothing():
