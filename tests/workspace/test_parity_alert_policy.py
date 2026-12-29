@@ -3,7 +3,7 @@
 import json
 import os
 import sys
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -92,6 +92,22 @@ class Desktop:
 def desktop(tmp_path):
     with opened(tmp_path) as args:
         yield Desktop(*args)
+
+
+@pytest.mark.parametrize("category,label,expected", [
+    ("airtag", "AirTag", "AirTag"),
+    ("airtag", "Find My accessory", "Find My accessory"),
+    ("airtag", "Private example", "AirTag / Find My"),
+    ("axon", "AirTag", "Axon body camera"),
+    ("missing", "Private example", "Drive notice"),
+])
+def test_notice_picker_only_uses_recognized_tracker_names(desktop, category, label, expected):
+    feed = desktop.watch.feed()
+    feed.rows[-1].update(category=category, label=label)
+    before = desktop.state["notices"]
+    with patch.object(desktop.watch, "feed", return_value=feed):
+        notices = desktop.load()["notices"]
+    assert notices == [before[0] | {"label": expected}, before[1]]
 
 
 def test_listening_clock(desktop):
@@ -246,10 +262,16 @@ def test_stale_and_ineligible(desktop):
 if __name__ == "__main__":
     root = Path(os.environ["CC_ISO_HOME"])
     assert root.resolve() == Path.home().resolve()
-    with opened(root) as (client, _, watch):
+    with opened(root) as (client, _, watch), ExitStack() as stack:
         for line in sys.stdin:
             item = json.loads(line)
-            if item == {"input": "changed"}:
+            if item == {"input": "trackers"}:
+                feed = watch.feed()
+                feed.rows[0].update(category="airtag", label="AirTag")
+                feed.rows[1].update(category="airtag", label="Find My accessory")
+                stack.enter_context(patch.object(watch, "feed", return_value=feed))
+                reply = [row["id"] for row in reversed(feed.rows)]
+            elif item == {"input": "changed"}:
                 settings.patch_settings({"alerts": {"floor": -82}})
                 reply = {}
             elif item == {"input": "loss"}:

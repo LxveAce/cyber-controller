@@ -176,6 +176,15 @@ test("Drive alerts in the signed-in Notifications shell", async t => {
   await button("Reload drive alerts").click();
   await shown("Drive preferences loaded.");
   assert.equal(await field("Repeat after (s)").inputValue(), "1800");
+  const ids = await send({input: "trackers"});
+  await page.reload();
+  await shown("Drive preferences loaded.");
+  const picker = field("Notice");
+  assert.deepEqual(await picker.locator("option").evaluateAll(items =>
+    items.map(item => [item.value, item.textContent.split(" · ")[0]])),
+    [[ids[0], "Find My accessory"], [ids[1], "AirTag"]]);
+  await picker.selectOption(ids[1]);
+  assert.equal(await picker.inputValue(), ids[1]);
   for (const id of ["load", "save", "preview", "silence", "reset"]) {
     assert.ok(calls.some(c => c.id === "driveAlerts." + id && c.status === 200));
   }

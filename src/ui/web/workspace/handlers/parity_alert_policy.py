@@ -9,7 +9,7 @@ from flask import abort
 
 from src.config import settings
 from src.core.alerts.categories import load_categories
-from src.core.alerts.classify import Verdict
+from src.core.alerts.classify import Verdict, tracker_name
 from src.core.alerts.drive_watch import DriveWatch, _matches
 from src.core.drive.recorder import IgnoreList
 from src.core.field.hub import FieldHub
@@ -45,6 +45,11 @@ def _limits(data):
     return {"min": data["minimum"], "floor": data["floor"], "again": data["again"]}
 
 
+def _verdict(notice):
+    # The notice retains its verdict but not the original advertisement.
+    return Verdict(notice["category"], notice["label"], notice["confidence"], "")
+
+
 def _replay(prefs, drive, elapsed, pause, notice=None):
     if not 1 <= elapsed <= 86400 or not -1 <= pause <= elapsed:
         abort(400, "Unobserved time cannot exceed the interval between sightings.")
@@ -71,10 +76,8 @@ def _replay(prefs, drive, elapsed, pause, notice=None):
         if notice:
             sighting = replace(sighting, kind=notice["transport"], name=notice["name"],
                                address=notice["key"], rssi=notice["rssi_peak"], mfgr_id=None)
-            # The notice retains its verdict but not the original advertisement.
-            verdict = Verdict(notice["category"], notice["label"], notice["confidence"], "")
             watch._consider(sighting.kind, sighting.address, sighting.name, sighting.rssi,
-                            at, None, [verdict], None, "")
+                            at, None, [_verdict(notice)], None, "")
         else:
             watch._process("observation", sighting)
         count += int(not recorder_filter.matches(sighting))
@@ -135,8 +138,9 @@ def _notice(watch, row, prefs):
     elif key not in current and len(current) >= 32:
         reason = "The current Silenced list is full."
     duration = "saved" if key in saved else "session" if key in current else "off"
-    label = next((item["label"] for item in load_categories() if item["key"] == row["category"]),
-                 "Drive notice")
+    label = tracker_name(_verdict(row)) or next(
+        (item["label"] for item in load_categories() if item["key"] == row["category"]),
+        "Drive notice")
     return dict(notice=row["id"], label=label, duration=duration, reason=reason,
                 transport=row["transport"], at=row["time_utc"])
 
