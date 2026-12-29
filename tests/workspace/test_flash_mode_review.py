@@ -172,7 +172,7 @@ def writes(desk):
         return 0
     with patch.object(Engine, "flash_outcome", FlashEngine.flash_outcome), \
             patch.object(flash_core, "read_board", lambda *_: flash_core.Board("esp32", 4)), \
-            patch.object(flash_core.CustomLocalProfile, "flash_local", write):
+            patch.object(flash_core.GenericProfile, "flash_local", write):
         yield made
 
 
