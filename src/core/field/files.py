@@ -172,12 +172,17 @@ def promote(part_path: Path, final_path: Path) -> None:
     part_path = Path(part_path)
     if part_path.suffix != ".part":
         raise ValueError("expected a .part file")
+    move_new(part_path, final_path)
+
+
+def move_new(source: Path, dest: Path) -> None:
+    """Move a file to a name nothing holds. Never replaces."""
     if os.name == "nt":
-        part_path.rename(final_path)
+        source.rename(dest)
     else:
         # POSIX rename would overwrite a competing writer's file.
-        os.link(part_path, final_path)
-        part_path.unlink()
+        os.link(source, dest)
+        source.unlink()
 
 
 def remove_tree(path: Path, *, reason: str) -> None:

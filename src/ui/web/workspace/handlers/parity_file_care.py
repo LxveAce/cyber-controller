@@ -111,6 +111,8 @@ def _held(folder, session):
     for receipt in sorted(vault.glob("*.json")):
         if not DIGEST.fullmatch(receipt.stem):
             continue
+        if not _child(vault, receipt.stem + ".log").exists():
+            continue
         raw = _read(_child(vault, receipt.name), limit=1024**2)
         key, group, item, position = json.loads(raw)
         if (key != session.id or _digest(raw) != receipt.stem or group not in ("originals", "parts")
@@ -120,10 +122,7 @@ def _held(folder, session):
         log = Log(group, record.from_json(item), position)
         if not log.item.sha256 or log.record(key) != raw or not _safe(log.name):
             raise ValueError("Invalid log receipt")
-        current = next((entry for entry in _logs(session)
-                        if entry.name == log.name and entry.group == group), None)
-        if current is None or (current.item == log.item and not log.path(folder).exists()):
-            yield log
+        yield log
 
 
 @dataclass(frozen=True)
@@ -153,10 +152,22 @@ def _choices(store, ids):
             continue
         if session.parts and session.counts.get("rows"):
             yield Choice(SUMMARY, session)
-        for log in _logs(session):
+        folder = store.session_dir(key)
+        listed = {(log.group, log.name): log for log in _logs(session)}
+        for log in _held(folder, session):
+            identity = log.group, log.name
+            current = listed.get(identity)
+            if current is None:
+                yield Choice(UNDO, session, log)
+            elif current.item == log.item:
+                if log.path(folder).exists():
+                    # Earlier restores left a verified copy with its original receipt.
+                    listed[identity] = log
+                else:
+                    del listed[identity]
+                    yield Choice(UNDO, session, log)
+        for log in listed.values():
             yield Choice(HOLD, session, log)
-        for log in _held(store.session_dir(key), session):
-            yield Choice(UNDO, session, log)
 
 
 def _summary(folder, session):
@@ -217,17 +228,13 @@ def _log_change(store, choice, folder):
     data = _read(backup if undo else path, log.item.sha256)
     if len(data) != log.item.bytes:
         raise ValueError("File changed")
-    if not undo and backup.exists() and _read(backup) != data:
-        raise ValueError("Quarantine copy changed")
-    if receipt.exists() and _read(receipt) != record:
+    if (undo or receipt.exists()) and _read(receipt) != record:
         raise ValueError("Receipt changed")
     name = redact(log.name, Known()).text
-    exists = undo and path.exists()
-    conflict = exists and _read(path) != data
+    conflict = undo and path.exists()
     target = f"{name} in {key} ({len(data)} bytes)"
     if undo:
-        action = "Reattach" if exists else "Restore"
-        notice = f"{action} the verified local copy of {target}."
+        notice = f"Restore the verified local copy of {target}."
     else:
         notice = f"Move {target} to local quarantine. Undo can restore it."
         if log.group == "parts":
@@ -240,20 +247,27 @@ def _log_change(store, choice, folder):
 
     def save():
         if undo:
-            if not exists:
-                _publish(path, data)
             field = "files" if log.group == "originals" else "parts"
             items = list(getattr(session, field))
             if log.item not in items:
                 items.insert(log.position, log.item)
                 store.save(replace(session, **{field: tuple(items)}))
+            files.move_new(backup, path)
+            _read(path, log.item.sha256)
+            files.remove_file(receipt, reason="The restored log has been verified")
             return f"Restored {name} in {key}. {RETENTION}"
-        if not backup.exists():
-            _publish(backup, data)
         if not receipt.exists():
             _publish(receipt, record)
-        if (_read(backup) != data or _read(receipt) != record or _read(path) != data):
-            raise ValueError("Log changed during transfer")
+        if _read(receipt) != record:
+            raise ValueError("Receipt changed")
+        reuse = backup.exists()
+        if not reuse:
+            files.move_new(path, backup)
+        _read(backup, log.item.sha256)
+        if reuse:
+            _read(path, log.item.sha256)
+        elif path.exists():
+            raise FileExistsError("The original name was taken during quarantine")
         store.delete_file(key, log.group, log.name, confirm=True)
         return f"Quarantined {name} in {key}. Choose Undo to restore it. {RETENTION}"
 

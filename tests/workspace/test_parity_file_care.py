@@ -16,6 +16,7 @@ from src.core.drive.store import SessionStore
 from src.core.field.drive import DrivePart
 from src.core.field.source import FileKind
 from src.core.uploads.ledger import DONE, Ledger
+from src.ui.web.workspace.handlers import parity_file_care as care
 from tests.test_aircraft_files import STEM
 from tests.test_qm_import import HEADER, WIFI, Importer
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
@@ -200,24 +201,98 @@ def test_undo_will_not_overwrite_or_restore_changed_bytes(opened):
         assert path.read_bytes() == b"new"
 
 
-def test_interrupted_quarantine_or_restore_reconciles_one_copy(opened):
-    invoke, store, saved = opened
-    for index, session in enumerate(saved):
-        item = session.files[0]
-        path = store.session_dir(session.id) / "originals" / item.name
-        data = path.read_bytes()
-        _, body = preview(invoke, selection(invoke, HOLD, item.name))
-        commit(invoke, HOLD, body)
-        if index == 0:
-            store.save(session)
-        else:
-            path.write_bytes(data)
-            before = path.stat().st_mtime_ns
-        _, undo = preview(invoke, selection(invoke, UNDO, item.name))
-        commit(invoke, UNDO, undo)
-        assert store.load(session.id) == session and path.read_bytes() == data
-        if index == 1:
-            assert path.stat().st_mtime_ns == before
+def log_choices(store, key, name):
+    return [c for c in care._choices(store, [key]) if c.log and c.log.name == name]
+
+
+def change(store, key, name, action):
+    choice, = log_choices(store, key, name)
+    assert choice.action == action
+    plan, save = care._log_change(store, choice, store.session_dir(key))
+    assert not plan["blocked"]
+    save()
+    return plan["receipt"]
+
+
+def test_library_removal_after_undo_cannot_be_undone(opened):
+    invoke, store, (session, _) = opened
+    key, name = session.id, session.files[0].name
+    plan, hold = preview(invoke, selection(invoke, HOLD, name))
+    commit(invoke, HOLD, hold)
+    _, undo = preview(invoke, selection(invoke, UNDO, name))
+    commit(invoke, UNDO, undo)
+    assert store.load(key) == session
+    store.delete_file(key, "originals", name, confirm=True)
+    assert not log_choices(store, key, name)
+    vault = store.session_dir(key) / "quarantine"
+    assert not list(vault.glob(plan["receipt"] + ".*"))
+
+
+@pytest.mark.parametrize("action, stop, listed, held", [
+    (HOLD, "publish", True, False),
+    (HOLD, "move", True, False),
+    (HOLD, "verify", True, True),
+    (HOLD, "detach", True, True),
+    (UNDO, "attach", False, True),
+    (UNDO, "move", True, True),
+    (UNDO, "verify", True, False),
+    (UNDO, "retire", True, False),
+])
+def test_interrupted_transfer_offers_one_way_forward(tmp_path, action, stop, listed, held):
+    store, (session, _) = seed(tmp_path)
+    key, item = session.id, session.files[0]
+    folder = store.session_dir(key)
+    original = folder / "originals" / item.name
+    data = original.read_bytes()
+    if action == UNDO:
+        change(store, key, item.name, HOLD)
+    choice, = log_choices(store, key, item.name)
+    plan, save = care._log_change(store, choice, folder)
+    copy = folder / "quarantine" / (plan["receipt"] + ".log")
+    receipt = copy.with_suffix(".json")
+    owner, method = {
+        "publish": (care, "_publish"), "move": (care.files, "move_new"),
+        "verify": (care, "_read"), "detach": (store, "delete_file"),
+        "attach": (store, "save"), "retire": (care.files, "remove_file"),
+    }[stop]
+    operation = getattr(owner, method, None)
+
+    def interrupt(*args, **kwargs):
+        if stop == "move" and args[0].suffix == ".part":
+            return operation(*args, **kwargs)
+        if stop == "verify" and args[0] == receipt:
+            return operation(*args, **kwargs)
+        raise OSError("interrupted")
+
+    with patch.object(owner, method, interrupt, create=True), pytest.raises(OSError, match="interrupted"):
+        save()
+    assert (item in store.load(key).files) == listed
+    assert original.exists() == (not held) and copy.exists() == held
+    assert (copy if held else original).read_bytes() == data
+    assert receipt.exists() == (stop != "publish")
+    change(store, key, item.name, UNDO if held else HOLD)
+    if not held:
+        change(store, key, item.name, UNDO)
+    assert original.read_bytes() == data and store.load(key) == session
+    assert not copy.exists() and not receipt.exists()
+
+
+def test_quarantine_reuses_an_identical_copy_from_an_earlier_restore(tmp_path):
+    store, (session, _) = seed(tmp_path)
+    key, name = session.id, session.files[0].name
+    folder = store.session_dir(key)
+    original = folder / "originals" / name
+    data = original.read_bytes()
+    ref = change(store, key, name, HOLD)
+    copy = folder / "quarantine" / (ref + ".log")
+    before = copy.stat()
+    original.write_bytes(data)
+    store.save(session)
+    assert change(store, key, name, HOLD) == ref
+    assert not original.exists() and copy.read_bytes() == data
+    assert copy.stat().st_ino == before.st_ino
+    change(store, key, name, UNDO)
+    assert not copy.exists() and original.read_bytes() == data
 
 
 def test_document_selection_and_retired_recovery_refusals(opened):
