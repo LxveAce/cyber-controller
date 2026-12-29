@@ -77,7 +77,7 @@ def test_off_opens_no_drive_and_the_switch_says_what_it_does(desk):
             "conflict", "Linking devices across drives is off.")
     words = switch_on(desk)
     assert ("Link devices across drives. A search then reads saved drives for one address, newest "
-            "first and up to 1,000,000 rows at a time, and shows when and where it was heard. "
+            "first, until it has passed 1,000,000 rows, and shows when and where it was heard. "
             "Nothing new is stored and nothing leaves this computer.") in words
     now = desk.bench.send(READ).result
     assert now["now"] == "On." and settings.load_settings()["drive"]["link_devices"] is True
@@ -132,6 +132,41 @@ def test_older_drives_are_one_press_away(desk, monkeypatch):
     rest = desk.bench.send(first["older"]).result
     assert [row["drive"] for row in rest["heard"]] == [f"Drive 100 ({names[2]})"] * 10
     assert rest["notes"] == [f"Read 1 drive, Drive 100 ({names[2]})."] and rest["older"] is None
+
+
+def test_drives_with_one_start_do_not_come_round_again(desk, monkeypatch):
+    for name in "AB":
+        add(desk, name, 100, [ble(HOME, 101)])
+    switch_on(desk)
+    whole = device_past.history
+    monkeypatch.setattr(device_past, "history", lambda *args, **how: whole(*args, rows=1, **how))
+    first = search(desk)
+    rest = desk.bench.send(first["older"]).result
+    assert len({first["heard"][0]["drive"], rest["heard"][0]["drive"]}) == 2
+    assert rest["older"] is None
+
+
+def test_a_drive_removed_before_the_next_press_ends_the_search_in_words(desk, monkeypatch):
+    names = [add(desk, f"Drive {start}", start, [ble(HOME, start + 1)]) for start in (200, 100)]
+    switch_on(desk)
+    whole = device_past.history
+    monkeypatch.setattr(device_past, "history", lambda *args, **how: whole(*args, rows=1, **how))
+    first = search(desk)
+    desk.store.delete(names[1], confirm=True)
+    answer = desk.bench.send(first["older"])
+    assert (answer.code, answer.reason) == ("stale", "The saved drives changed. Search again.")
+
+
+@pytest.mark.parametrize("rows, shown, said", [(500, 500, False), (501, 500, True)])
+def test_the_newest_500_are_shown_and_a_cut_is_named(desk, rows, shown, said):
+    add(desk, "Long", 100, [ble(HOME, 9000)] + [ble(HOME, 101 + n) for n in range(rows - 1)])
+    switch_on(desk)
+    found = search(desk)
+    assert len(found["heard"]) == shown
+    assert ("Only the newest 500 are shown." in found["notes"]) is said
+    assert found["heard"][0]["heard"] == "1970-01-01T02:30:00+00:00"
+    assert found["heard"][-1]["heard"] == (
+        "1970-01-01T00:01:42+00:00" if said else "1970-01-01T00:01:41+00:00")
 
 
 def test_a_second_search_waits_for_nobody(desk, monkeypatch):

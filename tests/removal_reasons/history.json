@@ -3,9 +3,9 @@
     "history": {
       "reason": "NOT_DATA",
       "counts": {
-        "maxlen": 1
+        "a slice kept": 1
       },
-      "why": "One answer shows the newest rows of an address, and every older row stays in its saved drive."
+      "why": "A search that goes on with older drives leaves the newer ones out of that answer only, and every drive stays saved."
     }
   }
 }

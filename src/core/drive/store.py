@@ -111,8 +111,9 @@ def _scan(path: Path, needles: tuple[bytes, ...]) -> Generator[tuple[int, dict |
         return passed
     with source:
         for passed, line in enumerate(source, 1):
+            folded = line.upper()
             for needle in needles:
-                if needle in line:
+                if needle in folded:
                     yield passed - 1, _decode_line(line)
                     break
     return passed
@@ -404,10 +405,10 @@ class SessionStore:
 
     def lines_with(self, id: str, stream: str, needles: Collection[bytes]
                    ) -> Generator[tuple[int, dict | None], None, int]:
-        """Each line of a stream that holds one of *needles*: its place from 0 and its row, None
-        where the line is no whole row. Returns the lines passed. For a drive that is no longer
+        """Each line of a stream that holds one of *needles*, in small or capital letters: its place
+        from 0 and its row, None where the line is no whole row. Returns the lines passed. For a drive that is no longer
         recording: it takes no lock, so a stop's last save never waits behind it."""
-        needles = tuple(needles)
+        needles = tuple(needle.upper() for needle in needles)
         if not needles or not all(needles):
             raise ValueError("expected text to look for")
         return _scan(self._stream(id, stream, _appendable()), needles)

@@ -7,7 +7,7 @@ from threading import Lock
 from typing import Annotated, Literal
 
 from src.config import settings
-from src.core.drive.history import ROWS, history
+from src.core.drive.history import ROWS, DriveGone, history
 from src.core.field.streams import OBSERVATIONS
 
 from ..kit.commands import (
@@ -25,7 +25,7 @@ from ..kit.commands import (
     Uncertain,
     Words,
 )
-from .drivefiles import _clean, _name, _store
+from .drivefiles import RECORDING, _clean, _name, _store
 from .finder import ADDRESS, NOT_AN_ADDRESS
 
 panel = Panel("library", "devicepast", "Device history", above="archive")
@@ -59,7 +59,7 @@ class Device:
     kind: Annotated[Literal["wifi", "ble", "bt"],
                     Words({"wifi": "Wi-Fi", "ble": "Bluetooth LE", "bt": "Bluetooth"})]
     address: Annotated[Text, Limit(low=1, high=64)]
-    older: Annotated[float | None, Shown(hidden=True)]
+    older: Annotated[Key | None, re.compile(RECORDING), Shown(hidden=True)]
 
 
 @dataclass(frozen=True)
@@ -112,7 +112,7 @@ def _review(call, request):
     if request.choice == "off":
         return "Stop linking. Nothing is deleted."
     return ("Link devices across drives. A search then reads saved drives for one address, newest "
-            f"first and up to {ROWS:,} rows at a time, and shows when and where it was heard. "
+            f"first, until it has passed {ROWS:,} rows, and shows when and where it was heard. "
             "Nothing new is stored and nothing leaves this computer.")
 
 
@@ -165,9 +165,12 @@ def find(call, request: Device) -> Found:
     if not _searching.acquire(blocking=False):
         raise Refused("conflict", "A search is running.")
     try:
-        past = history(store, OBSERVATIONS, f"{request.kind}:{address}", limit=MOST,
+        # One more than is shown tells a list that was cut from one that ends there.
+        past = history(store, OBSERVATIONS, f"{request.kind}:{address}", limit=MOST + 1,
                        older=request.older)
         drives = {session.id: session for session in store.catalogue()[0]}
+    except DriveGone:
+        raise Refused("stale", "The saved drives changed. Search again.") from None
     finally:
         _searching.release()
     names = {id: _name(session) for id, session in drives.items()}
@@ -175,7 +178,7 @@ def find(call, request: Device) -> Found:
     if int(digits[:2], 16) & 2 or any(one.row.get("address_type") == "random"
                                       for one in past.seen):
         notes.append(MADE_UP)
-    if len(past.seen) == MOST:
+    if len(past.seen) > MOST:
         notes.append(f"Only the newest {MOST} are shown.")
     read = [names.get(id, id) for id in past.drives]
     if not read:
@@ -194,6 +197,6 @@ def find(call, request: Device) -> Found:
     later = next((id for id, why in past.unread if why == "not reached"), None)
     if later in drives:
         notes.append("Older drives were not reached. Search older drives to go on.")
-        older = find.offer(kind=request.kind, address=address, older=drives[later].started_at,
+        older = find.offer(kind=request.kind, address=address, older=later,
                            label="Search older drives")
-    return Found([_heard(one, names) for one in past.seen], notes, older)
+    return Found([_heard(one, names) for one in past.seen[:MOST]], notes, older)

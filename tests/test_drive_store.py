@@ -141,7 +141,7 @@ def test_a_held_folder_is_no_drive_until_it_is_published(tmp_path, monkeypatch, 
 NEEDLE = "A4:C1:38:0B:22:7F"
 
 
-def scan(store, id, stream="observations", needles=(NEEDLE.encode(), NEEDLE.lower().encode())):
+def scan(store, id, stream="observations", needles=(NEEDLE.encode(),)):
     """The lines found and the number of lines passed."""
     lines, found = store.lines_with(id, stream, needles), []
     while True:
@@ -161,8 +161,11 @@ def test_lines_with_gives_each_line_its_place_and_counts_every_line(tmp_path):
     path.write_bytes(b"\n".join([
         json.dumps(upper).encode(), b'{"address":"other"}', b"{damaged",
         b'{"address":"' + NEEDLE.encode() + b'", torn', json.dumps(lower).encode(),
+        b'{"address":"' + NEEDLE[:9].encode() + NEEDLE[9:].lower().encode() + b'"}',
         b'["' + NEEDLE.encode() + b'"]', b'{"address":"' + NEEDLE.encode() + b'"}']))
-    assert scan(store, drive.id) == ([(0, upper), (3, None), (4, lower), (5, None), (6, None)], 7)
+    mixed = {"address": NEEDLE[:9] + NEEDLE[9:].lower()}
+    assert scan(store, drive.id) == (
+        [(0, upper), (3, None), (4, lower), (5, mixed), (6, None), (7, None)], 8)
 
 
 def test_lines_with_reads_only_a_shared_stream_for_a_given_text(tmp_path):
