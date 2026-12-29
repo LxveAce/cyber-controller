@@ -67,6 +67,8 @@ _OTHER = {
     "POST /api/macros/record/stop": 409,
     "POST /api/sd/write": 409,  # No confirmation.
     "POST /api/work/invoke": 409,  # Its own reader reports an invalid command.
+    # Turned off, whatever is asked.
+    "POST /api/maps/tile-cache": 410,
     # These uploads do not accept JSON.
     "POST /api/firmware-files": 415,
     "POST /api/incidents/import": 415,
