@@ -902,8 +902,8 @@ def test_safe_on_a_value_in_a_template_fails():
 
 
 def test_textcontent_set_from_esc_fails():
-    sources = _changed(VIEWS + "drive-share.js", '"✓ " + ((r && r.message) || "uploaded")',
-                       '"✓ " + esc((r && r.message) || "uploaded")')
+    sources = _changed(VIEWS + "drive-share.js", 'msg.textContent = text;',
+                       'msg.textContent = esc(text);')
     faults = check_page(sources, frozen_list())
     assert len(faults) == 1 and "textContent set from esc()" in faults[0], faults
 

@@ -68,7 +68,11 @@
     }
     function chosen() { return SERVICES.filter(function (name) { return checks[name].checked; }); }
     function files() { return path.value.split(/\r?\n/).map(function (value) { return value.trim(); }).filter(Boolean); }
-    function show(node, value) { node.textContent = JSON.stringify(value, null, 2); }
+    function show(node, value) {
+      node.textContent = JSON.stringify(value, function (key, entry) {
+        return key === "state" && entry === "unconfirmed" ? "Answered without confirming" : entry;
+      }, 2);
+    }
     function showStats(value) {
       stats.textContent = "";
       SERVICES.forEach(function (name) {
@@ -235,6 +239,7 @@
         preview.textContent = lines.join("\n");
         if (!global.confirm(preview.textContent + "\n\nShare these files with the selected services?")) return;
         payload.confirm = true;
+        if (value.again > 0) payload.again = true;
         value = await request("/api/uploads/queue", "POST", payload);
       }
       show(preview, value);

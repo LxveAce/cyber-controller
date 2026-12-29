@@ -28,27 +28,33 @@ window.CCViews["drive-share"] = function (ctx) {
         ? postJSON("/api/uploads/queue", { files: [p], services: ["wdgwars"], confirm: true })
         : postJSON("/api/wardrive/upload", { path: p, donate: !!(donate && donate.checked) });
       request.then(function (r) {
-        if (msg) {
-          var tid = r && r.transid ? " (transid " + r.transid + ")" : "";
-          msg.style.color = service === "WDG Wars" ? "var(--dim)" : "var(--green)";
-          if (service === "WDG Wars") {
-            if (r && r.queued > 0) {
-              msg.textContent = "Queued for WDG Wars. Check the upload ledger for its answer.";
-            } else {
-              msg.style.color = "var(--amber)";
-              msg.textContent = "WDG Wars did not queue the file. Check its key and file in Share.";
-            }
-          } else {
-            msg.textContent = "✓ " + ((r && r.message) || "uploaded") + tid;
-            if (!tid && r && r.message === "uploaded") {
-              msg.textContent = "WiGLE answered success without confirmation text or an ID.";
-            }
-          }
+        var queued = service === "WDG Wars";
+        var accepted = r && (queued ? r.queued > 0 : r.ok === true);
+        var text;
+        if (queued) {
+          var skip = r && r.skipped && r.skipped[0];
+          text = accepted ? "Queued for WDG Wars. Check the upload ledger for its answer." :
+            (skip && skip.reason) || "WDG Wars did not queue the file. Check its key and file in Share.";
+        } else if (accepted) {
+          var tid = r.transid ? " (transid " + r.transid + ")" : "";
+          text = "✓ " + (r.message || "WiGLE took the file") + tid;
+        } else {
+          text = (r && r.error) ||
+            "WiGLE answered without confirming. Check your uploads there before sending again.";
         }
-        notifyDesktop(service + " upload", msg ? msg.textContent : "Request sent");
-        if (upRow) upRow.hidden = true;
+        if (msg) {
+          msg.style.color = !accepted ? "var(--amber)" : queued ? "var(--dim)" : "var(--green)";
+          msg.textContent = text;
+        }
+        notifyDesktop(service + " upload", text);
+        if (upRow) upRow.hidden = !!accepted;
       }).catch(function (err) {
-        if (msg) { msg.style.color = "var(--amber)"; msg.textContent = "✗ " + (typeof err === "string" ? err : "upload failed"); }
+        if (upRow) upRow.hidden = false;
+        if (msg) {
+          msg.style.color = "var(--amber)";
+          msg.textContent = typeof err === "string" ? err :
+            "Upload status unknown. Check your uploads there before sending again.";
+        }
       }).then(function () { if (go) go.disabled = false; updateService(); });
     }
     wireBtn("wd-upload-go", doUpload);

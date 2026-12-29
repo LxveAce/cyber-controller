@@ -15,6 +15,7 @@
   const services = Object.keys(names);
   const outcomes = new Map([
     ["pending", "Pending"], ["retry", "Pending retry"], ["auth", "Waiting for a valid key"],
+    ["unconfirmed", "Answered without confirming"],
     ["done", "Accepted"], ["accepted", "Accepted"], ["duplicate", "Already received"],
     ["rejected", "Refused"], ["refused", "Refused"], ["nothing", "Nothing to send"],
     ["withheld", "Withheld"], ["stale", "Stale receipt"], ["conflict", "File conflict"],

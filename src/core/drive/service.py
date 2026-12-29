@@ -31,7 +31,7 @@ from src.core.field.drive import DriveSession, DriveWarning
 from src.core.field.observation import Observation
 from src.core.field.source import FileKind, SourceRef
 from src.core.lora.files import write_mesh_files
-from src.core.uploads.ledger import DONE, DUPLICATE, WAITING
+from src.core.uploads.ledger import DONE, DUPLICATE, UNCONFIRMED, WAITING
 from src.core.wardrive import (
     WIGLE_HEADER,
     WIGLE_NUMERIC,
@@ -300,8 +300,10 @@ class _DriveUploads:
             return _upload_warning(session, "Upload status unavailable. Remote copies may remain.")
         rows = status["files"]
         states = {state for row in rows for state in row["services"].values()}
-        if states.intersection((DONE, DUPLICATE)):
-            session = _upload_warning(session, "Discarding local files leaves accepted uploads online.")
+        if states.intersection((DONE, DUPLICATE, UNCONFIRMED)):
+            session = _upload_warning(
+                session, "Remote copies may remain after you discard local files."
+            )
         if states.intersection(WAITING) or any(row["sending"] for row in rows):
             session = _upload_warning(session, "An upload is pending or in progress. Remote copies may remain.")
         return session

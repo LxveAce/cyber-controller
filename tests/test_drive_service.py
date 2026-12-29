@@ -328,12 +328,13 @@ def test_discard_requires_matching_drive_and_explicit_confirmation(field, monkey
     remove.assert_called_once_with(session.id, confirm=True)
 
 
-def test_finished_exports_and_remote_outcomes_survive_resume(field, tmp_path, monkeypatch):
+@pytest.mark.parametrize("outcome", ["done", "duplicate", "unconfirmed"])
+def test_finished_exports_and_remote_outcomes_survive_resume(field, tmp_path, monkeypatch, outcome):
     sent = {}
 
     def send(file, progress):
         sent[file.kind] = file.path.read_bytes()
-        return {"state": "done"}
+        return {"state": outcome}
 
     provider = SimpleNamespace(send=send, eligible=lambda file: {
         "eligible": file.kind in ("wigle", "aircraft_gz", "mesh_gz"),
@@ -365,10 +366,10 @@ def test_finished_exports_and_remote_outcomes_survive_resume(field, tmp_path, mo
     assert field.drive.state()["uploads"]["queued"] == 3
     field.drive.resume(session.id)
     files = field.drive.state()["uploads"]["files"]
-    assert sum(row["services"]["local"] == "done" for row in files) == 3
+    assert sum(row["services"]["local"] == outcome for row in files) == 3
     monkeypatch.setattr(field.service("drive_store"), "delete", Mock())
     result = field.drive.stop(session.id, keep=False, confirm_discard=True)
-    assert any("accepted uploads" in w.text for w in result.warnings)
+    assert any("Remote copies may remain" in w.text for w in result.warnings)
     assert len(ledger.entries()) == 3
     queue.close()
 

@@ -20,6 +20,7 @@
   const uploadServices = { wigle: "WiGLE", wdgwars: "WDG Wars", wardrift: "Wardrift" };
   const uploadStates = {
     pending: "Pending", retry: "Retry needed", auth: "Authentication needed",
+    unconfirmed: "Answered without confirming",
     done: "Uploaded", duplicate: "Duplicate", rejected: "Rejected", nothing: "Nothing to upload"
   };
 
@@ -489,7 +490,7 @@
         for (const [service, result] of results) {
           const { state, detail, ref, time } = result;
           const fields = [uploadServices[service] || service, uploadStates[state] || state, detail,
-            ref && "Receipt " + ref, time && new Date(time * 1000).toLocaleString()];
+            ref && (state === "unconfirmed" ? "Job " : "Receipt ") + ref, time && new Date(time * 1000).toLocaleString()];
           line.appendChild(el("div", fields.filter(Boolean).join(" · ")));
         }
       }

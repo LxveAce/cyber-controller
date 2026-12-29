@@ -147,13 +147,15 @@ async function uploadToWigle(reply) {
   els['wd-upload-path'].value = 'C:/scans/survey.csv';
   handlers['wd-upload-go']();
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(els['wd-upload-row'].hidden, true);
+  assert.equal(els['wd-upload-row'].hidden, reply.ok === true);
+  assert.equal(els['wd-msg'].style.color, reply.ok === true ? 'var(--green)' : 'var(--amber)');
   return els['wd-msg'].textContent;
 }
 
 test("WiGLE's reply is shown as the server wrote it", async () => {
-  assert.equal(await uploadToWigle({ message: 'a & b <c>' }), '✓ a & b <c>');
-  assert.equal(await uploadToWigle({ message: 'Done & queued', transid: '20261130-<1>&2' }),
+  assert.equal(await uploadToWigle({ ok: true, message: 'a & b <c>' }), '✓ a & b <c>');
+  assert.equal(await uploadToWigle({ ok: true, message: 'Done & queued', transid: '20261130-<1>&2' }),
     '✓ Done & queued (transid 20261130-<1>&2)');
-  assert.equal(await uploadToWigle({}), '✓ uploaded');
+  assert.match(await uploadToWigle({}), /Check your uploads/);
+  assert.match(await uploadToWigle({ ok: 1, message: 'accepted' }), /Check your uploads/);
 });

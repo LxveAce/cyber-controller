@@ -53,6 +53,7 @@ test("each ledger outcome keeps its own meaning, including a withheld or stale a
   assert.equal(receipt({ state: "done", stale: true }), "Stale receipt");
   assert.equal(receipt({ state: "done", withheld: true }), "Withheld");
   assert.equal(receipt(null), "Unknown");
+  assert.equal(receipt({ state: "unconfirmed" }), "Answered without confirming");
 });
 
 test("partial queues show each skip and never claim acceptance", () => {
@@ -335,4 +336,97 @@ test("offline shell reviews uploads, handles stale receipts and supports keyboar
     t.diagnostic(theme + " keyboard and overflow passed at " + width + " × " + height);
   }
   if (process.env.SHARING_PROOF) writeFileSync(process.env.SHARING_PROOF, proof);
+});
+
+
+test("Drive Share keeps uncertainty visible and asks before a second copy", async t => {
+  const { chromium } = require("playwright-core");
+  const browser = await chromium.launch({ channel: "chrome", headless: true,
+    args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
+  t.after(() => browser.close());
+  const read = name => readFileSync(path.join(__dirname, "../../src/ui/web", name), "utf8");
+  const sample = {
+    html: read("templates/views/drive-share.html"),
+    fixtures: { routes: {} },
+    mount() {
+      window.calls = [];
+      window.dialogs = [];
+      window.CCFieldStatus = { uploads: { subscribe() {}, update: promise => promise } };
+      window.confirm = text => {
+        dialogs.push(text);
+        return window.proceed;
+      };
+      window.fetch = async (url, options) => {
+        let value = {};
+        if (url === "/api/uploads/queue") {
+          const body = JSON.parse(options.body);
+          calls.push(body);
+          value = body.confirm ? { queued: 1 } : { error: "confirm_required", again: window.again,
+            reasons: window.again ? ["Sending again can make a second copy."] : ["One file"] };
+        } else if (url.startsWith("/api/uploads/preview?")) {
+          value = { files: [{ services: { wigle: { state: "unconfirmed" } } }] };
+        } else if (!["state", "ledger", "stats"].some(part => url === "/api/uploads/" + part)) {
+          throw new Error("Unexpected request " + url);
+        }
+        return { ok: !value.error, json: async () => value };
+      };
+    },
+  };
+  await withOfflinePage(browser, {}, sample, async page => {
+    for (const file of ["views/drive-share", "uploads_panel"]) {
+      await page.addScriptTag({ content: read("static/" + file + ".js") });
+    }
+    await page.evaluate(() => {
+      window.CCViews["drive-share"]({
+        wireBtn: (id, handler) => document.getElementById(id).addEventListener("click", handler),
+        postJSON: async (url, body) => {
+          if (url === "/api/uploads/queue") calls.push(body);
+          if (window.refused) throw "Check your uploads there before sending again.";
+          return window.reply;
+        },
+        notifyDesktop() {}, revealNativeControls() {},
+      });
+    });
+    await page.locator("#wd-upload").click();
+    await page.locator("#wd-upload-path").fill("survey.wigle.csv");
+    const go = page.locator("#wd-upload-go"), row = page.locator("#wd-upload-row");
+    const msg = page.locator("#wd-msg");
+    for (const refused of [false, true]) {
+      await page.evaluate(refused => { window.refused = refused; window.reply = {}; }, refused);
+      await go.click();
+      assert.match(await msg.innerText(), /Check your uploads/);
+      assert.equal(await msg.evaluate(node => node.style.color), "var(--amber)");
+      assert.ok(await row.isVisible());
+    }
+    await page.locator("#wd-upload-provider").selectOption("wdgwars");
+    await page.evaluate(() => {
+      window.refused = false;
+      window.reply = { queued: 0, skipped: [{ reason: "WDG Wars answered without confirming before." }] };
+    });
+    await go.click();
+    assert.equal(await msg.innerText(), "WDG Wars answered without confirming before.");
+    assert.ok(await row.isVisible());
+    assert.equal(await page.evaluate(() => "again" in calls[0]), false);
+    await page.locator("#wd-upload-provider").selectOption("wigle");
+    await page.evaluate(() => { window.reply = { ok: true, message: "WiGLE took the file" }; });
+    await go.click();
+    assert.ok(await row.isHidden());
+    assert.equal(await msg.evaluate(node => node.style.color), "var(--green)");
+
+    await page.getByLabel("Files to share").fill("survey.wigle.csv");
+    await page.getByLabel("Send to WiGLE").check();
+    await page.getByRole("button", { name: "Preview" }).click();
+    await page.locator("#uploads-root pre").filter({ hasText: "Answered without confirming" }).waitFor();
+    const queue = page.getByRole("button", { name: "Queue selected" });
+    await page.evaluate(() => { window.again = 1; window.proceed = false; });
+    await queue.click();
+    assert.match(await page.evaluate(() => dialogs.at(-1)), /second copy/);
+    assert.equal(await page.evaluate(() => calls.length), 2);
+    await page.evaluate(() => { window.proceed = true; });
+    await queue.click();
+    await page.evaluate(() => { window.again = 0; });
+    await queue.click();
+    assert.deepEqual(await page.evaluate(() => calls.slice(1).map(c => [c.confirm, c.again ?? null])),
+      [[false, null], [false, null], [true, true], [false, null], [true, null]]);
+  });
 });

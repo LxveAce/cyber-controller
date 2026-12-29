@@ -125,6 +125,7 @@ test("Library shows upload results by file and service and never resumes an impo
     outcomes: {
       "part.csv": {
         wigle: { state: "done", detail: "Accepted", ref: "abc", time },
+        wdgwars: { state: "unconfirmed", detail: "Check your uploads", ref: "42", time },
         wardrift: { state: "retry", detail: "<busy>", ref: "", time }
       },
       "track.gpx": {}
@@ -134,6 +135,7 @@ test("Library shows upload results by file and service and never resumes an impo
   const [part, track] = tagged(root, "div").filter(n => n.className === "drive-file");
   assert.match(part.textContent, /part\.csv.*digest.*WiGLE · Uploaded · Accepted · Receipt abc/);
   assert.ok(part.textContent.includes(new Date(time * 1000).toLocaleString()));
+  assert.match(part.textContent, /WDG Wars · Answered without confirming · Check your uploads/);
   assert.match(part.textContent, /Wardrift · Retry needed · <busy>/);
   assert.match(track.textContent, /track\.gpx.*track-digest.*No upload recorded/);
   assert.doesNotMatch(track.textContent, /WiGLE|Wardrift/);
