@@ -638,8 +638,8 @@ def test_each_row_has_its_own_fate(folder, survey, drive, caplog):
     assert [row["address"][-1] for row in rows] == list("12364812" "36")
     assert ask(folder, "SELECT ord, key IS NULL, at, layer, cell IS NULL FROM event WHERE part = 1"
                        " ORDER BY ord") == [
-        (1, 0, 100.0, "wifi", 0), (2, 1, 100.0, "wifi", 0), (3, 0, 100.0, "wifi", 0),
-        (4, 1, None, "wifi", 1), (5, 0, 100.0, "wifi", 0), (6, 0, 100.0, "wifi", 0)]
+        (1, 0, 100.0, "wifi", 0), (2, 0, 100.0, "wifi", 0), (3, 0, 100.0, "wifi", 0),
+        (4, 0, None, "wifi", 1), (5, 0, 100.0, "wifi", 0), (6, 0, 100.0, "wifi", 0)]
     assert [row["time_utc"] for row in survey.rows(drive.id, TRACK)] == [1.0, 2.0, 3.0] * 2
     assert [row["icao"] for row in survey.rows(drive.id, AIRCRAFT)] == ["000001", "000003"]
 
@@ -653,16 +653,20 @@ def test_a_choice_that_cannot_be_kept_leaves_its_place_as_it_was(survey, drive, 
         assert ask(folder, "SELECT * FROM candidate") == before
 
 
-def test_a_row_the_reader_refuses_is_kept_under_the_key_it_was_given(folder, survey, drive):
+def test_a_row_the_reader_refuses_is_kept_under_the_key_that_can_be_told(folder, survey, drive):
     odd = "a\0b"
     survey.flush(Batch(drive.id, None, parts=[PartWrite(
-        1, created_at=1.0, rows=[ap(1, name=odd)], kept=[pick(2, name=odd, key="wifi:mine")])]))
-    assert ask(folder, "SELECT key FROM event") == [(None,)]
-    assert ask(folder, "SELECT key, at FROM candidate") == [("wifi:mine", 100.0)]
+        1, created_at=1.0, rows=[ap(1, name=odd), ap(3, address="AA:BB")],
+        kept=[pick(2, name=odd), pick(4, address="AA:BB", key="wifi:mine")])]))
+    assert ask(folder, "SELECT key FROM event ORDER BY ord") == [(named(1),), (None,)]
+    assert ask(folder, "SELECT key, at FROM candidate ORDER BY key") == [
+        (named(2), 100.0), ("wifi:mine", 100.0)]
     nothing_differs(survey)
     survey.flush(Batch(drive.id, None, state="stopped", stopped_at=1.0))
-    assert ask(folder, "SELECT key FROM event") == [(None,), (None,)]
-    assert [row["name"] for row in survey.rows(drive.id, OBSERVATIONS)] == [odd, odd]
+    assert ask(folder, "SELECT key FROM event ORDER BY ord") == [
+        (named(1),), (None,), (named(2),), (None,)]
+    assert [row["name"] for row in survey.rows(drive.id, OBSERVATIONS)] == [
+        odd, "net 3", odd, "net 4"]
 
 
 FAULTS = {

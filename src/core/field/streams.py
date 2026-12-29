@@ -2,7 +2,9 @@
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from hashlib import blake2s
 
+from . import codec
 from .aircraft import Aircraft
 from .alert import Alert
 from .codec import Record
@@ -46,9 +48,19 @@ class Table:
     label: Callable[[Row], object] = _none
 
 
-def _observation_key(row: Row) -> str:
-    obs = Observation.from_json(dict(row))
-    return f"{obs.kind}:{obs.key}"
+def _observation_key(row: Row) -> str | None:
+    # A row whose other fields the record's reader refuses still belongs to its device.
+    kind, address = _radio(row), row.get("address")
+    if kind is None:
+        return None
+    if address:
+        return f"{kind}:{codec.mac(address)}"
+    if kind == "wifi":
+        return None
+    label = row.get("label")
+    name = codec.identifier(row.get("name") if label is None else label)
+    digest = blake2s(name.encode("utf-8", "surrogatepass"), digest_size=16).hexdigest()
+    return f"{kind}:{kind}:label:{digest}"
 
 
 def _id(row: Row) -> str | None:

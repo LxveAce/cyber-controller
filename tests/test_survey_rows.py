@@ -207,9 +207,33 @@ def test_the_four_kinds_of_a_tables_key_cannot_be_taken_for_each_other():
         assert columns_of(of, {"key": key}, 7).key == ("7" if want == "null" else want)
 
 
+def bluetooth(**values):
+    return dict(sighting().to_json(), **{"kind": "ble", "address": None, "name": "Tag", **values})
+
+
+def test_a_sighting_is_keyed_by_the_fields_that_name_its_device_alone():
+    wifi = sighting().to_json()
+    device = "wifi:AA:BB:CC:00:00:01"
+    for row in (wifi, bluetooth(address="aa:bb:cc:00:00:02"), bluetooth(label="Desk"),
+                bluetooth(), bluetooth(address=""), bluetooth(kind="bt"),
+                bluetooth(kind="bt", address="AA:BB:CC:00:00:03", label="Desk")):
+        read = Observation.from_json(row)
+        assert columns_of(OBSERVATIONS, row).key == f"{read.kind}:{read.key}", row
+    # The reader refuses these, and they still say which device was heard.
+    for change in (dict(name="a\0b"), dict(channel=300), dict(rssi=5)):
+        row = {**wifi, **change}
+        with pytest.raises(ValueError):
+            Observation.from_json(row)
+        assert columns_of(OBSERVATIONS, row).key == device, row
+    for row in ({**wifi, "kind": "lora"}, {**wifi, "kind": None}, {**wifi, "address": "AA:BB"},
+                {**wifi, "address": 7}, {**wifi, "address": ""}, {**wifi, "address": None},
+                bluetooth(name=" "), bluetooth(name="a\0b"), bluetooth(label=" "), {}):
+        assert columns_of(OBSERVATIONS, row).key is None, row
+
+
 def test_a_row_the_reader_refuses_keeps_the_columns_that_can_be_told():
     has = kept_of(OBSERVATIONS, sighting(name="a\0b")).columns
-    assert has.key is None
+    assert has.key == "wifi:AA:BB:CC:00:00:01"
     assert (has.at, has.layer, has.lat, has.cell) == (100.5, "wifi", 51.5, cell_of(51.5, -0.12))
 
 
