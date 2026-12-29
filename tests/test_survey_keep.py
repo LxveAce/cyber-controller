@@ -8,7 +8,7 @@ import sqlite3
 from contextlib import closing
 from dataclasses import asdict, fields, replace
 from hashlib import sha256
-from itertools import islice
+from itertools import count, islice
 
 import pytest
 
@@ -565,10 +565,21 @@ def test_failed_input_leaves_no_prefix(tmp_path, main, scratch):
         fails(KeepError, lines, "recovery", 603, recovered=['{"a":1}', wrong])
     fails(ValueError, lines, source=LATEST, select=None)
     fails(ValueError, lines, source=replace(OBSERVATIONS))
+    fails(ValueError, file_lines(folder, "track"), source=replace(TRACK), select=None)
     fails(ValueError, lines, source="observations")
     fails(ValueError, lines, select=None)
     fails(ValueError, [], source=TRACK)
     fails(KeepError, [], "recovery", 1, source=AIRCRAFT, select=None, recovered=["{}"])
+
+    for wrong in (dict(damaged=1), dict(torn=False), dict(sha256="ab" * 32),
+                  dict(size=7, identity=(7, 1, 1))):
+        other = adopt(main, scratch(), drive, tuple(
+            replace(file, **wrong) if file.name == "observations.jsonl" else file
+            for file in staged.files))
+        with pytest.raises(KeepError) as caught:
+            keep_lines(other, OBSERVATIONS, lines, part_of=lambda line: None)
+        assert refused_at(caught) == ("bytes", "observations.jsonl", None)
+        assert caught.value.difference.found == sha256(data).hexdigest()
 
     keep_lines(staged, OBSERVATIONS, iter(lines), part_of=lambda line: None)
     keep_lines(staged, AIRCRAFT, iter(()))
@@ -589,7 +600,8 @@ def test_failed_input_leaves_no_prefix(tmp_path, main, scratch):
         MAX_BODY] * 3
 
 
-def test_a_file_that_was_absent_is_kept_only_for_its_recovered_rows(tmp_path, main, scratch):
+def test_a_file_that_was_absent_is_kept_only_for_its_recovered_rows(
+        tmp_path, main, scratch, opener):
     folder = read_folder(drives.missing_track(tmp_path / "old"))
     staged = adopt(main, scratch(), projected(folder), stamps(folder))
     before = dump(staged.store.folder)
@@ -599,6 +611,11 @@ def test_a_file_that_was_absent_is_kept_only_for_its_recovered_rows(tmp_path, ma
         keep_lines(staged, TRACK, [Line(1, "{}")], recovered=["{}"])
     assert refused_at(caught) == ("bytes", "track.jsonl", 1)
     assert dump(staged.store.folder) == before
+    main.close()
+    for ask_it in (lambda: mark(staged), lambda: keep_lines(staged, TRACK, [], recovered=["{}"])):
+        with pytest.raises(OSError, match="did not answer|unavailable"):
+            ask_it()
+    staged = adopt(opener(main.folder), scratch(), projected(folder), stamps(folder))
     keep_lines(staged, TRACK, [], recovered=['{"time_utc":1}'])
     assert list(staged.store.lines(staged.session, TRACK)) == [Line(1, '{"time_utc":1}')]
 
@@ -646,7 +663,7 @@ def test_only_the_compared_copy_can_enter(tmp_path, main, scratch, opener, monke
 
     fine = {name: CheckResult(()) for name in CHECKS}
     at = Difference("map", "folder", None, None, None)
-    for results in ({}, {name: fine[name] for name in CHECKS[1:]},
+    for results in ({name: fine[name] for name in CHECKS[1:]}, {},
                     {**fine, "other": CheckResult(())}, {**fine, "map": CheckResult((at,))},
                     {**fine, "map": True}, {**fine, "map": None},
                     {**fine, "map": CheckResult((), (PartNote("short", 1),))},
@@ -813,42 +830,34 @@ def test_admission_and_receipt_are_one_commit(tmp_path, main, scratch):
         main._writer = Writer(main._writer, refuse)
         return main._writer
 
-    said = []
-
-    class Telling(Writer):
-        def execute(self, sql, *args):
-            said.append(sql.split()[0])
-            return super().execute(sql, *args)
-
-        def executemany(self, sql, *args):
-            said.append("many")
-            return super().executemany(sql, *args)
-
-    # How many steps there are is known from one that fails only at the end.
-    main.sessions()
-    main._writer = Telling(main._writer)
+    # How much is read of the copy is known from a try that fails in the survey's last step.
     reader = watched_reader(store)
-    count = reader.count
-    commit = main._writer.execute
+    writer = writing()
+    execute = writer.execute
 
     def refusing(sql, *args):
         if sql == "COMMIT":
             raise sqlite3.OperationalError("disk I/O error")
-        return commit(sql, *args)
+        return execute(sql, *args)
 
-    main._writer.execute = refusing
+    writer.execute = refusing
     fails("commit")
-    writes, read = len(said) + 1, reader.count - count
-    assert said[0] == "BEGIN" and "many" in said and writes > 40 and read > 30
-    for step in range(1, writes + 1):
-        writing(step)
-        fails(f"write {step}")
-    for step in range(1, read + 1):
+    assert reader.count > 60
+    for step in range(1, reader.count + 1):
         watched_reader(store, step)
         fails(f"read {step}")
-    assert receipt(main, id) == earlier and earlier.state == "refused"
+    for step in count(1):
+        writing(step)
+        try:
+            drive = admit_from(main, verified)
+            break
+        except OSError as exc:
+            assert "disk I/O error" in str(exc)
+            assert (dump(main.folder), dump(store.folder)) == (before, copied), step
+            assert receipt(main, id) == earlier
+    assert step > 40 and main._writer.count == step - 1
+    main._writer = main._writer._connection
 
-    drive = admit_from(main, verified)
     after = dump(main.folder)
     assert reads(main, id) == reads(store, id)
     kept = receipt(main, id)
