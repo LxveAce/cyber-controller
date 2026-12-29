@@ -63,7 +63,10 @@ test("keyboard selection, current owners and one passive handoff through Flask",
     const headers = request.headers();
     const body = request.postData();
     const response = await app.request({path: path + search, headers, body});
-    if (body && path === "/api/work/invoke") posts.push({event: JSON.parse(body), status: response.status});
+    // The panel of locked and unnamed boards reads for itself, on opening and every two seconds.
+    if (body && path === "/api/work/invoke" && JSON.parse(body).id !== "boardGate.read") {
+      posts.push({event: JSON.parse(body), status: response.status});
+    }
     await route.fulfill(response);
   });
 

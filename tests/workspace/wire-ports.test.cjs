@@ -135,8 +135,9 @@ async function inventoryPage(t, scenario) {
   await row.getByText("Connected", {exact: true}).waitFor();
   const port = ports.getByRole("row").filter({hasText: target});
   await port.getByText("Connected", {exact: true}).waitFor();
-  // The device picker reads the boards again when a port opens.
-  await page.locator("#device option").filter({hasText: target}).waitFor({state: "attached"});
+  // The device picker reads the boards again when a port opens. A saved port is in it before that.
+  await page.locator("#device option:checked").filter({hasText: new RegExp(target + ".*Web")})
+    .waitFor({state: "attached"});
   const main = inventory.getByRole("row").filter({hasText: target});
   await main.getByText("true", {exact: true}).waitFor();
   assert.equal(await jobs.getAttribute("href"),
