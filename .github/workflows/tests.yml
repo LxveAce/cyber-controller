@@ -1,6 +1,6 @@
 name: Tests
-# Hosted Windows source tests exclude tests/test_*.py files whose text contains `qapp`.
-# These exclusions leave Qt GUI coverage outside this job.
+# Four Windows jobs split the source tests by filename to shorten the run.
+# They skip top-level tests/test_*.py files containing `qapp` because Qt GUI tests need separate coverage.
 # The release workflow separately runs a limited frozen Linux chooser/resource/renderer smoke
 # with an inert Reform fixture; it bypasses normal startup, access gates and application routes.
 # Native product behavior and final package startup/lifecycle still require separate qualification.
@@ -11,9 +11,14 @@ on:
 
 jobs:
   pytest:
+    name: pytest (${{ matrix.shard }} of 4)
     runs-on: windows-latest
-    # A healthy run takes about two hours. One that hangs ends here, not at the six-hour limit.
-    timeout-minutes: 240
+    # A healthy shard takes about half an hour. Allow extra time for slow runners.
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -28,14 +33,13 @@ jobs:
           QT_OPENGL: software
           QTWEBENGINE_DISABLE_SANDBOX: "1"
         run: |
-          ign=$(python -c "import glob; print(' '.join('--ignore='+f.replace(chr(92),'/') for f in glob.glob('tests/test_*.py') if 'qapp' in open(f,encoding='utf-8',errors='ignore').read()))")
-          echo "Excluding $(echo $ign | wc -w) GUI (qapp) test files from the hosted runner."
-          python -m pytest -rf --tb=short --junit-xml=pytest-report.xml $ign
+          python tests/hosted_shard.py ${{ matrix.shard }} 4 > shard-files.txt
+          python -m pytest -rf --tb=short --junit-xml=pytest-report.xml @shard-files.txt
       - name: Upload test report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: pytest-report
+          name: pytest-report-${{ matrix.shard }}
           path: pytest-report.xml
           if-no-files-found: warn
 
