@@ -45,7 +45,7 @@ test("operators review one choice and see changes from this and other pages", as
   assert.equal(await panel.locator("h3").count(), 5);
   await tell("no gate");
   const encrypt = button(page, "Encrypt new macros");
-  await panel.locator("button[title^='Set up the access gate first']").waitFor();
+  await panel.locator("button[title^='Set up the access gate first, in Settings, Access.']").waitFor();
   assert.ok(await encrypt.isDisabled());
   assert.match(await encrypt.getAttribute("title"), /Without it nothing can be encrypted/);
   for (const width of [390, 1280]) {

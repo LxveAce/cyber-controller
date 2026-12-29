@@ -25,7 +25,7 @@ panel = Panel("preferences", "safety", "Safety", note=(
     "These choices hold for the older pages too. Change them at this computer, with the access "
     "gate unlocked if you use one."))
 MENU = ("Tools", "Settings", "Safety")
-BLOCKED = ("Set up the access gate first, on the older Settings page under Access Gate. "
+BLOCKED = ("Set up the access gate first, in Settings, Access. "
            "Without it nothing can be encrypted.")
 SILENT = ("These no longer ask: commands typed in the console, the terminal or the older pages, "
           "lines that restart, reset, update or join a board, sends from this window, macros, "

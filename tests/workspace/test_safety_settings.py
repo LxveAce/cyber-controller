@@ -34,7 +34,7 @@ SILENT = ("These no longer ask: commands typed in the console, the terminal or t
           "checked. Board network scans still ask. This window still asks before it connects or "
           "disconnects a port, erases, shares, or changes files, settings or access.")
 ARMED = "Automatic rules armed while warnings were off stay armed."
-BLOCKED = ("Set up the access gate first, on the older Settings page under Access Gate. "
+BLOCKED = ("Set up the access gate first, in Settings, Access. "
            "Without it nothing can be encrypted.")
 CHOICES = {
     "confirm": ("safety", "confirm_dangerous", "Ask before dangerous commands", "Stop asking",
