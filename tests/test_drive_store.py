@@ -22,6 +22,8 @@ from src.core.field.source import FileKind
     pytest.param(b"{}", {}, id="torn"),
     pytest.param(b"[]\n", {}, id="invalid"),
     pytest.param(b"{}\n", {"kind": FileKind.WIGLE}, id="kind"),
+    pytest.param(b"{}\n", {"state": "incomplete"}, id="state"),
+    pytest.param(b"{}\n", {"filename": "part-00002.jsonl"}, id="filename"),
 ])
 def test_part_rows_requires_a_whole_recorder_part(tmp_path, data, changes):
     store = SessionStore(tmp_path)

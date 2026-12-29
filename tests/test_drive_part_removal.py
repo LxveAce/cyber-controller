@@ -1,18 +1,22 @@
 import json
 from dataclasses import replace
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
 from src.core.drive import board_feed, service
 from src.core.drive.exports import export
+from src.core.drive.recorder import DriveRecorder, recover
 from src.core.drive.store import SessionStore
 from src.core.field.drive import DrivePart
 from src.core.field.geo import Fix
 from src.core.field.hub import FieldHub
 from src.core.field.source import FileKind
 from src.ui.web.workspace.handlers import parity_file_care as care
+from tests.drive_folders import crash_after_part_file
 from tests.test_board_road import BoardInput
+from tests.test_drive_recorder import sighting
 
 FIRST, SECOND, THIRD = "10:00:00:00:00:01", "10:00:00:00:00:02", "10:00:00:00:00:03"
 
@@ -83,6 +87,14 @@ def test_resume_offers_only_the_new_part_after_removal(field, queue, removed, ex
     assert_third_only(queue, key)
 
 
+def change_part(store, key, part, action):
+    choice, = (c for c in care._choices(store, [key])
+               if c.action == action and c.log.item == part)
+    review, save = care._log_change(store, choice, store.session_dir(key))
+    assert not review["blocked"]
+    save()
+
+
 def test_resume_leaves_the_quarantined_part_free_for_undo(field, queue):
     store = field.service("drive_store")
     key = record(field, FIRST).id
@@ -91,21 +103,41 @@ def test_resume_leaves_the_quarantined_part_free_for_undo(field, queue):
     folder = store.session_dir(key)
     original = (folder / second.filename).read_bytes()
 
-    def change(action):
-        choice, = (c for c in care._choices(store, [key])
-                   if c.action == action and c.log.item == second)
-        review, save = care._log_change(store, choice, folder)
-        assert not review["blocked"]
-        save()
-
-    change(care.HOLD)
+    change_part(store, key, second, care.HOLD)
     field.services["uploads"] = queue
     resumed = record(field, THIRD, key)
-    change(care.UNDO)
+    change_part(store, key, second, care.UNDO)
     assert [part.index for part in resumed.parts] == [1, 3]
     assert store.load(key).parts == (*saved.parts, resumed.parts[-1])
     assert (folder / second.filename).read_bytes() == original
     assert_third_only(queue, key)
+
+
+def test_crash_before_first_checkpoint_keeps_quarantined_number_free(tmp_path, monkeypatch):
+    folder = crash_after_part_file(tmp_path)
+    store = SessionStore(tmp_path)
+    key = folder.name
+    first, second = recover(store, key, restore_parts=True).parts
+    original = (folder / second.filename).read_bytes()
+    change_part(store, key, second, care.HOLD)
+    held = store.load(key)
+    assert held.next_part == 3
+
+    # A second crash leaves the journal from before part 2 reached the manifest.
+    monkeypatch.setattr("src.core.drive.recorder.Thread", Mock())
+    interrupted = DriveRecorder(store, held, None, {}, None)
+    del interrupted
+
+    reopened = SessionStore(tmp_path)
+    recovered = recover(reopened, key, restore_parts=True)
+    resumed = DriveRecorder(reopened, recovered, None, {}, None)
+    resumed.on_observation(sighting(first.created_at + 200, 3))
+    saved = resumed.finish(True)
+    change_part(reopened, key, second, care.UNDO)
+    assert recovered.next_part == 3
+    assert [part.index for part in saved.parts] == [1, 3]
+    assert reopened.load(key).parts == (first, second, saved.parts[-1])
+    assert (folder / second.filename).read_bytes() == original
 
 
 def test_old_manifest_keeps_numbering_after_removal(field):

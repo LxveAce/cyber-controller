@@ -66,6 +66,22 @@ def _with_journal_copy(folder, store, reason="The journal could not be read."):
     return replace(manifest, warnings=(*manifest.warnings, notice))
 
 
+@pytest.mark.parametrize(("manifest_mark", "journal_mark"), [(5, 3), (3, 5)])
+def test_recovery_keeps_the_higher_next_part(tmp_path, manifest_mark, journal_mark):
+    path = drives.crash_after_journal(tmp_path)
+    store = SessionStore(tmp_path)
+    store.save(replace(store.load(path.name), next_part=manifest_mark))
+    journal = path / "journal.json"
+    record = json.loads(journal.read_bytes())
+    record["session"]["next_part"] = journal_mark
+    journal.write_text(json.dumps(record), encoding="utf-8")
+
+    projected = recovered_manifest(read_folder(path), now=NOW)
+    assert projected.next_part == 5
+    _, recovered = _copy_and_recover(path)
+    assert recovered == projected
+
+
 def test_torn_whole_object_is_shown_once_from_the_journal(tmp_path):
     path = drives.torn_whole(tmp_path)
     copy, _ = _copy_and_recover(path)

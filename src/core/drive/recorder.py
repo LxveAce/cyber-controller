@@ -409,7 +409,8 @@ def recover(store: SessionStore, id: str, *, restore_parts=False) -> DriveSessio
             manifest_time = (path.parent / "session.json").stat().st_mtime_ns
             if session.state == "running" and manifest_time >= journal_time:
                 saved = replace(saved, warnings=session.warnings)
-            session = saved
+            next_part = max(saved.next_part or 0, session.next_part or 0)
+            session = replace(saved, next_part=next_part or None)
         if journal_notice:
             store.keep_snapshot(id, "journal", data)
     if restore_parts:
@@ -417,8 +418,7 @@ def recover(store: SessionStore, id: str, *, restore_parts=False) -> DriveSessio
     parts = tuple(replace(p, state="incomplete") if p.state == "active" else p
                   for p in session.parts)
     stopped = max(session.started_at, time.time())
-    warning = DriveWarning("storage", _INTERRUPTED,
-                           stopped, False, True)
+    warning = DriveWarning("storage", _INTERRUPTED, stopped, False, True)
     warnings = (*session.warnings, warning)
     if journal_notice:
         warnings = tuple(w for w in warnings if not w.text.endswith(_JOURNAL_COPY))

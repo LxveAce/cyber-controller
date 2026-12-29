@@ -305,12 +305,13 @@ def recovered_manifest(folder: OldFolder, *, now: float) -> DriveSession:
     if not folder.interrupted:
         return folder.manifest
     session, _ = _recovery(folder)
+    next_part = max(session.next_part or 0, folder.manifest.next_part or 0)
     parts = tuple(replace(p, state="incomplete") if p.state == "active" else p
                   for p in session.parts)
     warning = DriveWarning("storage", "Recording interrupted. Some rows may be missing.",
                            now, False, True)
     return replace(session, parts=parts, stopped_at=now, state="incomplete", origin="recovered",
-                   warnings=(*session.warnings, warning))
+                   next_part=next_part or None, warnings=(*session.warnings, warning))
 
 
 def part_of(folder: OldFolder) -> Callable[[Line], int | None]:
