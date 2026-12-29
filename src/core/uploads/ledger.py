@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import secrets
 import threading
 import time
 from pathlib import Path
@@ -83,24 +84,30 @@ def _read(document) -> tuple[dict[str, dict[str, dict]], bool]:
 class Ledger:
     """Each finished file's outcome at each service, kept across restarts.
 
-    Rows are only ever added or brought up to date. A stored ledger that cannot be read in full is
-    copied beside the new one before anything is written over it."""
+    A ledger that cannot be read in full is kept beside the new one before the first save.
+    The warning applies to the entire session, even after that save."""
 
     def __init__(self, path):
         self._path = Path(path)
         self._lock = threading.Lock()
         self._files: dict[str, dict[str, dict]] = {}
-        self._aside = b""
+        self._aside: bytes | Path | None = None
         try:
             stored = self._path.read_bytes()
-        except OSError:
+        except FileNotFoundError:
+            self.incomplete = False
             return
-        try:
-            self._files, complete = _read(json.loads(stored.decode("utf-8")))
-        except ValueError:
-            complete = False
-        if not complete:
-            self._aside = stored
+        except OSError:
+            name = f"{self._path.stem}.unreadable-{secrets.token_hex(6)}"
+            self._aside = self._path.with_name(name)
+        else:
+            try:
+                self._files, complete = _read(json.loads(stored.decode("utf-8")))
+            except (ValueError, RecursionError):
+                complete = False
+            if not complete:
+                self._aside = stored
+        self.incomplete = self._aside is not None
 
     def get(self, file_key: str) -> dict[str, dict]:
         """The file's entry per service: ``state``, ``detail``, ``ref``, ``time``, ``tries``, for
@@ -189,9 +196,12 @@ class Ledger:
             return dict(entry)
 
     def _save(self, rows: dict) -> None:
-        if self._aside:
-            name = f"{self._path.stem}.unreadable-{hashlib.sha256(self._aside).hexdigest()[:12]}{self._path.suffix}"
+        if isinstance(self._aside, Path):
+            files.move_new(self._path, self._aside)
+        elif self._aside is not None:
+            digest = hashlib.sha256(self._aside).hexdigest()[:12]
+            name = f"{self._path.stem}.unreadable-{digest}{self._path.suffix}"
             files.atomic_write(self._path.with_name(name), self._aside)
-            self._aside = b""
+        self._aside = None
         text = json.dumps({"version": 1, "files": rows}, ensure_ascii=False, indent=1, sort_keys=True)
         files.atomic_write(self._path, text.encode("utf-8"))

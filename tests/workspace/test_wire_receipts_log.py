@@ -169,6 +169,13 @@ def test_stale_or_denied_requests_never_read_the_ledger(tmp_path):
         desk.reads.assert_not_called()
 
 
+def test_zero_byte_history_is_incomplete(tmp_path):
+    with desktop(tmp_path, lambda ledger: (tmp_path / "ledger.json").write_bytes(b"")) as desk:
+        report = query(desk, open_page(desk))
+        assert report["incomplete"] is True
+        assert report["ledger"]["receipts"] == []
+
+
 def test_partial_history_and_unknown_destinations_are_explicit(tmp_path):
     def damaged(ledger):
         record(ledger, "old.csv", "private", DONE, "unknown")

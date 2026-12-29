@@ -7,7 +7,15 @@ from collections import Counter, defaultdict
 from flask import abort, request
 
 from src.core.uploads.ledger import (
-    AUTH, DONE, DUPLICATE, NOTHING, PENDING, REJECTED, RETRY, WAITING, _LABEL_LIMIT,
+    _LABEL_LIMIT,
+    AUTH,
+    DONE,
+    DUPLICATE,
+    NOTHING,
+    PENDING,
+    REJECTED,
+    RETRY,
+    WAITING,
 )
 from src.ui.web.uploads_api import SERVICES
 
@@ -41,7 +49,7 @@ def _snapshot(queue, data):
     with queue._lock:
         ledger = queue._ledger
         entries = ledger.entries()
-        incomplete = bool(ledger._aside)
+        incomplete = ledger.incomplete
         failures = queue._failures
         blocked = set(queue._blocked)
         jobs = set(queue._jobs)
