@@ -169,6 +169,15 @@ def test_dense_map_reads_only_representative_bodies(survey, folder, monkeypatch,
         assert 1 < len(decoded) == len(result.points) <= 2000
 
 
+def test_open_choice_follows_all_settled_rows_in_its_stream(survey):
+    sid = make(survey).id
+    survey.flush(Batch(sid, None, parts=[
+        PartWrite(1, created_at=1, rows=[ap(1), ap(2), ap(3)], kept=[pick(4)])]))
+    result = view.area(survey, view.Bounds(*layers.WORLD))
+    assert [(p.label, p.settled) for p in result.points] == [
+        ("net 1", True), ("net 2", True), ("net 3", True), ("net 4", False)]
+
+
 def test_open_choices_follow_settled_rows_until_sealed(survey, folder, monkeypatch):
     sid = pair(survey, folder, monkeypatch)
     choices = [pick(4, seq=8), pick(3, seq=3, lat=-31), pick(2, seq=5), pick(5, at=50)]
