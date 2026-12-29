@@ -411,98 +411,103 @@ class HostRadioService:
                 return self.status()
             if self._manual:
                 return {"ok": False, "reason": "A Wi-Fi sweep is in progress."}
-            services = {}
-            for key, requested in (("host_ble", options.get("ble") is True), ("deepscan", deep)):
-                if requested:
-                    services[key] = self._ctx.service(key)
-                    if services[key] is None:
-                        return {"ok": False, "reason": f"{key} not built"}
-            if not wifi and not services:
-                return {"ok": False, "reason": "No host radio source selected."}
-            adapters = self.adapters(refresh=True) if wifi or deep else []
-            preference = options.get("wifi_adapters", "all")
-            busy = {_radio(a) for a in adapters
-                    if _owners.owner_of(_radio(a)) or self._pending_restoration(a)}
-            if wifi:
-                selected, reason = _select(adapters, preference, busy | self._listeners(adapters))
-                if not selected:
-                    return {"ok": False, "reason": reason}
-            inventory = [a for a in adapters if _radio(a) not in busy]
-            if deep and busy and not inventory:
-                return {"ok": False, "reason": "Wi-Fi adapter is busy."}
-            name = options.get("deep_scan_adapter", "auto")
-            if deep and name != "auto":
-                if not any(a["interface"] == name for a in inventory):
-                    return {"ok": False, "reason": "Deep scan adapter not found."}
-                # DeepScan accepts only a plan and an inventory. Keep every band visible
-                # while excluding other external radios from a named request.
-                inventory = [
-                    dict(a, reason="Another adapter was selected for deep scan.")
-                    if a.get("external") and a["interface"] != name and not a.get("reason") else a
-                    for a in inventory
-                ]
-            reserved = set()
-            for key, service in services.items():
-                result = service.status()
-                if result.get("running"):
+            # The radios are free, so what is on when this raises is of this start alone.
+            try:
+                services = {}
+                for key, requested in (("host_ble", options.get("ble") is True), ("deepscan", deep)):
+                    if requested:
+                        services[key] = self._ctx.service(key)
+                        if services[key] is None:
+                            return {"ok": False, "reason": f"{key} not built"}
+                if not wifi and not services:
+                    return {"ok": False, "reason": "No host radio source selected."}
+                adapters = self.adapters(refresh=True) if wifi or deep else []
+                preference = options.get("wifi_adapters", "all")
+                busy = {_radio(a) for a in adapters
+                        if _owners.owner_of(_radio(a)) or self._pending_restoration(a)}
+                if wifi:
+                    selected, reason = _select(adapters, preference, busy | self._listeners(adapters))
+                    if not selected:
+                        return {"ok": False, "reason": reason}
+                inventory = [a for a in adapters if _radio(a) not in busy]
+                if deep and busy and not inventory:
+                    return {"ok": False, "reason": "Wi-Fi adapter is busy."}
+                name = options.get("deep_scan_adapter", "auto")
+                if deep and name != "auto":
+                    if not any(a["interface"] == name for a in inventory):
+                        return {"ok": False, "reason": "Deep scan adapter not found."}
+                    # DeepScan accepts only a plan and an inventory. Keep every band visible
+                    # while excluding other external radios from a named request.
+                    inventory = [
+                        dict(a, reason="Another adapter was selected for deep scan.")
+                        if a.get("external") and a["interface"] != name and not a.get("reason") else a
+                        for a in inventory
+                    ]
+                reserved = set()
+                for key, service in services.items():
+                    result = service.status()
+                    if result.get("running"):
+                        if key == "deepscan":
+                            reserved = _listener_radios(adapters, result)
+                        continue
+                    # The list of adapters and each start can take seconds, while STOP ALL waits
+                    # for this lock.
+                    if refusal := self._overtaken(stopped):
+                        return refusal
+                    late = False
+                    try:
+                        if key == "host_ble":
+                            with stop_gate.beginning(stopped) as late:
+                                result = late or service.start()
+                        else:
+                            asks = {} if stopped is None else {"stopped": stopped}
+                            result = service.start(options.get("deep_scan_plan", "balanced"), inventory, **asks)
+                    except (OSError, RuntimeError, ValueError):
+                        result = {"ok": False, "reason": f"Could not start {key}."}
+                    if late:
+                        return self._overtaken(stopped)
+                    if result is False or isinstance(result, dict) and not result.get("ok", True):
+                        refusal = self._overtaken(stopped) if self._owned else None
+                        self.stop()
+                        return refusal or result or {"ok": False, "reason": f"Could not start {key}."}
+                    identities = None
                     if key == "deepscan":
+                        identities = {a["interface"]: _identity(a) for a in inventory}
+                    self._owned.append((service, identities))
+                    if key == "deepscan":
+                        with self._lock:
+                            self._deep_records = {name: row for name, row in self._deep_records.items()
+                                                  if not row.restored}
+                            # Keep the exact cancellation handles from this drive, never a later
+                            # listener that reused an interface name.
+                            self._drive_listeners = {
+                                w.adapter["interface"]: w for w in getattr(service, "_listeners", ())
+                            }
+                        if not isinstance(result, dict) or "listeners" not in result:
+                            result = service.status()
                         reserved = _listener_radios(adapters, result)
-                    continue
-                # The list of adapters and each start can take seconds, while STOP ALL waits
-                # for this lock.
-                if refusal := self._overtaken(stopped):
-                    return refusal
-                late = False
-                try:
-                    if key == "host_ble":
-                        with stop_gate.beginning(stopped) as late:
-                            result = late or service.start()
-                    else:
-                        asks = {} if stopped is None else {"stopped": stopped}
-                        result = service.start(options.get("deep_scan_plan", "balanced"), inventory, **asks)
-                except (OSError, RuntimeError, ValueError):
-                    result = {"ok": False, "reason": f"Could not start {key}."}
+                with stop_gate.beginning(stopped) as late:
+                    if not late:
+                        with self._lock:
+                            self._options = options
+                            self._session_id = session_id
+                            self._reserved = reserved
+                            self._sync()
+                            if options["power_guard"] and self._drive_listeners:
+                                now = monotonic()
+                                for load in self._loads.values():
+                                    if (load.headroom(now) or 0) < 0:
+                                        self._shed_listeners(load, self._primary())
+                            reason = self._reason
                 if late:
                     return self._overtaken(stopped)
-                if result is False or isinstance(result, dict) and not result.get("ok", True):
-                    refusal = self._overtaken(stopped) if self._owned else None
-                    self.stop()
-                    return refusal or result or {"ok": False, "reason": f"Could not start {key}."}
-                identities = None
-                if key == "deepscan":
-                    identities = {a["interface"]: _identity(a) for a in inventory}
-                self._owned.append((service, identities))
-                if key == "deepscan":
-                    with self._lock:
-                        self._deep_records = {name: row for name, row in self._deep_records.items()
-                                              if not row.restored}
-                        # Keep the exact cancellation handles from this drive, never a later
-                        # listener that reused an interface name.
-                        self._drive_listeners = {
-                            w.adapter["interface"]: w for w in getattr(service, "_listeners", ())
-                        }
-                    if not isinstance(result, dict) or "listeners" not in result:
-                        result = service.status()
-                    reserved = _listener_radios(adapters, result)
-            with stop_gate.beginning(stopped) as late:
-                if not late:
-                    with self._lock:
-                        self._options = options
-                        self._session_id = session_id
-                        self._reserved = reserved
-                        self._sync()
-                        if options["power_guard"] and self._drive_listeners:
-                            now = monotonic()
-                            for load in self._loads.values():
-                                if (load.headroom(now) or 0) < 0:
-                                    self._shed_listeners(load, self._primary())
-                        reason = self._reason
-            if late:
-                return self._overtaken(stopped)
-            if not reason:
-                return self.status()
-            self.stop()
-            return {"ok": False, "reason": reason}
+                if not reason:
+                    return self.status()
+                self.stop()
+                return {"ok": False, "reason": reason}
+            except BaseException:
+                self._stop()
+                raise
 
     def _other_usb_name(self, adapter):
         for name, old in self._usb.items():
@@ -737,7 +742,8 @@ class HostRadioService:
                 self._manual.pop(name)
                 self._sync(resumed)
 
-    def stop(self) -> dict:
+    def _stop(self) -> list[str]:
+        """Stop what is owned and give the reasons of the inputs that have not stopped."""
         with radio_control:
             with self._lock:
                 self._options = None
@@ -751,13 +757,37 @@ class HostRadioService:
                 self._reserved = set()
                 self._session_id = None
                 self._reason = self._fallback = ""
+            reasons = []
             for service, inventory in reversed(self._owned):
                 if inventory is not None:
+                    # A deep scan also answers `ok` false for an older error after a clean stop.
                     self._stop_deep(service, inventory)
-                else:
-                    service.stop()
+                    continue
+                answer = service.stop()
+                if isinstance(answer, dict) and answer.get("ok") is False:
+                    reasons.append(answer.get("reason") or "A host radio input did not stop.")
             self._owned = []
-            return self.status()
+            return reasons
+
+    def _answer(self, reasons):
+        # Only this answer says so: a stored status reason would refuse the next drive.
+        return dict(self.status(), ok=not reasons, reason=" ".join(reasons))
+
+    def stop(self) -> dict:
+        with radio_control:
+            return self._answer(self._stop())
+
+    def stop_session(self, session_id: str | None, *, ble: bool) -> dict:
+        """The stop asked by a run, which leaves the radios of another run alone. With `ble` it
+        also tells of a scan that someone else asked to stop and that has not stopped."""
+        with radio_control:
+            live = self._options is not None and self._session_id == session_id
+            reasons = self._stop() if live else []
+            scanner = self._ctx.service("host_ble") if ble else None
+            still = scanner.unstopped() if scanner is not None else ""
+            if still and still not in reasons:
+                reasons.append(still)
+            return self._answer(reasons)
 
     def running(self) -> bool:
         """Whether work is running now, for what STOP ALL says. Takes no lock."""

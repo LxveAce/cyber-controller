@@ -8,6 +8,7 @@ from . import streams
 from .aircraft import Aircraft
 from .alert import Alert
 from .codec import boolean
+from .drive import DriveSession
 from .hub import OTHER_CHANNELS
 from .mesh import MeshPacket, MeshPeer
 from .observation import FrameEvent, Observation
@@ -46,6 +47,8 @@ class DriveSourceSpec:
     available: Callable[[object, Mapping], None] | None = None
     review: tuple[str, object] | None = None
     country_pattern: str | None = None
+    # For an input that someone else can stop first, or take over, before the drive ends.
+    stop: Callable[[object, DriveSession], dict] | None = None
 
 
 def _host(request, saved):
@@ -69,6 +72,11 @@ def _host_resume(refs):
     if present.intersection(HOST.families):
         return {key: family in present for key, family in HOST.inputs.items()}
     return None
+
+
+def _host_stop(service, session):
+    ble = any(ref.family == HOST.inputs["ble"] for ref in session.sources)
+    return service.stop_session(session.id, ble=ble)
 
 
 def _boards(request, saved):
@@ -121,6 +129,7 @@ HOST = DriveSourceSpec(
                "ble_interval", "log_hidden", "power_guard", "direct_scan")),
     (_OBSERVATION, Feed("frame", FrameEvent)), inputs=_INPUTS,
     chosen=_host, refs=_host_refs, resumed=_host_resume, review=("log_hidden", True),
+    stop=_host_stop,
 )
 BOARDS = DriveSourceSpec(
     "boards", "boards", ("board",), (), frozenset(), (_OBSERVATION,),

@@ -361,8 +361,8 @@ def _unavailable(source):
     return ""
 
 
-def _stop_input(name, source, recorder):
-    result = source.stop()
+def _stop_input(name, source, recorder, stop):
+    result = stop(source, recorder.session) if stop else source.stop()
     if result and ("lost" in result or "settling" in result):
         recorder.count_lost(result.get("lost", 0), unsettled=result.get("settling", False))
     if result and result.get("ok") is False:
@@ -602,7 +602,7 @@ class DriveService:
                         raise ValueError(f"{name}: {result.get('reason') or 'start failed'}")
                     if result.get("session_id", session.id) != session.id:
                         raise ValueError(f"{name} is already in use.")
-                drive.inputs.callback(_stop_input, name, source, recorder)
+                drive.inputs.callback(_stop_input, name, source, recorder, spec and spec.stop)
                 if spec is not None and spec.started:
                     spec.started(recorder, result)
             if fresh:

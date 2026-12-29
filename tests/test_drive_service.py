@@ -43,6 +43,8 @@ def field(tmp_path):
             start=lambda *args, key=name: calls.append((key, *args)) or {"ok": True},
             stop=lambda key=name: calls.append((key, "stop")) or {"ok": True},
         )
+    radio = services["hostradio"]
+    radio.stop_session = lambda run, ble: radio.stop()
     ctx.drive = service.build(ctx)
     yield ctx
     ctx.drive.close()

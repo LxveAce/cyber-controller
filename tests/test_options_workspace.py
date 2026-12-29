@@ -31,6 +31,8 @@ def workspace(tmp_path):
             status=lambda: {"ok": True}, start=Mock(return_value={"ok": True}),
             stop=Mock(return_value={"ok": True}),
         )
+    radio = services["hostradio"]
+    radio.stop_session = lambda run, ble: radio.stop()
     services["lora"] = SimpleNamespace(status=lambda: {"busy": True, "reason": "In use"})
     ctx = SimpleNamespace(
         requires_auth=lambda view: view, requires_csrf=lambda view: view,

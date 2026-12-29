@@ -296,7 +296,8 @@ def test_joined_alert_keeps_one_identity_across_checkpoints_and_resume(tmp_path)
 
 def test_drive_saves_each_sighting_before_publishing_merged_cards(tmp_path):
     store = SessionStore(tmp_path)
-    radio = SimpleNamespace(status=lambda: {}, start=lambda *_: None, stop=lambda: None)
+    radio = SimpleNamespace(status=lambda: {}, start=lambda *_: None,
+                            stop_session=lambda *_, **__: None)
     services = {"drive_store": store, "hostradio": radio}
     hub = FieldHub()
     ctx = SimpleNamespace(hub=hub, service=services.get, health=lambda: {},

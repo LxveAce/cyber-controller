@@ -33,6 +33,8 @@ def field(tmp_path):
         nearest=lambda when: Fix(when, 1, 2, None, None, None, None, None, "3d", 4, "manual", True),
         status=lambda: {"usable": True},
     )
+    radio = services["hostradio"]
+    radio.stop_session = lambda run, ble: radio.stop()
     ctx.drive = service.build(ctx)
     yield ctx
     ctx.drive.close()
