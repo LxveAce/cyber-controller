@@ -254,7 +254,7 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
     const chip = !reading ? "" : reading.chip ? "Chip " + reading.chip :
       reading.notRead ? "Chip not read: " + (reading.message || reading.notRead) : "";
     const size = !reading?.chip ? "" : Number.isFinite(reading.flashMb) ?
-      reading.flashMb + " MB flash" : "Flash size not reported, so a full write is refused";
+      reading.flashMb + " MB flash" : "Flash size not reported. A full write of separate files needs it.";
     facts.textContent = !item ? "" : [item.firmware ? "Known as " + item.firmware :
       "Firmware not known", item.connected ? "Connected" : "Not connected", chip, size,
     reading?.running && reading.reading ? "Running " + reading.running : ""].filter(Boolean).join(" · ");

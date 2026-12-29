@@ -158,3 +158,14 @@ test("a start reply cannot change a replacement document or an unmounted panel",
     assert.equal(notice.textContent, before);
   }
 });
+
+test("only a full write of separate files needs the board to report its flash size", () => {
+  const {field, result} = jobs();
+  const facts = field("On the board");
+  const board = {kind: "firmware-board", board: "a", chip: "esp32"};
+  result({...board, flashMb: null});
+  assert.match(facts.textContent, /Flash size not reported.*full write of separate files/i);
+  result({...board, flashMb: 4});
+  assert.match(facts.textContent, /Chip esp32 · 4 MB flash/);
+  assert.doesNotMatch(facts.textContent, /not reported/);
+});
