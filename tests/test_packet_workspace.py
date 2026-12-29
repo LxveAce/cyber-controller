@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from src.core.alerts.categories import load_categories
 from src.core.alerts.classify import assess_ble, classify_ble
 from src.core.alerts.drive_watch import DriveWatch
 from src.core.ble_analyzer import BleAnalyzerModel
@@ -156,6 +157,20 @@ def test_the_status_byte_names_what_sends_a_separated_frame(status, label, grade
 def test_a_near_owner_frame_is_named_by_the_same_bits(status, label, grade):
     hit, = classify_ble(sighting(maker(76, bytes([0x12, 0x02, status, 0]))))
     assert (hit.category, hit.label, hit.confidence) == ("airtag", label, "low")
+
+
+def test_the_category_name_covers_every_kind_and_saved_choices_still_hold(tmp_path):
+    row, = (row for row in load_categories() if row["key"] == "airtag")
+    assert row == {"key": "airtag", "label": "AirTag / Find My", "priority": 10, "default": False}
+    pairing, = classify_ble(sighting(maker(76, b"\x07\x19\x05\x00\x55" + bytes(22))))
+    assert pairing.label == "AirTag"
+    for saved, notices in ((["airtag"], 1), (["tile"], 0), ([], 0)):
+        watch = DriveWatch(FieldHub(), dict, tmp_path)
+        watch._settings = {"categories": saved}
+        watch._evidence = []
+        for when in (100.0, 101.0):
+            watch._process("observation", replace(sighting(away_frame(0x30)), heard_at=when))
+        assert len(watch.feed().rows) == notices, saved
 
 
 def test_a_tracker_service_alone_is_not_called_an_airtag():

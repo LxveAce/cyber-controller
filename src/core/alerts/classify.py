@@ -214,6 +214,7 @@ _FIND_MY_KINDS = (
     ("Find My headphones", "medium",
      "Apple Find My away frame, Find My headphones; owner and device identity unverified"),
 )
+TRACKER_NAMES = frozenset({"Tracker tag", *(kind[0] for kind in _FIND_MY_KINDS)})
 
 
 def _payload_ble(name: str, services: set[int], long_services: set[bytes],
@@ -261,7 +262,8 @@ def _payload_ble(name: str, services: set[int], long_services: set[bytes],
         label, grade, evidence = _FIND_MY_KINDS[apple[2] >> 4 & 3]
         yield replace(_verdict("airtag", grade, evidence), label=label)
     if apple.startswith(b"\x07\x19") and apple[3:5] == b"\x00\x55":
-        yield _verdict("airtag", "medium", "Apple unpaired tracker frame; device identity unverified")
+        yield replace(_verdict("airtag", "medium", "Apple unpaired tracker frame; device identity unverified"),
+                      label="AirTag")
     if 0xFD44 in services or _DULT in long_services or 0xFCB2 in services:
         yield replace(_verdict("airtag", "medium", "Find My or tracker service; maker and owner unverified"),
                       label="Tracker tag")

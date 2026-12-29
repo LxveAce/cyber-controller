@@ -5,7 +5,7 @@
     {"key": "glasses", "label": "Meta glasses", "priority": 90, "default": true},
     {"key": "skimmer", "label": "Card skimmer", "priority": 50, "default": false},
     {"key": "raven", "label": "Raven sensor", "priority": 50, "default": false},
-    {"key": "airtag", "label": "AirTag", "priority": 10, "default": false},
+    {"key": "airtag", "label": "AirTag / Find My", "priority": 10, "default": false},
     {"key": "drone", "label": "Drone", "priority": 85, "default": false},
     {"key": "alpr", "label": "ALPR", "priority": 100, "default": false},
     {"key": "camera", "label": "Camera", "priority": 90, "default": false},
