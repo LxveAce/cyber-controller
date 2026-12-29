@@ -7,6 +7,7 @@ import json
 import os
 import re
 import sqlite3
+import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass
 from hashlib import sha256
@@ -429,3 +430,121 @@ def _fingerprint(db: sqlite3.Connection, staged: Staged) -> Mark:
                 f"SELECT {columns} FROM {table} WHERE session = ? AND stream = ?"
                 f" ORDER BY {order}", (drive, stream)))
     return Mark(session[-1], digest.hexdigest())
+
+
+def _refuse_taken(db: sqlite3.Connection, id: str) -> None:
+    """Only a folder that was never tried, or was refused, may be tried."""
+    if db.execute(
+            "SELECT 1 FROM session WHERE id = ?1 UNION ALL"
+            " SELECT 1 FROM removal WHERE session = ?1 UNION ALL"
+            " SELECT 1 FROM import_receipt WHERE session = ?1"
+            " AND (state <> 'refused' OR folder <> session)", (id,)).fetchone():
+        raise FileExistsError("the survey has or had a drive of this id")
+
+
+def _keep_receipt(db: sqlite3.Connection, receipt: Receipt) -> None:
+    files = _json(dict(inventory=[asdict(file) for file in receipt.files],
+                       notes=[asdict(note) for note in receipt.notes]))
+    differences = [asdict(one) for one in receipt.differences]
+    db.execute("DELETE FROM import_receipt WHERE session = ? AND state = 'refused'",
+               (receipt.session,))
+    _insert(db, "import_receipt", _RECEIPT, [(
+        receipt.session, receipt.folder, receipt.state, receipt.imported_at, None, files,
+        _json(differences) if differences else None, receipt.revision)])
+
+
+def admit_from(main: Survey, verified: Verified) -> DriveSession:
+    """Make the compared copy a drive of the survey, with its receipt. Nothing is written where
+    the copy is no longer the one that was compared."""
+    _check_all((verified,), Verified)
+    staged, before = verified.staged, verified.mark
+    if staged.main is not main:
+        raise ValueError("the copy was compared for another survey")
+    receipt = _check_receipt(Receipt(
+        staged.session, staged.session, "admitted", time.time(), None, staged.files, (),
+        verified.notes, before.revision))
+    with main._write() as db:
+        _refuse_taken(db, staged.session)
+        with staged.store._moment() as stage:
+            whole = _fingerprint(stage, staged) == before and _copy(stage, db, staged)
+        if not whole or _fingerprint(db, staged) != before:
+            raise KeepError(Difference("untouched", "folder", None, before.sha256, None))
+        drive = _load(db, staged.session)
+        _keep_receipt(db, receipt)
+    return drive
+
+
+def _copy(stage: sqlite3.Connection, db: sqlite3.Connection, staged: Staged) -> bool:
+    """Write the staged drive again under this database's own numbers, with all that repeats a
+    line worked out from it again. False where the copy holds what a mark does not tell."""
+    number = _Drive(stage, staged.session).n
+    if stage.execute(
+            "SELECT 1 FROM session WHERE n <> ? UNION ALL SELECT 1 FROM candidate UNION ALL"
+            " SELECT 1 FROM part WHERE held = 1 UNION ALL SELECT 1 FROM removal UNION ALL"
+            " SELECT 1 FROM import_receipt", (number,)).fetchone():
+        return False
+    heads = {name: (stream, last) for name, stream, last in stage.execute(
+        "SELECT s.name, s.n, h.last_ord FROM head h JOIN stream s ON s.n = h.stream")}
+    sources = [source for source in _sources().values() if source.name in heads]
+    for source in sources:
+        _refuse_unprotected(staged, source, heads[source.name][1])
+    _insert(db, "session", _SESSION, stage.execute(f"SELECT {_SESSION} FROM session"))
+    drive = _Drive(db, staged.session)
+    _insert(db, "part", f"session, {_PART}", (
+        (drive.n, *part) for part in stage.execute(f"SELECT {_PART} FROM part")))
+    for source in sources:
+        into = _Lines(db, drive, source)
+        for ord, part, text, raw, ended in stage.execute(
+                "SELECT ord, part, body, NULL, 1 FROM event WHERE session = ?1 AND stream = ?2"
+                " UNION ALL SELECT pos, NULL, body, NULL, 1 FROM state"
+                " WHERE session = ?1 AND stream = ?2"
+                " UNION ALL SELECT ord, NULL, NULL, raw, ended FROM damaged_line"
+                " WHERE session = ?1 AND stream = ?2 ORDER BY 1",
+                (number, heads[source.name][0])):
+            row = survey_rows.object_of(text) if survey_rows.is_text(text) else None
+            if raw is not None:
+                into.damage(ord, raw, ended)
+            elif row is None or not into.row(ord, text, row, part):
+                return False
+        into.settle()
+    return True
+
+
+def refuse(main: Survey, id: str, files: tuple[FileStamp, ...],
+           differences: tuple[Difference, ...], *, notes: tuple[PartNote, ...] = ()) -> Receipt:
+    """Record why a folder stays where it is, in place of what an earlier try found."""
+    receipt = _check_receipt(Receipt(
+        id, id, "refused", time.time(), None, files, differences, notes, None))
+    with main._write() as db:
+        _refuse_taken(db, id)
+        _keep_receipt(db, receipt)
+    return receipt
+
+
+def receipt_ids(store: Survey) -> tuple[str, ...]:
+    with store._moment() as db:
+        return tuple(id for id, in db.execute(
+            "SELECT session FROM import_receipt ORDER BY session"))
+
+
+def receipt(store: Survey, id: str) -> Receipt | None:
+    """What came of a folder, or None where it was never tried."""
+    _check_all((id,), str)
+    with store._moment() as db:
+        row = db.execute(
+            f"SELECT {_RECEIPT} FROM import_receipt WHERE session = ?", (id,)).fetchone()
+    if row is None:
+        return None
+    *first, files, differences, revision = row
+    try:
+        kept, found = json.loads(files), json.loads(differences or "[]")
+        return _check_receipt(Receipt(
+            *first,
+            tuple(FileStamp(**{**file, "identity": tuple(file["identity"])})
+                  for file in kept["inventory"]),
+            # Joined to a list, because an object would pass for an empty one.
+            tuple(Difference(**one) for one in [] + found),
+            tuple(PartNote(**note) for note in [] + kept["notes"]), revision))
+    except (KeyError, TypeError, ValueError, RecursionError):
+        # The parser's own words would quote the receipt.
+        raise OSError("A receipt in the survey database cannot be read.") from None

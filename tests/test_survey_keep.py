@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 from contextlib import closing
-from dataclasses import fields, replace
+from dataclasses import asdict, fields, replace
 from hashlib import sha256
 from itertools import islice
 
@@ -21,25 +22,39 @@ from src.core.drive.legacy_folder import (
     recovered_rows,
 )
 from src.core.drive.store import SessionStore
-from src.core.field import streams, survey_rows
+from src.core.field import streams, survey_keep, survey_rows
 from src.core.field.lines import Line
 from src.core.field.observation import Observation
 from src.core.field.source import FileKind
 from src.core.field.streams import (
     AIRCRAFT,
     ALERTS,
+    EVIDENCE,
     MESH_NODES,
     MESH_PACKETS,
     OBSERVATIONS,
     TRACK,
 )
 from src.core.field.survey_keep import (
+    CHECKS,
+    CheckResult,
+    Difference,
     FileStamp,
     KeepError,
+    Mark,
+    PartNote,
+    Receipt,
+    Staged,
+    Verified,
+    admit_from,
     adopt,
     keep_lines,
+    mark,
+    receipt,
+    receipt_ids,
+    refuse,
 )
-from src.core.field.survey_rows import MAX_BODY
+from src.core.field.survey_rows import MAX_BODY, Batch
 from src.core.field.surveydb import SurveyReadOnly, open_survey
 from src.security import win_acl
 from tests import drive_folders as drives
@@ -47,15 +62,20 @@ from tests.test_legacy_folder import _snapshot
 from tests.test_surveydb_write import (
     LATEST,
     WithoutWal,
+    Writer,
+    alert,
     ask,
     dump,
     fix,
     make,
+    peer,
+    plane,
     raw,
 )
 
 NOW = 1700001000.0
 PAGED = ("observations", "track", "mesh_packets", "alerts", "aircraft", "mesh_nodes")
+DAMAGE = Difference("bytes", "track.jsonl", 2, "ab" * 32, None)
 
 
 @pytest.fixture(autouse=True)
@@ -81,6 +101,11 @@ def journals(request, monkeypatch):
 
 both = pytest.mark.parametrize(
     "journals", [("wal", "wal"), ("rollback", "rollback")], indirect=True)
+mixed = pytest.mark.parametrize("journals", [
+    ("wal", "wal"), ("rollback", "rollback"), ("wal", "rollback"), ("rollback", "wal")],
+    indirect=True)
+
+
 @pytest.fixture
 def opener(journals):
     opened = []
@@ -146,6 +171,12 @@ def rewritten(tmp_path, **files):
     return read_folder(path)
 
 
+def agreed(staged, notes=()):
+    """What the comparison gives where every check agrees."""
+    return Verified._after_compare(staged, mark(staged), {
+        name: CheckResult((), notes if name == "parts" else ()) for name in CHECKS})
+
+
 def lines_of(data, first=1):
     """The lines of a file's bytes, as the folder reader gives them."""
     for number, line in enumerate(data.splitlines(keepends=True) if data else (), first):
@@ -158,6 +189,14 @@ def lines_of(data, first=1):
 def bytes_of(lines):
     return b"".join((line.raw if line.text is None else line.text.encode())
                     + (b"\n" if line.ended else b"") for line in lines)
+
+
+def reads(store, id):
+    """All that the store answers about a drive."""
+    kept = {entry.name: (list(store.lines(id, entry)), list(store.rows(id, entry)),
+                         store.page(id, entry, 0, 3), store.page(id, entry, 2, 50_000))
+            for entry in streams.declared()}
+    return store.session(id), store.revision(id), kept, store.check(id)
 
 
 def placed(folder, stream):
@@ -177,6 +216,17 @@ def tamper(folder, sql, *values):
 def refused_at(caught):
     found = caught.value.difference
     return found.check, found.file, found.line
+
+
+def busy_main(main):
+    """A survey whose own numbers are far from those of a fresh store."""
+    ids = []
+    for _ in range(3):
+        ids.append(make(main, state="stopped").id)
+        main.flush(Batch(ids[-1], None, rows={ALERTS: [alert("a1"), alert("a2")],
+                                              TRACK: [fix(1.0), fix(2.0)]},
+                         tables={MESH_NODES: [peer()], AIRCRAFT: [plane()]}))
+    return ids
 
 
 @both
@@ -278,7 +328,9 @@ def test_an_inventory_names_what_is_in_the_folder_and_nothing_else(tmp_path, mai
     store = scratch()
     with pytest.raises(ValueError):
         adopt(main, store, drive, files)
-    assert not any(dump(store.folder).values())
+    with pytest.raises(ValueError):
+        refuse(main, drive.id, files, (DAMAGE,))
+    assert receipt_ids(main) == () and not any(dump(store.folder).values())
 
 
 ODD = (b'{"kind":"wifi", "address" : "AA:BB:CC:00:00:01","heard_at":5,"seq":9}\r\n'
@@ -549,3 +601,450 @@ def test_a_file_that_was_absent_is_kept_only_for_its_recovered_rows(tmp_path, ma
     assert dump(staged.store.folder) == before
     keep_lines(staged, TRACK, [], recovered=['{"time_utc":1}'])
     assert list(staged.store.lines(staged.session, TRACK)) == [Line(1, '{"time_utc":1}')]
+
+
+@mixed
+@pytest.mark.parametrize("make_folder", [
+    drives.torn_whole, drives.part_removed, drives.board_totals])
+def test_an_admitted_drive_answers_as_its_copy_did(
+        tmp_path, main, scratch, opener, journals, make_folder):
+    others = busy_main(main)
+    folder = read_folder(make_folder(tmp_path / "old"))
+    staged = staged_folder(main, scratch(), folder)
+    if journals[1] == "wal":
+        # What was kept last is not in the database file itself yet.
+        assert (staged.store.folder / "survey" / "survey.db-wal").stat().st_size
+    before, untouched = reads(staged.store, staged.session), [reads(main, id) for id in others]
+    notes = (PartNote("missing_match", 1), PartNote("unassigned", None, 5))
+    verified = agreed(staged, notes)
+
+    drive = admit_from(main, verified)
+
+    assert drive == projected(folder)
+    for _ in range(2):
+        assert reads(main, drive.id) == before
+        assert [reads(main, id) for id in others] == untouched
+        kept = receipt(main, drive.id)
+        assert (kept.state, kept.revision, kept.notes, kept.differences, kept.checked_at) == (
+            "admitted", main.revision(drive.id), notes, (), None)
+        assert kept.files == stamps(folder) and kept.folder == kept.session == drive.id
+        with main._moment() as db:
+            assert survey_keep._fingerprint(db, staged) == verified.mark
+        main.close()
+        main = opener(main.folder)
+
+
+def test_only_the_compared_copy_can_enter(tmp_path, main, scratch, opener, monkeypatch):
+    busy_main(main)
+    folder = rewritten(
+        tmp_path, observations=ODD, alerts=b'{"id":"a"}\n{"id":"b"}\n{"id":"a","n":2}\n\n',
+        aircraft=b'{"icao":"A1"}\n{"icao":"B2"}\n', track=b"")
+    before = dump(main.folder)
+    staged = staged_folder(main, scratch(), folder)
+    good = mark(staged)
+    assert mark(staged) == good and good.revision == 6
+
+    fine = {name: CheckResult(()) for name in CHECKS}
+    at = Difference("map", "folder", None, None, None)
+    for results in ({}, {name: fine[name] for name in CHECKS[1:]},
+                    {**fine, "other": CheckResult(())}, {**fine, "map": CheckResult((at,))},
+                    {**fine, "map": True}, {**fine, "map": None},
+                    {**fine, "map": CheckResult((), (PartNote("short", 1),))},
+                    {**fine, "parts": CheckResult((), (PartNote("short", None),))},
+                    {**fine, "parts": CheckResult((), (PartNote("long", 1),))},
+                    {**fine, "parts": CheckResult((), (PartNote("unassigned", None),))},
+                    {**fine, "parts": CheckResult((), (PartNote("unassigned", 1, 1),))},
+                    {**fine, "parts": CheckResult((), (PartNote("short", 1, 0),))}):
+        with pytest.raises(ValueError):
+            Verified._after_compare(staged, good, results)
+    for wrong in ((staged.session, good), (staged, good.sha256), (None, None)):
+        with pytest.raises(TypeError):
+            Verified._after_compare(*wrong, fine)
+    for made in (lambda: Staged(), lambda: Verified(), lambda: Staged(
+            main, staged.store, staged.session, staged.files), lambda: replace(staged)):
+        with pytest.raises(TypeError):
+            made()
+    for wrong in (staged, staged.session, None, good):
+        with pytest.raises(TypeError):
+            admit_from(main, wrong)
+    with pytest.raises(TypeError):
+        mark(agreed(staged))
+    with pytest.raises(ValueError, match="another survey"):
+        admit_from(opener(tmp_path / "second"), agreed(staged))
+    assert dump(main.folder) == before
+
+    def stale(verified):
+        with pytest.raises(KeepError) as caught:
+            admit_from(main, verified)
+        assert refused_at(caught) == ("untouched", "folder", None)
+        assert dump(main.folder) == before
+
+    stale(Verified._after_compare(staged, Mark(good.revision, "ab" * 32), fine))
+    stale(Verified._after_compare(staged, replace(good, revision=5), fine))
+    stream = "(SELECT n FROM stream WHERE name = '{}')".format
+    changes = (
+        "UPDATE session SET revision = revision + 1",
+        "UPDATE session SET name = 'other'",
+        "UPDATE session SET next_part = 9",
+        "UPDATE session SET last_batch = '0 t'",
+        "UPDATE part SET sha256 = NULL WHERE idx = 1",
+        "UPDATE part SET held = 1 WHERE idx = 1",
+        "UPDATE event SET body = body || ' ' WHERE ord = 3",
+        "UPDATE event SET body = 'x' WHERE ord = 3",
+        "UPDATE event SET heard = '{}' WHERE ord = 3",
+        "UPDATE event SET part = NULL WHERE ord = 1",
+        "UPDATE event SET at = 6 WHERE ord = 1",
+        "UPDATE event SET ord = 50 WHERE ord = 7",
+        f"DELETE FROM event WHERE ord = 7 AND stream = {stream('observations')}",
+        f"UPDATE state SET ref = (SELECT id FROM event WHERE stream = {stream('alerts')}"
+        " AND ord = 1) WHERE key = '\"a\"'",
+        "UPDATE state SET pos = 9 WHERE key = '\"B2\"'",
+        "UPDATE state SET body = '{\"icao\":\"A1\"}' WHERE key = '\"B2\"'",
+        "UPDATE damaged_line SET raw = CAST(raw AS TEXT) WHERE ord = 2",
+        "UPDATE damaged_line SET ended = 0 WHERE ord = 2",
+        f"UPDATE head SET last_ord = 1 WHERE stream = {stream('track')}",
+        f"DELETE FROM head WHERE stream = {stream('track')}",
+        "UPDATE stream SET shape = 'state' WHERE name = 'track'",
+        "INSERT INTO removal (session, kind, at, open) VALUES ('x', 'removed', 1, 0)",
+        "INSERT INTO import_receipt VALUES ('x', 'x', 'refused', 1, NULL, '', NULL, NULL)",
+        "INSERT INTO session (id, name, origin, state, started_at, row_policy, app_version,"
+        " manifest) VALUES ('x', '', 'live', 'stopped', 1, 'full', '', '{}')",
+        "INSERT INTO candidate (session, stream, part, key, slot, rank, at, body)"
+        " VALUES (1, 1, 1, 'k', 0, 1, 1, '{}')")
+    for change in changes:
+        staged = staged_folder(main, scratch(), folder)
+        assert mark(staged) == good
+        verified = agreed(staged)
+        tamper(staged.store.folder, change)
+        stale(verified)
+    # A copy that was wrong before it was compared holds columns that its lines do not give.
+    tamper(staged.store.folder, "DELETE FROM candidate")
+    assert mark(staged) == good
+    tamper(staged.store.folder, "UPDATE event SET at = 6 WHERE ord = 1")
+    assert mark(staged) != good
+    stale(agreed(staged))
+    # A changed list of files is another copy.
+    staged = staged_folder(main, scratch(), folder)
+    other = Staged._of(**{**vars(staged), "files": (
+        *staged.files, replace(staged.files[-1], name="z.bin", lines=0, damaged=0, torn=False))})
+    stale(Verified._after_compare(other, good, fine))
+    with pytest.raises(FileNotFoundError, match="unknown session"):
+        admit_from(main, agreed(staged) and Verified._after_compare(
+            Staged._of(**{**vars(staged), "session": "20200101-000000"}), good, fine))
+    assert dump(main.folder) == before
+
+    class Corrupting(Writer):
+        def executemany(self, sql, rows):
+            if "INTO event" in sql:
+                rows = [(*row[:11], row[11].replace("unknown", "unknowm"), row[12]) for row in rows]
+            return super().executemany(sql, rows)
+
+    verified = agreed(staged)
+    main.rename(next(iter(before["session"]))[1], "Harbour")
+    before = dump(main.folder)
+    main._writer = Corrupting(main._writer)
+    stale(verified)
+    staged.store.close()
+    with pytest.raises(OSError):
+        admit_from(main, verified)
+    for ask_it in (lambda: mark(staged),
+                   lambda: keep_lines(staged, TRACK, [], recovered=["{}"])):
+        with pytest.raises(OSError):
+            ask_it()
+    assert dump(main.folder) == before
+    assert admit_from(main, agreed(staged_folder(main, scratch(), folder))).id == folder.manifest.id
+
+
+class Rows:
+    def __init__(self, cursor, step):
+        self._cursor, self._step = cursor, step
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        self._step()
+        return next(self._cursor)
+
+    def fetchone(self):
+        return next(self, None)
+
+    def fetchall(self):
+        return list(self)
+
+
+class Reader(Writer):
+    """A reading connection that can fail at each statement and at each row."""
+
+    def execute(self, sql, *args):
+        if sql == "ROLLBACK":
+            return self._connection.execute(sql)
+        return Rows(super().execute(sql, *args), self._next)
+
+
+def watched_reader(store, refuse=0):
+    store.sessions()
+    reader = store._mine.reader
+    connection = getattr(reader.connection, "_connection", reader.connection)
+    reader.connection = Reader(connection, refuse)
+    return reader.connection
+
+
+@mixed
+def test_admission_and_receipt_are_one_commit(tmp_path, main, scratch):
+    busy_main(main)
+    folder = rewritten(tmp_path, observations=b'{"seq":1}\n\n{"seq":3}\n',
+                       alerts=b'{"id":"a"}\n{"id":"a","n":2}\n', aircraft=b'{"icao":"A1"}\n',
+                       mesh_packets=b"", track=b"", mesh_nodes=b"")
+    verified = agreed(staged_folder(main, scratch(), folder))
+    store, id = verified.staged.store, folder.manifest.id
+    refuse(main, id, stamps(folder), (DAMAGE,))
+    before, copied = dump(main.folder), dump(store.folder)
+    earlier = receipt(main, id)
+
+    def fails(at):
+        with pytest.raises(OSError, match="disk I/O error"):
+            admit_from(main, verified)
+        assert (dump(main.folder), dump(store.folder)) == (before, copied), at
+
+    def writing(refuse=0):
+        if main._writer is None:
+            main._writer, _ = main._open_writer("rw")
+        main._writer = Writer(main._writer, refuse)
+        return main._writer
+
+    said = []
+
+    class Telling(Writer):
+        def execute(self, sql, *args):
+            said.append(sql.split()[0])
+            return super().execute(sql, *args)
+
+        def executemany(self, sql, *args):
+            said.append("many")
+            return super().executemany(sql, *args)
+
+    # How many steps there are is known from one that fails only at the end.
+    main.sessions()
+    main._writer = Telling(main._writer)
+    reader = watched_reader(store)
+    count = reader.count
+    commit = main._writer.execute
+
+    def refusing(sql, *args):
+        if sql == "COMMIT":
+            raise sqlite3.OperationalError("disk I/O error")
+        return commit(sql, *args)
+
+    main._writer.execute = refusing
+    fails("commit")
+    writes, read = len(said) + 1, reader.count - count
+    assert said[0] == "BEGIN" and "many" in said and writes > 40 and read > 30
+    for step in range(1, writes + 1):
+        writing(step)
+        fails(f"write {step}")
+    for step in range(1, read + 1):
+        watched_reader(store, step)
+        fails(f"read {step}")
+    assert receipt(main, id) == earlier and earlier.state == "refused"
+
+    drive = admit_from(main, verified)
+    after = dump(main.folder)
+    assert reads(main, id) == reads(store, id)
+    kept = receipt(main, id)
+    assert (kept.state, kept.revision) == ("admitted", main.revision(id)) and drive.id == id
+    with pytest.raises(FileExistsError):
+        admit_from(main, verified)
+    assert dump(main.folder) == after
+
+
+NOTES = (PartNote("missing_match", 1), PartNote("missing_mismatch", 2),
+         PartNote("missing_unknown", 3), PartNote("short", 4, 12), PartNote("unassigned", None, 7))
+
+
+@both
+def test_receipt_lifecycle(tmp_path, main, scratch, opener, monkeypatch):
+    now = [NOW]
+    monkeypatch.setattr(survey_keep.time, "time", lambda: now[0])
+    path = drives.crash_after_journal(tmp_path / "old")
+    (path / "uploads" / "Ä b").mkdir(parents=True)
+    (path / "uploads" / "Ä b" / "Walk.CSV").write_bytes(b"x")
+    folder = read_folder(path)
+    id, files = folder.manifest.id, stamps(folder)
+    assert "uploads/Ä b/Walk.CSV" in [file.name for file in files]
+    assert receipt(main, id) is None and receipt_ids(main) == ()
+
+    pending = Difference("map", "pending", None, None, None)
+    first = refuse(main, id, files, (pending,))
+    assert first == Receipt(id, id, "refused", NOW, None, files, (pending,), (), None)
+    assert receipt(main, id) == first
+    now[0] += 5
+    many = (pending, DAMAGE, Difference("parts", "part-0", 1, None, "CD" * 32),
+            Difference("exports", "geojson", None, None, None),
+            Difference("untouched", f"file-{len(files)}", None, None, None),
+            Difference("manifest", "session.json", None, None, None),
+            Difference("recovery", "journal.json", 3, None, None))
+    second = refuse(main, id, files, many, notes=NOTES)
+    before = dump(main.folder)
+    assert receipt(main, id) == second and second.imported_at == NOW + 5
+    assert (second.differences, second.notes) == (many, NOTES)
+    row, = before["import_receipt"]
+    assert row[:5] == (id, id, "refused", NOW + 5, None)
+    assert list(json.loads(row[5])) == ["inventory", "notes"]
+    assert json.loads(row[6])[1] == dict(check="bytes", file="track.jsonl", line=2,
+                                         expected="ab" * 32, found=None)
+    assert not before["session"]
+
+    at = Difference("bytes", "track.jsonl", 2, None, None)
+    for wrong in (replace(at, check="other"), replace(at, file="uploads/x"), replace(at, file=""),
+                  replace(at, file="part-01"), replace(at, file="part--1"),
+                  replace(at, file="file-0"), replace(at, file=f"file-{len(files) + 1}"),
+                  replace(at, file="latest_alerts.jsonl"), replace(at, file=str(path)),
+                  replace(at, line=0), replace(at, line=True),
+                  replace(at, line="2"), replace(at, expected="a name"), replace(at, found="ab"),
+                  replace(pending, line=1), replace(pending, found="ab" * 32)):
+        with pytest.raises(ValueError):
+            refuse(main, id, files, (wrong,))
+    for wrong in ((), (replace(at, file="part-1"), None), [at]):
+        with pytest.raises((TypeError, ValueError)):
+            refuse(main, id, files, wrong)
+    for wrong in ("other", "20200101", "20201301-000000", "../20200101-000000"):
+        with pytest.raises(ValueError):
+            refuse(main, wrong, files, (at,))
+    with pytest.raises(TypeError):
+        receipt(main, 7)
+    main._writer = Writer(main._writer or main._open_writer("rw")[0], 4)
+    with pytest.raises(OSError):
+        refuse(main, id, files, (at,))
+    assert dump(main.folder) == before
+
+    now[0] += 5
+    verified = agreed(staged_folder(main, scratch(), folder), NOTES)
+    drive = admit_from(main, verified)
+    admitted = receipt(main, id)
+    assert admitted == Receipt(id, id, "admitted", NOW + 10, None, files, (), NOTES,
+                               verified.mark.revision)
+    assert admitted.revision == main.revision(id)
+    main.rename(id, "Pier")
+    assert receipt(main, id) == admitted and main.revision(id) == admitted.revision + 1
+    after = dump(main.folder)
+    for again in (lambda: refuse(main, id, files, (at,)), lambda: admit_from(main, verified)):
+        with pytest.raises(FileExistsError):
+            again()
+    assert dump(main.folder) == after and main.session(id) == replace(drive, name="Pier")
+
+    # The states that a later removal writes, and a check that is made after the drive came in.
+    text = json.dumps(dict(inventory=[], notes=[]))
+    kept = json.loads(ask(main.folder, "SELECT files FROM import_receipt")[0][0])
+    seeded = {"20200101-000000": "returned", "20190101-000000": "retired"}
+    for old, state in seeded.items():
+        tamper(main.folder, "INSERT INTO import_receipt VALUES (?, ?, ?, 1, 2, ?, NULL, 3)",
+               old, old, state, json.dumps(kept))
+    tamper(main.folder, "INSERT INTO removal (session, kind, at, open) VALUES (?, 'removed', 1, 0)",
+           "20180101-000000")
+    live = make(main).id
+    assert receipt_ids(main) == tuple(sorted([*seeded, id]))
+    before = dump(main.folder)
+    for old in (*seeded, "20180101-000000", live):
+        with pytest.raises(FileExistsError):
+            refuse(main, old, files, (at,))
+    for old, state in seeded.items():
+        assert (receipt(main, old).state, receipt(main, old).checked_at) == (state, 2.0)
+        path = drives.clean_full(tmp_path / state)
+        manifest = replace(projected(read_folder(path)), id=old)
+        staged = adopt(main, scratch(), manifest, files)
+        with pytest.raises(FileExistsError):
+            admit_from(main, agreed(staged))
+    assert dump(main.folder) == before
+    tamper(main.folder, "UPDATE import_receipt SET checked_at = 9, difference = ?"
+                        " WHERE session = ?", json.dumps([asdict(at)]), id)
+    assert receipt(main, id) == replace(admitted, checked_at=9.0, differences=(at,))
+
+    good = json.dumps(kept)
+    for column, value in (
+            ("files", "{"), ("files", "[]"), ("files", text), ("files", "[" * 100_000),
+            ("files", good.replace('"torn"', '"worn"', 1)), ("files", good.replace("Walk", "../W")),
+            ("difference", "{}"), ("difference", "null"), ("difference", '[{"check":"bytes"}]'),
+            ("files", good.replace(json.dumps(kept["notes"]), "{}")),
+            ("folder", "../x"), ("revision", None), ("revision", "x"), ("imported_at", -1),
+            ("checked_at", None)):
+        kept_value = ask(main.folder, f"SELECT {column} FROM import_receipt WHERE session = ?", id)
+        tamper(main.folder, f"UPDATE import_receipt SET {column} = ? WHERE session = ?", value, id)
+        with pytest.raises(OSError, match="cannot be read") as caught:
+            receipt(main, id)
+        assert "Walk" not in str(caught.value) and caught.value.__suppress_context__
+        tamper(main.folder, f"UPDATE import_receipt SET {column} = ? WHERE session = ?",
+               *kept_value[0], id)
+    main.close()
+    assert receipt(opener(main.folder), id).differences == (at,)
+
+
+def test_read_only_and_private_stores(tmp_path, main, scratch, opener, caplog):
+    secret = b'{"id":"SECRET KEY","body":"SECRET ROW"}\n'
+    whole = rewritten(tmp_path / "SECRET PATH", evidence=secret)
+    spoiled = rewritten(tmp_path / "raw", evidence=b"SECRET ROW")
+    empty = rewritten(tmp_path / "empty", evidence=b"")
+    files = stamps(whole)
+    refuse(main, whole.manifest.id, files, (DAMAGE,))
+    second = opener(main.folder)
+    assert second.opened.read_only
+    assert receipt_ids(second) == (whole.manifest.id,)
+    assert receipt(second, whole.manifest.id) == receipt(main, whole.manifest.id)
+    before, said = dump(main.folder), []
+
+    def refused(kind, ask_it):
+        with pytest.raises(kind) as caught:
+            ask_it()
+        error = caught.value
+        while error is not None:
+            said.append(repr(error) + repr(getattr(error, "difference", "")))
+            error = error.__cause__
+        assert dump(main.folder) == before
+
+    refused(SurveyReadOnly, lambda: refuse(second, whole.manifest.id, files, (DAMAGE,)))
+    refused(SurveyReadOnly, lambda: admit_from(second, agreed(
+        staged_folder(second, scratch(), whole))))
+    alone = opener(tmp_path / "bare")
+    alone.close()
+    assert receipt_ids(opener(tmp_path / "bare")) == ()
+
+    def exposed(store):
+        store.opened = replace(store.opened, private=False)
+
+    for folder in (whole, spoiled):
+        for side in ("main", "store"):
+            store = scratch()
+            staged = adopt(main, store, projected(folder), stamps(folder))
+            kept = main.opened, dump(store.folder)
+            exposed(main if side == "main" else store)
+            refused(PermissionError, lambda: keep_lines(
+                staged, EVIDENCE, file_lines(folder, "evidence")))
+            assert dump(store.folder) == kept[1]
+            main.opened = kept[0]
+        verified = agreed(staged_folder(main, scratch(), folder))
+        exposed(main)
+        refused(PermissionError, lambda: admit_from(main, verified))
+        main.opened = kept[0]
+    odd = rewritten(tmp_path / "odd", aircraft=b'{"icao":"SECRET KEY"}\n{"icao":"SECRET KEY"}\n')
+    refused(KeepError, lambda: staged_folder(main, scratch(), odd))
+    staged = adopt(main, scratch(), projected(whole), files)
+    refused(KeepError, lambda: keep_lines(staged, EVIDENCE, [Line(1, None, b"SECRET ROW")]))
+    refused(KeepError, lambda: keep_lines(staged, TRACK, file_lines(whole, "track"),
+                                          recovered=["SECRET ROW"]))
+    verified = agreed(staged_folder(main, scratch(), whole))
+    tamper(verified.staged.store.folder, "UPDATE event SET body = '{\"id\":\"SECRET KEY\"}'"
+                                         " WHERE body LIKE '%SECRET%'")
+    refused(KeepError, lambda: admit_from(main, verified))
+    assert said and "SECRET" not in "".join(said) + caplog.text
+    # An empty file tells nothing of anyone.
+    exposed(main)
+    assert admit_from(main, agreed(staged_folder(main, scratch(), empty))).id == empty.manifest.id
+
+
+def test_no_statement_here_can_replace_a_kept_row():
+    with open(survey_keep.__file__, encoding="utf-8") as file:
+        source = " ".join(file.read().upper().replace('"', " ").split())
+    for words in ("OR REPLACE", "REPLACE INTO", "OR IGNORE", "INTO EVENT", "INTO STATE"):
+        assert words not in source
+    assert set(re.findall(r"INSERT INTO (\S+)", source)) == {"{TABLE}"}
+    assert len(set(CHECKS)) == len(CHECKS) == 13
