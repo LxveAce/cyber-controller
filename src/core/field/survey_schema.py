@@ -60,17 +60,6 @@ STATEMENTS: tuple[str, ...] = (
         SELECT RAISE(ABORT, 'a part index is never given twice');
     END
     """,
-    # INSERT OR REPLACE takes the old row away without asking an update or a delete trigger, so
-    # each rule about a kept row has a trigger on the insert beside it.
-    """
-    CREATE TRIGGER session_part_index_is_never_replaced
-    BEFORE INSERT ON session
-    WHEN EXISTS (SELECT 1 FROM session s
-                 WHERE (s.id = NEW.id OR s.n = NEW.n) AND s.next_part > NEW.next_part)
-    BEGIN
-        SELECT RAISE(ABORT, 'a part index is never given twice');
-    END
-    """,
     # `held_counts` is what holding the part took out of the drive's counts, so that release
     # puts back exactly that.
     """
@@ -107,16 +96,6 @@ STATEMENTS: tuple[str, ...] = (
         SELECT RAISE(ABORT, 'a row number is never given twice');
     END
     """,
-    """
-    CREATE TRIGGER head_is_never_replaced
-    BEFORE INSERT ON head
-    WHEN EXISTS (SELECT 1 FROM head h
-                 WHERE h.session = NEW.session AND h.stream = NEW.stream
-                   AND h.last_ord > NEW.last_ord)
-    BEGIN
-        SELECT RAISE(ABORT, 'a row number is never given twice');
-    END
-    """,
     # Kept for good, with nothing of what was removed. `session` is text because the drive's own
     # row may be gone. `part` is empty where the whole drive went. `open` is 1 only inside the
     # removing transaction. `files_left` lists files still to delete after the commit, so a
@@ -147,6 +126,10 @@ STATEMENTS: tuple[str, ...] = (
         SELECT RAISE(ABORT, 'a removal is kept as it was made');
     END
     """,
+    # INSERT OR REPLACE takes the old row away without asking an update or a delete trigger, so a
+    # table whose rows are kept refuses the insert. An insert trigger cannot tell a replacement
+    # from an upsert, so a table that takes upserts has none: write those with ON CONFLICT DO
+    # UPDATE and never with REPLACE.
     """
     CREATE TRIGGER removal_is_never_replaced
     BEFORE INSERT ON removal

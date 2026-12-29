@@ -489,11 +489,12 @@ class Survey:
         return self._change(id, lambda drive: replace(drive, name=name))
 
     def attach(self, id: str, file: SourceFile) -> DriveSession:
-        """List a file with the drive, in place of one of the same name."""
+        """List a file with the drive, in place of what it lists under that name."""
         def change(drive):
-            files = {kept.name: kept for kept in drive.files}
-            files[file.name] = file
-            return replace(drive, files=tuple(files.values()))
+            names = [kept.name for kept in drive.files]
+            files = [kept for kept in drive.files if kept.name != file.name]
+            files.insert(names.index(file.name) if file.name in names else len(files), file)
+            return replace(drive, files=tuple(files))
         return self._change(id, change)
 
     def detach(self, id: str, name: str) -> DriveSession:

@@ -178,8 +178,7 @@ TABLES = {
     "import_receipt": ("session folder state imported_at checked_at files difference revision",
                        ["session"]),
 }
-TRIGGERS = {"session_part_index_only_grows", "session_part_index_is_never_replaced",
-            "head_only_grows", "head_is_never_replaced",
+TRIGGERS = {"session_part_index_only_grows", "head_only_grows",
             "removal_is_never_changed", "removal_is_never_deleted", "removal_is_never_replaced",
             "event_is_never_changed", "event_is_never_replaced", "event_leaves_only_by_removal",
             "damaged_line_is_never_changed", "damaged_line_is_never_replaced"}
@@ -374,16 +373,98 @@ def test_numbers_that_were_given_never_fall(rows):
         rows.execute("UPDATE head SET last_ord = ? WHERE session = 1", (last,))
     with pytest.raises(sqlite3.IntegrityError, match="a row number is never given twice"):
         rows.execute("UPDATE head SET last_ord = 5 WHERE session = 1")
-    with pytest.raises(sqlite3.IntegrityError, match="a row number is never given twice"):
-        rows.execute("INSERT OR REPLACE INTO head VALUES (1, 1, 5)")
-    rows.execute("INSERT INTO head VALUES (1, 1, 7)"
-                 " ON CONFLICT (session, stream) DO UPDATE SET last_ord = excluded.last_ord")
     for part in (3, 3):
         rows.execute("UPDATE session SET next_part = ? WHERE n = 1", (part,))
     with pytest.raises(sqlite3.IntegrityError, match="a part index is never given twice"):
         rows.execute("UPDATE session SET next_part = 2 WHERE n = 1")
+
+
+# For each table that takes upserts, a row as a later save would write it: the counters it does not
+# know are left out or start low. Then the question that shows what the row holds after it.
+UPSERTS = {
+    "INSERT INTO meta VALUES ('k', 'new') ON CONFLICT (key) DO UPDATE SET value = excluded.value":
+        ("SELECT value FROM meta", ("new",)),
+    "INSERT INTO stream VALUES (1, 'observations', 'state')"
+    " ON CONFLICT (name) DO UPDATE SET shape = excluded.shape":
+        ("SELECT n, shape FROM stream", (1, "state")),
+    "INSERT INTO session (id, name, origin, state, started_at, row_policy, app_version, manifest)"
+    " SELECT id, 'new', origin, 'stopped', started_at, row_policy, app_version, manifest"
+    " FROM session WHERE n = 1"
+    " ON CONFLICT (id) DO UPDATE SET name = excluded.name, state = excluded.state":
+        ("SELECT name, state, next_part, revision, saved_at, last_batch FROM session WHERE n = 1",
+         ("new", "stopped", 9, 9, 9.0, "token")),
+    "INSERT INTO session (n, id, name, origin, state, started_at, row_policy, app_version,"
+    " manifest, next_part) SELECT n, id, name, origin, state, started_at, row_policy, app_version,"
+    " manifest, 1 FROM session WHERE n = 1"
+    " ON CONFLICT (n) DO UPDATE SET next_part = next_part + excluded.next_part":
+        ("SELECT next_part FROM session WHERE n = 1", (10,)),
+    "INSERT INTO head VALUES (1, 1, 12)"
+    " ON CONFLICT (session, stream) DO UPDATE SET last_ord = excluded.last_ord":
+        ("SELECT last_ord FROM head WHERE session = 1", (12,)),
+    "INSERT INTO head VALUES (1, 1, 1)"
+    " ON CONFLICT (session, stream) DO UPDATE SET last_ord = last_ord + excluded.last_ord":
+        ("SELECT last_ord FROM head WHERE session = 1", (10,)),
+    "INSERT INTO head VALUES (1, 1, 0) ON CONFLICT DO NOTHING":
+        ("SELECT last_ord FROM head WHERE session = 1", (9,)),
+    "INSERT INTO part (session, idx, kind, state, created_at, filename, rows, bytes)"
+    " VALUES (1, 1, 'cc_json', 'complete', 0, 'p', 2, 2)"
+    " ON CONFLICT (session, idx) DO UPDATE SET state = excluded.state, rows = excluded.rows":
+        ("SELECT state, rows, held FROM part WHERE session = 1 AND idx = 1", ("complete", 2, 1)),
+    "INSERT INTO candidate (session, stream, part, key, slot, rank, at, body)"
+    " VALUES (1, 1, 1, 'k', 0, 1, 1, 'new') ON CONFLICT (session, stream, part, key, slot)"
+    " DO UPDATE SET body = excluded.body, rank = max(rank, excluded.rank)":
+        ("SELECT body, rank FROM candidate", ("new", 9)),
+    "INSERT INTO state (session, stream, key, pos, body) VALUES (1, 1, 'k', 1, 'new')"
+    " ON CONFLICT (session, stream, key) DO UPDATE SET body = excluded.body":
+        ("SELECT body, pos FROM state", ("new", 9)),
+    "INSERT INTO import_receipt (session, folder, state, imported_at, files)"
+    " VALUES ('old', 'f', 'returned', 0, '[]')"
+    " ON CONFLICT (session) DO UPDATE SET state = excluded.state":
+        ("SELECT state, revision FROM import_receipt", ("returned", 9)),
+}
+
+
+@pytest.mark.parametrize("write", UPSERTS, ids=lambda text: " ".join(text.split()[2:4]))
+def test_a_row_is_upserted_after_every_counter_has_advanced(rows, write):
+    for advance in (
+            "UPDATE session SET next_part = 9, revision = 9, saved_at = 9, last_batch = 'token'",
+            "UPDATE head SET last_ord = 9",
+            "UPDATE part SET rows = 9, bytes = 9, held = 1",
+            "INSERT INTO meta VALUES ('k', 'old')",
+            "INSERT INTO candidate (session, stream, part, key, slot, rank, at, body)"
+            " VALUES (1, 1, 1, 'k', 0, 9, 9, 'old')",
+            "INSERT INTO state (session, stream, key, pos, body) VALUES (1, 1, 'k', 9, 'old')",
+            "INSERT INTO import_receipt VALUES ('old', 'f', 'admitted', 0, 0, '[]', NULL, 9)"):
+        rows.execute(advance)
+
+    rows.execute(write)
+
+    ask, answer = UPSERTS[write]
+    assert rows.execute(ask).fetchall() == [answer]
+
+
+def test_an_upsert_cannot_take_a_given_number_back(rows):
+    rows.execute("UPDATE head SET last_ord = 9")
+    rows.execute("UPDATE session SET next_part = 9")
+    with pytest.raises(sqlite3.IntegrityError, match="a row number is never given twice"):
+        rows.execute("INSERT INTO head VALUES (1, 1, 5)"
+                     " ON CONFLICT (session, stream) DO UPDATE SET last_ord = excluded.last_ord")
     with pytest.raises(sqlite3.IntegrityError, match="a part index is never given twice"):
-        rows.execute(*replaced(rows, "session", "n = 1", dict(next_part=2)))
+        rows.execute("INSERT INTO session (id, name, origin, state, started_at, row_policy,"
+                     " app_version, manifest) SELECT id, '', '', '', 0, '', '', '{}' FROM session"
+                     " WHERE n = 1 ON CONFLICT (id) DO UPDATE SET next_part = excluded.next_part")
+
+
+def test_a_second_row_under_a_kept_number_is_refused_aloud_and_not_passed_over(rows):
+    for words in ("INSERT OR IGNORE INTO event", "INSERT INTO event"):
+        with pytest.raises(sqlite3.IntegrityError, match="a kept row is never replaced"):
+            rows.execute(f"{words} (session, stream, ord, body) VALUES (1, 1, 1, 'other')")
+    rows.execute("INSERT INTO event (session, stream, ord, body) VALUES (1, 1, 3, 'next')")
+    rows.execute("INSERT INTO damaged_line VALUES (1, 1, 1, x'00', 1)")
+    rows.execute("INSERT INTO damaged_line VALUES (1, 1, 2, x'00', 1)")
+    for _ in range(2):
+        rows.execute("INSERT INTO removal (session, kind, at, open) VALUES ('d', 'removed', 0, 0)")
+    assert rows.execute("SELECT count(*) FROM removal").fetchone() == (2,)
 
 
 def test_a_state_row_has_a_body_or_points_at_a_kept_row(rows):
@@ -810,6 +891,32 @@ def test_a_drive_lists_one_file_for_a_name(survey):
     with pytest.raises(ValueError, match="same name"):
         make(survey, files=[a_file(size=1), a_file("other.csv"), a_file(size=2)])
     assert survey.sessions() == []
+
+
+def test_a_name_listed_twice_is_settled_only_by_a_change_to_that_name(folder, survey):
+    drive = make(survey, files=[a_file("a.csv", 1), a_file("b.csv", 2), a_file("c.csv", 3)])
+    data = [a_file("a.csv", 1), a_file("b.csv", 2), a_file("a.csv", 4), a_file("c.csv", 3)]
+
+    def listed_twice():
+        with closing(raw(folder)) as db:
+            manifest = json.loads(db.execute("SELECT manifest FROM session").fetchone()[0])
+            manifest["files"] = [file.to_json() for file in data]
+            db.execute("UPDATE session SET manifest = ?", (json.dumps(manifest),))
+
+    a, b, second, c = data
+    new = a_file("new.csv", 5)
+    for change, files in (
+            (lambda: survey.rename(drive.id, "Pier"), (a, b, second, c)),
+            (lambda: survey.attach(drive.id, new), (a, b, second, c, new)),
+            (lambda: survey.attach(drive.id, a_file("b.csv", 6)),
+             (a, a_file("b.csv", 6), second, c)),
+            (lambda: survey.detach(drive.id, "c.csv"), (a, b, second)),
+            (lambda: survey.attach(drive.id, a_file("a.csv", 7)), (a_file("a.csv", 7), b, c)),
+            (lambda: survey.detach(drive.id, "a.csv"), (b, c))):
+        listed_twice()
+        assert survey.session(drive.id).files == tuple(data)
+        assert change().files == files
+        assert survey.session(drive.id).files == files
 
 
 def test_an_id_is_never_given_twice(folder, survey, clock):
