@@ -1,0 +1,13 @@
+{
+  "id": "file-missing",
+  "name": "A bundle without its last file",
+  "backend": "rtl8720",
+  "resolver": "pinned_release",
+  "resolver_params": {
+    "url_sources": {"fixture": "https://raw.githubusercontent.com/example/amebad-fixtures/test"},
+    "assets": [
+      {"name": "km0_boot_all.bin", "source": "fixture", "chip": "rtl8720"},
+      {"name": "km4_boot_all.bin", "source": "fixture", "chip": "rtl8720"}
+    ]
+  }
+}

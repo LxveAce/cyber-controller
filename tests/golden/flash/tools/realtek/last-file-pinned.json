@@ -1,0 +1,20 @@
+{
+  "id": "last-file-pinned",
+  "name": "A bundle with a pin for its last file",
+  "backend": "rtl8720",
+  "resolver": "pinned_release",
+  "resolver_params": {
+    "url_sources": {"fixture": "https://raw.githubusercontent.com/example/amebad-fixtures/test"},
+    "assets": [
+      {"name": "imgtool_flashloader_amebad.bin", "source": "fixture", "chip": "rtl8720"},
+      {"name": "km0_boot_all.bin", "source": "fixture", "chip": "rtl8720"},
+      {"name": "km4_boot_all.bin", "source": "fixture", "chip": "rtl8720"},
+      {
+        "name": "km0_km4_image2.bin",
+        "source": "fixture",
+        "chip": "rtl8720",
+        "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      }
+    ]
+  }
+}

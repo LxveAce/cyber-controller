@@ -1,0 +1,14 @@
+{
+  "id": "not-yet-pinned",
+  "name": "A bundle with no commit yet",
+  "backend": "rtl8720",
+  "resolver": "pinned_release",
+  "resolver_params": {
+    "url_sources": {"fixture": "https://raw.githubusercontent.com/example/amebad-fixtures/<commit>"},
+    "assets": [
+      {"name": "km0_boot_all.bin", "source": "fixture", "chip": "rtl8720"},
+      {"name": "km4_boot_all.bin", "source": "fixture", "chip": "rtl8720"},
+      {"name": "km0_km4_image2.bin", "source": "fixture", "chip": "rtl8720"}
+    ]
+  }
+}
