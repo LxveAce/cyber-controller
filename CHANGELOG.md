@@ -106,6 +106,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - The older Flash page asks before it overwrites a board, following your Safety settings, and it, the Firmware tab and the flash queue name the write mode a profile chooses and flash in that mode.
 - The README lists P4 for Bruce, and C3, P4 and S31 for M5Launcher. Flask is held below version 4. The build and its resource check now choose tool packs by one rule.
 - On Linux and macOS, the app now locks a serial port while it uses it, and says so when another program holds the port. A mission sends only on the connections it opened and checked.
+- The full MIT license notices for the bundled Socket.IO client and SecLists wordlists now come with the app.
 
 ### Fixed
 
@@ -264,6 +265,9 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - When esptool ends a flash or restore with an error before it starts to erase or write, the result now says nothing was written instead of asking you to check the board.
 - When another action holds a board's port, the STOP ALL result says the board may still be transmitting and no longer promises that the stop will be sent.
 - Undo puts a quarantined log back in its place among the logs still there, also after an earlier log was deleted in Library. A log quarantined by an earlier development build, and any log quarantined after it, can come back too late in the list after such a deletion.
+- STOP ALL, or a stop for that board, now cancels a mesh message that has not yet been written to the board, including one waiting for a busy port. The page says which stop came first, and you can send the message again. A message already written to the board is not called back.
+- Ending a drive no longer stops or counts a deep scan started after its own. An adapter whose capture tool failed while starting is checked before it is called free. A paused USB Wi-Fi reader is retried only while both power readings are fresh. A deep scan asked for while the last one is still finishing says so. A USB retry called off before its sweep no longer uses up one of the recording's retries.
+- Resuming a drive after deleting or quarantining one of its parts no longer reuses that part's number, so Undo can still put a quarantined part back. Each new part is checked against its saved file, and only its own observations are offered for upload. Parts removed before this version are not covered.
 
 ### Removed
 
