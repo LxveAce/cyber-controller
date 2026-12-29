@@ -330,49 +330,156 @@ def test_a_service_that_skips_a_file_is_not_named_for_it(tmp_path):
     assert queue.wait_idle(5)
 
 
-@pytest.mark.parametrize("since", ["nothing", "STOP ALL", "switched off", "never asked"])
-def test_an_offer_does_not_wait_for_a_settings_write(tmp_path, since):
-    view = settings(auto_upload=since != "switched off")
-    held, let_go = threading.Event(), threading.Event()
+class Writer:
+    """Somebody who takes a lock when told, the one of the settings if no other is named, and
+    holds it until let go."""
 
-    def writing():
-        with app_settings._WRITE_LOCK:
-            held.set()
-            let_go.wait(30)
+    def __init__(self, lock=app_settings._WRITE_LOCK):
+        self.lock, self.held, self.let_go = lock, threading.Event(), threading.Event()
+        self.thread = threading.Thread(target=self._hold)
+
+    def _hold(self):
+        with self.lock:
+            self.held.set()
+            self.let_go.wait(30)
+
+    def start(self):
+        self.thread.start()
+        assert self.held.wait(10)
+
+    def end(self):
+        self.let_go.set()
+        if self.thread.ident:
+            self.thread.join()
+
+
+def answered(offer):
+    """What *offer* gives the thread that asks, or a failure when it never comes back."""
+    answers = []
+    asking = threading.Thread(target=lambda: answers.append(offer()), daemon=True)
+    asking.start()
+    asking.join(10)
+    assert answers, "no answer while somebody else holds the offer up"
+    return answers[0]
+
+
+def filled(answer, field="mode"):
+    """An answer given early, once the offer behind it is through."""
+    for _ in range(500):
+        if field in answer:
+            break
+        time.sleep(0.02)
+    return answer
+
+
+def switched_on():
+    """The settings with the switch on, read under their lock as the app reads them."""
+    view = settings(auto_upload=True)
 
     def load():
         with app_settings._WRITE_LOCK:
             return view()
+    return load
 
-    service = Service(*[(200, {"success": True, "ok": True})] * 2)
-    queue = queue_for(tmp_path, service, load=load)
-    writer = threading.Thread(target=writing)
-    writer.start()
-    answers = []
-    offer = threading.Thread(target=lambda: answers.append(queue.offer(
-        [survey(tmp_path)], asked_at=-1 if since == "never asked" else None)))
+
+def test_a_stop_that_keeps_the_files_asks_the_queue_nothing(tmp_path, monkeypatch):
+    touched, begun, start = [], [], threading.Thread.start
+
+    def load():
+        touched.append("settings")
+        return {"uploads": {"auto_upload": True}}
+
+    def files():
+        touched.append("files")
+        yield survey(tmp_path)
+
+    def starting(thread):
+        begun.append(thread.name)
+        start(thread)
+
+    queue = queue_for(tmp_path, Service(), load=load)
+    monkeypatch.setattr(threading.Thread, "start", starting)
+    holders = Writer(), Writer(queue._lock)
     try:
-        assert held.wait(10)
-        offer.start()
-        offer.join(10)
-        assert answers and answers[0]["said"] == (
-            Q.KEPT_HERE if since == "never asked" else
-            "The settings are in use. If uploads are on, the files are queued once they are free.")
+        for holder in holders:
+            holder.start()
+        answer = answered(lambda: queue.offer(files(), asked_at=-1))
+    finally:
+        for holder in holders:
+            holder.end()
+    assert answer == {"queued": 0, "skipped": [],
+                      "said": "Saved on this computer. Nothing was queued."}
+    assert touched == [] and "upload-offer" not in begun
+
+
+@pytest.mark.parametrize("holds", ["the settings", "the queue", "the files"])
+def test_a_stop_that_uploads_is_answered_whatever_holds_the_offer_up(tmp_path, holds):
+    service = Service((200, {"success": True, "ok": True}))
+    queue = queue_for(tmp_path, service, load=switched_on())
+    holder = Writer({"the settings": app_settings._WRITE_LOCK, "the queue": queue._lock}.get(
+        holds, threading.Lock()))
+
+    def files():
+        if holds == "the files":
+            holder.let_go.wait(30)
+        yield survey(tmp_path)
+
+    holder.start()
+    try:
+        answer = answered(lambda: queue.offer(files()))
+        assert answer == {"queued": 0, "skipped": [], "said": (
+            "The drive is saved. Its files are still being made ready. They are queued when that "
+            "is done, if uploads are on.")}
+    finally:
+        holder.end()
+    assert filled(answer)["said"] == "Queued 1 file for WiGLE and WDG Wars."
+    assert queue.wait_idle(5) and len(service.asked) == 2
+
+
+def test_a_stop_that_uploads_waits_half_a_second_once(tmp_path):
+    queue = queue_for(tmp_path, Service((200, {"success": True, "ok": True})), load=switched_on())
+    holder, file, best, answers = Writer(queue._lock), survey(tmp_path), math.inf, []
+
+    def timed():
+        began = time.monotonic()
+        answers.append(queue.offer([file]))
+        return time.monotonic() - began
+
+    holder.start()
+    try:
+        for _ in range(4):
+            best = min(best, answered(timed))
+    finally:
+        holder.end()
+    # The best of four, so that a busy machine does not decide.
+    assert 0.4 < best < 1
+    assert all("mode" in filled(answer) for answer in answers) and queue.wait_idle(5)
+
+
+@pytest.mark.parametrize("since, said", [
+    ("STOP ALL", "STOP ALL came first. Nothing was queued."),
+    ("switched off", "Saved on this computer. Nothing was queued."),
+])
+def test_an_offer_made_later_goes_by_what_came_since(tmp_path, since, said):
+    service, view = Service(), {"uploads": {"auto_upload": True}}
+
+    def load():
+        with app_settings._WRITE_LOCK:
+            return view
+
+    queue, writer = queue_for(tmp_path, service, load=load), Writer()
+    writer.start()
+    try:
+        answer = answered(lambda: queue.offer([survey(tmp_path)]))
+        assert answer["said"] == Q.LATER
         if since == "STOP ALL":
             queue.cancel_all()
+        else:
+            view = {}
     finally:
-        let_go.set()
-        writer.join()
-        offer.join()
-    said = {"nothing": "Queued 1 file for WiGLE and WDG Wars.",
-            "STOP ALL": "STOP ALL came first. Nothing was queued."}.get(since, Q.KEPT_HERE)
-    for _ in range(500):
-        if "mode" in answers[0]:
-            break
-        time.sleep(0.02)
-    assert answers[0]["said"] == said
-    assert queue.wait_idle(5)
-    assert len(service.asked) == (2 if since == "nothing" else 0)
+        writer.end()
+    assert filled(answer)["said"] == said
+    assert queue.wait_idle(5) and service.asked == []
 
 
 def test_a_reader_of_the_settings_does_not_put_an_offer_off(tmp_path):
@@ -391,28 +498,6 @@ def test_a_reader_of_the_settings_does_not_put_an_offer_off(tmp_path):
     assert queue.offer([survey(tmp_path)])["said"] == "Queued 1 file for WiGLE and WDG Wars."
     reader.join()
     assert queue.wait_idle(5)
-
-
-class Writer:
-    """A write of the settings that takes the lock when told and holds it until let go."""
-
-    def __init__(self):
-        self.held, self.let_go = threading.Event(), threading.Event()
-        self.thread = threading.Thread(target=self._hold)
-
-    def _hold(self):
-        with app_settings._WRITE_LOCK:
-            self.held.set()
-            self.let_go.wait(30)
-
-    def start(self):
-        self.thread.start()
-        assert self.held.wait(10)
-
-    def end(self):
-        self.let_go.set()
-        if self.thread.ident:
-            self.thread.join()
 
 
 @pytest.mark.parametrize("read", [1, 2, 3])
@@ -445,35 +530,8 @@ def test_a_write_that_begins_during_an_offer_does_not_hold_it_up(tmp_path, monke
     assert queue.wait_idle(5)
 
 
-def test_a_settings_write_costs_a_stop_half_a_second(tmp_path):
-    def load():
-        with app_settings._WRITE_LOCK:
-            return {}
-
-    queue, best = queue_for(tmp_path, Service(), load=load), math.inf
-    for _ in range(4):
-        writer = Writer()
-        writer.start()
-        try:
-            began = time.monotonic()
-            assert queue.offer([])["said"] == Q.LATER
-            best = min(best, time.monotonic() - began)
-        finally:
-            writer.end()
-    # The best of four, so that a busy machine does not decide.
-    assert 0.4 < best < 1
-
-
-def test_an_offer_with_much_to_prepare_is_waited_for_when_no_write_is_in_the_way(tmp_path):
-    queue = queue_for(tmp_path, Service((200, {"success": True, "ok": True})),
-                      load=settings(auto_upload=True))
-
-    def files():
-        time.sleep(1.2)
-        yield survey(tmp_path)
-
-    assert queue.offer(files())["said"] == "Queued 1 file for WiGLE and WDG Wars."
-    assert queue.wait_idle(5)
+def test_what_goes_wrong_in_an_offer_in_time_is_raised(tmp_path):
+    queue = queue_for(tmp_path, Service(), load=settings(auto_upload=True))
 
     def broken():
         raise OSError("private place")
@@ -494,9 +552,8 @@ def test_the_audit_entry_of_an_offer_knows_who_asked(tmp_path):
     assert queue.wait_idle(5)
 
 
-def test_what_goes_wrong_in_an_offer_made_later_is_said(tmp_path, monkeypatch):
+def test_what_goes_wrong_in_an_offer_made_later_is_said(tmp_path):
     queue = queue_for(tmp_path, Service(), load=settings(auto_upload=True))
-    monkeypatch.setattr(keys, "free", lambda: False)
     answered = threading.Event()
 
     def files():

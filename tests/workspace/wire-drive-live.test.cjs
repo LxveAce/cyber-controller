@@ -115,6 +115,7 @@ test("with the switch on, Drive names the services and says what an ended drive 
   const stop = page.getByRole("button", {name: "Stop, save and upload", exact: true});
   const halt = page.getByRole("button", {name: "End drive locally", exact: true});
   const quiet = {click: () => page.keyboard.press("Shift+F5")};
+  const notice = words => page.getByText(words, {exact: true});
   for (const end of [stop, halt, quiet]) {
     await page.reload();
     await page.getByText(/USB-A is ready/).waitFor();
@@ -128,8 +129,16 @@ test("with the switch on, Drive names the services and says what an ended drive 
     await end.click();
     await page.getByText(/1 saved row/).waitFor();
     await page.getByText(/USB-A is ready/).waitFor();
-    const said = page.getByText("Queued 1 file for WiGLE and Wardrift.", {exact: true});
-    assert.equal(await said.count(), end === stop ? 1 : 0);
+    if (end === stop) {
+      await notice("The drive is saved. Its files are still being made ready. They are queued " +
+        "when that is done, if uploads are on.").waitFor();
+      assert.equal(await tell("queued"), true);
+      await page.getByRole("button", {name: "Refresh drive", exact: true}).click();
+      await notice("Queued 1 file for WiGLE and Wardrift.").waitFor();
+      await page.getByText(/USB-A is ready/).waitFor();
+    }
+    if (end === quiet) await notice("Saved on this computer. Nothing was queued.").waitFor();
+    assert.equal(await notice("Queued 1 file for WiGLE and Wardrift.").count(), end === stop ? 1 : 0);
   }
   const ended = invokes.filter(entry =>
     ["drive.finishUpload", "drive.finish", "drive.halt"].includes(entry.id));

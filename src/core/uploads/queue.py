@@ -57,9 +57,10 @@ SHARING_NOTES = (
 NO_KEY = "No service has a usable key"
 KEPT_HERE = "Saved on this computer. Nothing was queued."
 STOPPED_FIRST = "STOP ALL came first. Nothing was queued."
-LATER = "The settings are in use. If uploads are on, the files are queued once they are free."
+LATER = ("The drive is saved. Its files are still being made ready. They are queued when that is "
+         "done, if uploads are on.")
 UNREADY = "Upload preparation failed."
-#: Seconds a stop waits before it asks whether somebody else holds the settings.
+#: Seconds a stop that uploads waits for its offer, once, whatever holds the offer up.
 PATIENCE = 0.5
 
 
@@ -275,12 +276,14 @@ class UploadQueue:
         *asked_at* is what :meth:`admit` gave when the work that finished the files was asked
         for. When STOP ALL came since, nothing is queued. Without it, the offer is admitted now.
 
-        A drive ends inside this call, and the switch and the keys are read many times under the
-        settings lock. So another thread makes the offer, and a write of the settings costs the
-        caller half a second, whenever it begins. The answer then says that the files come later,
-        and is filled in when they did."""
+        A drive ends inside this call, and an offer can be held up by the settings, by this
+        queue or by its files. So another thread makes the offer and the caller waits for it
+        once. The answer then says that the files come later, and is filled in when they did.
+        A stop that keeps the files here has nothing to wait for."""
         if asked_at is None:
             asked_at = self.admit()
+        if asked_at < 0:
+            return {"queued": 0, "skipped": [], "said": KEPT_HERE}
         offer = Future()
 
         def make():
@@ -292,12 +295,11 @@ class UploadQueue:
         # The audit entry names the request that asked.
         threading.Thread(target=copy_context().run, args=(make,), name="upload-offer",
                          daemon=True).start()
-        while not wait([offer], PATIENCE).done:
-            if not keys.free():
-                answer = {"queued": 0, "skipped": [], "said": self._held(asked_at) or LATER}
-                offer.add_done_callback(lambda made: answer.update(_afterwards(made)))
-                return answer
-        return offer.result()
+        if wait([offer], PATIENCE).done:
+            return offer.result()
+        answer = {"queued": 0, "skipped": [], "said": self._held(asked_at) or LATER}
+        offer.add_done_callback(lambda made: answer.update(_afterwards(made)))
+        return answer
 
     def _offer(self, files, imported: bool, asked_at: int) -> dict:
         on = automatic(self._settings())
@@ -315,8 +317,6 @@ class UploadQueue:
 
     def _held(self, asked_at: int) -> str:
         """Why nothing asked for at *asked_at* is queued, or "" while it still may be."""
-        if asked_at < 0:
-            return KEPT_HERE
         return STOPPED_FIRST if asked_at != self._stops else ""
 
     def _said(self, files: list[UploadFile], ready: list[str], answer: dict) -> str:

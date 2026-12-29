@@ -104,8 +104,11 @@ def bind(services):
         position = _position(state)
         if not record:
             saved = [row for row in call.document.table.rows if row["state"] == "stopped"]
+            ended = recorder._uploads
+            said = ended.result.get("said", "") if (
+                ended and ended.session_id in call.document.objects) else ""
             return dict(kind="driveStatus", record="", state="stopped", saved=saved,
-                        position=position)
+                        position=position, said=said)
         if record not in call.document.objects:
             abort(403, "Open Drive without a saved session to follow this recording.")
         cursor = call.request["cursor"] if call.request["record"] == record else 0

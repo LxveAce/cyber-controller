@@ -152,14 +152,6 @@ def _guard() -> Place:
     return "locked" if physical_key.is_configured() else "open"
 
 
-def free() -> bool:
-    """Whether nobody holds the settings now, so that a key can be read without a wait."""
-    if not settings._WRITE_LOCK.acquire(blocking=False):
-        return False
-    settings._WRITE_LOCK.release()
-    return True
-
-
 def kept(service: str) -> Held:
     return _look(service)[0]
 

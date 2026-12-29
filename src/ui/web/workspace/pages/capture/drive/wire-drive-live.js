@@ -178,6 +178,7 @@ WorkspaceRoutes.registerExtension("drive", "wire-drive-live", (root, context) =>
       if (data.saved.some(row => row.id === pick)) records.value = pick;
       records.onchange();
       status.textContent = "Drive stopped.";
+      if (data.said) notice.textContent = said = data.said;
       if (last && records.value === last) {
         run("drive.summary").then(() => {
           if (!life.signal.aborted && !recording && !starting) run("drive.preflight");

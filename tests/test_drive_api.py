@@ -76,7 +76,7 @@ def uploads(tmp_path):
     queue.close()
 
 
-def test_record_live_resume_and_browse(uploads, drive):
+def test_record_live_resume_and_browse(uploads, drive, monkeypatch):
     client, ctx, services = drive
     assert client.get("/api/drive/preflight?sources=boards").json["ok"]
     url = _record(client, ctx.hub)
@@ -106,6 +106,9 @@ def test_record_live_resume_and_browse(uploads, drive):
     comparison = client.get("/api/drive/compare", query_string={"a": saved["id"], "b": saved["id"]})
     assert comparison.json["bands"][0]["shared"] == 1
     assert client.post(url + "/resume", json={}).json["id"] == saved["id"]
+    # Only a stop that may upload asks the queue, which then names its mode.
+    ctx.local_only, ctx.vault = True, lambda: None
+    monkeypatch.setattr(gate_api, "allows_operator", lambda vault: True)
     assert client.post(url + "/stop", json={"keep": True}).json["state"] == "stopped"
     assert client.get("/api/drive/state").json["uploads"]["mode"] == uploads.state()["mode"] == "manual"
     assert client.delete(url, json={"confirm": True}).status_code == 200
