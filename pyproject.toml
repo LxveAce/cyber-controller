@@ -33,7 +33,7 @@ dependencies = [
     # dialog and the unlock dialog everywhere but on Windows, which draws both itself; the desktop
     # window's system-webview shell (pywebview) and the QtWebEngine fallback stay optional
     # (`[desktop]` / `[qtweb]`), since a headless `--ui web` box needs neither.
-    "flask>=3.0",
+    "flask>=3.0,<4",
     "flask-socketio>=5.3",
     "PyQt5>=5.15; sys_platform != 'win32'",
     "pyserial>=3.5",
@@ -61,15 +61,15 @@ dependencies = [
 
 [project.optional-dependencies]
 radio = ["bleak>=0.22", "pyusb>=1.2"]
-web = ["flask>=3.0", "flask-socketio>=5.3"]
+web = ["flask>=3.0,<4", "flask-socketio>=5.3"]
 # Linux pywebview needs an explicit renderer. Keep one Qt binding (Qt5) across the launcher,
 # pywebview and the direct Qt shell; installing plain pywebview supplies neither Linux backend.
-desktop = ["flask>=3.0", "flask-socketio>=5.3", "pywebview>=5.0", "PyQtWebEngine>=5.15; sys_platform=='linux'", "QtPy>=2.4; sys_platform=='linux'", "pythonnet>=3.0; sys_platform=='win32'"]
+desktop = ["flask>=3.0,<4", "flask-socketio>=5.3", "pywebview>=5.0", "PyQtWebEngine>=5.15; sys_platform=='linux'", "QtPy>=2.4; sys_platform=='linux'", "pythonnet>=3.0; sys_platform=='win32'"]
 # On Windows, PyQt5 5.15.12 over the PyQt5-Qt5 5.15.2 runtime fails when the first application object
 # is made: a crash, or an error box that blocks a process with no console. PyQtWebEngine 5.15.8
 # arrived in the same failing install and is held with it; it was not tested apart.
-qtweb = ["flask>=3.0", "flask-socketio>=5.3", "PyQtWebEngine>=5.15", "PyQtWebEngine<5.15.8; sys_platform=='win32'", "PyQt5<5.15.12; sys_platform=='win32'"]
-full = ["flask>=3.0", "flask-socketio>=5.3", "pywebview>=5.0", "PyQtWebEngine>=5.15", "PyQtWebEngine<5.15.8; sys_platform=='win32'", "PyQt5<5.15.12; sys_platform=='win32'", "QtPy>=2.4; sys_platform=='linux'", "pythonnet>=3.0; sys_platform=='win32'"]
+qtweb = ["flask>=3.0,<4", "flask-socketio>=5.3", "PyQtWebEngine>=5.15", "PyQtWebEngine<5.15.8; sys_platform=='win32'", "PyQt5<5.15.12; sys_platform=='win32'"]
+full = ["flask>=3.0,<4", "flask-socketio>=5.3", "pywebview>=5.0", "PyQtWebEngine>=5.15", "PyQtWebEngine<5.15.8; sys_platform=='win32'", "PyQt5<5.15.12; sys_platform=='win32'", "QtPy>=2.4; sys_platform=='linux'", "pythonnet>=3.0; sys_platform=='win32'"]
 # pyinstaller is a TEST/build tool, not a runtime dependency: the frozen-resource checker tests
 # (tests/test_verify_frozen_app_resources.py, tests/test_gen_frozen_resource_manifest.py) build small
 # owned CArchive fixtures via PyInstaller.archive.writers.CArchiveWriter. Without it, `pip install
