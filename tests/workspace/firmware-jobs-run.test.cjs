@@ -53,7 +53,8 @@ function jobs(overrides = {}) {
     variants: [{name: "panel.bin"}]});
   choose("Build", "panel.bin");
   const click = name => button(root, name).listeners.click[0]();
-  const refresh = (documentId = context.documentId) => panel.update({...context, documentId, revision: 2});
+  let revision = context.revision;
+  const refresh = (documentId = context.documentId) => panel.update({...context, documentId, revision: ++revision});
   return {choose, requests, result, click, field, refresh, panel};
 }
 
@@ -128,6 +129,23 @@ for (const when of ["before", "during"]) {
     assert.match(page.field("Boards and firmware").textContent, /could not be read/);
   });
 }
+
+test("a deferred board reload waits for the newest job list when the page refreshes twice", async () => {
+  const answer = Promise.withResolvers();
+  const reads = [];
+  const page = jobs({attempt: () => answer.promise, invoke(id) { reads.push(id); return {}; }});
+  const review = page.click("Backup · WRITES");
+  page.refresh();
+  page.result({ports: [], observed_at: 1});
+  await Promise.resolve();
+  page.refresh();
+  answer.resolve(started);
+  await review;
+  assert.deepEqual(reads, []);
+  page.result({ports: [], observed_at: 2});
+  await Promise.resolve();
+  assert.deepEqual(reads, ["firmware-jobs.look"]);
+});
 
 test("a superseded read cannot unlock a newer review", async () => {
   const read = Promise.withResolvers();

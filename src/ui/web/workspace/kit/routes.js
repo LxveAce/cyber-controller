@@ -775,7 +775,8 @@
         } catch (error) {
           if (!signal.aborted && !again && last === before) {
             if (error.denied && last) {
-              last = {instance: last.instance, revision: last.revision, operator: false};
+              // A viewer can sign back in at this revision with operator set to false.
+              last = {instance: last.instance, revision: last.revision, operator: null};
             }
             failed("Status read failed (" + error.message + ").", error.denied, last);
           }

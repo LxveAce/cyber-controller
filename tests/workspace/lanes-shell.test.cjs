@@ -162,13 +162,34 @@ test("a denied status read clears the dock immediately, but a temporary failure 
     await page.frame.refreshStatus();
     assert.deepEqual(failures.at(-1), ["Status read failed (HTTP " + denied + ").", true]);
     assert.equal(dock.jobs, undefined);
-    assert.equal(dock.operator, false);
+    assert.equal(dock.operator, null);
     assert.equal(dock.instance, reading.instance);
     assert.equal(dock.revision, reading.revision);
     code = 200;
     await page.frame.refreshStatus();
     assert.equal(dock.jobs.value[0].label, "Backup");
   }
+});
+
+test("a viewer signing back in at the same revision gets the Log access message", async () => {
+  const first = Promise.withResolvers();
+  const restricted = {value: null, at: null, unknown_because: "Local operator access required."};
+  const viewer = {...status(), operator: false, log: restricted, alerts: restricted};
+  let dock, code = 200;
+  const page = await shell({route: {slug: "firmware", stage: "devices"}, capabilities: {},
+    readStatus: () => Response.json(code === 200 ? viewer : {}, {status: code}),
+    statusFailed(reason, denied) { assert.equal(denied, true); },
+    dockStatus(next) { dock = next; first.resolve(); }});
+  await first.promise;
+  assert.deepEqual(dock.log, restricted);
+  code = 401;
+  await page.frame.refreshStatus();
+  assert.equal(dock.log, undefined);
+  code = 200;
+  await page.frame.refreshStatus();
+  assert.deepEqual(dock.log, restricted);
+  assert.deepEqual(dock.alerts, restricted);
+  assert.equal(dock.operator, false);
 });
 
 test("a map read of another command does not cancel one already asked", async () => {
