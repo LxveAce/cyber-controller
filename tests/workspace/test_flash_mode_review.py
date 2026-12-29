@@ -7,10 +7,14 @@ from unittest.mock import patch
 import pytest
 from conftest import PROFILES_DIR
 
+from src.core import flash_core
+from src.core.flash_engine import FlashEngine
 from tests.workspace.test_wire_firmware_run import (
     MARAUDER,
+    Engine,
     ask,
     changed_at_the_route,
+    completion,
     desktop,
     finished,
     run,
@@ -37,13 +41,13 @@ def profile(desk, tmp_path):
     return write
 
 
-def flash(desk, name=MARAUDER, mode=""):
+def flash(desk, name=MARAUDER, mode="", backup=False):
     return ask(desk, run.FLASH, port="USB-A", profile=name, variant="", mode=mode,
-               preBackup=False, unproven=False)
+               preBackup=backup, unproven=False)
 
 
-def written(mode):
-    return [("flash", "USB-A", MARAUDER, "", mode, False)]
+def written(mode, backup=False):
+    return [("flash", "USB-A", MARAUDER, "", mode, backup)]
 
 
 def review_of(post):
@@ -71,18 +75,19 @@ def test_a_mode_changed_after_the_review_starts_nothing_and_is_asked_again(desk,
     assert finished(desk) == written("full")
 
 
+@pytest.mark.parametrize("backup", [False, True], ids=["no backup", "backup first"])
 @pytest.mark.parametrize("reviewed, later", [("app", "full"), ("full", "app")])
 def test_a_mode_changed_after_the_last_check_is_written_as_reviewed(desk, profile, reviewed,
-                                                                    later):
+                                                                    later, backup):
     profile(flash_mode=reviewed)
-    post = flash(desk)
+    post = flash(desk, backup=backup)
     review = review_of(post)
 
     changed_at_the_route(desk, "api_flash", lambda: profile(flash_mode=later))
     started = post(review["decision"])
 
     assert started.status_code == 200, started.json
-    assert finished(desk) == written(reviewed)
+    assert finished(desk) == written(reviewed, backup)
 
 
 @pytest.mark.parametrize("changes, mode", [({"flash_mode": "app"}, "app"),
@@ -154,3 +159,85 @@ def test_a_firmware_whose_tool_takes_no_mode_is_reviewed_and_sent_without_one(de
         assert post(review["decision"]).status_code == 200
     assert "mode" not in sent.call_args.args[2]
     assert finished(desk) == []
+
+
+@pytest.fixture
+def writes(desk):
+    """The engine's own flash of a file on this computer, with the board's answer and the write
+    stood in for. Holds the esptool options of each write."""
+    made = []
+
+    def write(_self, _port, _chip, _path, _on_line, **how):
+        made.append(how["extra_args"])
+        return 0
+    with patch.object(Engine, "flash_outcome", FlashEngine.flash_outcome), \
+            patch.object(flash_core, "read_board", lambda *_: flash_core.Board("esp32", 4)), \
+            patch.object(flash_core.CustomLocalProfile, "flash_local", write):
+        yield made
+
+
+def ending(desk):
+    (last,) = [payload for name, payload in desk.events
+               if name == "flash_progress" and payload.get("done")]
+    return last
+
+
+ERASES = [{}, {"erase_first": True}, {"extra_args": ["--erase-all"]}]
+
+
+@pytest.mark.parametrize("erase", ERASES, ids=["no erase", "erase_first", "erase option"])
+@pytest.mark.parametrize("asked, of_file", [("", "app"), ("app", "full")])
+def test_a_file_of_ones_own_reviewed_as_app_only_never_replaces_the_boot_files(
+        desk, profile, writes, tmp_path, erase, asked, of_file):
+    """The file a profile names is written whole from the start of the flash, over the boot files
+    App only says it leaves."""
+    image = tmp_path / "mine.bin"
+    image.write_bytes(b"\xe9" + bytes(63))
+    profile(local_path=str(image), flash_mode=of_file, **erase)
+    post = flash(desk, mode=asked)
+    review = review_of(post)
+    assert run.MODES["app"] in review["consequences"]
+
+    with completion(desk):
+        assert post(review["decision"]).status_code == 200
+
+    assert writes == []
+    last = ending(desk)
+    assert (last["success"], last["wrote"], last["try_mode"]) == (False, False, "full")
+    assert last["message"].startswith("Nothing was written.")
+    assert ("erased first" if erase else "Flash it in full.") in last["message"]
+
+
+def test_a_file_named_after_the_last_check_is_not_written_for_a_review_of_app_only(
+        desk, profile, writes, tmp_path):
+    image = tmp_path / "mine.bin"
+    image.write_bytes(b"\xe9" + bytes(63))
+    profile(flash_mode="app")
+    post = flash(desk)
+    review = review_of(post)
+
+    changed_at_the_route(desk, "api_flash", lambda: profile(
+        flash_mode="app", local_path=str(image), erase_first=True))
+    with completion(desk):
+        assert post(review["decision"]).status_code == 200
+
+    assert writes == [] and ending(desk)["wrote"] is False
+
+
+@pytest.mark.parametrize("erase, options", zip(ERASES, [None, ["--erase-all"], ["--erase-all"]]),
+                         ids=["no erase", "erase_first", "erase option"])
+@pytest.mark.parametrize("asked, of_file", [("", "full"), ("full", "app")])
+def test_a_file_of_ones_own_is_written_and_erases_when_reviewed_as_full(
+        desk, profile, writes, tmp_path, erase, options, asked, of_file):
+    image = tmp_path / "mine.bin"
+    image.write_bytes(b"\xe9" + bytes(63))
+    profile(local_path=str(image), flash_mode=of_file, **erase)
+    post = flash(desk, mode=asked)
+    review = review_of(post)
+    assert "may replace boot files and erase settings and user data" in review["consequences"]
+
+    with completion(desk):
+        assert post(review["decision"]).status_code == 200
+
+    assert writes == [options]
+    assert ending(desk)["success"] is True

@@ -1722,23 +1722,12 @@ class FlashEngine:
         #: What every exit before the write answers with: the flash failed, nothing was written.
         unwritten = FlashOutcome(False, wrote=False, chip=chip)
 
-        # A local merged image can also boot-loop on a smaller board. Apply the same size check
-        # as for downloads.
-        if profile.local_path:
-            options = self._write_options(profile, on_line)
-            custom = flash_core.get_profile("custom")
-            image = self._merged_image(
-                getattr(custom, "image_model", None), profile.local_path, chip)
-            return self._flash_with_size_warning(
-                image, on_line, progress,
-                lambda capture, mark: custom.flash_local(
-                    port, chip, profile.local_path, capture, baud=profile.baud,
-                    extra_args=options or None, mark=mark),
-                flash_mb=flash_mb, chip=chip, files=(profile.local_path,),
-            )
-
         core_id = profile.core_id if profile.core_id in flash_core.PROFILES else "custom"
-        if core_id == "custom":
+        if profile.local_path:
+            # Written whole from the start of the flash whatever firmware names it, so it has no
+            # app alone either.
+            core_id = "custom"
+        elif core_id == "custom":
             on_line("[error] no flash-core profile for this firmware and no local .bin provided")
             return unwritten
         core = flash_core.get_profile(core_id)
@@ -1750,6 +1739,21 @@ class FlashEngine:
                 try_mode="full" if core.has_boot_chain(chip) else "")
         if mode == "app" and core.image_model == flash_core.IMAGE_MERGED:
             return self._refused(progress, _NO_APP_ALONE, chip=chip, try_mode="full")
+
+        # A local merged image can also boot-loop on a smaller board. Apply the same size check
+        # as for downloads.
+        if profile.local_path:
+            options = self._write_options(profile, on_line)
+            image = self._merged_image(
+                getattr(core, "image_model", None), profile.local_path, chip)
+            return self._flash_with_size_warning(
+                image, on_line, progress,
+                lambda capture, mark: core.flash_local(
+                    port, chip, profile.local_path, capture, baud=profile.baud,
+                    extra_args=options or None, mark=mark),
+                flash_mb=flash_mb, chip=chip, files=(profile.local_path,),
+            )
+
         if mode == "full" and not core.has_boot_chain(chip):
             return self._refused(progress, _no_full_flash(chip), chip=chip, mode="full",
                                  try_mode="app")
