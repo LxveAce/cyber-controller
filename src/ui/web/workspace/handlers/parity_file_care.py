@@ -135,7 +135,7 @@ def _logs(session, held=()):
             ahead = set(marks[:index])
             for other, prior in missing.items():
                 # A held log came first unless its receipt puts this entry before it.
-                earlier = prior < index if isinstance(prior, int) else marks[index] not in prior
+                earlier = prior <= index if isinstance(prior, int) else marks[index] not in prior
                 if earlier:
                     ahead.add(other)
             yield Log(group, item, tuple(sorted(ahead)))

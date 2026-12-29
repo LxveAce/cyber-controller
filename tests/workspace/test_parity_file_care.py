@@ -546,27 +546,43 @@ def test_recorded_part_follows_an_earlier_part_without_a_digest(tmp_path):
     assert store.load(session.id).parts == (first, second)
 
 
-@pytest.mark.parametrize("position", [0, 1, 9])
-def test_older_receipt_restores_by_number(three_logs, position):
-    store, session = three_logs
-    first, second, last = session.files
-    key = session.id
-    data = store.read_file(key, "originals", second.name)
-    raw = json.dumps([key, "originals", second.to_json(), position], sort_keys=True).encode()
+def hold_with_older_receipt(store, key, item, position):
+    data = store.read_file(key, "originals", item.name)
+    raw = json.dumps([key, "originals", item.to_json(), position], sort_keys=True).encode()
     ref = sha256(raw).hexdigest()
     vault = store.session_dir(key) / "quarantine"
     vault.mkdir()
     (vault / (ref + ".json")).write_bytes(raw)
     (vault / (ref + ".log")).write_bytes(data)
-    store.delete_file(key, "originals", second.name, confirm=True)
+    store.delete_file(key, "originals", item.name, confirm=True)
+    return ref, data
+
+
+@pytest.mark.parametrize("position", [0, 1, 9])
+def test_older_receipt_restores_by_number(three_logs, position):
+    store, session = three_logs
+    first, second, last = session.files
+    key = session.id
+    ref, data = hold_with_older_receipt(store, key, second, position)
 
     choice, = log_choices(store, key, last.name)
-    assert (file_mark(second) in choice.log.ahead) == (position < 1)
+    assert (file_mark(second) in choice.log.ahead) == (position <= 1)
     assert change(store, key, second.name, UNDO) == ref
     expected = [first, last]
     expected.insert(position, second)
     assert store.load(key).files == tuple(expected)
     assert store.read_file(key, "originals", second.name) == data
+
+
+def test_older_receipt_precedes_the_log_that_took_its_place(three_logs):
+    store, session = three_logs
+    key = session.id
+    _, second, last = session.files
+    hold_with_older_receipt(store, key, second, 1)
+    change(store, key, last.name, HOLD)
+    change(store, key, second.name, UNDO)
+    change(store, key, last.name, UNDO)
+    assert store.load(key).files == session.files
 
 
 @pytest.mark.parametrize("count", [2_000, 16_000])
