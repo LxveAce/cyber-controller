@@ -174,7 +174,7 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
       [BUILDS]: {profile: firmware.value},
       [FLASH]: {port, profile: firmware.value, variant: build.value, mode: mode.value,
         preBackup: preBackup.checked, unproven: row?.why === "not shown" && unproven.checked},
-      [UPDATE]: {port, variant: builds?.profile === choices?.update ? build.value : "",
+      [UPDATE]: {port, variant: !buildLine.hidden && builds?.profile === choices?.update ? build.value : "",
         reading: readings.get(chosenBoard()?.id)?.reading || ""},
       [FILE]: {port, name: file.value},
       [RESTORE]: {port, name: backup.value}
@@ -264,12 +264,13 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
     for (const [id, control] of [[LOOK, reload], [CHIP, detect], [VERSION, read],
       [BUILDS, lookup], ...buttons]) {
       const reason = why(id);
-      control.disabled = !!reason;
+      const hidden = !!control.closest("[hidden]");
+      control.disabled = hidden || !!reason;
       if (id === BACKUP && pending !== LOOK) label.disabled = !!reason;
       control.title = reason;
-      if (reason) delete context.requests[id];
+      if (control.disabled) delete context.requests[id];
       else context.requests[id] = id === LOOK ? {} : request(id);
-      if (reason && !control.hidden && !control.closest("[hidden]") && !pending) {
+      if (reason && !hidden && !pending) {
         add(reasons, "li", control.textContent.split(" · ")[0] + ": " + reason);
       }
     }
