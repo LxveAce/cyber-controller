@@ -105,12 +105,6 @@ class _Handle:
     def __init__(self, *_, **__) -> None:
         raise TypeError(f"a {type(self).__name__} is only made by the step before it")
 
-    @classmethod
-    def _of(cls, **values: object) -> Self:
-        made = object.__new__(cls)
-        made.__dict__.update(values)
-        return made
-
 
 @dataclass(frozen=True, init=False)
 class Staged(_Handle):
@@ -142,7 +136,9 @@ class Verified(_Handle):
                 or name != "parts" and result.notes != () for name, result in results.items()):
             raise ValueError("each check has one result, and every one agrees")
         _check_notes(results["parts"].notes)
-        return cls._of(staged=staged, mark=before, notes=results["parts"].notes)
+        made = object.__new__(cls)
+        vars(made).update(staged=staged, mark=before, notes=results["parts"].notes)
+        return made
 
 
 def _sources() -> dict[str, Stream | Table]:
@@ -206,10 +202,11 @@ def _check_receipt(receipt: Receipt) -> Receipt:
     _check_differences(receipt.differences, len(receipt.files))
     _check_notes(receipt.notes)
     refused, unchecked = receipt.state == "refused", receipt.checked_at is None
+    pending = any(one.file == "pending" for one in receipt.differences)
     if (receipt.folder != receipt.session or receipt.state not in get_args(State)
             or receipt.state == "admitted" and receipt.revision is None
             or refused and (receipt.revision is not None or not unchecked)
-            or unchecked and refused != bool(receipt.differences)):
+            or unchecked and refused != bool(receipt.differences) or pending and not refused):
         raise ValueError("a receipt's state and its reasons do not agree")
     return receipt
 
@@ -235,7 +232,8 @@ def adopt(main: Survey, staging: Survey, manifest: DriveSession,
     databases = [store.folder / "survey" / "survey.db" for store in (main, staging)]
     if staging is main or all(map(os.path.exists, databases)) and os.path.samefile(*databases):
         raise ValueError("a drive is compared outside the survey")
-    staged = Staged._of(main=main, store=staging, session=manifest.id, files=files)
+    staged = object.__new__(Staged)
+    vars(staged).update(main=main, store=staging, session=manifest.id, files=files)
     _in_use(staged)
     refused = KeepError(Difference("manifest", "session.json", None, None, None))
     try:
@@ -309,7 +307,8 @@ class _Lines:
         self._drive._keep_head(self._stream, number)
 
     def settle(self) -> None:
-        self._drive.settle(self._source, self._run, self._part)
+        if self._drive.settle(self._source, self._run, self._part):
+            raise KeepError(Difference("pages", f"{self._source.name}.jsonl", None, None, None))
         self._run = []
 
 
@@ -317,7 +316,9 @@ def _bytes_of(line: Line) -> bytes | None:
     """The line without its end, or None for one that no file has or no store may keep."""
     if not isinstance(line, Line):
         raise TypeError("expected a line")
-    data = line.text.encode() if survey_rows.is_text(line.text) else line.raw
+    # A line that carried both would be measured as one and kept as the other.
+    data = line.raw if line.text is None else (
+        line.text.encode() if line.raw is None and survey_rows.is_text(line.text) else None)
     whole = (type(data) is bytes and b"\n" not in data and len(data) <= survey_rows.MAX_BODY
              and type(line.ord) is int and type(line.ended) is bool and (data or line.ended))
     return data if whole else None
@@ -351,7 +352,7 @@ def keep_lines(staged: Staged, source: Stream | Table, lines: Iterable[Line], *,
         into = _Lines(db, drive, source)
 
         def keep(line: Line, row: dict | None) -> None:
-            part = part_of(line) if part_of else None
+            part = part_of(line) if part_of is not None else None
             if part is not None and (type(part) is not int or part not in indices):
                 raise refused("parts", line.ord)
             if row is None:
@@ -494,13 +495,16 @@ def _copy(stage: sqlite3.Connection, db: sqlite3.Connection, staged: Staged) -> 
         (drive.n, *part) for part in stage.execute(f"SELECT {_PART} FROM part")))
     for source in sources:
         into = _Lines(db, drive, source)
-        for ord, part, text, raw, ended in stage.execute(
+        for place, (ord, part, text, raw, ended) in enumerate(stage.execute(
                 "SELECT ord, part, body, NULL, 1 FROM event WHERE session = ?1 AND stream = ?2"
                 " UNION ALL SELECT pos, NULL, body, NULL, 1 FROM state"
                 " WHERE session = ?1 AND stream = ?2"
                 " UNION ALL SELECT ord, NULL, NULL, raw, ended FROM damaged_line"
                 " WHERE session = ?1 AND stream = ?2 ORDER BY 1",
-                (number, heads[source.name][0])):
+                (number, heads[source.name][0])), 1):
+            # The store itself lets an object and a damaged line share a number.
+            if ord != place:
+                return False
             row = survey_rows.object_of(text) if survey_rows.is_text(text) else None
             if raw is not None:
                 into.damage(ord, raw, ended)
@@ -537,7 +541,7 @@ def receipt(store: Survey, id: str) -> Receipt | None:
         return None
     *first, files, differences, revision = row
     try:
-        kept, found = json.loads(files), json.loads(differences or "[]")
+        kept, found = json.loads(files), json.loads("[]" if differences is None else differences)
         return _check_receipt(Receipt(
             *first,
             tuple(FileStamp(**{**file, "identity": tuple(file["identity"])})

@@ -177,6 +177,13 @@ def agreed(staged, notes=()):
         name: CheckResult((), notes if name == "parts" else ()) for name in CHECKS})
 
 
+def handle(**values):
+    """A staged drive that adopt did not make."""
+    made = object.__new__(Staged)
+    vars(made).update(values)
+    return made
+
+
 def lines_of(data, first=1):
     """The lines of a file's bytes, as the folder reader gives them."""
     for number, line in enumerate(data.splitlines(keepends=True) if data else (), first):
@@ -419,6 +426,17 @@ def test_part_selector_and_columns(tmp_path, main, scratch):
         assert [line.ord for line in store.lines(drive.id, OBSERVATIONS, part=3)] == [
             number for number, part in enumerate(order, 1) if part == 3 and number != 2]
 
+    class Asked(list):
+        """Empty, and so false, until it is first asked."""
+
+        def __call__(self, line):
+            self.append(line.ord)
+            return 1
+
+    staged, select = adopt(main, scratch(), drive, stamps(folder)), Asked()
+    keep_lines(staged, OBSERVATIONS, file_lines(folder, "observations"), part_of=select)
+    assert select == [1, 2, 3, 4, 5, 6]
+
     path = drives.imported_wigle(tmp_path / "wigle")
     old = SessionStore(tmp_path / "wigle")
     session = old.load(path.name)
@@ -517,7 +535,7 @@ def stopping(lines, after):
 
 
 @both
-def test_failed_input_leaves_no_prefix(tmp_path, main, scratch):
+def test_failed_input_leaves_no_prefix(tmp_path, main, scratch, monkeypatch):
     data = b"".join(b'{"seq":%d}\n' % n for n in range(1, 600)) + b"\n" + b'{"seq":601}'
     folder = rewritten(tmp_path, observations=data, track=b'{"time_utc":1}\n\xff\n', aircraft=b"")
     drive, store = projected(folder), scratch()
@@ -551,6 +569,8 @@ def test_failed_input_leaves_no_prefix(tmp_path, main, scratch):
     fails(KeepError, [*lines[:-1], replace(lines[-1], ended=True)], "bytes", 601)
     for wrong in (dict(ord=True), dict(ord=1.0), dict(text="[]"), dict(text="no"),
                   dict(text='{"a":\n1}'), dict(text='{"a":"\ud800"}'), dict(text=7),
+                  dict(raw=b"{}"), dict(text="no", raw=b"other"),
+                  dict(text=7, raw=b"other"),
                   dict(text=None, raw="{}"), dict(text=None, raw=b"\n"), dict(ended=1),
                   dict(text=None, raw=b"{}"), dict(text=None, raw=b"no", ended=False),
                   dict(text='{"a":"' + "x" * (MAX_BODY - 7) + '"}'),
@@ -558,6 +578,9 @@ def test_failed_input_leaves_no_prefix(tmp_path, main, scratch):
         fails(KeepError, with_line(1, **wrong), "bytes", 1)
     fails(KeepError, with_line(601, text=None, raw=b"", ended=False), "bytes", 601)
     fails(TypeError, ["{}", *lines[1:]])
+    with monkeypatch.context() as patch:
+        patch.setattr(survey_rows.ReadyRow, "fits", lambda row, number: number != 300)
+        fails(KeepError, lines, "pages", None)
     for part in (5, 0, True, "1", 1.0):
         fails(KeepError, lines, "parts", 600, select=lambda line: part if line.ord == 600 else None)
     for wrong in ("[]", "{", "", '{"a":\n1}', '{"a":"\ud800"}', b"{}", None, {},
@@ -684,6 +707,10 @@ def test_only_the_compared_copy_can_enter(tmp_path, main, scratch, opener, monke
     for wrong in (staged, staged.session, None, good):
         with pytest.raises(TypeError):
             admit_from(main, wrong)
+    # Nothing but a comparison gives a verified drive.
+    makers = {name for name in dir(Verified) if name not in dir(object)
+              and isinstance(getattr(Verified, name), type(Verified._after_compare))}
+    assert makers == {"_after_compare"}
     with pytest.raises(TypeError):
         mark(agreed(staged))
     with pytest.raises(ValueError, match="another survey"):
@@ -740,27 +767,39 @@ def test_only_the_compared_copy_can_enter(tmp_path, main, scratch, opener, monke
     tamper(staged.store.folder, "UPDATE event SET at = 6 WHERE ord = 1")
     assert mark(staged) != good
     stale(agreed(staged))
+    # Nor does a comparison that was wrong let in two lines of one number, or a missing one.
+    for change in (
+            "INSERT INTO damaged_line SELECT session, stream, ord, X'3F', 1 FROM event"
+            f" WHERE ord = 1 AND stream = {stream('observations')}",
+            f"DELETE FROM damaged_line WHERE ord = 2 AND stream = {stream('observations')}",
+            f"DELETE FROM event WHERE ord = 1 AND stream = {stream('observations')}"):
+        staged = staged_folder(main, scratch(), folder)
+        tamper(staged.store.folder, change)
+        stale(agreed(staged))
     # A changed list of files is another copy.
     staged = staged_folder(main, scratch(), folder)
-    other = Staged._of(**{**vars(staged), "files": (
+    other = handle(**{**vars(staged), "files": (
         *staged.files, replace(staged.files[-1], name="z.bin", lines=0, damaged=0, torn=False))})
     stale(Verified._after_compare(other, good, fine))
     with pytest.raises(FileNotFoundError, match="unknown session"):
         admit_from(main, agreed(staged) and Verified._after_compare(
-            Staged._of(**{**vars(staged), "session": "20200101-000000"}), good, fine))
+            handle(**{**vars(staged), "session": "20200101-000000"}), good, fine))
     assert dump(main.folder) == before
 
     class Corrupting(Writer):
         def executemany(self, sql, rows):
-            if "INTO event" in sql:
+            if self.table in sql and self.table == "INTO event":
                 rows = [(*row[:11], row[11].replace("unknown", "unknowm"), row[12]) for row in rows]
+            elif self.table in sql:
+                rows = [(*row[:3], row[3][::-1], row[4]) for row in rows]
             return super().executemany(sql, rows)
 
     verified = agreed(staged)
-    main.rename(next(iter(before["session"]))[1], "Harbour")
-    before = dump(main.folder)
-    main._writer = Corrupting(main._writer)
-    stale(verified)
+    for Corrupting.table in ("INTO event", "INTO damaged_line"):
+        main.rename(next(iter(before["session"]))[1], "Harbour")
+        before = dump(main.folder)
+        main._writer = Corrupting(main._writer)
+        stale(verified)
     staged.store.close()
     with pytest.raises(OSError):
         admit_from(main, verified)
@@ -770,6 +809,43 @@ def test_only_the_compared_copy_can_enter(tmp_path, main, scratch, opener, monke
             ask_it()
     assert dump(main.folder) == before
     assert admit_from(main, agreed(staged_folder(main, scratch(), folder))).id == folder.manifest.id
+
+
+def test_a_mark_covers_every_kept_column(tmp_path, main, scratch):
+    place = b'{"kind":"wifi","address":"AA:BB:CC:00:00:01","lat":1,"lon":2,"heard_at":5}\n'
+    folder = rewritten(
+        tmp_path, observations=place, track=b"bad\n", alerts=b'{"id":"a"}\n{"id":"b"}\n',
+        aircraft=b'{"icao":"A1","position_valid":true,"lat":1,"lon":2,"pos_time":3}\n')
+    staged = staged_folder(main, scratch(), folder)
+    good, seen = mark(staged), 0
+    tamper(staged.store.folder, "UPDATE session SET revision = revision")
+    track = "stream = (SELECT n FROM stream WHERE name = 'track')"
+    with closing(raw(staged.store.folder)) as db:
+        db.execute("PRAGMA foreign_keys = OFF")
+        db.execute("PRAGMA ignore_check_constraints = ON")
+        for table, row in (("session", "1"), ("stream", "name = 'track'"), ("part", "idx = 1"),
+                           ("head", track), ("event", "cell IS NOT NULL"), ("damaged_line", track),
+                           ("state", "cell IS NOT NULL"), ("state", "key = '\"a\"'")):
+            rows = db.execute(f"SELECT * FROM {table}").fetchall()
+            for _, name, kind, *_ in db.execute(f"PRAGMA table_info({table})").fetchall():
+                # What the mark is asked by, and the numbers a database gives its own rows.
+                if name in ("n", "id", "session", "stream"):
+                    continue
+                (old,), = db.execute(f"SELECT {name} FROM {table} WHERE {row}").fetchall()
+                if isinstance(old, (str, bytes)):
+                    # Of the same type and length, so that the value itself has to count.
+                    other = "~" if isinstance(old, str) else b"~"
+                    new = old[::-1] if old[::-1] != old else old[:-1] + other
+                else:
+                    new = "x" if kind == "TEXT" else (old or 0) + 7
+                db.execute(f"UPDATE {table} SET {name} = ? WHERE {row}", (new,))
+                assert mark(staged) != good, (table, name)
+                db.execute(f"DELETE FROM {table}")
+                db.executemany(
+                    f"INSERT INTO {table} VALUES ({', '.join('?' * len(rows[0]))})", rows)
+                assert mark(staged) == good, (table, name)
+                seen += 1
+    assert seen > 45
 
 
 class Rows:
@@ -971,6 +1047,7 @@ def test_receipt_lifecycle(tmp_path, main, scratch, opener, monkeypatch):
 
     good = json.dumps(kept)
     for column, value in (
+            ("difference", ""), ("difference", json.dumps([asdict(pending)])),
             ("files", "{"), ("files", "[]"), ("files", text), ("files", "[" * 100_000),
             ("files", good.replace('"torn"', '"worn"', 1)), ("files", good.replace("Walk", "../W")),
             ("difference", "{}"), ("difference", "null"), ("difference", '[{"check":"bytes"}]'),
