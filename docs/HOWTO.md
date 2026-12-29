@@ -20,6 +20,8 @@ If identification is uncertain, review the replies before confirming a firmware 
 
 Press STOP ALL to request a stop without waiting for confirmation. Read each board's result. A write to a port cannot tell you whether transmission stopped. Disconnected, unidentified, relayed or locked boards may receive nothing. If a stop is pending, the app tries it when the port becomes free unless you withdraw the request or the board disconnects. Check the equipment and disconnect power if necessary. Removing a warning does not stop a board.
 
+STOP ALL also tells the receivers, listeners, recordings and scans that are running to stop. A start you sent just before pressing it can still begin afterwards. This applies to a sensor decoder, a spectrum sweep, a receiver check, a clock measurement, a listening session, a LoRa or Bluetooth listener, a deep scan, an aircraft viewer, a packet capture, a passive capture from a board, a scanner run and a drive. Check the page you started it from. If it is running, stop it there or press STOP ALL again.
+
 ## Back up or restore flash
 
 Use Device → Firmware at the computer running the app with network access to the workspace turned off.
