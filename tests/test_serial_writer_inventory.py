@@ -57,11 +57,14 @@ ALLOWED = {
     ("core/serial_handler.py", "SerialConnection._perform_write_transport_attempt",
      "serial_handle", "write"):
         "the connection writes the transport attempt already admitted by its caller",
-    ("core/handshake.py", "_probe_write_completed"):
-        "the probe's one write of one line. probe_device hands it to the caller's admitted() "
-        "wrapper, which is DeviceManager.identify checking the port under its write lock",
-    ("core/handshake.py", "_probe_meshtastic_stream"):
-        "the stream probe's one frame, handed to the same admitted() wrapper",
+    ("core/handshake.py", "_probe_write_completed", "conn", "write_receipt"):
+        "the manager admits one probe line under its write lock and checks the receipt",
+    ("core/handshake.py", "_probe_write_completed", "conn", "write"):
+        "the same admitted line on a connection without receipts",
+    ("core/handshake.py", "_probe_meshtastic_stream", "conn", "write_bytes_receipt"):
+        "the manager admits one stream probe frame under its write lock",
+    ("core/handshake.py", "_probe_meshtastic_stream", "conn", "write_bytes"):
+        "the same admitted frame on a connection without receipts",
     ("core/node_link.py", "NodeLink._send_sealed"):
         "a NodeLink is itself a connection. The manager admits a send to it against its "
         "gateway's port before calling its write, which lands here",
@@ -210,6 +213,26 @@ def test_the_inventory_fails_on_a_second_write_at_an_allowed_layer_site():
 
     assert _unexplained(_sites() + [site]) == [
         "core/device_manager.py  [DeviceManager._put]  conn.write_bytes"]
+
+
+@pytest.mark.parametrize("function, writer", [
+    ("_probe_write_completed", "write_receipt"),
+    ("_probe_write_completed", "write"),
+    ("_probe_meshtastic_stream", "write_bytes_receipt"),
+    ("_probe_meshtastic_stream", "write_bytes"),
+])
+def test_each_probe_writer_is_allowed_once_on_its_connection(function, writer):
+    rel = "core/handshake.py"
+    sites = _sites()
+    site = rel, function, "conn", writer
+    assert sites.count(site) == 1
+    extras = [
+        site,
+        (rel, function, "other", writer),
+        (rel, function + ".nested", "conn", "send_interrupt_receipt"),
+    ]
+    assert _unexplained(sites + extras) == [
+        f"{rel}  [{name}]  {receiver}.{method}" for _, name, receiver, method in extras]
 
 
 def test_a_place_export_lists_only_its_buffer_writes():
