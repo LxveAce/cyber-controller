@@ -109,7 +109,7 @@ class UploadKeys:
 _seen: dict[str, tuple[object, int]] = {}
 
 
-def _observe(service: str) -> tuple[keys.Kept, int]:
+def _observe(service: str) -> tuple[keys.Held, int]:
     found = keys.seen(service)
     previous, revision = _seen.get(service, (found, 0))
     if previous != found:
@@ -118,7 +118,7 @@ def _observe(service: str) -> tuple[keys.Kept, int]:
     return found[0], revision
 
 
-def _movable(found: keys.Kept) -> bool:
+def _movable(found: keys.Held) -> bool:
     return found.also_in_file or (found.place == "file" and keys.home() not in ("file", None))
 
 

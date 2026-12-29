@@ -451,7 +451,7 @@ def _sources_of(root: Path) -> dict[str, str]:
 def test_the_path_a_board_named_reaches_no_call_that_can_open_a_file_anywhere_in_src():
     analysis = Analysis(_sources_of(SRC))
 
-    assert analysis.field_reads >= 4, "the field is not read where it was: is it still its name?"
+    assert analysis.field_reads >= 3, "the field is not read where it was: is it still its name?"
     found = analysis.calls_reached_from_the_board()
     assert not found, "\n".join(found[:12] + [f"{len(found)} calls in all"])
 

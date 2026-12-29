@@ -1,0 +1,11 @@
+{
+  "src/core/drive/history.py": {
+    "history": {
+      "reason": "NOT_DATA",
+      "counts": {
+        "maxlen": 1
+      },
+      "why": "One answer shows the newest rows of an address, and every older row stays in its saved drive."
+    }
+  }
+}

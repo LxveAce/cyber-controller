@@ -51,13 +51,13 @@ def in_the_clear(home, value):
 
 @pytest.mark.parametrize("service", keys.SERVICES)
 def test_a_computer_without_a_vault_keeps_the_key_in_the_settings_file(home, service):
-    assert keys.kept(service) == keys.Kept("none") and keys.home() == "file"
-    assert keys.save(service, f"  {OLD} ") == keys.Kept("set", "file")
+    assert keys.kept(service) == keys.Held("none") and keys.home() == "file"
+    assert keys.save(service, f"  {OLD} ") == keys.Held("set", "file")
     assert keys.key(service) == saved(service) == OLD
     assert in_the_clear(home, OLD) == {"settings.json"}
     with pytest.raises(keys.KeysKept):
         keys.move(service)
-    assert keys.forget(service) == keys.Kept("none")
+    assert keys.forget(service) == keys.Held("none")
     assert keys.key(service) == saved(service) == "" and not in_the_clear(home, OLD)
 
 
@@ -65,18 +65,18 @@ def test_a_computer_without_a_vault_keeps_the_key_in_the_settings_file(home, ser
 def test_an_open_vault_takes_the_key_and_nothing_readable_stays(home, opened, service):
     in_file("wigle", "control-Kw3v")
     in_file(service, OLD)
-    assert keys.kept(service) == keys.Kept("set", "file") and keys.home() == "locked"
+    assert keys.kept(service) == keys.Held("set", "file") and keys.home() == "locked"
     assert in_the_clear(home, OLD) == {"settings.json"}
-    assert keys.move(service) == keys.Kept("set", "locked")
+    assert keys.move(service) == keys.Held("set", "locked")
     assert keys.key(service) == OLD and saved(service) == "" and not in_the_clear(home, OLD)
     if service != "wigle":
         assert in_the_clear(home, "control-Kw3v") == {"settings.json"}
     in_file(service, OLD)
-    assert keys.kept(service) == keys.Kept("set", "locked", also_in_file=True)
-    assert keys.save(service, NEW) == keys.Kept("set", "locked")
+    assert keys.kept(service) == keys.Held("set", "locked", also_in_file=True)
+    assert keys.save(service, NEW) == keys.Held("set", "locked")
     assert keys.key(service) == NEW
     assert not in_the_clear(home, OLD) and not in_the_clear(home, NEW)
-    assert keys.forget(service) == keys.Kept("none") and keys.key(service) == ""
+    assert keys.forget(service) == keys.Held("none") and keys.key(service) == ""
     assert opened.get("note") == "the node keys"
 
 
@@ -93,14 +93,14 @@ def test_a_vault_that_opens_by_itself_is_named_as_unguarded(home, opened):
     keys.save("wigle", OLD)
     gate_admin.remove_gate(opened)
     assert not pk.is_configured()
-    assert keys.kept("wigle") == keys.Kept("set", "open") and keys.home() == "open"
+    assert keys.kept("wigle") == keys.Held("set", "open") and keys.home() == "open"
 
 
 def test_revoking_the_vault_closes_the_key_at_once(home, opened):
     keys.save("wigle", OLD)
     assert keys.key("wigle") == OLD
     access_gate.revoke_current_vault()
-    assert keys.key("wigle") == "" and keys.kept("wigle") == keys.Kept("closed")
+    assert keys.key("wigle") == "" and keys.kept("wigle") == keys.Held("closed")
     assert keys.home() is None and keys._opened is None
     for change in (lambda: keys.save("wigle", NEW), lambda: keys.forget("wigle"),
                    lambda: keys.move("wigle")):
@@ -114,7 +114,7 @@ def test_revoking_the_vault_closes_the_key_at_once(home, opened):
 def test_a_file_key_still_works_while_the_vault_is_closed(home, opened):
     in_file("wigle", OLD)
     access_gate.revoke_current_vault()
-    assert keys.kept("wigle") == keys.Kept("set", "file") and keys.key("wigle") == OLD
+    assert keys.kept("wigle") == keys.Held("set", "file") and keys.key("wigle") == OLD
 
 
 def test_another_process_changing_the_vault_is_seen(home, opened):
@@ -130,7 +130,7 @@ def test_a_damaged_entry_is_unreadable_and_a_file_key_is_used(home, opened, bad)
     opened.set(keys.ENTRY, bad)
     assert keys.kept("wigle").state == "unreadable" and keys.key("wigle") == ""
     in_file("wigle", OLD)
-    assert keys.kept("wigle") == keys.Kept("set", "file") and keys.key("wigle") == OLD
+    assert keys.kept("wigle") == keys.Held("set", "file") and keys.key("wigle") == OLD
 
 
 def test_unreadable_vault_data_refuses_a_change(home, opened):
@@ -147,7 +147,7 @@ def test_settings_that_cannot_be_opened_are_unknown_and_the_vault_still_answers(
     keys.save("wigle", OLD)
     monkeypatch.setattr(settings, "recovery_outcome", lambda: {"state": "run_only"})
     assert keys.kept("wigle").state == "set" and keys.key("wigle") == OLD
-    assert keys.kept("wardrift") == keys.Kept("unknown")
+    assert keys.kept("wardrift") == keys.Held("unknown")
 
 
 def refuse(*args, **kwargs):
@@ -189,7 +189,7 @@ def test_a_move_cut_short_anywhere_leaves_the_key(home, opened, monkeypatch, ste
     left = saved("wigle")
     assert keys.settle() == (("wigle",) if left else ())
     assert saved("wigle") == ""
-    assert keys.kept("wigle") == keys.Kept("set", "locked") and keys.key("wigle") == OLD
+    assert keys.kept("wigle") == keys.Held("set", "locked") and keys.key("wigle") == OLD
 
 
 def test_a_refused_vault_write_changes_nothing(home, opened, monkeypatch):
@@ -204,7 +204,7 @@ def test_a_refused_vault_write_changes_nothing(home, opened, monkeypatch):
 def test_a_copy_the_settings_file_keeps_is_named(home, opened, monkeypatch):
     in_file("wigle", OLD)
     monkeypatch.setattr(settings, "patch_settings", refuse)
-    assert keys.move("wigle") == keys.Kept("set", "locked", also_in_file=True)
+    assert keys.move("wigle") == keys.Held("set", "locked", also_in_file=True)
 
 
 def test_a_held_storage_lock_refuses_at_once_and_blocks_no_reader(home, opened):
@@ -289,7 +289,7 @@ def test_a_malformed_key_is_refused_before_anything_is_written(home, value):
     assert keys.problem("WiGLE", value)
     with pytest.raises(ValueError, match="4 to 200"):
         keys.save("wigle", value)
-    assert keys.kept("wigle") == keys.Kept("none")
+    assert keys.kept("wigle") == keys.Held("none")
 
 
 def test_only_one_module_names_the_old_members():

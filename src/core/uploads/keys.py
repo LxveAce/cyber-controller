@@ -33,7 +33,7 @@ Place = Literal["locked", "open", "file"]
 
 
 @dataclass(frozen=True)
-class Kept:
+class Held:
     state: State
     place: Place | None = None
     also_in_file: bool = False
@@ -126,7 +126,7 @@ def _left_in_file(service: str) -> bool:
     return bool(left.strip() if isinstance(left, str) else left)
 
 
-def _look(service: str) -> tuple[Kept, str]:
+def _look(service: str) -> tuple[Held, str]:
     # A move holds this lock from the copy to the blanking, so a reader finds the key in one
     # place or the other and never in neither.
     with settings._WRITE_LOCK:
@@ -134,19 +134,19 @@ def _look(service: str) -> tuple[Kept, str]:
         filed, copy = _in_file(service)
         left = _left_in_file(service)
     if locked == "set":
-        return Kept("set", _guard(), left), value
+        return Held("set", _guard(), left), value
     # A key that only waits in memory for the settings file still holds until the app closes.
     in_use = copy if isinstance(copy, str) else ""
     if filed == "set":
-        return Kept("set", "file"), in_use
-    return Kept(filed if locked == "none" else locked), in_use
+        return Held("set", "file"), in_use
+    return Held(filed if locked == "none" else locked), in_use
 
 
 def _guard() -> Place:
     return "locked" if physical_key.is_configured() else "open"
 
 
-def kept(service: str) -> Kept:
+def kept(service: str) -> Held:
     return _look(service)[0]
 
 
@@ -155,7 +155,7 @@ def key(service: str) -> str:
     return _look(service)[1]
 
 
-def seen(service: str) -> tuple[Kept, object]:
+def seen(service: str) -> tuple[Held, object]:
     """Changes whenever the key, its state or its place does. For a comparison in memory only:
     it holds the key."""
     with settings._WRITE_LOCK:
@@ -268,7 +268,7 @@ def _clear_file(service: str) -> None:
             log.warning("A copy of the %s key is still in the settings file", LABELS[service])
 
 
-def save(service: str, value: str) -> Kept:
+def save(service: str, value: str) -> Held:
     value = value.strip()
     refused = problem(LABELS[service], value)
     if refused:
@@ -282,7 +282,7 @@ def save(service: str, value: str) -> Kept:
         return kept(service)
 
 
-def forget(service: str) -> Kept:
+def forget(service: str) -> Held:
     with _changing() as handle:
         held = False
         if handle is not None:
@@ -298,7 +298,7 @@ def forget(service: str) -> Kept:
         return kept(service)
 
 
-def move(service: str) -> Kept:
+def move(service: str) -> Held:
     """Take the file's key into the vault. Between the copy and the blanking both hold it."""
     with _changing() as handle:
         if handle is None:

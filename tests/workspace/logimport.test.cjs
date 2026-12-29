@@ -101,6 +101,8 @@ test("a folder, a replaced list and a reviewed recording", {timeout: 180000}, as
         }
       }
     }
+    // The app takes 60 requests in ten seconds, and the 40 files just used most of them.
+    await page.waitForTimeout(10000);
     await save.tap();
     assert.match(await dialog.innerText(), /39 files.*39 unreadable rows/);
     await dialog.getByRole("button", {name: "Cancel", exact: true}).tap();
