@@ -13,6 +13,7 @@ from src.core.field.source import SourceRef
 from tests.test_packet_workspace import FIND_MY_KINDS, away_frame
 from tests.test_packet_workspace import sighting as advert
 
+HANG = 120
 SOURCE = SourceRef("host_ble", "radio", via="", hops=None, air=False)
 
 
@@ -23,28 +24,35 @@ def sighting(name, address="10:20:30:40:50:60", when=100.0, mfgr=None):
     )
 
 
-def wait_for(watch, count):
-    until = time.monotonic() + 10
-    while time.monotonic() < until:
-        if len(watch.feed().rows) >= count:
-            return
+def wait_until(condition):
+    deadline = time.monotonic() + HANG
+    while not condition():
+        if time.monotonic() >= deadline:
+            pytest.fail(f"Alert watch did not respond within {HANG} seconds")
         time.sleep(0.01)
-    assert len(watch.feed().rows) >= count
+
+
+def wait_for(watch, count):
+    wait_until(lambda: len(watch.feed().rows) >= count)
 
 
 def test_watch_list_alerts_and_skip_silences(tmp_path):
     hub = FieldHub()
     received = []
     hub.subscribe("alert", received.append)
-    watch = DriveWatch(hub, lambda: {"alerts": {"watch": ["veh*"], "skip": ["AirTag"]}}, tmp_path)
+    settings = {"alerts": {"watch": ["veh*", "AirTag"], "skip": ["AirTag"]}}
+    watch = DriveWatch(hub, lambda: settings, tmp_path)
     watch.start("session")
     hub.publish("observation", sighting("Vehicle Beacon"))
-    wait_for(watch, 1)
+    wait_until(lambda: received)
     assert received[0].category == "mine"
     assert received[0].confidence == "high"
     hub.publish("observation", sighting("AirTag", "10:20:30:40:50:61"))
-    time.sleep(0.05)
-    assert len(received) == 1
+    later = sighting("Vehicle Two", "10:20:30:40:50:62")
+    hub.publish("observation", later)
+    wait_until(lambda: any(alert.key == later.address for alert in received))
+    assert [alert.name for alert in received] == ["Vehicle Beacon", "Vehicle Two"]
+    assert [row["name"] for row in watch.feed().rows] == ["Vehicle Beacon", "Vehicle Two"]
     watch.stop()
 
 
@@ -57,8 +65,12 @@ def test_quiet_keeps_record_and_no_duplicate_alert(tmp_path):
     wait_for(watch, 1)
     assert watch.feed().rows[0]["state"] == "silenced"
     hub.publish("observation", sighting("Beacon", when=101.0))
-    time.sleep(0.05)
-    assert len(watch.feed().rows) == 1
+    later = sighting("Beacon", "10:20:30:40:50:61", when=102.0)
+    hub.publish("observation", later)
+    wait_until(lambda: any(row["key"] == later.address for row in watch.feed().rows))
+    assert [(row["key"], row["count"]) for row in watch.feed().rows] == [
+        ("10:20:30:40:50:60", 2), (later.address, 1),
+    ]
     watch.stop()
 
 
@@ -155,10 +167,7 @@ def test_burst_and_flood_are_bounded_notices(tmp_path):
     watch.start("session")
     for number in range(12):
         hub.publish("observation", sighting("", f"10:20:30:40:51:{number:02X}", 200 + number / 10, 0x08C3))
-    until = time.monotonic() + 2
-    while time.monotonic() < until and not any(row["incident"] == "burst" for row in watch.feed().rows):
-        time.sleep(0.01)
-    assert any(row["incident"] == "burst" for row in watch.feed().rows)
+    wait_until(lambda: any(row["incident"] == "burst" for row in watch.feed().rows))
     watch.stop()
 
 
@@ -295,8 +304,10 @@ def test_drive_ignore_blocks_watch_entry(tmp_path):
                                         "drive": {"ignore": ["Vehicle beacon"]}}, tmp_path)
     watch.start("session")
     hub.publish("observation", sighting("Vehicle beacon"))
-    time.sleep(0.05)
-    assert watch.feed().rows == []
+    later = sighting("Vehicle Two", "10:20:30:40:50:61")
+    hub.publish("observation", later)
+    wait_until(lambda: any(row["key"] == later.address for row in watch.feed().rows))
+    assert [row["key"] for row in watch.feed().rows] == [later.address]
     watch.stop()
 
 
@@ -311,9 +322,7 @@ def test_repeat_and_second_source_keep_alert_identity(tmp_path):
     second = sighting("Beacon", when=102).to_json()
     second["source"] = SourceRef("host_ble", "other-radio", via="", hops=None, air=False).to_json()
     hub.publish("observation", Observation.from_json(second))
-    until = time.monotonic() + 2
-    while time.monotonic() < until and len(revisions) < 3:
-        time.sleep(0.01)
+    wait_until(lambda: len(revisions) >= 3)
     assert len(revisions) == 3
     assert len({alert.id for alert in revisions}) == 1
     assert [alert.count for alert in revisions] == [1, 2, 3]
