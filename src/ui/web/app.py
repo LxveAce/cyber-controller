@@ -3798,6 +3798,10 @@ def create_app(
         """The worse of today's firmware reading and the action identity's reading."""
         return safety.device_danger(command, device_manager.get_device(port) if port else None)
 
+    def _typed_danger_of(command: str, port: str) -> str:
+        """What a line to one board is asked by. A stop its firmware lists is asked by nothing."""
+        return safety.typed_danger(command, device_manager.get_device(port))
+
     def _change_of(command: str, port: str) -> str:
         """What a typed line changes on the board, for the question before it."""
         return safety.board_change(command, device_manager.get_device(port))
@@ -3832,18 +3836,20 @@ def create_app(
                 body["label"] += "\n\n" + words
         return body
 
-    def _command_reading(port: str, command: str) -> dict:
+    def _command_reading(port: str, command: str, *, asks: bool = True) -> dict:
         """What ``/api/command`` reads of *command* on *port* before it writes anything: the
         danger class, whether it asks for confirmation under the current Safety settings, and,
         for a dangerous line or one that changes the board, the words its confirmation shows.
-        Sends nothing."""
-        danger = _danger_of(command, port)
+        Sends nothing. A caller that needs no *asks* reads no settings: it may hold the start
+        lock, which some stops take."""
+        danger = _typed_danger_of(command, port)
         if danger:
-            return {"danger": danger, "asks": _needs_confirm(danger),
+            return {"danger": danger, "asks": asks and _needs_confirm(danger),
                     "label": _confirm_body(danger, command, "", port)["label"]}
         change = _change_of(command, port)
         if change:
-            return {"danger": "", "asks": safety.asking(app_settings.load_settings()),
+            return {"danger": "",
+                    "asks": asks and safety.asking(app_settings.load_settings()),
                     "change": change, "label": safety.change_text(command, change)}
         return {"danger": "", "asks": False}
 
@@ -3896,7 +3902,7 @@ def create_app(
         *stopped* says when a person's line, or the survey a step belongs to, was asked for."""
         if device_manager.gate(port) is not None:
             return _none_of_it_went(_gated(port))
-        danger = _danger_of(command, port)
+        danger = _typed_danger_of(command, port)
         if _needs_confirm(danger) and not confirmed:
             return _none_of_it_went((403, _confirm_body(
                 danger, command, "This command is dangerous. Confirm it to send it.", port)))

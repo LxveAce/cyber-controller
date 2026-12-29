@@ -69,10 +69,10 @@ def lines(services, ids):
             abort(400, description=f"A line is at most {LONGEST} characters.")
         return command
 
-    def reading_of(call):
+    def reading_of(call, *, asks=False):
         port, command = call.request["port"], typed(call)
         scoped(call, port)
-        read = current_app.extensions["cc_command_reading"](port, command)
+        read = current_app.extensions["cc_command_reading"](port, command, asks=asks)
         return port, command, read, (qualifiers(read["danger"])
                                      or ("change" if read.get("change") else ()))
 
@@ -83,7 +83,7 @@ def lines(services, ids):
     def reading(call):
         """How the route reads the line on this board and which send carries it. Sends
         nothing."""
-        port, command, read, level = reading_of(call)
+        port, command, read, level = reading_of(call, asks=True)
         send = {"id": ids[level], "dangerClass": label(level)[:1], "qualifiers": label(level)[1:]}
         return {"kind": "lineReading", "port": port, "command": command,
                 "danger": read["danger"], "asks": read["asks"], "words": read.get("label", ""),

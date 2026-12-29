@@ -79,6 +79,32 @@ def while_settings_are_held(send):
         return pool.submit(send).result(timeout=10)
 
 
+@contextmanager
+def no_settings_read_under_the_start_lock(field):
+    """Some stops take the start lock, so a read that can wait must not happen under it. Gives the
+    number of times the lock was taken."""
+    held, taken, under = [], [], []
+    starting, read = field.starting, settings.load_settings
+
+    @contextmanager
+    def watched():
+        with starting() as ready:
+            held.append(True)
+            taken.append(True)
+            try:
+                yield ready
+            finally:
+                held.pop()
+
+    def checked():
+        under.extend(held)
+        return read()
+
+    with patch.object(field, "starting", watched), patch.object(settings, "load_settings", checked):
+        yield taken
+    assert not under, "The saved settings were read under the start lock."
+
+
 def bootstrap(client, path=HOME, **kwargs):
     response = client.get(path, **kwargs)
     assert response.status_code == 200
@@ -241,24 +267,19 @@ def test_gate_read_failure_preserves_viewer_stops(tmp_path):
 def test_no_stop_waits_for_the_saved_settings(tmp_path):
     book = bindings.catalogue(routes.ROOT, required={"context.filter"})
     stops = {item["id"]: item for item in
-             book.registry.snapshot(Access("operator", "browser", {}))["commands"]
+             book.registry.snapshot(Access("operator", "webview", {}))["commands"]
              if item["dangerClass"] == ["STOP"]}
     assert len(stops) > 20 and {item["confirmation"] for item in stops.values()} == {"none"}
     values = {"string": "example", "integer": 1, "boolean": False, "boolean?": False}
-    bind = bindings.Catalogue.bind
-
-    def observe(call):
-        return call.command["id"]
-
-    observe.classify = lambda call: ({"STOP"}, set())
-
-    def instrument(book, services):
-        return {name: observe if name in stops else handler
-                for name, handler in bind(book, services).items()}
-
-    with patch.object(bindings.Catalogue, "bind", instrument), factory() as app:
+    # The app's own handlers and its own services, idle: a stop that reads the settings on its way
+    # is found here, whatever it stops.
+    with (patch.object(OfflineField, "service", FieldContext.service), factory() as app,
+          patch("subprocess.Popen", side_effect=OSError("No process in this test."))):
         app.config["WORKSPACE_ENABLED"] = True
-        app.extensions["cc_field"]._services["drive_store"] = SessionStore(tmp_path)
+        app.extensions["cc_workspace_host"] = "webview"
+        field = app.extensions["cc_field"]
+        field._services["drive_store"] = SessionStore(tmp_path)
+        field._attempted.add("drive_store")
         client, headers = sign_in(app)
         for name, item in stops.items():
             page = item["page"]
@@ -269,11 +290,17 @@ def test_no_stop_waits_for_the_saved_settings(tmp_path):
             event = dict(id=name, documentId=boot["documentId"], revision=boot["revision"],
                          registryRevision=client.get(COMMANDS).json["revision"],
                          request={key: values[kind] for key, kind in item["requestSchema"].items()})
-            reply = while_settings_are_held(
-                lambda: client.post(INVOKE, headers=headers, json=event))
-            assert reply.status_code != 403, (name, reply.json)
-            if name != "stop-all":
-                assert (reply.status_code, reply.json["result"]) == (200, name)
+            def stop():
+                return client.post(INVOKE, headers=headers, json=event)
+
+            # The first press may build the service, which reads its preferences once.
+            first = stop()
+            assert first.json.get("error") != "Open the command's page first.", name
+            assert "reference" not in first.json, (name, first.json)
+            assert field.service_error("drive") is None and "unavailable" not in str(
+                first.json.get("error")), (name, first.json)
+            reply = while_settings_are_held(stop)
+            assert reply.status_code == first.status_code, (name, reply.json)
 
 
 def test_damaged_layout_reports_the_read_failure(tmp_path, caplog):
@@ -492,6 +519,7 @@ def switched(root):
                          "X-Workspace-Confirm": confirm} if token else {}
                 return client.post(INVOKE, json=event, headers=headers | extra)
             return post
+        ask.field = app.extensions["cc_field"]
 
         def ran():
             return [row for name in FOLLOWS for row in
@@ -522,6 +550,17 @@ def test_only_a_send_or_a_typed_change_goes_without_a_question(installed, asking
                                ["workspace_review", "workspace_accepted", "workspace_started"])
         stopped = ask("halt")()
         assert stopped.status_code == 200, stopped.json
+
+
+@pytest.mark.parametrize("asking", [True, False])
+def test_a_confirmed_command_reads_no_settings_under_the_start_lock(installed, asking):  # noqa: F811
+    with switched(installed) as (ask, warn, *_, ran):
+        warn(asking)
+        post = ask("labelled")
+        token = post().json["decision"]
+        with no_settings_read_under_the_start_lock(ask.field) as taken:
+            assert post(token).status_code == 200
+        assert taken and ran() == ["labelled"]
 
 
 @pytest.mark.parametrize("name", ["labelled", "typed"])

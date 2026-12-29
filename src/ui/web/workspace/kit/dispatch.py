@@ -228,10 +228,10 @@ def register(app, bp, book, services, requires_auth, authorize):
 
     app.extensions["cc_fallback_role"] = fallback_role
 
-    def current(key=None, *, closed=False, owed=False, asks=True):
+    def current(key=None, *, closed=False, owed=False, asking=None):
         """The document *key* names. A closed one only when *closed*: for its stops. The Safety
-        switches are read only when *asks*: that read can wait for a write of the settings file,
-        and a stop never waits."""
+        switches are read unless *asking* is given: that read can wait for a write of the
+        settings file, and a stop never waits."""
         if key is None:
             key = request.headers.get("X-Workspace-Document", session.get("workspace_last"))
         slot = None
@@ -255,7 +255,8 @@ def register(app, bp, book, services, requires_auth, authorize):
         capabilities = {**document.capabilities, "madeHere": local,
                         "localOnly": services.field.local_only, "local": local_only,
                         "hostShell": local_only and "cc_host_shell" in app.extensions,
-                        "asking": not asks or safety.asking(app_settings.load_settings())}
+                        "asking": safety.asking(app_settings.load_settings())
+                        if asking is None else asking}
         capabilities.pop("fixture", None)
         host = services.host()
         granted = fallback_role() if host == "browser" else None
@@ -375,10 +376,12 @@ def register(app, bp, book, services, requires_auth, authorize):
             return jsonify(registry=snapshot, document=describe(*state))
         return jsonify(snapshot)
 
-    def resolve(event):
+    def resolve(event, asking=None):
+        if not book.registry.reviewed(event["id"]):
+            asking = True
         key, document, scope, access = current(event.get("documentId"), closed=True,
                                                owed=event["id"] == "withdraw",
-                                               asks=book.registry.reviewed(event["id"]))
+                                               asking=asking)
         item = book.registry.resolve(event, access=access, context=document.context,
                                      document_id=key, revision=document.revision)
         # A page closed by newer pages keeps its stops: nothing else of it runs.
@@ -435,7 +438,9 @@ def register(app, bp, book, services, requires_auth, authorize):
                 return refused(call, "The application is closing.", 503)
             if review:
                 try:
-                    fresh = resolve(event)
+                    # This request read the switches before it took the start lock, which some
+                    # stops take too.
+                    fresh = resolve(event, call.access.capabilities["asking"])
                 except Unavailable as error:
                     return refused(call, error.reason or "Command unavailable.")
                 except ValueError:

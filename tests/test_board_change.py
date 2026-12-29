@@ -149,6 +149,23 @@ def test_a_stop_is_never_a_change_unless_it_restarts_the_board():
     assert len(ends) > 80
     for firmware, line in ends:
         assert safety.board_change(line, _board(firmware)) in ("", "restart"), (firmware, line)
+        assert safety.typed_danger(line, _board(firmware)) == "", (firmware, line)
+
+
+def test_only_a_line_that_ends_and_starts_nothing_loses_its_question():
+    ghost = _board("ghost-esp")
+    for line in ("karma start", "karma stop; karma start", "blespam -apple", "tplinktest loop"):
+        assert safety.typed_danger(line, ghost) == safety.LAB_ONLY, line
+    # A stop of another firmware, or on a board the app has not identified, is still asked.
+    for line, board in (("evilportal stop", ghost), ("karma stop; evilportal stop", ghost),
+                        ("karma stop", _board("")), ("karma stop", _board("", "ghost-esp")),
+                        ("karma stop", _board("lxvenode")), ("karma stop", None)):
+        assert safety.typed_danger(line, board) == safety.LAB_ONLY, (line, board)
+    assert safety.typed_danger("karma stop", _board("lxvenode", relayed="ghost-esp")) == ""
+    assert safety.typed_danger("settings reset", ghost) == ""
+    assert safety.typed_danger("factory_reset", _board("bruce")) == safety.LAB_ONLY
+    # The label itself stays for whatever else reads it.
+    assert safety.device_danger("karma stop", ghost) == safety.LAB_ONLY
 
 
 def test_the_words_name_the_change_and_the_line():

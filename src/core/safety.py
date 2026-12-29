@@ -320,6 +320,23 @@ def device_danger(command: str, device: Any) -> str:
     return worst_of(today, command_danger(command, named, device.relays))
 
 
+def typed_danger(command: str, device: Any) -> str:
+    """The danger class a line sent to one board is asked by: :func:`device_danger`, or "" for a
+    line that only ends something and stands in the catalog of the board's own firmware. A
+    catalog labels some stops with what they end, and a stop is never held for a question. Where
+    the firmware is not known, what the line does there is not known either, so it is asked."""
+    from src.protocols import get_protocol, resolve_protocol_name
+
+    danger = device_danger(command, device)
+    own = danger and device is not None and resolve_protocol_name(device.relays or device.firmware)
+    if not own or not ends_something(command):
+        return danger
+    catalog = get_protocol(own)
+    known = all(catalog.folded_command_info(_normalized(part)) is not None
+                for part in _SEPARATORS.split(command) if part.strip())
+    return "" if known else danger
+
+
 def worst_catalog_danger(command: str) -> str:
     """The most dangerous reading of a line across every registered firmware's catalog."""
     from src.protocols import PROTOCOLS
