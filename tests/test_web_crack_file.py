@@ -618,7 +618,9 @@ def test_a_file_is_cracked_by_its_path_only_at_this_computer(rigs, tmp_path, for
 
     assert answer.status_code == 403
     assert answer.get_json() == {"error": ONLY_HERE}
-    assert read == [], "a file of this computer was asked about for a request made elsewhere"
+    # The app looks at its own gate before any request goes on, whatever the request names.
+    asked = [path for path in read if path != str(tmp_path / "gate.json")]
+    assert asked == [], "a file of this computer was asked about for a request made elsewhere"
     assert rig.started == [] and rig.records.made == []
     assert rig.received() == ([], [])
 

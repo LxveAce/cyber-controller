@@ -1,0 +1,4 @@
+[
+  {"table": "FROZEN", "file": "src/ui/web/static/sign_out.js", "function": "leave", "piece": "location.href",
+   "reason": "The address this page was itself loaded from, so it is http or https. Set as a property, never as markup."}
+]

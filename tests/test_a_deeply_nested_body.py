@@ -66,6 +66,7 @@ _OTHER = {
     "POST /api/sdr/listen/<id>/stop": 409,
     "POST /api/macros/record/stop": 409,
     "POST /api/sd/write": 409,  # No confirmation.
+    "POST /api/sign-out": 409,  # The app's own window has none.
     "POST /api/work/invoke": 409,  # Its own reader reports an invalid command.
     # Turned off, whatever is asked.
     "POST /api/maps/tile-cache": 410,
@@ -123,7 +124,8 @@ def test_a_deep_body_on_every_changing_route(tmp_path, monkeypatch, web_inputs):
     stranger = app.test_client()
     page = app.test_client()
     with page.session_transaction() as session:
-        session.update(authenticated=True, user="admin", csrf="token",
+        # The app's own window, so that no sign-out ends this session on the way.
+        session.update(authenticated=True, user="admin", csrf="token", desktop=True,
                        cred_gen=app.extensions["cc_web_credentials"].generation)
 
     def unintended(*args, **kwargs):

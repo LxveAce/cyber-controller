@@ -5222,7 +5222,7 @@ def create_app(
             # could otherwise let a stale socket register after the sweep.
             with _sids_lock:
                 if not _session_live():
-                    log.warning("Rejected WebSocket whose sign-in ended mid-connect (%s)",
+                    log.warning("Rejected WebSocket whose generation rotated mid-connect (%s)",
                                 request_log.where(bool(trusted_proxy_ips)))
                     _audit_counted("ws_reject_stale_gen")
                     return False
