@@ -81,6 +81,8 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - OpenStreetMap camera imports now ask you to zoom in if the area spans more than two degrees of latitude or longitude.
 - Follow GPS on the camera map now shows the server's reason when an import is refused and keeps the cameras already shown. A failure without a reason shows its HTTP status when there is one, and a 401 asks you to sign in again. It also works beside longitude 180 and the poles.
 - Finder no longer moves to another address by itself. A device with the same name and maker can be a different one. Choose it under Lookalikes in Analyze > Evidence.
+- In Firmware Jobs, the review of a flash left to "Profile decides" names App only or Full when esptool writes the firmware. For firmware another tool writes, choosing App only or Full says the mode does not apply.
+- App only is refused for an esptool profile that names its own local file, because the file is written from the start of the flash. Full is still offered.
 - Choose Larger text or Smaller text in the desktop View menu. Preferences shows the same saved text size.
 - Removed unavailable shortcuts from the workspace menus and command palette. Drive inputs now points to Drive when sources are unavailable.
 - Macros are checked when they load. A macro whose reply check the app cannot run, such as one that looks ahead, repeats a group by number or is too large, is refused on load with the reason and an example of what to write instead. Valid macros still load.
