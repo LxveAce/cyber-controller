@@ -45,6 +45,7 @@ from src.security.encrypted_storage import parse_bounded_json
 from src.security.file_lock import (
     LockNotHeld,
     NotRead,
+    is_in_use,
     read_when_free,
     replace_when_free,
     required_lock,
@@ -670,6 +671,18 @@ def config_is_corrupt() -> bool:
     """True if a gate config file exists but couldn't be parsed. Callers must fail CLOSED: a
     configured gate that becomes unreadable must never silently degrade to the no-gate no-op."""
     return bool(load_config().get("__corrupt__"))
+
+
+def config_held() -> bool:
+    """For a gate file that was just found unreadable: whether another program's hold was the
+    cause, and not damage or a permission.
+
+    A gate that cannot be read is cleared without its password. A held file is no such gate: it
+    can be let go before the write, and hold a password or the mark of a wipe."""
+    try:
+        return _read_config(to_change=True)[0] != "corrupt"
+    except NotRead as refused:
+        return is_in_use(refused.path, refused.cause)
 
 
 def get_policy() -> str:

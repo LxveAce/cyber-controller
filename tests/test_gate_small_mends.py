@@ -10,6 +10,7 @@ import logging
 import os
 import subprocess
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -19,7 +20,7 @@ from src import app
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
-from src.security import access_gate, file_lock, vault, web_lockout
+from src.security import access_gate, duress_wipe, file_lock, vault, web_lockout
 from src.security import physical_key as pk
 from src.ui.web.app import create_app
 
@@ -449,6 +450,62 @@ def test_clearing_a_gate_file_that_stays_held_says_so_and_changes_nothing(
     assert home.gate_file.read_bytes() == before and vault.factors() == ["password"]
     assert ("The access gate was NOT removed. The file is in use by another program. Try again "
             "in a moment.") in capsys.readouterr().err
+
+
+@pytest.fixture
+def hold_for(hold, monkeypatch):
+    """A real handle that is let go after some seconds of waiting, on a clock that only the
+    waiting moves."""
+    def take(path, seconds):
+        holder, clock = hold(path), [0.0]
+
+        def sleep(for_seconds):
+            clock[0] += for_seconds
+            if clock[0] >= seconds:
+                holder.let_go()
+        monkeypatch.setattr(file_lock, "time",
+                            types.SimpleNamespace(monotonic=lambda: clock[0], sleep=sleep))
+        return holder
+    return take
+
+
+def wiped_with_a_container_left(home, monkeypatch):
+    pk.set_admin_password("p0")
+    container = home.state / "secure" / "macros" / "a.enc"
+    container.parent.mkdir(parents=True)
+    container.write_bytes(b"what the wipe could not remove")
+    pk.mark_wiped()
+    assert duress_wipe.left() and not vault.exists()
+
+
+def wiped_with_a_vault_left(home, monkeypatch):
+    home.with_password("p0")
+    pk.mark_wiped()
+    assert duress_wipe.left() and vault.exists()
+
+
+def a_password_and_no_vault(home, monkeypatch):
+    pk.set_admin_password("another password")
+    assert not vault.exists()
+
+
+@on_windows
+@pytest.mark.parametrize("seconds", [n / 4 for n in range(1, 21)])
+@pytest.mark.parametrize("copy", [
+    wiped_with_a_container_left, wiped_with_a_vault_left, a_password_and_no_vault])
+def test_a_gate_file_let_go_at_any_moment_is_not_cleared_unasked(
+        home, hold_for, monkeypatch, capsys, copy, seconds):
+    copy(home, monkeypatch)
+    before = pk.config_state()
+    holder = hold_for(home.gate_file, seconds)
+
+    assert clear_gate(monkeypatch, *["p0"] * 9) in (1, 2)
+
+    holder.let_go()
+    assert pk.config_state() == before
+    said = capsys.readouterr().err
+    assert ("The access gate was NOT removed. The file is in use by another program." in said
+            or access_gate.WIPED_NO_CHANGE in said or "Access denied" in said)
 
 
 @on_windows

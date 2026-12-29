@@ -98,6 +98,23 @@ def read_when_free(path: Path) -> bytes:
     return _when_free(path.read_bytes)
 
 
+def is_in_use(path: Path, refusal: OSError) -> bool:
+    """Whether another program's hold on *path*, and not a permission, gave the *refusal* to read
+    it. A hold that ended since counts too: what the file holds is then still unread."""
+    if sys.platform != "win32" or not _refused_for_a_moment(refusal):
+        return False
+    import _winapi
+    share_all = 0x7
+    try:
+        # Only this call keeps the Windows number that tells a hold from a permission.
+        handle = _winapi.CreateFile(str(path), _winapi.GENERIC_READ, share_all, 0,
+                                    _winapi.OPEN_EXISTING, 0, 0)
+    except OSError as exc:
+        return exc.winerror in (32, 33)
+    _winapi.CloseHandle(handle)
+    return True
+
+
 def _lock(fh, *, wait: bool) -> None:
     if os.name == "nt":
         import msvcrt

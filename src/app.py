@@ -1172,10 +1172,6 @@ def _start(args: argparse.Namespace, log_file: str | None) -> int:
     )
     _gate_mutation = _non_clear_gate_mutation or args.clear_gate
     if _gate_mutation:
-        if _pk.wiped() is not None:
-            # No factor is left, and that is not a gate that lets a change through unasked.
-            print(_ag.WIPED_NO_CHANGE, file=sys.stderr)
-            return 1
         if _pk.config_is_corrupt():
             # An unreadable gate is still configured even though is_configured() returns False.
             # enforce() has no password to check. Only --clear-gate alone may proceed. It
@@ -1187,6 +1183,14 @@ def _start(args: argparse.Namespace, log_file: str | None) -> int:
                       "encrypted vault. --clear-gate, on its own, removes the gate instead, "
                       "once it is given what opens the vault.", file=sys.stderr)
                 return 1  # Scripts must see a failure when the change is blocked.
+            if _pk.config_held():
+                print(f"The access gate was NOT removed. {_pk.NotRead.WORDS}", file=sys.stderr)
+                return 2
+        elif _pk.wiped() is not None:
+            # No factor is left, and that is not a gate that lets a change through unasked.
+            # Asked after the file was read: a mark that cannot be read is no mark.
+            print(_ag.WIPED_NO_CHANGE, file=sys.stderr)
+            return 1
         elif _pk.is_configured():
             if not _ag.enforce("console"):
                 print("Access denied: authenticate to modify the access gate.", file=sys.stderr)
