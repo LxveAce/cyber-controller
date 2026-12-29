@@ -253,6 +253,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - The local version check in Firmware > Tools now recognizes legacy Nordic programs and keeps Adafruit post-release numbers. It shows an unknown version for qFlipper release candidates or when it cannot confirm that the program exited.
 - The app now warns at startup and in Updates when it cannot save the installed version. Finder clears its last reading when the signal goes quiet. The Notifications picker names recognized tracker kinds.
 - Quarantine now moves a log instead of copying it, Undo puts it back, and taken names, damaged quarantine records and unreadable upload history are shown instead of hidden.
+- Desktop builds now include `CREDITS.md` and `DISCLAIMER.md` alongside `LICENSE`.
 
 ### Removed
 
