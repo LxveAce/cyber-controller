@@ -29,7 +29,7 @@ from src.core.port_arbitration import (
     serial_released,
 )
 from src.core.qmnode import wire
-from src.core.serial_handler import SerialConnection
+from src.core.serial_handler import PortInUse, SerialConnection
 from src.protocols import resolve_protocol_name
 from src.protocols.quartermaster_node import HELLO, NAME, command_line, is_hello
 
@@ -288,6 +288,8 @@ class QmLinks:
         try:
             with lease.access():
                 conn = self._manager.open_connection(port, BAUD, owner)
+        except PortInUse:
+            return _refusal(PortInUse.message)
         except Exception:  # noqa: BLE001 -- the serial layer refused the open
             return _refusal(f"{port} could not be opened.")
         now = self._clock()
