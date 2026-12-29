@@ -1,12 +1,15 @@
 """Offline Bluetooth classification evidence from synthetic advertisements."""
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 
 from src.core.alerts.classify import assess_ble, classify_ble
+from src.core.alerts.drive_watch import DriveWatch
 from src.core.ble_analyzer import BleAnalyzerModel
 from src.core.ble_numbers import lookup_company
+from src.core.field.hub import FieldHub
 from src.core.field.observation import Observation
 from src.core.field.source import SourceRef
 
@@ -64,8 +67,8 @@ def service_data(number, body):
      long_service("6F2E17DF1418E59FA846329538BBCCE9"), "flock", "high"),
     ("google frame", service_data(0xFEAA, b"\x40" + bytes(20)),
      service_data(0xFEAA, b"\x42" + bytes(20)), "google_tag", "high"),
-    ("apple away frame", maker(0x004C, b"\x12\x19" + bytes(25)),
-     maker(0x004C, b"\x12\x18" + bytes(25)), "airtag", "high"),
+    ("apple away frame", maker(0x004C, b"\x12\x19\x10" + bytes(24)),
+     maker(0x004C, b"\x12\x18\x10" + bytes(24)), "airtag", "high"),
     ("beacon", maker(0x004C, b"\x02\x15" + bytes(21)),
      maker(0x004C, b"\x02\x14" + bytes(21)), "ibeacon", "high"),
     ("snap glasses", service(0xFE45) + maker(0x03C2),
@@ -122,6 +125,56 @@ def test_a_separated_tag_frame_as_the_firmware_builds_it_is_graded():
     hit, = result.verdicts
     assert (hit.category, hit.confidence) == ("airtag", "high")
     assert result.reason == "Apple Find My away frame; owner and device identity unverified"
+
+
+# The top two bits are the battery and change nothing about the kind.
+FIND_MY_KINDS = [
+    (0x00, "Apple device or homemade tag", "medium"),
+    (0xC0, "Apple device or homemade tag", "medium"),
+    (0x10, "AirTag", "high"),
+    (0xD0, "AirTag", "high"),
+    (0x20, "Find My accessory", "high"),
+    (0x64, "Find My accessory", "high"),
+    (0x30, "Find My headphones", "medium"),
+    (0xB0, "Find My headphones", "medium"),
+]
+
+
+def away_frame(status):
+    return maker(76, bytes([0x12, 0x19, status]) + bytes(range(0xA0, 0xB6)) + b"\x01\x00")
+
+
+@pytest.mark.parametrize("status,label,grade", FIND_MY_KINDS)
+def test_the_status_byte_names_what_sends_a_separated_frame(status, label, grade):
+    hit, = classify_ble(sighting(away_frame(status)))
+    assert (hit.category, hit.label, hit.confidence) == ("airtag", label, grade)
+    assert "unverified" in hit.evidence
+    assert label == "AirTag" or label in hit.evidence and "AirTag" not in hit.evidence
+
+
+@pytest.mark.parametrize("status,label,grade", FIND_MY_KINDS)
+def test_a_near_owner_frame_is_named_by_the_same_bits(status, label, grade):
+    hit, = classify_ble(sighting(maker(76, bytes([0x12, 0x02, status, 0]))))
+    assert (hit.category, hit.label, hit.confidence) == ("airtag", label, "low")
+
+
+def test_a_tracker_service_alone_is_not_called_an_airtag():
+    dult = long_service("852A9F57C52AED8826C2F41201001915")
+    for payload in (service(0xFD44), service(0xFCB2), dult):
+        hit, = classify_ble(sighting(payload))
+        assert (hit.category, hit.label, hit.confidence) == ("airtag", "Tracker tag", "medium")
+
+
+@pytest.mark.parametrize("status,label,grade", FIND_MY_KINDS)
+def test_every_kind_that_can_be_hidden_raises_a_drive_notice(tmp_path, status, label, grade):
+    watch = DriveWatch(FieldHub(), dict, tmp_path)
+    watch._settings = {"categories": ["airtag"]}
+    watch._evidence = []
+    heard = sighting(away_frame(status))
+    for when in (100.0, 101.0):
+        watch._process("observation", replace(heard, heard_at=when, received_at=when))
+    row, = watch.feed().rows
+    assert (row["state"], row["label"], row["confidence"]) == ("new", label, grade)
 
 
 @pytest.mark.parametrize("payload,reason", [

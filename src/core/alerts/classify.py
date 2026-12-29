@@ -203,6 +203,19 @@ _TOY_SERVICES = {
 }
 
 
+# Indexed by bits 4 and 5 of a Find My frame's status byte, which say what sends it. A homemade tag
+# leaves both clear, as an offline Mac does. Drive drops a low grade, so that kind keeps medium.
+_FIND_MY_KINDS = (
+    ("Apple device or homemade tag", "medium",
+     "Apple Find My away frame, Apple device or homemade tag; owner and device identity unverified"),
+    ("AirTag", "high", "Apple Find My away frame; owner and device identity unverified"),
+    ("Find My accessory", "high",
+     "Apple Find My away frame, Find My accessory; maker, owner and device identity unverified"),
+    ("Find My headphones", "medium",
+     "Apple Find My away frame, Find My headphones; owner and device identity unverified"),
+)
+
+
 def _payload_ble(name: str, services: set[int], long_services: set[bytes],
                  service_data: dict[int, bytes], makers: dict[int, bytes]) -> Iterator[Verdict]:
     remote = service_data.get(0xFFFA, b"")
@@ -245,13 +258,16 @@ def _payload_ble(name: str, services: set[int], long_services: set[bytes],
     # Counted from the frame's type byte: _advertisement has taken the company bytes off.
     apple = makers.get(0x004C, b"")
     if apple.startswith(b"\x12\x19") and len(apple) >= 27:
-        yield _verdict("airtag", "high", "Apple Find My away frame; owner and device identity unverified")
+        label, grade, evidence = _FIND_MY_KINDS[apple[2] >> 4 & 3]
+        yield replace(_verdict("airtag", grade, evidence), label=label)
     if apple.startswith(b"\x07\x19") and apple[3:5] == b"\x00\x55":
         yield _verdict("airtag", "medium", "Apple unpaired tracker frame; device identity unverified")
     if 0xFD44 in services or _DULT in long_services or 0xFCB2 in services:
-        yield _verdict("airtag", "medium", "Find My or tracker service; maker and owner unverified")
+        yield replace(_verdict("airtag", "medium", "Find My or tracker service; maker and owner unverified"),
+                      label="Tracker tag")
     if apple.startswith(b"\x12\x02"):
-        yield _verdict("airtag", "low", "Apple Find My near-owner frame; device identity unverified")
+        yield replace(_verdict("airtag", "low", "Apple Find My near-owner frame; device identity unverified"),
+                      label=_FIND_MY_KINDS[apple[2] >> 4 & 3][0])
     if apple.find(b"\x00\x07") >= 0 and apple.startswith(b"\x08\x07"):
         yield _verdict("listener", "high", "Apple voice-assistant advert; listening activity unverified")
     if services.intersection({0x3081, 0x3082, 0x3083}):
