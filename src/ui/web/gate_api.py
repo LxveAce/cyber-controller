@@ -101,10 +101,13 @@ class Shut(NamedTuple):
 def shut() -> Shut | None:
     """Why this copy starts and shows nothing on the older pages now, or None: a gate that is set
     counts down after wrong answers. This never raises. A state that cannot be read is shut."""
+    unreadable = Shut("unreadable", "The access gate's state could not be read.", 0)
     try:
         # Judged from one read. A second that failed would give the defaults, which hold no wrong
         # answers, for a gate the first saw to be set.
         gate = pk.load_config()
+        if "__corrupt__" in gate:
+            return unreadable
         wait = pk._lockout_remaining(gate) if gate["password"] or gate["key"] else 0
         if not wait:
             return None
@@ -112,7 +115,7 @@ def shut() -> Shut | None:
         pk.lockout_status()
     except Exception:
         log.exception("The access gate's state could not be read")
-        return Shut("unreadable", "The access gate's state could not be read.", 0)
+        return unreadable
     return Shut("locked", f"The access gate is locked for {access_gate.as_time(wait)} "
                           "after wrong answers.", wait)
 

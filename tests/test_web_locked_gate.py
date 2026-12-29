@@ -309,6 +309,24 @@ def test_a_gate_that_cannot_be_read_is_shut(ws, monkeypatch):
         "refused": True, "gate": "unreadable", "retry_after": 0}
 
 
+@pytest.mark.parametrize("written", [b"{", b"[]", b'{"version": 1, "policy": "none"}'])
+def test_a_gate_file_that_is_not_one_is_shut(ws, gate, written):
+    gate.gate_file.write_bytes(written)
+
+    answer = ws.post("/api/broadcast", ATTACK)
+
+    assert answer.status_code == 423 and answer.get_json()["gate"] == "unreadable" and ws.wire == []
+    assert ws.client.get("/api/alerts/finder").status_code == ws.client.get("/reform").status_code == 423
+    assert ws.post("/api/command", {"port": "COM7", "command": "stopscan"}).status_code == 200
+
+
+def test_a_first_read_that_fails_does_not_open_a_locked_gate(ws, monkeypatch):
+    wrong()
+    monkeypatch.setattr(pk, "_read_config", lambda **how: ("corrupt", {**pk._defaults(), "__corrupt__": True}))
+
+    assert gate_api.shut().state == "unreadable"
+
+
 def test_one_failed_read_does_not_open_a_locked_gate(ws, monkeypatch):
     """The gate was seen to be set. A read after that one which fails gives the defaults, and those
     hold no wrong answers."""

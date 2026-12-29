@@ -76,7 +76,8 @@ A flash, restore, erase or panel detection probe can destroy data. Check the boa
   sign-ins from the network do not lock the unlock at the machine, and the other way round.
   While that window runs, a signed-in session of a running app starts nothing and is shown nothing on
   the older pages and their addresses, from this computer or another one: the answer is HTTP 423 with
-  the time left. The workspace allows what it allows a viewer. Whatever stops, disconnects or closes
+  the time left. A gate file that is damaged or cannot be read does the same, until it can be read or
+  the gate is recovered. The workspace allows what it allows a viewer. Whatever stops, disconnects or closes
   still works and is asked for no password. What was running goes on. A page that was open keeps
   getting the lines of a board it follows and what the app announces to every signed-in page: a new
   target, a board that came or went, a crack or a macro that ended.
