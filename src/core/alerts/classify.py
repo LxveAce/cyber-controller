@@ -216,6 +216,12 @@ def tracker_name(row) -> str:
     return row.label if row.category == "airtag" and row.label in _TRACKER_NAMES else ""
 
 
+def own_label(row) -> str:
+    """What may be shown for the label of a verdict or alert: a name the app gave it itself."""
+    return tracker_name(row) or next(
+        (known["label"] for known in load_categories() if known["key"] == row.category), "Unknown category")
+
+
 def everyday_apple(row) -> bool:
     """Whether the frame came from a kind that people carry in numbers, not from a marked tracker."""
     return tracker_name(row) in (_FIND_MY_KINDS[0][0], _FIND_MY_KINDS[3][0])

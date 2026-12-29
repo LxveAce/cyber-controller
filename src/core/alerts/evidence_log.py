@@ -7,6 +7,7 @@ from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
 
+from src.core.alerts.classify import own_label
 from src.core.field.alert import Alert
 from src.core.field.codec import csv_field
 from src.core.field.files import LineBuffer, append_private_lines
@@ -175,7 +176,7 @@ def _mark(line: bytes, name: str) -> dict | None:
 
 def redacted(alert: Alert) -> Alert:
     """What is kept, saved or shown of an alert when addresses were not asked for."""
-    return replace(alert, key="redacted", name="", sources=(), receiver=None,
+    return replace(alert, key="redacted", label=own_label(alert), name="", sources=(), receiver=None,
                    evidence=("redacted",), vendor="")
 
 

@@ -292,6 +292,19 @@ def test_history_and_its_copy_name_the_kind_a_find_my_frame_states(desk):
     assert [json.loads(line)["label"] for line in copy["file"]["text"].splitlines()] == names
 
 
+def test_a_label_the_app_did_not_give_stays_out_of_history_and_its_copy(desk):
+    given = "private-label"
+    desk.write(FULL, [entry(0, category="airtag", label=given), entry(1, label=given)])
+    page = desk.open()
+    assert [row["label"] for row in page["entries"]["rows"]] == ["Camera", "AirTag / Find My"]
+    for as_csv in (False, True):
+        copy, _ = desk.save(csv=as_csv)
+        assert given not in json.dumps([page, copy])
+        assert "AirTag / Find My" in copy["file"]["text"]
+        whole, _ = desk.save(addresses=True, csv=as_csv)
+        assert whole["file"]["text"].count(given) == 2
+
+
 def test_a_saved_full_log_holds_private_facts_only_with_the_tick(desk):
     desk.full()
     whole, review = desk.save(addresses=True)

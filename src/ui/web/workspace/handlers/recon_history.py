@@ -10,6 +10,7 @@ from typing import Annotated, Literal
 
 from src.core import install
 from src.core.alerts.categories import load_categories
+from src.core.alerts.classify import own_label
 from src.core.alerts.evidence_log import CSV_HEAD, EvidenceLog, export_line, redacted
 from src.core.alerts.recon import ENDINGS, LIVE
 
@@ -213,7 +214,7 @@ def _entry(alert, number):
     # The key of a detector's report names a port and a category, no device.
     address = None if alert.transport == "dragon" else private(alert.key)
     return Entry(str(number), _utc(alert.time_utc), alert.confidence,
-                 CATEGORIES.get(alert.category, alert.category), alert.label,
+                 CATEGORIES.get(alert.category, alert.category), own_label(alert),
                  TRANSPORTS.get(alert.transport, alert.transport), address, private(alert.name),
                  private(alert.vendor), alert.rssi_peak, alert.count, private("; ".join(alert.evidence)))
 
