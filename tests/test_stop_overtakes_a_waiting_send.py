@@ -1,7 +1,7 @@
 """A stop for a board goes ahead of what still waits for that board's port."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from threading import Event
+from threading import Event, get_ident
 
 import pytest
 
@@ -674,27 +674,52 @@ def test_a_name_that_lands_before_a_waiting_disarm_is_decided_sends_it(
     placed, go = first_press_waits(desk, monkeypatch, "disarm")
     dm, landed, naming = desk.dm, [], []
     before, covered = dm.generation(PORT), dm.stop_order.covered
+    lock, events = dm._lock, []
+
+    class ManagerLock:
+        def __enter__(self):
+            lock.acquire()
+            events.append((get_ident(), "acquire"))
+
+        def __exit__(self, *exc):
+            events.append((get_ident(), "release"))
+            lock.release()
+
+    class Generations(dict):
+        def get(self, port, default=None):
+            if port == PORT:
+                events.append((get_ident(), "generation"))
+            return super().get(port, default)
 
     def as_a_name_arrives(*asked):
         monkeypatch.setattr(dm.stop_order, "covered", covered)
         # A name needs this lock: it lands now, or not before the cover is decided.
-        landed.append(dm._lock.acquire(timeout=1))
+        landed.append(lock.acquire(blocking=False))
         if landed[0]:
-            dm._lock.release()
+            lock.release()
         naming.append(pool.submit(dm.set_firmware, PORT, "marauder", forced=True))
         if landed[0]:
             soon(lambda: dm.generation(PORT) != before)
-        return covered(*asked)
+        result = covered(*asked)
+        events.append((get_ident(), "covered"))
+        return result
+
     with ThreadPoolExecutor(3) as pool:
         first = press(desk, pool, "disarm")
         try:
             assert placed.wait(WAIT)
             assert outcome(press(desk, pool, "disarm")) == "sent"
+            monkeypatch.setattr(dm, "_lock", ManagerLock())
+            monkeypatch.setattr(dm, "_firmware_generation", Generations(dm._firmware_generation))
             monkeypatch.setattr(dm.stop_order, "covered", as_a_name_arrives)
         finally:
             go.set()
         assert outcome(first) == ("sent" if landed[0] else "already_stopping")
         assert naming[0].result(WAIT)
+    (deciding,) = (thread for thread, event in events if event == "covered")
+    sequence = [event for thread, event in events if thread == deciding]
+    decision = sequence.index("covered")
+    assert sequence[decision - 2:decision + 2] == ["acquire", "generation", "covered", "release"]
     assert board.wire == ["disarm\n"] * (1 + landed[0])
     assert dm.get_device(PORT).firmware == "marauder"
 
