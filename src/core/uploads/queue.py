@@ -262,8 +262,8 @@ class UploadQueue:
         *asked_at* is what :meth:`admit` gave when the work that finished the files was asked
         for. When STOP ALL came since, nothing is queued. Without it, the offer is admitted now.
 
-        A drive ends inside this call, so it waits for no settings write. While one runs, the
-        answer says so, and it is filled in once the files were queued."""
+        A drive ends inside this call, so it waits half a second at most for a settings write.
+        While one goes on, the answer says so, and it is filled in once the files were queued."""
         if asked_at is None:
             asked_at = self.admit()
         if keys.free():

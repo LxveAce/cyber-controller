@@ -245,11 +245,12 @@ def test_only_an_operator_who_asks_for_the_upload_sends(uploading, tmp_path, mon
     if case == "viewer":
         monkeypatch.setattr(gate_api, "allows_operator", lambda vault: False)
     elif case == "STOP ALL first":
-        fetch = field.service
+        fetch, told = field.service, []
 
         def service(name):
-            if name == "drive":
+            if name == "drive" and not told:
                 # The order STOP ALL tells them in, once the request is here.
+                told.append(name)
                 field._order.ask()
                 queue.cancel_all()
             return fetch(name)

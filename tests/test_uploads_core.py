@@ -373,6 +373,24 @@ def test_an_offer_does_not_wait_for_a_settings_write(tmp_path, since):
     assert len(service.asked) == (2 if since == "nothing" else 0)
 
 
+def test_a_reader_of_the_settings_does_not_put_an_offer_off(tmp_path):
+    queue = queue_for(tmp_path, Service((200, {"success": True, "ok": True})),
+                      load=settings(auto_upload=True))
+    held = threading.Event()
+
+    def reading():
+        with app_settings._WRITE_LOCK:
+            held.set()
+            time.sleep(0.05)
+
+    reader = threading.Thread(target=reading)
+    reader.start()
+    assert held.wait(10)
+    assert queue.offer([survey(tmp_path)])["said"] == "Queued 1 file for WiGLE and WDG Wars."
+    reader.join()
+    assert queue.wait_idle(5)
+
+
 def test_what_goes_wrong_in_an_offer_made_later_is_said(tmp_path, monkeypatch):
     queue = queue_for(tmp_path, Service(), load=settings(auto_upload=True))
     monkeypatch.setattr(keys, "free", lambda: False)
