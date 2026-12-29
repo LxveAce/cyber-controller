@@ -220,7 +220,7 @@ class Finder:
         self._repeats = repeats
         self._lock = RLock()
         self._since = time()
-        self._nearby = BoundedTable(NEARBY, lambda row: (self._row_heard(row, time()),))
+        self._nearby = BoundedTable(NEARBY, lambda row: self._worth(row, time()))
         self._crowded_at = None
         self._unaddressed = _Lately(MINUTE)
         self._reset(None, self._since)
@@ -231,21 +231,27 @@ class Finder:
         self.radio = radio
         self.name = ""
         self.started = now
-        self.smoothed = None
         self.peak = None
-        self.level = 0
         self.trim = 0
-        self.rise = 0.0
-        self.best = None
         self.moves = 0
         self.fingerprint = None
         self.reference = None
-        self.sources = {}
         self.history = LiveRing(240)
         self._recorded = _History()
         self.trail = LiveRing(900)
+        self._measure_afresh()
+
+    def _measure_afresh(self):
+        """What was measured of one address says nothing of the next."""
+        self.sources = {}
+        self.smoothed = None
+        self.level = 0
+        self.rise = 0.0
+        self.best = None
         self._pending_level = None
         self._pending_count = 0
+        self._heard_until = 0.0
+        self._measured_from = self.history.since(0).next_cursor
 
     def start(self, key):
         if not isinstance(key, str) or not key.strip() or len(key) > 160:
@@ -281,8 +287,7 @@ class Finder:
 
     def _follow(self, row, first, now):
         if row:
-            self.name = row["name"]
-            self.fingerprint = row["fingerprint"]
+            self._know(row)
         for observation in first:
             self._take(observation, now)
 
@@ -294,16 +299,15 @@ class Finder:
             if row is None:
                 raise LookupError(id)
             self._change_address(row["radio"], now)
+            # A person may have chosen another device, whose peak is its own.
+            self.peak = None
             self._follow(row, self._first(row, now), now)
             return self.look(now=now)
 
     def _change_address(self, radio, now):
         self.radio = radio
         self.moves += 1
-        # Each beacon states the power of its own antenna.
-        self.reference = None
-        # What a receiver heard of the old address says nothing of this one.
-        self.sources = {}
+        self._measure_afresh()
         self._recorded.add(Marker, now, "address", radio.address, now=now)
 
     def stop(self):
@@ -336,7 +340,10 @@ class Finder:
                 return
             kind = _KINDS.get(getattr(observation, "kind", ""), "")
             stated = getattr(observation, "address_type", "") if kind == "bluetooth" else ""
-            radio = self._list(Radio(kind, stated, address), observation, now)
+            if self.radio is not None:
+                self._heard(now)
+            row = self._list(Radio(kind, stated, address), observation, now)
+            radio = row["radio"]
             if self.radio is None:
                 return
             if self.radio.fits(radio):
@@ -345,6 +352,7 @@ class Finder:
                 self._change_address(radio, now)
             else:
                 return
+            self._know(row)
             self._take(observation, now)
 
     def _slots(self, radio):
@@ -358,7 +366,7 @@ class Finder:
         return max(rows, key=lambda row: self._row_heard(row, now), default=None)
 
     def _list(self, radio, observation, now):
-        """Note a report in its row, and give the radio as that row knows it."""
+        """Note a report in its row, and give that row."""
         row = self._row(radio)
         source = _named(getattr(observation, "source", None))
         if row is None:
@@ -367,21 +375,51 @@ class Finder:
             # The key leaves the type out, which a later report may still state.
             slot = next(slot for slot in self._slots(radio) if self._nearby.get(slot) is None)
             if self._nearby.stats()["count"] == NEARBY:
-                oldest = min(self._row_heard(row, now) for row in self._nearby.rows())
-                if now - oldest <= MINUTE:
+                leaves = min(self._nearby.rows(), key=lambda row: self._worth(row, now))
+                if now - self._row_heard(leaves, now) <= MINUTE:
                     self._crowded_at = now
-            row = {"radio": radio, "name": "", "channel": None, "total": 0, "last": {source: observation},
-                   "fingerprint": None, "first_at": observation.heard_at, "first_rssi": observation.rssi,
-                   "varies": False}
+            row = {"radio": radio, "total": 0, "last": {source: observation}, "said": {},
+                   "first_at": observation.heard_at, "first_rssi": observation.rssi, "varies": False}
             self._nearby.put(slot, row)
         row["radio"] = row["radio"].filled(radio)
-        row["name"] = getattr(observation, "name", "") or row["name"]
-        row["channel"] = getattr(observation, "channel", None) or row["channel"]
+        row["first_at"] = min(row["first_at"], observation.heard_at)
         row["total"] += 1
-        row["fingerprint"] = self._fingerprint(observation) or row["fingerprint"]
+        name = getattr(observation, "name", "")
+        payload = getattr(observation, "advertisement_hex", None)
+        stated = calibration(bytes.fromhex(payload)) if payload else None
+        for part, value in (
+                ("name", name), ("channel", getattr(observation, "channel", None)),
+                # Not every receiver hands over a name's bytes.
+                ("name_hex", name and (getattr(observation, "name_hex", None) or name.encode(errors="replace").hex())),
+                ("maker", getattr(observation, "mfgr_id", None)),
+                ("reference", stated and Reference(stated, row["radio"], source))):
+            if value not in (None, "") and observation.heard_at >= row["said"].get(part, (0,))[0]:
+                row["said"][part] = observation.heard_at, value
         row["varies"] = row["varies"] or observation.rssi != row["first_rssi"]
         row["last"][source] = max(observation, row["last"].get(source, observation), key=lambda last: last.heard_at)
-        return row["radio"]
+        return row
+
+    @staticmethod
+    def _said(row, part, otherwise=None):
+        """What the device of a row stated last of itself. A report may leave a part out."""
+        return row["said"].get(part, (0, otherwise))[1]
+
+    def _fingerprint(self, row):
+        name, maker = self._said(row, "name_hex"), self._said(row, "maker")
+        return None if row["radio"].kind != "bluetooth" or not name or maker is None else (name, maker)
+
+    def _know(self, row):
+        """Take what the device followed says of itself from its row."""
+        self.name = self._said(row, "name", "")
+        self.fingerprint = self._fingerprint(row)
+        self.reference = self._said(row, "reference")
+
+    def _worth(self, row, now):
+        """The least leaves a full table. A hunt has to remember which devices like the one
+        followed were heard beside it."""
+        followed = self.radio is not None and self.radio.fits(row["radio"])
+        alike = self.fingerprint is not None and self._fingerprint(row) == self.fingerprint
+        return followed or alike, self._row_heard(row, now)
 
     def _source_heard(self, name, at, address, now):
         """When a source last heard the radio it read at *at*, a repeat of that reading included."""
@@ -400,6 +438,8 @@ class Finder:
             return None, False
         heard = max(self._source_heard(name, source.last[0], self.radio.address, now)
                     for name, source in self.sources.items())
+        # A repeat is forgotten when its scan ends, and the device was heard until then all the same.
+        self._heard_until = max(self._heard_until, heard)
         return heard, heard > max(source.last[0] for source in self.sources.values())
 
     def _alike(self, now):
@@ -407,29 +447,22 @@ class Finder:
         if self.radio is None or self.radio.kind != "bluetooth" or self.fingerprint is None:
             return []
         return [row for row in self._nearby.rows()
-                if row["fingerprint"] == self.fingerprint and not self.radio.fits(row["radio"])
+                if self._fingerprint(row) == self.fingerprint and not self.radio.fits(row["radio"])
                 and now - self._row_heard(row, now) <= SPAN]
 
     def _moves_to(self, radio, now):
-        """Whether *radio* is the device followed under its next address."""
-        heard, _ = self._heard(now)
-        if self.radio.address_type != "random" or heard is None or now - heard < 6:
+        """Whether *radio* is the device followed under its next address: the one device of its
+        name and maker, and first heard after the one followed was last heard."""
+        if self.radio.address_type != "random" or not self.sources or now - self._heard_until < 6:
             return False
-        # One heard beside the device is another device, however silent the first is now.
         return [row["radio"] for row in self._alike(now)
-                if row["varies"] and row["first_at"] > heard and row["radio"].address_type != "public"] == [radio]
+                if row["varies"] and row["first_at"] > self._heard_until and row["radio"].address_type != "public"] == [radio]
 
     def _take(self, observation, now):
         """Move the meter by a report of the device followed."""
         heard, rssi = observation.heard_at, float(observation.rssi)
-        self.name = getattr(observation, "name", "") or self.name
-        if self.fingerprint is None:
-            self.fingerprint = self._fingerprint(observation)
         source = _named(getattr(observation, "source", None))
         self.sources.setdefault(source, _Source()).add(heard, rssi, now)
-        payload = getattr(observation, "advertisement_hex", None)
-        if payload and (stated := calibration(bytes.fromhex(payload))):
-            self.reference = Reference(stated, self.radio, source)
         lead = self._lead(now)
         if lead is None:
             return
@@ -439,8 +472,9 @@ class Finder:
         self._recorded.add(Heard, heard, source, rssi, self.smoothed, now=now)
         if self.peak is None or self.smoothed > self.peak:
             self.peak = self.smoothed
-        if self.history.stats()["count"] >= 8:
-            baseline = median(item[1] for item in self.history.items())
+        measured = self._measured()
+        if len(measured) >= 8:
+            baseline = median(value for _, value in measured)
             self.best = baseline if self.best is None else self.best * 0.9 + baseline * 0.1
             self.rise = max(0.0, min(32.0, self.best - (self._reference() - 8)))
         self._update_level()
@@ -448,15 +482,9 @@ class Finder:
         if fix is not None and getattr(fix, "sure", False):
             self.trail.add({"time": heard, "lat": fix.lat, "lon": fix.lon, "rssi": self.smoothed, "level": self.level})
 
-    @staticmethod
-    def _fingerprint(obs):
-        if getattr(obs, "kind", "") not in ("ble", "bt"):
-            return None
-        name = getattr(obs, "name", "")
-        manufacturer = getattr(obs, "mfgr_id", None)
-        if not name or manufacturer is None:
-            return None
-        return (name, manufacturer, getattr(obs, "name_hex", None))
+    def _measured(self):
+        """The smoothed values of the address followed now."""
+        return self.history.since(self._measured_from).rows
 
     def _recent(self, name, now):
         """A source's readings of the last ten seconds. One heard again counts by its repeat."""
@@ -500,7 +528,7 @@ class Finder:
         else:
             self._pending_count = self._pending_count + 1 if desired == self._pending_level else 1
             self._pending_level = desired
-            if self._pending_count >= 2 or self.history.stats()["count"] <= 3:
+            if self._pending_count >= 2 or len(self._measured()) <= 3:
                 self.level = desired
                 self._pending_level = None
                 self._pending_count = 0
@@ -548,7 +576,7 @@ class Finder:
         return "coasting" if age <= 12 else "lost"
 
     def _trend(self, now):
-        recent = [row for row in self.history.items() if now - row[0] <= 30]
+        recent = [row for row in self._measured() if now - row[0] <= 30]
         if len(recent) < 4:
             return "--"
         half = len(recent) // 2
@@ -569,7 +597,7 @@ class Finder:
             heard = self._row_heard(row, now)
             if now - heard <= MINUTE:
                 source, last = max(row["last"].items(), key=lambda item: item[1].heard_at)
-                found.append(Nearby(row["radio"], row["name"], row["channel"], row["total"],
+                found.append(Nearby(row["radio"], self._said(row, "name", ""), self._said(row, "channel"), row["total"],
                                     last.heard_at, heard, float(last.rssi), source))
         return tuple(sorted(found, key=lambda near: near.heard, reverse=True))
 
@@ -577,7 +605,7 @@ class Finder:
         found = []
         for row in self._alike(now):
             last = max(row["last"].values(), key=lambda last: last.heard_at)
-            found.append(Candidate(row["radio"], row["name"], row["first_at"], last.heard_at, float(last.rssi)))
+            found.append(Candidate(row["radio"], self._said(row, "name", ""), row["first_at"], last.heard_at, float(last.rssi)))
         return tuple(sorted(found, key=lambda candidate: candidate.at, reverse=True))
 
     def look(self, *, now: float | None = None) -> Look:

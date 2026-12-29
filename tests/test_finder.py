@@ -454,6 +454,21 @@ def test_a_repeat_does_not_make_a_boards_reading_newer(clock, hub, scan):
     assert ages == {"host_ble:default": 0, "board:COM7": 9}
 
 
+def test_a_scan_that_ends_does_not_forget_that_two_were_heard_together(clock, hub, scan):
+    finder = scan.finder
+    scan.hear()
+    finder.begin(Radio("bluetooth", "random", TAG))
+    still(clock, scan, 3)
+    hub.publish("observation", bluetooth(clock, -50, OTHER, "random", name="Beacon", maker=76))
+    still(clock, scan, 5)
+    assert finder.look().repeated
+    scan.scanner.stop()
+    for rssi in (-51, -52):
+        clock.now += 7
+        hub.publish("observation", bluetooth(clock, rssi, OTHER, "random", name="Beacon", maker=76))
+    assert (finder.look().radio.address, finder.look().moves) == (TAG, 0)
+
+
 def test_the_end_of_a_scan_and_a_new_one_end_the_repeat(clock, scan):
     finder = scan.finder
     scan.hear()
