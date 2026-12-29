@@ -227,12 +227,35 @@ def test_a_word_loses_only_its_password(word, kept):
     ("-buser:S3cr 3tW0@relay.invalid", "-buser:[removed] [removed]@relay.invalid"),
     # The part after the blank is the value of an option, and goes whole as that value does.
     ("user:S3cr --script-args=pass=3tW0@x", "user:[removed] [removed]"),
+    # The part before the blank may hold an @ of its own, and so may each part after it.
+    ("user:S3@cr 3tW0@host.invalid", "user:[removed] [removed]@host.invalid"),
+    ("user:S3@cr x S3@cr 3tW0@host.invalid",
+     "user:[removed] [removed] [removed] [removed]@host.invalid"),
+    ("--proxies http://a.invalid,http://u:S3@cr 3t:W0@b.invalid",
+     "--proxies http://a.invalid,http://u:[removed] [removed]@b.invalid"),
+    ("--script-args pass=S3cr 3tW0@host.invalid",
+     "--script-args [removed] [removed]@host.invalid"),
+    ("--script-args=user=a,pass=S3cr x 3tW0@host.invalid 192.0.2.2",
+     "--script-args=[removed] [removed] [removed]@host.invalid 192.0.2.2"),
 ])
 def test_each_part_of_a_password_typed_with_a_blank_is_taken_out(text, kept):
     assert recorded(tuple(text.split())) == f"nmap {kept}"
 
 
+@pytest.mark.parametrize("text, kept", [
+    ("--proxies http://u:S3cr3tW0@a.invalid:8 -sV user@host.invalid",
+     "--proxies http://u:[removed]@a.invalid:8 -sV user@host.invalid"),
+    ("--script-args pass=S3cr3tW0 -sV 192.0.2.2 user@host.invalid",
+     "--script-args [removed] -sV 192.0.2.2 user@host.invalid"),
+    ("--script-args=pass=S3cr3tW0 http://v:S3cr3tW0@host.invalid",
+     "--script-args=[removed] http://v:[removed]@host.invalid"),
+])
+def test_a_password_ends_before_the_next_option_or_address(text, kept):
+    assert recorded(tuple(text.split())) == f"nmap {kept}"
+
+
 @pytest.mark.parametrize("words", [
+    "--exclude 2001:db8::1,2001:db8::2", "--exclude=2001:db8::1,192.0.2.0/24,a.invalid,fe80::/10",
     "--proxies http://a.invalid:3128", "--proxies http://a.invalid:3128/x",
     "--proxies http://[2001:db8::1]:8080", "--proxies http://[2001:db8::1]", "-b relay.invalid:21",
     "2001:db8::7", "2001:db8::/32", "fe80::1%eth0", "--spoof-mac 02:00:00:AA:BB:01",
@@ -246,6 +269,8 @@ def test_a_colon_of_another_kind_opens_no_password(words):
 @pytest.mark.parametrize("command, targets", [
     ("-sV", f"user:{SECRET[:6]} {SECRET[6:]}@host.invalid"),
     ("-sV", f"http://me@mail.invalid:{SECRET}@host.invalid"),
+    ("-sV", f"user:{SECRET[:4]}@{SECRET[4:8]} {SECRET[8:]}@host.invalid"),
+    (f"--script-args pass={SECRET[:6]}", f"{SECRET[6:]}@host.invalid"),
     (f"--proxies http://u:{SECRET[:6]} {SECRET[6:]}@proxy.invalid:8080", "192.0.2.1"),
 ])
 def test_a_typed_password_with_a_blank_or_a_mail_name_is_kept_nowhere(
@@ -457,6 +482,11 @@ def test_the_output_route_gives_nmap_s_lines_with_each_value_taken_out(rig):
     ("--script-args \"pass='wxyz5\"", "got wxyz5", "got wxyz5"),
     # Only a --script-args value is read as pairs.
     ("--proxies http://u:ab=cdef@proxy.invalid:8080", "cdef", "cdef"),
+    # An earlier word with a colon does not hide where the password begins.
+    (f"--exclude 2001:db8::1,2001:db8::2 --proxies http://u:{SECRET}@proxy.invalid",
+     f"proxy {SECRET} failed", "proxy [removed] failed"),
+    (f"-D RND:10 --proxies http://u:{SECRET}@proxy.invalid", f"proxy {SECRET} failed",
+     "proxy [removed] failed"),
     # A value is found as it is written, not read as a pattern.
     ("--script-args pass=ab.cd", "abXcd ab.cd", "abXcd [removed]"),
     # Where one value begins another, the longer is taken out whole.
@@ -541,6 +571,8 @@ def test_a_printed_line_with_no_taken_value_is_as_before(tmp_path):
     (f"nmap --proxies http://me@mail.invalid:{SECRET[:6]} {SECRET[6:]}@a.invalid host.invalid",
      "nmap --proxies http://me@mail.invalid:[removed]"),
     (f"nmap -sV user:{SECRET[:6]} {SECRET[6:]}@host.invalid", "nmap -sV user:[removed]"),
+    ("nmap --exclude 2001:db8::1,2001:db8::2 --datadir C:/maps/person@work/data -sV a.invalid",
+     "nmap --exclude 2001:db8::1,2001:db8::2 --datadir C:/maps/person@work/data -sV a.invalid"),
     ("nmap --datadir C:/maps/person@work/data host.invalid",
      "nmap --datadir C:/maps/person@work/data host.invalid"),
     ('"C:\\\\maps\\\\person@work\\\\nmap.exe" -p T:80 2001:db8::7 user@host.invalid',
