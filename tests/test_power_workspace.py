@@ -5,7 +5,7 @@ from unittest.mock import Mock
 import pytest
 
 from src.core.field.hub import FieldHub
-from src.core.hostradio import service
+from src.core.hostradio import deepscan, service
 from src.ui.web.workspace.kit import routes
 
 
@@ -118,6 +118,133 @@ def test_listener_relief_preserves_primary_and_other_sessions(drive, owned, enab
     drive.report()
     assert extra.stop.is_set() is (owned and enabled)
     assert not main.stop.is_set() and not internal.stop.is_set()
+
+
+@pytest.fixture
+def deep(drive):
+    """The deep scan service, whose start puts the given readers in place of capture tools."""
+    scan = deepscan.DeepScan(drive.ctx)
+    drive.ctx.service = {"deepscan": scan}.get
+
+    def reader(index, **values):
+        return deepscan._Listener(drive.adapters[index], [], tree=object(), **values)
+
+    def claim(listener):
+        listener.claim = service._owners.claim(service._radio(listener.adapter), "deepscan")
+        return listener
+
+    def record(*readers):
+        def start(plan, adapters):
+            scan._listeners = [claim(listener) for listener in readers]
+            return scan.status()
+
+        scan.start = start
+        assert drive.host.start("trip", {"wifi": False, "deep_scan": True})["ok"]
+
+    scan.reader, scan.claim, scan.record = reader, claim, record
+    return scan
+
+
+def refreshed(host):
+    host.adapters(refresh=True)
+    return host.status()["deep_records"]
+
+
+def test_a_drive_leaves_a_reader_started_after_its_own_alone(drive, deep):
+    host = drive.host
+    first = deep.reader(1, frames=4)
+    deep.record(first)
+    first.release("verified")
+    deep.stop()
+    later = deep.claim(deep.reader(1, frames=9))
+    deep._listeners = [later]
+    host.stop()
+    assert not later.stop.is_set() and deep.running()
+    assert service._owners.owner_of("extra-id") == "deepscan"
+    row, = refreshed(host)
+    assert row["frames"] == 4 and not row["uncertain"] and not row["restored"]
+    deep.stop()
+    assert deep.status()["restoration_uncertain"]
+    assert not refreshed(host)[0]["restored"]
+    later.release("verified")
+    row, = refreshed(host)
+    assert row["frames"] == 4 and row["restored"]
+
+
+def test_a_stop_for_no_readers_spares_those_of_a_later_start(drive):
+    scan = deepscan.DeepScan(drive.ctx)
+    run = scan.readers()
+    assert run == []
+    scan.start("unknown", [])
+    later = deepscan._Listener(drive.adapters[1], [])
+    scan._listeners.append(later)
+    scan.stop(run)
+    assert not later.stop.is_set()
+    scan.stop()
+    assert later.stop.is_set()
+
+
+def test_a_drive_does_not_count_a_later_adapter_check_as_its_reader(drive, deep):
+    deep.record(deep.reader(1, frames=4))
+    # A capability check whose tool was not seen gone joins the list the drive's readers are in.
+    deep._listeners.append(deep.claim(deep.reader(2)))
+    row, = drive.host.stop()["deep_records"]
+    assert (row["interface"], row["frames"]) == ("extra", 4)
+
+
+@pytest.mark.parametrize("ending", ["verified", "unconfirmed", "shed"])
+@pytest.mark.parametrize("stopped_before", [False, True])
+def test_a_drives_record_is_what_its_own_reader_says(drive, deep, ending, stopped_before):
+    main, extra = deep.reader(0), deep.reader(1, frames=4, dropped=1)
+    deep.record(main, extra)
+    if ending == "shed":
+        drive.report()
+        assert extra.stop.is_set()
+    if ending != "unconfirmed":
+        extra.release("verified")
+    if stopped_before:
+        deep.stop()
+    row = drive.host.stop()["deep_records"][1]
+    assert (row["frames"], row["dropped"]) == (4, 1)
+    assert row["uncertain"] is extra.uncertain is (ending == "unconfirmed")
+    assert row["reason"] == {
+        "verified": "Drive stopped", "unconfirmed": "Adapter restoration uncertain",
+        "shed": "Dock measured 580 mA against a 500 mA budget."}[ending]
+
+
+def test_stop_all_still_stops_a_reader_started_after_the_drives_own(drive, deep):
+    first = deep.reader(1)
+    deep.record(first)
+    first.release("verified")
+    deep.stop()
+    later = deep.claim(deep.reader(1))
+    deep._listeners = [later]
+    for running in (drive.host, deep):
+        running.cancel_all()
+    assert first.stop.is_set() and later.stop.is_set()
+    assert not drive.host.running() and not deep.running()
+
+
+def test_a_later_wifi_drive_keeps_the_adapter_a_deep_scan_gave_back(drive, deep):
+    host = drive.host
+    reader = deep.reader(1)
+    deep.record(reader)
+    reader.release("verified")
+    host.stop()
+    assert host.start("next", {})["ok"]
+    worker = host._workers["extra"]
+    assert refreshed(host)[0]["restored"]
+    assert host._workers["extra"] is worker and not worker.stop.is_set()
+
+
+def test_a_second_deep_scan_replaces_the_record_of_an_adapter_given_back(drive, deep):
+    first = deep.reader(1)
+    deep.record(first)
+    first.release("verified")
+    drive.host.stop()
+    assert refreshed(drive.host)[0]["restored"]
+    deep.record(deep.reader(1))
+    assert not drive.host.status()["deep_records"]
 
 
 def test_a_current_report_protects_the_first_sweep(drive):
@@ -423,24 +550,19 @@ def test_shared_connection_reports_owners_without_changing_the_preference(drive,
 
 
 @pytest.mark.parametrize("uncertain", [False, True])
-def test_deep_scan_stop_retains_loss_and_requires_a_matching_managed_adapter(drive, uncertain):
-    live = dict(running=True, cap=1, listeners=[
-        dict(interface="extra", frames=40, dropped=0),
-        dict(interface="spare", frames=18, dropped=2)])
-    deep = SimpleNamespace(
-        status=lambda: live if active else {"running": False},
-        start=lambda plan, adapters: live,
-        stop=lambda: {"running": False,
-                      "error": "Adapter restoration uncertain" if uncertain else ""})
-    drive.ctx.service = lambda key: deep
-    active = False
+def test_deep_scan_stop_retains_loss_and_requires_a_matching_managed_adapter(drive, deep, uncertain):
     host = drive.host
-    assert host.start("trip", {"wifi": False, "deep_scan": True})["ok"]
-    active = True
+    extra = deep.reader(1, frames=40)
+    spare = deep.reader(2, frames=18, dropped=2, relief="spare used 40% CPU. The limit is 25%.")
+    deep.record(extra, spare)
+    extra.release("verified")
+    if uncertain:
+        spare.restoration = "release_unconfirmed"
+    else:
+        spare.release("verified")
     record = host.stop()["deep_records"][1]
-    assert record["reason"] == "CPU load limit"
+    assert record["reason"] == spare.relief
     assert record["frames"] == 18 and record["dropped"] == 2 and not record["restored"]
-    active = False
     for guid, mode, expected in [("other", "managed", False), ("spare-id", "monitor", False),
                                  ("spare-id", "managed", not uncertain)]:
         drive.adapters[-1].update(guid=guid, type=mode)

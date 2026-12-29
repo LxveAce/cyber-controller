@@ -478,7 +478,8 @@ class DeepScan:
                 return self.status()
             if self._listeners:
                 self._completed = self._listeners
-                self._listeners = []
+            # Also in place of an empty list, which someone may hold from readers().
+            self._listeners = []
             self._requested = True
             self._plan = plan
             self._error = ""
@@ -745,8 +746,14 @@ class DeepScan:
                     worker.stop.set()
                     self._error = "Busy CPU: Deep scan stopped. Scanning normally."
 
-    def stop(self) -> dict:
-        return self._stop()
+    def readers(self) -> list[_Listener]:
+        """The readers running now. A later stop(run) acts only while this same list is current."""
+        with self._lock:
+            return self._listeners
+
+    def stop(self, run: list[_Listener] | None = None) -> dict:
+        """Stop every reader, or with *run* only those readers and only if nothing has replaced them."""
+        return self._stop(run)
 
     def _stop(self, expected=None, failure="") -> dict:
         with self._lock:

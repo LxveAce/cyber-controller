@@ -77,30 +77,29 @@ def _listener_radios(adapters: list[dict], status: dict) -> set[str]:
 @dataclass
 class _DeepRecord:
     identity: tuple | None
+    radio: str
     interface: str
     frames: int | None
     dropped: int | None
     reason: str
-    unconfirmed: bool
     pending: "_Listener | None" = None
     managed: bool = False
 
     @property
     def uncertain(self):
         # A later mode check can settle only the reader that borrowed this adapter.
-        if self.pending is not None:
-            return self.pending.restoration != "verified"
-        return self.unconfirmed
+        return self.pending is not None and self.pending.restoration != "verified"
 
     @property
     def restored(self):
-        return self.managed and not self.uncertain
+        # A later deep scan that still holds the adapter may leave it in another mode. A sweep
+        # never does, and refusing its adapter here would end the recording that sweeps.
+        return (self.managed and not self.uncertain
+                and _owners.owner_of(self.radio) != "deepscan")
 
     def status(self):
-        uncertain = self.uncertain
         return dict(interface=self.interface, frames=self.frames, dropped=self.dropped,
-                    reason=self.reason, uncertain=uncertain,
-                    restored=self.managed and not uncertain)
+                    reason=self.reason, uncertain=self.uncertain, restored=self.restored)
 
 
 @dataclass
@@ -180,7 +179,8 @@ class HostRadioService:
         # A refresh can replace the worker, but only ending the recording resets its budget.
         self._usb: dict[str, _Worker] = {}
         self._manual = {}
-        self._owned = []
+        # Each input this service started, and for a deep scan its adapters and its readers.
+        self._owned: list[tuple] = []
         self._reserved = set()
         self._reason = ""
         self._fallback = ""
@@ -315,33 +315,18 @@ class HostRadioService:
         return (record is not None and not record.restored
                 and record.identity == _identity(adapter))
 
-    def _stop_deep(self, service, inventory):
-        try:
-            before = service.status()
-        finally:
-            after = service.stop() or {}
+    def _stop_deep(self, service, inventory, run) -> None:
+        service.stop(run)
         with self._lock:
-            # Finished readers leave the live list as soon as their claims are released.
-            listeners = after.get("readers", before.get("listeners", []))
-            for index, row in enumerate(listeners):
-                name = row.get("original") or row["interface"]
-                listener = self._drive_listeners.get(name)
-                reason = (self._listener_stops.get(name) or row.get("pause_reason")
-                          or row.get("error"))
-                if "restoration_uncertain" in row:
-                    uncertain = row["restoration_uncertain"]
-                else:
-                    limited = (index == len(listeners) - 1
-                               and before.get("cap", len(listeners)) < len(listeners))
-                    reason = reason or before.get("error") or ("CPU load limit" if limited else "")
-                    uncertain = (after.get("running") is not False
-                                 or after.get("error") == "Adapter restoration uncertain"
-                                 or row.get("error") == "Adapter restoration uncertain")
+            # Not the names in the run: an adapter check that goes wrong later joins that list.
+            for name, listener in self._drive_listeners.items():
+                row = listener.record()
+                reason = self._listener_stops.get(name) or row["pause_reason"] or row["error"]
                 self._deep_records[name] = _DeepRecord(
-                    identity=inventory.get(name), interface=name,
-                    frames=row.get("frames"), dropped=row.get("dropped"),
-                    reason=reason or "Drive stopped", unconfirmed=uncertain,
-                    pending=listener if uncertain else None)
+                    identity=inventory.get(name), radio=_radio(listener.adapter), interface=name,
+                    frames=row["frames"], dropped=row["dropped"],
+                    reason=reason or "Drive stopped",
+                    pending=listener if row["restoration_uncertain"] else None)
             self._drive_listeners = {}
             self._listener_stops = {}
 
@@ -463,6 +448,10 @@ class HostRadioService:
                     # for this lock.
                     if refusal := self._overtaken(stopped):
                         return refusal
+                    with self._lock:
+                        # Asked before the start, whose readers claim adapters given back earlier.
+                        unsettled = {name: row for name, row in self._deep_records.items()
+                                     if not row.restored}
                     late = False
                     try:
                         if key == "host_ble":
@@ -479,19 +468,17 @@ class HostRadioService:
                         refusal = self._overtaken(stopped) if self._owned else None
                         self.stop()
                         return refusal or result or {"ok": False, "reason": f"Could not start {key}."}
-                    identities = None
+                    identities = run = None
                     if key == "deepscan":
                         identities = {a["interface"]: _identity(a) for a in inventory}
-                    self._owned.append((service, identities))
+                        run = service.readers()
+                    self._owned.append((service, identities, run))
                     if key == "deepscan":
                         with self._lock:
-                            self._deep_records = {name: row for name, row in self._deep_records.items()
-                                                  if not row.restored}
+                            self._deep_records = unsettled
                             # Keep the exact cancellation handles from this drive, never a later
                             # listener that reused an interface name.
-                            self._drive_listeners = {
-                                w.adapter["interface"]: w for w in getattr(service, "_listeners", ())
-                            }
+                            self._drive_listeners = {w.adapter["interface"]: w for w in run}
                         if not isinstance(result, dict) or "listeners" not in result:
                             result = service.status()
                         reserved = _listener_radios(adapters, result)
@@ -766,10 +753,10 @@ class HostRadioService:
                 self._session_id = None
                 self._reason = self._fallback = ""
             reasons = []
-            for service, inventory in reversed(self._owned):
+            for service, inventory, run in reversed(self._owned):
                 if inventory is not None:
                     # A deep scan also answers `ok` false for an older error after a clean stop.
-                    self._stop_deep(service, inventory)
+                    self._stop_deep(service, inventory, run)
                     continue
                 answer = service.stop()
                 if isinstance(answer, dict) and answer.get("ok") is False:
