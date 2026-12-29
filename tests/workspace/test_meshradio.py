@@ -24,6 +24,13 @@ from tests.workspace.panel_shell import respond
 PORT = "USB-Mesh"
 
 
+class AdmittedWrites(Mock):
+    def __call__(self, port, conn, payload, *, origin, unless=None):
+        if unless is not None and unless():
+            raise SendRefused(f"The run was stopped before its line to {port}. Nothing was sent.")
+        return super().__call__(port, conn, payload, origin=origin)
+
+
 def attach(app):
     dm = app.extensions["cc_field"].device_manager
     dm.add_device(Device(PORT, firmware="meshtastic", connected=True))
@@ -35,7 +42,7 @@ def attach(app):
     connection = SimpleNamespace(mesh_backend=board)
     before = dm.get_connection
     dm.get_connection = lambda port: connection if port == PORT else before(port)
-    dm.send_bytes = Mock()
+    dm.send_bytes = AdmittedWrites()
     app.config["cc_hub"] = SimpleNamespace(mesh_backend=lambda port: board if port == PORT else None)
     return dm, board, snap
 
