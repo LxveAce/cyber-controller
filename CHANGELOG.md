@@ -101,6 +101,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - Settings saves the choices you change and lets you confirm the values shown for damaged settings. Older files keep their switches. Other values that match a past default now follow the current default, including a flash speed of 921600, which becomes Auto.
 - The older Flash page asks before it overwrites a board, following your Safety settings, and it, the Firmware tab and the flash queue name the write mode a profile chooses and flash in that mode.
 - The README lists P4 for Bruce, and C3, P4 and S31 for M5Launcher. Flask is held below version 4. The build and its resource check now choose tool packs by one rule.
+- On Linux and macOS, the app now locks a serial port while it uses it, and says so when another program holds the port. A mission sends only on the connections it opened and checked.
 
 ### Fixed
 
@@ -193,7 +194,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - A workspace page that holds only previews no longer shows sample data as if it were the app's own. History, Incidents, Sensing, Followers, Graph, Survey, Recovery, Targets and Rules open the existing page for the same subject, and Missions says it is not built in this version.
 - A saved layout that cannot be read is reported on the page once, with the cause in the log.
 - A receiver stop that could not be confirmed when leaving a page is reported on the next page.
-- STOP ALL from any screen, the desktop windows as well as the web page, stops a macro playing on a port, and the stop line goes as soon as the macro lets go of the port. A macro started on that port while STOP ALL is under way is stopped before its first step. A macro playing from the desktop used to keep its port while STOP ALL waited for it to end.
+- STOP ALL from any screen, the desktop windows as well as the web page, stops a macro playing on a port, then tries the port's stop line once the macro lets go of it. A macro started on that port while STOP ALL is under way is stopped before its first step. A macro playing from the desktop used to keep its port while STOP ALL waited for it to end.
 - A macro that ends early after a step may have reached the board still sends its stop steps for the board it plays on. Its end says which stop steps went, which were tried and failed, and when the stop was picked from the macro's label because the board's firmware is not known. An early end could skip them, and a stop that failed was called sent.
 - A macro step whose filled-in value would put a line break or another control character into its line is not sent, and the run ends naming the step and the variable that supplied it. Those characters used to go to the board.
 - When a macro ends early, the report names any step that may have reached the board and lists the steps the app did not send.
@@ -255,6 +256,9 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - The app now warns at startup and in Updates when it cannot save the installed version. Finder clears its last reading when the signal goes quiet. The Notifications picker names recognized tracker kinds.
 - Quarantine now moves a log instead of copying it, Undo puts it back, and taken names, damaged quarantine records and unreadable upload history are shown instead of hidden.
 - Desktop builds now include `CREDITS.md` and `DISCLAIMER.md` alongside `LICENSE`.
+- Listen restores gain, volume and squelch together, steps the selected preset, keeps newer edits and lets you undo changes before saving.
+- Recon's records no longer keep a password typed as `user:password@host`, or that of a proxy whose user name is a mail address. An imported Nmap command is cut short where an unquoted password may begin.
+- A flash or restore that fails before esptool begins to write now says nothing was written, instead of asking you to check the board.
 
 ### Removed
 
