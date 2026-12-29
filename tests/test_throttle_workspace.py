@@ -54,7 +54,7 @@ class Radio:
             assert listener.stop.is_set()
             return None
 
-        tree = SimpleNamespace(gone=lambda: False, end=lambda: self.gone, close=close,
+        tree = SimpleNamespace(ran=True, gone=lambda: False, end=lambda: self.gone, close=close,
                                output=0, process=SimpleNamespace(pid=12))
         with (
             patch.object(service, "_owners", service.ReceiverOwner()),

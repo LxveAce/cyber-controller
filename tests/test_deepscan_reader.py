@@ -13,7 +13,7 @@ def test_capture_lines_are_read_from_a_real_pipe(monkeypatch):
     started = []
     owned_tree = tool_process.OwnedTree
 
-    def child(argv, env):
+    def child(argv, env, *, own):
         started.append(argv)
         return owned_tree([sys.executable, "-c", script], None)
 

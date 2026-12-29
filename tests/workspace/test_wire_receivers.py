@@ -65,13 +65,13 @@ def finish(desk, swapped=None, index=0):
     mode = "managed"
     writes = []
 
-    def borrow(argv, env):
+    def borrow(argv, env, *, own):
         nonlocal mode
         mode = "monitor"
         if swapped == "before":
             link["phy"] = "phy9"
         worker.stop.set()
-        return SimpleNamespace(end=lambda: True, close=lambda: None)
+        return SimpleNamespace(ran=True, end=lambda: True, close=lambda: None)
 
     def command(argv, *, whole):
         nonlocal mode
@@ -94,7 +94,7 @@ def finish(desk, swapped=None, index=0):
         deep._run(worker, "unused", "offline")
     assert writes == ([] if swapped == "before" else [["type", "managed"]])
     assert (worker.claim is None) == (swapped is None)
-    host._stop_deep(deep, {name: wifi._identity(adapter)})
+    host._stop_deep(deep, {name: wifi._identity(adapter)}, deep.readers())
     host._check_restoration(host._adapters)
     return worker.check
 

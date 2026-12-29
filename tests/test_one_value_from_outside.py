@@ -85,7 +85,7 @@ def test_a_probe_with_many_vendor_elements_keeps_its_event(monkeypatch):
     owned_tree = tool_process.OwnedTree
     # The capture tool is the fake: a child that prints what tshark would print.
     monkeypatch.setattr(deepscan.tool_process, "OwnedTree",
-                        lambda argv, env: owned_tree([sys.executable, "-c", script], None))
+                        lambda argv, env, *, own: owned_tree([sys.executable, "-c", script], None))
     monkeypatch.setattr(deepscan.service._owners, "claim", lambda radio, owner: None)
     monkeypatch.setattr(deepscan._Listener, "mode", lambda self: SimpleNamespace(name="managed"))
     monkeypatch.setattr(deepscan._Listener, "restore",

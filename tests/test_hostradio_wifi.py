@@ -209,7 +209,8 @@ def test_deep_scan_gets_all_adapters_and_reserves_only_live_radios(monkeypatch):
             "listeners": [{"original": "usb1", "interface": "mon1"},
                           {"interface": "usb2", "error": "Unavailable"}],
         },
-        stop=lambda: calls.append("stop"),
+        readers=list,
+        stop=lambda run: calls.append("stop"),
     )
     host = service.build(SimpleNamespace(service=lambda key: deep))
     monkeypatch.setattr(wifi_inventory, "wifi_adapters", lambda: adapters)
@@ -231,7 +232,8 @@ def test_listener_conflict_stops_only_new_services(monkeypatch, already_running)
     deep = SimpleNamespace(
         status=lambda: status if already_running else {"running": False},
         start=lambda plan, inventory: calls.append("start") or status,
-        stop=lambda: calls.append("stop"),
+        readers=list,
+        stop=lambda run: calls.append("stop"),
     )
     host = service.build(SimpleNamespace(service=lambda key: deep))
     adapters = [ADAPTER, dict(ADAPTER, interface="usb1", external=True)]

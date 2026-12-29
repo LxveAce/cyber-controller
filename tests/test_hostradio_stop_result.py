@@ -37,7 +37,10 @@ class Input:
         self.state["running"] = True
         return dict(CLEAN)
 
-    def stop(self):
+    def readers(self):
+        return []
+
+    def stop(self, *_):
         self.asked.append((self.name, "stop"))
         self.state["running"] = False
         return self.stopped
