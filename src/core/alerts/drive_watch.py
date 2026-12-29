@@ -502,19 +502,18 @@ class DriveWatch:
         original = replace(detector, session_id=self._session) if detector else hit
         self._evidence.append(original)
 
-        old = self._devices.get(key)
+        # A made-up frame can use a tracker's address. With a record each, neither kind hides the
+        # other's notice or repeats its own.
+        record = (*key, _CROWD) if everyday_apple(verdict) else key
+        old = self._devices.get(record)
         count = old["count"] + 1 if old and now - old["last"] <= 30 else 1
         first = old["first"] if old and now - old["last"] <= 30 else now
         notified_at = old.get("notified_at") if old else None
         prior_alert = old.get("alert") if old else None
-        if (prior_alert is not None and everyday_apple(prior_alert)
-                and verdict.category == prior_alert.category and not everyday_apple(verdict)):
-            # A made-up frame could use a tracker's address first. The tracker still gets its own notice.
-            notified_at = prior_alert = None
         best = max((value for value in (rssi, old.get("best") if old else None) if value is not None), default=None)
-        self._devices.put(key, {"last": now, "first": first, "count": count,
-                                "notified_at": notified_at, "best": best,
-                                "alert": prior_alert})
+        self._devices.put(record, {"last": now, "first": first, "count": count,
+                                   "notified_at": notified_at, "best": best,
+                                   "alert": prior_alert})
         held = (prior_alert is not None and prior_alert.state == "silenced"
                 and prior_alert.category == verdict.category)
         # A held row already met the sighting threshold, even if the count has since expired.
@@ -542,8 +541,8 @@ class DriveWatch:
                 prior_alert = update["alert"]
             sources = (*prior_alert.sources, source) if source is not None and source not in prior_alert.sources else None
             prior_alert = self._revise(prior_alert, now, best, sources)
-            self._devices.put(key, {"last": now, "first": first, "count": count,
-                                    "notified_at": notified_at, "best": best, "alert": prior_alert})
+            self._devices.put(record, {"last": now, "first": first, "count": count,
+                                       "notified_at": notified_at, "best": best, "alert": prior_alert})
         if not qualifies:
             return
         # Everyday Apple devices are counted apart, so a crowd of them cannot mute a tracker.
@@ -590,12 +589,12 @@ class DriveWatch:
                 current = previous["alert"] if previous else prior
                 sources = current.sources if source in current.sources else (*current.sources, source)
                 revision = self._revise(current, now, best, sources)
-                self._devices.put(key, {"last": now, "first": first, "count": count,
-                                        "notified_at": notified_at, "best": best, "alert": revision})
+                self._devices.put(record, {"last": now, "first": first, "count": count,
+                                           "notified_at": notified_at, "best": best, "alert": revision})
                 return
         alert = replace(hit, count=count, first_seen=first, rssi_peak=best)
-        self._devices.put(key, {"last": now, "first": first, "count": count,
-                                "notified_at": notified_at, "best": best, "alert": alert})
+        self._devices.put(record, {"last": now, "first": first, "count": count,
+                                   "notified_at": notified_at, "best": best, "alert": alert})
         self._admit(alert)
         self.hub.publish("alert", alert)
 

@@ -237,6 +237,27 @@ def test_an_unnamed_frame_from_the_same_address_cannot_hide_a_tracker(tags, sour
     assert messages(watch) == ["Apple device or homemade tag", "AirTag"]
 
 
+@pytest.mark.parametrize("quiet", [False, True])
+def test_one_address_that_changes_kind_is_announced_once_for_each(tags, quiet):
+    watch, hear = tags
+    watch.quiet(10 if quiet else 0)
+    for turn in range(20):
+        hear(0x10 if turn % 2 else 0x00, 1, 100 + turn * 2)
+    assert messages(watch) == ["Apple device or homemade tag", "AirTag"]
+
+
+def test_a_muted_tracker_does_not_repeat_the_notice_of_the_apple_device(tags):
+    watch, hear = tags
+    for number in range(16):
+        hear(0x10, number, 100 + number)
+    assert messages(watch, "flood") == ["Many at once · AirTag / Find My"]
+    for turn in range(100):
+        hear(0x10 if turn % 2 else 0x00, 1000, 120 + turn * 2)
+    assert messages(watch)[15:] == ["Apple device or homemade tag"]
+    hear(0x10, 1000, 420)
+    assert messages(watch)[15:] == ["Apple device or homemade tag", "AirTag"]
+
+
 def test_return_and_saved_lists(tmp_path):
     hub = FieldHub()
     patches = []
