@@ -210,9 +210,12 @@ class _Cut(NamedTuple):
 
 def _passwords(word: str) -> tuple[_Cut, ...]:
     """Each password written inside an address in *word*, alone or in a list joined by commas.
-    A password may hold an @ of its own, so it runs to the last @ before the next address."""
+    A password may hold an @ of its own, so it runs to the last @ before the next address.
+    What stands before the first <scheme>:// is read as <name>:<password>@<rest>."""
     found = list(_ADDRESS.finditer(word))
-    cuts = []
+    bare = found[0].start() if found else len(word)
+    colon, last = word.find(":", 0, bare), word.rfind("@", 0, bare)
+    cuts = [_Cut(colon + 1, last)] if 0 <= colon < last else []
     for address, following in zip(found, [*found[1:], None]):
         password = _PASSWORD.match(word, address.end(),
                                    following.start() if following else len(word))
@@ -245,7 +248,7 @@ def _masks(words: list[str] | tuple[str, ...], *,
     whole value goes. Nmap reads the next word as the value when none follows =, also when
     that word is a target. After -- the app reads no option, but a person who wrote a password
     there wrote a password, so the record reads those words the same. So it does a password
-    inside an address, <scheme>://<name>:<password>@<rest>, wherever it stands, and the
+    inside an address, with or without <scheme>:// before its name, wherever it stands, and the
     password of -b, attached to it, in a group such as -Fb, or the next word."""
     masks = [_passwords(word) for word in words]
     for index, word in enumerate(words):

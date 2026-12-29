@@ -120,7 +120,7 @@ def test_a_bounce_password_is_kept_nowhere_and_nmap_gets_it(rig, caplog):
     (("-sV", "-b", "u:S3cr3tW0@relay.invalid", "192.0.2.2"),
      "nmap -sV -b u:[removed]@relay.invalid 192.0.2.2"),
     (("-sV", "-b"), "nmap -sV -b"),
-    (("-vb", "u:S3cr3tW0@relay.invalid"), "nmap -vb u:S3cr3tW0@relay.invalid"),
+    (("-vb", "u:S3cr3tW0@relay.invalid"), "nmap -vb u:[removed]@relay.invalid"),
     # A value of --script-args that reads like -b is still that value, and goes whole.
     (("--script-args", "-bS3cr3tW0"), "nmap --script-args [removed]"),
     (("--script-args", "-b", "S3cr3tW0"), "nmap --script-args [removed] S3cr3tW0"),
@@ -167,6 +167,37 @@ def test_a_password_in_the_targets_is_kept_nowhere_and_nmap_gets_it(rig, caplog)
     assert rig.get(f"/api/recon/scans/{scan_id}").get_json()["scan"]["targets"] == [
         "http://user:[removed]@host.invalid"]
     assert audited_targets(rig) == "http://user:[removed]@host.invalid"
+
+
+def test_a_bare_user_password_target_stays_out_of_records(rig, caplog):
+    target = f"user:{SECRET}@host.invalid"
+    records, scan_id = started_records(rig, caplog, "-sV", target)
+
+    assert not {name: text for name, text in records.items() if exposed(text)}
+    assert not exposed(checked(rig, "-sV", target).get_data(as_text=True))
+    scan = rig.get(f"/api/recon/scans/{scan_id}").get_json()["scan"]
+    assert (scan["command"], scan["targets"]) == (
+        "nmap -sV user:[removed]@host.invalid", ["user:[removed]@host.invalid"])
+    assert audited_targets(rig) == "user:[removed]@host.invalid"
+
+
+@pytest.mark.parametrize("word, kept", [
+    ("user:S3cr3tW0@host.invalid", "user:[removed]@host.invalid"),
+    # A password may hold a colon, a slash or an @, and a user name an @.
+    ("user:S3:cr/3t@W0@host.invalid:22", "user:[removed]@host.invalid:22"),
+    ("me@mail.invalid:S3cr3tW0@host.invalid", "me@mail.invalid:[removed]@host.invalid"),
+    (":S3cr3tW0@host.invalid", ":[removed]@host.invalid"),
+    ("--proxies=user:S3cr3tW0@a.invalid:8", "--proxies=user:[removed]@a.invalid:8"),
+    ("u:S3cr3tW0@a.invalid,http://v:S3cr3tW0@b.invalid",
+     "u:[removed]@a.invalid,http://v:[removed]@b.invalid"),
+    ("user@host.invalid", "user@host.invalid"),
+    ("user@host.invalid:22", "user@host.invalid:22"),
+    ("2001:db8::7", "2001:db8::7"),
+    ("fe80::1%eth0", "fe80::1%eth0"),
+    ("http://user@host.invalid:8080", "http://user@host.invalid:8080"),
+])
+def test_a_word_with_no_scheme_loses_only_its_password(word, kept):
+    assert recorded(("-sV", word)) == f"nmap -sV {kept}"
 
 
 def test_a_target_that_is_the_value_of_script_args_is_kept_as_the_command_keeps_it(rig):
@@ -443,6 +474,7 @@ def test_a_printed_line_with_no_taken_value_is_as_before(tmp_path):
     ("nmap --proxies http://a.invalid:3128 -sV host.invalid",
      "nmap --proxies http://a.invalid:3128 -sV host.invalid"),
     ("nmap -vb relay.invalid host.invalid", "nmap -vb relay.invalid host.invalid"),
+    (f"nmap -sV user:{SECRET}@host.invalid -p 80", "nmap -sV user:[removed]"),
 ])
 def test_an_imported_command_is_kept_only_up_to_its_first_secret(line, kept):
     assert parse_nmap_xml(nmap_file(line)).command == kept
@@ -582,7 +614,7 @@ def a_covered_form(rng: random.Random, secret: str, last: bool) -> tuple[list[st
     if kind == 7:
         return [rng.choice(["-b", "-Fb"]) + f"user:{secret}@relay.invalid"], []
     if kind == 8:
-        return [], [f"http://user:{secret}@host.invalid"]
+        return [], [rng.choice(["http://", ""]) + f"user:{secret}@host.invalid"]
     if kind == 9:
         return ["-b"], [f"user:{secret}@relay.invalid"]
     return [rng.choice(SPELLINGS)], [secret]

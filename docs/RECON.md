@@ -55,9 +55,10 @@ showing a command preview or starting a scan.
   export and the activity log show `[removed]` in place of the value of `--script-args`, a
   password inside an address, and the password of `-b`. The check made as you type answers with
   the command as the scan will keep it. Output takes each such value out of Nmap's lines. A word
-  that looks like an address with a name and a password, such as `http://host:8080/path@x`, is
-  shown as `http://host:[removed]@x` even when the part taken out is no password. An imported
-  file's command is shown up to the first of these. Nmap gets the command as you typed it.
+  that looks like an address with a name and a password, with or without `http://` before it, such
+  as `http://host:8080/path@x`, is shown as `http://host:[removed]@x` even when the part taken out
+  is no password. An imported file's command is shown up to the first of these. Nmap gets the
+  command as you typed it.
 - **Rights**: Nmap runs with the rights Cyber Controller was started with, and Cyber Controller
   asks for no more. A SYN scan or OS detection needs root on Linux and macOS, and Npcap on Windows,
   which the Nmap installer offers. Without them the scan fails with Nmap's own message in
