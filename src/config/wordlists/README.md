@@ -17,5 +17,5 @@ at pinned commit `acfed0cf1eecc1f8b412c8cd5085c3090494a1fa`. Each file's SHA-256
 `src/core/wordlist_manager.py` (`CATALOG`); the bundled copies were fetched from that commit and
 verified against those hashes.
 
-SecLists is © its contributors and distributed under the MIT License. This vendored subset is
-included under the same license.
+SecLists is © its contributors. The [MIT License](SecLists-LICENSE.md) for this subset matches
+[Daniel Miessler's upstream notice](https://github.com/danielmiessler/SecLists/blob/acfed0cf1eecc1f8b412c8cd5085c3090494a1fa/LICENSE).
