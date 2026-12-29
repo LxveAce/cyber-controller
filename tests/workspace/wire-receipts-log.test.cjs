@@ -123,7 +123,7 @@ test("compare file versions and retained destination counts through the signed-i
     for (const name of services) {
       const summary = result.destinations[name];
       const original = source.state.services[name];
-      for (const key of ["waiting", "sent", "refused", "nothing"]) assert.equal(summary[key], original[key]);
+      for (const key of ["waiting", "sent", "refused", "nothing", "unconfirmed"]) assert.equal(summary[key], original[key]);
       assert.equal(summary.held, original.blocked);
       assert.equal(summary.busy, source.state.current.service === name);
     }
@@ -141,6 +141,13 @@ test("compare file versions and retained destination counts through the signed-i
   const all = await check(1, "all", "");
   assert.equal(all.destinations.wigle.pending, 2);
   assert.equal(all.destinations.wigle.accepted, 1);
+  assert.equal(all.destinations.wigle.unconfirmed, 1);
+  assert.equal(all.ledger.receipts.find(row => row.state === "unconfirmed").queued, null);
+  assert.match(await totals.innerText(), /Answered without confirming/i);
+  assert.equal(await totals.locator("tbody tr").filter({hasText: "WiGLE"}).locator("td").last().innerText(), "1");
+  assert.match(await panel.innerText(), /Some ledger data could not be read/);
+  assert.match(await receipts.innerText(), /Answered without confirming/i);
+  assert.doesNotMatch(await receipts.innerText(), /private|\.csv/);
   assert.match(await totals.innerText(), /WiGLE\s+2 \/ 8\s+No\s+3\s+2\s+1\s+0\s+1/);
   assert.match(await totals.innerText(), /WDG Wars\s+No\s+Yes/);
   assert.match(await panel.innerText(), /One receipt failed to save/);
@@ -169,6 +176,13 @@ test("compare file versions and retained destination counts through the signed-i
   await page.setViewportSize({width: 1460, height: 1080});
   if (process.env.WIRE_RECEIPTS_LOG_PROOF) await writeFile(process.env.WIRE_RECEIPTS_LOG_PROOF, proof);
 
+  await destination.selectOption("wigle");
+  await choose("third");
+  await button.press("Enter");
+  await check(4, "wigle", "third");
+  assert.match(await matching.innerText(), /Answered without confirming/);
+  assert.match(await receipts.innerText(), /Stale receipt\s+Accepted/);
+
   await flask({expire: true});
   await destination.selectOption("wardrift");
   await choose("third");
@@ -176,7 +190,7 @@ test("compare file versions and retained destination counts through the signed-i
   await page.locator("#command-announcement").filter({hasText: /Refused.*document changed/})
     .waitFor({state: "attached"});
   assert.equal(posts.at(-1).status, 409);
-  assert.equal((await flask({evidence: true})).reads, 3);
+  assert.equal((await flask({evidence: true})).reads, 4);
   assert.equal(await receipts.count(), 0);
   assert.equal(await raw.textContent(), "");
   await button.evaluate(node => {
@@ -184,6 +198,6 @@ test("compare file versions and retained destination counts through the signed-i
     node.click();
   });
   assert.equal(await panel.count(), 0);
-  assert.equal(posts.length, 4);
+  assert.equal(posts.length, 5);
   assert.deepEqual(errors, []);
 });

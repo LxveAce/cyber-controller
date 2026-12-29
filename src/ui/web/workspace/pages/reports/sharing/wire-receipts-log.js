@@ -75,15 +75,19 @@ WorkspaceRoutes.registerExtension("sharing", "wire-receipts-log", (root, initial
     }
     const summary = table("Queue and totals for all retained versions",
       ["Destination", "Busy", "Held", "Waiting", "Pending", "Retry", "Awaiting access", "Accepted", "Duplicate",
-        "Refused", "Nothing to send"], [3, 4, 5, 6, 7, 8, 9, 10]);
+        "Refused", "Nothing to send", "Answered without confirming"], [3, 4, 5, 6, 7, 8, 9, 10, 11]);
     for (const [service, item] of Object.entries(detail.destinations)) {
       const progress = item.progress;
       const busy = progress?.total ? progress.done + " / " + progress.total : item.busy ? "Yes" : "No";
       summary([names[service], busy, item.held ? "Yes" : "No", item.waiting, item.pending, item.retry,
-        item.auth, item.accepted, item.duplicate, item.refused, item.nothing]);
+        item.auth, item.accepted, item.duplicate, item.refused, item.nothing, item.unconfirmed]);
     }
     add(results, "p", "Waiting includes pending files, retries and files awaiting access. " +
       "A saved receipt describes the bytes recorded at that time.", "ws-secondary");
+    if (rows.some(row => row.state === "unconfirmed")) {
+      add(results, "p", "Check your uploads at the destination before sending again. " +
+        "Sending again can make a second copy.", "ws-warning");
+    }
     if (!rows.length) {
       add(results, "p", "No receipts for this selection.");
       return;
@@ -96,6 +100,7 @@ WorkspaceRoutes.registerExtension("sharing", "wire-receipts-log", (root, initial
         comparisons[row.comparison] || (file.files.length ? "Other name" : "Unchecked"),
         CCSharing.receipt(row), row.queued == null ? "—" : row.queued ? "Yes" : "No",
         row.tries, row.sent ?? "—", row.time ? new Date(row.time * 1000).toLocaleString() : "Unknown"]);
+      if (row.state === "unconfirmed") line.cells[4].className = "ws-warning";
       if (row.comparison === "stale") line.cells[3].className = "ws-warning";
       if (row.comparison === "match") line.cells[3].className = "ws-valid";
     }

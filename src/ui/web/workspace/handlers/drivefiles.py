@@ -15,6 +15,7 @@ from src.core.drive.recorder import DriveRecorder
 from src.core.drive.service import StartKept
 from src.core.drive.store import ManifestNotSaved
 from src.core.redaction import Known, redact
+from src.core.uploads.ledger import UNCONFIRMED
 from src.core.uploads.queue import automatic
 from src.ui.web.drive_api import _details
 
@@ -236,8 +237,13 @@ def _formats(session):
 def _sent(outcomes, name):
     if not isinstance(outcomes, dict) or name not in outcomes:
         return "Upload history unknown."
-    return ", ".join(_clean(f"{service} · {receipt['state']}")
-                     for service, receipt in outcomes[name].items()) or "No upload recorded."
+    labels = []
+    for service, receipt in outcomes[name].items():
+        state = receipt["state"]
+        if state == UNCONFIRMED:
+            state = "answered without confirming"
+        labels.append(_clean(f"{service} · {state}"))
+    return ", ".join(labels) or "No upload recorded."
 
 
 @panel.query("library.recording", label="Inspect", menu=MENU, context=("grid",), load="open",

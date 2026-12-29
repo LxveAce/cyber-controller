@@ -10,7 +10,17 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from src.core.uploads.ledger import AUTH, DONE, DUPLICATE, NOTHING, PENDING, REJECTED, RETRY, Ledger
+from src.core.uploads.ledger import (
+    AUTH,
+    DONE,
+    DUPLICATE,
+    NOTHING,
+    PENDING,
+    REJECTED,
+    RETRY,
+    UNCONFIRMED,
+    Ledger,
+)
 from src.core.uploads.queue import UploadQueue
 from src.ui.web.uploads_api import SERVICES
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
@@ -34,6 +44,7 @@ def record(ledger, name, destination, state, content, sent=None):
 def populate(ledger):
     record(ledger, NAME, "wigle", DONE, "first")
     record(ledger, NAME, "wigle", PENDING, "second")
+    record(ledger, NAME, "wigle", UNCONFIRMED, "third")
     record(ledger, "renamed.csv", "wigle", PENDING, "first")
     record(ledger, "private/session.csv", "wigle", RETRY, "partial", 7)
     record(ledger, NAME, "wardrift", DONE, "second")
@@ -106,7 +117,8 @@ def test_file_name_and_content_choose_a_receipt_at_each_destination(tmp_path):
         second = query(desk, event, request=selection(content="second"))
         for report, expected in [(first, {"wigle": "done"}), (second, {"wigle": "pending", "wardrift": "done"})]:
             rows = report["ledger"]["receipts"]
-            assert len(rows) == 9
+            assert len(rows) == 10
+            assert next(r for r in rows if r["state"] == UNCONFIRMED)["queued"] is None
             assert {r["destination"]: r["state"] for r in rows if r["comparison"] == "match"} == expected
             assert next(r for r in rows if r["state"] == REJECTED)["comparison"] == "unknown"
             assert next(r for r in rows if r["sent"] == 7)["state"] == RETRY
@@ -125,7 +137,7 @@ def test_queue_counts_and_partial_progress_match_the_engine(tmp_path):
             counts = report["destinations"][service]
             engine = desk.state["services"][service]
             assert counts["held"] == engine["blocked"]
-            for field in ("waiting", "sent", "refused", "nothing"):
+            for field in ("waiting", "sent", "refused", "nothing", "unconfirmed"):
                 assert counts[field] == engine[field]
             assert counts["busy"] == (service == desk.state["current"]["service"])
             assert report["saveFailures"] == desk.state["failures"]
@@ -203,6 +215,15 @@ def browser(desk, message):
 
 
 if __name__ == "__main__":
-    with desktop(Path(tempfile.mkdtemp())) as session:
+    folder = Path(tempfile.mkdtemp())
+
+    def partial(ledger):
+        populate(ledger)
+        path = folder / "ledger.json"
+        data = json.loads(path.read_text())
+        data["files"]["broken"] = {"wigle": {"state": "unexpected"}}
+        path.write_text(json.dumps(data))
+
+    with desktop(folder, partial) as session:
         for line in sys.stdin:
             print(json.dumps(browser(session, json.loads(line))), flush=True)

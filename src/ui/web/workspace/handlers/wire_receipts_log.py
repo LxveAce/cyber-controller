@@ -15,6 +15,7 @@ from src.core.uploads.ledger import (
     PENDING,
     REJECTED,
     RETRY,
+    UNCONFIRMED,
     WAITING,
 )
 from src.ui.web.uploads_api import SERVICES
@@ -92,6 +93,7 @@ def _snapshot(queue, data):
             "busy": service == busy, "progress": progress if service == busy else None,
             "held": service in blocked, "accepted": counts[DONE], "duplicate": counts[DUPLICATE],
             "sent": counts[DONE] + counts[DUPLICATE],
+            "unconfirmed": counts[UNCONFIRMED],
             "refused": counts[REJECTED], "nothing": counts[NOTHING],
         }
 

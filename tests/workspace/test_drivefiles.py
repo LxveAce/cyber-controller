@@ -71,8 +71,9 @@ def opened(root):
 
         drive.resume = Mock(side_effect=resume)
         drive.preferences = Mock(return_value={"drive": {"part_rows": 1000}})
+        receipts = {"sample": {"state": "done"}, "wigle": {"state": "unconfirmed"}}
         field._services.update(drive_store=store, drive=drive, uploads=SimpleNamespace(
-            outcomes=lambda digest: {"sample": {"state": "done"}}))
+            outcomes=lambda digest: receipts))
         field.audit = Mock()
         client, headers = sign_in(app)
         yield SimpleNamespace(bench=Bench(client, "library"), client=client, store=store,
@@ -108,7 +109,8 @@ def test_recordings_and_files(saved):
         data = saved.store.read_file(saved.key, group, name)
         digest = sha256(data).hexdigest()
         ref = sha256(f"{saved.key}/{group}/{name}/{digest}".encode()).hexdigest()
-        assert row["id"] == ref and row["sent"] == "sample · done"
+        assert row["id"] == ref
+        assert row["sent"] == "sample · done, wigle · answered without confirming"
         answer = bench.send(row["save"])
         assert name in answer.review and f"{len(data)} bytes" in answer.review
         url = answer.result["address"]
