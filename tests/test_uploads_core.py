@@ -459,19 +459,29 @@ def test_a_stop_that_uploads_waits_half_a_second_once(tmp_path):
 @pytest.mark.parametrize("since, said", [
     ("STOP ALL", "STOP ALL came first. Nothing was queued."),
     ("switched off", "Saved on this computer. Nothing was queued."),
+    ("switched off as the files are made", "Saved on this computer. Nothing was queued."),
 ])
 def test_an_offer_made_later_goes_by_what_came_since(tmp_path, since, said):
-    service, view = Service(), {"uploads": {"auto_upload": True}}
+    service, view = Service((200, {"success": True, "ok": True})), settings(auto_upload=True)()
+    midway, making = since == "switched off as the files are made", threading.Event()
 
     def load():
         with app_settings._WRITE_LOCK:
             return view
 
-    queue, writer = queue_for(tmp_path, service, load=load), Writer()
+    def files():
+        making.set()
+        if midway:
+            writer.let_go.wait(30)
+        yield survey(tmp_path)
+
+    queue = queue_for(tmp_path, service, load=load)
+    writer = Writer(threading.Lock() if midway else app_settings._WRITE_LOCK)
     writer.start()
     try:
-        answer = answered(lambda: queue.offer([survey(tmp_path)]))
+        answer = answered(lambda: queue.offer(files()))
         assert answer["said"] == Q.LATER
+        assert making.is_set() is midway
         if since == "STOP ALL":
             queue.cancel_all()
         else:
@@ -480,6 +490,19 @@ def test_an_offer_made_later_goes_by_what_came_since(tmp_path, since, said):
         writer.end()
     assert filled(answer)["said"] == said
     assert queue.wait_idle(5) and service.asked == []
+    assert queue._ledger.entries() == {}
+
+
+def test_with_the_switch_off_no_file_is_made(tmp_path):
+    touched = []
+
+    def files():
+        touched.append("files")
+        yield survey(tmp_path)
+
+    queue = queue_for(tmp_path, Service(), load=settings(auto_upload=False))
+    assert queue.offer(files()) == {"queued": 0, "skipped": [], "mode": "manual"}
+    assert touched == []
 
 
 def test_a_reader_of_the_settings_does_not_put_an_offer_off(tmp_path):

@@ -307,6 +307,9 @@ class UploadQueue:
             return {"queued": 0, "skipped": [], "mode": "auto" if on else "manual"}
         files = [upload_file(item) for item in files]
         ready = [name for name in self._providers if self._describe(name)["configured"]]
+        # Making the files took time, and the switch may have gone off since.
+        if not automatic(self._settings()):
+            return {"queued": 0, "skipped": [], "mode": "manual"}
         answer = self._queue(files, ready, asked_at, automatic=True)
         self._note("uploads_auto_queue", files=len(files), services=ready, queued=answer["queued"])
         if answer["queued"]:
