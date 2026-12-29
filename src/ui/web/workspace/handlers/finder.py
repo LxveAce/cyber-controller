@@ -41,8 +41,8 @@ VIEWER = ("Only an operator can start or stop a hunt here. STOP ALL ends it for 
 HIDDEN = "(hidden)"
 #: An address within a receiver's name or reason: a scanner node is named by its own, and a network
 #: adapter or a port may be too.
-RECEIVER_ADDRESS = re.compile(r"(?<![0-9a-z])[0-9a-f]{2}([:-])(?:[0-9a-f]{2}\1){4}[0-9a-f]{2}|[0-9a-f]{12,}",
-                              re.IGNORECASE)
+RECEIVER_ADDRESS = re.compile(r"[0-9a-f]{2}([:._ -])[0-9a-f]{2}(?:\1[0-9a-f]{2}){4,}|"
+                              r"[0-9a-f]{4}(?:[:._ -][0-9a-f]{4}){2,}|[0-9a-f]{12,}", re.IGNORECASE)
 NOT_AN_ADDRESS = "Enter 12 hex digits, such as A4:C1:38:0B:22:7F."
 NO_HUNT = "No hunt is running."
 ADDRESS = re.compile(r"[0-9a-f]{2}([:-]?)[0-9a-f]{2}(?:\1[0-9a-f]{2}){4}|(?:[0-9a-f]{4}\.){2}[0-9a-f]{4}",

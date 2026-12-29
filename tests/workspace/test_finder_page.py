@@ -466,6 +466,19 @@ def test_the_range_is_a_band_and_what_it_rests_on(desk):
     assert desk.read()["meter"]["range"] == "Unavailable. No reading."
 
 
+def test_a_beacon_reads_the_same_range_when_switched_to(desk):
+    for _ in range(4):
+        tag(desk, -40, payload=IBEACON)
+    desk.start()
+    tag(desk, -90, OTHER, payload=IBEACON)
+    assert desk.read()["meter"]["range"].startswith("Near.")
+    desk.page.send(desk.read()["lookalikes"][0]["follow"])
+    switched = desk.read()["meter"]["range"]
+    desk.page.send("finder.stop")
+    desk.start(address=OTHER)
+    assert switched == desk.read()["meter"]["range"] and switched.startswith("Far.")
+
+
 def test_the_last_reading_says_who_took_it(desk):
     desk.start()
     for _ in range(3):
@@ -523,6 +536,17 @@ def test_a_viewer_reads_the_history_and_no_device(desk):
     assert "Address changed to (hidden)" in [row["source"] for row in page["history"]["rows"]]
     assert len(page["graph"]["points"]) == 2
     assert not [text for text in everything(page) if TAG in text or OTHER in text or "Beacon" in text]
+
+
+@pytest.mark.parametrize("address", [
+    "7c:df:a1:e2:33:44", "7C-DF-A1-E2-33-44", "7cdf.a1e2.3344", "7CDFA1E23344", "7C_DF_A1_E2_33_44", "7c.df.a1.e2.33.44"])
+@pytest.mark.parametrize("before", ["board:usb-", "board:", "qm_node:", "Lost ", "import:MAC"])
+def test_a_viewer_reads_no_receiver_address_in_any_form(desk, address, before):
+    row = handler.Source(before + address, before + address, "", None, None, None, None, None, f"Lost {address}.")
+    look = replace(desk.field._services["finder"].look(), raw_source=before + address)
+    look, (row,) = handler._masked(look, [row])
+    for text in (row.id, row.source, row.reason, look.raw_source):
+        assert text.endswith(("(hidden 1)", "(hidden 1).", "(hidden 2).")) and "33" not in text, text
 
 
 def test_a_viewer_tells_the_scanner_nodes_apart_and_reads_no_address_of_one(desk):
