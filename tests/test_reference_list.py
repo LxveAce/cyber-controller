@@ -497,6 +497,7 @@ def test_an_entry_is_derived_from_the_file():
 
 
 @pytest.mark.parametrize("use, support", [
+    (["run", "match"], "external"),
     (["run"], "external"), (["run", "code"], "external"), (["code"], "library"),
     (["match", "code"], "library"), (["match"], "unknown"), ([], "unknown"),
 ])
@@ -504,6 +505,13 @@ def test_support_follows_use_and_never_claims_a_comparison(use, support):
     data = two_tools()
     data["tools"][1] |= {"use": use, "licence": "BSD-3"}
     assert parse(as_bytes(data)).tools[1].entry.support == support
+
+
+def test_shipped_tools_for_running_and_matching_are_external(shipped):
+    entries = [tool.entry for tool in shipped.tools if tool.use == ("run", "match")]
+    assert len(entries) == 10
+    for entry in entries:
+        assert entry.support == "external", entry.name
 
 
 def test_an_unread_licence_gets_no_link_of_its_own():
