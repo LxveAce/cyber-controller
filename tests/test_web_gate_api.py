@@ -172,6 +172,44 @@ def test_a_key_is_made_only_on_a_drive_that_is_in_the_list(home, rig, drive):
     assert list(home.stick.iterdir()) == []
 
 
+@pytest.mark.parametrize("failure", [StorageUnavailable("busy"), OSError(5, "p0 on the stick")])
+def test_a_password_that_was_changed_is_said_to_be_when_the_vault_does_not_open(
+        home, rig, monkeypatch, caplog, failure):
+    def busy(*_):
+        raise failure
+    monkeypatch.setattr(access_gate, "adopt_vault", busy)
+
+    answer = rig.post("/api/gate/password", {"new": "p0"})
+
+    assert answer.status_code == 200 and answer.get_json()["vault_open"] is False
+    assert pk.verify_admin_password("p0")
+    said = [record.getMessage() for record in caplog.records if record.name.endswith("gate_api")]
+    assert len(said) == 1 and type(failure).__name__ in said[0] and str(failure) not in said[0]
+
+
+def test_the_answer_to_a_new_password_or_key_says_that_the_vault_is_open(home, rig):
+    assert rig.post("/api/gate/password", {"new": "p0"}).get_json()["vault_open"] is True
+    rig.post("/api/gate/policy", {"policy": "either", "current": "p0"})
+    made = rig.post("/api/gate/key", {"drive": str(home.stick), "current": "p0"}).get_json()
+    assert made["vault_open"] is True
+
+
+@pytest.mark.parametrize("failure, words", [
+    (OSError(28, "No space left on device", "C:/Users/someone/access_gate.json"),
+     "The key could not be written (No space left on device). Nothing was changed."),
+    (OSError("C:/Users/someone/access_gate.json"),
+     "The key could not be written. Nothing was changed.")])
+def test_a_key_that_was_not_written_names_no_file(home, rig, monkeypatch, failure, words):
+    def full(*_args, **_kwargs):
+        raise failure
+    monkeypatch.setattr(gate_admin, "enroll_key", full)
+
+    answer = rig.post("/api/gate/key", {"drive": str(home.stick)})
+
+    assert answer.status_code == 500
+    assert answer.get_json() == {"error": "not_written", "message": words}
+
+
 @pytest.mark.parametrize("body", [{}, {"new": ""}, {"new": None}, {"new": 7}, {"new": "p0", "x": 1},
                                   ["p0"], "p0"])
 def test_a_password_request_that_is_not_one_sets_nothing(home, rig, body):

@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 from ipaddress import ip_address
 from typing import Any, Callable
@@ -37,6 +38,8 @@ from src.security import access_gate, duress_wipe, gate_admin, vault
 from src.security import physical_key as pk
 from src.security.file_lock import LockNotHeld
 from src.security.macro_storage_owner import StorageUnavailable
+
+log = logging.getLogger(__name__)
 
 _FORWARDED = ("X-Forwarded-For", "X-Forwarded-Host", "X-Real-IP", "Forwarded")
 _NOT_A_NUMBER = (f"The number of wrong secrets is a whole number: 0 for off, or "
@@ -236,6 +239,16 @@ def register(app, *, requires_auth, requires_csrf, local_only: bool,
     def vault_for(current: str | None):
         return access_gate.open_vault_for_change((lambda: current) if current else None)
 
+    def vault_opened(password: str | None = None) -> bool:
+        # The gate has taken the change by now, so what fails here is no failure of it. The
+        # error's own words can hold a path with the account's name.
+        try:
+            return access_gate.adopt_vault(password)
+        except Exception as failed:
+            log.warning("The gate was changed. The vault could not be opened now (%s).",
+                        type(failed).__name__)
+            return False
+
     def done(**also: Any):
         return jsonify({"ok": True, "state": checked_state(), **also})
 
@@ -287,8 +300,7 @@ def register(app, *, requires_auth, requires_csrf, local_only: bool,
         current = proved(data)
         change(lambda: gate_admin.change_password(new, vault_for(current),
                                                   alone=yes(data, "alone")))
-        access_gate.adopt_vault(new)
-        return done()
+        return done(vault_open=vault_opened(new))
 
     @app.route("/api/gate/key", methods=["POST"])
     @requires_auth
@@ -305,10 +317,10 @@ def register(app, *, requires_auth, requires_csrf, local_only: bool,
             key_id = change(lambda: gate_admin.enroll_key(drive, vault_for(current),
                                                           password=current))
         except OSError as failed:
-            raise _Refused(500, "not_written", f"The key could not be written to {drive} "
-                           f"({failed}). Nothing was changed.") from None
-        access_gate.adopt_vault()
-        return done(key_id=key_id)
+            why = f" ({failed.strerror})" if failed.strerror else ""
+            raise _Refused(500, "not_written",
+                           f"The key could not be written{why}. Nothing was changed.") from None
+        return done(key_id=key_id, vault_open=vault_opened())
 
     @app.route("/api/gate/policy", methods=["POST"])
     @requires_auth
