@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from hashlib import sha256
 from stat import S_ISREG
@@ -26,6 +27,7 @@ RISKS = {SUMMARY: {"WRITES"}, HOLD: {"ERASES", "WRITES"}, UNDO: {"WRITES"},
          PREVIEW: {"READ"}}
 DIGEST = re.compile("[a-f0-9]{64}")
 MAX_BYTES = 64 * 1024**2
+RECEIPT_MAX = 1024**2
 RETENTION = "Remote copies and upload history stay unchanged. Upload receipts stay on this computer."
 
 
@@ -104,25 +106,37 @@ def _logs(session):
             yield Log("parts", part, index)
 
 
-def _held(folder, session):
-    vault = _child(folder, "quarantine")
-    if not vault.exists():
+@dataclass(frozen=True)
+class Unreadable:
+    session: str
+
+
+def _held(folder, session) -> Iterator[Log | Unreadable]:
+    try:
+        vault = _child(folder, "quarantine")
+        copies = sorted(vault.glob("*.log"))
+    except (OSError, ValueError):
+        yield Unreadable(session.id)
         return
-    for receipt in sorted(vault.glob("*.json")):
-        if not DIGEST.fullmatch(receipt.stem):
+    for copy in copies:
+        if not DIGEST.fullmatch(copy.stem):
             continue
-        if not _child(vault, receipt.stem + ".log").exists():
-            continue
-        raw = _read(_child(vault, receipt.name), limit=1024**2)
-        key, group, item, position = json.loads(raw)
-        if (key != session.id or _digest(raw) != receipt.stem or group not in ("originals", "parts")
-                or type(position) is not int or position < 0):
-            raise ValueError("Invalid quarantine receipt")
-        record = SourceFile if group == "originals" else DrivePart
-        log = Log(group, record.from_json(item), position)
-        if not log.item.sha256 or log.record(key) != raw or not _safe(log.name):
-            raise ValueError("Invalid log receipt")
-        yield log
+        try:
+            _child(vault, copy.name)
+            receipt = _child(vault, copy.stem + ".json")
+            raw = _read(receipt, copy.stem, RECEIPT_MAX)
+            key, group, item, position = json.loads(raw)
+            if (key != session.id or group not in ("originals", "parts")
+                    or type(position) is not int or position < 0):
+                raise ValueError("Invalid quarantine receipt")
+            record = SourceFile if group == "originals" else DrivePart
+            log = Log(group, record.from_json(item), position)
+            if not log.item.sha256 or log.record(key) != raw or not _safe(log.name):
+                raise ValueError("Invalid log receipt")
+        except (OSError, ValueError, TypeError, OverflowError, RecursionError):
+            yield Unreadable(session.id)
+        else:
+            yield log
 
 
 @dataclass(frozen=True)
@@ -144,7 +158,7 @@ class Choice:
                     label=f"{label} · {key}")
 
 
-def _choices(store, ids):
+def _choices(store, ids, unreadable=None):
     for key in ids:
         session = store.load(key)
         if session.state not in ("stopped", "incomplete") or any(
@@ -155,6 +169,10 @@ def _choices(store, ids):
         folder = store.session_dir(key)
         listed = {(log.group, log.name): log for log in _logs(session)}
         for log in _held(folder, session):
+            if isinstance(log, Unreadable):
+                if unreadable is not None:
+                    unreadable.add(log.session)
+                continue
             identity = log.group, log.name
             current = listed.pop(identity, None)
             if current and current.item == log.item:
@@ -229,8 +247,6 @@ def _log_change(store, choice, folder):
     data = _read(backup if undo else path, log.item.sha256)
     if len(data) != log.item.bytes:
         raise ValueError("File changed")
-    if (undo or receipt.exists()) and _read(receipt) != record:
-        raise ValueError("Receipt changed")
     name = redact(log.name, Known()).text
     field = "files" if log.group == "originals" else "parts"
     entries = getattr(session, field)
@@ -246,10 +262,15 @@ def _log_change(store, choice, folder):
         if log.group == "parts":
             notice += (" Its rows stay in this drive's records and in every export. Deleting the"
                        " whole drive removes them.")
+    blocked = ""
+    if len(record) > RECEIPT_MAX:
+        blocked = "This log's saved details are too large to quarantine. Nothing was moved."
+    elif (undo or receipt.exists()) and _read(receipt, limit=RECEIPT_MAX) != record:
+        raise ValueError("Receipt changed")
+    elif conflict:
+        blocked = "The original name is occupied. Nothing will be replaced."
     review = dict(filename=name, sha256=_digest(data), size=len(data), receipt=ref,
-                  notice=f"{notice} {RETENTION}",
-                  blocked="The original name is occupied. Nothing will be replaced."
-                  if conflict else "")
+                  notice=f"{notice} {RETENTION}", blocked=blocked)
 
     def save():
         if undo:
@@ -263,7 +284,7 @@ def _log_change(store, choice, folder):
             return f"Restored {name} in {key}. {RETENTION}"
         if not receipt.exists():
             _publish(receipt, record)
-        if _read(receipt) != record:
+        if _read(receipt, limit=RECEIPT_MAX) != record:
             raise ValueError("Receipt changed")
         reuse = backup.exists()
         if not reuse:
@@ -303,9 +324,11 @@ def bind(services):
             with store._io:
                 if store.root.is_symlink() or store.root.is_junction():
                     raise ValueError("Linked storage")
-                choices = _choices(store, call.document.objects)
+                unreadable = set()
+                choices = _choices(store, call.document.objects, unreadable)
                 if command == LIST:
-                    return dict(kind="careList", choices=[item.describe() for item in choices])
+                    rows = [item.describe() for item in choices]
+                    return dict(kind="careList", choices=rows, unreadable=sorted(unreadable))
                 choice = next((c for c in choices if c.describe()["selection"] == selection), None)
                 if choice is None:
                     abort(409, "The selection changed. List saved logs again.")

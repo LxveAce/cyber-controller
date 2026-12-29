@@ -18,7 +18,7 @@ from src.core.field.source import FileKind
 from src.core.uploads.ledger import DONE, Ledger
 from src.ui.web.workspace.handlers import parity_file_care as care
 from tests.test_aircraft_files import STEM
-from tests.test_qm_import import HEADER, WIFI, Importer
+from tests.test_qm_import import HEADER, NAME, WIFI, Importer
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
 
 PAGE = "/work/capture/library"
@@ -264,7 +264,10 @@ def test_interrupted_transfer_offers_one_way_forward(tmp_path, action, stop, lis
             return operation(*args, **kwargs)
         raise OSError("interrupted")
 
-    with patch.object(owner, method, interrupt, create=True), pytest.raises(OSError, match="interrupted"):
+    with (
+        patch.object(owner, method, interrupt, create=True),
+        pytest.raises(OSError, match="interrupted"),
+    ):
         save()
     assert (item in store.load(key).files) == listed
     assert original.exists() == (not held) and copy.exists() == held
@@ -330,6 +333,41 @@ def test_document_selection_and_retired_recovery_refusals(opened):
     assert invoke(PREVIEW, dict(selection="recovery")).status_code == 403
 
 
+def test_receipt_read_limit(tmp_path):
+    store = SessionStore(tmp_path / "drive")
+    importer = Importer(store, tmp_path / "imports")
+    fields = ",".join(f"field{i}=" + "x" * 145 for i in range(6600))
+    data = (HEADER.replace("model=Test", fields) + WIFI).encode()
+    staged = importer.stage(NAME, data)
+    session = importer.commit([staged["id"]], {})
+    choice, = log_choices(store, session.id, NAME)
+    folder = store.session_dir(session.id)
+    plan, _ = care._log_change(store, choice, folder)
+    assert plan["blocked"] == (
+        "This log's saved details are too large to quarantine. Nothing was moved."
+    )
+    assert store.read_file(session.id, "originals", NAME) == data
+    assert not (folder / "quarantine").exists()
+    assert log_choices(store, session.id, NAME) == [choice]
+
+
+def test_cut_receipts_leave_other_logs_available(opened):
+    invoke, store, (first, second) = opened
+    for session in (first, second):
+        refs = [change(store, session.id, item.name, HOLD) for item in session.files]
+        vault = store.session_dir(session.id) / "quarantine"
+        for ref in refs:
+            (vault / (ref + ".json")).write_bytes(b"[")
+            assert (vault / (ref + ".log")).exists()
+        reply = invoke(LIST)
+        assert reply.status_code == 200
+        result = reply.json["result"]
+        if session == first:
+            assert result["unreadable"] == [first.id]
+            assert selection(invoke, HOLD, second.files[0].name)
+    assert result["unreadable"] == sorted([first.id, second.id])
+
+
 def recorded_session(store, source):
     session = store.create("live", "Recorded")
     rows = store.read(source.id, "observations", 0, 10).rows
@@ -365,7 +403,17 @@ def serve(root):
     with workspace(root) as (client, _, store, sessions):
         for line in sys.stdin:
             message = json.loads(line)
-            if "change" in message:
+            if message.get("tell") == "held logs":
+                broken, occupied = sessions
+                ref = change(store, broken.id, broken.files[0].name, HOLD)
+                vault = store.session_dir(broken.id) / "quarantine"
+                (vault / (ref + ".json")).write_bytes(b"[")
+                name = occupied.files[0].name
+                change(store, occupied.id, name, HOLD)
+                path = store.session_dir(occupied.id) / "originals" / name
+                path.write_bytes(b"another log")
+                reply = dict(broken=broken.id, occupied=name)
+            elif "change" in message:
                 session = sessions[message["change"]]
                 path = store.session_dir(session.id) / "originals" / session.files[0].name
                 path.write_bytes(path.read_bytes() + b"changed")
@@ -379,9 +427,10 @@ def serve(root):
             else:
                 path = message["path"]
                 assert path in (PAGE, COMMANDS, INVOKE, "/api/work/query",
+                                "/api/work/outcomes/seen",
                                 "/api/work/describe?page=library") or path.startswith("/work/assets/")
                 response = client.open(path, method=message["method"], headers=message["headers"],
-                                       data=message.get("data"))
+                                       data=message.get("data", message.get("body")))
                 reply = dict(status=response.status_code, contentType=response.content_type,
                              body=response.get_data(as_text=True))
             print(json.dumps(reply), flush=True)

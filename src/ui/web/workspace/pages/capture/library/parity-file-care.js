@@ -22,6 +22,7 @@ WorkspaceRoutes.registerExtension("library", "parity-file-care", (root, context)
   const refresh = add(bar, "button", commands.get(list).label);
   const select = add(add(bar, "label", "Operation and recording"), "select");
   select.setAttribute("aria-label", "Operation and recording");
+  const warning = add(body, "p", "", "warning");
   const actions = add(body, "div", "", "lib-line");
   const check = add(actions, "button", commands.get(preview).label);
   const save = add(actions, "button");
@@ -49,16 +50,19 @@ WorkspaceRoutes.registerExtension("library", "parity-file-care", (root, context)
       (select.value ? "Preview the selected recording before saving." : "No saved logs to preview.");
   }
 
-  function populate(choices) {
+  function populate(choices, unreadable = []) {
     select.replaceChildren();
     for (const choice of choices) add(select, "option", choice.label).value = choice.selection;
+    warning.hidden = !unreadable.length;
+    warning.textContent = unreadable.length ? "A quarantine record in " + unreadable.join(", ") +
+      " cannot be read. Its copy stays in quarantine. The other logs are listed." : "";
     choose();
   }
 
   function show(event) {
     const result = event.detail;
     if (result?.kind === "careList") {
-      populate(result.choices);
+      populate(result.choices, result.unreadable);
       return;
     }
     if (result?.selection !== select.value) return;
