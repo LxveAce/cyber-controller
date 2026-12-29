@@ -6,6 +6,7 @@ import sys
 from contextlib import contextmanager
 from dataclasses import replace
 from hashlib import sha256
+from itertools import permutations
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -551,7 +552,7 @@ def hold_with_older_receipt(store, key, item, position):
     raw = json.dumps([key, "originals", item.to_json(), position], sort_keys=True).encode()
     ref = sha256(raw).hexdigest()
     vault = store.session_dir(key) / "quarantine"
-    vault.mkdir()
+    vault.mkdir(exist_ok=True)
     (vault / (ref + ".json")).write_bytes(raw)
     (vault / (ref + ".log")).write_bytes(data)
     store.delete_file(key, "originals", item.name, confirm=True)
@@ -583,6 +584,28 @@ def test_older_receipt_precedes_the_log_that_took_its_place(three_logs):
     change(store, key, second.name, UNDO)
     change(store, key, last.name, UNDO)
     assert store.load(key).files == session.files
+
+
+@pytest.mark.parametrize("older, newer", [
+    ((0, 1), ()), ((1, 0), ()), ((1,), (0,)), ((0, 2), (3,)), ((2, 0), (3, 1)), ((3,), (1, 0)),
+])
+def test_older_and_newer_receipts_return_to_order_whichever_comes_back_first(
+        three_logs, older, newer):
+    store, session = three_logs
+    key = session.id
+    fourth = store.add_original(key, "fourth.csv", b"fourth")
+    session = replace(session, files=(*session.files, fourth))
+    store.save(session)
+    for undo in permutations(older + newer):
+        for index in older:
+            hold_with_older_receipt(store, key, session.files[index], index)
+        for index in newer:
+            change(store, key, session.files[index].name, HOLD)
+        for index in undo:
+            change(store, key, session.files[index].name, UNDO)
+            restored = [session.files.index(item) for item in store.load(key).files]
+            assert restored == sorted(restored), undo
+        assert store.load(key).files == session.files
 
 
 @pytest.mark.parametrize("count", [2_000, 16_000])

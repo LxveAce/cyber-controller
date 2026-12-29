@@ -93,15 +93,17 @@ class Log:
     def name(self):
         return _name(self.item)
 
+    @property
+    def mark(self):
+        return mark(_name(self.item), self.item.sha256)
+
     def record(self, key):
         return _encode([key, self.group, self.item.to_json(), self.ahead])
 
-    def restore_index(self, entries):
-        if isinstance(self.ahead, int):
-            return min(self.ahead, len(entries))
-        ahead = set(self.ahead)
-        return max((index for index, item in enumerate(entries, 1)
-                    if mark(_name(item), item.sha256) in ahead), default=0)
+    def restore_index(self, entries, held):
+        order = _order(self.group, entries, (*held, self))
+        ahead = set(order[:order.index(self.mark)])
+        return sum(mark(_name(item), item.sha256) in ahead for item in entries)
 
     def path(self, folder):
         if self.group == "originals":
@@ -118,27 +120,31 @@ def _is_log(item):
                 and re.fullmatch(r"part-[0-9]{5,}\.jsonl", item.filename))
 
 
+def _order(group, entries, held):
+    """The marks of the listed entries, with each held log at the place its receipt gives it."""
+    order = [mark(_name(item), item.sha256) for item in entries]
+    listed = set(order)
+    missing = {log.mark: log.ahead for log in held
+               if log.group == group and log.mark not in listed}
+    # An older receipt's number counts every log, so the lower numbers and the logs placed by
+    # name have to be back before it is right.
+    for other, ahead in sorted(missing.items(),
+                               key=lambda pair: pair[1] if isinstance(pair[1], int) else -1):
+        if not isinstance(ahead, int):
+            before = set(ahead)
+            ahead = max((index for index, value in enumerate(order, 1) if value in before),
+                        default=0)
+        order.insert(ahead, other)
+    return order
+
+
 def _logs(session, held=()):
     for group, entries in (("originals", session.files), ("parts", session.parts)):
-        marks = [mark(_name(item), item.sha256) for item in entries]
-        listed = set(marks)
-        missing = {}
-        for log in held:
-            if log.group != group:
-                continue
-            other = mark(log.name, log.item.sha256)
-            if other not in listed:
-                missing[other] = log.ahead if isinstance(log.ahead, int) else set(log.ahead)
-        for index, item in enumerate(entries):
-            if not _is_log(item):
-                continue
-            ahead = set(marks[:index])
-            for other, prior in missing.items():
-                # A held log came first unless its receipt puts this entry before it.
-                earlier = prior <= index if isinstance(prior, int) else marks[index] not in prior
-                if earlier:
-                    ahead.add(other)
-            yield Log(group, item, tuple(sorted(ahead)))
+        order = _order(group, entries, held)
+        for item in entries:
+            if _is_log(item):
+                log = Log(group, item, ())
+                yield replace(log, ahead=tuple(sorted(set(order[:order.index(log.mark)]))))
 
 
 @dataclass(frozen=True)
@@ -317,7 +323,8 @@ def _log_change(store, choice, folder):
         if undo:
             items = list(entries)
             if log.item not in items:
-                items.insert(log.restore_index(items), log.item)
+                held = [other for other in _held(folder, session) if isinstance(other, Log)]
+                items.insert(log.restore_index(items, held), log.item)
                 store.save(replace(session, **{field: tuple(items)}))
             files.move_new(backup, path)
             _read(path, log.item.sha256)
