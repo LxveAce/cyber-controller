@@ -2,6 +2,7 @@
 verbs that make and change a drive. Everything lies in the test's own folder."""
 from __future__ import annotations
 
+import contextlib
 import errno
 import json
 import os
@@ -22,6 +23,7 @@ from src.core.field.drive import DriveSession
 from src.core.field.source import FileKind, SourceFile, SourceRef
 from src.core.field.surveydb import SurveyReadOnly, SurveyUnavailable, open_survey
 from src.security import file_lock, win_acl
+from tests.support import win_rights
 
 ROOT = Path(__file__).resolve().parents[1]
 IN_USE = "Another Cyber Controller is using this drive folder."
@@ -31,6 +33,7 @@ SLOW = "This drive folder cannot use fast saving. Pages may pause while a drive 
 NOT_PRIVATE = ("This drive folder could not be kept to your account. "
                "Other accounts on this computer may be able to read recordings.")
 _run_icacls = win_acl._run_icacls
+SYSTEM = "S-1-5-18"
 windows = pytest.mark.skipif(os.name != "nt", reason="Windows access lists")
 
 
@@ -781,7 +784,7 @@ def test_a_read_only_file_opens_for_reading(folder):
 @pytest.fixture
 def closed_to_writing(monkeypatch):
     """Make a folder refuse new and changed files, as a drive mounted read-only does."""
-    undo = []
+    undo = contextlib.ExitStack()
 
     def close(place):
         if os.name == "nt":
@@ -792,17 +795,19 @@ def closed_to_writing(monkeypatch):
             who = f"*{win_acl._current_user_sid()}"
             program = win_acl._icacls_program()
             quiet = dict(check=True, capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+            undo.enter_context(win_rights.privilege(win_rights.RESTORE, on=False))
             subprocess.run([program, str(place), "/deny", f"{who}:(OI)(CI)(WD,AD,WEA,WA)"], **quiet)
-            undo.append(lambda: subprocess.run([program, str(place), "/remove:d", who], **quiet))
+            undo.callback(subprocess.run, [program, str(place), "/remove:d", who], **quiet)
         else:
             if os.geteuid() == 0:
                 pytest.skip("root writes anywhere")
             place.chmod(0o500)
-            undo.append(lambda: place.chmod(0o700))
+            undo.callback(place.chmod, 0o700)
+        with pytest.raises(PermissionError):
+            (place / "refused").mkdir()
 
-    yield close
-    for step in undo:
-        step()
+    with undo:
+        yield close
 
 
 def test_a_folder_that_refuses_writes_opens_for_reading(folder, closed_to_writing):
@@ -1087,10 +1092,8 @@ def test_the_database_and_the_files_beside_it_are_for_this_account_alone(
         assert {path.name for path in kept.iterdir()} == names
         for path in (kept, *kept.iterdir()):
             saved = tmp_path / "acl.txt"
-            subprocess.run([win_acl._icacls_program(), str(path), "/save", str(saved)], check=True,
-                           capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
-            who = re.findall(r"\(A;[^)]*;([^;)]+)\)", saved.read_text("utf-16-le"))
-            assert set(who) == {win_acl._current_user_sid(), "SY"}, path.name
+            who = win_rights.allowed(win_rights.access_list(path, saved))
+            assert who == {win_acl._current_user_sid(), SYSTEM}, path.name
 
 
 @pytest.mark.skipif(os.name == "nt", reason="mode bits")
