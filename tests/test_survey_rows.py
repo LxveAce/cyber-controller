@@ -167,11 +167,19 @@ def test_a_line_may_be_as_long_as_the_limit_and_no_longer():
     # Two bytes for one character, as UTF-8 has it.
     assert kept_of(entry, Words("é" * (room // 2 + 1))) is None
 
-    # No number a row can get takes its line over the limit.
     numbered = replace(entry, numbered="n")
-    room = MAX_BODY - len(folder_line({"name": "", "n": 2**63 - 1}))
-    assert len(kept_of(numbered, Words("x" * room)).line(2**63 - 1)) == MAX_BODY
+    room = MAX_BODY - len(folder_line({"name": "", "n": 1}))
+    whole = kept_of(numbered, Words("x" * room))
+    assert len(whole.line(1)) == MAX_BODY
+    assert (whole.fits(9), whole.fits(10)) == (True, False)
     assert kept_of(numbered, Words("x" * (room + 1))) is None
+
+    # A choice is numbered when its part closes, and whatever number it gets must fit.
+    room = MAX_BODY - len(folder_line({"name": "", "n": 2**63 - 1}))
+    assert kept_of(numbered, Words("x" * room), choice=True).fits(2**63 - 1)
+    assert kept_of(numbered, Words("x" * (room + 1)), choice=True) is None
+    assert kept_of(numbered, {"name": "x" * room, "n": 10**30}) is not None
+    assert kept_of(numbered, {"name": "x" * room, "n": 10**30}, choice=True) is None
 
 
 # Columns.
@@ -194,6 +202,20 @@ def test_a_declaration_that_raises_or_says_nonsense_gives_an_empty_column():
         assert (has.at, has.key, has.layer, has.lat) == (5, None, None, 1)
     for name in ("at", "place"):
         assert getattr(columns_of(Stream("words", None, **{name: fails}), {}), name, None) is None
+
+
+def test_a_declaration_is_not_shown_the_number_a_row_is_given():
+    entry = Stream("words", None, numbered="n", key=lambda row: str(sorted(row)),
+                   at=lambda row: row["n"])
+    of = Table("last", None, key=lambda row: str(sorted(row)), of=entry)
+    row = {"a": 1, "n": 5}
+    assert columns_of(entry, row) == survey_rows.Columns(key="['a']")
+    assert columns_of(of, row, 5).key == '"[\'a\']"'
+    assert row == {"a": 1, "n": 5}
+
+
+def test_a_spoiled_choice_is_kept_even_where_its_line_grew():
+    assert survey_rows.sealed(OBSERVATIONS, b"\xff" * MAX_BODY, None).fits(1)
 
 
 def test_the_four_kinds_of_a_tables_key_cannot_be_taken_for_each_other():
@@ -251,7 +273,8 @@ def test_only_what_the_merge_changed_is_kept_beside_the_line():
 
 
 @pytest.mark.parametrize(("given", "rank"), [
-    (5, 5), (-5, -5), (None, 0), (True, 0), (5.0, 0), ("5", 0), (2**63 - 1, 2**63 - 1), (2**63, 0)])
+    (5, 5), (-5, -5), (None, 0), (True, 0), (5.0, 0), ("5", 0), (2**63 - 1, 2**63 - 1),
+    (2**63, 2**63 - 1), (2**70, 2**63 - 1), (-2**70, -2**63)])
 def test_a_rank_is_the_number_a_choice_arrived_with(given, rank):
     assert survey_rows.rank_of(given) == rank
 

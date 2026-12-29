@@ -15,8 +15,7 @@ from src.core.field.streams import Stream, Table
 from src.core.map_tiles import lonlat_to_tile_frac
 
 MAX_BODY = 1_048_576
-# A line is measured with the longest number a row can get, since its own is not known yet.
-_LONGEST_NUMBER = 19
+_LAST_NUMBER = 2**63 - 1
 
 
 @dataclass(frozen=True)
@@ -99,6 +98,10 @@ class ReadyRow(NamedTuple):
     def line(self, number: object) -> str:
         return self.head if self.tail is None else f"{self.head}{number}{self.tail}"
 
+    def fits(self, number: object) -> bool:
+        """Whether the line may be that long. One with no number was measured when it was made."""
+        return self.tail is None or len(self.line(number).encode()) <= MAX_BODY
+
 
 class ReadyPart(NamedTuple):
     part: PartWrite
@@ -138,7 +141,7 @@ def cell_of(lat: float, lon: float) -> int:
     return _spread(east) | _spread(north) << 1
 
 
-def _is_text(value: object) -> bool:
+def is_text(value: object) -> bool:
     """Whether the database can hold this as text. A lone surrogate has no UTF-8."""
     try:
         return isinstance(value, str) and value.encode() is not None
@@ -148,8 +151,8 @@ def _is_text(value: object) -> bool:
 
 def _state_key(key: object) -> str:
     """A table's key as it is stored."""
-    pair = isinstance(key, tuple) and len(key) == 2 and all(map(_is_text, key))
-    return _json(key if pair or key and _is_text(key) else None)
+    pair = isinstance(key, tuple) and len(key) == 2 and all(map(is_text, key))
+    return _json(key if pair or key and is_text(key) else None)
 
 
 def _asked(ask: Callable, value: object) -> object:
@@ -163,13 +166,17 @@ def _asked(ask: Callable, value: object) -> object:
 def columns_of(entry: Stream | Table, row: dict, number: int | None = None) -> Columns:
     """The columns a declaration gives for a line that was read back. A row without a key stands
     under its own number in a table of a stream's last rows, and takes the one place such rows
-    share in any other."""
+    share in any other. No declaration is shown the number a row is given, which is not known
+    until the row is written."""
+    numbered = entry if isinstance(entry, Stream) else entry.of
+    if numbered is not None and numbered.numbered in row:
+        row = {name: value for name, value in row.items() if name != numbered.numbered}
     key = _asked(entry.key, row)
     if isinstance(entry, Table):
         key = _state_key(key)
         if key == "null" and entry.of is not None:
             key = None if number is None else str(number)
-    elif not key or not _is_text(key):
+    elif not key or not is_text(key):
         key = None
     layer = _asked(entry.layer, row)
     if layer not in entry.layers:
@@ -212,7 +219,8 @@ def _around(row: dict, number: str, ascii: bool) -> tuple[str, str]:
             after if after == "}" else f",{after}")
 
 
-def _encoded(entry: Stream | Table, record: Record | dict) -> tuple[ReadyRow, dict]:
+def _encoded(entry: Stream | Table, record: Record | dict,
+             choice: bool = False) -> tuple[ReadyRow, dict]:
     """The line of a row, and the row as that line reads under the number 1. Raises where it
     cannot be a line."""
     row = record.to_json() if isinstance(record, Record) else record
@@ -221,23 +229,23 @@ def _encoded(entry: Stream | Table, record: Record | dict) -> tuple[ReadyRow, di
     ascii = isinstance(entry, Stream) and entry.ascii
     number = entry.numbered if isinstance(entry, Stream) else None
     if number is None:
-        kept = ReadyRow(_json(row, ascii))
-        size = len(kept.head.encode())
+        kept, numbers = ReadyRow(_json(row, ascii)), (1,)
     else:
-        given = row.get(number)
-        kept = ReadyRow(*_around(row, number, ascii), given)
-        size = (len(kept.line("").encode())
-                + max(len(_json(given, ascii).encode()), _LONGEST_NUMBER))
-    if size > MAX_BODY:
+        kept = ReadyRow(*_around(row, number, ascii), row.get(number))
+        given = _json(kept.given, ascii)
+        given.encode()
+        # A choice is numbered when its part closes, and any number must fit it then.
+        numbers = (given, _LAST_NUMBER) if choice else (1,)
+    if any(len(kept.line(number).encode()) > MAX_BODY for number in numbers):
         raise ValueError("a row is too long")
     return kept, json.loads(kept.line(1))
 
 
-def kept_of(entry: Stream | Table, record: Record | dict, heard: Record | None = None,
-            ) -> ReadyRow | None:
+def kept_of(entry: Stream | Table, record: Record | dict, heard: Record | None = None, *,
+            choice: bool = False) -> ReadyRow | None:
     """The row ready to be written, or None where it cannot be a line."""
     try:
-        kept, row = _encoded(entry, record)
+        kept, row = _encoded(entry, record, choice)
         words = None
         if heard is not None:
             _, sample = _encoded(entry, heard)
@@ -268,8 +276,8 @@ def choice_line(kept: ReadyRow) -> str:
 
 
 def rank_of(given: object) -> int:
-    """The order of arrival, which settles equal times."""
-    return given if type(given) is int and -2**63 <= given < 2**63 else 0
+    """The order of arrival, which settles equal times, as near as the database can hold it."""
+    return max(-2**63, min(given, _LAST_NUMBER)) if type(given) is int else 0
 
 
 def _checked_rows(entry: Stream | Table, rows: Sequence) -> None:
@@ -303,7 +311,7 @@ def _dropped_keys(keys: Sequence) -> list[str]:
         if key is not None and not all(isinstance(end, str) for end in ends):
             raise ValueError("not a table's key")
         # No row is kept under a key that is not text.
-        if key is None or all(map(_is_text, ends)):
+        if key is None or all(map(is_text, ends)):
             found.append(_state_key(key))
     return found
 
@@ -320,13 +328,14 @@ def _ready_part(stream: Stream, part: PartWrite) -> tuple[ReadyPart, int]:
     _checked_rows(stream, [choice.record for choice in part.kept])
     _checked_rows(stream, [choice.heard for choice in part.kept if choice.heard is not None])
     rows = ready_rows(stream, part.rows)
-    choices = [(choice, kept) for choice in part.kept if _is_text(choice.key)
-               and (kept := kept_of(stream, choice.record, choice.heard)) is not None]
+    choices = [(choice, kept) for choice in part.kept if is_text(choice.key)
+               and (kept := kept_of(stream, choice.record, choice.heard, choice=True))
+               is not None]
     lost = len(part.rows) - len(rows) + len(part.kept) - len(choices)
     # Without a time a choice has no place in the order a part closes in.
     rows += [kept for _, kept in choices if kept.columns.at is None]
     choices = [(choice, kept) for choice, kept in choices if kept.columns.at is not None]
-    return ReadyPart(part, rows, choices, [end for end in part.gone if _is_text(end[0])]), lost
+    return ReadyPart(part, rows, choices, [end for end in part.gone if is_text(end[0])]), lost
 
 
 def ready_rows(entry: Stream | Table, rows: Sequence[Record | dict]) -> list[ReadyRow]:

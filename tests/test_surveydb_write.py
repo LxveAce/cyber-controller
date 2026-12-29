@@ -313,7 +313,7 @@ def test_one_flush_is_whole_or_absent_and_a_token_is_kept_once(
         (1, "complete", 5, "part-00001.jsonl"), (2, "complete", 7, "part-00002.jsonl"),
         (3, "active", 3, "part-00003.jsonl")]
     assert ask(clean, "SELECT state, stopped_at, last_batch, next_part, revision, saved_at"
-                      " FROM session") == [("running", None, "token 2", 4, 3, 202.0)]
+                      " FROM session") == [("running", None, "2 token 2", 4, 3, 202.0)]
     assert answer.heads == dict(observations=13, track=4, mesh_packets=2, alerts=6)
     assert answer.session.counts == dict(rows=9, placed=7, dropped=1)
     assert answer.session.warnings == (LOW,)
@@ -448,7 +448,7 @@ def test_open_closes_a_drive_it_finds_recording(folder, journal, clock, caplog):
             4, len(whole), sha256(whole).hexdigest())
         assert store.revision(left.id) == revision + 1
         assert ask(folder, "SELECT saved_at, last_batch FROM session WHERE id = ?", left.id) == [
-            (1766900060.9, "t")]
+            (1766900060.9, "0 t")]
         for id in (never.id, stopping.id):
             assert [warning.text for warning in store.session(id).warnings] == [
                 "Recording interrupted. Some rows may be missing."]
@@ -487,6 +487,50 @@ def test_the_last_save_can_be_at_any_time_a_drive_can_hold(folder):
         store.flush(Batch(drive.id, None, taken_at=253402300799.9))
     with closing(open_survey(folder, app_version="2.1.0")) as store:
         assert " at 9999-12-31 23:59:59 UTC. " in store.session(drive.id).warnings[0].text
+
+
+def test_a_save_at_time_zero_is_a_save(folder):
+    with closing(open_survey(folder, app_version="2.1.0")) as store:
+        drive = make(store)
+        store.flush(Batch(drive.id, None, taken_at=0.0))
+    with closing(open_survey(folder, app_version="2.1.0")) as store:
+        assert " at 1970-01-01 00:00:00 UTC. " in store.session(drive.id).warnings[0].text
+
+
+@pytest.mark.parametrize("column", ["manifest", "name"])
+def test_a_drive_whose_text_is_spoiled_holds_back_no_other(folder, journal, caplog, column):
+    with closing(open_survey(folder, app_version="2.1.0")) as store:
+        spoiled, other = make(store), make(store)
+        kept, = ask(folder, f"SELECT {column} FROM session WHERE id = ?", spoiled.id)[0]
+    with closing(raw(folder)) as db:
+        db.execute(f"UPDATE session SET {column} = CAST(? AS TEXT) WHERE id = ?",
+                   (kept.replace("wlan0", "secret").encode() + b" secret \xff", spoiled.id))
+    with closing(open_survey(folder, app_version="2.1.0")) as store:
+        assert store.opened.interrupted == (other.id,)
+        assert store.session(other.id).state == "incomplete"
+        assert [one.id for one in store.sessions()] == [other.id]
+        for question in (lambda: store.session(spoiled.id), lambda: store.rename(spoiled.id, "x"),
+                         lambda: store.flush(Batch(spoiled.id, "t"))):
+            with pytest.raises(ValueError) as raised:
+                question()
+            assert "secret" not in str(raised.value)
+    assert spoiled.id in caplog.text and "secret" not in caplog.text
+    with closing(raw(folder)) as db:
+        db.execute(f"UPDATE session SET {column} = ? WHERE id = ?", (kept, spoiled.id))
+
+
+def test_a_choice_whose_heard_text_is_spoiled_holds_back_no_other_drive(folder):
+    with closing(open_survey(folder, app_version="2.1.0")) as store:
+        spoiled, other = make(store), make(store)
+        store.flush(Batch(spoiled.id, None, parts=[PartWrite(1, created_at=1.0, kept=[
+            pick(1, name="merged", heard=ap(1, name="first"))])]))
+    with closing(raw(folder)) as db:
+        db.execute("UPDATE candidate SET heard = CAST(? AS TEXT)", (b"\xff",))
+    with closing(open_survey(folder, app_version="2.1.0")) as store:
+        assert store.opened.interrupted == (other.id,)
+    assert ask(folder, "SELECT count(*) FROM candidate") == [(1,)]
+    with closing(raw(folder)) as db:
+        db.execute("DELETE FROM candidate")
 
 
 def test_a_disk_that_refuses_the_closing_leaves_the_drive_for_the_next_opening(folder, monkeypatch):
@@ -644,6 +688,30 @@ def test_each_row_has_its_own_fate(folder, survey, drive, caplog):
     assert [row["icao"] for row in survey.rows(drive.id, AIRCRAFT)] == ["000001", "000003"]
 
 
+def test_a_row_is_measured_with_the_number_it_is_given(survey, drive):
+    room = survey_rows.MAX_BODY - len(json.dumps(
+        ap(name="", seq=1).to_json(), ensure_ascii=False, separators=(",", ":")).encode())
+    whole = ap(name="x" * room)
+    batch = Batch(drive.id, "t", parts=[PartWrite(1, created_at=1.0, rows=[
+        whole, *[ap()] * 8, whole, ap(2), whole], kept=[pick(3, name="x" * room)])])
+    answer = survey.flush(batch)
+    assert (answer.lost, answer.heads) == (3, {"observations": 10})
+    assert survey.flush(batch) == replace(answer, repeated=True)
+    lines = [line.text for line in survey.lines(drive.id, OBSERVATIONS)]
+    assert len(lines[0].encode()) == survey_rows.MAX_BODY
+    assert json.loads(lines[9])["address"] == ap(2).address
+    revision = survey.revision(drive.id)
+    assert survey.append(drive.id, OBSERVATIONS, [whole]) == 0
+    assert survey.revision(drive.id) == revision
+    assert survey.append(drive.id, OBSERVATIONS, [whole, ap()]) == 1
+
+
+def test_a_choice_of_a_large_arrival_number_comes_after_a_small_one(survey, drive):
+    survey.flush(Batch(drive.id, None, parts=[PartWrite(1, created_at=1.0, closes="complete", kept=[
+        pick(1, seq=2**63), pick(2, seq=1), pick(3, seq=-2**64)])]))
+    assert [row["address"][-1] for row in survey.rows(drive.id, OBSERVATIONS)] == list("321")
+
+
 def test_a_choice_that_cannot_be_kept_leaves_its_place_as_it_was(survey, drive, folder):
     survey.flush(Batch(drive.id, None, parts=[
         PartWrite(1, created_at=1.0, kept=[pick(1, at=5.0)])]))
@@ -705,6 +773,40 @@ def test_a_repeated_batch_is_known_only_while_it_is_the_last(folder, survey, dri
     assert not survey.flush(first).repeated
 
 
+@pytest.mark.parametrize("token", ["one", "", "1 two 3"])
+def test_a_repeated_batch_answers_with_what_was_lost_the_first_time(
+        folder, monkeypatch, caplog, token):
+    with closing(open_survey(folder, app_version="2.1.0")) as store:
+        id = make(store).id
+        batch = Batch(id, token, rows={TRACK: [fix(1.0), fix(2.0)]})
+        real, failed = TrackPoint.to_json, []
+
+        def fails_once(point):
+            if not failed:
+                failed.append(point)
+                raise MemoryError
+            return real(point)
+
+        monkeypatch.setattr(TrackPoint, "to_json", fails_once)
+        first = store.flush(batch)
+        assert (first.lost, first.heads, first.repeated) == (1, {"track": 1}, False)
+        caplog.clear()
+        assert store.flush(batch) == replace(first, repeated=True)
+        assert caplog.messages == [f"Drive {id}: rows that could not be saved: 1."]
+        # A row kept between the two is no reason to write the batch again.
+        store.append(id, TRACK, [fix(3.0)])
+        again = store.flush(batch)
+        assert (again.lost, again.heads, again.repeated) == (1, {"track": 2}, True)
+    with closing(open_survey(folder, app_version="2.1.0")) as store:
+        again = store.flush(Batch(id, token))
+        assert (again.lost, again.repeated) == (1, True)
+        assert not store.flush(Batch(id, f"1 {token}")).repeated
+
+
+def test_the_first_batch_of_a_drive_repeats_none(survey, drive):
+    assert not survey.flush(Batch(drive.id, "")).repeated
+
+
 def test_the_time_of_the_last_save_is_the_batchs(folder, survey, drive):
     def saved():
         return ask(folder, "SELECT saved_at FROM session")[0][0]
@@ -737,6 +839,15 @@ def test_a_sighting_reads_back_merged_and_as_it_was_heard(folder, survey, drive)
         assert [(row["name"], row["auth"]) for row in then] == [
             ("old", "[WPA2]"), ("same", "[WPA2]")]
         assert [row["seq"] for row in then] == [3, 4]
+
+
+def test_a_choice_replaced_only_in_how_it_was_heard_is_replaced(survey, drive):
+    for name in ("first", "second"):
+        survey.flush(Batch(drive.id, None, parts=[PartWrite(1, created_at=1.0, kept=[
+            pick(1, name="merged", heard=ap(1, name=name))])]))
+    survey.flush(Batch(drive.id, None, state="stopped", stopped_at=1.0))
+    assert [row["name"] for row in survey.rows(drive.id, OBSERVATIONS, as_heard=True)] == [
+        "second"]
 
 
 # The latest rows, and a table's.
@@ -871,7 +982,7 @@ def test_a_save_between_two_questions_of_a_page_is_in_the_next_one(survey, drive
             if sql.startswith("SELECT") and len(added) < 40:
                 answer = Rows(answer.fetchall())
                 added.append(1)
-                survey.append(drive.id, TRACK, [fix(100.0 + len(added))])
+                survey.flush(Batch(drive.id, None, rows={TRACK: [fix(100.0 + len(added))]}))
             return answer
 
         def close(self):
@@ -927,6 +1038,28 @@ class Rows(list):
         return self[0] if self else None
 
 
+def test_a_loop_reads_4096_rows_at_a_time(survey, drive, monkeypatch):
+    for count in (4096, 1):
+        survey.append(drive.id, TRACK, [fix(1.0)] * count)
+    real, read = surveydb._kept_lines, []
+
+    def seen(*args):
+        cursor = real(*args)
+
+        class Counted:
+            def fetchall(self):
+                found = cursor.fetchall()
+                read.append(len(found))
+                return found
+
+        return Counted()
+
+    monkeypatch.setattr(surveydb, "_kept_lines", seen)
+    for ask_ in (survey.rows, survey.lines):
+        assert len(list(ask_(drive.id, TRACK))) == 4097
+    assert read == [4096, 1] * 2
+
+
 def test_a_loop_over_rows_leaves_the_store_free(survey, drive, monkeypatch):
     monkeypatch.setattr(surveydb, "_CHUNK", 3)
     survey.append(drive.id, TRACK, [fix(float(n)) for n in range(8)])
@@ -937,7 +1070,7 @@ def test_a_loop_over_rows_leaves_the_store_free(survey, drive, monkeypatch):
             found += 1
             assert found <= head
             assert survey.session(drive.id).id == drive.id
-            survey.append(drive.id, TRACK, [fix(9.0)])
+            survey.flush(Batch(drive.id, None, rows={TRACK: [fix(9.0)]}))
         assert found == head
 
 

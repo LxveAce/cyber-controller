@@ -160,6 +160,9 @@ def _holds_schema(connection: sqlite3.Connection) -> bool:
 def _connect(target: str) -> tuple[sqlite3.Connection, bool]:
     """A connection with the store's settings, and whether the schema is there."""
     connection = sqlite3.connect(target, uri=True, isolation_level=None, check_same_thread=False)
+    # Text that is not UTF-8 is refused by whoever reads the drive it belongs to. SQLite would end
+    # the whole question, and quote the text.
+    connection.text_factory = lambda text: text.decode(errors="surrogateescape")
     try:
         for setting in _SETTINGS:
             connection.execute(setting)
@@ -184,6 +187,8 @@ def _manifest(drive: DriveSession) -> str:
 
 
 def _drive(row: Sequence, parts: Sequence[dict]) -> DriveSession:
+    if not all(survey_rows.is_text(value) for value in row if isinstance(value, str)):
+        raise ValueError("the drive's text is not UTF-8")
     values = dict(zip(_COLUMNS.split(", "), row, strict=True))
     try:
         manifest = json.loads(values["manifest"])
@@ -316,12 +321,18 @@ class _Drive:
             " ON CONFLICT (session, stream) DO UPDATE SET last_ord = excluded.last_ord",
             (self.n, stream, last))
 
-    def settle(self, entry: Stream, rows: Sequence[ReadyRow], part: int | None = None) -> None:
-        """Keep the rows for good, each under the next number of its stream."""
+    def settle(self, entry: Stream, rows: Sequence[ReadyRow], part: int | None = None) -> int:
+        """Keep the rows for good, each under the next number of its stream. Gives how many were
+        too long with that number, which none of them takes."""
         if not rows:
-            return
+            return 0
         stream = self._stream(entry)
-        first = self._head(stream) + 1
+        first, given = self._head(stream) + 1, len(rows)
+        fitting: list[ReadyRow] = []
+        for row in rows:
+            if row.fits(first + len(fitting)):
+                fitting.append(row)
+        rows = fitting
         self._connection.executemany(
             f"INSERT INTO event (session, stream, ord, part, key, {_PLACED}, body, heard)"
             " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -337,6 +348,7 @@ class _Drive:
                     (self.n, stream, number)).fetchone()[0]))
         for table, last in latest.items():
             self.put(table, last)
+        return given - len(rows)
 
     def put(self, table: Table, rows: Sequence[tuple[Columns, str | None, int | None]]) -> None:
         """Put each row, a line of its own or the kept row it points at, in its key's place."""
@@ -366,13 +378,13 @@ class _Drive:
             "SELECT idx FROM part WHERE session = ? AND state = 'active' ORDER BY idx",
             (self.n,))]
 
-    def write_part(self, ready: survey_rows.ReadyPart) -> None:
+    def write_part(self, ready: survey_rows.ReadyPart) -> int:
         part, open = ready.part, self.open_parts()
         if part.index not in open:
             self._open_part(part, open)
         entry = survey_rows.selecting()
         held = (self.n, self._stream(entry), part.index)
-        self.settle(entry, ready.rows, part.index)
+        lost = self.settle(entry, ready.rows, part.index)
         self._connection.executemany(
             "DELETE FROM candidate WHERE session = ? AND stream = ? AND part = ? AND key = ?"
             " AND slot = ?", [(*held, key, slot) for key, slot in ready.gone])
@@ -385,7 +397,7 @@ class _Drive:
              for choice, row in ready.choices))
         if part.closes:
             self.close_part(part.index, part.closes)
-            return
+            return lost
         self._connection.execute(
             "UPDATE part SET (rows, bytes) = (SELECT count(*), coalesce(sum(size), 0) FROM ("
             "SELECT length(CAST(body AS BLOB)) + 1 AS size FROM event"
@@ -393,6 +405,7 @@ class _Drive:
             " SELECT length(CAST(body AS BLOB)) + 1 FROM candidate"
             " WHERE session = ?1 AND stream = ?2 AND part = ?3))"
             " WHERE session = ?1 AND idx = ?3", held)
+        return lost
 
     def _open_part(self, part: survey_rows.PartWrite, open: list[int]) -> None:
         next_part, = self._connection.execute(
@@ -917,34 +930,36 @@ class Survey:
             drive = _Drive(connection, batch.session)
             last, = connection.execute(
                 "SELECT last_batch FROM session WHERE n = ?", (drive.n,)).fetchone()
-            repeated = batch.token is not None and batch.token == last
-            if not repeated:
-                self._put(drive, batch, ready)
+            # The count is kept with the token, since a row that failed once may not fail again.
+            before, known, token = (last or "").partition(" ")
+            repeated = known != "" and batch.token == token
+            lost = int(before) if repeated else self._put(drive, batch, ready)
             session = _load(connection, batch.session)
             heads = dict(connection.execute(
                 "SELECT s.name, h.last_ord FROM head h JOIN stream s ON s.n = h.stream"
                 " WHERE h.session = ? AND s.shape = 'event'", (drive.n,)))
-        self._tell_lost(batch.session, ready.lost)
-        return Flushed(session, heads, ready.lost, repeated)
+        self._tell_lost(batch.session, lost)
+        return Flushed(session, heads, lost, repeated)
 
     @staticmethod
-    def _put(drive: _Drive, batch: Batch, ready: survey_rows.Ready) -> None:
+    def _put(drive: _Drive, batch: Batch, ready: survey_rows.Ready) -> int:
+        """Write the batch, and give how many of its rows were not kept."""
         counts = None if batch.counts is None else dict(batch.counts)
-        values = dict(counts=counts, warnings=batch.warnings, saved_at=batch.taken_at,
-                      last_batch=batch.token)
+        values = dict(counts=counts, warnings=batch.warnings, saved_at=batch.taken_at)
         values = {name: value for name, value in values.items() if value is not None}
         if batch.state is not None:
             values.update(state=batch.state, stopped_at=batch.stopped_at)
-        for part in ready.parts:
-            drive.write_part(part)
-        for stream, rows in ready.rows:
-            drive.settle(stream, rows)
+        lost = ready.lost + sum([drive.write_part(part) for part in ready.parts])
+        lost += sum([drive.settle(stream, rows) for stream, rows in ready.rows])
+        if batch.token is not None:
+            values["last_batch"] = f"{lost} {batch.token}"
         for table, keys in ready.dropped:
             drive.drop(table, keys)
         for table, rows in ready.tables:
             drive.put(table, [(row.columns, row.head, None) for row in rows])
         drive.change(batch.session, **values)
         drive.close_unless_recording()
+        return lost
 
     @staticmethod
     def _tell_lost(id: str, lost: int) -> None:
@@ -957,15 +972,15 @@ class Survey:
         self._refuse_unprotected(stream)
         if len(rows) > _MOST_APPENDED:
             raise ValueError(f"at most {_MOST_APPENDED} rows are appended at once")
-        kept = survey_rows.ready_rows(stream, rows)
+        ready = survey_rows.ready_rows(stream, rows)
         with self._write() as connection:
             drive = _Drive(connection, id)
+            kept = len(ready) - drive.settle(stream, ready)
             if kept:
-                drive.settle(stream, kept)
                 connection.execute(
                     "UPDATE session SET revision = revision + 1 WHERE n = ?", (drive.n,))
-        self._tell_lost(id, len(rows) - len(kept))
-        return len(kept)
+        self._tell_lost(id, len(rows) - kept)
+        return kept
 
     def page(self, id: str, source: Stream | Table, after: int = 0, limit: int = 4096) -> Page:
         """The rows numbered above ``after``, at most ``limit``, and the number to go on from."""
