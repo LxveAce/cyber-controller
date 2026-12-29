@@ -1088,6 +1088,34 @@ def close_app(monkeypatch):
                              host_shell_loopback=True)
 
 
+@pytest.mark.parametrize("os_took", [0, 899, 901])
+def test_waiting_until_it_is_safe_gives_no_step_more_than_is_left(close_app, monkeypatch, os_took):
+    app, _socketio = close_app
+    clock, given, safe = StoppedClock(), {}, threading.Event()
+    monkeypatch.setattr(webapp, "time", clock)
+
+    def os_wait(limit):
+        given["os"] = (limit,)
+        clock.NOW += os_took
+
+    monkeypatch.setattr(app.extensions["cc_os_work"], "wait_for_close", os_wait)
+    monkeypatch.setattr(app.extensions["cc_runtime_work"], "close",
+                        lambda *limits: given.update(work=limits))
+    monkeypatch.setattr(FlashEngine, "wait_for_close",
+                        lambda self, limit: given.update(boards=(limit,)))
+    hold = app.extensions["cc_close_hold"]
+    hold.on_safe(safe.set)
+    hold.close_when_safe()
+    assert safe.wait(HANG), hold.status().error
+
+    whole = server_lifecycle.FLASH_WAIT_SECONDS
+    over = max(0, whole - os_took)
+    stop = min(server_lifecycle.STOP_WAIT_SECONDS, over)
+    assert given == {"os": (whole,), "work": (pytest.approx(stop), pytest.approx(over)),
+                     "boards": (pytest.approx(over),)}
+    assert max(limit for limits in given.values() for limit in limits) <= whole
+
+
 @pytest.mark.parametrize("name", _CLOSE_STEPS)
 @pytest.mark.parametrize("kind", [OSError, RuntimeError])
 def test_every_close_step_runs_after_an_error(close_app, monkeypatch, caplog, name, kind):

@@ -5636,19 +5636,25 @@ def create_app(
         os_work.begin_close()
         _stop_cancellable_work()
 
-    # Set when End asks work to stop: the limit runs from then for all that it leaves running.
-    end_deadline = None
-
-    def _finish_close() -> None:
-        nonlocal end_deadline
-        # A retry after a failed close is given a limit of its own.
-        deadline, end_deadline = end_deadline, None
+    def _close_limit(deadline=None):
+        """What is left of the close wait, asked before each step. It starts now, or ends at
+        *deadline*."""
         if deadline is None:
             deadline = time.monotonic() + server_lifecycle.FLASH_WAIT_SECONDS
 
         # Within one tick of the clock the subtraction can round to just above the limit.
         def left(most=server_lifecycle.FLASH_WAIT_SECONDS):
             return max(0.0, min(most, deadline - time.monotonic()))
+
+        return left
+
+    # Set when End asks work to stop: the limit runs from then for all that it leaves running.
+    end_deadline = None
+
+    def _finish_close() -> None:
+        nonlocal end_deadline
+        # A retry after a failed close is given a limit of its own.
+        left, end_deadline = _close_limit(end_deadline), None
 
         def logged(step, message):
             for error in _each((step,)):
@@ -5704,10 +5710,10 @@ def create_app(
                 + server_lifecycle.os_close_work(os_work))
 
     def _wait_for_safe_close():
-        deadline = time.monotonic() + server_lifecycle.FLASH_WAIT_SECONDS
-        os_work.wait_for_close(server_lifecycle.FLASH_WAIT_SECONDS)
-        work.close(server_lifecycle.STOP_WAIT_SECONDS, max(0, deadline - time.monotonic()))
-        flash_engine.wait_for_close(max(0, deadline - time.monotonic()))
+        left = _close_limit()
+        os_work.wait_for_close(left())
+        work.close(left(server_lifecycle.STOP_WAIT_SECONDS), left())
+        flash_engine.wait_for_close(left())
 
     def _stop_for_explicit_close(reviewed):
         nonlocal end_deadline

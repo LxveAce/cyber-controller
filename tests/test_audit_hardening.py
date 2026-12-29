@@ -103,7 +103,8 @@ def test_secure_dir_removes_explicit_world_grant(tmp_path):
 
 @pytest.mark.skipif(sys.platform != "win32", reason="NTFS ACLs are Windows-only")
 @pytest.mark.parametrize("is_dir", [False, True])
-def test_the_built_in_administrator_keeps_a_path_to_that_account(tmp_path, monkeypatch, is_dir):
+def test_the_built_in_administrator_keeps_a_path_to_that_account(
+        tmp_path, monkeypatch, request, is_dir):
     """Windows writes that account's SID as ``LA`` when it lists the rules."""
     administrator = win_rights.full_sid("LA")
     assert administrator.startswith("S-1-5-21-") and administrator.endswith("-500")
@@ -111,6 +112,9 @@ def test_the_built_in_administrator_keeps_a_path_to_that_account(tmp_path, monke
     monkeypatch.setattr(win_acl, "_token_user_sid_ctypes", lambda: administrator)
     path = tmp_path / "private"
     path.mkdir() if is_dir else path.write_bytes(b"x")
+    # A folder kept to another account cannot be emptied, so it would outlive the run.
+    request.addfinalizer(lambda: subprocess.run(
+        [win_acl._icacls_program(), str(path), "/reset"], check=True, capture_output=True))
 
     assert win_acl.owner_only(path, is_dir=is_dir).applied is True
     rules = win_rights.access_list(path, tmp_path / "rules.txt")
