@@ -46,6 +46,7 @@ RECON_RESOURCE_FILES = (
 DECLARED_FILES = [
     "src/config/os_catalog.json", "src/config/oui_table.tsv.gz", "src/config/oui_table.SOURCE.md",
     "src/config/ble_company_ids.tsv.gz", "src/config/ble_company_ids.SOURCE.md", "docs/HOWTO.md",
+    "src/config/reference_tools.json",
     *RECON_RESOURCE_FILES,
 ]
 CONDITIONAL_DIRS = ["deadmans-switch/host", "deadmans-switch/firmware/partitions"]

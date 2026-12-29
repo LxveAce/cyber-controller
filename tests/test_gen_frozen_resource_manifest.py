@@ -48,6 +48,7 @@ SEED = {
     "src/ui/qtshell/theme/cyber_dark.qss": b".x{}\n",
     "src/ui/qtshell/theme/__init__.py": b"# code, not data\n",
     "src/config/os_catalog.json": b"{}\n",
+    "src/config/reference_tools.json": b"{}\n",
     "src/config/oui_table.tsv.gz": b"\x1f\x8b\x00OUI\n",
     "src/config/ble_company_ids.tsv.gz": b"\x1f\x8b\x00BLE\n",
     "docs/HOWTO.md": b"# how\n",

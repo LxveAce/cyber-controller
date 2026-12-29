@@ -23,6 +23,7 @@ REQUIRED_SUFFIXES = (
     "src/config/oui_table.tsv.gz",
     "src/config/probes/cyd_probe.bin",
     "src/config/profiles/lxveos.json",
+    "src/config/reference_tools.json",
     "src/config/wordlists/10k-most-common.txt",
     "src/core/default_macros/cc_marauder_ap_scan.json",
     "src/ui/qtshell/theme/cyber_dark.qss",

@@ -290,6 +290,11 @@ def _assemble_command(onedir: bool, *, available=_module_available,
     if os_catalog.is_file():
         cmd.extend(["--add-data", f"{os_catalog}{sep}src/config"])
 
+    # The list of reference tools has no copy to fall back on.
+    reference_tools = _ROOT / "src" / "config" / "reference_tools.json"
+    if reference_tools.is_file():
+        cmd.extend(["--add-data", f"{reference_tools}{sep}src/config"])
+
     # Without the IEEE OUI and Bluetooth SIG tables, vendor and company lookups return empty
     # strings in frozen builds. Keep each source note with its table. The Bluetooth note
     # includes the required licence.
