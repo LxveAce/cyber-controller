@@ -7,6 +7,8 @@ import os
 
 import pytest
 
+from src.config import settings
+from src.core.uploads import keys
 from src.security import (
     access_gate,
     audit_trail,
@@ -508,12 +510,110 @@ def test_the_wipe_destroys_exactly_what_its_list_names(home):
     assert all(file.exists() for file in plain), "something outside the list was destroyed"
 
 
+KEY = "marker-key-J7zP"
+
+
+def keys_everywhere(home) -> dict:
+    """An upload key in every place one can lie: the vault, the settings, and the copies of the
+    settings that a failed write and a damaged file leave."""
+    opened = armed(home)
+    opened.set(keys.ENTRY, {"wdgwars": KEY})
+    settings.patch_settings({"serial": {"default_baud": 9600},
+                             "uploads": {"wigle_token": KEY, "wardrift_key": KEY,
+                                         "auto_upload": True}})
+    main = home.state / "settings.json"
+    places = {"settings": main, "failed write": home.state / "settings.json.tmp",
+              "damaged": home.state / "settings.unreadable-20270101_000000.json",
+              "damaged, no key": home.state / "settings.unreadable-20270101_000001.json"}
+    places["failed write"].write_bytes(main.read_bytes())
+    places["damaged"].write_bytes(main.read_bytes()[:-3])
+    places["damaged, no key"].write_text('{"serial": {"default_baud": 96', encoding="utf-8")
+    return places
+
+
+def holding_a_key(home) -> list:
+    return [file for file in home.root.rglob("*")
+            if file.is_file() and KEY.encode() in file.read_bytes()]
+
+
+def test_the_wipe_takes_the_upload_keys_wherever_they_lie_and_keeps_the_settings(
+        home, monkeypatch):
+    places = keys_everywhere(home)
+    assert len(holding_a_key(home)) == 3
+    destroyed, real = [], pk._secure_delete
+    monkeypatch.setattr(pk, "_secure_delete", lambda file: destroyed.append(
+        (file.name, KEY.encode() in file.read_bytes() if file.exists() else False)) or real(file))
+
+    fail(home, 3)
+
+    assert holding_a_key(home) == [] and duress_wipe.left() == []
+    assert ("settings.json.wiping", True) in destroyed, "the old settings were not overwritten"
+    saved = json.loads(places["settings"].read_text("utf-8"))
+    assert saved["serial"]["default_baud"] == 9600 and saved["uploads"] == {"auto_upload": True}
+    assert not places["damaged"].exists() and places["damaged, no key"].exists()
+    settings.patch_settings({"serial": {"default_baud": 115200}})
+    assert holding_a_key(home) == [] and keys.key("wigle") == ""
+
+
+def test_settings_that_cannot_be_rewritten_go_whole(home, monkeypatch):
+    places = keys_everywhere(home)
+
+    def refuses(*_args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(settings, "_save_settings_unlocked", refuses)
+
+    fail(home, 3)
+
+    assert holding_a_key(home) == [] and duress_wipe.left() == []
+    assert not places["settings"].exists()
+
+
+def test_a_key_that_stays_is_said_and_the_reset_takes_it(home, monkeypatch):
+    places = keys_everywhere(home)
+    rewrite, real = settings._save_settings_unlocked, pk._secure_delete
+
+    def refuses(*_args):
+        raise OSError("held open")
+
+    monkeypatch.setattr(settings, "_save_settings_unlocked", refuses)
+    monkeypatch.setattr(pk, "_secure_delete", lambda file: file.name != "settings.json.wiping"
+                        and real(file))
+    fail(home, 3)
+
+    assert duress_wipe.left() == [home.state / "settings.json.wiping"]
+    assert not (home.state / "vault.enc").exists(), "a held file saved the vault"
+    assert "did not finish" in access_gate.after_a_wipe()
+
+    monkeypatch.setattr(settings, "_save_settings_unlocked", rewrite)
+    monkeypatch.setattr(pk, "_secure_delete", real)
+    assert duress_wipe.reset() == [] and holding_a_key(home) == []
+    assert json.loads(places["settings"].read_text("utf-8"))["serial"]["default_baud"] == 9600
+
+
+def test_a_wipe_cut_off_between_the_two_settings_files_loses_neither(home, monkeypatch):
+    places = keys_everywhere(home)
+
+    def dies(*_args):
+        raise Died("before the new copy")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(settings, "_save_settings_unlocked", dies)
+        with pytest.raises(Died):
+            fail(home, 3)
+    assert not places["settings"].exists()
+    assert home.state / "settings.json.wiping" in duress_wipe.left()
+
+    assert duress_wipe.reset() == [] and holding_a_key(home) == []
+    assert json.loads(places["settings"].read_text("utf-8"))["serial"]["default_baud"] == 9600
+
+
 def test_both_lists_say_in_words_what_goes_and_what_stays():
     goes = " ".join(item.words for item in duress_wipe.WIPED)
     stays = " ".join(item.words for item in duress_wipe.KEPT)
 
-    assert len(duress_wipe.WIPED) == 3 and len(duress_wipe.KEPT) >= 6
-    for word in ("vault", "access gate", "encrypted macros"):
+    assert len(duress_wipe.WIPED) == 4 and len(duress_wipe.KEPT) >= 6
+    for word in ("vault", "access gate", "encrypted macros", "wigle", "wdg wars", "wardrift"):
         assert word in goes.lower()
     for word in ("activity log", "captures", "settings", "scans", "macros that are not encrypted",
                  "firmware profiles"):

@@ -6,10 +6,13 @@ key's value, and nothing here says how long a key is or how it ends.
 """
 from __future__ import annotations
 
+import json
 import logging
+import os
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal
 
 from src.config import settings
@@ -333,3 +336,55 @@ def settle() -> tuple[str, ...]:
     if moved:
         log.info("Upload keys moved into the vault: %s", ", ".join(LABELS[name] for name in moved))
     return tuple(moved)
+
+
+def _may_hold(file: Path) -> bool:
+    """Whether a settings file, or what is left of one, may hold a key."""
+    try:
+        raw = file.read_bytes()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    try:
+        saved = json.loads(raw)
+    except (ValueError, RecursionError):
+        saved = None
+    if not isinstance(saved, dict):
+        return any(field.encode() in raw for field in FIELDS.values())
+    uploads = saved.get("uploads")
+    return bool(any(uploads.get(field) for field in FIELDS.values())
+                if isinstance(uploads, dict) else uploads)
+
+
+def files_with_a_key() -> list[Path]:
+    """Every file in the clear that may hold a key: the settings, the temp file of a write that
+    failed, and the copies set aside because they could not be read."""
+    main = paths.file("settings")
+    return [file for file in sorted(main.parent.glob(main.stem + ".*"))
+            if file.is_file() and _may_hold(file)]
+
+
+def strip_settings() -> None:
+    """For the duress wipe: write the settings again without the keys. The old file is left under
+    its second name, still with them, for the caller to overwrite and delete.
+
+    A wipe that was cut off between the two files left only the second, so it is read then.
+    """
+    main = paths.file("settings")
+    second = main.with_name(main.name + physical_key.SECOND_NAME)
+    with settings._WRITE_LOCK:
+        whole = main.exists()
+        source = main if whole else second
+        if not _may_hold(source):
+            return
+        saved = json.loads(source.read_bytes())
+        uploads = saved.get("uploads")
+        if isinstance(uploads, dict):
+            for field in FIELDS.values():
+                uploads.pop(field, None)
+        else:
+            saved.pop("uploads", None)
+        if whole:
+            os.replace(main, second)
+        settings._commit(main, saved)

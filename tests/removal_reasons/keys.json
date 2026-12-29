@@ -1,0 +1,11 @@
+{
+  "src/core/uploads/keys.py": {
+    "strip_settings": {
+      "reason": "A_PERSONS_ACT",
+      "counts": {
+        "replace": 1
+      },
+      "why": "The wipe a person armed gives the settings file its second name, writes the settings again without the upload keys, and then overwrites and deletes the old file."
+    }
+  }
+}

@@ -22,7 +22,7 @@ import os
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterator
 
 from src.security import audit_trail
 from src.security import physical_key as pk
@@ -40,6 +40,8 @@ class Item:
 
     words: str
     files: Callable[[], list[Path]] = list
+    #: Asked before ``files``. It takes the secret out of a file that is kept otherwise.
+    clear: Callable[[], None] = lambda: None
 
 
 def _vault_files() -> list[Path]:
@@ -62,18 +64,39 @@ def _container_files() -> list[Path]:
     return sorted(pk._files_under(_container()))
 
 
+def _key_files() -> list[Path]:
+    from src.core.uploads import keys
+
+    return keys.files_with_a_key()
+
+
+def _strip_settings() -> None:
+    from src.core.uploads import keys
+
+    try:
+        keys.strip_settings()
+    except Exception as exc:  # noqa: BLE001 (the file still holds a key, so it goes whole)
+        # The words of the error may hold what was read from the file.
+        log.error("duress wipe: the upload keys could not be taken out of the settings (%s), so "
+                  "the file is destroyed", type(exc).__name__)
+
+
+#: The upload keys come last. They wait for the lock of the settings, and nothing else may.
 WIPED = (
-    Item("The encrypted vault: the node keys, and the key that opens encrypted macros and "
-         "saved sessions.", _vault_files),
+    Item("The encrypted vault: the node keys, the upload keys, and the key that opens encrypted "
+         "macros and saved sessions.", _vault_files),
     Item("The access gate's settings. The password, the USB key and the recovery code stop "
          "working.", _gate_files),
     Item("The secure container: encrypted macros and saved sessions.", _container_files),
+    Item("Any WiGLE, WDG Wars or Wardrift key that is still in the settings file. Settings that "
+         "cannot be read or rewritten are destroyed whole when they may hold one.", _key_files,
+         _strip_settings),
 )
 KEPT = (
     Item("Macros that are not encrypted."),
     Item("Captures and wardrive logs."),
     Item("Recon scans and saved Flock data."),
-    Item("The settings, with the WiGLE token in them."),
+    Item("The settings, without the upload keys."),
     Item("The web sign-in."),
     Item("The app's log and the activity log."),
     Item("Your firmware profiles, downloaded firmware, tools, wordlists and map tiles."),
@@ -112,11 +135,18 @@ def _exists_or_unknown(path: Path) -> bool:
     return True
 
 
-def _targets() -> list[Path]:
+def _targets(*, clear: bool = False) -> Iterator[Path]:
     """Every file ``WIPED`` names. The gate file itself is not among them: the mark of the wipe
-    takes its place, and its old contents are destroyed under their second name."""
+    takes its place, and its old contents are destroyed under their second name.
+
+    An item is asked for its files only once those before it were taken, so what goes wrong or
+    waits in a later one holds up nothing."""
     gate = pk._config_path()
-    return [_second_name(), *(file for item in WIPED for file in item.files() if file != gate)]
+    yield _second_name()
+    for item in WIPED:
+        if clear:
+            item.clear()
+        yield from (file for file in item.files() if file != gate)
 
 
 def left() -> list[Path]:
@@ -146,7 +176,7 @@ def run() -> bool:
     second = pk.mark_wiped()
     # With no second name the old settings were replaced and not overwritten.
     complete = second is not None or not had_settings
-    for file in _targets():
+    for file in _targets(clear=True):
         complete = _destroy(file) and complete
     complete = _remove_container() and complete
     after = (pk.wiped() or {}).get("after_failures", 0)
@@ -164,9 +194,8 @@ def reset() -> list[Path]:
     """
     if pk.wiped() is None:
         raise ValueError("this copy was not wiped, so there is nothing to reset")
-    for file in left():
-        if file != _container():
-            _destroy(file)
+    for file in _targets(clear=True):
+        _destroy(file)
     _remove_container()
     remaining = left()
     if not remaining:
