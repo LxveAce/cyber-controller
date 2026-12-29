@@ -71,10 +71,13 @@ test("Sign out ends every tab, says so and links back to the same page", {timeou
   const copy = await context(false);
   await copy.addCookies(await signed.cookies());
   const other = await copy.newPage();
+  const told = start => other.waitForResponse(async reply => reply.url().includes("/socket.io/")
+    && (await reply.text()).split("\x1e").some(packet => packet.startsWith(start)));
+  // A socket that has not joined yet is refused, not ended.
+  const joined = told("40");
   await other.goto(WORK);
-  await other.locator("#connection").filter({hasText: "Connected"}).waitFor();
-  const ended = other.waitForResponse(async reply => reply.url().includes("/socket.io/")
-    && (await reply.text()).split("\x1e").includes("41"));
+  await joined;
+  const ended = told("41");
   if (process.env.CC_SHOTS) await page.screenshot({path: process.env.CC_SHOTS + "/workspace.png"});
   await page.setViewportSize({width: 390, height: 780});
   assert.ok(await button(page).isVisible());
