@@ -233,6 +233,8 @@ test('a late reply cannot revive a withdrawn stop or lose a disconnected board',
   page.press();
   page.waiting[1].resolve(reply);
   await settle();
+  const pendingText = 'Another action holds this port. When the port is free, the app checks whether it can send a stop.';
+  assert.ok(page.accounts().some(account => account.includes(pendingText)));
   all(page.parts.panel, node => node.own === 'Withdraw')[0].click();
   assert.deepEqual(JSON.parse(page.sent[2].options.body), { port: 'A', owed_id: 17 });
   page.waiting[2].resolve(answered(200, { owed_stops: [{ ...pending, state: 'withdrawn' }] }));
@@ -243,6 +245,7 @@ test('a late reply cannot revive a withdrawn stop or lose a disconnected board',
   for (const account of page.accounts()) {
     assert.match(account, /3 boards/);
     assert.match(account, /A \(marauder\): Withdrawn/);
+    assert.ok(!account.includes(pendingText));
     assert.match(account, /B \(marauder\): Connection lost/);
     assert.match(account, /C \(marauder\): Skipped/);
   }

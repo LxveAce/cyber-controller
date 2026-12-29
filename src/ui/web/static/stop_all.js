@@ -43,7 +43,8 @@
   // Entry order determines the order of the totals. Each entry gives
   // the row label, its name in the totals and the evidence behind it.
   const OUTCOMES = {
-    owed: ["Owed, not sent", "owed", "Another action holds this port. STOP ALL will be sent when it lets go unless withdrawn or disconnected."],
+    owed: ["Owed, not sent", "owed",
+      "Another action holds this port. When the port is free, the app checks whether it can send a stop."],
     sending: ["Sending", "sending", "The result is not known yet."],
     withdrawn: ["Withdrawn", "withdrawn",
       "Nothing was sent to this board. It may still be transmitting."],
