@@ -185,6 +185,7 @@ class HostRadioService:
         self._reason = ""
         self._fallback = ""
         self._loads: dict[str, UsbLoad] = {}
+        self._earlier: dict[str, UsbLoad] = {}  # the reading each hub's latest one replaced
         self._deep_records: dict[str, _DeepRecord] = {}
         self._drive_listeners = {}
         self._listener_stops = {}
@@ -215,6 +216,8 @@ class HostRadioService:
             if previous and previous.observed >= load.observed:
                 return
             self._loads[load.hub] = load
+            if previous:
+                self._earlier[load.hub] = previous
             if self._options is None or not self._options["power_guard"]:
                 return
             room = load.headroom(now)
@@ -247,6 +250,12 @@ class HostRadioService:
                     if load.confirms(previous, name, now) and previous.observed >= worker.since:
                         worker.power_state = "manual" if worker.given_up else "resuming"
                         self._ready.notify_all()
+
+    def _confirmed(self, worker, now) -> bool:
+        """Whether both readings that allow a retry still hold. The first can expire between the
+        scheduling of the retry and its run."""
+        return self._loads[worker.hub].confirms(
+            self._earlier.get(worker.hub), worker.adapter["interface"], now)
 
     def _trial_pending(self, hub):
         return any(w.hub == hub and w.power_state in ("resuming", "verifying")
@@ -616,8 +625,7 @@ class HostRadioService:
                                     or worker.power_state not in ("paused", "verifying"))
                 if worker.stop.is_set() or worker.given_up:
                     break
-                if (worker.power_state == "resuming" and not self._loads[worker.hub].fits(
-                        worker.adapter["interface"], monotonic())):
+                if worker.power_state == "resuming" and not self._confirmed(worker, monotonic()):
                     worker.power_state = "paused"
                     delay = 0
                     continue
@@ -637,8 +645,8 @@ class HostRadioService:
                         if worker.stop.is_set():
                             return
                         if worker.power_state == "pausing" or (
-                                worker.power_state == "resuming" and not self._loads[worker.hub].fits(
-                                    worker.adapter["interface"], monotonic())):
+                                worker.power_state == "resuming"
+                                and not self._confirmed(worker, monotonic())):
                             raise wifi_sweep.ScanError("USB headroom no longer confirmed.")
                     if not any(_same_usb(worker.adapter, a) and not a.get("reason") for a in inventory):
                         raise wifi_sweep.ScanError("USB adapter unavailable or changed.")
@@ -705,7 +713,7 @@ class HostRadioService:
                     if self._workers.get(name) is not retry or not _same_usb(retry.adapter, selected[0]):
                         return {"ok": False, "reason": "USB adapter changed or busy."}
                     if retry.power_state not in ("running", "restored") and (
-                            retry.power_state != "manual" or not self._loads[retry.hub].fits(name, monotonic())
+                            retry.power_state != "manual" or not self._confirmed(retry, monotonic())
                             or self._trial_pending(retry.hub)):
                         return {"ok": False, "reason": "Wait for confirmed USB headroom."}
                 try:

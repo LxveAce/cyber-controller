@@ -1,5 +1,6 @@
 from threading import Event, RLock
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -330,6 +331,67 @@ def test_usb_power_trials_stop_and_manual_sweep_still_needs_headroom(drive, monk
     assert states(host.status())["extra"] == "verifying"
     assert states(drive.report(440))["extra"] == "restored"
     assert states(drive.report())["extra"] == "given_up"
+
+
+@pytest.mark.parametrize("expires", ["before the retry", "during the adapter check"])
+def test_a_retry_waits_when_either_recovery_reading_has_expired(drive, monkeypatch, expires):
+    host = drive.host
+    host.start("trip", {})
+    drive.report()
+    drive.report(300)
+    drive.clock[0] += 58
+    assert states(drive.report(300))["extra"] == "resuming"
+    worker, *_ = job = drive.threads[1]["args"]
+    sweep = Mock(return_value=[])
+    monkeypatch.setattr(service.wifi_sweep.Scanner, "sweep", sweep)
+
+    def inventory():
+        if expires == "during the adapter check":
+            drive.clock[0] = 162
+        return drive.adapters
+
+    monkeypatch.setattr(service.wifi_inventory, "wifi_adapters", inventory)
+    if expires == "before the retry":
+        drive.clock[0] = 162
+
+    def one_pass():
+        monkeypatch.setattr(worker.stop, "wait", Mock(side_effect=[False, True]))
+        host._scan(*job)
+
+    one_pass()
+    assert drive.clock[0] == 162 and not sweep.called
+    # A retry that never began is not one of the few a recording gets.
+    assert worker.usb_retries == (0 if expires == "before the retry" else 1)
+    assert states(host.status())["extra"] == "paused"
+    monkeypatch.setattr(service.wifi_inventory, "wifi_adapters", lambda: drive.adapters)
+    drive.report(300)
+    assert states(drive.report(300))["extra"] == "resuming"
+    one_pass()
+    sweep.assert_called_once()
+    assert states(host.status())["extra"] == "verifying"
+
+
+def test_a_manual_retry_needs_both_recovery_readings(drive, monkeypatch):
+    sweep = Mock(return_value=[])
+    monkeypatch.setattr(service.wifi_sweep.Scanner, "sweep", sweep)
+    host = drive.host
+    host.start("trip", {"wifi_adapters": ["main", "extra"]})
+    worker = drive.threads[1]["args"][0]
+    worker.usb_retries = service._USB_RETRY_LIMIT
+    drive.report()
+    assert worker.given_up
+    service._owners.release(worker.claim)
+    drive.report(300)
+    drive.clock[0] += 58
+    drive.report(300)
+    drive.clock[0] += 1
+    refused = host.sweep_now("extra")
+    assert (refused["ok"], refused["reason"]) == (False, "Wait for confirmed USB headroom.")
+    assert not sweep.called
+    drive.report(300)
+    drive.report(300)
+    assert host.sweep_now("extra")["ok"]
+    sweep.assert_called_once()
 
 
 def test_in_flight_sweep_is_not_reported_as_paused_until_it_finishes(drive, monkeypatch):
