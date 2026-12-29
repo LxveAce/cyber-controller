@@ -5,10 +5,12 @@ import json
 import os
 import re
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import asdict, fields, replace
 from hashlib import sha256
 from itertools import count, islice
+from threading import Lock
 
 import pytest
 
@@ -22,7 +24,7 @@ from src.core.drive.legacy_folder import (
     recovered_rows,
 )
 from src.core.drive.store import SessionStore
-from src.core.field import streams, survey_keep, survey_rows
+from src.core.field import streams, survey_keep, survey_rows, surveydb
 from src.core.field.drive import DriveWarning
 from src.core.field.lines import Line
 from src.core.field.observation import Observation
@@ -55,7 +57,7 @@ from src.core.field.survey_keep import (
     receipt_ids,
     refuse,
 )
-from src.core.field.survey_rows import MAX_BODY, Batch
+from src.core.field.survey_rows import MAX_BODY, Batch, PartWrite
 from src.core.field.surveydb import SurveyReadOnly, open_survey
 from src.security import win_acl
 from tests import drive_folders as drives
@@ -1148,6 +1150,67 @@ def test_read_only_and_private_stores(tmp_path, main, scratch, opener, caplog):
     # An empty file tells nothing of anyone.
     exposed(main)
     assert admit_from(main, agreed(staged_folder(main, scratch(), empty))).id == empty.manifest.id
+
+
+@both
+def test_a_drive_is_read_back_with_the_number_of_its_next_part(tmp_path, main, scratch):
+    folder = read_folder(last_part_removed(tmp_path / "old"))
+    drive = admit_from(main, agreed(staged_folder(main, scratch(), folder)))
+    id = drive.id
+
+    assert [part.index for part in drive.parts] == [1] and drive.next_index() == 4
+    assert main.session(id) == drive and main.sessions() == [drive]
+    renamed = main.rename(id, "Pier")
+    assert renamed == replace(drive, name="Pier") == main.session(id)
+    # It is the number the store takes for a part, and no other.
+    with pytest.raises(ValueError, match="or the next"):
+        main.flush(Batch(id, None, parts=[PartWrite(2, created_at=1.0)]))
+    kept = main.flush(Batch(id, None, parts=[PartWrite(drive.next_index(), created_at=1.0)]))
+    assert [part.index for part in kept.session.parts] == [1, 4]
+    assert kept.session.next_index() == 5 and main.session(id) == kept.session
+
+    new = make(main)
+    assert new.next_index() == 1 and main.session(new.id) == new
+
+
+class ShortLock:
+    """A lock that says so where its own thread would wait for it for ever."""
+
+    def __init__(self):
+        self._lock = Lock()
+
+    def __enter__(self):
+        assert self._lock.acquire(timeout=1), "the thread waits for itself"
+
+    def __exit__(self, *_):
+        self._lock.release()
+
+
+@both
+def test_a_question_inside_another_is_an_error_and_not_a_wait(
+        tmp_path, opener, monkeypatch):
+    monkeypatch.setattr(surveydb, "Lock", ShortLock)
+    store, other = opener(tmp_path / "drive"), opener(tmp_path / "other")
+    id = make(store).id
+    before = dump(store.folder)
+    reads = (lambda: store.session(id), store.sessions, lambda: store.revision(id),
+             lambda: list(store.lines(id, TRACK)), lambda: receipt_ids(store))
+    writes = (lambda: store.rename(id, "Pier"), lambda: store.append(id, TRACK, [fix(1.0)]))
+    with ThreadPoolExecutor(1) as another:
+        for outer, inner in ((store._read, reads), (store._moment, reads), (store._write, writes)):
+            for ask_it in inner:
+                with pytest.raises(RuntimeError, match="this thread is already"):
+                    with outer() as db:
+                        if outer == store._write:
+                            db.execute("UPDATE session SET revision = 9")
+                        ask_it()
+                assert dump(store.folder) == before
+            # Another thread and another store may be asked meanwhile, and this one after.
+            with outer():
+                assert another.submit(store.session, id).result(5).id == id
+                assert other.sessions() == []
+            assert store.session(id).id == id
+    assert store.rename(id, "Pier").name == "Pier"
 
 
 def test_no_statement_here_can_replace_a_kept_row():

@@ -63,7 +63,8 @@ _SETTINGS = (
     "PRAGMA fullfsync = ON",
     "PRAGMA secure_delete = ON",
 )
-_COLUMNS = "id, name, origin, state, started_at, stopped_at, row_policy, app_version, manifest"
+_COLUMNS = ("id, name, origin, state, started_at, stopped_at, row_policy, app_version, manifest,"
+            " next_part")
 
 # The states of a drive that something is still recording. Only these have an open part.
 _RECORDING = ("waiting", "running", "stopping")
@@ -755,8 +756,20 @@ class Survey:
         return reader
 
     @contextmanager
+    def _once(self, doing: str) -> Iterator[None]:
+        """A thread that reads inside its own read, or writes inside its own write, would wait
+        for itself for ever. It has the connection in hand to ask."""
+        if getattr(self._mine, doing, False):
+            raise RuntimeError(f"this thread is already {doing} the store")
+        setattr(self._mine, doing, True)
+        try:
+            yield
+        finally:
+            setattr(self._mine, doing, False)
+
+    @contextmanager
     def _read(self) -> Iterator[sqlite3.Connection]:
-        with _as_os_error():
+        with self._once("reading"), _as_os_error():
             try:
                 reader = self._reader()
                 with reader.busy:
@@ -802,7 +815,7 @@ class Survey:
     def _write(self) -> Iterator[sqlite3.Connection]:
         if self.opened.read_only:
             raise SurveyReadOnly(self.opened.read_only)
-        with _as_os_error(), self._transaction() as connection:
+        with self._once("writing"), _as_os_error(), self._transaction() as connection:
             yield connection
 
     def close(self) -> None:
@@ -831,7 +844,7 @@ class Survey:
             id=stem, name=name, origin=origin, state=state, started_at=now, stopped_at=None,
             row_policy=row_policy, sources=[source.to_json() for source in sources], counts={},
             parts=[], files=[file.to_json() for file in files], warnings=[],
-            app_version=self._app_version,
+            app_version=self._app_version, next_part=1,
         ))
         if len({file.name for file in drive.files}) != len(drive.files):
             raise ValueError("two files of a drive have the same name")
@@ -845,9 +858,10 @@ class Survey:
                     break
             drive = replace(drive, id=id)
             connection.execute(
-                f"INSERT INTO session ({_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                f"INSERT INTO session ({_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (drive.id, drive.name, drive.origin, drive.state, drive.started_at,
-                 drive.stopped_at, drive.row_policy, drive.app_version, _manifest(drive)))
+                 drive.stopped_at, drive.row_policy, drive.app_version, _manifest(drive),
+                 drive.next_part))
         return drive
 
     def session(self, id: str) -> DriveSession:
