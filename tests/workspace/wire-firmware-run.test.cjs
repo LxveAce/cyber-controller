@@ -398,9 +398,20 @@ test("a second board starts from the same form while the first job still runs", 
   assert.deepEqual(asked.map(call => call.slice(0, 4)), [
     ["flash", "USB-A", profile, variant], ["flash", "USB-B", profile, variant]
   ]);
-  assert.equal(await page.getByLabel("Job ID", {exact: true}).inputValue(), second);
-  assert.equal(await page.getByLabel("Job port").inputValue(), "USB-B");
-  assert.ok(await page.getByRole("button", {name: /Request safe stop/}).isEnabled());
+  const work = page.getByLabel("Job ID", {exact: true});
+  const port = page.getByLabel("Job port");
+  const stop = page.getByRole("button", {name: /Request safe stop/});
+  assert.equal(await work.inputValue(), second);
+  assert.equal(await port.inputValue(), "USB-B");
+  assert.ok(await stop.isEnabled());
+
+  await port.selectOption("USB-A");
+  assert.equal(await work.inputValue(), "");
+  assert.ok(await stop.isDisabled());
+  await work.fill(first);
+  assert.equal(await port.inputValue(), "USB-A");
+  assert.equal(await work.inputValue(), first);
+  assert.ok(await stop.isEnabled());
 
   const link = page.getByRole("link", {name: "Existing pages", exact: true});
   assert.ok(await link.isVisible());

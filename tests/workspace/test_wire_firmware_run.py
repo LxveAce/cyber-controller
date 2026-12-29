@@ -69,7 +69,7 @@ class Engine(FlashEngine):
         with self._port_guard(asked[1], asked[0], work_id, same_board):
             self.asked.append(asked)
             if self.hold is not None:
-                self.hold.wait(5)
+                self.hold.wait(60)
 
     def board(self, port, progress_callback=None, *, work_id=""):
         self.asked.append(("board", port))
