@@ -140,6 +140,7 @@ def lines(services, ids):
     reading.classify = lambda call: ({"READ"}, set())
     send.classify, send.subjects = classify, subjects
     send.classification_error = CHANGED_READING
+    send.follows_safety = True
     return {ids["read"]: reading, **{ids[level]: send for level in TERMINAL if level != "read"}}
 
 

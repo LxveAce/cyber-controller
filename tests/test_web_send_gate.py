@@ -1219,7 +1219,9 @@ def test_which_warnings_the_safety_switches_control(
     expected = [] if asks else [line + "\n"]
     try:
         reading = desk.read(wire_terminal.TERMINAL, "COM7", line)
-        assert desk.ask(reading["send"]["id"], **command)().status_code == 428
+        challenge = desk.ask(reading["send"]["id"], **command)()
+        assert challenge.status_code == 428
+        assert challenge.json.get("unasked", False) is not asks
         assert not board.wire
         emitted = desk.socket(socket_handlers["send_command"], command, monkeypatch)
         assert any(event == "confirm_required" for event, _ in emitted) is asks

@@ -1673,7 +1673,7 @@
         if (reviewed && response.status === 428 && reply.decision) {
           if (!current()) return finish(REFUSED, undefined, superseded);
           act.reviewing();
-          if (!await review(command, event.request, reply)) {
+          if (reply.unasked !== true && !await review(command, event.request, reply)) {
             return finish(REFUSED, undefined, current() ? {state: "lost", why: "cancelled"} : superseded);
           }
           if (!current()) return finish(REFUSED, undefined, superseded);

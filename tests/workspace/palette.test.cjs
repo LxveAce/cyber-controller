@@ -40,6 +40,8 @@ const snapshot = {
     command("archive", "Archive recording", {
       dangerClass: ["WRITES", "SHARES"], qualifiers: ["lab-only"], confirmation: "required"
     }),
+    command("transmit", "Transmit now", { dangerClass: ["TX"],
+      qualifiers: ["lab-only"], confirmation: "required" }),
     command("stop-all", "STOP ALL", {
       page: "broadcast", menuPath: ["Run", "STOP ALL"], handler: "stopRequested",
       context: ["global"], shortcut: "Ctrl+Shift+F12", dangerClass: ["STOP"]
@@ -117,7 +119,7 @@ test("offline keyboard, focus, access changes and layout", async t => {
       for (const file of ["tokens.css", "palette.css"]) {
         await page.addStyleTag({ path: require.resolve(kit + file) });
       }
-      for (const file of ["tokens.js", "routes.js", "registry.js", "palette.js"]) {
+      for (const file of ["tokens.js", "tickets.js", "routes.js", "registry.js", "palette.js"]) {
         await page.addScriptTag({ path: require.resolve(kit + file) });
       }
       await page.evaluate(({ current, snapshot, catalog, routes, options }) => {
@@ -225,6 +227,11 @@ test("offline keyboard, focus, access changes and layout", async t => {
       await press("Escape");
 
       await trigger.click();
+      await search.fill("transmit");
+      await button("Review · TX · lab-only").waitFor();
+      await press("Escape");
+
+      await trigger.click();
       await search.fill("rename");
       await page.evaluate(() => widget.update({
         documentId: "sample", revision: 5, requests: { rename: { row: "3" } }
@@ -259,6 +266,17 @@ test("offline keyboard, focus, access changes and layout", async t => {
       await press("Control+k");
       assert.equal(await page.getByRole("button", { name: /Command palette/ }).count(), 0);
       assert.equal(await dialog.count(), 0);
+      await page.evaluate(({ snapshot, catalog }) => widget.update({
+        documentId: "sample", revision: 9, requests: { rename: { row: 3 } },
+        registry: CCCommandRegistry.createRegistry(snapshot, catalog),
+        capabilities: { selected: true, asking: false }
+      }), { snapshot, catalog });
+      await press("Control+k");
+      await search.fill("transmit");
+      await button("Send · TX · lab-only").waitFor();
+      await search.fill("rename");
+      await button("Review · WRITES").waitFor();
+      await press("Escape");
       await page.evaluate(() => widget.destroy());
       await press("Control+k");
       assert.equal(await page.locator("dialog").count(), 0);

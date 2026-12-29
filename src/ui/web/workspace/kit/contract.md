@@ -221,6 +221,12 @@ command declares as a `Secret`. The review shows `[withheld]` in their place,
 as it does for the names in the command's `redact`, and shows a typed line in
 full. A hand-written command names its secret fields in `redact`.
 
+A reviewed command whose classes are TX, or TX and WRITES, follows the Safety
+switches, and so does one whose callable sets `follows_safety = True`. While
+the `asking` capability is false, the reply that asks for its review also holds
+`unasked: true`, and the page confirms it without showing the review. The
+decision, the subjects and the start guard are checked as for any other review.
+
 Reviewed commands need a fresh snapshot. Live READ and STOP commands use
 current access, schema and scope even when a board has changed. A stale
 review refreshes the snapshot without replay. Service conflicts retain

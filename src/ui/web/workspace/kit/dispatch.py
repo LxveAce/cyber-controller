@@ -13,6 +13,8 @@ from typing import Callable
 from flask import abort, jsonify, request, session
 from werkzeug.exceptions import Conflict, HTTPException
 
+from src.config import settings as app_settings
+from src.core import safety
 from src.ui.web.field_wiring import Stopped, admitted_on_arrival, not_admitted
 from src.ui.web.gate_api import made_here
 
@@ -132,6 +134,14 @@ def _stop_all(app):
                       body=b'{"verb":"stop_all"}')
 
 
+def follows_safety(command: dict, handler) -> bool:
+    """Whether the Safety switches decide if a person is asked before *command*: it only sends,
+    or sends and keeps something, or its handler says so."""
+    classes = set(command["dangerClass"])
+    return ("TX" in classes and classes <= {"TX", "WRITES"}) or (
+        getattr(handler, "follows_safety", False) is True)
+
+
 def _classified(book, handler, call):
     if call.command["id"] not in book.free_text:
         return True
@@ -235,7 +245,8 @@ def register(app, bp, book, services, requires_auth, authorize):
         local_only = local and services.field.local_only
         capabilities = {**document.capabilities, "madeHere": local,
                         "localOnly": services.field.local_only, "local": local_only,
-                        "hostShell": local_only and "cc_host_shell" in app.extensions}
+                        "hostShell": local_only and "cc_host_shell" in app.extensions,
+                        "asking": safety.asking(app_settings.load_settings())}
         capabilities.pop("fixture", None)
         host = services.host()
         granted = fallback_role() if host == "browser" else None
@@ -382,6 +393,8 @@ def register(app, bp, book, services, requires_auth, authorize):
             return refused(call, getattr(handler, "classification_error",
                                          "Command classification missing or inconsistent."))
         review = call.command["confirmation"] == "required"
+        unasked = (review and not call.access.capabilities["asking"]
+                   and follows_safety(call.command, handler))
         if review:
             decisions = services.decisions
             if decisions is None:
@@ -391,14 +404,16 @@ def register(app, bp, book, services, requires_auth, authorize):
                 return refused(call, unavailable + "Cannot identify the selected objects.")
             key = selected.decision_key(event["registryRevision"])
             if token is None:
-                audit("workspace_review", selected)
+                if not unasked:
+                    audit("workspace_review", selected)
                 text = consequences(call.command)
                 # A binding may name what the review is of and the warnings that go with it.
                 notes = getattr(handler, "review", None)
                 if callable(notes):
                     text += "\n\n" + notes(selected)
                 return jsonify(decision=decisions.issue(key), consequences=text,
-                               withheld=list(getattr(handler, "secret_fields", ()))), 428
+                               withheld=list(getattr(handler, "secret_fields", ())),
+                               **({"unasked": True} if unasked else {})), 428
             if (request.headers.get("X-Workspace-Confirm") != "true"
                     or not decisions.accepts(challenge, key)):
                 return refused(call, "Decision expired or changed.")
@@ -420,7 +435,10 @@ def register(app, bp, book, services, requires_auth, authorize):
                         or not _classified(book, handler, fresh)):
                     return refused(call, "The selection changed.", 409, stale=True)
                 call = replace(selected, network_stops=admission)
-                audit("workspace_accepted", call)
+                if unasked:
+                    audit("workspace_unasked", call)
+                else:
+                    audit("workspace_accepted", call)
                 audit("workspace_started", call)
         # The service guards its actual start. Never hold up shutdown during a run.
         return call

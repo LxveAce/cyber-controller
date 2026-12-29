@@ -289,7 +289,10 @@ def test_with_the_questions_turned_off_a_labelled_line_is_still_reviewed(desk, s
     plain = desk.ask("terminal.line", port="COM7", command=LAB)()
     assert (plain.status_code, plain.json["error"]) == (403, UNCLASSIFIED)
     post = desk.ask("terminal.lineLab", port="COM7", command=LAB)
-    assert post(post().json["decision"]).status_code == 200
+    challenge = post()
+    assert challenge.status_code == 428 and challenge.json["unasked"] is True
+    assert com7.wire == []
+    assert post(challenge.json["decision"]).status_code == 200
     assert com7.wire == ["attack -t deauth\n"]
 
 
@@ -670,7 +673,8 @@ def browser_request(desk, socket, data):
         path = data["path"]
         resource = path.split("?")[0]
         assert (resource in (COMMANDS, INVOKE, QUERY, "/api/work/boards", "/reform")
-                or path in ("/api/devices", "/api/work/describe?page=inventory")
+                or path in ("/api/devices", "/api/work/describe?page=inventory",
+                            "/api/work/describe?page=preferences")
                 or resource.startswith(("/work/", "/terminal/", "/manifest.webmanifest"))
                 or (resource.startswith("/static/") and resource.endswith((".js", ".css")))), path
         if path == QUERY or data.get("body") is not None:
@@ -700,7 +704,13 @@ if __name__ == "__main__":
         mp.setenv("CC_WEB_PASS", "test-pass-123")
         state = copy.deepcopy(app_settings.DEFAULTS)
         state["_disclaimer_ack"] = True
-        mp.setattr(app_settings, "load_settings", lambda: copy.deepcopy(state))
+        if "warnings-off" in sys.argv:
+            # The settings file itself, for a page that turns a switch.
+            mp.setenv("CC_DATA_DIR", home)
+            app_settings.patch_settings({"_disclaimer_ack": True,
+                                         "safety": {"suppress_all_warnings": True}})
+        else:
+            mp.setattr(app_settings, "load_settings", lambda: copy.deepcopy(state))
         apps = []
         rig = Desk(mp, apps)
         mp.setattr(rig.dm, "scan_ports", lambda: [])

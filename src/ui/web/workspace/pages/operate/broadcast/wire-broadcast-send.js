@@ -1,9 +1,10 @@
 (function (root, factory) {
   "use strict";
-  const api = factory();
+  const api = factory(typeof module === "object" && module.exports
+    ? require("../../../kit/tickets.js") : root.CCTickets);
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.WorkspaceRoutes.registerExtension("broadcast", "wire-broadcast-send", api.mount);
-})(globalThis, function () {
+})(globalThis, function (tickets) {
   "use strict";
 
   const PLAN = "broadcast.sendPlan";
@@ -88,8 +89,7 @@
 
     const panel = add(root, "section", null, "broadcast-send");
     panel.setAttribute("aria-label", "Send to checked boards");
-    add(panel, "p", "Each send is reviewed first and goes through the app's broadcast routes. " +
-      "STOP ALL stays in the frame.", "ws-secondary");
+    add(panel, "p", "Each send goes through the app's broadcast routes. STOP ALL stays in the frame.", "ws-secondary");
     const boardList = add(panel, "fieldset");
     add(boardList, "legend", "Boards");
     const look = add(panel, "button", "Plan for checked boards");
@@ -124,6 +124,9 @@
       return snapshot.registry?.reason?.(id, snapshot) || "";
     }
 
+    const wantsTick = target => target.qualifiers.length > 0 && !consent.checked &&
+      tickets.asks({ ...target, confirmation: "required" }, snapshot.capabilities);
+
     function sendReason() {
       const item = intent();
       const ports = checked();
@@ -131,7 +134,7 @@
       if (!ports.length) return "Check at least one board.";
       if (!item || planned !== key(ports)) return "Plan again for the checked boards.";
       return blocked(item, ports) ||
-        (item.send.qualifiers.length && !consent.checked ? "Check authorized use to review TX." : "") ||
+        (wantsTick(item.send) ? "Check authorized use to review TX." : "") ||
         unavailable(item.send.id);
     }
 
@@ -338,7 +341,7 @@
       }
       if (!result?.line) return;
       const target = result.line.send;
-      if (target.qualifiers.length && !consent.checked) {
+      if (wantsTick(target)) {
         sendMessage("This line is " + label(target) + " on a checked board. " +
           "Check authorized use to review it.");
         return;

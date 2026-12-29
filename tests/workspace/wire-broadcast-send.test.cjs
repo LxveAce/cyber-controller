@@ -92,7 +92,7 @@ const SENT = { results: [{ port: "COM7", status: "sent", written: 1, of: 1, deta
 // The send went and no readable reply came back.
 const LOST = Symbol("lost");
 
-function rig(answers = {}) {
+function rig(answers = {}, capabilities = {}) {
   const doc = fakeDocument();
   const page = doc.createElement("main");
   page.id = "document";
@@ -103,7 +103,7 @@ function rig(answers = {}) {
   page.append(root);
   const calls = [];
   const context = {
-    requests: {},
+    requests: {}, capabilities,
     registry: { reason: () => "" },
     attempt: async (id, request) => {
       calls.push([id, request]);
@@ -381,6 +381,26 @@ test("a labelled intent waits for authorized use and goes to its own labelled co
       signature: "sig-deauth_all", ports: '["COM7"]', consent: true }]);
     assert.match(byLabel(root, "Intent").textContent, /Deauth All · TX · lab-only/);
   });
+
+test("with warnings off a labelled intent and a labelled line wait for no tick", async () => {
+  const { root, calls } = rig({}, { asking: false });
+  await planned(root, "COM7");
+  const choice = byLabel(root, "Intent");
+  choice.value = "deauth_all";
+  await choice.fire("change");
+  const sendButton = button(root, "Send intent");
+  assert.equal(sendButton.title, "");
+  assert.equal(sendButton.disabled, false);
+  await sendButton.fire("click");
+  assert.equal(calls.at(-1)[0], "broadcast.transmitLab");
+  const line = byLabel(root, "Typed line");
+  line.value = "attack -t deauth";
+  await line.fire("input");
+  await button(root, "Broadcast").fire("click");
+  assert.deepEqual(calls.at(-1), ["broadcast.lineLab", { command: "attack -t deauth",
+    ports: '["COM7"]', consent: false }]);
+  assert.match(root.textContent, /Each send goes through the app's broadcast routes\. STOP ALL/);
+});
 
 test("a board at its gate blocks the whole send before it is asked", async () => {
   const gated = request => {

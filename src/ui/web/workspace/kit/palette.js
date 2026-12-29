@@ -1,8 +1,9 @@
 (function (root, factory) {
   "use strict";
-  if (typeof module === "object" && module.exports) module.exports = factory(require("./tokens.js"));
-  else root.CCWorkspacePalette = factory(root.CCWorkspaceTokens);
-})(globalThis, function (tokens) {
+  if (typeof module === "object" && module.exports) {
+    module.exports = factory(require("./tokens.js"), require("./tickets.js"));
+  } else root.CCWorkspacePalette = factory(root.CCWorkspaceTokens, root.CCTickets);
+})(globalThis, function (tokens, tickets) {
   "use strict";
 
   function visible(command, current) {
@@ -151,7 +152,9 @@
       const match = matches[index];
       accept.disabled = !match || !!match.reason;
       accept.textContent = "Open";
-      if (match?.command?.confirmation === "required") accept.textContent = "Review · " + match.risk;
+      if (match?.command?.confirmation === "required") {
+        accept.textContent = (tickets.asks(match.command, current.capabilities) ? "Review · " : "Send · ") + match.risk;
+      }
       if (match?.risk === "STOP") accept.textContent = match.command.label;
       if (!match) {
         input.removeAttribute("aria-activedescendant");

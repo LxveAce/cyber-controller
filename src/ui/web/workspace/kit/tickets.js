@@ -15,6 +15,15 @@
     return "act";
   }
 
+  // Whether a person is asked before the command runs, for the words of a button. The app
+  // decides again when the command is sent.
+  function asks(command, capabilities) {
+    const classes = command.dangerClass;
+    if (capabilities?.asking === false && classes.includes("TX") &&
+        classes.every(name => name === "TX" || name === "WRITES")) return false;
+    return command.confirmation === "required";
+  }
+
   function name(value, field) {
     if (typeof value !== "string" || !value) throw new TypeError("Invalid " + field);
     return value;
@@ -110,7 +119,7 @@
     return Object.freeze({begin, advance, open: () => open?.view ?? null});
   }
 
-  const api = Object.freeze({laneOf, createReads, createGate});
+  const api = Object.freeze({laneOf, asks, createReads, createGate});
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.CCTickets = api;
 })(globalThis);

@@ -2,7 +2,7 @@
 
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const {laneOf, createReads, createGate} = require("../../src/ui/web/workspace/kit/tickets.js");
+const {laneOf, asks, createReads, createGate} = require("../../src/ui/web/workspace/kit/tickets.js");
 
 function command(id, classes, extra = {}) {
   const standalone = classes.length === 1 && ["READ", "STOP"].includes(classes[0]);
@@ -22,6 +22,20 @@ test("one function decides the lane, and keeps today's rule for reads that reach
   assert.equal(laneOf(write), "act");
   assert.equal(laneOf(command("sample.both", ["WRITES", "ERASES"])), "act");
   assert.equal(laneOf(line), "act");
+});
+
+test("a command that only sends asks unless the app says warnings are off", () => {
+  const send = command("sample.send", ["TX"], {qualifiers: ["lab-only"]});
+  const stored = command("sample.stored", ["TX", "WRITES"]);
+  for (const capabilities of [undefined, {}, {asking: true}]) {
+    for (const item of [send, stored, write]) assert.equal(asks(item, capabilities), true);
+    for (const item of [read, stop]) assert.equal(asks(item, capabilities), false);
+  }
+  const off = {asking: false};
+  for (const item of [send, stored, read, stop]) assert.equal(asks(item, off), false);
+  for (const classes of [["WRITES"], ["ERASES"], ["SHARES"], ["ADMIN"], ["TX", "ERASES"]]) {
+    assert.equal(asks(command("sample.kept", classes), off), true, classes.join());
+  }
 });
 
 test("rule 1: a read never touches the gate and is dropped only by its own replacements", () => {

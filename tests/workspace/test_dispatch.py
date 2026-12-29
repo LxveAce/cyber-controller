@@ -1,17 +1,20 @@
 import json
 import re
+import sys
 from contextlib import contextmanager
 from dataclasses import replace
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from src.config import settings
 from src.core import safety
 from src.core.device_manager import DeviceManager
 from src.core.drive.store import SessionStore
 from src.models.device import Device
 from src.ui.web.app import create_app
 from src.ui.web.field_wiring import FieldContext
+from src.ui.web.workspace import handlers
 from src.ui.web.workspace.kit import bindings, development, dispatch, routes
 from src.ui.web.workspace.kit.decisions import Decisions
 from tests.workspace.test_bindings import installed, pair  # noqa: F401
@@ -369,3 +372,116 @@ def test_installed_extension_reports(path, name, expected):
         assert expected in reply.json["result"]
         other = "nodes.refresh" if name.startswith("health.") else "health.refresh"
         assert client.post(INVOKE, json=dict(event, id=other), headers=headers).status_code == 403
+
+
+#: The classes and qualifiers of a reviewed command, whether its handler says it follows the
+#: Safety switches, and whether it goes without a question while they are off.
+FOLLOWS = {
+    "labelled": (["TX"], ["lab-only"], False, True),
+    "plain": (["TX"], [], False, True),
+    "stored": (["TX", "WRITES"], [], False, True),
+    "typed": (["WRITES"], [], True, True),
+    "write": (["WRITES"], [], False, False),
+    "erase": (["ERASES"], [], False, False),
+    "share": (["SHARES"], [], False, False),
+    "admin": (["ADMIN"], [], False, False),
+    "forget": (["TX", "ERASES"], [], False, False),
+}
+
+
+@contextmanager
+def switched(root):
+    """An app holding one reviewed command for each row of FOLLOWS, and a stop, with the
+    settings and the selected board a test can change."""
+    for name, (classes, qualifiers, says, _) in FOLLOWS.items():
+        path = pair(root, name, classes=classes)
+        manifest = root / f"pages/devices/inventory/wire-{name}.json"
+        data = json.loads(manifest.read_text())
+        data["commands"][0]["qualifiers"] = qualifiers
+        manifest.write_text(json.dumps(data))
+        path.with_suffix(".py").write_text(
+            "RAN = []\ndef bind(services):\n"
+            f"    def run(call):\n        RAN.append({name!r})\n        return {{}}\n"
+            "    run.subjects = lambda call: call.document.objects\n"
+            f"    run.follows_safety = {says}\n    return {{{name!r}: run}}\n")
+    halt = pair(root, "halt", classes=["STOP"])
+    manifest = root / "pages/devices/inventory/wire-halt.json"
+    data = json.loads(manifest.read_text())
+    data["commands"][0]["confirmation"] = "none"
+    manifest.write_text(json.dumps(data))
+    assert halt.exists()
+    state = {**settings.DEFAULTS, safety.KEY_DISCLAIMER_ACK: True}
+    chosen, mount = ["board-1"], routes.mount
+
+    def warn(on):
+        state["safety"] = {**state["safety"], "suppress_all_warnings": not on}
+
+    def temporary_package(app, *, services, **kwargs):
+        services = replace(services, required=(), decisions=Decisions(lambda: 0),
+                           document=lambda *_: dispatch.Document(objects=tuple(chosen)))
+        mount(app, root=root, services=services, **kwargs)
+
+    with (patch.object(settings, "load_settings", lambda: dict(state)),
+          patch.object(routes, "mount", temporary_package), factory() as app):
+        app.config["WORKSPACE_ENABLED"] = True
+        client, headers = sign_in(app)
+        records = []
+        app.extensions["cc_field"].audit = lambda action, **facts: records.append(action)
+
+        def ask(name):
+            boot = bootstrap(client)[1]
+            event = dict(id=name, registryRevision=client.get(COMMANDS).json["revision"],
+                         documentId=boot["documentId"], revision=boot["revision"], request={})
+
+            def post(token=None, confirm="true"):
+                extra = {"X-Workspace-Decision": token,
+                         "X-Workspace-Confirm": confirm} if token else {}
+                return client.post(INVOKE, json=event, headers=headers | extra)
+            return post
+
+        def ran():
+            return [row for name in FOLLOWS for row in
+                    getattr(sys.modules.get(f"{handlers.__name__}.wire_{name}"), "RAN", [])]
+        yield ask, warn, chosen, records, ran
+
+
+@pytest.mark.parametrize("asking", [True, False])
+def test_only_a_send_or_a_typed_change_goes_without_a_question(installed, asking):  # noqa: F811
+    with switched(installed) as (ask, warn, _, records, ran):
+        warn(asking)
+        for name, (*_, follows) in FOLLOWS.items():
+            unasked = follows and not asking
+            before = ran()
+            records.clear()
+            post = ask(name)
+            challenge = post()
+            assert challenge.status_code == 428, name
+            assert challenge.json["decision"] and challenge.json["consequences"]
+            assert challenge.json.get("unasked", False) is unasked, name
+            assert post("invented").status_code == 403
+            assert post(post().json["decision"], confirm="false").status_code == 403
+            assert ran() == before, name
+            records.clear()
+            assert post(post().json["decision"]).status_code == 200, name
+            assert len(ran()) == len(before) + 1
+            assert records == (["workspace_unasked", "workspace_started"] if unasked else
+                               ["workspace_review", "workspace_accepted", "workspace_started"])
+        stopped = ask("halt")()
+        assert stopped.status_code == 200, stopped.json
+
+
+@pytest.mark.parametrize("name", ["labelled", "typed"])
+@pytest.mark.parametrize("turned", ["board", "switch"])
+def test_an_unasked_command_is_refused_once_what_it_was_read_by_changed(
+        installed, name, turned):  # noqa: F811
+    with switched(installed) as (ask, warn, chosen, records, ran):
+        warn(False)
+        post = ask(name)
+        token = post().json["decision"]
+        if turned == "board":
+            chosen[:] = ["board-2"]
+        else:
+            warn(True)
+        reply = post(token)
+        assert reply.status_code == 409 and reply.json["stale"], reply.json
+        assert ran() == [] and "workspace_started" not in records

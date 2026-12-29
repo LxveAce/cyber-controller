@@ -78,6 +78,8 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 ### Changed
 
+- A line typed to one board asks once before it restarts the board, resets its settings, starts a firmware update or joins it to a network. In Console and the dock's Terminal such a line is marked WRITES. A stop still goes at once.
+- With safety warnings off, sends from the workspace no longer ask either: typed lines, broadcasts, a mesh message, the start of a drive. Connecting, flashing, erasing, sharing, files, settings and access still ask. The activity log says when a command went without a question. Tools > Settings > Safety lists what stops asking.
 - Recon starts and stops in the workspace, under Analyze > Evidence. The Recon tab of the older Alerts page keeps its device list and export.
 - OpenStreetMap camera imports now ask you to zoom in if the area spans more than two degrees of latitude or longitude.
 - Follow GPS on the camera map now shows the server's reason when an import is refused and keeps the cameras already shown. A failure without a reason shows its HTTP status when there is one, and a 401 asks you to sign in again. It also works beside longitude 180 and the poles.

@@ -150,7 +150,8 @@ PER_USER = 256
 UNKNOWN = "The command may have run. Check its result before trying again."
 WITHHELD = "[withheld]"
 # The attributes the core reads from a bound callable.
-CARRIED = ("classify", "subjects", "review", "classification_error", "secret_fields")
+CARRIED = ("classify", "subjects", "review", "classification_error", "secret_fields",
+           "follows_safety")
 
 
 class Outcomes:

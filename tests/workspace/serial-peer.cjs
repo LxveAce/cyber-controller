@@ -11,11 +11,11 @@ const {createInterface} = require("node:readline");
 
 const origin = "https://workspace.invalid";
 
-async function open(t, start) {
+async function open(t, start, ...options) {
   const {chromium} = require("playwright-core");
   const browser = await chromium.launch({channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
-  const app = spawn("py", ["-3.12", "-u", "-m", "tests.workspace.test_wire_terminal", start], {
+  const app = spawn("py", ["-3.12", "-u", "-m", "tests.workspace.test_wire_terminal", start, ...options], {
     windowsHide: true, stdio: ["pipe", "pipe", "inherit"]
   });
   const closed = once(app, "close");
@@ -111,7 +111,7 @@ async function open(t, start) {
     if (start === "/reform") {
       const asset = /^\/static\/.+\.(js|css)$/.test(url.pathname);
       if (!asset && path !== "/reform" && path !== "/api/devices") return route.abort();
-    } else if (!(path === "/api/work/describe?page=inventory" || url.pathname.startsWith("/work/") ||
+    } else if (!(/^\/api\/work\/describe\?page=(inventory|preferences)$/.test(path) || url.pathname.startsWith("/work/") ||
         url.pathname === "/static/vendor/socket.io.min.js" ||
         // The older terminal page and what its frame loads.
         url.pathname.startsWith("/terminal/") || url.pathname === "/static/style.css" ||

@@ -210,3 +210,58 @@ test("Console holds a line that restarts the board for its review, and sends a s
       ["console.sendChange", "console.sendChange", "console.send"]);
     assert.deepEqual(errors, []);
   });
+
+test("with warnings off Console asks nothing, and asks again once the Safety panel stops suppressing",
+  {timeout: 90000}, async t => {
+    const rig = await open(t, "/work/operate/console", "warnings-off");
+    const {page, errors, posts} = rig;
+    const panel = page.locator(".wire-console");
+    const input = panel.getByRole("textbox", {name: "Command for the board"});
+    const proceed = panel.getByRole("button", {name: /^Review and send/});
+    const dialog = page.locator("dialog[open]");
+    const said = line => panel.getByRole("log", {name: "Console transcript"})
+      .locator(".console-entry").filter({hasText: line}).last();
+    async function choose() {
+      await page.goto(rig.origin + "/work/operate/console");
+      const com7 = await page.locator("#device option").filter({hasText: "COM7"}).getAttribute("value");
+      await page.locator("#device").selectOption(com7);
+      await panel.getByText(/Stream connected/).waitFor();
+    }
+
+    await choose();
+    await page.evaluate(() => {
+      window.shown = 0;
+      new MutationObserver(() => { if (document.querySelector("dialog[open]")) window.shown++; })
+        .observe(document.body, {subtree: true, childList: true, attributes: true});
+    });
+    for (const line of ["attack -t deauth", "reboot"]) {
+      await input.fill(line);
+      await input.press("Enter");
+      await said(line).getByText("Sent to COM7.").waitFor();
+      assert.ok(await proceed.isHidden());
+    }
+    assert.equal(await page.evaluate(() => window.shown), 0);
+    assert.deepEqual(await rig.wire("COM7"), ["attack -t deauth\n", "reboot\n"]);
+    assert.deepEqual(posts.filter(event => event.id.startsWith("console.send")).map(event => event.id),
+      ["console.sendLab", "console.sendLab", "console.sendChange", "console.sendChange"]);
+
+    await page.goto(rig.origin + "/work/settings/preferences");
+    await page.getByRole("button", {name: /^Stop suppressing/}).click();
+    await dialog.getByRole("button", {name: "Confirm", exact: true}).click();
+    await page.getByText("Ask first.", {exact: true}).waitFor();
+
+    await choose();
+    for (const line of ["attack -t deauth", "reboot"]) {
+      await input.fill(line);
+      await input.press("Enter");
+      await proceed.waitFor();
+      await proceed.click();
+      await dialog.waitFor();
+      assert.equal((await rig.wire("COM7")).filter(sent => sent === line + "\n").length, 1);
+      await dialog.getByRole("button", {name: "Confirm", exact: true}).click();
+      await said(line).getByText("Sent to COM7.").waitFor();
+    }
+    assert.deepEqual(await rig.wire("COM7"),
+      ["attack -t deauth\n", "reboot\n", "attack -t deauth\n", "reboot\n"]);
+    assert.deepEqual(errors, []);
+  });

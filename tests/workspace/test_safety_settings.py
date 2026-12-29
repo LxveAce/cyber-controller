@@ -17,18 +17,22 @@ from src.core.storage import paths
 from src.security import access_gate, secure_store
 from src.security.audit_trail import AuditTrail
 from tests.test_macro_catalog import FakeVault, macro
+from tests.test_web_target_actions import safety_settings  # noqa: F401
 from tests.workspace.bench import INVOKE, Bench
 from tests.workspace.test_machine_settings import older_save, raw
 from tests.workspace.test_wire_appearance import workspace
+from tests.workspace.test_wire_terminal import DOORS, Desk
 
 READ, CHANGE = "safety.read", "safety.set"
 PREFIX = ("Write or change stored data or device state.\n"
           "Change administrative settings or access.\n\n")
-SILENT = ("These no longer ask: commands typed on the older pages or in the console, macros, "
-          "actions on a target, labeled Nmap scans, and LoRa messages after the first. A broadcast "
-          "needs no consent tick. An automatic rule also sends a dangerous command it was not "
-          "armed for. A name that comes from the air is still checked. Board network scans still "
-          "ask. This window still reviews everything it sends.")
+SILENT = ("These no longer ask: commands typed in the console, the terminal or the older pages, "
+          "lines that restart, reset, update or join a board, sends from this window, macros, "
+          "actions on a target, labeled Nmap scans, a flash from the older Flash page, and LoRa "
+          "messages after the first. A broadcast needs no consent tick. An automatic rule also "
+          "sends a dangerous command it was not armed for. A name that comes from the air is still "
+          "checked. Board network scans still ask. This window still asks before it connects or "
+          "disconnects a port, erases, shares, or changes files, settings or access.")
 ARMED = "Automatic rules armed while warnings were off stay armed."
 BLOCKED = ("Set up the access gate first, on the older Settings page under Access Gate. "
            "Without it nothing can be encrypted.")
@@ -149,6 +153,71 @@ def test_the_warning_switches_say_only_use_at_your_own_risk(desk):
         everything = (json.dumps(view) + "".join(suppression + asking)).lower()
         assert "lab you control" not in everything
         assert "remain responsible" not in everything
+
+
+@pytest.fixture
+def boards(monkeypatch, tmp_path, safety_settings):  # noqa: F811
+    for name, value in (("CC_GATE_CONFIG", str(tmp_path / "gate.json")),
+                        ("CC_WEB_USER", "admin"), ("CC_WEB_PASS", "test-pass-123")):
+        monkeypatch.setenv(name, value)
+    apps = []
+    rig = Desk(monkeypatch, apps)
+    rig.warnings = safety_settings
+    yield rig
+    rig.hub.close()
+    for app in apps:
+        app.extensions["cc_begin_close"]()
+    for app in apps:
+        app.extensions["cc_finish_close"]()
+
+
+#: Lines typed to one board: a labelled one, then one of each kind of change.
+TYPED = ("attack -t deauth", "reboot", "settings -r", "update -s", "join -a 0 -p sample")
+
+
+@pytest.mark.parametrize("confirm,suppress", [(True, False), (False, False), (True, True)])
+def test_the_words_are_true(boards, confirm, suppress):
+    """Each kind SILENT names for this window, a typed line and the older Flash page. Macros,
+    target actions, scans, LoRa, broadcasts, rules and names from the air are in
+    tests/test_web_send_gate.py::test_which_warnings_the_safety_switches_control."""
+    asks = confirm and not suppress
+    com7 = boards.board("COM7")
+    boards.start()
+    boards.warnings(confirm=confirm, suppress=suppress, acknowledged=True)
+
+    def answer(command_id, **request):
+        challenge = boards.ask(command_id, **request)()
+        assert challenge.status_code == 428, (command_id, challenge.json)
+        return "unasked" not in challenge.json
+
+    for line in TYPED:
+        typed = {"port": "COM7", "command": line}
+        reply = boards.client.post("/api/command", json=typed, headers=boards.headers)
+        assert (reply.status_code == 403 and reply.json["needs_confirm"]) is asks, line
+        for door in DOORS:
+            (ids,) = door.values
+            reading = boards.read(ids, "COM7", line)
+            assert reading["asks"] is asks
+            assert answer(reading["send"]["id"], **typed) is asks, (ids, line)
+    assert com7.wire == ([] if asks else [line + "\n" for line in TYPED])
+
+    boards.open_page("/work/operate/broadcast")
+    for verb in ("find_aps", "deauth_all"):
+        item = boards.intent(verb, ["COM7"])
+        assert answer(item["send"]["id"], verb=verb, signature=item["signature"],
+                      ports='["COM7"]', consent=False) is asks
+    assert answer("broadcast.line", command="scanall", ports='["COM7"]', consent=False) is asks
+
+    boards.open_page("/work/devices/inventory")
+    assert answer("inventory.disconnectPort", port="COM7")
+    boards.open_page("/work/settings/preferences")
+    assert answer("preferences.reset")
+    assert answer(CHANGE, choice="arrival:on")
+
+    boards.app.config["WORKSPACE_ENABLED"] = False
+    page = boards.client.get("/flash").get_data(as_text=True)
+    button = page.split('<button id="btn-flash"', 1)[1].split(">", 1)[0]
+    assert ("data-asks" in button) is asks
 
 
 def test_suppression_waits_for_the_notice_and_encryption_waits_for_the_gate(desk):

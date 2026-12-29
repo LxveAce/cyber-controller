@@ -7,6 +7,8 @@ from io import StringIO
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from src.core.device_manager import DeviceManager, PortState
 from src.core.port_arbitration import PortArbiter
 from src.models.device import Device
@@ -204,3 +206,17 @@ if __name__ == "__main__":
             assert desk.manager.add_connection_owner("COM11", "terminal")
         for message in sys.stdin:
             print(json.dumps(browser_request(desk, json.loads(message))), flush=True)
+
+
+@pytest.mark.parametrize("command", [CONNECT, DISCONNECT])
+def test_connecting_and_disconnecting_ask_with_the_safety_warnings_off(command):
+    off = {"_disclaimer_ack": True, "safety": {"suppress_all_warnings": True}}
+    with desktop() as desk, patch("src.ui.web.app.app_settings.load_settings", return_value=off):
+        target = dict(port="COM7")
+        if command == DISCONNECT:
+            assert change(desk, event_for(desk), id=CONNECT, request=target).status_code == 200
+        desk.manager.open_connection.reset_mock()
+        challenge = post(desk, event_for(desk), id=command, request=target)
+        assert challenge.status_code == 428 and "unasked" not in challenge.json
+        desk.manager.open_connection.assert_not_called()
+        desk.manager.close_connection.assert_not_called()

@@ -27,11 +27,13 @@ panel = Panel("preferences", "safety", "Safety", note=(
 MENU = ("Tools", "Settings", "Safety")
 BLOCKED = ("Set up the access gate first, on the older Settings page under Access Gate. "
            "Without it nothing can be encrypted.")
-SILENT = ("These no longer ask: commands typed on the older pages or in the console, macros, "
-          "actions on a target, labeled Nmap scans, and LoRa messages after the first. A broadcast "
-          "needs no consent tick. An automatic rule also sends a dangerous command it was not "
-          "armed for. A name that comes from the air is still checked. Board network scans still "
-          "ask. This window still reviews everything it sends.")
+SILENT = ("These no longer ask: commands typed in the console, the terminal or the older pages, "
+          "lines that restart, reset, update or join a board, sends from this window, macros, "
+          "actions on a target, labeled Nmap scans, a flash from the older Flash page, and LoRa "
+          "messages after the first. A broadcast needs no consent tick. An automatic rule also "
+          "sends a dangerous command it was not armed for. A name that comes from the air is still "
+          "checked. Board network scans still ask. This window still asks before it connects or "
+          "disconnects a port, erases, shares, or changes files, settings or access.")
 
 
 @dataclass(frozen=True)
