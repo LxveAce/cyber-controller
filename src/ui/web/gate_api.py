@@ -35,6 +35,7 @@ from flask import jsonify, request
 
 from src.security import access_gate, duress_wipe, gate_admin, vault
 from src.security import physical_key as pk
+from src.security.file_lock import LockNotHeld
 from src.security.macro_storage_owner import StorageUnavailable
 
 _FORWARDED = ("X-Forwarded-For", "X-Forwarded-Host", "X-Real-IP", "Forwarded")
@@ -249,6 +250,8 @@ def register(app, *, requires_auth, requires_csrf, local_only: bool,
             raise _Refused(409, "refused", str(refused)) from None
         except gate_admin.Unfinished as unfinished:
             raise _Refused(409, "unfinished", str(unfinished)) from None
+        except LockNotHeld as held:
+            raise _Refused(409, "in_use", str(held)) from None
 
     def judged(make: Callable[[], Any], words: Callable[[ValueError], str] = str) -> None:
         try:

@@ -2,6 +2,7 @@
 gate and costs nobody their count. No command ends on a character its output cannot hold."""
 from __future__ import annotations
 
+import base64
 import errno
 import io
 import json
@@ -12,11 +13,15 @@ import sys
 from pathlib import Path
 
 import pytest
-from support.gate_home import GateHome
+from support.gate_home import NOTE, GateHome
 
 from src import app
-from src.security import access_gate, file_lock, web_lockout
+from src.core.cross_comm import EventBus, TargetPool
+from src.core.device_manager import DeviceManager
+from src.core.flash_engine import FlashEngine
+from src.security import access_gate, file_lock, vault, web_lockout
 from src.security import physical_key as pk
+from src.ui.web.app import create_app
 
 IN_USE = ("access denied: the gate's settings are in use by another program; "
           "try again in a moment")
@@ -309,7 +314,6 @@ CHANGES = {
     "password": lambda: pk.set_admin_password("a new password"),
     "policy": lambda: pk.set_policy("either"),
     "wipe number": lambda: pk.set_wipe_on_failures(20),
-    "gate off": lambda: pk.remove_factors(),
 }
 
 
@@ -361,6 +365,90 @@ def test_the_mark_of_a_wipe_is_put_over_a_gate_file_that_cannot_be_read(home, re
     pk.mark_wiped()
 
     assert "wiped" in kept(home.gate_file)
+
+
+@pytest.fixture
+def unreadable(home):
+    """The gate file as a broken permission leaves it: this account may replace it and not read
+    it."""
+    def deny():
+        if sys.platform == "win32":
+            subprocess.run(["icacls", str(home.gate_file), "/deny", "*S-1-1-0:(RD)"], check=True,
+                           capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+        else:
+            home.gate_file.chmod(0)
+        try:
+            home.gate_file.read_bytes()
+        except PermissionError:
+            return
+        pytest.skip("this account reads a file whatever its permissions say")
+    return deny
+
+
+def clear_gate(monkeypatch, *typed) -> int:
+    answers = iter(typed)
+    monkeypatch.setattr(app, "_acquire_instance_lock", lambda: True)
+    monkeypatch.setattr(access_gate.getpass, "getpass", lambda _prompt="": next(answers))
+    access_gate.revoke_current_vault()
+    return app.main(["--clear-gate"])
+
+
+def test_a_person_clears_a_gate_that_cannot_be_read_and_has_no_vault(
+        home, unreadable, short_wait, monkeypatch):
+    pk.set_admin_password("p0")
+    assert not vault.exists()
+    unreadable()
+
+    assert clear_gate(monkeypatch) == 0
+
+    assert pk.config_state() == "unconfigured"
+
+
+def test_a_person_clears_a_gate_that_cannot_be_read_with_what_opens_the_vault(
+        home, unreadable, short_wait, monkeypatch):
+    home.with_password("p0")
+    unreadable()
+
+    assert clear_gate(monkeypatch, "p0") == 0
+
+    assert pk.config_state() == "unconfigured"
+    assert vault.open_vault({"open": pk.open_secret()}).get("note") == NOTE
+
+
+def test_a_gate_that_cannot_be_read_is_not_cleared_on_a_wrong_password(
+        home, unreadable, short_wait, monkeypatch):
+    home.with_password("p0")
+    unreadable()
+
+    assert clear_gate(monkeypatch, "wrong") == 2
+
+    assert pk.config_state() == "corrupt" and vault.factors() == ["password"]
+
+
+def test_a_gate_that_cannot_be_read_is_recovered_from_what_opens_the_vault(
+        home, unreadable, short_wait, monkeypatch):
+    home.with_password("p0")
+    unreadable()
+    monkeypatch.setattr(access_gate.getpass, "getpass", lambda _prompt="": "p0")
+
+    assert access_gate.recover_cli() == 0
+
+    assert pk.config_state() == "configured" and home.unlock("p0")[0]
+
+
+@on_windows
+def test_clearing_a_gate_file_that_stays_held_says_so_and_changes_nothing(
+        home, hold, short_wait, monkeypatch, capsys):
+    home.with_password("p0")
+    before = home.gate_file.read_bytes()
+    holder = hold(home.gate_file)
+
+    assert clear_gate(monkeypatch, "p0") == 2
+
+    holder.let_go()
+    assert home.gate_file.read_bytes() == before and vault.factors() == ["password"]
+    assert ("The access gate was NOT removed. The file is in use by another program. Try again "
+            "in a moment.") in capsys.readouterr().err
 
 
 @on_windows
@@ -426,6 +514,96 @@ def test_a_web_count_that_stays_held_is_not_written_over(
     holder.let_go()
     assert web_locked.read_bytes() == before
     assert "after a sign-in" in caplog.text
+
+
+PASS = "test-pass-123"
+
+
+@pytest.fixture
+def web(home, monkeypatch):
+    monkeypatch.setenv("CC_WEB_USER", "admin")
+    monkeypatch.setenv("CC_WEB_PASS", PASS)
+    bus = EventBus()
+    made, _io = create_app(DeviceManager(), FlashEngine(), bus, TargetPool(bus),
+                           host_shell_loopback=True)
+    yield made
+    made.extensions["cc_begin_close"]()
+
+
+def sign_in(web, password=PASS):
+    token = base64.b64encode(f"admin:{password}".encode()).decode()
+    client = web.test_client()
+    return client, client.get("/", headers={"Authorization": "Basic " + token})
+
+
+def signed_in(web):
+    client = web.test_client()
+    with client.session_transaction() as kept_here:
+        kept_here.update(authenticated=True, user="admin", csrf="tok",
+                         cred_gen=web.extensions["cc_web_credentials"].generation)
+    return client
+
+
+@on_windows
+@pytest.mark.parametrize("share", [0, 1], ids=["not readable", "not replaceable"])
+@pytest.mark.parametrize("password", [PASS, "wrong"])
+def test_a_web_sign_in_is_told_to_try_again_while_its_count_stays_held(
+        home, web, hold, short_wait, share, password):
+    web_lockout.take_attempt("127.0.0.1")
+    path = home.state / WEB
+    before = path.read_bytes()
+    holder = hold(path, share)
+
+    client, refused = sign_in(web, password)
+
+    assert refused.status_code == 503 and refused.headers["Retry-After"] == "1"
+    assert "in use by another program" in refused.text and "Try again" in refused.text
+    with client.session_transaction() as kept_here:
+        assert not kept_here.get("authenticated")
+    holder.let_go()
+    assert path.read_bytes() == before
+    assert sign_in(web)[1].status_code == 302
+
+
+@on_windows
+def test_the_web_password_is_not_changed_while_the_count_stays_held(home, web, hold, short_wait):
+    web_lockout.take_attempt("127.0.0.1")
+    path = home.state / WEB
+    before = path.read_bytes()
+    holder = hold(path)
+
+    refused = signed_in(web).post(
+        "/api/web-password", headers={"X-CSRF-Token": "tok"},
+        json={"current_password": PASS, "new_password": "a-new-pass-456"})
+
+    assert refused.status_code == 503
+    assert "in use by another program" in refused.get_json()["error"]
+    assert refused.get_json()["error"].endswith("Nothing was changed.")
+    holder.let_go()
+    assert path.read_bytes() == before
+    assert web.extensions["cc_web_credentials"].verify("admin", PASS)
+
+
+@on_windows
+def test_a_gate_change_in_the_workspace_says_that_the_file_is_in_use(
+        home, web, hold, short_wait, monkeypatch):
+    home.with_password("p0")
+    prove, holders = access_gate.prove, []
+
+    def held_after_the_proof(current=None):
+        proven = prove(current)
+        holders.append(hold(home.gate_file, share=1))
+        return proven
+    monkeypatch.setattr(access_gate, "prove", held_after_the_proof)
+
+    refused = signed_in(web).post("/api/gate/password", headers={"X-CSRF-Token": "tok"},
+                                  json={"new": "p-new", "current": "p0"})
+
+    assert refused.status_code == 409 and refused.get_json()["error"] == "in_use"
+    assert "in use by another program" in refused.get_json()["message"]
+    for holder in holders:
+        holder.let_go()
+    assert pk.verify_admin_password("p0") and vault.factors() == ["password"]
 
 
 @pytest.fixture

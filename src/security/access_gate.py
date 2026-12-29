@@ -25,6 +25,7 @@ from typing import Callable, Optional, Tuple
 from src.core.display import can_show_windows
 from src.security import audit_trail, duress_wipe, gate_admin, recovery_code, vault
 from src.security import physical_key as pk
+from src.security.file_lock import LockNotHeld
 from src.security.macro_storage_owner import storage_fence
 
 log = logging.getLogger(__name__)
@@ -869,7 +870,7 @@ def recover_cli() -> int:
         return 2
     try:
         proof = _recover_gate(state, getpass.getpass)
-    except gate_admin.Refused as refused:
+    except (gate_admin.Refused, LockNotHeld) as refused:
         print(refused, file=sys.stderr)
         return 2
     if proof is None:
@@ -906,7 +907,7 @@ def _new_recovery_code(authority: Optional["vault.Vault"]) -> Optional[bool]:
     earlier = "recovery" in pk.load_config()
     try:
         code = gate_admin.make_recovery_code(authority)
-    except gate_admin.Refused as refused:
+    except (gate_admin.Refused, LockNotHeld) as refused:
         print(f"No recovery code was made. {refused}", file=sys.stderr)
         return None
     print(f"\n    {code}\n")
@@ -1049,7 +1050,7 @@ def set_password_cli() -> int:
         return 2
     try:
         gate_admin.change_password(pw, authority, alone=alone)
-    except gate_admin.Refused as refused:
+    except (gate_admin.Refused, LockNotHeld) as refused:
         print(f"Admin password NOT changed. {refused}", file=sys.stderr)
         return 2
     print("Admin password set; encrypted vault keyslot provisioned (salted scrypt; no plaintext).")
@@ -1095,6 +1096,9 @@ def clear_cli() -> int:
     """Remove the gate and keep what the vault holds."""
     try:
         kept = gate_admin.remove_gate(open_vault_for_change(_ask_current_password))
+    except LockNotHeld as held:
+        print(f"The access gate was NOT removed. {held}", file=sys.stderr)
+        return 2
     except gate_admin.Refused as refused:
         print(f"The access gate was NOT removed. {refused}", file=sys.stderr)
         print("If the password is forgotten or the key is lost, --recover-gate takes a recovery "
@@ -1140,7 +1144,7 @@ def create_key_cli(key_drive: str | None = None) -> int:
     try:
         kid = gate_admin.enroll_key(target, authority,
                                     password=asked() if _joint(authority) else None)
-    except gate_admin.Refused as refused:
+    except (gate_admin.Refused, LockNotHeld) as refused:
         print(f"Physical key NOT created. {refused}", file=sys.stderr)
         return 2
     except OSError as exc:

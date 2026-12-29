@@ -87,6 +87,7 @@ from src.protocols import resolve_protocol_name
 from src.security import secure_store, web_lockout
 from src.security.audit_trail import AuditTrail
 from src.security.desktop_bootstrap import LOOPBACK_HOSTS, BootstrapResult, DesktopBootstrap
+from src.security.file_lock import LockNotHeld
 from src.security.web_auth import (
     RateLimiter,
     csrf_valid,
@@ -546,7 +547,10 @@ def create_app(
             # let anyone lock the login just by linking to the page. A sign-in that presents
             # a password takes its attempt first, so sign-ins sent together are each counted
             # before any is checked; a right password gives the attempt back.
-            lockout = web_lockout.take_attempt(ip) if auth else web_lockout.status(ip)
+            try:
+                lockout = web_lockout.take_attempt(ip) if auth else web_lockout.status(ip)
+            except LockNotHeld:
+                return Response(web_lockout.NOT_COUNTED + "\n", 503, {"Retry-After": "1"})
             if lockout["locked"]:
                 _audit_counted("web_auth_locked", remaining=lockout["remaining_secs"])
                 return Response(_locked_words(lockout), 429)
@@ -3605,7 +3609,10 @@ def create_app(
         current = data.get("current_password")
         typed = isinstance(current, str) and bool(current)
         # A typed password takes its attempt before it is checked, as a sign-in does.
-        lockout = web_lockout.take_attempt(ip) if typed else web_lockout.status(ip)
+        try:
+            lockout = web_lockout.take_attempt(ip) if typed else web_lockout.status(ip)
+        except LockNotHeld:
+            return jsonify({"error": web_lockout.NOT_COUNTED + " Nothing was changed."}), 503
         if lockout["locked"]:
             _audit_counted("web_password_refused", why="locked",
                            remaining=lockout["remaining_secs"])

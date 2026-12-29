@@ -310,8 +310,9 @@ def _locked_config_update(mutate, *, skip_if_corrupt: bool = False, over_unread:
     config. Returns None when the update is skipped for a corrupt config.
 
     That recovery is for content that was read and rejected. A file that could not be read raises
-    NotRead and is left as it is, for every writer but one that sets *over_unread*: the mark of a
-    wipe, which takes nothing over from the file and must not be held off by whoever holds it."""
+    NotRead and is left as it is, unless *over_unread* is set. That is for a writer that replaces
+    all the file holds: the mark of a wipe, and a gate a person clears, for whom a file that no
+    longer opens is the reason to ask."""
     with _STATE_LOCK:
         with _config_file_lock():
             cfg = _read_config(to_change=not over_unread)[1]
@@ -662,7 +663,7 @@ def remove_factors(opening: Optional[bytes] = None) -> None:
         cfg.update(_defaults(), **later)
         if opening is not None:
             cfg["open"] = opening.hex()
-    _locked_config_update(remove)
+    _locked_config_update(remove, over_unread=True)
 
 
 def config_is_corrupt() -> bool:

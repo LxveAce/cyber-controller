@@ -48,6 +48,9 @@ _HERE = "this computer"
 _RETAIN_SECS = 24 * 3600
 _MAX_BYTES = 128 * (_MAX_KNOWN + 2) + 64 * _MAX_KNOWN + 64
 _LOCK = threading.Lock()
+#: What a sign-in is told when take_attempt could not count it.
+NOT_COUNTED = ("The sign-in count is in use by another program, so the password was not checked. "
+               "Try again in a moment. If this goes on, the app's log names the file.")
 _EMPTY = {"failed_attempts": 0, "last_failure_ts": 0}
 
 
