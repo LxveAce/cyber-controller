@@ -17,6 +17,7 @@ from src.ui.web.field_wiring import FieldContext
 from src.ui.web.workspace import handlers
 from src.ui.web.workspace.kit import bindings, development, dispatch, routes
 from src.ui.web.workspace.kit.decisions import Decisions
+from src.ui.web.workspace.kit.registry import Access
 from tests.workspace.test_bindings import installed, pair  # noqa: F401
 
 HOME = "/work/devices/inventory"
@@ -485,3 +486,29 @@ def test_an_unasked_command_is_refused_once_what_it_was_read_by_changed(
         reply = post(token)
         assert reply.status_code == 409 and reply.json["stale"], reply.json
         assert ran() == [] and "workspace_started" not in records
+
+
+#: Every bound command that goes without a question while the warnings are off.
+UNASKED = {
+    "ble.startSurvey", "broadcast.line", "broadcast.lineIllegal", "broadcast.lineLab",
+    "broadcast.transmit", "broadcast.transmitIllegal", "broadcast.transmitLab",
+    "console.sendChange", "console.sendIllegal", "console.sendLab", "drive.begin", "hosts.run",
+    "inventory.driveStart", "library.resume", "mesh.send", "scanners.check",
+    "scanners.close-pairing", "scanners.identify", "scanners.pair", "surveySession.start",
+    "terminal.lineChange", "terminal.lineIllegal", "terminal.lineLab",
+}
+
+
+def test_every_command_that_goes_unasked_is_named_here():
+    book = bindings.catalogue(routes.ROOT, required={"context.filter"})
+    live = {item["id"]: item for item in
+            book.registry.snapshot(Access("operator", "browser", {}))["commands"]}
+    bound = book.bind(None)
+    assert {name for name, item in live.items() if name in bound
+            and item["confirmation"] == "required"
+            and dispatch.follows_safety(item, bound[name])} == UNASKED
+    assert dispatch.ALWAYS_ASKS <= live.keys() & bound.keys()
+    # The page words its buttons by the same list.
+    script = (routes.ROOT / "kit/tickets.js").read_text("utf-8")
+    listed = re.search(r"ALWAYS_ASKS = new Set\(\[(.*?)\]\)", script, re.S)[1]
+    assert set(re.findall(r'"([^"]+)"', listed)) == dispatch.ALWAYS_ASKS

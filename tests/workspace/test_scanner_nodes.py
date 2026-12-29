@@ -459,6 +459,35 @@ def test_radio_hub_stale_request_is_not_admitted(rig):
     assert rig.written == before
 
 
+@pytest.mark.parametrize("off", [dict(suppress=True), dict(confirm=False)])
+def test_a_saved_hub_member_or_light_still_asks_with_the_warnings_off(
+        rig, safety_settings, off):  # noqa: F811
+    safety_settings(**off, acknowledged=True)
+    replies = []
+    post = rig.client.post
+
+    def kept(*args, **kwargs):
+        replies.append(post(*args, **kwargs))
+        return replies[-1]
+
+    def unasked(what, **fields):
+        before = list(rig.written)
+        replies.clear()
+        with patch.object(rig.client, "post", kept):
+            answer = page(rig).send(what, confirm=False, **fields)
+        assert answer.status == 428 and answer.review, answer
+        assert rig.written == before
+        return replies[0].json.get("unasked", False)
+
+    opened(rig)
+    assert not unasked("scanners.make", id=BOARD, port="COM7")
+    assert not unasked("scanners.light", id=BOARD, light="gpio,28")
+    assert page(rig).send("scanners.make", id=BOARD, port="COM7").status == 200
+    report(rig, wire.Candidate(1, CHILD, -60, "1.3.0", "c5"))
+    assert not unasked("scanners.admit", id=CHILD, hub=BOARD)
+    assert unasked("scanners.pair", hub=BOARD, seconds=60)
+
+
 def test_radio_hub_refused_and_lost_answers(rig):
     board = make_hub(rig)
     desk = page(rig)

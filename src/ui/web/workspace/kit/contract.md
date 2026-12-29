@@ -222,7 +222,9 @@ as it does for the names in the command's `redact`, and shows a typed line in
 full. A hand-written command names its secret fields in `redact`.
 
 A reviewed command whose classes are TX, or TX and WRITES, follows the Safety
-switches, and so does one whose callable sets `follows_safety = True`. While
+switches, and so does one whose callable sets `follows_safety = True`. A send
+that also changes a setting or access goes in `ALWAYS_ASKS`, in `dispatch.py`
+and `tickets.js`, and `test_dispatch.py` names every command that follows. While
 the `asking` capability is false, the reply that asks for its review also holds
 `unasked: true`, and the page confirms it without showing the review. The
 decision, the subjects and the start guard are checked as for any other review.

@@ -36,6 +36,9 @@ test("a command that only sends asks unless the app says warnings are off", () =
   for (const classes of [["WRITES"], ["ERASES"], ["SHARES"], ["ADMIN"], ["TX", "ERASES"]]) {
     assert.equal(asks(command("sample.kept", classes), off), true, classes.join());
   }
+  for (const id of ["scanners.admit", "scanners.light", "scanners.make"]) {
+    assert.equal(asks(command(id, ["TX", "WRITES"]), off), true, id);
+  }
 });
 
 test("rule 1: a read never touches the gate and is dropped only by its own replacements", () => {

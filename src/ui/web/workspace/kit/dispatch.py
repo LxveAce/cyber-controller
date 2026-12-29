@@ -134,9 +134,16 @@ def _stop_all(app):
                       body=b'{"verb":"stop_all"}')
 
 
+#: Sends that also change saved settings or which boards the radio network takes. They ask
+#: whatever the Safety switches say, and kit/tickets.js words their buttons by the same list.
+ALWAYS_ASKS = frozenset({"scanners.admit", "scanners.light", "scanners.make"})
+
+
 def follows_safety(command: dict, handler) -> bool:
     """Whether the Safety switches decide if a person is asked before *command*: it only sends,
     or sends and keeps something, or its handler says so."""
+    if command["id"] in ALWAYS_ASKS:
+        return False
     classes = set(command["dangerClass"])
     return ("TX" in classes and classes <= {"TX", "WRITES"}) or (
         getattr(handler, "follows_safety", False) is True)

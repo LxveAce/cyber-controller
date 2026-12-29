@@ -15,11 +15,14 @@
     return "act";
   }
 
+  // The app's own list in dispatch.py: sends that change saved settings or a board's membership.
+  const ALWAYS_ASKS = new Set(["scanners.admit", "scanners.light", "scanners.make"]);
+
   // Whether a person is asked before the command runs, for the words of a button. The app
   // decides again when the command is sent.
   function asks(command, capabilities) {
     const classes = command.dangerClass;
-    if (capabilities?.asking === false && classes.includes("TX") &&
+    if (capabilities?.asking === false && !ALWAYS_ASKS.has(command.id) && classes.includes("TX") &&
         classes.every(name => name === "TX" || name === "WRITES")) return false;
     return command.confirmation === "required";
   }
