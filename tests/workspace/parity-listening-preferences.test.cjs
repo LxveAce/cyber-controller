@@ -122,6 +122,25 @@ test("delivery, retirement, sent Start and a committed save each keep later typi
   assert.equal(await page.evaluate(() => desk.replies("saveChoices").length), 2);
 });
 
+test("a revision replaces the entry read without losing subsequent edits", async t => {
+  const page = await heldDesk(t);
+  await page.evaluate(() => {
+    const old = desk.replies()[0];
+    desk.panels.forEach(panel => panel.update({...desk.context, revision: 2}));
+    desk.answer(old, desk.profile(8));
+  });
+  assert.equal(await page.evaluate(() => desk.replies().length), 2);
+  const hz = page.getByLabel("Frequency (Hz)");
+  assert.equal(await hz.inputValue(), "99500000");
+  await page.evaluate(() => desk.answer(desk.replies()[1], desk.profile(1)));
+  await page.getByText(/Restored · Device A/).waitFor();
+  assert.equal(await hz.inputValue(), "118000000");
+  await hz.fill("120000000");
+  await page.evaluate(() => desk.panels.forEach(panel => panel.update({...desk.context, revision: 3})));
+  assert.equal(await page.evaluate(() => desk.replies().length), 2);
+  assert.equal(await hz.inputValue(), "120000000");
+});
+
 test("only a current free receiver can restore a complete profile", async t => {
   const page = await heldDesk(t);
   const receiver = page.getByRole("combobox", {name: "Receiver", exact: true});
@@ -326,6 +345,108 @@ async function workspace(t, ...args) {
   return {open, silent, calls};
 }
 
+async function receiverDesk(t) {
+  const view = await require("./panel-page.cjs").open(t, {
+    path: home, server: "tests.workspace.listen_keep_shell", hasTouch: true
+  });
+  const {page} = view;
+  const live = page.getByRole("region", {name: "Live listening"});
+  const prefs = page.getByRole("region", {name: "Listening preferences"});
+  const confirm = () => page.getByRole("dialog").getByRole("button", {name: "Confirm"}).tap();
+  await prefs.getByText(/Defaults ·/).waitFor();
+  await prefs.getByLabel("Preset").selectOption("air");
+  await prefs.getByText(/118 MHz/).waitFor();
+  async function start() {
+    await live.getByLabel(/I understand/).check();
+    await live.getByRole("button", {name: /^Start receiver/}).tap();
+    await confirm();
+    await live.getByText(/Receiving 118000000/).waitFor();
+  }
+  return {...view, live, prefs, confirm, start};
+}
+
+test("a preview during Apply squelch resolves and withholds both recording offers",
+  {timeout: 65000}, async t => {
+    const {page, live, hold, confirm, start, errors} = await receiverDesk(t);
+    await start();
+    const mhz = page.getByLabel("Frequency (MHz)");
+    const tune = live.getByRole("button", {name: "Tune · WRITES", exact: true});
+    const stop = live.getByRole("button", {name: "Stop receiver", exact: true});
+    const record = page.getByRole("button", {name: /^Start recording/});
+    const logged = page.getByRole("button", {name: /^Record with gap log/});
+    async function withheld() {
+      assert.ok(await live.getByLabel(/I understand/).isChecked());
+      assert.ok(await record.isDisabled());
+      assert.ok(await logged.isDisabled());
+      assert.ok(await tune.isDisabled());
+      assert.ok(await stop.isEnabled());
+    }
+    await live.getByLabel("Receiver squelch").selectOption("5");
+    assert.ok(await record.isEnabled());
+    assert.ok(await logged.isEnabled());
+    await mhz.fill("invalid");
+    await page.getByText(/Enter MHz with up to six decimal places/).first().waitFor();
+    await withheld();
+    const preview = hold(row => row.id === "listen.previewTuning");
+    await mhz.fill("120");
+    assert.equal((await preview.arrived).reply.result.freq_hz, 120000000);
+    await withheld();
+    const gate = hold(row => row.id === "listen.gate" && row.decision);
+    await live.getByRole("button", {name: /^Apply squelch/}).tap();
+    await confirm();
+    assert.equal((await gate.arrived).status, 200);
+    assert.ok(await mhz.isDisabled());
+    await page.evaluate(() => {
+      const host = document.querySelector("#document");
+      function heard({detail}) {
+        if (detail?.kind !== "tuningPreview") return;
+        host.removeEventListener("result", heard);
+        window.previewSeen = true;
+      }
+      host.addEventListener("result", heard);
+    });
+    preview.release();
+    await page.waitForFunction(() => window.previewSeen);
+    gate.release();
+    await mhz.and(page.locator(":enabled")).waitFor();
+    assert.equal(await live.getByLabel("Frequency (Hz)").inputValue(), "120000000");
+    assert.ok(!await live.getByLabel(/I understand/).isChecked());
+    await live.getByLabel(/I understand/).check();
+    assert.ok(await tune.isEnabled());
+    await stop.tap();
+    await live.getByText(/Receiver released/).waitFor();
+    assert.deepEqual(errors, []);
+  });
+
+test("returning to an active receiver keeps edits made before its release",
+  {timeout: 65000}, async t => {
+    const {page, live, prefs, start, confirm, invokes, errors} = await receiverDesk(t);
+    const volume = live.getByLabel("Output volume");
+    const hz = live.getByLabel("Frequency (Hz)");
+    await volume.fill("55");
+    await prefs.getByRole("button", {name: /Save settings/}).tap();
+    await confirm();
+    await prefs.getByText(/Saved ·/).waitFor();
+    await start();
+    await live.getByLabel("Keep running when I leave").check();
+    await page.reload();
+    const stop = live.getByRole("button", {name: /Stop audio on/});
+    await stop.waitFor();
+    await hz.fill("120000000");
+    await volume.fill("35");
+    const reads = () => invokes.filter(row => row.id === "listen.restoreChoices");
+    assert.equal(reads().length, 1);
+    await stop.tap();
+    await prefs.getByText(/Restored ·|Edits kept\./).waitFor();
+    assert.equal(reads().length, 2);
+    assert.deepEqual([await hz.inputValue(), await volume.inputValue()], ["120000000", "35"]);
+    await prefs.getByText(/118000000 → 120000000.*55% → 35%/).waitFor();
+    await prefs.getByRole("button", {name: "Restore settings"}).tap();
+    await prefs.getByText(/Restored ·/).waitFor();
+    assert.deepEqual([await hz.inputValue(), await volume.inputValue()], ["118000000", "55"]);
+    assert.deepEqual(errors, []);
+  });
+
 test("Discovery leaves offline lookups to the user and preserves a decoder draft", async t => {
   const {open, silent, calls} = await workspace(t, "--plug-in");
   const {live, button, visible, mode, frequency} = await open("Refresh and choose a free receiver.");
@@ -356,6 +477,54 @@ test("Discovery leaves offline lookups to the user and preserves a decoder draft
   assert.equal(await mode.inputValue(), "am");
   assert.equal(await frequency.inputValue(), "121500000");
   assert.equal(calls.filter(call => call.id === "listen.restoreChoices").length, 1);
+  silent();
+});
+
+test("typing Hz digit by digit keeps numbered and continuous presets until leaving them", async t => {
+  const {open, silent, calls} = await workspace(t);
+  const {field, frequency, visible, mode} = await open();
+  async function typeHz(text) {
+    await frequency.press("Control+a");
+    await frequency.pressSequentially(text);
+    await frequency.press("Tab");
+    await visible(Number(text) / 1e6 + " MHz");
+  }
+  const preset = field("Preset");
+  await preset.selectOption("wx");
+  await visible("162.55 MHz");
+  await typeHz("162425000");
+  assert.equal(await preset.inputValue(), "wx");
+  assert.equal(await field("Step").inputValue(), "0");
+  assert.equal(await field("Step").isDisabled(), true);
+  assert.equal(calls.at(-1).request.preset, "wx");
+  await typeHz("162430000");
+  assert.equal(await preset.inputValue(), "");
+  assert.equal(await field("Step").inputValue(), "12500");
+  assert.equal(await mode.inputValue(), "nfm");
+  await preset.selectOption("air");
+  await visible("118 MHz");
+  await typeHz("121500000");
+  assert.equal(await preset.inputValue(), "air");
+  assert.equal(await field("Step").inputValue(), "25000");
+  assert.equal(calls.at(-1).request.preset, "air");
+  silent();
+});
+
+test("an offline save can be reviewed again without discarding the edits", async t => {
+  const {open, calls, silent} = await workspace(t);
+  const {page, field, visible, button, save} = await open();
+  await field("Volume").fill("35");
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "onLine", {value: false, configurable: true});
+  });
+  await button("Save settings").click();
+  await visible("Offline. Command was not sent.");
+  await page.evaluate(() => { delete navigator.onLine; });
+  assert.ok(await button("Save settings").isEnabled());
+  assert.equal(calls.filter(c => c.id === "listen.saveChoices").length, 0);
+  await save();
+  assert.equal(calls.at(-1).request.volume, 0.35);
+  assert.equal(calls.filter(c => c.id === "listen.restoreChoices").length, 1);
   silent();
 });
 
@@ -427,6 +596,8 @@ test("Two receivers restore silently after reload, with keyboard cancellation an
   await stale.field("Squelch").selectOption("5");
   await stale.button("Save settings").press("Enter");
   await stale.visible("Settings changed.");
+  assert.ok(await stale.button("Restore settings").isEnabled());
+  assert.equal(await stale.field("Squelch").inputValue(), "5");
   assert.equal(await stale.page.getByRole("dialog").count(), 0);
 
   await receiver.selectOption({label: "RTL-SDR #7"});

@@ -174,12 +174,6 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
     preview ??= tuning ? "" : draft.preview;
     cancel();
     const choices = {...draft.choices, ...patch};
-    if ("freq_hz" in patch && !("preset" in patch)) {
-      const band = plan?.presets.find(row => row.key === choices.preset);
-      const hz = choices.freq_hz;
-      if (band && (hz < band.low_hz || hz > band.high_hz ||
-          (band.channels_hz && !band.channels_hz.includes(hz)))) choices.preset = "";
-    }
     if (!choices.preset && !choices.step_hz) choices.step_hz = 12500;
     draft = {...draft, choices, preview, edit: draft.edit + 1};
     if ("freq_hz" in patch && !Object.is(frequency.valueAsNumber, choices.freq_hz)) {
@@ -760,6 +754,13 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
   gain.onchange = () => edit({gain: gain.value});
   squelch.onchange = () => edit({squelch: Number(squelch.value)});
   frequency.oninput = () => edit({freq_hz: frequency.valueAsNumber});
+  frequency.onchange = () => {
+    // A prefix of a valid frequency can fall outside the band.
+    const {freq_hz: hz, preset} = draft.choices;
+    const band = plan?.presets.find(row => row.key === preset);
+    if (band && (hz < band.low_hz || hz > band.high_hz ||
+        (band.channels_hz && !band.channels_hz.includes(hz)))) edit({preset: ""});
+  };
   adjust();
   function cancel() {
     context.emit("cancelConfirmation");

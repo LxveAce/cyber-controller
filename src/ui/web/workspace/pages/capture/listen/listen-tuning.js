@@ -78,7 +78,9 @@ WorkspaceRoutes.registerExtension("listen", "listen-tuning", (root, initial) => 
   }
 
   function show(result) {
-    if (result?.kind !== "tuningPreview" || result.edit !== draft.edit || mhz.disabled) return;
+    // A pending squelch command disables input without changing the preview's edit.
+    if (result?.kind !== "tuningPreview" || result.edit !== draft.edit ||
+        context.denied || context.stale || context.connected === false || live.mode.value === "rtl_433") return;
     const {freq_hz, step_hz, preset, mode} = result;
     const change = live.mode.value !== mode;
     const restart = change && live.running;

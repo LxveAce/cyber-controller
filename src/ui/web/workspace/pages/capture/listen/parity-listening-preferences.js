@@ -7,7 +7,7 @@ WorkspaceRoutes.registerExtension("listen", "parity-listening-preferences", (roo
   const options = {signal: life.signal};
   const read = "listen.restoreChoices", check = "listen.bandPlan", write = "listen.saveChoices";
   let context = initial;
-  let live, draft, attempted, starts = 0, blocked = "";
+  let live, draft, selectionEdit, attempted, starts = 0, blocked = "";
   const tickets = new Map();
   const names = {country: "Country", preset: "Preset", freq_hz: "Frequency (Hz)", mode: "Mode",
     step_hz: "Step", gain: "Gain", volume: "Volume", squelch: "Squelch"};
@@ -142,6 +142,7 @@ WorkspaceRoutes.registerExtension("listen", "parity-listening-preferences", (roo
   function sync(next) {
     const {base, choices} = next;
     if (next.epoch !== draft?.epoch) {
+      selectionEdit = next.edit;
       blocked = "";
       tickets.clear();
       uses.textContent = "";
@@ -209,10 +210,10 @@ WorkspaceRoutes.registerExtension("listen", "parity-listening-preferences", (roo
     if (outcome.state !== "done") {
       if (id === write && outcome.state === "unknown") {
         blocked = "Save outcome unknown. Restore to check.";
-      } else if (outcome.reason) {
+      } else if (id === read && outcome.reason) {
         blocked = outcome.reason;
       }
-      status.textContent = blocked || (id === write ? "Save cancelled." :
+      status.textContent = blocked || outcome.reason || (id === write ? "Save cancelled." :
         "No settings received. Restore settings to try again.");
       publish();
       return;
@@ -239,10 +240,15 @@ WorkspaceRoutes.registerExtension("listen", "parity-listening-preferences", (roo
     }
   }
 
-  async function submit(id) {
+  async function submit(id, automatic = false) {
     const request = context.requests[id];
     if (!request) return;
     const ticket = stamp(id, request);
+    if (automatic) {
+      // A running receiver may become free long after the operator selected it.
+      ticket.edit = selectionEdit;
+      ticket.automatic = true;
+    }
     if (id !== check) status.textContent = id === write ? "Review the settings to save." : "Loading settings…";
     if (id === write) publish();
     finish(ticket, await context.attempt(id, request));
@@ -304,7 +310,7 @@ WorkspaceRoutes.registerExtension("listen", "parity-listening-preferences", (roo
       status.textContent = "Restore settings to switch from the decoder to audio.";
     } else if (!restore.disabled) {
       attempted = draft.epoch;
-      submit(read);
+      submit(read, true);
     } else status.textContent = restore.title;
   }, options);
   for (const [button, id] of [[restore, read], [inspect, check], [save, write]]) {
@@ -313,6 +319,9 @@ WorkspaceRoutes.registerExtension("listen", "parity-listening-preferences", (roo
   return {
     update(next) {
       context = next;
+      const interrupted = tickets.get(read);
+      if (interrupted?.automatic) attempted = undefined;
+      else if (interrupted) status.textContent = "No settings received. Restore settings to try again.";
       tickets.clear();
       publish();
     },
