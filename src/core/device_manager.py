@@ -2406,7 +2406,8 @@ class DeviceManager:
             # A frame is no line typed at the command line, so the DTR line says nothing of it.
             needs_high = own and not isinstance(what, bytes) and holds_dtr_for(dev.firmware)
             on = self.bind(port) if isinstance(stop, Stop) else None
-            if on is not None and self.stop_order.covered(port, stop.kind, on, stop.since):
+            named = self.generation(port)
+            if on is not None and self.stop_order.covered(port, stop.kind, on, stop.since, named):
                 stop.covered = True
                 raise SendRefused(f"{port} was stopped after this was asked for. Nothing was sent.")
             if unless is not None and unless():
@@ -2430,7 +2431,7 @@ class DeviceManager:
                 # A confirmation may send on this port itself, which moves what is read here.
                 line_open = not needs_high or conn.dtr_at_write
                 if written and line_open and on is not None and stop.last:
-                    self.stop_order.reached(port, stop.kind, on)
+                    self.stop_order.reached(port, stop.kind, on, named)
                 if written and confirm_write is not None:
                     try:
                         confirm_write()

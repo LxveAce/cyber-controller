@@ -631,6 +631,74 @@ def test_a_press_is_left_out_once_a_stop_was_written_after_it(
     assert board.wire == WIRE[stop]
 
 
+ANEW = {"checked": "stopscan\n", "disarm": "disarm\n"}
+
+
+@pytest.mark.parametrize("forced", [True, False])
+@pytest.mark.parametrize("stop", WIRE)
+def test_a_press_that_waited_is_sent_once_the_board_has_another_name(
+        desk, board, monkeypatch, stop, forced):  # noqa: F811
+    placed, go = first_press_waits(desk, monkeypatch, stop)
+    with ThreadPoolExecutor(2) as pool:
+        first = press(desk, pool, stop)
+        try:
+            assert placed.wait(WAIT)
+            assert outcome(press(desk, pool, stop)) == "sent"
+            assert board.wire == WIRE[stop]
+            assert desk.dm.set_firmware(PORT, "marauder", forced=forced)
+        finally:
+            go.set()
+        assert outcome(first) == "sent"
+    assert board.wire == WIRE[stop] + [ANEW[stop]]
+
+
+def test_a_name_given_and_given_back_ends_the_cover_too(desk, board, monkeypatch):  # noqa: F811
+    placed, go = first_press_waits(desk, monkeypatch, "checked")
+    with ThreadPoolExecutor(2) as pool:
+        first = press(desk, pool)
+        try:
+            assert placed.wait(WAIT)
+            assert outcome(press(desk, pool)) == "sent"
+            assert desk.dm.set_firmware(PORT, "marauder", forced=True)
+            assert desk.dm.set_firmware(PORT, "lxveos", forced=True)
+        finally:
+            go.set()
+        assert outcome(first) == "sent"
+    assert board.wire == STOP_ALL * 2
+
+
+def test_a_name_given_as_a_disarm_goes_out_ends_its_cover(desk, board, monkeypatch):  # noqa: F811
+    placed, go = first_press_waits(desk, monkeypatch, "disarm")
+    write = board.write
+
+    def and_the_board_is_named(line):
+        went = write(line)
+        monkeypatch.setattr(board, "write", write)
+        assert desk.dm.set_firmware(PORT, "marauder", forced=True)
+        return went
+    with ThreadPoolExecutor(2) as pool:
+        first = press(desk, pool, "disarm")
+        try:
+            assert placed.wait(WAIT)
+            monkeypatch.setattr(board, "write", and_the_board_is_named)
+            assert outcome(press(desk, pool, "disarm")) == "sent"
+            assert desk.dm.get_device(PORT).firmware == "marauder"
+        finally:
+            go.set()
+        assert outcome(first) == "sent"
+    assert board.wire == ["disarm\n"] * 2
+
+
+def test_presses_that_wait_while_a_board_is_named_still_write_one_stop(
+        desk, board, monkeypatch):  # noqa: F811
+    with held_port(desk, monkeypatch) as queue:
+        replies = [press(desk, queue.pool) for _ in range(2)]
+        at_the_port(desk, replies, 2)
+        assert desk.dm.set_firmware(PORT, "marauder", forced=True)
+    assert outcomes(*replies) == ["already_stopping", "sent"]
+    assert board.wire == ["stopscan\n"]
+
+
 def test_of_two_presses_that_wait_the_second_goes_when_the_first_fails(
         desk, board, monkeypatch):  # noqa: F811
     write, failed = board.write, Event()
@@ -712,25 +780,26 @@ HERE, THERE = object(), object()
 
 @pytest.mark.parametrize("change, covered", [
     ({}, True), ({"since": None}, False), ({"kind": ""}, False), ({"kind": DISARM}, False),
-    ({"on": THERE}, False), ({"on": None}, False), ({"port": OTHER}, False)])
+    ({"on": THERE}, False), ({"on": None}, False), ({"port": OTHER}, False),
+    ({"named": 2}, False)])
 def test_a_written_stop_covers_only_an_earlier_press_of_its_kind_and_connection(change, covered):
     order = StopOrder()
     order.ask([PORT])
-    asked = dict(port=PORT, kind=EVERYTHING, on=HERE, since=order.admit().place)
+    asked = dict(port=PORT, kind=EVERYTHING, on=HERE, since=order.admit().place, named=1)
     assert order.covered(**asked) is False
-    order.reached(PORT, EVERYTHING, HERE)
+    order.reached(PORT, EVERYTHING, HERE, 1)
     assert order.covered(**{**asked, **change}) is covered
 
 
 def test_a_written_stop_covers_no_later_press_and_none_once_a_line_came():
     order = StopOrder()
     early = order.admit().place
-    order.reached(PORT, EVERYTHING, HERE)
-    assert order.covered(PORT, EVERYTHING, HERE, order.admit().place) is False
+    order.reached(PORT, EVERYTHING, HERE, 1)
+    assert order.covered(PORT, EVERYTHING, HERE, order.admit().place, 1) is False
     order.writing(OTHER)
-    assert order.covered(PORT, EVERYTHING, HERE, early) is True
+    assert order.covered(PORT, EVERYTHING, HERE, early, 1) is True
     order.writing(PORT)
-    assert order.covered(PORT, EVERYTHING, HERE, early) is False
+    assert order.covered(PORT, EVERYTHING, HERE, early, 1) is False
 
 
 def test_a_stop_whose_last_line_failed_covers_no_press(desk, board, monkeypatch):  # noqa: F811
@@ -803,7 +872,8 @@ def test_only_the_line_while_a_stop_goes_out_says_whether_a_flipper_could_read_i
         return dm.send(PORT, Presses(3), origin=Origin.PERSON, stop=stop).delivered, stop.covered
 
     assert stop_all() == (True, False)
-    assert dm.stop_order.covered(PORT, EVERYTHING, dm.bind(PORT), since) is during
+    assert dm.stop_order.covered(
+        PORT, EVERYTHING, dm.bind(PORT), since, dm.generation(PORT)) is during
     port.write = write
     if not during:
         assert stop_all() == (True, False)

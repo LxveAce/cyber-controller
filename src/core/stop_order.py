@@ -26,10 +26,10 @@ class StopOrder:
         #: The place of the last STOP ALL, and of the last stop for one board, by port.
         self._everywhere = 0
         self._on: dict[str, int] = {}
-        #: The place of the last line attempted on a port, by port. The place and connection of
-        #: the last whole stop written, by port and kind.
+        #: The place of the last line attempted on a port, by port. The place, connection and
+        #: naming (``DeviceManager.generation``) of the last whole stop written, by port and kind.
         self._line_at: dict[str, int] = {}
-        self._reached: dict[tuple[str, str], tuple[int, ConnectionBinding | None]] = {}
+        self._reached: dict[tuple[str, str], tuple[int, ConnectionBinding | None, int]] = {}
 
     def ask(self, ports: Collection[str] | None = None) -> None:
         """A person asks for a stop on *ports*, or on every board. Call it once for one stop."""
@@ -51,25 +51,29 @@ class StopOrder:
             self._place += 1
             self._line_at[port] = self._place
 
-    def reached(self, port: str, kind: str, on: ConnectionBinding | None) -> None:
+    def reached(self, port: str, kind: str, on: ConnectionBinding | None, named: int) -> None:
         """The last line of a stop of *kind* was written to *port* on the connection *on*, and
-        the board could read it. Call it under the port's write lock."""
+        the board could read it. *named* is the board's generation read before that write: a name
+        given while the line goes out is not the one it was written under. Call it under the
+        port's write lock."""
         with self._lock:
             self._place += 1
-            self._reached[port, kind] = self._place, on
+            self._reached[port, kind] = self._place, on, named
 
     def covered(self, port: str, kind: str, on: ConnectionBinding | None,
-                since: int | None) -> bool:
+                since: int | None, named: int) -> bool:
         """Whether a stop of *kind* pressed at the place *since* has nothing left to do on the
-        connection *on*: another of its kind was written there after the press, and no line was
-        attempted on the port after that. Ask it under the port's write lock, right before the
-        stop would be written. A disarm leaves running what STOP ALL ends, so the kinds never
-        answer for each other."""
+        connection *on*: another of its kind was written there after the press, to the board as
+        it is *named* now, and no line was attempted on the port after that. Another firmware
+        may stop by another line. Ask it under the port's write lock, right before the stop
+        would be written. A disarm leaves running what STOP ALL ends, so the kinds never answer
+        for each other."""
         if not kind or on is None or since is None:
             return False
         with self._lock:
-            place, where = self._reached.get((port, kind), (0, None))
-            return where == on and place > since and self._line_at.get(port, 0) < place
+            place, where, name = self._reached.get((port, kind), (0, None, 0))
+            return (where == on and name == named and place > since
+                    and self._line_at.get(port, 0) < place)
 
 
 @dataclass(frozen=True)
