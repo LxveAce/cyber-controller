@@ -660,7 +660,7 @@ def test_a_stream_and_a_table_declared_later_need_no_other_change(folder, words)
         assert survey.check(id) == ()
 
 
-def test_columns_made_from_a_row_number_follow_the_number(folder, monkeypatch):
+def test_a_declaration_that_asks_for_the_row_number_gets_none(folder, monkeypatch):
     counted = Stream("counted", None, numbered="n", at=lambda row: row["n"])
     latest = Table("latest_counted", None, key=lambda row: str(row.get("n")), of=counted)
     chosen = replace(OBSERVATIONS, at=lambda row: row["seq"])
@@ -672,13 +672,12 @@ def test_columns_made_from_a_row_number_follow_the_number(folder, monkeypatch):
             PartWrite(1, created_at=1.0, rows=[ap(1, seq=70)], kept=[
                 pick(2, seq=80), pick(3, seq=60)])]))
         assert survey.append(id, counted, [{"n": 1}]) == 1
-        assert ask(folder, "SELECT at FROM candidate ORDER BY at") == [(60.0,), (80.0,)]
-        nothing_differs(survey)
-        survey.flush(Batch(id, None, state="stopped"))
-        assert list(survey.rows(id, latest)) == [{"n": 1}, {"n": 2}, {"n": 3}]
+        # A choice without a time does not wait, and rows without a key of their own share one.
+        assert ask(folder, "SELECT 1 FROM candidate") == []
+        assert list(survey.rows(id, latest)) == [{"n": 3}]
         assert ask(folder, "SELECT ord, at FROM event ORDER BY stream, ord") == [
-            (1, 1.0), (2, 2.0), (3, 3.0)] * 2
-        assert [row["address"][-1] for row in survey.rows(id, chosen)] == list("132")
+            (1, None), (2, None), (3, None)] * 2
+        assert [row["address"][-1] for row in survey.rows(id, chosen)] == list("123")
         nothing_differs(survey)
 
 

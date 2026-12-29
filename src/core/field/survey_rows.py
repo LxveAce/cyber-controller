@@ -85,30 +85,8 @@ class Columns(NamedTuple):
     cell: int | None = None
 
 
-class _Unnumbered(Mapping):
-    """A row before it has its number. ``read`` tells that a declaration asked for the number, or
-    for more than a mapping can say."""
-
-    def __init__(self, row: dict, number: str):
-        self._row, self._number, self.read = row, number, False
-
-    def __getitem__(self, name):
-        self.read |= name == self._number
-        return self._row[name]
-
-    def __iter__(self):
-        return iter(self._row)
-
-    def __len__(self):
-        return len(self._row)
-
-    def __repr__(self):
-        return repr(dict(self))
-
-
 class ReadyRow(NamedTuple):
-    """A row ready to be written. ``tail`` is None where the line carries no row number, and
-    ``by_number`` tells that its columns are made from that number."""
+    """A row ready to be written. ``tail`` is None where the line carries no row number."""
 
     head: str
     tail: str | None = None
@@ -116,7 +94,6 @@ class ReadyRow(NamedTuple):
     columns: Columns = Columns()
     latest: tuple[tuple[Table, Columns], ...] = ()
     heard: str | None = None
-    by_number: bool = False
 
     def line(self, number: object) -> str:
         return self.head if self.tail is None else f"{self.head}{number}{self.tail}"
@@ -188,15 +165,17 @@ def _asked(ask: Callable, value: object) -> object:
         return ask(value)
     except Exception:
         # A declaration is another module's code, and what it cannot say is an empty column.
-        if isinstance(value, _Unnumbered):
-            value.read = True
         return None
 
 
-def columns_of(entry: Stream | Table, row: Mapping, number: int | None = None) -> Columns:
+def columns_of(entry: Stream | Table, row: dict, number: int | None = None) -> Columns:
     """The columns a declaration gives for a line that was read back. A row without a key stands
     under its own number in a table of a stream's last rows, and takes the one place such rows
-    share in any other."""
+    share in any other. No declaration is shown the number a row is given, which is not known
+    until the row is written."""
+    numbered = entry if isinstance(entry, Stream) else entry.of
+    if numbered is not None and numbered.numbered in row:
+        row = {name: value for name, value in row.items() if name != numbered.numbered}
     key = _asked(entry.key, row)
     if isinstance(entry, Table):
         key = _state_key(key)
@@ -211,7 +190,7 @@ def columns_of(entry: Stream | Table, row: Mapping, number: int | None = None) -
     at = _asked(epoch, time)
     place = _asked(entry.place, row)
     # The map draws no marker whose time is there and wrong.
-    if isinstance(place, Mapping) and (time is None or at is not None):
+    if isinstance(place, dict) and (time is None or at is not None):
         lat, lon = _asked(latitude, place.get("lat")), _asked(longitude, place.get("lon"))
         if lat is not None and lon is not None:
             my = lonlat_to_tile_frac(lat, lon, 0)[1]
@@ -263,15 +242,10 @@ def _encoded(entry: Stream | Table, record: Record | dict) -> tuple[ReadyRow, di
     return kept, json.loads(kept.line(1))
 
 
-def _placed(entry: Stream | Table, kept: ReadyRow, row: Mapping) -> ReadyRow:
+def _placed(entry: Stream | Table, kept: ReadyRow, row: dict) -> ReadyRow:
     latest = latest_tables(entry) if isinstance(entry, Stream) else ()
     return kept._replace(columns=columns_of(entry, row),
                          latest=tuple((table, columns_of(table, row)) for table in latest))
-
-
-def under(entry: Stream | Table, kept: ReadyRow, number: object) -> ReadyRow:
-    """The row with the columns it has under this number."""
-    return _placed(entry, kept, json.loads(kept.line(number))) if kept.by_number else kept
 
 
 def kept_of(entry: Stream | Table, record: Record | dict, heard: Record | None = None,
@@ -289,11 +263,7 @@ def kept_of(entry: Stream | Table, record: Record | dict, heard: Record | None =
         # One row that cannot be written costs that row alone. The caller counts it.
         return None
     kept = kept._replace(heard=_json(words, entry.ascii) if words else None)
-    if kept.tail is None:
-        return _placed(entry, kept, row)
-    seen = _Unnumbered(row, entry.numbered)
-    kept = _placed(entry, kept, seen)._replace(by_number=seen.read)
-    return under(entry, kept, _json(kept.given))
+    return _placed(entry, kept, row)
 
 
 def sealed(stream: Stream, line: bytes, heard: str | None) -> ReadyRow:
@@ -403,8 +373,10 @@ def ready(batch: Batch) -> Ready:
     """Make every line of a batch. Raises for what is the caller's fault."""
     if batch.taken_at is not None:
         epoch(batch.taken_at)
-    # One that reads back as another value would let a batch sent again be written twice.
-    if batch.token is not None and not is_text(batch.token):
+    # One that reads back as another value would let a batch sent again be written twice, and a
+    # subclass of str may be written as something else than it is compared as.
+    token = batch.token
+    if token is not None and (type(token) is not str or not is_text(token)):
         raise ValueError("a token is text")
     for stream in batch.rows:
         check_stream(stream)

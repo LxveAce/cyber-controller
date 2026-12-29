@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import random
 from dataclasses import dataclass, replace
+from enum import Enum
 from pathlib import Path
 
 import pytest
@@ -203,41 +204,21 @@ def test_a_declaration_that_raises_or_says_nonsense_gives_an_empty_column():
         assert getattr(columns_of(Stream("words", None, **{name: fails}), {}), name, None) is None
 
 
-READS_THE_NUMBER = {
-    "item": lambda row: str(row["n"]),
-    "get": lambda row: str(row.get("n")),
-    "copy": lambda row: str(dict(row)),
-    "spread": lambda row: str({**row}),
-    "items": lambda row: str(sorted(row.items())),
-    "text": str,
-    "json": json.dumps,
-    "method of a dict": lambda row: str(row.copy()),
-}
-
-
-@pytest.mark.parametrize("name", READS_THE_NUMBER)
-def test_columns_made_from_the_number_are_made_from_the_one_a_row_is_given(monkeypatch, name):
-    reads = READS_THE_NUMBER[name]
-    entry = Stream("words", None, numbered="n", key=reads)
-    of = Table("last", None, key=reads, of=entry)
-    plain = Table("others", None, key=lambda row: row["a"], of=entry)
-    monkeypatch.setattr(streams, "declared", lambda: (entry, of, plain))
-    kept = kept_of(entry, {"a": "b", "n": 5})
-    for number in (5, 3, 12):
-        row = {"a": "b", "n": number}
-        given = survey_rows.under(entry, kept, number)
-        assert given.columns == columns_of(entry, row)
-        assert given.columns.key == reads(row)
-        assert given.latest == ((of, columns_of(of, row, number)),
-                                (plain, columns_of(plain, row, number)))
-    # Until it has a number of its own, the one it arrived with stands.
-    assert kept.columns == survey_rows.under(entry, kept, 5).columns
-
-
-def test_no_declared_stream_makes_its_columns_twice():
-    for name in ("Café", "a\0b"):
-        kept = kept_of(OBSERVATIONS, sighting(name=name))
-        assert survey_rows.under(OBSERVATIONS, kept, 9) is kept
+def test_a_declaration_is_not_shown_the_number_a_row_is_given():
+    entry = Stream("words", None, numbered="n", key=lambda row: str(sorted(row)),
+                   at=lambda row: row["n"])
+    of = Table("last", None, key=lambda row: str(sorted(row)), of=entry)
+    row = {"a": 1, "n": 5}
+    assert columns_of(entry, row) == survey_rows.Columns(key="['a']")
+    assert columns_of(of, row, 5).key == '"[\'a\']"'
+    assert row == {"a": 1, "n": 5}
+    # However it asks, for a write and for a check.
+    for reads in (lambda row: str(row.get("n") if isinstance(row, dict) else "none"),
+                  lambda row: json.dumps(row, default=lambda _: None)):
+        entry = replace(entry, key=reads)
+        of = replace(of, key=reads, of=entry)
+        assert columns_of(entry, row).key == reads({"a": 1})
+        assert columns_of(of, row, 5).key == json.dumps(reads({"a": 1}))
 
 
 def test_a_spoiled_choice_is_kept_even_where_its_line_grew():
@@ -312,6 +293,15 @@ def track(time=1.0):
     return TrackPoint(time, 1.0, 2.0, None, None, None)
 
 
+class Token(str, Enum):
+    A = "a"
+
+
+class Loud(str):
+    def __format__(self, spec):
+        return "loud"
+
+
 class Fancy(dict):
     pass
 
@@ -346,6 +336,8 @@ FAULTS = {
     "a part's time": (ValueError, dict(parts=[PartWrite(1, created_at=-1)])),
     "the batch's time": (ValueError, dict(taken_at=float("nan"))),
     "a token that is a number": (ValueError, dict(token=5)),
+    "a token that is a member of an enum": (ValueError, dict(token=Token.A)),
+    "a token of a kind of text": (ValueError, dict(token=Loud("a"))),
     "a token that is not UTF-8": (ValueError, dict(token="\ud800")),
 }
 

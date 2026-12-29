@@ -330,8 +330,8 @@ class _Drive:
         first, given = self._head(stream) + 1, len(rows)
         fitting: list[ReadyRow] = []
         for row in rows:
-            if row.fits(number := first + len(fitting)):
-                fitting.append(survey_rows.under(entry, row, number))
+            if row.fits(first + len(fitting)):
+                fitting.append(row)
         rows = fitting
         self._connection.executemany(
             f"INSERT INTO event (session, stream, ord, part, key, {_PLACED}, body, heard)"
