@@ -392,7 +392,7 @@ def _launch_web(dm, fe, bus, pool, health=None, macro=None,
                 ready.cancelled = True
                 ready.event.set()
     except ImportError as exc:
-        log.exception("Browser UI startup import failed (module: %s)",
+        log.exception(log_files.LAUNCH_ERRORS["browser_import"].message,
                       exc.name or "unspecified; see traceback")
         return 1
 
@@ -477,7 +477,7 @@ def _launch_desktop(dm, fe, bus, pool, health=None, macro=None, audit=None, *, p
         if "--ui web" not in message:
             message += " Run Cyber Controller with --ui web to open the workspace in your browser."
         if shell == "pywebview":
-            log.error("The selected pywebview shell could not start; run --ui web.")
+            log.error(log_files.LAUNCH_ERRORS["pywebview"].message)
         else:
             log.error("%s", message)
         _tell_user(message)
@@ -508,7 +508,7 @@ def _launch_desktop_qt(dm, fe, bus, pool, health=None, macro=None, audit=None, *
         from src.ui.web.desktop_qt import launch_desktop_qt
         return launch_desktop_qt(dm, fe, bus, pool, audit=audit, port=port, on_decline=on_decline)
     except ImportError as exc:
-        log.exception("Qt desktop UI startup import failed (module: %s)",
+        log.exception(log_files.LAUNCH_ERRORS["qt_import"].message,
                       exc.name or "unspecified; see traceback")
         return 1
 
@@ -1317,14 +1317,14 @@ def _start(args: argparse.Namespace, log_file: str | None) -> int:
 
         dm, fe, bus, pool, health, macro, audit = _bootstrap()
     except Exception as exc:
-        log.exception("Cyber Controller could not start")
-        _launch_notice(args.ui, f"Cyber Controller could not start: {str(exc) or type(exc).__name__}",
-                       log_file)
+        message = log_files.LAUNCH_ERRORS["bootstrap"].message
+        log.exception(message)
+        _launch_notice(args.ui, f"{message}: {str(exc) or type(exc).__name__}", log_file)
         return 1
 
     launcher = _LAUNCHERS.get(args.ui)
     if launcher is None:
-        log.error("Unknown UI backend: %s", args.ui)
+        log.error(log_files.LAUNCH_ERRORS["unknown_ui"].message, args.ui)
         return 1
 
     code = 1
@@ -1342,7 +1342,7 @@ def _start(args: argparse.Namespace, log_file: str | None) -> int:
         log.info("Interrupted — shutting down")
         code = 0
     except Exception as exc:
-        log.exception("Fatal error in UI")
+        log.exception(log_files.LAUNCH_ERRORS["fatal_ui"].message)
         _launch_notice(args.ui, "Cyber Controller stopped because of an error: "
                        f"{str(exc) or type(exc).__name__}", log_file)
         code = 1

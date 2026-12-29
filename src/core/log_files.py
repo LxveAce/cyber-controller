@@ -16,7 +16,7 @@ import re
 import stat
 from contextlib import nullcontext
 from datetime import datetime
-from typing import List, Optional
+from typing import List, NamedTuple, Optional
 
 from src.core import diagnostics, kept_files
 from src.core.storage import paths
@@ -213,29 +213,54 @@ _FAULT_LINE = re.compile(
     r"([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2},[0-9]{3})  "
     r"(ERROR   |WARNING )  ([\w.-]+)  (.*)"
 )
+
+
+class _Fault(NamedTuple):
+    """Only the fixed prefix is safe to show in Home. Details can name local files or modules."""
+
+    stage: str
+    prefix: str
+    detail: str = ""
+
+    @property
+    def message(self) -> str:
+        return self.prefix + self.detail
+
+
+LAUNCH_ERRORS = {
+    "bootstrap": _Fault("startup", "Cyber Controller could not start"),
+    "unknown_ui": _Fault("startup", "Unknown UI backend: ", "%s"),
+    "fatal_ui": _Fault("startup", "Fatal error in UI"),
+    "pywebview": _Fault("desktop", "The selected pywebview shell could not start;",
+                        " run --ui web."),
+    "qt_import": _Fault("desktop", "Qt desktop UI startup import failed (", "module: %s)"),
+    "browser_import": _Fault("browser", "Browser UI startup import failed (", "module: %s)"),
+}
+
 _FAULT_MESSAGES = {
-    ("cyber-controller", "ERROR"): {
-        "startup": ("Cyber Controller could not start", "Unknown UI backend: ", "Fatal error in UI"),
-        "desktop": ("The selected pywebview shell could not start;", "Qt desktop UI startup import failed ("),
-        "browser": ("Browser UI startup import failed (",),
-    },
-    ("cyber-controller", "WARNING"): {
-        "startup": ("Launcher dialog unavailable;",),
-        "desktop": ("The system-webview shell did not start (", "The system-webview shell failed (",
-                    "The Qt desktop window failed (", "No native desktop window shell available;"),
-        "browser": ("Web remote did not report serving within ", "Browser did not open (",
-                    "Browser helper could not start ("),
-        "shutdown": ("Shutdown interrupted; cleanup may be incomplete.",),
-    },
-    ("src.ui.web.desktop", "ERROR"): {
-        "desktop": ("pywebview is not installed ", "Web server did not come up on 127.0.0.1:"),
-    },
-    ("src.ui.web.desktop_qt", "ERROR"): {
-        "desktop": ("PyQtWebEngine is not installed ", "Web server did not come up on 127.0.0.1:"),
-    },
-    ("src.ui.web.server_lifecycle", "ERROR"): {
-        "desktop": ("Desktop web server stopped unexpectedly",),
-    },
+    ("cyber-controller", "ERROR"): LAUNCH_ERRORS.values(),
+    ("cyber-controller", "WARNING"): (
+        _Fault("startup", "Launcher dialog unavailable;"),
+        _Fault("desktop", "The system-webview shell did not start ("),
+        _Fault("desktop", "The system-webview shell failed ("),
+        _Fault("desktop", "The Qt desktop window failed ("),
+        _Fault("desktop", "No native desktop window shell available;"),
+        _Fault("browser", "Web remote did not report serving within "),
+        _Fault("browser", "Browser did not open ("),
+        _Fault("browser", "Browser helper could not start ("),
+        _Fault("shutdown", "Shutdown interrupted; cleanup may be incomplete."),
+    ),
+    ("src.ui.web.desktop", "ERROR"): (
+        _Fault("desktop", "pywebview is not installed "),
+        _Fault("desktop", "Web server did not come up on 127.0.0.1:"),
+    ),
+    ("src.ui.web.desktop_qt", "ERROR"): (
+        _Fault("desktop", "PyQtWebEngine is not installed "),
+        _Fault("desktop", "Web server did not come up on 127.0.0.1:"),
+    ),
+    ("src.ui.web.server_lifecycle", "ERROR"): (
+        _Fault("desktop", "Desktop web server stopped unexpectedly"),
+    ),
 }
 
 
@@ -269,12 +294,12 @@ def launcher_events() -> list[dict] | None:
             if not match:
                 continue
             stamp, level, logger, message = match.groups()
-            for stage, prefixes in _FAULT_MESSAGES.get((logger, level.rstrip()), {}).items():
-                prefix = next((p for p in prefixes if message.startswith(p)), None)
-                if prefix:
+            for fault in _FAULT_MESSAGES.get((logger, level.rstrip()), ()):
+                if message.startswith(fault.prefix):
                     at = datetime.fromisoformat(stamp).timestamp()
                     if at > 0:
-                        faults.append({"at": at, "stage": stage, "error": prefix.rstrip(" (;:")})
+                        faults.append({"at": at, "stage": fault.stage,
+                                       "error": fault.prefix.rstrip(" (;:")})
                     break
     except (OSError, ValueError, OverflowError):
         return None

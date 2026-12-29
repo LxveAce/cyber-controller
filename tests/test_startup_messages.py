@@ -12,7 +12,8 @@ import pytest
 from src import app
 from src.app import _ask_box as real_ask_box
 from src.app import _message_box as real_message_box
-from src.core import install
+from src.core import install, log_files
+from src.core.diagnostics import LogLineFormatter
 from src.security import access_gate
 
 LOG = "C:/data/logs/cyber-controller.log"
@@ -104,6 +105,45 @@ def test_ui_failure_is_shown_with_the_log_path(startup, boxes, monkeypatch):
     (text,) = boxes
     assert "The web server could not listen on 127.0.0.1 port 5000." in text and LOG in text
     assert startup[-1] == "shutdown", "devices are still released after the failure"
+
+
+def test_reworded_launch_errors_still_reach_home(startup, boxes, monkeypatch, caplog, tmp_path):
+    monkeypatch.setattr(log_files, "folder", lambda: str(tmp_path))
+    for key, fault in log_files.LAUNCH_ERRORS.items():
+        changed = fault._replace(prefix="Changed " + fault.prefix)
+        monkeypatch.setitem(log_files.LAUNCH_ERRORS, key, changed)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("private detail")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(app, "_bootstrap", broken)
+        assert app.main(["--ui", "web"]) == 1
+    with monkeypatch.context() as patch:
+        patch.delitem(app._LAUNCHERS, "web")
+        assert app.main(["--ui", "web"]) == 1
+    monkeypatch.setitem(app._LAUNCHERS, "web", broken)
+    assert app.main(["--ui", "web"]) == 1
+
+    monkeypatch.setitem(sys.modules, "src.ui.web.app", None)
+    monkeypatch.setitem(sys.modules, "src.ui.web.desktop_qt", None)
+    assert app._launch_web(None, None, None, None, open_browser=False) == 1
+    assert app._launch_desktop_qt(None, None, None, None) == 1
+    monkeypatch.setenv("CC_DESKTOP_SHELL", "pywebview")
+    monkeypatch.setattr(app.importlib.util, "find_spec", lambda name: None)
+    assert app._launch_desktop(None, None, None, None) == 1
+
+    formatter = LogLineFormatter(app._LOG_FORMAT)
+    lines = "".join(formatter.format(r) + "\n" for r in caplog.records if r.name == app.log.name)
+    (tmp_path / log_files.NAME).write_text(lines, encoding="utf-8")
+    assert sorted((row["stage"], row["error"]) for row in log_files.launcher_events()) == [
+        ("browser", "Changed Browser UI startup import failed"),
+        ("desktop", "Changed Qt desktop UI startup import failed"),
+        ("desktop", "Changed The selected pywebview shell could not start"),
+        ("startup", "Changed Cyber Controller could not start"),
+        ("startup", "Changed Fatal error in UI"),
+        ("startup", "Changed Unknown UI backend"),
+    ]
 
 
 def test_message_names_no_log_file_when_there_is_none(startup, boxes, monkeypatch):
