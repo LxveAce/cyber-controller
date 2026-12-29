@@ -11,18 +11,16 @@ const repaired = {serial: {default_baud: 115200}, safety: {confirm_dangerous: tr
 const encryption = "Encrypt saved macros · On, the saved value could not be read";
 
 for (const width of [1280, 390]) {
-  for (const name of ["preferences", "access"]) {
-    test(name + " leaves repairs to the Safety panel at " + width, async t => {
-      const {page, posts, disk, errors} = await open(t, name, width, damaged);
-      const root = page.locator(name === "preferences" ? ".preferences" : ".access-page");
-      await root.waitFor();
-      assert.equal(await root.getByRole("switch").count(), 0);
-      assert.equal(await root.getByRole("button", {name: /Save as shown|Save Settings/}).count(), 0);
-      assert.deepEqual(posts, []);
-      assert.deepEqual(await disk(), damaged);
-      assert.deepEqual(errors, []);
-    });
-  }
+  test("preferences leaves repairs to the Safety panel at " + width, async t => {
+    const {page, posts, disk, errors} = await open(t, "preferences", width, damaged);
+    const root = page.locator(".preferences");
+    await root.waitFor();
+    assert.equal(await root.getByRole("switch").count(), 0);
+    assert.equal(await root.getByRole("button", {name: /Save as shown|Save Settings/}).count(), 0);
+    assert.deepEqual(posts, []);
+    assert.deepEqual(await disk(), damaged);
+    assert.deepEqual(errors, []);
+  });
 }
 
 test("Settings saves the shown port, speeds and switches without replacing a valid field", async t => {

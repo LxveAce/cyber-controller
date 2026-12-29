@@ -235,7 +235,11 @@ def _only_shows(call, state: dict) -> list[str]:
     if state["locked"]:
         return [f"{_cooldown(state)} Until then the workspace only shows, and starts nothing. "
                 "STOP ALL still works. The rest comes back by itself."]
-    if state["state"] != "configured" or state["vault"] == "corrupt":
+    if state["vault"] == "corrupt":
+        return ["The vault cannot be read, so the workspace only shows, and starts nothing. STOP "
+                "ALL still works. The app keeps no repair copy. If you have a matching backup of "
+                "the vault's header and data, close the app and put them back."]
+    if state["state"] != "configured":
         return []
     if state["vault"] == "absent":
         return ["There is no vault, so the workspace only shows, and starts nothing. STOP ALL "
@@ -252,10 +256,8 @@ def _notes(call, state: dict) -> list[str]:
                      "password or made a new key since, do it now.")
     if state["change_pending"]:
         notes.append("A change was cut short. The next start finishes or undoes it.")
-    if state["vault"] == "corrupt":
-        notes.append("The vault cannot be read. The app keeps no repair copy.")
-    elif (call.access.role == "operator" and state["vault"] == "ok" and not _shut_out(state)
-          and access_gate.get_current_vault() is None):
+    if (call.access.role == "operator" and state["vault"] == "ok" and not _shut_out(state)
+            and access_gate.get_current_vault() is None):
         notes.append("The vault is not open in this run. A change tries to open it with what you "
                      "give. If that fails, nothing is changed.")
     return notes
@@ -511,7 +513,7 @@ def read(call, request: Empty) -> Reply[Gate]:
 
 
 @USB.query("gate.drives", label="Look again", menu=USB_MENU, context=CONTEXT, load="open")
-def drives(call, request: Empty) -> Drives:
+def drives(call, request: Empty) -> Reply[Drives]:
     state = gate_api.state()
     field = call.services.field
     if not (field.local_only and gate_api.made_here(field.behind_proxy)):
@@ -533,4 +535,6 @@ def drives(call, request: Empty) -> Drives:
         notes = [_gate_words(state)]
     if any(_built_in(row.id) for row in rows):
         notes.append(pk.FIXED_NOTE)
-    return Drives(says, rows, notes)
+    # What the other panel changes decides which field and which offer stand here. It is slower
+    # than the gate's own read because it reads every drive.
+    return Reply(Drives(says, rows, notes), again=10)

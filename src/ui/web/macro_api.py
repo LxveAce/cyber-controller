@@ -31,8 +31,8 @@ from src.security.macro_storage_owner import StorageUnavailable
 
 log = logging.getLogger(__name__)
 
-LOCKED = ("Encrypted macros need an unlocked access gate. Unlock it, or set one up in Settings. "
-          "Where new macros are saved is chosen in Settings, Safety.")
+LOCKED = ("Encrypted macros need an unlocked access gate. Unlock it, or set one up in Settings, "
+          "Access. Where new macros are saved is chosen in Settings, Safety.")
 
 
 def refusal(error: Exception) -> tuple[dict[str, Any], int] | None:

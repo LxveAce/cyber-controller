@@ -253,8 +253,8 @@ def test_with_encryption_on_and_the_gate_locked_a_save_is_refused_as_locked(
     assert response.status_code == 423
     assert response.get_json()["error"] == "locked"
     assert response.get_json()["message"] == (
-        "Encrypted macros need an unlocked access gate. Unlock it, or set one up in Settings. "
-        "Where new macros are saved is chosen in Settings, Safety.")
+        "Encrypted macros need an unlocked access gate. Unlock it, or set one up in Settings, "
+        "Access. Where new macros are saved is chosen in Settings, Safety.")
     assert list(folder.glob("*")) == [] and not (tmp_path / "secure").exists()
     assert web.client.get("/api/macros").get_json()["store"] == {
         "encrypting": True, "unlocked": False}

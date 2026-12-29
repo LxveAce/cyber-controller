@@ -1,1 +1,45 @@
-[]
+[
+  {
+    "page": "access",
+    "delete": [
+      "src/ui/web/workspace/pages/settings/access.css",
+      "src/ui/web/workspace/pages/settings/access-setup.css"
+    ],
+    "removedAliases": [
+      "access-setup.clear",
+      "access-setup.close",
+      "access-setup.confirm",
+      "access-setup.drives",
+      "access-setup.duress",
+      "access-setup.key",
+      "access-setup.make",
+      "access-setup.password",
+      "access-setup.policy",
+      "access-setup.remove",
+      "access-setup.status",
+      "access.alone",
+      "access.confirm",
+      "access.copy",
+      "access.drives",
+      "access.drop",
+      "access.key",
+      "access.load",
+      "access.make",
+      "access.password",
+      "access.policy",
+      "access.remove",
+      "access.removeCode",
+      "access.setup",
+      "access.wipe"
+    ],
+    "unbound": [
+      "access.login",
+      "access.reset"
+    ],
+    "exports": [],
+    "kinds": [],
+    "slots": [],
+    "ids": {},
+    "grid": false
+  }
+]

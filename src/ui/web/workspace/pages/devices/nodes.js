@@ -10,6 +10,8 @@
     nullable: key !== 'id', pinned: key === 'id',
   }));
 
+  const NEEDS_VAULT = 'Node keys need an open vault. Set up the access gate in Settings, Access, ' +
+    'or start the app again and unlock it.';
   const roles = ['host', 'node'];
   const validId = id => Number.isInteger(id) && id >= 0 && id <= 65535;
   const text = value => typeof value === 'string' && value.trim() ? value : null;
@@ -342,7 +344,7 @@
         if (destroyed || ticket !== generation) return;
         const next = readStatus(data);
         if (!next.unlocked) {
-          clear('locked', 'Unlock the access gate to manage nodes. Node keys stay in the sealed vault.');
+          clear('locked', NEEDS_VAULT);
           availability.textContent = next.readiness;
           return;
         }
@@ -413,7 +415,7 @@
       } catch (error) {
         if (ticket !== generation) return;
         if (error.status === 403 && error.error === 'vault is locked') {
-          return clear('locked', 'Unlock the access gate to manage nodes.');
+          return clear('locked', NEEDS_VAULT);
         }
         if (error.status === 403 && error.error === 'not_here') {
           return clear('denied', 'Access denied. Use this computer to change wireless nodes.');

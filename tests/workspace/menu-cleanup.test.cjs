@@ -27,6 +27,11 @@ firmware-files.backup firmware-files.erase firmware-files.restore receivers.rese
 firmware-jobs.find firmware-jobs.pause firmware-jobs.save
 firmware-jobs.add firmware-jobs.queue firmware-jobs.clear firmware-jobs.up firmware-jobs.down
 access.confirmDanger access.suppress access.container
+access.load access.setup access.password access.alone access.drives access.key access.policy
+access.make access.copy access.confirm access.drop access.removeCode access.remove access.wipe
+access-setup.status access-setup.policy access-setup.password access-setup.drives access-setup.key
+access-setup.make access-setup.confirm access-setup.remove access-setup.duress access-setup.clear
+access-setup.close
 `.trim().split(/\s+/));
 
 const pages = [
@@ -40,7 +45,7 @@ const pages = [
 
 test("retired commands have no script references or descriptors", () => {
   const root = path.resolve(__dirname, "../../src/ui/web/workspace");
-  assert.equal(removed.size, 83);
+  assert.equal(removed.size, 108);
   const found = [];
   for (const file of fs.readdirSync(root, {recursive: true})) {
     if (!/\.(?:js|json|py)$/.test(file)) continue;
@@ -54,7 +59,7 @@ test("retired commands have no script references or descriptors", () => {
   }
   assert.deepEqual(found, []);
   const items = require("./declared_items.json").commands;
-  assert.equal(items.length, 479);
+  assert.equal(items.length, 454);
   assert.deepEqual(items.filter(item => removed.has(item.id)), []);
 });
 
@@ -119,6 +124,6 @@ for (const host of ["browser", "webview", "qtwebengine"]) for (const role of ["o
       }
     }
     assert.deepEqual(failures, []);
-    assert.equal(grey, role === "operator" ? 46 : 1);
+    assert.equal(grey, role === "operator" ? 21 : 1);
   });
 }

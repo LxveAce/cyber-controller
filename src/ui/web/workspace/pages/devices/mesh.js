@@ -560,7 +560,8 @@
           const wireless = data.usable === true ? 'Wireless node support available.' :
             data.usable === false ? data.why || 'Wireless nodes unavailable.' : 'Wireless availability unknown.';
           if (data.unlocked !== true) {
-            status.textContent = (data.unlocked === false ? 'Vault locked. Unlock the access gate to manage nodes.' :
+            status.textContent = (data.unlocked === false ? 'Node keys need an open vault. Set up the access gate in ' +
+              'Settings, Access, or start the app again and unlock it.' :
               'Vault status unknown. Try Refresh.') + ' ' + wireless;
             return;
           }

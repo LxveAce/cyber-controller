@@ -492,6 +492,18 @@ def test_settings_that_cannot_be_read_offer_nothing(desk):
     assert drives["notes"] == [app_gate.UNREADABLE]
 
 
+@pytest.mark.parametrize("build", [password, removed])
+def test_a_damaged_vault_says_on_both_panels_why_nothing_starts_and_what_helps(desk, build):
+    build(desk)
+    vault._hdr_path().write_text("{", encoding="utf-8")
+    shown, drives = desk.read(), desk.drives()
+    assert shown["vault"] is None and desk.offers() == {}
+    assert shown["notes"] == drives["notes"] == [
+        "The vault cannot be read, so the workspace only shows, and starts nothing. STOP ALL still "
+        "works. The app keeps no repair copy. If you have a matching backup of the vault's header "
+        "and data, close the app and put them back."]
+
+
 def test_a_vault_that_nothing_opens_offers_nothing(desk):
     password(desk)
     desk.home.gate_file.unlink()
