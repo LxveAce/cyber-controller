@@ -24,11 +24,10 @@ if TYPE_CHECKING:
     from src.core.firmware.toolrun import Ended
 
 
-#: The line by which qFlipper and both nrfutil programs tell their version. The first group is the
-#: version.
+#: A release candidate can have a different command interface from the final release.
 PRINTED_VERSION = Pattern(
     r"(?i)\b(?:qflipper(?:-cli)?|adafruit-nrfutil|nrfutil)\s+"
-    r"(?:version\s+)?v?(\d+(?:\.\d+){1,3})\b")
+    r"(?:version\s+)?v?([0-9]+(?:\.[0-9]+){1,3}(?:\.post[0-9]+)?)(?=\s|$)")
 
 
 class Commit(Enum):
@@ -85,11 +84,14 @@ class FromPackage:
 
 @dataclass(frozen=True, slots=True)
 class FromTool:
-    """The version is what the tool prints when it is started with *args*: the first group of
-    *pattern*."""
+    """Version commands in order by lowercase program name without .exe.
+    Group one of the pattern holds the version from a successful command."""
 
-    args: tuple[str, ...]
+    forms: Mapping[str, tuple[tuple[str, ...], ...]]
     pattern: Pattern
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "forms", MappingProxyType(dict(self.forms)))
 
 
 @dataclass(frozen=True, slots=True)

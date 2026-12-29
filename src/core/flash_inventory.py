@@ -9,6 +9,7 @@ from typing import Any, Mapping
 
 from src.core import flash_backends, qflipper_tool, tool_process
 from src.core.backends import adb_backend, rtl8720_backend
+from src.core.firmware.backend import FromTool, backends
 
 
 def _absolute(path: str | None) -> str:
@@ -16,42 +17,63 @@ def _absolute(path: str | None) -> str:
 
 
 def _version(path: str, backend: str) -> tuple[str, str]:
-    if backend not in ("qflipper", "nrf_dfu"):
+    record = backends().get(backend)
+    if record is None or not isinstance(record.version, FromTool):
         return "unknown", "No safe version command is known for this tool."
     name = os.path.basename(path).lower()
-    if backend == "qflipper" and name not in {n.lower() for n in qflipper_tool._CLI_NAMES}:
-        return "unknown", "The selected qFlipper program is windowed; no version check was started."
-    if backend == "nrf_dfu" and name not in {
-            "adafruit-nrfutil", "adafruit-nrfutil.exe", "nrfutil", "nrfutil.exe"}:
+    program = name.removesuffix(".exe")
+    forms = record.version.forms.get(program)
+    if not forms:
+        if backend == "qflipper" and program == "qflipper":
+            return "unknown", ("The selected qFlipper program is windowed; "
+                               "no version check was started.")
         return "unknown", "No safe version command is known for this selected program."
+
     stop = threading.Event()
     timer = threading.Timer(3, stop.set)
     timer.daemon = True
-    lines: list[str] = []
+    reason = "The version command did not finish successfully."
 
     def heard(line: str) -> None:
-        if sum(map(len, lines)) < 8192:
-            lines.append(line)
+        nonlocal remaining
+        if remaining <= 0:
+            return
+        end = remaining
+        remaining -= len(line) + 1
+        # A cut through a suffix must not turn a release candidate into a final release.
+        while 0 < end < len(line) and not line[end].isspace():
+            end -= 1
+        lines.append(line[:end])
 
     timer.start()
     try:
         with tool_process.for_work(stop), tool_process.off_the_port():
-            code = tool_process.run(
-                tool_process.Command([path, "--version"], tool_process.Touch.COMPUTER),
-                heard, echo="$ --version", name=name, silence=3)
+            for args in forms:
+                seen = tool_process.Seen()
+                lines: list[str] = []
+                remaining = 8192
+                code = tool_process.run(
+                    tool_process.Command([path, *args], tool_process.Touch.COMPUTER),
+                    heard, echo="$ " + " ".join(args), name=name, silence=3, seen=seen)
+                if not seen.gone:
+                    return "unknown", ("The version check ended, but the program may still "
+                                       "be running.")
+                if code is tool_process.NOT_STARTED:
+                    return "unknown", "The version check could not start the program."
+                if code is tool_process.OUTPUT_HELD:
+                    break
+                if isinstance(code, tool_process.Cut) or stop.is_set():
+                    return "unknown", ("The version check timed out; the tool and its children "
+                                       "were ended.")
+                if code:
+                    continue
+                match = re.search(record.version.pattern, "\n".join(lines))
+                if match:
+                    return match.group(1), ""
+                reason = "The tool gave no readable version."
     finally:
         timer.cancel()
-    if any(tool_process.NOT_SEEN_END in line for line in lines):
-        return "unknown", "The version check ended, but the program may still be running."
-    if code is tool_process.SILENT or code is tool_process.CANCELLED:
-        return "unknown", "The version check timed out; the tool and its children were ended."
-    if code is tool_process.NOT_STARTED:
-        return "unknown", "The version check could not start the program."
-    if code:
-        return "unknown", "The version command did not finish successfully."
-    match = re.search(r"\b(?:qflipper(?:-cli)?|adafruit-nrfutil|nrfutil)\s+"
-                      r"(?:version\s+)?v?(\d+(?:\.\d+){1,3})\b", "\n".join(lines), re.I)
-    return (match.group(1), "") if match else ("unknown", "The tool gave no readable version.")
+    return "unknown", reason
 
 
 def _compatibility(backend: str, path: str, version: str) -> tuple[str, str]:

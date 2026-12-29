@@ -6,4 +6,5 @@ from src.core.firmware.backend import PRINTED_VERSION, Backend, FromTool
 
 BACKEND = Backend(
     "qflipper", "qFlipper", "the qFlipper app", frozenset({firmware_file.FLIPPER_PACKAGE}),
-    offered=True, port="freed", version=FromTool(("--version",), PRINTED_VERSION))
+    offered=True, port="freed",
+    version=FromTool({"qflipper-cli": (("--version",),)}, PRINTED_VERSION))

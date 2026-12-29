@@ -29,7 +29,12 @@ class Options:
     package: Package | None = None
 
 
+VERSION = FromTool({
+    "adafruit-nrfutil": (("version",),),
+    "nrfutil": (("--version",), ("version",)),
+}, PRINTED_VERSION)
+
 BACKEND = Backend(
     "nrf_dfu", "nrfutil", "adafruit-nrfutil", frozenset({firmware_file.NRF_DFU_PACKAGE}),
     options=Options, find=on_path(("adafruit-nrfutil", "nrfutil")),
-    version=FromTool(("--version",), PRINTED_VERSION))
+    version=VERSION)
