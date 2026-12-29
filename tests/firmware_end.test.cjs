@@ -94,6 +94,23 @@ test("messages are literal and never evidence of success", () => {
     { text: "  Public  ", facts: ["Boot remains untested."], good: false });
 });
 
+test("a failure before any write keeps its words and says that nothing changed", () => {
+  for (const kind of writes) {
+    const [field, nothing] = kind === "erase" ? ["started", "Nothing was erased."] : ["wrote", "Nothing was written."];
+    for (const message of ["Flash failed", "Restore failed."]) {
+      const event = { done: true, success: false, [field]: false, message };
+      assert.deepEqual(firmwareEnd(kind, event), { text: message, facts: [nothing], good: false });
+      assert.deepEqual(firmwareEnd(kind, event, "monitor"),
+        { text: message.replace(/\.$/, "") + ". " + nothing, facts: [], good: false });
+      assert.deepEqual(firmwareEnd(kind, { ...event, busy: true }), { text: message, facts: [], good: false });
+      assert.doesNotMatch(JSON.stringify(firmwareEnd(kind, { ...event, [field]: true })), /Nothing was/);
+    }
+    const said = { [field]: false, message: "Cancelled. " + nothing };
+    assert.deepEqual(firmwareEnd(kind, said), { text: said.message, facts: [], good: false });
+    assert.deepEqual(firmwareEnd(kind, said, "monitor"), { text: said.message, facts: [], good: false });
+  }
+});
+
 test("absent or private text uses the final evidence alone", () => {
   const drive = "Drive state unknown. Check the drive before use.";
   const unverified = "Write reported. Contents unverified.";

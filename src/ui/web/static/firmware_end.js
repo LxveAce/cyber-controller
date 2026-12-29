@@ -96,8 +96,9 @@
         replace: !unknown.has(message) && (conflict || conflictingEnd || legacy || barred) };
     }
     if (!write) {
-      return { good: false, refused: true, fallback: occupied ? busy :
-        kind === "erase" ? "Nothing was erased." : "Nothing was written." };
+      const nothing = kind === "erase" ? "Nothing was erased" : "Nothing was written";
+      return { good: false, refused: true, fallback: occupied ? busy : nothing + ".",
+        fact: occupied || message.includes(nothing) ? "" : nothing + "." };
     }
     if (!accepted) {
       return { good: false, fallback: boardUnknown, fact: end.success === false ?
@@ -113,13 +114,15 @@
     const monitor = audience === "monitor";
     const message = monitor ? constants.get(end.message) :
       usable(end.message) || (kind === "os-image" && usable(end.reason));
-    const { good, fallback, fact, replace, barred } = evidence(kind, end, message || "");
-    const text = message && !replace ? message : fallback;
+    const { good, fallback, fact, replace, barred, refused } = evidence(kind, end, message || "");
+    let text = message && !replace ? message : fallback;
     const facts = [];
     if (!monitor && message) {
       if (fact && text !== fallback) facts.push(fact);
       if (message !== text && !barred) facts.push(message);
     }
+    // The monitor shows one line and drops the facts.
+    if (monitor && message && refused && fact) text = message.replace(/\.?$/, ". ") + fact;
     return { text, facts, good };
   }
 

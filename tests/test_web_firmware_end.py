@@ -110,6 +110,33 @@ def test_recorded_board_endings_keep_the_complete_warning():
             assert not result["good"]
 
 
+@pytest.mark.parametrize("audience", ["page", "monitor"])
+def test_every_failure_before_a_write_says_that_nothing_changed(audience):
+    folder = Path(__file__).parent / "golden/flash/endings"
+    cases, sentences = [], []
+    for filename in ("tools.json", "esptool.json", "doors.json"):
+        jobs = json.loads((folder / filename).read_text(encoding="utf-8"))["jobs"]
+        for job, rows in jobs.items():
+            kind = {"erase": "erase", "restore": "restore", "own-file": "flash-file"}.get(
+                job, "flash")
+            field = "started" if kind == "erase" else "wrote"
+            for row in rows.values():
+                event = {**row["gave"], "done": True, "success": False}
+                if event.get(field) is not False or event["busy"]:
+                    continue
+                if kind == "flash":
+                    event["message"] = event["message"] or "Flash failed"
+                cases.append((kind, event, audience))
+                sentences.append("Nothing was erased" if kind == "erase" else "Nothing was written")
+    assert {"Flash failed", "Flash failed. esptool said: No serial data received.",
+            "Restore failed. esptool said: No serial data received."} <= {
+                event["message"] for _, event, _ in cases}
+    for case, sentence, result in zip(cases, sentences, answers(cases), strict=True):
+        shown = " ".join([result["text"], *result["facts"]])
+        assert shown.count(sentence) == 1, (case, result)
+        assert not result["good"]
+
+
 def test_broadcast_literals_are_public_only_as_whole_sentences():
     cases = []
     for source, kind, words in [
