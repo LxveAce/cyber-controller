@@ -256,6 +256,16 @@ def test_an_ended_shell_is_the_last_of_its_socket(older, ends):
     again.disconnect()
 
 
+def test_a_line_for_a_shell_whose_exit_was_not_noticed_yet_is_answered(older):
+    older.sio.emit("host_shell_open")
+    process, = older.started
+    process.code = 0  # It has exited, and the thread that waits for it has not run since.
+    older.sio.emit("host_shell_input", {"data": "dir\n"})
+    assert _events(older.sio) == [OPEN, NOT_OPEN]
+    assert process.typed == b""
+    process.leaves(0)
+
+
 def test_an_ended_shell_whose_process_lives_on_is_ended_too(older):
     older.sio.emit("host_shell_open")
     older.started[0].closes_its_output()

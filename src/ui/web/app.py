@@ -5562,7 +5562,8 @@ def create_app(
                 emit("host_shell_output", {"text": "[host shell not open]\r\n"})
                 return
             _audit_counted("host_shell_input", user=session.get("user"))
-            shell.session.write(text)
+            if shell.session.write(text) is host_shell.Wrote.CLOSED:
+                emit("host_shell_output", {"text": "[host shell not open]\r\n"})
 
         @socketio.on("host_shell_resize", SignedIn())
         def on_host_shell_resize(data=None) -> None:
