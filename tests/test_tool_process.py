@@ -392,7 +392,12 @@ def test_failed_windows_resume_reaps_the_suspended_tool(monkeypatch):
 def test_delayed_windows_admission_contains_the_first_child_on_cancel(monkeypatch):
     entered, release, stop = threading.Event(), threading.Event(), threading.Event()
     job_holding = tool_process._job_holding
-    pid = []
+    start = subprocess.Popen
+    pid, flags = [], []
+
+    def popen(*args, **kwargs):
+        flags.append(kwargs.get("creationflags", 0))
+        return start(*args, **kwargs)
 
     def delayed(process_pid):
         pid.append(process_pid)
@@ -400,6 +405,7 @@ def test_delayed_windows_admission_contains_the_first_child_on_cancel(monkeypatc
         assert release.wait(HANG)
         return job_holding(process_pid)
 
+    monkeypatch.setattr(subprocess, "Popen", popen)
     monkeypatch.setattr(tool_process, "_job_holding", delayed)
     lines, result = [], {}
 
@@ -417,10 +423,11 @@ def test_delayed_windows_admission_contains_the_first_child_on_cancel(monkeypatc
     thread.start()
     try:
         assert entered.wait(HANG)
+        assert flags[0] & 0x4
         assert psutil.Process(pid[0]).children() == []
     finally:
         release.set()
-    thread.join(HANG)
+        thread.join(HANG)
     assert not thread.is_alive()
     assert result["code"] is tool_process.CANCELLED
     assert still_running(started(lines)) == [False, False]
