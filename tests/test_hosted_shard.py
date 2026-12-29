@@ -34,7 +34,7 @@ def test_shards_follow_host_names_and_top_level_prefix_exclusion(tmp_path, count
         "tests/thing_test.py",
     ]
     if os.name == "nt":
-        expected.extend(["tests/Test_Mixed.py", "tests/mixed_TeSt.py", "tests/test_extension.PY"])
+        expected.extend(["tests/Test_Mixed.py", "tests/mixed_TeSt.py"])
     _check_shards(tmp_path, sorted(expected), count)
 
 
@@ -42,11 +42,12 @@ def test_shards_follow_host_names_and_top_level_prefix_exclusion(tmp_path, count
 def expected_files():
     tests = ROOT / "tests"
     candidates = set(tests.rglob("test_*.py")) | set(tests.rglob("*_test.py"))
+    files = {p for p in candidates if p.name.endswith(".py") and p.is_file()}
     excluded = {
         path for path in tests.glob("test_*.py")
-        if path.is_file() and "qa" + "pp" in path.read_text(encoding="utf-8", errors="ignore")
+        if path in files and "qa" + "pp" in path.read_text(encoding="utf-8", errors="ignore")
     }
-    return sorted(p.relative_to(ROOT).as_posix() for p in candidates - excluded if p.is_file())
+    return sorted(p.relative_to(ROOT).as_posix() for p in files - excluded)
 
 
 @pytest.mark.parametrize("count", [1, 4, 7])

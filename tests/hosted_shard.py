@@ -11,7 +11,7 @@ def hosted_files(root: Path) -> list[str]:
     tests = root / "tests"
     files = []
     for path in tests.rglob("*.py"):
-        if not path.is_file():
+        if path.suffix != ".py" or not path.is_file():
             continue
         has_prefix = fnmatch(path.name, "test_*.py")
         if not has_prefix and not fnmatch(path.name, "*_test.py"):
