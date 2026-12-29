@@ -1724,28 +1724,29 @@ class FlashEngine:
 
         core_id = profile.core_id if profile.core_id in flash_core.PROFILES else "custom"
         if profile.local_path:
-            # Written whole from the start of the flash whatever firmware names it, so it has no
-            # app alone either.
             core_id = "custom"
         elif core_id == "custom":
             on_line("[error] no flash-core profile for this firmware and no local .bin provided")
             return unwritten
         core = flash_core.get_profile(core_id)
+        # A local file is written whole from the start of the flash, whatever its profile or the
+        # app's own profile of such a file says or leaves out.
+        image_model = (flash_core.IMAGE_MERGED if profile.local_path
+                       else getattr(core, "image_model", None))
         mode = write_mode(profile.flash_mode)
         if mode == "app" and self._erases_the_flash(profile):
             return self._refused(
                 progress, _NO_ERASE_FOR_AN_APP, chip=chip,
-                mode="app" if core.image_model == flash_core.IMAGE_MULTI else "",
-                try_mode="full" if core.has_boot_chain(chip) else "")
-        if mode == "app" and core.image_model == flash_core.IMAGE_MERGED:
+                mode="app" if image_model == flash_core.IMAGE_MULTI else "",
+                try_mode="full" if profile.local_path or core.has_boot_chain(chip) else "")
+        if mode == "app" and image_model == flash_core.IMAGE_MERGED:
             return self._refused(progress, _NO_APP_ALONE, chip=chip, try_mode="full")
 
         # A local merged image can also boot-loop on a smaller board. Apply the same size check
         # as for downloads.
         if profile.local_path:
             options = self._write_options(profile, on_line)
-            image = self._merged_image(
-                getattr(core, "image_model", None), profile.local_path, chip)
+            image = self._merged_image(image_model, profile.local_path, chip)
             return self._flash_with_size_warning(
                 image, on_line, progress,
                 lambda capture, mark: core.flash_local(

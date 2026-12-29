@@ -241,3 +241,61 @@ def test_a_file_of_ones_own_is_written_and_erases_when_reviewed_as_full(
 
     assert writes == [options]
     assert ending(desk)["success"] is True
+
+
+@pytest.fixture
+def no_image_model():
+    """The app's own profile of a file on this computer, with its kind of image left out."""
+    shipped = json.loads((PROFILES_DIR / "custom.json").read_text(encoding="utf-8"))
+    del shipped["image_model"]
+    with patch.dict(flash_core.PROFILES, custom=flash_core.build_generic_profile(shipped)):
+        yield
+
+
+#: The head of an image made for 16 MB of flash, as a classic ESP32 reads it.
+FOR_16_MB = b"\xff" * 0x1000 + b"\xe9\x02\x02\x4f" + bytes(64)
+
+
+@pytest.mark.parametrize("mode, erase, content, options, said", [
+    ("app", {}, b"\xe9" + bytes(63), [], "Flash it in full."),
+    ("app", {"erase_first": True}, b"\xe9" + bytes(63), [], "erased first"),
+    ("full", {}, b"\xe9" + bytes(63), [None], ""),
+    ("full", {"erase_first": True}, b"\xe9" + bytes(63), [["--erase-all"]], ""),
+    ("full", {}, FOR_16_MB, [], "needs 16MB of flash"),
+], ids=["app", "app and erase", "full", "full and erase", "too large"])
+def test_a_file_of_ones_own_is_written_whole_whatever_the_apps_profile_of_it_leaves_out(
+        desk, profile, writes, no_image_model, tmp_path, mode, erase, content, options, said):
+    image = tmp_path / "mine.bin"
+    image.write_bytes(content)
+    profile(local_path=str(image), **erase)
+    post = flash(desk, mode=mode)
+    review = review_of(post)
+
+    with completion(desk):
+        assert post(review["decision"]).status_code == 200
+
+    assert writes == options
+    last = ending(desk)
+    assert last["success"] is bool(options) and said in last["message"]
+    if mode == "app":
+        assert (last["wrote"], last["mode"], last["try_mode"]) == (False, "", "full")
+
+
+@pytest.mark.parametrize("asked", ["app", "full"])
+@pytest.mark.parametrize("pid, tool", [("flipper_momentum", "qFlipper"),
+                                       ("rtl8720", "Realtek ImageTool"),
+                                       ("sniffle", "cc2538-bsl"), ("rnode_nrf", "nrfutil")])
+def test_a_mode_its_tool_does_not_take_is_not_promised(desk, pid, tool, asked):
+    listed = ask(desk, run.LOOK)().json["result"]["firmware"]
+    post = flash(desk, next(row["name"] for row in listed if row["id"] == pid), asked)
+    review = review_of(post)
+
+    words = review["consequences"]
+    assert run.MODES[asked] not in words
+    assert (f"{NAMES[asked]} does not apply. {tool} writes this firmware the same way whatever "
+            "the mode, and may erase the whole flash. Settings and user data are not guaranteed "
+            "to remain.") in words
+    with patch.object(run, "_post", return_value={"port": "USB-A", "flash": "ab123456"}) as sent:
+        assert post(review["decision"]).status_code == 200
+    assert sent.call_args.args[2]["mode"] == asked
+    assert finished(desk) == []

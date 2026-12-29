@@ -41,6 +41,8 @@ MODES = {
 }
 # The labels of the page's Mode choice.
 MODE_NAMES = {"app": "App only", "full": "Full"}
+NO_MODE = ("{name} does not apply. {tool} writes this firmware the same way whatever the mode, and "
+           "may erase the whole flash. Settings and user data are not guaranteed to remain.")
 UPDATE_WRITES = ("Writes the build into the app partition that the board's own partition table "
                  "gives, and empties the data that says which slot to start, so the board starts "
                  "the new version, even one that last started another slot.")
@@ -284,7 +286,9 @@ def bind(services):
         return "build:" + json.dumps(dict(
             profile=row["name"], backend=row["backend"], firmware=_digest(row),
             variant=call.request["variant"],
-            mode=call.request["mode"], writes=call.request["mode"] or row["mode"],
+            mode=call.request["mode"],
+            # A row with no mode is flashed by a tool that takes none, whatever was asked.
+            writes=row["mode"] and (call.request["mode"] or row["mode"]),
             preBackup=call.request["preBackup"],
             unproven=call.request["unproven"]), sort_keys=True)
 
@@ -419,7 +423,7 @@ def bind(services):
                 "variant": call.request["variant"], "pre_backup": call.request["preBackup"],
                 "unproven": call.request["unproven"]}
         # Without a mode the route takes the one the profile's file holds by then.
-        mode = _target(call, "build")["writes"]
+        mode = _target(call, "build")["writes"] or call.request["mode"]
         if mode:
             body["mode"] = mode
         return _started("flash", port, _post("api_flash", "/api/flash", body))
@@ -463,6 +467,10 @@ def bind(services):
 
     def mode_words(item):
         mode, writes = item["mode"], item["writes"]
+        if mode and not writes:
+            tool = flash_backends.BACKENDS.get(item["backend"]) or flash_backends.Backend(
+                item["backend"])
+            return NO_MODE.format(name=MODE_NAMES[mode], tool=tool.label)
         if mode or not writes:
             return MODES[mode]
         return f"The profile chooses {MODE_NAMES[writes]}. {MODES[writes]}"
