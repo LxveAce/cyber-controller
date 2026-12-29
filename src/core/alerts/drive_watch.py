@@ -31,6 +31,8 @@ from .classify import (
     classify_frame,
     classify_operator,
     classify_wifi,
+    everyday_apple,
+    tracker_name,
 )
 from .evidence_log import EvidenceLog
 from .notices import KINDS, Notice, Tally, Total, WatchNotices
@@ -60,6 +62,7 @@ FIRST_HIT = {"flock", "alpr", "axon", "ring", "camera", "glasses", "drone", "hac
 FIXED = {"flock", "alpr", "ring", "camera", "raven", "lorawan"}
 FLOOD_EXEMPT = {"flock", "axon", "glasses", "mine"}
 INCIDENTS = {"eviltwin", "deauth", "burst"}
+_CROWD = "Apple devices and headphones"
 MAC = re.compile(r"[0-9a-f]{2}(?::[0-9a-f]{2}){5}", re.I)
 _DETECTOR_RESERVE = 16
 _FALLBACK_BATCH = 16
@@ -423,13 +426,14 @@ class DriveWatch:
                                 f"BLE advert burst: {count} addresses in 5 s; fake adverts possible")],
                        None, "", incident="burst")
 
-    def _flood_notice(self, category, now, source, transport, count):
-        label = f"Flood: {count} new {category} devices" if count == 16 else f"{count} {category} devices in 1 min"
+    def _flood_notice(self, category, now, source, transport, count, crowd=""):
+        kind = crowd or f"{category} devices"
+        label = f"Flood: {count} new {kind}" if count == 16 else f"{count} {kind} in 1 min"
         evidence = ("Over 15 new devices in 60 s; this kind is muted for 5 min" if count == 16
                     else "Each one is still listed and logged")
         alert = Alert(id=uuid4().hex, time_utc=now, category=category, label=label[:64],
                       confidence="low", evidence=(evidence,), transport=transport, key=f"flood:{category}",
-                      name="", vendor="", rssi_peak=None, count=count, first_seen=now, last_seen=now,
+                      name=crowd, vendor="", rssi_peak=None, count=count, first_seen=now, last_seen=now,
                       sources=(source,) if source else (), receiver=None, priority=0, state="silenced",
                       incident="", session_id=self._session)
         self._admit(alert)
@@ -503,6 +507,10 @@ class DriveWatch:
         first = old["first"] if old and now - old["last"] <= 30 else now
         notified_at = old.get("notified_at") if old else None
         prior_alert = old.get("alert") if old else None
+        if (prior_alert is not None and everyday_apple(prior_alert)
+                and verdict.category == prior_alert.category and not everyday_apple(verdict)):
+            # A made-up frame could use a tracker's address first. The tracker still gets its own notice.
+            notified_at = prior_alert = None
         best = max((value for value in (rssi, old.get("best") if old else None) if value is not None), default=None)
         self._devices.put(key, {"last": now, "first": first, "count": count,
                                 "notified_at": notified_at, "best": best,
@@ -536,22 +544,28 @@ class DriveWatch:
             prior_alert = self._revise(prior_alert, now, best, sources)
             self._devices.put(key, {"last": now, "first": first, "count": count,
                                     "notified_at": notified_at, "best": best, "alert": prior_alert})
-        if qualifies:
-            flood_key = (verdict.category, key)
-            prior_hit = self._flood.get(flood_key)
-            if prior_hit is None or now - prior_hit["when"] > 60:
-                self._flood.put(flood_key, {"category": verdict.category, "when": now})
-            hits = [row for row in self._flood.rows() if row["category"] == verdict.category and now - row["when"] <= 60]
-            if verdict.category not in FLOOD_EXEMPT and len(hits) == 16:
-                self._muted[verdict.category] = now + 300
-                self._flood_notice(verdict.category, now, source, transport, 16)
-            if verdict.category in FLOOD_EXEMPT and len(hits) == 30:
-                self._flood_notice(verdict.category, now, source, transport, 30)
-            if verdict.category not in FLOOD_EXEMPT and self._muted.get(verdict.category, 0) > now:
-                self._suppressed()
-                qualifies = False
         if not qualifies:
             return
+        # Everyday Apple devices are counted apart, so a crowd of them cannot mute a tracker.
+        crowd = _CROWD if everyday_apple(verdict) else ""
+        kind = crowd or verdict.category
+        exempt = verdict.category in FLOOD_EXEMPT
+        if not exempt and self._muted.get(kind, 0) > now:
+            # Not counted: the count has to start again after the mute, or a flood that goes on passes 16
+            # unseen and is never muted a second time.
+            self._suppressed()
+            return
+        flood_key = (kind, key)
+        prior_hit = self._flood.get(flood_key)
+        if prior_hit is None or now - prior_hit["when"] > 60:
+            self._flood.put(flood_key, {"kind": kind, "when": now})
+        hits = sum(row["kind"] == kind and now - row["when"] <= 60 for row in self._flood.rows())
+        if hits == (30 if exempt else 16):
+            self._flood_notice(verdict.category, now, source, transport, hits, crowd)
+            if not exempt:
+                self._muted[kind] = now + 300
+                self._suppressed()
+                return
         if not quiet:
             notified_at = now
         if not incident and source is not None:
@@ -559,6 +573,8 @@ class DriveWatch:
                 if prior.state != hit.state:
                     continue
                 if prior.category != verdict.category or now - prior.last_seen > 30 or not prior.sources or source in prior.sources:
+                    continue
+                if everyday_apple(prior) != everyday_apple(verdict):
                     continue
                 same_address = prior.key == address
                 random_name = (transport == "ble" and address_type == "random" and name
@@ -607,11 +623,11 @@ class DriveWatch:
         update = self._updates.get(original.id)
         alert = update["alert"] if update else original
         category = _categories().get(alert.category)
-        label = category["label"] if category else "Drive detection"
+        label = tracker_name(alert) or (category["label"] if category else "Drive detection")
         kind = "flood" if self._flood_row(alert) else "detection"
         state = "dismissed" if alert.id in self._dismissed else alert.state
         return Notice(alert.id, kind, KINDS[kind], state,
-                      f"Many at once · {label}" if kind == "flood" else label,
+                      f"Many at once · {alert.name or label}" if kind == "flood" else label,
                       alert.category if category else "other", alert.confidence,
                       category["priority"] if category else 0, _sources(alert.sources),
                       alert.first_seen, alert.last_seen, alert.time_utc, alert.count, alert.rssi_peak)

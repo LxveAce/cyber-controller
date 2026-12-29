@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from unittest.mock import Mock
 from uuid import uuid4
 
@@ -10,6 +11,7 @@ from src.core.field.source import SourceRef
 from src.models.device import Device
 from src.ui.web.workspace.kit import status
 from tests.test_notice_book import detection
+from tests.test_packet_workspace import away_frame, sighting
 from tests.workspace.bench import signed_in, workspace_app
 from tests.workspace.test_door import HOME, INVOKE, event
 from tests.workspace.test_route_warning import recording
@@ -81,6 +83,18 @@ def test_notices_order(desk):
     rows = bench.get(PATH).json["alerts"]["value"]
     assert list(dict.fromkeys(r["kind"] for r in rows)) == [k for k in KINDS if k != "flood"]
     assert [r["at"] for r in rows if r["kind"] == "detection" and r["state"] == "new"] == [101, 100, 102]
+
+
+def test_the_page_is_told_which_kind_of_device_was_heard(desk):
+    _, bench, _, watch = desk
+    watch._settings = {"categories": ["airtag"]}
+    for number, status_byte in enumerate((0x00, 0x10, 0x20, 0x30)):
+        for when in (100, 101):
+            watch._process("observation", replace(sighting(away_frame(status_byte)), heard_at=when,
+                                                  address=f"C2:00:00:00:00:{number:02X}"))
+    rows = bench.get(PATH).json["alerts"]["value"]
+    assert {row["message"] for row in rows} == {
+        "Apple device or homemade tag", "AirTag", "Find My accessory", "Find My headphones"}
 
 
 def test_sources_fail_independently(desk, monkeypatch):

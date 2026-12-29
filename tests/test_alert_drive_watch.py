@@ -1,4 +1,5 @@
 import time
+from dataclasses import replace
 
 import pytest
 
@@ -9,6 +10,8 @@ from src.core.field.alert import Alert
 from src.core.field.hub import FieldHub
 from src.core.field.observation import Observation
 from src.core.field.source import SourceRef
+from tests.test_packet_workspace import FIND_MY_KINDS, away_frame
+from tests.test_packet_workspace import sighting as advert
 
 SOURCE = SourceRef("host_ble", "radio", via="", hops=None, air=False)
 
@@ -157,6 +160,81 @@ def test_burst_and_flood_are_bounded_notices(tmp_path):
         time.sleep(0.01)
     assert any(row["incident"] == "burst" for row in watch.feed().rows)
     watch.stop()
+
+
+@pytest.fixture
+def tags(tmp_path):
+    watch = DriveWatch(FieldHub(), dict, tmp_path)
+    watch._settings = {"categories": ["airtag"]}
+    watch._evidence = []
+
+    def hear(status, number, when, source=SOURCE):
+        address = f"C2:00:00:00:{number >> 8:02X}:{number & 255:02X}"
+        for moment in (when, when + 0.5):
+            watch._process("observation", replace(advert(away_frame(status)), address=address,
+                                                  source=source, heard_at=moment))
+
+    return watch, hear
+
+
+def messages(watch, kind="detection"):
+    return [row.message for row in watch.notices({}).rows if row.kind == kind]
+
+
+@pytest.mark.parametrize("status, name, grade", FIND_MY_KINDS)
+def test_a_notice_names_the_kind_the_frame_states(tags, status, name, grade):
+    watch, hear = tags
+    hear(status, 1, 100)
+    assert messages(watch) == [name]
+
+
+def test_a_notice_never_shows_a_label_the_classifier_does_not_own(tags):
+    watch, _ = tags
+    for when in (100, 101):
+        watch._consider("ble", "C2:00:00:00:00:01", "", -60, when, SOURCE,
+                        [Verdict("airtag", "private", "high", "private")], None, "random")
+    assert messages(watch) == ["AirTag / Find My"]
+
+
+def test_a_crowd_of_apple_devices_cannot_mute_a_tracker(tags):
+    watch, hear = tags
+    for number in range(40):
+        hear(0x30 if number % 2 else 0x00, number, 100 + number)
+    crowd = messages(watch)
+    assert len(crowd) == 15 and set(crowd) == {"Apple device or homemade tag", "Find My headphones"}
+    assert messages(watch, "flood") == ["Many at once · Apple devices and headphones"]
+    hear(0x10, 1000, 141)
+    hear(0x20, 1001, 142)
+    assert messages(watch)[15:] == ["AirTag", "Find My accessory"]
+
+
+@pytest.mark.parametrize("status", [0x00, 0x10, 0x20, 0x30])
+def test_a_flood_that_goes_on_stays_bounded(tags, status):
+    watch, hear = tags
+    for number in range(450):
+        hear(status, number, 100 + number * 2)
+    assert len(messages(watch)) <= 45
+    assert len(messages(watch, "flood")) == 3
+
+
+def test_a_tracker_held_back_by_a_flood_is_announced_when_it_ends(tags):
+    watch, hear = tags
+    for number in range(16):
+        hear(0x10, number, 100 + number)
+    hear(0x20, 1000, 120)
+    assert "Find My accessory" not in messages(watch)
+    hear(0x20, 1000, 420)
+    assert messages(watch)[-1] == "Find My accessory"
+
+
+@pytest.mark.parametrize("source", [SOURCE, SourceRef("board", "other", via="", hops=None, air=False)])
+def test_an_unnamed_frame_from_the_same_address_cannot_hide_a_tracker(tags, source):
+    watch, hear = tags
+    hear(0x00, 1, 100)
+    for when in (102, 104, 106):
+        hear(0x10, 1, when, source)
+        hear(0x00, 1, when + 1)
+    assert messages(watch) == ["Apple device or homemade tag", "AirTag"]
 
 
 def test_return_and_saved_lists(tmp_path):

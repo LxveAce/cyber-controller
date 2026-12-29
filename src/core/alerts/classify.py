@@ -214,7 +214,20 @@ _FIND_MY_KINDS = (
     ("Find My headphones", "medium",
      "Apple Find My away frame, Find My headphones; owner and device identity unverified"),
 )
-TRACKER_NAMES = frozenset({"Tracker tag", *(kind[0] for kind in _FIND_MY_KINDS)})
+_TRACKER_NAMES = frozenset({"Tracker tag", *(kind[0] for kind in _FIND_MY_KINDS)})
+
+
+def tracker_name(row) -> str:
+    """The classifier's own name for a verdict or alert, or nothing.
+
+    A scanner can put private text in a label, so no other label may be shown.
+    """
+    return row.label if row.category == "airtag" and row.label in _TRACKER_NAMES else ""
+
+
+def everyday_apple(row) -> bool:
+    """Whether the frame came from a kind that people carry in numbers, not from a marked tracker."""
+    return tracker_name(row) in (_FIND_MY_KINDS[0][0], _FIND_MY_KINDS[3][0])
 
 
 def _payload_ble(name: str, services: set[int], long_services: set[bytes],
