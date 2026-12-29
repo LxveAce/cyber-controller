@@ -156,16 +156,17 @@ def _choices(store, ids):
         listed = {(log.group, log.name): log for log in _logs(session)}
         for log in _held(folder, session):
             identity = log.group, log.name
-            current = listed.get(identity)
-            if current is None:
-                yield Choice(UNDO, session, log)
-            elif current.item == log.item:
-                if log.path(folder).exists():
-                    # Earlier restores left a verified copy with its original receipt.
-                    listed[identity] = log
-                else:
-                    del listed[identity]
+            current = listed.pop(identity, None)
+            if current and current.item == log.item:
+                try:
+                    _read(log.path(folder), log.item.sha256)
+                except (OSError, ValueError):
                     yield Choice(UNDO, session, log)
+                else:
+                    # Earlier restores left a verified copy with its original receipt.
+                    yield Choice(HOLD, session, log)
+            else:
+                yield Choice(UNDO, session, log)
         for log in listed.values():
             yield Choice(HOLD, session, log)
 
@@ -231,7 +232,12 @@ def _log_change(store, choice, folder):
     if (undo or receipt.exists()) and _read(receipt) != record:
         raise ValueError("Receipt changed")
     name = redact(log.name, Known()).text
-    conflict = undo and path.exists()
+    field = "files" if log.group == "originals" else "parts"
+    entries = getattr(session, field)
+    conflict = undo and (path.exists() or any(
+        item != log.item and (item.name if field == "files" else item.filename) == log.name
+        for item in entries
+    ))
     target = f"{name} in {key} ({len(data)} bytes)"
     if undo:
         notice = f"Restore the verified local copy of {target}."
@@ -247,8 +253,7 @@ def _log_change(store, choice, folder):
 
     def save():
         if undo:
-            field = "files" if log.group == "originals" else "parts"
-            items = list(getattr(session, field))
+            items = list(entries)
             if log.item not in items:
                 items.insert(log.position, log.item)
                 store.save(replace(session, **{field: tuple(items)}))

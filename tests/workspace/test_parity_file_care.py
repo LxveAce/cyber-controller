@@ -295,6 +295,33 @@ def test_quarantine_reuses_an_identical_copy_from_an_earlier_restore(tmp_path):
     assert not copy.exists() and original.read_bytes() == data
 
 
+@pytest.mark.parametrize("occupied", ["other-entry", "other-bytes", "same-bytes", "listed"])
+def test_occupied_name_keeps_undo_visible_but_blocked(opened, occupied):
+    invoke, store, (session, _) = opened
+    key, item = session.id, session.files[0]
+    folder = store.session_dir(key)
+    original = folder / "originals" / item.name
+    data = original.read_bytes()
+    ref = change(store, key, item.name, HOLD)
+    if occupied == "other-entry":
+        other = replace(item, notes=("another import",))
+        store.save(replace(session, files=(other, *session.files[1:])))
+    else:
+        original.write_bytes(data if occupied == "same-bytes" else b"new log")
+        if occupied == "listed":
+            store.save(session)
+    before = store.load(key)
+    plan, body = preview(invoke, selection(invoke, UNDO, item.name))
+    assert plan["blocked"] == "The original name is occupied. Nothing will be replaced."
+    assert invoke(UNDO, body).status_code == 409
+    assert store.load(key) == before
+    if occupied == "other-entry":
+        assert not original.exists()
+    else:
+        assert original.read_bytes() == (data if occupied == "same-bytes" else b"new log")
+    assert (folder / "quarantine" / (ref + ".log")).read_bytes() == data
+
+
 def test_document_selection_and_retired_recovery_refusals(opened):
     invoke, store, saved = opened
     assert invoke(LIST, revision=0).status_code == 409
