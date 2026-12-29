@@ -15,6 +15,7 @@ from src.security import access_gate, gate_admin, recovery_code, vault
 from src.security import physical_key as pk
 from src.security.macro_storage_owner import StorageUnavailable
 from src.ui.web import app as webapp
+from src.ui.web import gate_api
 from tests.support.gate_home import NOTE, GateHome, assert_secret_absent, holds_the_note
 
 HDR = {"X-CSRF-Token": "tok"}
@@ -485,7 +486,7 @@ def test_a_gate_whose_settings_cannot_be_read_is_not_changed_from_the_app(home, 
 
     answer = rig.post("/api/gate/password", {"new": "p1", "current": "p0"})
 
-    assert answer.status_code == 409 and "--recover-gate" in answer.get_json()["message"]
+    assert answer.status_code == 409 and answer.get_json()["message"] == gate_api.UNREADABLE
     assert home.gate_file.read_text("utf-8") == "{"
 
 

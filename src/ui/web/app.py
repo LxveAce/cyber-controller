@@ -569,7 +569,7 @@ def create_app(
         return Response(
             render_template("locked.html", closed=closed,
                             workspace_served=development.served(app.config)),
-            423, {"Retry-After": str(closed.wait), "Cache-Control": "no-store"})
+            423, {**closed.headers, "Cache-Control": "no-store"})
 
     def _challenge() -> Response:
         return Response("Authentication required.\n", 401,
@@ -1103,7 +1103,8 @@ def create_app(
             log.debug("tail observe skipped", exc_info=True)
 
     def _on_target_added(_topic: str, payload: dict) -> None:
-        socketio.emit("target_discovered", payload)
+        if gate_api.shut() is None:
+            socketio.emit("target_discovered", payload)
         _observe_tail(payload)
 
     def _on_target_updated(_topic: str, payload: dict) -> None:

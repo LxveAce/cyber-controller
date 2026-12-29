@@ -109,7 +109,7 @@ DELETE	/api/drive/sessions/<id>/files/<group>/<name>	drive_file_delete	signed in
 GET	/api/drive/sessions/<id>/files/<group>/<name>	drive_file	signed in		hidden	this computer alone					
 GET	/api/drive/sessions/<id>/report	drive_report	signed in		hidden						
 POST	/api/drive/sessions/<id>/resume	drive_resume	signed in	header or body	refused	asked in the view: boards=1					
-POST	/api/drive/sessions/<id>/stop	drive_stop	signed in	header or body	its own: a stop that keeps the recording goes on				uploads		
+POST	/api/drive/sessions/<id>/stop	drive_stop	signed in	header or body	its own: ends the recording and keeps its files: nothing is removed or sent				uploads		
 GET	/api/drive/state	drive_state	signed in		hidden	asked in the view: boards=1					
 GET	/api/drive/warnings	drive_warnings	signed in		shows: the workspace shows a running recording's warnings from here						
 POST	/api/erase	api_erase	signed in	header or body	refused			yes			

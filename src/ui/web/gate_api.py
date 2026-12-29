@@ -85,6 +85,8 @@ def state() -> dict:
 
 NOTHING_STARTED = "Nothing was started. What stops, disconnects or closes still works."
 NOT_SHOWN = "Not shown until then. What stops, disconnects or closes still works."
+UNREADABLE = ("The access gate's settings could not be read. Try again. If it stays so, close the app "
+              "and start it again: the start says how to repair them.")
 
 
 class Shut(NamedTuple):
@@ -93,15 +95,21 @@ class Shut(NamedTuple):
     words: str
     wait: int  #: seconds left, 0 when that is not known
 
+    @property
+    def headers(self) -> dict[str, str]:
+        return {"Retry-After": str(self.wait)} if self.wait else {}
+
     def says(self, shown: bool = False) -> str:
         """The words for a request that would have *shown* something, or started it."""
+        if self.state == "unreadable":
+            return self.words
         return f"{self.words} {NOT_SHOWN if shown else NOTHING_STARTED}"
 
 
 def shut() -> Shut | None:
     """Why this copy starts and shows nothing on the older pages now, or None: a gate that is set
     counts down after wrong answers. This never raises. A state that cannot be read is shut."""
-    unreadable = Shut("unreadable", "The access gate's state could not be read.", 0)
+    unreadable = Shut("unreadable", UNREADABLE, 0)
     try:
         # Judged from one read. A second that failed would give the defaults, which hold no wrong
         # answers, for a gate the first saw to be set.
@@ -129,7 +137,7 @@ def refusal(shown: bool = False):
     answer = jsonify({"error": closed.says(shown), "refused": True, "gate": closed.state,
                       "retry_after": closed.wait})
     answer.status_code = 423
-    answer.headers["Retry-After"] = str(closed.wait)
+    answer.headers.update(closed.headers)
     return answer
 
 
@@ -270,8 +278,7 @@ def sent(*fields: str) -> dict:
 def proved(data: dict) -> str | None:
     """The answer to the gate's question, once the gate has taken it."""
     if pk.config_is_corrupt():
-        raise _Refused(409, "corrupt", "The access gate's settings cannot be read. Close "
-                       "the app and start it with --recover-gate.")
+        raise _Refused(409, "corrupt", UNREADABLE)
     current = data.get("current") or None
     granted, why = access_gate.prove(current)
     if not granted:

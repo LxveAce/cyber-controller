@@ -78,10 +78,11 @@ A flash, restore, erase or panel detection probe can destroy data. Check the boa
   While that window runs, a signed-in session of a running app starts nothing and is shown nothing on
   the older pages and their addresses, from this computer or another one: the answer is HTTP 423 with
   the time left. A gate file that is damaged or cannot be read does the same, until it can be read or
-  the gate is recovered. The workspace allows what it allows a viewer. Whatever stops, disconnects or closes
-  still works and is asked for no password. What was running goes on. A page that was open keeps
-  getting the lines of a board it follows and what the app announces to every signed-in page: a new
-  target, a board that came or went, a crack or a macro that ended.
+  the gate is recovered when the app starts. The workspace allows what it allows a viewer. Whatever stops, disconnects or closes
+  still works and is asked for no password. A drive that is stopped then keeps its files: a discard
+  removes none, and none is sent. What was running goes on. No page is told of a new target. An open
+  page keeps getting the lines of a board it follows, and every signed-in page is still told of a
+  board that came or went, a mesh message, and a crack or a macro that ended.
 - Recovery code (optional): a code made on request and shown once, for a forgotten password or a
   lost key. Typed at the unlock prompt it passes the gate whatever the policy, and it opens the vault.
   It is 130 random bits. The app keeps a salted scrypt verifier of it and a vault keyslot wrapped by it,

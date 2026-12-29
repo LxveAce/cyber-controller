@@ -162,7 +162,7 @@ WHILE_SHUT: Mapping[str, Ends | Answers | Shows] = {
     "api_rules_toggle": Answers("turning a rule off goes on"),
     "alerts_finder_command": Answers("stop goes on, and names no device"),
     "aircraft_capture": Answers("ending the recording goes on"),
-    "drive_stop": Answers("a stop that keeps the recording goes on"),
+    "drive_stop": Answers("ends the recording and keeps its files: nothing is removed or sent"),
     "hostradio_ble": Answers("off goes on"),
     "hostradio_deepscan": Answers("stop goes on"),
     "scanners_control": Answers("stop goes on"),

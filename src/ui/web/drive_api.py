@@ -2,6 +2,8 @@
 
 import logging
 import re
+import time
+from dataclasses import replace
 from functools import wraps
 from io import BytesIO
 from ipaddress import ip_address
@@ -17,6 +19,7 @@ from src.core.drive.recorder import DriveRecorder, IgnoreList
 from src.core.drive.service import StartKept, StartUncertain, saved_boards
 from src.core.field import drive_sources
 from src.core.field.codec import Page, boolean, choice, identifier, integer, text
+from src.core.field.drive import DriveWarning
 from src.core.lora.files import write_mesh_files
 from src.core.uploads.queue import NOT_SENT
 
@@ -299,6 +302,18 @@ def register(app, ctx):
             logging.getLogger(__name__).exception("Could not read who ends the drive")
             return False
 
+    def _end_and_keep(id):
+        """A stop is never refused, but a discard deletes and a kept drive can be sent. So while
+        the access gate is locked a stop does neither."""
+        running = service("drive").state()["session"]
+        if running is None or running["id"] != id:
+            raise ValueError("No matching drive is running.")
+        service("drive").cancel_all()
+        saved = service("drive_store").load(id)
+        kept = DriveWarning("storage", "The access gate is locked: the files were kept. "
+                                       "None was removed or sent.", time.time(), False, False)
+        return replace(saved, warnings=(*saved.warnings, kept))
+
     @app.route("/api/drive/sessions/<id>/stop", methods=["POST"])
     @admit_upload(app, ctx)
     @ctx.requires_auth
@@ -308,15 +323,18 @@ def register(app, ctx):
         data = _body({"keep", "confirm_discard"})
         keep = boolean(data.get("keep"))
         confirm = boolean(data.get("confirm_discard", False))
-        if not keep and not confirm:
+        locked = gate_api.shut() is not None
+        if not keep and not confirm and not locked:
             return {"error": "Confirm discard before stopping without saving."}, 400
-        if not keep and (refused := gate_api.refusal()):
-            return refused
-        if not may_upload():
+        if not locked and not may_upload():
             upload_admission = NOT_SENT
         with session_lifecycle_lock:
-            saved = service("drive").stop(id, keep=keep, confirm_discard=confirm,
-                                          upload_admission=upload_admission)
+            if locked:
+                saved = _end_and_keep(id)
+                keep = True
+            else:
+                saved = service("drive").stop(id, keep=keep, confirm_discard=confirm,
+                                              upload_admission=upload_admission)
             data = saved.to_json()
             if keep and session_ports(saved):
                 data["boards"] = saved_boards(service("drive_store"), saved)

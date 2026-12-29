@@ -1,6 +1,7 @@
 """While the access gate counts down after wrong answers, the older pages start and show nothing.
 Every stop still works, and the workspace judges its own addresses."""
 
+import html
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,6 +16,7 @@ from werkzeug.exceptions import HTTPException
 
 from src.core import host_shell
 from src.core.alerts.finder import Radio
+from src.core.field.geo import Fix
 from src.security import access_gate, audit_trail
 from src.security import physical_key as pk
 from src.ui.web import door, gate_api
@@ -32,6 +34,8 @@ from src.ui.web.door import (
 from tests.support.gate_home import GateHome
 from tests.support.web_app import added
 from tests.support.web_rows import while_shut
+from tests.test_drive_service import field  # noqa: F401
+from tests.test_stop_all_app_work import Provider, fake_queue, settle
 from tests.test_web_send_gate import HDR
 from tests.test_web_target_actions import Workspace, safety_settings  # noqa: F401
 from tests.workspace.test_dispatch import bootstrap
@@ -39,6 +43,8 @@ from tests.workspace.test_dispatch import bootstrap
 ADDRESS = "A4:C1:38:0B:22:7F"
 ATTACK = {"command": "attack -t deauth", "ports": ["COM7"], "confirm": True}
 PASSWORD = "test-pass-123"
+UNREADABLE = ("The access gate's settings could not be read. Try again. If it stays so, close the app "
+              "and start it again: the start says how to repair them.")
 WORKSPACE = Path(door.__file__).parent / "workspace"
 READS = {"GET", "HEAD", "OPTIONS"}
 
@@ -231,7 +237,6 @@ def test_stop_all_waits_for_nothing(ws):
     ("/api/arm", {"step": "disarm", "port": "COM7"}, {"step": "request", "port": "COM7"}),
     ("/api/rules/toggle", {"name": "none"}, {"name": "none", "enabled": True}),
     ("/api/aircraft/capture", {"on": False}, {"on": True}),
-    ("/api/drive/sessions/1/stop", {"keep": True}, {"keep": False, "confirm_discard": True}),
     ("/api/hostradio/ble", {"action": "off"}, {"action": "on"}),
     ("/api/hostradio/deepscan", {"action": "stop"}, {"action": "start"}),
     ("/api/scanners/nodes/1/control", {"action": "stop"}, {"action": "restart", "confirm": True}),
@@ -305,8 +310,8 @@ def test_a_gate_that_cannot_be_read_is_shut(ws, monkeypatch):
 
     assert answer.status_code == 423 and ws.wire == []
     assert answer.get_json() == {
-        "error": f"The access gate's state could not be read. {gate_api.NOTHING_STARTED}",
-        "refused": True, "gate": "unreadable", "retry_after": 0}
+        "error": UNREADABLE, "refused": True, "gate": "unreadable", "retry_after": 0}
+    assert "Retry-After" not in answer.headers
 
 
 @pytest.mark.parametrize("written", [b"{", b"[]", b'{"version": 1, "policy": "none"}'])
@@ -316,7 +321,12 @@ def test_a_gate_file_that_is_not_one_is_shut(ws, gate, written):
     answer = ws.post("/api/broadcast", ATTACK)
 
     assert answer.status_code == 423 and answer.get_json()["gate"] == "unreadable" and ws.wire == []
-    assert ws.client.get("/api/alerts/finder").status_code == ws.client.get("/reform").status_code == 423
+    assert ws.client.get("/api/alerts/finder").get_json()["error"] == UNREADABLE
+    page = ws.client.get("/reform")
+    assert page.status_code == 423 and "Retry-After" not in page.headers
+    assert UNREADABLE in html.unescape(page.get_data(as_text=True))
+    assert "until then" not in page.get_data(as_text=True)
+    assert ws.post("/api/gate/policy", {"policy": "both"}).get_json()["message"] == UNREADABLE
     assert ws.post("/api/command", {"port": "COM7", "command": "stopscan"}).status_code == 200
 
 
@@ -350,6 +360,93 @@ def test_a_clock_that_went_back_does_not_keep_it_shut(ws, gate):
     gate.now[0] += 31
 
     assert gate_api.shut() is None
+
+
+@pytest.fixture
+def driving(ws, field, tmp_path):  # noqa: F811
+    """A drive that is recording, with automatic uploads on."""
+    provider = Provider()
+    queue = fake_queue(tmp_path, provider, automatic=True)
+    field.services.update(uploads=queue, position=SimpleNamespace(
+        nearest=lambda when: Fix(when, 1, 2, None, None, None, None, None, "3d", 4, "manual", True),
+        status=lambda: {"usable": True}))
+    store = field.service("drive_store")
+    added = dict(uploads=queue, drive=field.drive, drive_store=store)
+    ws.field._services.update(added)
+    ws.field._attempted.update(added)
+    answer = ws.post("/api/drive/sessions", {"sources": ["boards"]})
+    assert answer.status_code == 200, answer.data
+    field.ingestor.publish("ap_found", {"bssid": "02:00:00:00:00:AB", "rssi": -50})
+    yield SimpleNamespace(id=answer.json["id"], drive=field.drive, store=store, queue=queue,
+                          provider=provider, url=f"/api/drive/sessions/{answer.json['id']}/stop")
+    for name in added:
+        ws.field._services.pop(name, None)
+    settle(ws.field)
+    queue.close()
+
+
+KEEP, DISCARD = {"keep": True}, {"keep": False, "confirm_discard": True}
+KEPT = "The access gate is locked: the files were kept. None was removed or sent."
+
+
+@pytest.mark.parametrize("body", [KEEP, DISCARD, {"keep": False}])
+@pytest.mark.parametrize("damaged", [False, True])
+def test_a_drive_ends_and_keeps_its_files_while_the_gate_is_shut(ws, gate, driving, damaged, body):
+    if damaged:
+        gate.gate_file.write_bytes(b"{")
+    else:
+        wrong()
+
+    answer = ws.post(driving.url, body)
+
+    assert answer.status_code == 200, answer.data
+    saved = answer.get_json()
+    assert saved["state"] == "stopped" and saved["warnings"][-1]["text"] == KEPT
+    assert not driving.drive.running()
+    kept = driving.store.load(driving.id)
+    assert kept.state == "stopped" and [part.rows for part in kept.parts] == [1]
+    assert len(driving.store.read(driving.id, "observations", 0, 10).rows) == 1
+    assert driving.queue.wait_idle(5) and driving.provider.sent == []
+    assert driving.drive.state()["uploads"]["files"] == []
+
+
+def test_another_drive_s_stop_ends_nothing_while_the_gate_is_shut(ws, driving):
+    wrong()
+
+    assert ws.post("/api/drive/sessions/another/stop", KEEP).status_code == 400
+    assert driving.drive.running()
+
+
+def test_a_drive_is_sent_or_discarded_as_asked_while_the_gate_is_open(ws, driving):
+    assert ws.post(driving.url, {"keep": False}).status_code == 400
+    assert ws.post(driving.url, KEEP).get_json()["state"] == "stopped"
+    assert driving.queue.wait_idle(5) and len(driving.provider.sent) == 1
+
+
+def test_a_discard_deletes_while_the_gate_is_open(ws, driving):
+    assert ws.post(driving.url, DISCARD).get_json()["state"] == "discarded"
+    with pytest.raises(FileNotFoundError):
+        driving.store.load(driving.id)
+    assert driving.queue.wait_idle(5) and driving.provider.sent == []
+
+
+def test_a_new_target_is_shown_to_no_page_while_the_gate_is_locked(ws, gate):
+    def heard(page):
+        ws.bus.publish("target.added", {"target_type": "ble", "mac": ADDRESS, "ssid": "private"})
+        return [event["args"][0]["mac"] for event in page.get_received()
+                if event["name"] == "target_discovered"]
+
+    before = _socket(ws)
+    assert heard(before) == [ADDRESS]
+    wrong()
+    after = _socket(ws)
+    assert heard(before) == heard(after) == []
+
+    gate.now[0] += gate_api.shut().wait + 1
+
+    assert heard(before) == [ADDRESS]
+    before.disconnect()
+    after.disconnect()
 
 
 def _socket(ws):
