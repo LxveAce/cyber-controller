@@ -64,9 +64,11 @@ def test_wrong_passwords_at_the_gate_do_not_lock_the_web_login(state):
         pk.check_access(password="wrong", drives=[])
     assert pk.lockout_status()["locked"] is True
 
-    answer = server().get("/", headers=signing_in("test-pass-123"))
+    client = server()
+    answer = client.get("/", headers=signing_in("test-pass-123"))
 
-    assert answer.status_code == 302 and answer.headers["Location"] == "/reform"
+    assert answer.status_code == 423 and b"The access gate is locked" in answer.data
+    assert client.get("/api/version").status_code == 200, "the web sign-in was not taken"
     assert pk.lockout_status()["locked"] is True, "a web sign-in reset the gate's count"
 
 

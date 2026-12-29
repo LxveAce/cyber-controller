@@ -3,7 +3,17 @@
 from dataclasses import dataclass, fields
 from pathlib import Path
 
-from src.ui.web.door import Ends, Farewell, Handshake, Public, SignedIn
+from src.ui.web.door import (
+    EVENTS_GO_ON,
+    OLD_PAGES,
+    Answers,
+    Ends,
+    Farewell,
+    Handshake,
+    Public,
+    Shows,
+    SignedIn,
+)
 
 WHO = {
     SignedIn: "signed in",
@@ -25,6 +35,7 @@ class Seen:
     endpoint: str
     who: str
     token: str
+    locked_gate: str
 
 
 @dataclass(frozen=True)
@@ -66,9 +77,34 @@ def recorded(path: Path) -> tuple[Row, ...]:
     return tuple(rows)
 
 
+def while_shut(app, endpoint: str, method: str) -> str:
+    """What the door does with a signed-in request while the access gate is locked."""
+    match app.while_shut(endpoint):
+        case Public():
+            return ""
+        case Ends(what):
+            return f"goes on: ends {what}"
+        case Answers(how):
+            return f"its own: {how}"
+        case Shows(why):
+            return f"shows: {why}"
+    if endpoint.startswith("workspace."):
+        return "by role"
+    if endpoint in OLD_PAGES:
+        return "page"
+    return "hidden" if method in {"GET", "HEAD", "OPTIONS"} else "refused"
+
+
+def _event_while_shut(name, access) -> str:
+    if not isinstance(access, SignedIn):
+        return "goes on"
+    return f"goes on: {EVENTS_GO_ON[name]}" if name in EVENTS_GO_ON else "refused"
+
+
 def seen(app, sockets) -> tuple[Seen, ...]:
-    rows = [Seen(method, row.rule, row.endpoint, WHO[type(row.access)], row.token)
+    rows = [Seen(method, row.rule, row.endpoint, WHO[type(row.access)], row.token,
+                 while_shut(app, row.endpoint, method))
             for row in app.access() for method in row.methods]
     for name, access in sockets.declared.items():
-        rows.append(Seen("event", name, "", EVENT[type(access)], ""))
+        rows.append(Seen("event", name, "", EVENT[type(access)], "", _event_while_shut(name, access)))
     return tuple(rows)

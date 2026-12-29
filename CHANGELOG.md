@@ -82,6 +82,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 ### Changed
 
+- After five wrong answers at the access gate, the older pages start nothing and show nothing until the wait is over, and say how long that is. STOP ALL and every other stop, disconnect and close still work.
 - A line typed to one board asks once before it restarts the board, resets its settings, starts a firmware update or joins it to a network. In Console and the dock's Terminal such a line is marked WRITES. A stop still goes at once.
 - With safety warnings off, sends from the workspace no longer ask either: typed lines, broadcasts, a mesh message, the start of a drive. Connecting, flashing, erasing, sharing, files, settings and access still ask, and so do making a hub, admitting a board to it and setting a board's light. The activity log says when a command went without a question. Tools > Settings > Safety lists what stops asking.
 - STOP ALL, a stop of checked boards, a typed stop and the workspace's stop buttons no longer wait while the settings file is being written. That holds for Stop and save in Capture > Drive too.

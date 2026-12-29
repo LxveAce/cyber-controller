@@ -310,6 +310,8 @@ def register(app, ctx):
         confirm = boolean(data.get("confirm_discard", False))
         if not keep and not confirm:
             return {"error": "Confirm discard before stopping without saving."}, 400
+        if not keep and (refused := gate_api.refusal()):
+            return refused
         if not may_upload():
             upload_admission = NOT_SENT
         with session_lifecycle_lock:

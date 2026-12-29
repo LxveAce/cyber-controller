@@ -55,11 +55,16 @@ def tides():
     return "high"
 
 
+def ebb(words):
+    """What an event of these tests does while the access gate is locked."""
+
+
 @pytest.fixture
 def pair():
     app = WebApp(__name__)
-    sockets = Sockets(app, signed_in=lambda: False, running=CallbackScope(), async_mode="threading")
-    assert sockets.on("follow", SignedIn())(tides) is tides
+    sockets = Sockets(app, signed_in=lambda: False, running=CallbackScope(),
+                      shut=lambda: None, async_mode="threading")
+    assert sockets.on("follow", SignedIn(), shut=ebb)(tides) is tides
     return app, sockets
 
 
@@ -82,6 +87,9 @@ def test_a_reason_cannot_be_blank(kind, reason):
     ("extra", Farewell(), {}, "disconnect with Farewell"),
     ("extra", Ends("watch"), {"lapsed": False}, "lapsed or admits"),
     ("extra", Ends("watch"), {"admits": tides}, "lapsed or admits"),
+    ("extra", Ends("watch"), {"shut": ebb}, "lapsed or admits or shut"),
+    ("extra", SignedIn(), {}, "either shut=.* or a reason in EVENTS_GO_ON"),
+    ("send_command", SignedIn(), {"shut": ebb}, "either shut=.* or a reason in EVENTS_GO_ON"),
 ])
 def test_refused_at_decoration(pair, name, access, options, reason):
     _, sockets = pair
@@ -127,7 +135,7 @@ def test_late_event_before_first_request(pair):
     app.end_setup(sockets)
     assert not app._got_first_request
     with pytest.raises(SetupOver, match="event extra.*create_app in src/ui/web/app.py"):
-        sockets.on("extra", SignedIn())(tides)
+        sockets.on("extra", SignedIn(), shut=ebb)(tides)
 
 
 @pytest.mark.parametrize("way", ["route", "add_url_rule", "endpoint", "blueprint", "above", "wrapper",
@@ -374,7 +382,7 @@ def test_the_examples_run_with_their_declared_access():
         guards = app.extensions["cc_field"]
         app.post("/api/tides/refresh")(guards.requires_auth(guards.requires_csrf(tides)))
         app.get("/tides.webmanifest")(app.public("read before sign-in")(lambda: "manifest"))
-        sockets.on("tides_follow", SignedIn(), lapsed={"following": False})(tides)
+        sockets.on("tides_follow", SignedIn(), lapsed={"following": False}, shut=ebb)(tides)
 
     bus = EventBus()
     with added(register):

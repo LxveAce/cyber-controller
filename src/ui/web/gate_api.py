@@ -29,7 +29,7 @@ import json
 import logging
 import re
 from ipaddress import ip_address
-from typing import Any, Callable
+from typing import Any, Callable, NamedTuple
 from urllib.parse import urlsplit
 
 from flask import jsonify, request
@@ -83,10 +83,56 @@ def state() -> dict:
     return {**access_gate.gate_state(), "recovery_proven": last[1] if known else None}
 
 
+NOTHING_STARTED = "Nothing was started. What stops, disconnects or closes still works."
+NOT_SHOWN = "Not shown until then. What stops, disconnects or closes still works."
+
+
+class Shut(NamedTuple):
+    """Why the older pages start and show nothing now."""
+    state: str
+    words: str
+    wait: int  #: seconds left, 0 when that is not known
+
+    def says(self, shown: bool = False) -> str:
+        """The words for a request that would have *shown* something, or started it."""
+        return f"{self.words} {NOT_SHOWN if shown else NOTHING_STARTED}"
+
+
+def shut(gate: dict | None = None) -> Shut | None:
+    """Why this copy starts and shows nothing on the older pages now, or None: a gate that is set
+    counts down after wrong answers. *gate* is :func:`state` for a caller that has read it. This
+    never raises. A gate whose state cannot be read is shut."""
+    try:
+        if gate is None:
+            gate = (pk.lockout_status() if pk.config_state() == "configured"
+                    else {"locked": False})
+        if not gate["locked"]:
+            return None
+        wait = int(gate.get("remaining_secs", 0))
+    except Exception:
+        log.exception("The access gate's state could not be read")
+        return Shut("unreadable", "The access gate's state could not be read.", 0)
+    return Shut("locked", f"The access gate is locked for {access_gate.as_time(wait)} "
+                          "after wrong answers.", wait)
+
+
+def refusal(shown: bool = False):
+    """The answer in place of what a request asks for while the gate is :func:`shut`, or None.
+    *shown* says the request reads."""
+    closed = shut()
+    if closed is None:
+        return None
+    answer = jsonify({"error": closed.says(shown), "refused": True, "gate": closed.state,
+                      "retry_after": closed.wait})
+    answer.status_code = 423
+    answer.headers["Retry-After"] = str(closed.wait)
+    return answer
+
+
 def allows_operator(vault: Callable) -> bool:
     """A valid web session may still have a locked local access gate."""
     gate = state()
-    return (not gate["locked"] and gate["vault"] != "corrupt"
+    return (shut(gate) is None and gate["vault"] != "corrupt"
             and (gate["state"] == "unconfigured"
                  or (gate["state"] == "configured" and vault() is not None)))
 

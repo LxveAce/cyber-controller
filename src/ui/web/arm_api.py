@@ -31,7 +31,7 @@ from src.core.device_manager import Origin, PortGated, SendRefused, Stop, stop_h
 from src.core.stop_order import DISARM
 from src.protocols import resolve_protocol_name
 from src.protocols.lxveos import ANSWER_WAIT_S
-from src.ui.web import field_wiring
+from src.ui.web import field_wiring, gate_api
 
 log = logging.getLogger(__name__)
 
@@ -110,6 +110,8 @@ def register(app, *, dm, requires_auth, requires_csrf, body: Callable[[], dict],
     def api_arm_step(*, stopped=field_wiring.not_admitted):
         data = body()
         step = data.get("step")
+        if step != "disarm" and (refused := gate_api.refusal()):
+            return refused
         # Rate limits must never block a disarm.
         if step != "disarm" and limited():
             return jsonify({"error": "rate limited"}), 429

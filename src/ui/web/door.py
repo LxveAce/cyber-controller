@@ -5,6 +5,7 @@ from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 from typing import Literal, NamedTuple
 
 from flask import Flask
@@ -41,6 +42,26 @@ class Ends:
     def __post_init__(self):
         if not self.what.strip():
             raise Undeclared("Say what this event ends.")
+
+
+@dataclass(frozen=True)
+class Answers:
+    """A write whose view asks ``gate_api.refusal()`` itself: it carries a stop beside a start."""
+    how: str
+
+    def __post_init__(self):
+        if not self.how.strip():
+            raise Undeclared("Say how this view answers while the access gate is locked.")
+
+
+@dataclass(frozen=True)
+class Shows:
+    """A read that goes on while the access gate is locked."""
+    why: str
+
+    def __post_init__(self):
+        if not self.why.strip():
+            raise Undeclared("Say why this read goes on while the access gate is locked.")
 
 
 @dataclass(frozen=True)
@@ -95,6 +116,7 @@ HOOKS: tuple[Hook, ...] = (
     Hook("after_request_funcs", "src.ui.web.workspace.kit.envelope", "after_invoke"),
     Hook("after_request_funcs", "src.ui.web.workspace.kit.routes", "mount.<locals>.no_store"),
     Hook("before_request_funcs", "src.ui.web.app", "create_app.<locals>._enter_runtime_request"),
+    Hook("before_request_funcs", "src.ui.web.app", "create_app.<locals>._judge_while_shut"),
     Hook("before_request_funcs", "src.ui.web.workspace.kit.envelope", "before_invoke"),
     Hook("before_request_funcs", "src.ui.web.workspace.kit.place_resources", "Places.register.<locals>.stop_interactive"),
     Hook("before_request_funcs", "src.ui.web.workspace.kit.routes", "mount.<locals>.existing_entry"),
@@ -105,6 +127,81 @@ HOOKS: tuple[Hook, ...] = (
     Hook("template_context_processors", "src.ui.web.app", "create_app.<locals>._inject_csrf"),
     Hook("url_value_preprocessors", "src.ui.web.field_wiring", "admitted_on_arrival.<locals>.admit"),
 )
+_PROVES = Answers("asks for the gate's own proof")
+#: Why the door lets an endpoint through while the access gate counts down after wrong answers.
+#: Every other endpoint outside the workspace is shut, so a new one is shut without being named.
+#: ``Ends`` is for a view that no request can make start, erase or change anything.
+WHILE_SHUT: Mapping[str, Ends | Answers | Shows] = {
+    "api_cancel": Ends("a flash, a backup or another job on a board"),
+    "api_disconnect": Ends("a board's connection"),
+    "api_crack_stop": Ends("the crack"),
+    "api_crack_job_cancel": Ends("a tool install"),
+    "api_macros_stop": Ends("the macro being played"),
+    "api_macros_record_stop": Ends("the macro recording, which goes back to its page unsaved"),
+    "desktop_close_status": Ends("nothing: it says what still holds the window open"),
+    "desktop_close_request": Ends("the app"),
+    "desktop_close_when_safe": Ends("the app, once its work is done"),
+    "desktop_close_dismiss": Ends("a close that waits"),
+    "desktop_close_end_now": Ends("the app and the work it was reviewed with"),
+    "aircraft_viewer_stop": Ends("the aircraft viewer"),
+    "lora_listen_stop": Ends("LoRa listening"),
+    "lora_chat_stop": Ends("the LoRa messages that wait or are being sent"),
+    "api_ruview_calibration_stop": Ends("the RuView calibration"),
+    "api_ruview_recording_stop": Ends("the RuView recording"),
+    "sdr_stop": Ends("an SDR job"),
+    "sdr_listen_stop": Ends("a listener"),
+    "recon_cancel": Ends("a network scan"),
+    "os_cancel": Ends("an operating system write that waits"),
+    "qm_link_close": Ends("the handheld link"),
+    "api_broadcast_owed_withdraw": Ends("a STOP ALL that still waits for its board"),
+    "api_command": Answers("a line that only ends something goes on"),
+    "api_broadcast": Answers("a line that only ends something goes on"),
+    "api_broadcast_intent": Answers("STOP ALL goes on, for every board or the checked ones"),
+    "api_arm_step": Answers("disarm goes on"),
+    "api_rules_toggle": Answers("turning a rule off goes on"),
+    "alerts_finder_command": Answers("stop goes on, and names no device"),
+    "aircraft_capture": Answers("ending the recording goes on"),
+    "drive_stop": Answers("a stop that keeps the recording goes on"),
+    "hostradio_ble": Answers("off goes on"),
+    "hostradio_deepscan": Answers("stop goes on"),
+    "scanners_control": Answers("stop goes on"),
+    "scanners_link": Answers("close goes on"),
+    "scanners_run": Answers("stop goes on"),
+    "sdr_listen_record": Answers("ending the recording goes on"),
+    "gate_duress_set": _PROVES,
+    "gate_key": _PROVES,
+    "gate_password": _PROVES,
+    "gate_policy": _PROVES,
+    "gate_recovery_code": _PROVES,
+    "gate_recovery_code_confirm": Answers("asks for the new recovery code itself"),
+    "gate_recovery_code_drop": _PROVES,
+    "gate_recovery_code_remove": _PROVES,
+    "gate_remove": _PROVES,
+    "api_gate_status": Shows("the gate's own state and the time left"),
+    "gate_duress": Shows("the gate's own settings"),
+    "gate_drives": Shows("the drives a gate key can be on"),
+    "api_help": Shows("the workspace reads its guides here"),
+    "api_host_shell": Shows("the workspace asks here whether there is a host shell"),
+    "api_relay_choices": Shows("the workspace's Nodes page reads each relay's firmware here"),
+    "api_targets_state": Shows("the workspace counts the session's targets here"),
+    "api_version": Shows("the workspace reads the app's version here"),
+    "api_world_outline": Shows("the workspace's maps draw the bundled coastline from here"),
+    "drive_sessions": Shows("the workspace's Drive report compares saved recordings here"),
+    "drive_warnings": Shows("the workspace shows a running recording's warnings from here"),
+    "sdr_listen_pcm": Shows("the workspace plays a running listener's sound from here"),
+}
+#: The HTML pages that answer with the locked page.
+OLD_PAGES: frozenset[str] = frozenset({
+    "index", "reform_page", "devices_page", "flash_page", "targets_page", "terminal_page",
+    "nodes_page", "remote_page", "device_view_page",
+})
+#: Why a signed-in event is not shut while the access gate counts down.
+EVENTS_GO_ON: Mapping[str, str] = {
+    "subscribe_serial": "the workspace follows a board's lines for a viewer too",
+    "watch_workspace_status": "the workspace follows its status for a viewer too",
+    "host_shell_resize": "it starts nothing and sends the shell nothing",
+    "send_command": "its handler lets a line that only ends something through",
+}
 IN_PLACE: Mapping[str, str] = {
     "name": "", "jinja_env": "", "logger": "",
     "wsgi_app": "", "log_exception": "src.ui.web.request_log.register.<locals>.log_exception",
@@ -126,8 +223,11 @@ def _name(function):
 
 
 class WebApp(Flask):
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, while_shut: Mapping[str, Ends | Answers | Shows] = MappingProxyType({}),
+                 old_pages: frozenset[str] = frozenset(), **kwargs):
         self._finished = False
+        self._while_shut = while_shut
+        self._old_pages = old_pages
         before = set(vars(self))
         super().__init__(*args, **kwargs)
         # Flask versions differ in which class defaults they set on each instance.
@@ -163,6 +263,13 @@ class WebApp(Flask):
                 raise Undeclared(f"{describe(view)} needs @requires_auth under @app.around.")
             return self.guarded(wrapper(view), self._views[id(view)][1])
         return decorate
+
+    def while_shut(self, endpoint: str) -> Public | Ends | Answers | Shows | None:
+        """Why the door lets *endpoint* through while the access gate counts down, or None."""
+        made = self._views.get(id(self.view_functions.get(endpoint)))
+        if made and isinstance(made[1].access, Public):
+            return made[1].access
+        return self._while_shut.get(endpoint)
 
     def access(self) -> tuple[Row, ...]:
         rows = []
@@ -200,6 +307,26 @@ class WebApp(Flask):
         for endpoint in self.view_functions.keys() - endpoints:
             raise Undeclared(f"{endpoint}: {describe(self.view_functions[endpoint])} has no rule. Add @app.route.")
 
+    def _check_while_shut(self):
+        methods = {}
+        for row in self.access():
+            methods.setdefault(row.endpoint, set()).update(row.methods)
+        for endpoint, why in self._while_shut.items():
+            if endpoint.startswith("workspace."):
+                raise Undeclared(f"{endpoint}: the workspace judges its own addresses. "
+                                 "Take it out of WHILE_SHUT.")
+            if endpoint not in methods:
+                raise Undeclared(f"{endpoint} in WHILE_SHUT has no rule.")
+            if not isinstance(why, (Ends, Answers, Shows)):
+                raise Undeclared(f"{endpoint} in WHILE_SHUT needs Ends, Answers or Shows.")
+            writes = bool(methods[endpoint] - {"GET", "HEAD", "OPTIONS"})
+            if isinstance(why, Shows) == writes:
+                raise Undeclared(f"{endpoint} in WHILE_SHUT: {type(why).__name__} is for a rule that "
+                                 f"{'reads' if writes else 'writes'}.")
+        for endpoint in self._old_pages:
+            if "GET" not in methods.get(endpoint, ()):
+                raise Undeclared(f"{endpoint} in OLD_PAGES has no GET rule.")
+
     def _check_hooks(self):
         limits = {hook[:3]: hook.most for hook in HOOKS}
         counts = Counter()
@@ -233,6 +360,7 @@ class WebApp(Flask):
         Nothing else is closed: not the map, not a rule, not the view table, not the app's attributes.
         """
         self._check_rules()
+        self._check_while_shut()
         self._check_hooks()
         self._check_chain(sockets)
         sockets.end_setup()

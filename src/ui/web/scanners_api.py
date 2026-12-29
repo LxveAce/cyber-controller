@@ -149,6 +149,8 @@ def register(app, ctx):
         port = data.get("port")
         if not isinstance(port, str) or not port.strip() or "\0" in port:
             return _invalid("Choose a scanner port.")
+        if data.get("action") != "close" and (refused := gate_api.refusal()):
+            return refused
         if links is None:
             return _unavailable()
         if data.get("action") == "close":
@@ -203,6 +205,8 @@ def register(app, ctx):
     @ctx.requires_csrf
     @_body
     def scanners_control(data, node_id):
+        if data.get("action") != "stop" and (refused := gate_api.refusal()):
+            return refused
         if links is None:
             return _unavailable()
         return _result(controls.request_control(
@@ -241,6 +245,8 @@ def register(app, ctx):
         action = data.get("action")
         if action not in ("start", "stop"):
             return _invalid("Choose start or stop.")
+        if action == "start" and (refused := gate_api.refusal()):
+            return refused
         if load_registry() is None:
             return _unavailable()
         run = ctx.service("scanners")

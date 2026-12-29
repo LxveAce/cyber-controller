@@ -150,6 +150,8 @@ def register(app, ctx):
         on = _body().get("on")
         if type(on) is not bool:
             _fail(400, "Choose whether to record.")
+        if on and (refused := gate_api.refusal()):
+            return refused
         return service().capture(on)
 
     @app.route("/api/aircraft/captures")

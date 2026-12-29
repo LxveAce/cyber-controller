@@ -311,7 +311,7 @@ def enforce(ui: str | None) -> bool:
         locked = pk.lockout_status()
         if locked["locked"]:
             _REFUSED = ("Locked after too many failed attempts. Try again in "
-                        f"{_as_time(locked['remaining_secs'])}."
+                        f"{as_time(locked['remaining_secs'])}."
                         + (" A recovery code is taken then too." if pk.has_recovery() else ""))
         audit_trail.note("access_gate_refused",
                          {"why": "locked" if locked["locked"] else "not unlocked"})
@@ -448,7 +448,7 @@ def _finish_the_policy(policy: str, typed: Optional[str], *, without_code: bool 
                       "opens the encrypted vault now."), file=sys.stderr)
 
 
-def _as_time(seconds: int) -> str:
+def as_time(seconds: int) -> str:
     if seconds < 90:
         return f"{seconds} seconds"
     return f"{round(seconds / 60)} minutes"

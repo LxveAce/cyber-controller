@@ -8,7 +8,16 @@ from flask_socketio import SocketIO
 from socketio import Manager
 
 from src.core.lifecycle import CallbackScope
-from src.ui.web.door import Ends, Farewell, Handshake, SetupOver, SignedIn, Undeclared, describe
+from src.ui.web.door import (
+    EVENTS_GO_ON,
+    Ends,
+    Farewell,
+    Handshake,
+    SetupOver,
+    SignedIn,
+    Undeclared,
+    describe,
+)
 
 TAKEN = "taken"
 # Newer Socket.IO calls a page connected only after its connect handler returns.
@@ -19,15 +28,20 @@ HANDSHAKE_WAIT = 5.0
 class Sockets(SocketIO):
     """A broadcast is for accepted pages, even while other handshakes run."""
 
-    def __init__(self, app, *, signed_in: Callable[[], bool], running: CallbackScope, **options):
+    def __init__(self, app, *, signed_in: Callable[[], bool], running: CallbackScope,
+                 shut: Callable, **options):
+        """*shut* gives why the older pages start nothing now, or None (``gate_api.shut``)."""
         self._signed_in = signed_in
+        self._shut = shut
         self._running = running
         self._finished = False
         self.declared: dict[str, SignedIn | Ends | Handshake | Farewell] = {}
         self._registered = {}
         super().__init__(app, **options)
 
-    def on(self, message, access=None, namespace=None, *, lapsed=None, admits=None):
+    def on(self, message, access=None, namespace=None, *, lapsed=None, admits=None, shut=None):
+        """*shut* tells the page, in the words it is given, why a signed-in event did nothing. An
+        event with none stands in ``EVENTS_GO_ON``."""
         def register(handler):
             if self._finished:
                 raise SetupOver(f"event {message}")
@@ -47,8 +61,13 @@ class Sockets(SocketIO):
                 refuse("must pair connect with Handshake().")
             if (message == "disconnect") != isinstance(access, Farewell):
                 refuse("must pair disconnect with Farewell().")
-            if not isinstance(access, SignedIn) and (lapsed is not None or admits is not None):
-                refuse("can use lapsed or admits only with SignedIn().")
+            if not isinstance(access, SignedIn) and any(
+                    given is not None for given in (lapsed, admits, shut)):
+                refuse("can use lapsed or admits or shut only with SignedIn().")
+            if isinstance(access, SignedIn) and (shut is None) != bool(
+                    EVENTS_GO_ON.get(message, "").strip()):
+                refuse("needs either shut=, which tells the page why nothing was started while the "
+                       "access gate is locked, or a reason in EVENTS_GO_ON in door.py.")
 
             @functools.wraps(handler)
             def checked(*args):
@@ -56,6 +75,8 @@ class Sockets(SocketIO):
                 given = {"stopped": admits()} if admits is not None else {}
                 if not self._signed_in():
                     return lapsed
+                if shut is not None and (closed := self._shut()) is not None:
+                    return shut(closed.says())
                 return handler(*args, **given)
 
             inner = checked if isinstance(access, SignedIn) else handler

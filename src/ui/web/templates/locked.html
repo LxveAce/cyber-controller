@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Locked - Cyber Controller</title>
+  <meta name="csrf-token" content="{{ csrf_token }}">
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='reform.css') }}">
+  <script nonce="{{ csp_nonce }}">window.CSRF_TOKEN = {{ csrf_token|tojson }};</script>
+  <style>.locked{height:100%;overflow:auto;padding:24px;max-width:720px;margin:0 auto}.locked p{margin:10px 0}</style>
+</head>
+<body>
+<main class="locked">
+  <h1>Cyber Controller is locked</h1>
+  <p>{{ closed.says(True) }}</p>
+  <p>
+    <button class="btn stop-all" type="button" id="stop-all" aria-controls="stop-all-panel">STOP ALL</button>
+    <a class="btn" href="">Try again</a>
+    {% if workspace_served %}<a class="btn" href="/work/devices/inventory">Open the workspace</a>{% endif %}
+  </p>
+  <p>Boards may still be transmitting. A write does not confirm a stop.</p>
+  <section class="stop-result" id="stop-all-panel" aria-labelledby="stop-all-title" hidden>
+    <div class="stop-result-head">
+      <h2 id="stop-all-title">STOP ALL</h2>
+      <button class="btn sm" type="button" id="stop-all-hide">Hide</button>
+    </div>
+    <span class="visually-hidden" id="stop-all-status" role="status"></span>
+    <div id="stop-all-presses"></div>
+  </section>
+</main>
+<script nonce="{{ csp_nonce }}" src="{{ url_for('static', filename='stop_all.js') }}"></script>
+</body>
+</html>

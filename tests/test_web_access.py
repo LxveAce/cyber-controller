@@ -115,6 +115,9 @@ def _check(server, rows):
                 f"{name} is registered while the host shell is off, recorded {row.there!r}. {UPDATE}")
             who = row.who.partition(":")[0].partition(";")[0].removesuffix(", and again for each push")
             assert who == found.who, f"{name} now {found.who}, recorded {row.who}. {UPDATE}"
+            assert row.locked_gate == found.locked_gate, (
+                f"{name} while the gate is locked now {found.locked_gate!r}, recorded "
+                f"{row.locked_gate!r}. {UPDATE}")
             continue
         closing = _goes_on(app, found)
         if row is None:
@@ -125,7 +128,8 @@ def _check(server, rows):
             additions.append(name)
             warnings.warn(f"New protected route: {found}", stacklevel=2)
             continue
-        wanted = Seen(row.methods, row.rule, row.endpoint, row.who.partition(":")[0], row.token)
+        wanted = Seen(row.methods, row.rule, row.endpoint, row.who.partition(":")[0], row.token,
+                      row.locked_gate)
         assert found == wanted, f"{name} now {found}, recorded {wanted}. {UPDATE}"
         if row.endpoint == "api_flash":
             # Automatic drive selection needs a local request even with no drive in the body.
@@ -235,7 +239,7 @@ def test_new_handlers(plant, failure, monkeypatch):
     def register(app, sockets):
         ctx = app.extensions["cc_field"]
         if plant == "event":
-            sockets.on("extra", SignedIn())(_unexpected)
+            sockets.on("extra", SignedIn(), shut=_unexpected)(_unexpected)
         elif plant == "namespace":
             class Side(Namespace):
                 on_extra = _unexpected
@@ -281,7 +285,7 @@ def test_bad_record(tmp_path):
     path = tmp_path / RECORD.name
     for lines, message in (
         ([header, first, first], "duplicate GET /"),
-        ([header, first.rsplit("\t", 1)[0]], "expected 11 cells, got 10"),
+        ([header, first.rsplit("\t", 1)[0]], "expected 12 cells, got 11"),
         ([header, second, first], "out of order GET /"),
         ([header.replace("rule", "path")], "expected columns"),
     ):
@@ -300,6 +304,8 @@ def test_emptied_cells_and_missing_rows(server):
     for column, rule, message in (
         ("who", "/", "GET / now"),
         ("token", "/api/command", "POST /api/command now"),
+        ("locked_gate", "/api/command", "POST /api/command now"),
+        ("locked_gate", "send_command", "send_command while the gate is locked now 'goes on"),
         ("place", "/api/gate/drives", "place has 130"),
         ("gate", "/api/activity-log/clear", "gate has 16"),
         ("limiter", "/api/command", "limiter has 38"),

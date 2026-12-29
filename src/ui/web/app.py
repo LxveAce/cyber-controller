@@ -123,7 +123,16 @@ from src.ui.web import (
     update_install_api,
 )
 from src.ui.web.body_wait import limit_body_wait
-from src.ui.web.door import Ends, Farewell, Handshake, Made, SignedIn, WebApp
+from src.ui.web.door import (
+    OLD_PAGES,
+    WHILE_SHUT,
+    Ends,
+    Farewell,
+    Handshake,
+    Made,
+    SignedIn,
+    WebApp,
+)
 from src.ui.web.json_body import NestedTooDeep
 from src.ui.web.sockets import Sockets
 
@@ -305,6 +314,8 @@ def create_app(
         __name__,
         template_folder=str(_TEMPLATE_DIR),
         static_folder=str(_STATIC_DIR),
+        while_shut=WHILE_SHUT,
+        old_pages=OLD_PAGES,
     )
     app.json = NestedTooDeep(app)
     callbacks = lifecycle if lifecycle is not None else CallbackScope()
@@ -369,6 +380,7 @@ def create_app(
     # Keep the origin list explicit. Never allow a wildcard.
     origins = allowed_origins if allowed_origins is not None else []
     socketio = Sockets(app, signed_in=lambda: _socket_authed(), running=callbacks,
+                       shut=gate_api.shut,
                        async_mode="threading", cors_allowed_origins=origins)
     profiles = _load_profiles()
     # The workspace judges a flash by the row of the same profiles, for the build it names.
@@ -527,6 +539,22 @@ def create_app(
                       " before, or sign in at this computer.")
         return words + "\n"
 
+    def _shut_answer() -> Response | None:
+        """The door's answer in place of this request's view while the access gate is locked,
+        or None to let it through."""
+        if request.endpoint not in OLD_PAGES:
+            return gate_api.refusal(shown=request.method in ("GET", "HEAD", "OPTIONS"))
+        closed = gate_api.shut()
+        if closed is None:
+            return None
+        from src.ui.web.workspace.kit import development
+
+        _ensure_csrf()
+        return Response(
+            render_template("locked.html", closed=closed,
+                            workspace_served=development.served(app.config)),
+            423, {"Retry-After": str(closed.wait), "Cache-Control": "no-store"})
+
     def requires_auth(f):
         @functools.wraps(f)
         def decorated(*args, **kwargs):
@@ -567,7 +595,9 @@ def create_app(
                 session["csrf"] = new_csrf_token()
                 session["cred_gen"] = login_generation
                 _audit("web_auth_ok", user=auth.username)
-                return f(*args, **kwargs)
+                # The hook below let this request by with no sign-in to judge.
+                shut = _shut_answer() if hasattr(request_ctx, "_cc_unjudged") else None
+                return f(*args, **kwargs) if shut is None else shut
             # A mistyped username could be a password. Record only a known name.
             named = bool(auth) and hmac.compare_digest(
                 (auth.username or "").encode("utf-8"), creds.username.encode("utf-8"))
@@ -3402,6 +3432,20 @@ def create_app(
 
     providers.mount(app, field_ctx)
 
+    # After the workspace's hooks, which answer an old address with the workspace. The workspace
+    # judges its own addresses by role.
+    @app.before_request
+    def _judge_while_shut():
+        # What goes on is let by before the session is read, so a shipped file's answer does not
+        # vary by it.
+        if (request.url_rule is None or request.blueprint == "workspace"
+                or app.while_shut(request.endpoint) is not None):
+            return None
+        if not (session.get("authenticated") and _session_generation_ok()):
+            request_ctx._cc_unjudged = True
+            return None
+        return _shut_answer()
+
     @app.route("/api/gps")
     @requires_auth
     def api_gps():
@@ -4000,6 +4044,8 @@ def create_app(
         data = _json_body()
         port = str(data.get("port", ""))
         command = str(data.get("command", ""))
+        if not safety.ends_something(command) and (refused := gate_api.refusal()):
+            return refused
 
         if not port or not command:
             return jsonify({"error": "port and command are required"}), 400
@@ -4247,6 +4293,8 @@ def create_app(
         data = _json_body()
         command = str(data.get("command", ""))
         ports = data.get("ports")
+        if not safety.ends_something(command) and (refused := gate_api.refusal()):
+            return refused
 
         if not command:
             return jsonify({"error": "command is required"}), 400
@@ -4974,6 +5022,8 @@ def create_app(
         data = _json_body()
         name = str(data.get("name", ""))
         enabled = data.get("enabled") is True
+        if enabled and (refused := gate_api.refusal()):
+            return refused
         rule = next((r for r in auto_router.list_rules() if r.name == name), None)
         if rule is None:
             return jsonify({"error": f"Unknown rule: {name}"}), 404
@@ -5308,6 +5358,9 @@ def create_app(
             feedback("[Rate limited]")
             return
         command = str(data.get("command", ""))
+        if not safety.ends_something(command) and (closed := gate_api.shut()):
+            feedback(f"[{closed.says()}]")
+            return
         # Writing an empty command still sends a line terminator to the board.
         if not command:
             feedback("[Empty command ignored]")
@@ -5570,7 +5623,14 @@ def create_app(
                 if sid not in _host_shells:
                     socketio.emit("host_shell_status", {"open": False}, to=sid)
 
-        @socketio.on("host_shell_open", SignedIn())
+        def _no_shell_while_shut(words: str) -> None:
+            emit("host_shell_output", {"text": f"[{words}]\r\n"})
+
+        def _none_opened_while_shut(words: str) -> None:
+            _no_shell_while_shut(words)
+            _say_shut(request.sid)
+
+        @socketio.on("host_shell_open", SignedIn(), shut=_none_opened_while_shut)
         def on_host_shell_open(_data=None) -> None:
             if not gate_api.made_here(bool(trusted_proxy_ips)):
                 refused = gate_api.only_here("The host shell opens", bool(trusted_proxy_ips))
@@ -5594,7 +5654,7 @@ def create_app(
             if _start_host_shell(sid) != "open":
                 _say_shut(sid)
 
-        @socketio.on("host_shell_input", SignedIn())
+        @socketio.on("host_shell_input", SignedIn(), shut=_no_shell_while_shut)
         def on_host_shell_input(data=None) -> None:
             if not cmd_limiter.allow(_client_ip()):
                 emit("host_shell_output", {"text": "[rate limited]\r\n"})

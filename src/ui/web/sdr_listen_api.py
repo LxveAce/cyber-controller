@@ -200,6 +200,8 @@ def register(app, ctx):
         """Omitting record preserves the older command to finish whichever take is current."""
         data = _body("on", "acknowledged", "record")
         on = codec.boolean(data.get("on"))
+        if on and (refused := gate_api.refusal()):
+            return refused
         service = listener()
         # Finishing a recording is a stop and never waits on the notice.
         if on and data.get("acknowledged") is not True:

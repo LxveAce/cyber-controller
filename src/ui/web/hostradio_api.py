@@ -177,6 +177,8 @@ def register(app, ctx):
         action = gate_api.sent("action").get("action")
         if action not in ("on", "off"):
             return _invalid("Choose on or off for host Bluetooth.")
+        if action == "on" and (refused := gate_api.refusal()):
+            return refused
         ble = ctx.service("host_ble")
         if ble is None:
             return unavailable
@@ -192,6 +194,8 @@ def register(app, ctx):
     def hostradio_deepscan():
         gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "Deep scan is controlled")
         data = gate_api.sent("action", "plan", "adapter")
+        if data.get("action") != "stop" and (refused := gate_api.refusal()):
+            return refused
         deep = ctx.service("deepscan")
         if deep is None:
             return unavailable

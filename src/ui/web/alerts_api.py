@@ -18,7 +18,7 @@ from src.core.alerts.categories import load_categories
 from src.core.alerts.evidence_log import CSV_HEAD, export_line
 from src.core.field import files
 from src.core.field.alert import Alert
-from src.ui.web import incident_workspace_api
+from src.ui.web import gate_api, incident_workspace_api
 
 MAX_WAV = 2 * 1024 * 1024
 PERSONAL_LISTS = {"watch": ("My alerts", 8, 32), "skip": ("Silenced", 32, 64)}
@@ -435,6 +435,8 @@ def register(app, ctx):
     def alerts_finder_command():
         data = _body()
         action = data.get("action")
+        if action != "stop" and (refused := gate_api.refusal()):
+            return refused
         finder = service("finder")
         if action == "start":
             key = data.get("key")
@@ -446,6 +448,9 @@ def register(app, ctx):
                 return finder.start(key)
         if action == "stop":
             finder.stop()
+            if gate_api.shut() is not None:
+                # What it read holds the device's name and address.
+                return {"ok": True}
         elif action == "reset":
             finder.reset_peak()
         elif action == "trim" and type(data.get("amount")) is int and abs(data["amount"]) <= 20:

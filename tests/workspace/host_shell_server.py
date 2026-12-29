@@ -23,7 +23,7 @@ class Quiet(WSGIRequestHandler):
 
 
 def names_its_socket(_app, sockets):
-    @sockets.on("which_socket", SignedIn())
+    @sockets.on("which_socket", SignedIn(), shut=lambda words: None)
     def which_socket():
         return request.sid
 

@@ -1147,7 +1147,7 @@ def test_json_rows_reach_the_local_check_and_stop_before_work(
         from tests.support.web_app import added
 
         def register(app, sockets):
-            @sockets.on("example", SignedIn())
+            @sockets.on("example", SignedIn(), shut=pytest.fail)
             def example(data):
                 gate_api.asked_here(True, False)
                 pytest.fail("the stand-in did not stop the handler")

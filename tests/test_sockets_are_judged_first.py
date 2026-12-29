@@ -42,7 +42,7 @@ def web(monkeypatch):
     monkeypatch.setattr(devices, "scan_ports", lambda: [])
 
     def register(app, sockets):
-        @sockets.on("announce", SignedIn())
+        @sockets.on("announce", SignedIn(), shut=pytest.fail)
         def announce():
             flask_socketio.emit("notice", {}, broadcast=True)
             flask_socketio.send("second", broadcast=True)

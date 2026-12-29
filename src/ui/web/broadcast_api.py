@@ -37,7 +37,7 @@ from src.core.broadcast import (
 )
 from src.core.device_manager import Origin, SendRefused, as_shown, gates_refusal
 from src.core.stop_order import StopOrder
-from src.ui.web import field_wiring
+from src.ui.web import field_wiring, gate_api
 
 log = logging.getLogger(__name__)
 
@@ -405,6 +405,8 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
         data = body()
         # STOP ALL must remain available even when the rate limit is exhausted.
         stop = data.get("verb") == BroadcastVerb.STOP_ALL.value
+        if not stop and (refused := gate_api.refusal()):
+            return refused
         if not stop and limited():
             return jsonify({"error": "rate limited"}), 429
         # Only the global STOP ALL, which names no board, stops this app's own work. A stop of
