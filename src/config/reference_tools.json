@@ -81,7 +81,7 @@
       "bundled": false,
       "priority": 1,
       "note": null,
-      "limit": "The user installs it. The app only loads it, and never ships or fetches it."
+      "limit": "The user installs it, and the app only loads it. Never ship or fetch it. Its licence forbids redistribution, and use in other software, without special permission. The free licence covers five copies, computers and users. Copies used only with Nmap, Wireshark or Microsoft Defender for Identity do not count toward that, but copies used with this app do."
     },
     {
       "name": "libpcap and tcpdump",
@@ -257,8 +257,8 @@
       "does": "Wi-Fi capture and key recovery, with airodump-ng and airdecap-ng.",
       "area": "wireless",
       "url": "https://github.com/aircrack-ng/aircrack-ng",
-      "licence": "GPL-2.0",
-      "licence_from": "LICENSE",
+      "licence": "GPL-2.0+ with an OpenSSL exception",
+      "licence_from": "LICENSE and file headers",
       "licence_url": "https://raw.githubusercontent.com/aircrack-ng/aircrack-ng/master/LICENSE",
       "licence_read": true,
       "use": [
@@ -469,7 +469,7 @@
       "area": "wireless",
       "url": "https://github.com/virtualabs/btlejack",
       "licence": "MIT",
-      "licence_from": "licence file",
+      "licence_from": "LICENSE",
       "licence_url": null,
       "licence_read": true,
       "use": [
@@ -520,7 +520,7 @@
       "area": "wireless",
       "url": "https://github.com/projectdiscovery/naabu",
       "licence": "MIT",
-      "licence_from": "licence file",
+      "licence_from": "LICENSE.md",
       "licence_url": null,
       "licence_read": true,
       "use": [
@@ -538,7 +538,7 @@
       "area": "wireless",
       "url": "https://github.com/zmap/zmap",
       "licence": "Apache-2.0",
-      "licence_from": "licence file",
+      "licence_from": "LICENSE",
       "licence_url": null,
       "licence_read": true,
       "use": [
@@ -616,7 +616,7 @@
       ],
       "bundled": false,
       "priority": 1,
-      "note": "The app already runs them.",
+      "note": "The app already runs rtl_power and rtl_fm.",
       "limit": null
     },
     {
@@ -1061,16 +1061,16 @@
       "bundled": false,
       "priority": 3,
       "note": null,
-      "limit": "Only run it or match it."
+      "limit": "Its licence forbids use in any system that has among its functions the ability to purposefully harm people, and any use, direct or indirect, in making a training dataset for artificial intelligence. Only run it or match it, and take no code from it."
     },
     {
       "name": "esptool",
       "does": "ESP flashing.",
       "area": "devices",
       "url": "https://github.com/espressif/esptool",
-      "licence": "GPL-2.0",
-      "licence_from": "LICENSE",
-      "licence_url": "https://github.com/espressif/esptool",
+      "licence": "GPL-2.0+",
+      "licence_from": "LICENSE and pyproject.toml",
+      "licence_url": "https://raw.githubusercontent.com/espressif/esptool/v5.6.0/LICENSE",
       "licence_read": true,
       "use": [
         "run"
@@ -1190,7 +1190,7 @@
       "area": "devices",
       "url": "https://github.com/raspberrypi/rpi-imager",
       "licence": "Apache-2.0",
-      "licence_from": "licence file",
+      "licence_from": "license.txt",
       "licence_url": null,
       "licence_read": true,
       "use": [
@@ -1199,7 +1199,7 @@
       ],
       "bundled": false,
       "priority": 2,
-      "note": "A write should be followed by a verify, as it does.",
+      "note": "A write should be followed by a verify, as it does. Take only its own code, because the libraries it uses have other licences.",
       "limit": null
     },
     {
@@ -1208,7 +1208,7 @@
       "area": "devices",
       "url": "https://github.com/balena-io/etcher",
       "licence": "Apache-2.0",
-      "licence_from": "licence file",
+      "licence_from": "LICENSE",
       "licence_url": null,
       "licence_read": true,
       "use": [
@@ -1277,7 +1277,7 @@
       "area": "devices",
       "url": "https://github.com/pyserial/pyserial",
       "licence": "BSD-3",
-      "licence_from": "licence file",
+      "licence_from": "LICENSE.txt",
       "licence_url": null,
       "licence_read": true,
       "use": [
@@ -1486,7 +1486,7 @@
       ],
       "bundled": false,
       "priority": 1,
-      "note": "The app already runs it.",
+      "note": "The app connects to the user's own running service. It does not start it.",
       "limit": null
     },
     {
@@ -1495,8 +1495,8 @@
       "area": "survey",
       "url": "https://github.com/maplibre/maplibre-gl-js",
       "licence": "BSD-3",
-      "licence_from": "licence file",
-      "licence_url": "https://github.com/maplibre/maplibre-gl-js",
+      "licence_from": "LICENSE.txt",
+      "licence_url": "https://raw.githubusercontent.com/maplibre/maplibre-gl-js/v6.22.0/LICENSE.txt",
       "licence_read": true,
       "use": [
         "code"
@@ -1512,8 +1512,8 @@
       "area": "survey",
       "url": "https://github.com/protomaps/PMTiles",
       "licence": "BSD-3",
-      "licence_from": "licence file",
-      "licence_url": "https://github.com/protomaps/PMTiles",
+      "licence_from": "LICENSE",
+      "licence_url": "https://raw.githubusercontent.com/protomaps/PMTiles/main/LICENSE",
       "licence_read": true,
       "use": [
         "code"

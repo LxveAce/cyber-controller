@@ -53,7 +53,17 @@ class ReferenceList:
     tools: tuple[ListedTool, ...]
 
     def index(self) -> ReferenceIndex:
-        return ReferenceIndex(tool.entry for tool in self.tools)
+        return _ListIndex(self.tools)
+
+
+class _ListIndex(ReferenceIndex):
+    """Finds a tool by its licence too, which an entry holds only as a link."""
+
+    def __init__(self, tools: tuple[ListedTool, ...]) -> None:
+        super().__init__(tool.entry for tool in tools)
+        self._rows = tuple(
+            (entry, f"{text} {tool.licence.casefold()}")
+            for (entry, text), tool in zip(self._rows, tools, strict=True))
 
 
 def _once(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -118,6 +128,8 @@ def _tool(value: Any, position: int, read_on: date, areas: set[str]) -> ListedTo
         for field in ("licence_read", "licence_url"):
             if not row[field]:
                 raise BadList(f"{where}: a bundled tool needs {field}")
+        if row["licence_url"] == row["url"]:
+            raise BadList(f"{where}: licence_url must open the licence of a bundled tool")
 
     licence_url = row["licence_url"]
     if licence_url is None and row["licence_read"]:
