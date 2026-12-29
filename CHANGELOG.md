@@ -94,6 +94,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - When you stop a drive, the recording counts missing board rows and warns if a row was still being saved.
 - Drive alerts now use the Bluetooth maker number reported by a board. For example, maker 76 rules out a Flock alert for a device named Flock-ABCDEF. An incomplete name no longer triggers a watched-name match on its first 64 characters.
 - Settings saves the choices you change and lets you confirm the values shown for damaged settings. Older files keep their switches. Other values that match a past default now follow the current default, including a flash speed of 921600, which becomes Auto.
+- The older Flash page asks before it overwrites a board, following your Safety settings, and it, the Firmware tab and the flash queue name the write mode a profile chooses and flash in that mode.
 
 ### Fixed
 
@@ -242,6 +243,8 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - When a write keeps the desktop window open, the workspace shows what is running and what each close choice does. File > Quit works on every desktop page. In the workspace, Ctrl+Q does nothing while a text field, a list or the terminal has the focus.
 - Ending work to close the app cuts only the writes the question showed. A write that began after it goes on to its end, for up to 15 minutes, before the app exits.
 - On the older pages, the question about ending work is asked again when that work changes, and its buttons stay in reach below a long list.
+- In Devices > Firmware > Jobs, hidden write choices no longer reach menus, a start's result stays when the page updates during its review, and the flash-size note names only full writes of separate files. The dock drops its readings as soon as a status read is refused.
+- Fixed timing-sensitive tests for alert delivery, report redaction and process startup.
 
 ### Removed
 
