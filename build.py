@@ -313,9 +313,9 @@ def _assemble_command(onedir: bool, *, available=_module_available,
     if assets_dir.is_dir():
         cmd.extend(["--add-data", f"{assets_dir}{sep}assets"])
 
-    # In-app Help documents resolved through resource_path.
-    licence = _ROOT / "LICENSE"
-    cmd.extend(["--add-data", f"{licence}{sep}."])
+    for notice in ("LICENSE", "CREDITS.md", "DISCLAIMER.md"):
+        cmd.extend(["--add-data", f"{_ROOT / notice}{sep}."])
+
     howto = _ROOT / "docs" / "HOWTO.md"
     if howto.is_file():
         cmd.extend(["--add-data", f"{howto}{sep}docs"])

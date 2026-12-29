@@ -473,10 +473,20 @@ def test_build_hands_the_assembled_command_to_pyinstaller(build_script, monkeypa
 
 
 @pytest.mark.parametrize("system", ["Windows", "Linux", "Darwin"])
+def test_one_file_build_includes_the_licence_and_notices_at_the_root(
+        build_script, monkeypatch, system):
+    cmd = assemble(build_script, monkeypatch, system)
+    sep = ";" if system == "Windows" else ":"
+    data = values_after(cmd, "--add-data")
+    for name in ("LICENSE", "CREDITS.md", "DISCLAIMER.md"):
+        assert (ROOT / name).is_file()
+        assert data.count(f"{ROOT / name}{sep}.") == 1
+
+
+@pytest.mark.parametrize("system", ["Windows", "Linux", "Darwin"])
 def test_workspace_assets_keep_their_package_paths(build_script, monkeypatch, system):
     cmd = assemble(build_script, monkeypatch, system)
     sep = ";" if system == "Windows" else ":"
-    assert f"{ROOT / 'LICENSE'}{sep}." in values_after(cmd, "--add-data")
     found = [item.rsplit(sep, 1) for item in values_after(cmd, "--add-data")
              if "src/ui/web/workspace" in item.replace(chr(92), "/")]
     expected = [[str(path), path.parent.relative_to(ROOT).as_posix()]
