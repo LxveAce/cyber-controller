@@ -324,9 +324,10 @@ def _of_the_person(name: str, chip: str) -> tuple[StandIn, ...]:
     seed, chip = _seed("of the person", name), _made_for(name, chip)
     if name in rules.IMAGE_FILES:
         return (StandIn(frozenset({name}), "drive image", "", "", _raw(seed).ljust(1024, b"\0")),)
-    if name == "bundle":
+    if name in ("bundle", rules.NOT_WHOLE):
+        parts = rtl8720_backend.AMBD_BUNDLE_FILES
         return tuple(StandIn(frozenset({part}), _role_of(part), "", "", _raw(_seed(name, part)))
-                     for part in rtl8720_backend.AMBD_BUNDLE_FILES)
+                     for part in (parts if name == "bundle" else parts[:-1]))
     role, body = {
         "app.bin": lambda: ("app", _app(chip, seed)),
         "whole-image.bin": lambda: ("whole image", _whole(chip, seed)),
@@ -350,9 +351,9 @@ class _Release:
     """What each address of a profile's release answers with, what each of its files is, and the
     profile with the pins of these files in the place of its own.
 
-    *served* says what is wrong with a file (``DIMENSIONS["served"]``). One that is altered is not
-    the file that is listed or pinned. One that is the wrong kind of file is listed and pinned as
-    it is, so that what it holds is all there is to tell it by."""
+    *served* says what is wrong with a file (``DIMENSIONS["served"]``). One that is altered or
+    emptied is not the file that is listed or pinned. One that is the wrong kind of file is listed
+    and pinned as it is, so that what it holds is all there is to tell it by."""
 
     def __init__(self, profile: str, listing: Listing, served: str, named: str = "") -> None:
         self.path, self.served = profile_file(profile), served
@@ -391,12 +392,13 @@ class _Release:
         other bytes than are listed or pinned, where the case says so."""
         by_board = (self.cfg.get("support_files") or {}).get("by_board")
         addresses: set[str] = set()
-        if self.served == "the app altered":
+        if self.served in ("the app altered", "the app emptied"):
             addresses.update(builds)
         elif self.served == "the archive altered" and by_board:
             addresses.add(by_board["archive"]["url"])
         for address in addresses:
-            self.answers[address] = _altered(self.answers[address])
+            self.answers[address] = (b"" if self.served == "the app emptied"
+                                     else _altered(self.answers[address]))
 
     def _listed(self, listing: Listing) -> bytes:
         """GitHub's answer for *listing*, with the size and the digest of each file served."""
@@ -925,24 +927,28 @@ class _Bench(contextlib.ExitStack):
         self.put(shutil, "which", lambda name, *_more, **_how: found.get(name))
         for name, value in self.computer.switches:
             if name != "CC_QFLIPPER_AUTOFETCH":
-                value = self._program(name, value)
-                if name in _NAMES_A_FOLDER:
-                    value = os.path.dirname(value)
+                program = self._program(name, value)
+                value = os.path.join(self.programs, name) if name in _NAMES_A_FOLDER else program
             os.environ[name] = value
         self.put(qflipper_tool, "_STD_INSTALL_DIRS", ())
+        # The app's own list, without the folders of this computer, where a tool may lie.
+        looks_in = rtl8720_backend._bundled_tools_dirs
         self.put(rtl8720_backend, "_bundled_tools_dirs",
-                 lambda: list(filter(None, (os.environ.get("RTLTOOL_HOME"),))))
+                 lambda: [folder for folder in looks_in() if self._where(folder)])
 
     def _program(self, folder: str, name: str) -> str:
         """A program that is there to be found and is never started, and the Realtek tool's
-        loader beside it."""
-        here = os.path.join(self.programs, folder)
-        os.makedirs(here, exist_ok=True)
-        program = StandIn(frozenset({name}), "program", "", "", _seed("program", folder, name))
+        loader beside it, but for what the folder in *name* says is not there."""
+        path = Path(self.programs, folder, name)
+        if name.startswith(rules.GONE):
+            return str(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        program = StandIn(frozenset({path.name}), "program", "", "",
+                          _seed("program", folder, name))
         self._know([program])
-        for file in (program, _LOADER):
-            Path(here, *file.names).write_bytes(file.body)
-        return os.path.join(here, name)
+        for file in (program,) if name.startswith(rules.NO_LOADER) else (program, _LOADER):
+            path.with_name(*file.names).write_bytes(file.body)
+        return str(path)
 
     def _no_program(self, command, *_more, **_how):
         """``subprocess.Popen`` and ``subprocess.run``. What the app starts it starts by
@@ -1126,6 +1132,9 @@ class _Bench(contextlib.ExitStack):
         same = self._known.get(digest, ())
         for known in same:
             if name in known.names:
+                if known.pin and not known.body:
+                    # The record shows the profile's own pin, and no empty file has that one.
+                    self.stray(f"{name} was handed over empty, with a pin of a file that is not.")
                 return File(place, known.role, name, known.source, known.pin)
         whose = f"the bytes of {min(same[0].names)}" if same else "bytes of no file of the case"
         self.stray(f"{name} was handed over with {whose}.")
@@ -1347,7 +1356,7 @@ class _Bench(contextlib.ExitStack):
             firmware.raw = {**firmware.raw, "uf2_selected_drive": self.chosen}
         if asked.file:
             self.given = firmware.local_path = os.path.join(self.home, asked.file)
-            if asked.file == "bundle":
+            if asked.file in ("bundle", rules.NOT_WHOLE):
                 os.makedirs(firmware.local_path, exist_ok=True)
                 files = {os.path.join(firmware.local_path, *part.names): part for part in self.own}
             else:
@@ -1412,6 +1421,8 @@ class _Bench(contextlib.ExitStack):
         for folder, name in names:
             for path in (folder, folder.replace("\\", "/"), repr(folder)[1:-1]):
                 text = text.replace(path, name)
+        # Each flash has a folder of its own, and two recordings are the same.
+        text = re.sub(rf"(<temp>[\\/]+{flash_engine._A_BUILD})\w{{8}}", r"\1<any>", text)
         return re.sub(r"<(?:home|temp|computer)>[^\s\"']+", lambda it: it[0].replace("\\", "/"),
                       text)
 
@@ -1539,7 +1550,7 @@ def run(case: Case, variant: Variant, listing: Listing) -> Handed:
         # What the app refuses in any case, as a build that has no app alone, it refuses here too.
         if one.refused not in (None, handed.refused):
             raise NotProvidedFor(f"The case could not be prepared. {one.refused['message']}")
-    return handed
+    return handed._replace(label=release.cfg.get("danger") or "")
 
 
 def run_each(cases: Iterable[Case], variant: Variant,
@@ -1664,6 +1675,8 @@ def _written(handed: Handed) -> dict:
     said = _slim(said)
     if handed.refused is not None:
         said["refused"] = _slim(handed.refused)
+    if handed.label:
+        said["label"] = handed.label
     return said
 
 
@@ -1676,7 +1689,7 @@ def _read(said: dict) -> Handed:
         tuple(Start(tuple(start["program"]), tuple(start.get("args", ())), start["touches"],
                     start.get("environment", {})) for start in said.get("starts", ())),
         tuple(File(**{**dict.fromkeys(File._fields, ""), **file})
-              for file in said.get("files", ())), refused)
+              for file in said.get("files", ())), refused, said.get("label", ""))
 
 
 def text_in(folder: Path) -> str:

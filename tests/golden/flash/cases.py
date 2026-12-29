@@ -83,6 +83,7 @@ class Handed(NamedTuple):
     starts: tuple[Start, ...]
     files: tuple[File, ...]        # those of the write, in order
     refused: dict | None           # message, choose_from (names), mode, try_mode, not_read
+    label: str = ""                # the danger label of the firmware, "" for none
 
 
 class Build(NamedTuple):
@@ -112,6 +113,10 @@ WHOLE_FOR_AN_APP = "a whole image for an app"
 LIST_ONLY = "only the list answers"
 MEMBER_TWICE = "member twice"
 MEMBER_MISSING = "member missing"
+#: The folder in a switch's value: its program is not there, or is a Realtek tool with no loader.
+GONE, NO_LOADER = "gone/", "no-loader/"
+#: A person's Realtek bundle without its last file.
+NOT_WHOLE = "bundle-not-whole"
 
 #: The variables of the environment by which a person tells the app where a tool is, or lets it
 #: fetch one.
@@ -145,7 +150,7 @@ DIMENSIONS: dict[str, tuple] = {
     "uf2_drive": ("", "none", "two, none chosen", "the second of two", "one that is gone"),
     "file": ("", "app.bin", "whole-image.bin", "app-for-another-chip.bin", "raw.bin",
              "backup.bin", "backup-of-another-chip.bin", "firmware.hex", "firmware.uf2",
-             "firmware.dfu", "dfu-package.zip", "flipper-package.tgz", "bundle"),
+             "firmware.dfu", "dfu-package.zip", "flipper-package.tgz", "bundle", NOT_WHOLE),
     "place": (None, "0x210000", "drive one", "drive two"),
     "programs": ("", "adafruit-nrfutil", "nrfutil", "cc2538-bsl", "cc2538-bsl.py",
                  "hackrf_spiflash", "dfu-util", "qFlipper-cli", "qFlipper",
@@ -157,7 +162,7 @@ DIMENSIONS: dict[str, tuple] = {
     "package": ("made", "failed", "not seen gone", "ended well with no file"),
     "served": ("as listed", "the app altered", "the archive altered", "a boot file altered",
                KEPT_ALTERED, "an app for another chip", WHOLE_FOR_AN_APP, "an empty file",
-               MEMBER_TWICE, MEMBER_MISSING),
+               "the app emptied", MEMBER_TWICE, MEMBER_MISSING),
 }
 DIMENSIONS["job"] += tuple(LOCAL_IMAGES)
 DIMENSIONS["file"] += IMAGE_FILES

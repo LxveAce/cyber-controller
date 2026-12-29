@@ -26,7 +26,7 @@ from pathlib import Path
 import pytest
 
 from src.core import backup, flash_backends, flash_core, flash_engine, tool_process
-from src.core.backends import sd_backend
+from src.core.backends import rtl8720_backend, sd_backend
 from tests.golden.flash import cases as rules
 from tests.golden.flash import record
 from tests.golden.flash.cases import Board, Computer, File, Handed, Request, Start, Variant
@@ -876,7 +876,20 @@ INPUTS = {
     "no switch for the Realtek tool": (REALTEK, Computer(), _unavailable(
         "the Realtek AmebaD ImageTool")),
     "CYBERC_AMEBAD_TOOL": (REALTEK, _set("CYBERC_AMEBAD_TOOL", IMAGE_TOOL), WITH_IMAGE_TOOL),
+    "CYBERC_AMEBAD_TOOL names nothing": (
+        REALTEK, _set("CYBERC_AMEBAD_TOOL", rules.GONE + IMAGE_TOOL),
+        _unavailable("the Realtek AmebaD ImageTool")),
     "RTLTOOL_HOME": (REALTEK, _set("RTLTOOL_HOME", IMAGE_TOOL), WITH_IMAGE_TOOL),
+    "the folder realtek in RTLTOOL_HOME": (
+        REALTEK, _set("RTLTOOL_HOME", f"realtek/{IMAGE_TOOL}"), WITH_IMAGE_TOOL),
+    "a bundle with a file missing": ((REALTEK[0], Request(file=rules.NOT_WHOLE)), _found(
+        IMAGE_TOOL), _refuses(
+        "Nothing was written. AmebaD firmware bundle incomplete in <home>/bundle-not-whole: "
+        "missing ['km0_km4_image2.bin']")),
+    "a Realtek tool with no loader": (
+        REALTEK, _set("CYBERC_AMEBAD_TOOL", rules.NO_LOADER + IMAGE_TOOL), _refuses(
+            "Nothing was written. imgtool_flashloader_amebad.bin not found in <home>/bundle or "
+            "beside the tool")),
     "Windows": (UF2, Computer(platform="Windows"), _on("E:\\", "firmware", "firmware.uf2")),
     "Linux": (UF2, Computer(platform="Linux"), _on(
         "/media/someone/BOARD-ONE", "firmware", "firmware.uf2")),
@@ -982,6 +995,52 @@ def test_a_nordic_zip_without_a_manifest_never_starts_a_write(monkeypatch) -> No
     case = rules.case_of(profile, "", Board("", None), request, ALL_PROGRAMS)
     assert record.run(case, rules.STORED, rules.Listing("", ())) == _refuses(
         'Nothing was written. nrfutil takes an nRF DFU package, and "dfu-package.zip" is an archive.')
+
+
+def _realtek(profile: str, computer: Computer) -> Handed:
+    return record.run(rules.case_of(profile, "", Board("", None), Request(), computer),
+                      rules.STORED, rules.Listing("", ()))
+
+
+def test_the_folders_of_the_realtek_tool_are_the_ones_the_app_looks_in(monkeypatch,
+                                                                       tmp_path: Path) -> None:
+    """And none of this computer, where a tool may lie in the app's own folder."""
+    nothing = _unavailable("the Realtek AmebaD ImageTool")
+    (tmp_path / IMAGE_TOOL).write_bytes(b"of this computer")
+    monkeypatch.setattr(rtl8720_backend, "_bundled_tools_dirs", lambda: [str(tmp_path)])
+    assert _realtek("rtl8720", _set("RTLTOOL_HOME", IMAGE_TOOL)) == nothing
+    assert _realtek("rtl8720", Computer()) == nothing
+
+
+def test_an_empty_file_is_not_handed_over_under_the_pin_of_another() -> None:
+    with pytest.raises(record.NotProvidedFor, match="was handed over empty, with a pin"):
+        _realtek("rtl8720", _found(IMAGE_TOOL)._replace(served="an empty file"))
+
+
+def test_an_emptied_download_does_not_have_its_pin() -> None:
+    handed = _realtek("rtl8720", _found(IMAGE_TOOL)._replace(served="the app emptied"))
+    altered = _realtek("rtl8720", _found(IMAGE_TOOL)._replace(served="the app altered"))
+    assert not handed.starts and handed.refused == altered.refused
+
+
+def test_the_folder_of_one_flash_has_the_same_name_in_every_record(tmp_path: Path) -> None:
+    short = json.loads(record.profile_file("rtl8720").read_text(encoding="utf-8"))
+    files = short["resolver_params"]["assets"]
+    files[:] = [file for file in files if file["name"] != "km0_km4_image2.bin"]
+    made = tmp_path / "rtl8720.json"
+    made.write_text(json.dumps(short), encoding="utf-8")
+    assert _realtek(made.as_posix(), _found(IMAGE_TOOL)) == _refuses(
+        "Nothing was written. AmebaD firmware bundle incomplete in <temp>/cc-flash-<any>: "
+        "missing ['km0_km4_image2.bin']")
+
+
+def test_a_dangerous_firmware_is_recorded_with_its_label() -> None:
+    handed = _realtek("bluejammer_bw16", _found(IMAGE_TOOL))
+    assert handed.label == "illegal-tx"
+    assert record._read(record._written(handed)) == handed
+    assert record.differences("one", handed, handed._replace(label="")) == [
+        "one: label 'illegal-tx' is now ''"]
+    assert _realtek("rtl8720", _found(IMAGE_TOOL)).label == ""
 
 
 # The command.
