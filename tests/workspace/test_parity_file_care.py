@@ -325,6 +325,29 @@ def test_occupied_name_keeps_undo_visible_but_blocked(opened, occupied):
     assert (folder / "quarantine" / (ref + ".log")).read_bytes() == data
 
 
+def test_reused_name_offers_quarantine_alongside_blocked_undo(opened):
+    invoke, store, (session, _) = opened
+    key, name = session.id, session.files[0].name
+    original = store.read_file(key, "originals", name)
+    ref = change(store, key, name, HOLD)
+    current = store.load(key)
+    other = store.add_original(key, name, b"another log")
+    store.save(replace(current, files=(*current.files, other)))
+
+    undo = selection(invoke, UNDO, name)
+    plan, _ = preview(invoke, undo)
+    assert plan["blocked"] == "The original name is occupied. Nothing will be replaced."
+    assert {c.action for c in log_choices(store, key, name)} == {HOLD, UNDO}
+    plan, body = preview(invoke, selection(invoke, HOLD, name))
+    assert plan["sha256"] == other.sha256 and plan["receipt"] != ref
+    commit(invoke, HOLD, body)
+    _, body = preview(invoke, undo)
+    commit(invoke, UNDO, body)
+    assert store.read_file(key, "originals", name) == original
+    vault = store.session_dir(key) / "quarantine"
+    assert (vault / (plan["receipt"] + ".log")).read_bytes() == b"another log"
+
+
 def test_document_selection_and_retired_recovery_refusals(opened):
     invoke, store, saved = opened
     assert invoke(LIST, revision=0).status_code == 409

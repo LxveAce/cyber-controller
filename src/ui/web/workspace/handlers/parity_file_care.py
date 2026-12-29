@@ -180,8 +180,9 @@ def _choices(store, ids, unreadable=None):
         gaps = {"originals": [], "parts": []}
         for log in sorted(held, key=lambda entry: entry.position):
             identity = log.group, log.name
-            current = listed.pop(identity, None)
+            current = listed.get(identity)
             if current and current.item == log.item:
+                del listed[identity]
                 try:
                     _read(log.path(folder), log.item.sha256)
                 except (OSError, ValueError):
