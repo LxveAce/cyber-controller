@@ -209,7 +209,7 @@ const WORDS = {
   full: "The profile chooses Full. Full requests the app and boot files where available. It may replace boot files and erase settings and user data. A missing boot chain is refused.",
 };
 
-function olderFlashPage({ asks, mode, variant = "" } = {}) {
+function olderFlashPage({ asks, mode, variant = "", answer = () => ({}) } = {}) {
   const port = el({ dataset: { board: SHOWN } }), profile = el({ dataset: { mode } });
   const byId = { "no-build": el({ content: { cloneNode: () => el() } }) };
   for (const id of ["variant-hint", "mode-hint", "flash-log", "flash-status", "flash-progress"]) byId[id] = el();
@@ -217,14 +217,17 @@ function olderFlashPage({ asks, mode, variant = "" } = {}) {
   byId["profile-select"] = el({ value: "ESP32 Marauder", selectedOptions: [profile] });
   byId["variant-select"] = el({ value: variant });
   byId["btn-flash"] = el({ textContent: "Flash", dataset: asks ? { asks: "" } : {} });
-  const page = world(byId, { "/api/variants?profile=ESP32%20Marauder": { fetched: true, variants: [] } });
+  // What the page told the person at the moment each flash left.
+  const shown = [];
+  const page = world(byId, { "/api/variants?profile=ESP32%20Marauder": { fetched: true, variants: [] },
+    "/api/flash": body => { shown.push(byId["mode-hint"].textContent); return answer(body); } });
   page.context.socket = { connected: true, on() {} };
   const html = fs.readFileSync(path.join(STATIC, "..", "templates", "flash.html"), "utf8");
   const opening = '<script nonce="{{ csp_nonce }}">';
   vm.runInContext(html.slice(html.lastIndexOf(opening) + opening.length, html.lastIndexOf("</script>")), page.context);
   const asked = [];
   page.window.confirm = text => { asked.push(text); return true; };
-  return { page, byId, port, profile, asked,
+  return { page, byId, port, profile, asked, shown,
     posts: () => page.sent.filter(({ url }) => url === "/api/flash").map(({ body }) => body) };
 }
 
@@ -297,15 +300,59 @@ test("the older Flash page names the mode of a profile the browser brought back"
 
 for (const [before, mode] of [["app", "full"], ["full", "app"]]) {
   test("the mode shown is the mode sent when the profile changed unseen to one of " + mode, async () => {
-    const { page, byId, profile, asked, posts } = olderFlashPage({ mode: before });
+    const { page, byId, profile, asked, shown, posts } = olderFlashPage({ mode: before });
     await page.onWindow.fire("pageshow");
     profile.dataset.mode = mode;
     await byId["btn-flash"].fire("click");
     assert.deepEqual(asked, []);
+    assert.deepEqual(shown, [WORDS[mode]]);
     assert.equal(byId["mode-hint"].textContent, WORDS[mode]);
     assert.deepEqual(posts().map(body => body.mode), [mode]);
   });
 }
+
+test("the older Flash page asks again for each flash", async () => {
+  const ids = ["aaaabbbb", "ccccdddd"];
+  const { page, byId, profile, asked, shown, posts } = olderFlashPage({ asks: true, mode: "full",
+    answer: body => ({ port: body.port, profile: body.profile_id, flash: ids[posts().length - 1] }) });
+  for (const [n, mode] of [[1, "full"], [2, "app"]]) {
+    profile.dataset.mode = mode;
+    await byId["btn-flash"].fire("click");
+    assert.equal(asked.length, n);
+    assert.ok(asked.at(-1).includes(WORDS[mode]), asked.at(-1));
+    assert.equal(shown.at(-1), WORDS[mode]);
+    assert.equal(posts().length, n);
+    assert.equal(byId["btn-flash"].disabled, true);
+    page.context.onFlashProgress({ port: "COM7", profile: "ESP32 Marauder", flash: ids[n - 1],
+      done: true, success: true, wrote: true, verified: true, message: "Flash complete" });
+    assert.equal(byId["flash-status"].textContent, "Flash complete");
+    assert.equal(byId["btn-flash"].disabled, false);
+  }
+  assert.deepEqual(posts().map(body => body.mode), ["full", "app"]);
+  page.window.confirm = text => { asked.push(text); return false; };
+  await byId["btn-flash"].fire("click");
+  assert.equal(asked.length, 3);
+  assert.equal(posts().length, 2);
+});
+
+test("a second press while a flash is starting or running asks and sends nothing", async () => {
+  let receipt;
+  const { byId, asked, posts } = olderFlashPage({ asks: true, mode: "full",
+    answer: () => new Promise(resolve => { receipt = resolve; }) });
+  const button = byId["btn-flash"];
+  const first = button.fire("click");
+  button.fire("click");
+  await tick();
+  assert.equal(asked.length, 1);
+  assert.equal(posts().length, 1);
+  receipt({ port: "COM7", profile: "ESP32 Marauder", flash: "aaaabbbb" });
+  await first;
+  assert.equal(byId["flash-status"].textContent, "Waiting for flash progress…");
+  button.fire("click");
+  await tick();
+  assert.equal(asked.length, 1);
+  assert.equal(posts().length, 1);
+});
 
 test("the older Flash page names the profile's mode under the profile", async () => {
   const { byId, profile } = olderFlashPage({ mode: "full" });
@@ -343,6 +390,30 @@ for (const [name, select, shown, mode] of [
     assert.ok(asked[0].includes("\n\nCOM7 · Marauder · build chosen by profile · " + shown + "\n\n"), asked[0]);
     assert.deepEqual(JSON.parse(JSON.stringify(posts.map(({ body }) => body))), [{ port: "COM7", profile_id: "Marauder", variant: "",
       ...(mode ? { mode } : {}), board: SHOWN }]);
+  });
+}
+
+for (const [first, second] of [["app", "full"], ["full", "app"]]) for (const chosen of [true, false]) {
+  test("each queued flash is sent in its own mode: " + first + " then " + second +
+      (chosen ? ", chosen" : ", the profiles' own"), async () => {
+    const row = { value: "", dataset: {} };
+    const { page, parts, handlers, posts } = queuePage(n => Promise.resolve({ ...ticket, flash: "job" + n }), row);
+    let asked;
+    page.window.confirm = text => { asked = text; return true; };
+    for (const mode of [first, second]) {
+      if (chosen) row.value = mode;
+      else row.dataset.mode = mode;
+      await parts["#fw-queue-add"].fire("click");
+    }
+    await parts["#fw-queue-run"].fire("click");
+    await tick();
+    assert.equal(posts.length, 1);
+    handlers.flash_progress({ ...ticket, flash: "job1", done: true, success: true, wrote: true });
+    await tick();
+    const named = [first, second].map(mode => "COM7 · Marauder · build chosen by profile · " + mode +
+      (chosen ? "" : ", the profile's mode"));
+    assert.ok(asked.includes("\n\n" + named.join("\n") + "\n\n"), asked);
+    assert.deepEqual(posts.map(({ body }) => body.mode), [first, second]);
   });
 }
 
