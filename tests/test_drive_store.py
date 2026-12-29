@@ -1,5 +1,7 @@
+import json
 from dataclasses import replace
 from hashlib import sha256
+from threading import Thread
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -134,3 +136,71 @@ def test_a_held_folder_is_no_drive_until_it_is_published(tmp_path, monkeypatch, 
         store.release(held.id)
         assert note.read_bytes() == b"keep"
         assert any(r.levelname == "WARNING" and r.exc_info for r in caplog.records)
+
+
+NEEDLE = "A4:C1:38:0B:22:7F"
+
+
+def scan(store, id, stream="observations", needles=(NEEDLE.encode(), NEEDLE.lower().encode())):
+    """The lines found and the number of lines passed."""
+    lines, found = store.lines_with(id, stream, needles), []
+    while True:
+        try:
+            found.append(next(lines))
+        except StopIteration as end:
+            return found, end.value
+
+
+def test_lines_with_gives_each_line_its_place_and_counts_every_line(tmp_path):
+    store = SessionStore(tmp_path)
+    drive = store.create("live", "Walk")
+    path = store.session_dir(drive.id) / "observations.jsonl"
+    path.unlink(missing_ok=True)
+    assert scan(store, drive.id) == ([], 0)
+    upper, lower = {"address": NEEDLE, "seq": 1}, {"address": NEEDLE.lower(), "seq": 5}
+    path.write_bytes(b"\n".join([
+        json.dumps(upper).encode(), b'{"address":"other"}', b"{damaged",
+        b'{"address":"' + NEEDLE.encode() + b'", torn', json.dumps(lower).encode(),
+        b'["' + NEEDLE.encode() + b'"]', b'{"address":"' + NEEDLE.encode() + b'"}']))
+    assert scan(store, drive.id) == ([(0, upper), (3, None), (4, lower), (5, None), (6, None)], 7)
+
+
+def test_lines_with_reads_only_a_shared_stream_for_a_given_text(tmp_path):
+    store = SessionStore(tmp_path)
+    drive = store.create("live", "Walk")
+    for stream in ("evidence", "aircraft", "../session"):
+        with pytest.raises(ValueError):
+            store.lines_with(drive.id, stream, (b"x",))
+    for needles in ((), (b"",), (b"x", b"")):
+        with pytest.raises(ValueError):
+            store.lines_with(drive.id, "observations", needles)
+
+
+def test_a_scan_that_stands_open_holds_up_nobody(tmp_path):
+    store = SessionStore(tmp_path)
+    drive, other = store.create("live", "Walk"), store.create("live", "Second walk")
+    store.append(drive.id, "observations", [{"address": NEEDLE}] * 3)
+    lines = store.lines_with(drive.id, "observations", (NEEDLE.encode(),))
+    assert next(lines)[0] == 0
+    written = Thread(target=store.append, args=(other.id, "observations", [{"seq": 1}]))
+    written.start()
+    written.join(10)
+    assert not written.is_alive()
+    assert store.read(other.id, "observations", 0, 9).rows == [{"seq": 1}]
+    lines.close()
+
+
+def test_a_drive_removed_during_a_scan_goes_at_the_second_try_at_the_latest(tmp_path):
+    store = SessionStore(tmp_path)
+    drive = store.create("live", "Walk")
+    store.append(drive.id, "observations", [{"address": NEEDLE}] * 3)
+    lines = store.lines_with(drive.id, "observations", (NEEDLE.encode(),))
+    next(lines)
+    try:
+        store.delete(drive.id, confirm=True)
+    except OSError:
+        assert [one.id for one in store.list()] == [drive.id]
+        lines.close()
+        store.delete(drive.id, confirm=True)
+    lines.close()
+    assert store.list() == [] and not store.folder(drive.id).exists()

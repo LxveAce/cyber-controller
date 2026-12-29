@@ -7,7 +7,7 @@ import logging
 import os
 import re
 import time
-from collections.abc import Collection
+from collections.abc import Collection, Generator
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -101,6 +101,21 @@ def _read_page(path: Path, cursor: int, limit: int) -> Page:
             if len(rows) == limit:
                 break
     return Page(rows, cursor, dropped)
+
+
+def _scan(path: Path, needles: tuple[bytes, ...]) -> Generator[tuple[int, dict | None], None, int]:
+    passed = 0
+    try:
+        source = path.open("rb")
+    except FileNotFoundError:
+        return passed
+    with source:
+        for passed, line in enumerate(source, 1):
+            for needle in needles:
+                if needle in line:
+                    yield passed - 1, _decode_line(line)
+                    break
+    return passed
 
 
 class ManifestNotSaved(OSError):
@@ -386,6 +401,16 @@ class SessionStore:
         with self._io:
             path = self._stream(id, stream, _appendable() | streams.snapshots().keys())
             return _read_page(path, cursor, limit)
+
+    def lines_with(self, id: str, stream: str, needles: Collection[bytes]
+                   ) -> Generator[tuple[int, dict | None], None, int]:
+        """Each line of a stream that holds one of *needles*: its place from 0 and its row, None
+        where the line is no whole row. Returns the lines passed. For a drive that is no longer
+        recording: it takes no lock, so a stop's last save never waits behind it."""
+        needles = tuple(needles)
+        if not needles or not all(needles):
+            raise ValueError("expected text to look for")
+        return _scan(self._stream(id, stream, _appendable()), needles)
 
     def add_original(self, id: str, name: str, data: bytes) -> SourceFile:
         with self._io:

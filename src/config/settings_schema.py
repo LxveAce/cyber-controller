@@ -74,6 +74,7 @@ SETTINGS = (
     Setting("drive", "row_policy", "text", "representative"),
     Setting("drive", "ignore", "list", []),
     Setting("drive", "part_rows", "whole", 50000),
+    Setting("drive", "link_devices", "flag", False),
     Setting("gps", "source", "text", "auto"),
     Setting("gps", "gpsd_host", "text", "127.0.0.1"),
     Setting("gps", "gpsd_port", "whole", 2947),

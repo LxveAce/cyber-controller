@@ -142,7 +142,7 @@ def test_opening_an_old_file_follows_defaults_without_writing(store, version):
 def test_all_declared_values_and_past_defaults_are_accounted_for():
     from src.config.settings_schema import SETTINGS
 
-    assert len(SETTINGS) == len(members(S.DEFAULTS)) == 72
+    assert len(SETTINGS) == len(members(S.DEFAULTS)) == 73
     ignored = {"vault.dir", "serial.timeout", "flash.verify", "flash.auto_backup", "flash.mode",
                "cross_comm.auto_share", "cross_comm.dedup_by_mac", "quartermaster.folder", "sdr.gain"}
     assert members(S.DEFAULTS) == members(OLDER["f7e4e28f1"]) - ignored
@@ -200,7 +200,7 @@ KEPT = {
     "f7e4e28f1": OLD_SWITCHES_AND_EXTRAS | set("""
         safety.identify_on_connect safety.connect_on_arrival hostradio.wifi hostradio.ble
         hostradio.deep_scan scanners.ble sdr.gain lora.sending lora.lorawan alerts.enabled
-        quartermaster.folder uploads.auto_upload
+        quartermaster.folder uploads.auto_upload drive.link_devices
     """.split()),
 }
 

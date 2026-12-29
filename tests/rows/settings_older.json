@@ -89,7 +89,8 @@
     "drive": {
       "row_policy": "representative",
       "ignore": [],
-      "part_rows": 50000
+      "part_rows": 50000,
+      "link_devices": false
     },
     "gps": {
       "source": "auto",

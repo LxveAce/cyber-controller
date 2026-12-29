@@ -6,7 +6,7 @@ DECLARED = (
     "calculator", "machine_settings", "safety_settings", "specimen",
     "update_upkeep", "update_install", "upload_keys",
     "reset_settings",
-    "readiness", "drivefiles", "positioning", "scanner_nodes", "scanner_boards", "notices",
+    "readiness", "drivefiles", "device_past", "positioning", "scanner_nodes", "scanner_boards", "notices",
     "problemreport", "boardfiles", "meshradio", "usb_listener", "flippercare", "orbiccare", "logimport", "receiverprograms",
     "listen_watch",
     "survey_session", "recon_history",
