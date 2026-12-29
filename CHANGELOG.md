@@ -74,6 +74,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - In Tools > Settings > Safety, review when commands ask first, how boards connect and whether new macros are encrypted.
 - Identify a CYD display in Firmware > Jobs or follow the link from Files. Detection overwrites the board's firmware. Install working firmware again separately.
 - In Capture > Listen, choose whether to keep the receiver running when you leave. Recording turns this on automatically. Return to finish the same take or stop the receiver, and see when the receiver is free even if the WAV is still saving.
+- In Settings > Help, search the guides, terms, workspace credits and licence without an internet connection. Open About and licence to see the running version and the full licence text.
 
 ### Changed
 
