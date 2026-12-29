@@ -2,7 +2,6 @@
 
 import json
 import re
-from bisect import bisect_left
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from hashlib import sha256
@@ -38,6 +37,14 @@ def _digest(data):
 
 def _encode(value):
     return json.dumps(value, sort_keys=True, allow_nan=False).encode()
+
+
+def mark(name: str, sha256: str | None) -> str:
+    return _digest(_encode([name, sha256]))
+
+
+def _name(item):
+    return item.name if isinstance(item, SourceFile) else item.filename
 
 
 def _safe(name):
@@ -80,14 +87,21 @@ def _publish(dest, data):
 class Log:
     group: str
     item: SourceFile | DrivePart
-    position: int
+    ahead: tuple[str, ...] | int
 
     @property
     def name(self):
-        return self.item.name if self.group == "originals" else self.item.filename
+        return _name(self.item)
 
     def record(self, key):
-        return _encode([key, self.group, self.item.to_json(), self.position])
+        return _encode([key, self.group, self.item.to_json(), self.ahead])
+
+    def restore_index(self, entries):
+        if isinstance(self.ahead, int):
+            return min(self.ahead, len(entries))
+        ahead = set(self.ahead)
+        return max((index for index, item in enumerate(entries, 1)
+                    if mark(_name(item), item.sha256) in ahead), default=0)
 
     def path(self, folder):
         if self.group == "originals":
@@ -97,14 +111,34 @@ class Log:
         return _child(folder, self.name)
 
 
-def _logs(session):
-    for index, item in enumerate(session.files):
-        if item.name.lower().endswith((".csv", ".log", ".jsonl", ".json")) and _safe(item.name):
-            yield Log("originals", item, index)
-    for index, part in enumerate(session.parts):
-        if (part.sha256 and part.state != "active" and part.kind == FileKind.CC_JSON
-                and re.fullmatch(r"part-[0-9]{5,}\.jsonl", part.filename)):
-            yield Log("parts", part, index)
+def _is_log(item):
+    if isinstance(item, SourceFile):
+        return item.name.lower().endswith((".csv", ".log", ".jsonl", ".json")) and _safe(item.name)
+    return bool(item.sha256 and item.state != "active" and item.kind == FileKind.CC_JSON
+                and re.fullmatch(r"part-[0-9]{5,}\.jsonl", item.filename))
+
+
+def _logs(session, held=()):
+    for group, entries in (("originals", session.files), ("parts", session.parts)):
+        marks = [mark(_name(item), item.sha256) for item in entries]
+        listed = set(marks)
+        missing = {}
+        for log in held:
+            if log.group != group:
+                continue
+            other = mark(log.name, log.item.sha256)
+            if other not in listed:
+                missing[other] = log.ahead if isinstance(log.ahead, int) else set(log.ahead)
+        for index, item in enumerate(entries):
+            if not _is_log(item):
+                continue
+            ahead = set(marks[:index])
+            for other, prior in missing.items():
+                # A held log came first unless its receipt puts this entry before it.
+                earlier = prior < index if isinstance(prior, int) else marks[index] not in prior
+                if earlier:
+                    ahead.add(other)
+            yield Log(group, item, tuple(sorted(ahead)))
 
 
 @dataclass(frozen=True)
@@ -126,12 +160,15 @@ def _held(folder, session) -> Iterator[Log | Unreadable]:
             _child(vault, copy.name)
             receipt = _child(vault, copy.stem + ".json")
             raw = _read(receipt, copy.stem, RECEIPT_MAX)
-            key, group, item, position = json.loads(raw)
-            if (key != session.id or group not in ("originals", "parts")
-                    or type(position) is not int or position < 0):
+            key, group, item, ahead = json.loads(raw)
+            if key != session.id or group not in ("originals", "parts"):
                 raise ValueError("Invalid quarantine receipt")
+            if isinstance(ahead, list) and all(DIGEST.fullmatch(value) for value in ahead):
+                ahead = tuple(sorted(set(ahead)))
+            elif type(ahead) is not int or ahead < 0:
+                raise ValueError("Invalid quarantine order")
             record = SourceFile if group == "originals" else DrivePart
-            log = Log(group, record.from_json(item), position)
+            log = Log(group, record.from_json(item), ahead)
             if not log.item.sha256 or log.record(key) != raw or not _safe(log.name):
                 raise ValueError("Invalid log receipt")
         except (OSError, ValueError, TypeError, OverflowError, RecursionError):
@@ -145,7 +182,6 @@ class Choice:
     action: str
     session: DriveSession
     log: Log | None = None
-    held_before: int = 0
 
     def describe(self):
         key = self.session.id
@@ -169,20 +205,16 @@ def _choices(store, ids, unreadable=None):
         if session.parts and session.counts.get("rows"):
             yield Choice(SUMMARY, session)
         folder = store.session_dir(key)
-        listed = {(log.group, log.name): log for log in _logs(session)}
+        listed_copies = set()
         held = []
         for log in _held(folder, session):
             if isinstance(log, Unreadable):
                 if unreadable is not None:
                     unreadable.add(log.session)
-            else:
-                held.append(log)
-        gaps = {"originals": [], "parts": []}
-        for log in sorted(held, key=lambda entry: entry.position):
-            identity = log.group, log.name
-            current = listed.get(identity)
-            if current and current.item == log.item:
-                del listed[identity]
+                continue
+            entries = session.files if log.group == "originals" else session.parts
+            if _is_log(log.item) and log.item in entries:
+                listed_copies.add((log.group, log.name))
                 try:
                     _read(log.path(folder), log.item.sha256)
                 except (OSError, ValueError):
@@ -191,17 +223,11 @@ def _choices(store, ids, unreadable=None):
                     # Earlier restores left a verified copy with its original receipt.
                     yield Choice(HOLD, session, log)
             else:
-                positions = gaps[log.group]
-                positions.append(log.position)
-                yield Choice(UNDO, session, log, bisect_left(positions, log.position))
-        for log in listed.values():
-            # Receipts count the missing entries so later holds keep their original places.
-            position = log.position
-            for gap in gaps[log.group]:
-                if gap > position:
-                    break
-                position += 1
-            yield Choice(HOLD, session, replace(log, position=position))
+                held.append(log)
+                yield Choice(UNDO, session, log)
+        for log in _logs(session, held):
+            if (log.group, log.name) not in listed_copies:
+                yield Choice(HOLD, session, log)
 
 
 def _summary(folder, session):
@@ -217,7 +243,7 @@ def _summary(folder, session):
                 raise ValueError("Part identity changed")
             path = _child(_child(folder, "originals"), source.name)
         else:
-            path = Log("parts", part, 0).path(folder)
+            path = Log("parts", part, ()).path(folder)
             recorded_rows += part.rows
         data = _read(path, part.sha256)
         if len(data) != part.bytes:
@@ -266,7 +292,7 @@ def _log_change(store, choice, folder):
     field = "files" if log.group == "originals" else "parts"
     entries = getattr(session, field)
     conflict = undo and (path.exists() or any(
-        item != log.item and (item.name if field == "files" else item.filename) == log.name
+        item != log.item and _name(item) == log.name
         for item in entries
     ))
     target = f"{name} in {key} ({len(data)} bytes)"
@@ -291,8 +317,7 @@ def _log_change(store, choice, folder):
         if undo:
             items = list(entries)
             if log.item not in items:
-                index = max(0, log.position - choice.held_before)
-                items.insert(min(index, len(items)), log.item)
+                items.insert(log.restore_index(items), log.item)
                 store.save(replace(session, **{field: tuple(items)}))
             files.move_new(backup, path)
             _read(path, log.item.sha256)

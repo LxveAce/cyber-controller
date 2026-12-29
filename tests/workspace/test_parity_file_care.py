@@ -465,20 +465,134 @@ def test_undo_restores_manifest_order(tmp_path, hold, undo):
     assert store.load(session.id).files == session.files
 
 
-def test_undo_leaves_room_for_an_earlier_hold_before_an_unmoved_file(tmp_path):
+@pytest.fixture
+def three_logs(tmp_path):
     store, (session, _) = seed(tmp_path)
+    last = store.add_original(session.id, "last.csv", b"last")
+    session = replace(session, files=(*session.files, last))
+    store.save(session)
+    return store, session
+
+
+def file_mark(item):
+    return sha256(json.dumps([item.name, item.sha256]).encode()).hexdigest()
+
+
+def test_undo_leaves_room_for_an_earlier_hold_before_an_unmoved_file(three_logs):
+    store, session = three_logs
     key = session.id
-    first, second = session.files
-    last = store.add_original(key, "last.csv", b"last")
-    store.save(replace(session, files=(first, second, last)))
+    first, second, last = session.files
     change(store, key, first.name, HOLD)
     change(store, key, second.name, HOLD)
     choice, = log_choices(store, key, last.name)
-    assert choice.log.position == 2
+    assert choice.log.ahead == tuple(sorted((file_mark(first), file_mark(second))))
     change(store, key, second.name, UNDO)
     assert store.load(key).files == (second, last)
     change(store, key, first.name, UNDO)
     assert store.load(key).files == (first, second, last)
+
+
+def test_undo_after_library_removes_an_earlier_file(three_logs):
+    store, session = three_logs
+    first, second, last = session.files
+    change(store, session.id, second.name, HOLD)
+    store.delete_file(session.id, "originals", first.name, confirm=True)
+    change(store, session.id, second.name, UNDO)
+    assert store.load(session.id).files == (second, last)
+
+
+@pytest.mark.parametrize("undo", [(1, 2), (2, 1)])
+def test_two_held_logs_keep_their_order_after_a_removal(three_logs, undo):
+    store, session = three_logs
+    first, second, last = session.files
+    for item in (second, last):
+        change(store, session.id, item.name, HOLD)
+    store.delete_file(session.id, "originals", first.name, confirm=True)
+    for index in undo:
+        change(store, session.id, session.files[index].name, UNDO)
+    assert store.load(session.id).files == (second, last)
+
+
+def test_a_new_log_with_a_held_name_does_not_count_as_its_predecessor(three_logs):
+    store, session = three_logs
+    first, second, last = session.files
+    change(store, session.id, first.name, HOLD)
+    change(store, session.id, second.name, HOLD)
+    other = store.add_original(session.id, first.name, b"different log")
+    store.save(replace(session, files=(other, last)))
+    change(store, session.id, second.name, UNDO)
+    assert store.load(session.id).files == (second, other, last)
+
+
+def test_a_held_log_still_listed_counts_only_where_listed(three_logs):
+    store, session = three_logs
+    first, second, last = session.files
+    change(store, session.id, first.name, HOLD)
+    store.save(replace(session, files=(second, first, last)))
+    before, = log_choices(store, session.id, second.name)
+    after, = log_choices(store, session.id, last.name)
+    assert before.log.ahead == ()
+    assert after.log.ahead == tuple(sorted((file_mark(first), file_mark(second))))
+
+
+def test_recorded_part_follows_an_earlier_part_without_a_digest(tmp_path):
+    store, (source, _) = seed(tmp_path)
+    session = recorded_session(store, source)
+    first, second = session.parts
+    first = replace(first, sha256=None)
+    store.save(replace(session, parts=(first, second)))
+    change(store, session.id, second.filename, HOLD)
+    change(store, session.id, second.filename, UNDO)
+    assert store.load(session.id).parts == (first, second)
+
+
+@pytest.mark.parametrize("position", [0, 1, 9])
+def test_older_receipt_restores_by_number(three_logs, position):
+    store, session = three_logs
+    first, second, last = session.files
+    key = session.id
+    data = store.read_file(key, "originals", second.name)
+    raw = json.dumps([key, "originals", second.to_json(), position], sort_keys=True).encode()
+    ref = sha256(raw).hexdigest()
+    vault = store.session_dir(key) / "quarantine"
+    vault.mkdir()
+    (vault / (ref + ".json")).write_bytes(raw)
+    (vault / (ref + ".log")).write_bytes(data)
+    store.delete_file(key, "originals", second.name, confirm=True)
+
+    choice, = log_choices(store, key, last.name)
+    assert (file_mark(second) in choice.log.ahead) == (position < 1)
+    assert change(store, key, second.name, UNDO) == ref
+    expected = [first, last]
+    expected.insert(position, second)
+    assert store.load(key).files == tuple(expected)
+    assert store.read_file(key, "originals", second.name) == data
+
+
+@pytest.mark.parametrize("count", [2_000, 16_000])
+def test_receipt_counts_non_logs_and_respects_the_size_limit(three_logs, count):
+    store, session = three_logs
+    key = session.id
+    first, second, last = session.files
+    earlier = tuple(replace(first, name=f"note-{i}.txt") for i in range(count))
+    store.save(replace(session, files=(*earlier, second, last)))
+    folder = store.session_dir(key)
+    choice, = log_choices(store, key, second.name)
+    plan, save = care._log_change(store, choice, folder)
+    if count == 16_000:
+        assert plan["blocked"] == (
+            "This log's saved details are too large to quarantine. Nothing was moved.")
+        assert store.load(key).files == (*earlier, second, last)
+        assert store.read_file(key, "originals", second.name)
+        assert not (folder / "quarantine").exists()
+        return
+
+    assert not plan["blocked"]
+    save()
+    receipt = folder / "quarantine" / (plan["receipt"] + ".json")
+    assert json.loads(receipt.read_bytes())[3] == sorted(map(file_mark, earlier))
+    change(store, key, second.name, UNDO)
+    assert store.load(key).files == (*earlier, second, last)
 
 
 def serve(root):
