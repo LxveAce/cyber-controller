@@ -275,15 +275,9 @@ def test_stop_during_version_request(desk):  # noqa: F811
     assert board.wire == ["stopscan\n"]
 
 
-
-@pytest.mark.parametrize("door", ["route", "socket", "terminal"])
-@pytest.mark.parametrize("known", [True, False])
-@pytest.mark.parametrize("firmware,line", [
-    ("marauder", "stopscan"), ("lxveos", "disarm"), ("ghost-esp", "blespam -s"),
-    ("bw16", "AT+STOP"), ("bruce", "reboot"),
-])
-def test_stopping_lines_after_stop(desk, monkeypatch, known, door, firmware, line):  # noqa: F811
-    board = desk.board(PORT, firmware if known else "unknown")
+def overtaken(desk, monkeypatch, firmware, door, line):  # noqa: F811
+    """Send *line* by *door* while a second client's STOP ALL lands inside the send."""
+    board = desk.board(PORT, firmware)
     desk.start()
     post = Sender(desk.app, desk.client)
     original = desk.dm.send_text
@@ -295,12 +289,43 @@ def test_stopping_lines_after_stop(desk, monkeypatch, known, door, firmware, lin
 
     monkeypatch.setattr(desk.dm, "send_text", interrupted)
     answer = typed(desk, door, line)
+    assert len(post.answers) == 1
+    return board, answer, post.answers[0]
+
+
+@pytest.mark.parametrize("door", ["route", "socket", "terminal"])
+@pytest.mark.parametrize("known", [True, False])
+@pytest.mark.parametrize("firmware,line", [
+    ("marauder", "stopscan"), ("lxveos", "disarm"), ("ghost-esp", "blespam -s"),
+    ("bw16", "AT+STOP"), ("bruce", "reboot"), ("ghost-esp", "karma stop"),
+    ("ghost-esp", "dhcpstarve stop"),
+])
+def test_stopping_lines_after_stop(desk, monkeypatch, known, door, firmware, line):  # noqa: F811
+    board, answer, _ = overtaken(desk, monkeypatch, firmware if known else "unknown", door, line)
     if door == "socket":
         assert f"> {line}" in answer
     else:
         assert answer.status_code == 200, answer.json
-    assert len(post.answers) == 1
     assert board.wire[-1].strip() == line
+
+
+@pytest.mark.parametrize("door", ["route", "socket", "terminal"])
+@pytest.mark.parametrize("known", [True, False])
+def test_switching_a_plug_off_is_not_sent_after_stop(desk, monkeypatch, known, door):  # noqa: F811
+    line = "tplinktest off"
+    board, answer, stopped = overtaken(
+        desk, monkeypatch, "ghost-esp" if known else "unknown", door, line)
+    # STOP ALL has no line for a board of unknown firmware, and says so with a 409.
+    assert stopped.status_code == (200 if known else 409)
+    if door == "socket":
+        assert f"[{REFUSED.format('command')}]" in answer
+        assert f"> {line}" not in answer
+    else:
+        assert answer.status_code == 409, answer.json
+        assert answer.json["error"] == REFUSED.format("command")
+    if door == "route":
+        assert answer.json["disposition"] == WriteDisposition.DEFINITELY_NOT_WRITTEN
+    assert not [text for text in board.wire if line in text]
 
 
 def test_checked_boards_and_shutdown_leave_the_count_alone(desk):  # noqa: F811
@@ -371,6 +396,7 @@ def test_interrupt_or_stopping_text(line):
     "settings reset", "apps reset 7", "factory_reset", "attack -t sleep", "clearlist",
     "watch clear", "subghz mfcodes clear", "pair clear", "sinkhole log on",
     "gpio set PA7 1", "AT+BLEINIT=1", "AT+BLEINIT=2", "AT+BLESCAN=1",
+    "tplinktest off", "TPLINKTEST  OFF", "#to,3,tplinktest off", "tplinktest off; stopscan",
 ])
 def test_held(line):
     assert not safety.ends_something(line)

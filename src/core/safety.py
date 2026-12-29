@@ -167,6 +167,9 @@ _PASSIVE_RX_VERBS: frozenset[str] = frozenset({
     "stopdeauth",       # ghost_esp teardown gates transmission on running flags
     "stopsaeflood",     # ghost_esp stops the SAE flood without transmitting
     "stopattack",       # esp32_div_serial stops the attack without transmitting
+    # Both start with a transmit prefix, so the floor in _reading still asks on other firmware.
+    "karma stop",       # ghost_esp: cmd_karma.c only calls wifi_manager_stop_karma()
+    "blespam -s",       # ghost_esp: cmd_ble.c only calls ble_spam_stop()
     "capture -deauth",  # ghost_esp: RX pcap of deauth frames (promiscuous MGMT filter), no send
     "capture -beacon",  # ghost_esp: RX pcap of beacon frames, no broadcast
     "sniffbeacon",      # marauder: WIFI_SCAN_AP monitor (WIFI_MODE_NULL promiscuous RX), no TX
@@ -337,7 +340,11 @@ _END_WORDS = frozenset("""
     forget end close kill cancel exit quit
 """.split())
 _END_LINES = {"sleep", "power sleep", "at+blescan=0", "at+bleinit=0", "#usb"}
-_NOT_ENDS = {"webauth off", "webuiap off", "settings reset", "apps reset"}
+_NOT_ENDS = {
+    "webauth off", "webuiap off", "settings reset", "apps reset",
+    # ghost_esp switches off plugs on the joined network. Nothing on the board ends.
+    "tplinktest off",
+}
 
 
 def _ending_argument(word: str) -> bool:

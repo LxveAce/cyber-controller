@@ -181,7 +181,7 @@ ghost-esp	2e736386592fb994	=	""
 ghost-esp	4622bdedd890ee3f	=	""
 ghost-esp	6943d0aa900d8e0c	=	""
 ghost-esp	autoreconnect <on|off>	autoreconnect off	ends
-ghost-esp	tplinktest <on|off|loop>	tplinktest off	ends
+ghost-esp	tplinktest <on|off|loop>	tplinktest off	""
 ghost-esp	e8c37dec59e19b5a	=	""
 ghost-esp	5f2540fcba3b5932	=	""
 ghost-esp	flockstop	flockstop	ends

@@ -11,9 +11,7 @@ _GATE_VERBS = {"arm", "disarm"}
 
 
 def _is_cease_subcommand(name: str) -> bool:
-    """Only the test exempts stop, disable and clear subcommands. Extending the production prefix
-    check to these forms would also remove the lab-only restriction on Ghost ESP's karma stop.
-    """
+    """Only the test exempts stop, disable and clear subcommands."""
     toks = (name or "").strip().lower().split()
     return len(toks) >= 2 and toks[-1] in safety._CEASE_PREFIXES
 
@@ -21,7 +19,7 @@ def _is_cease_subcommand(name: str) -> bool:
 def _is_gate_or_cease(name: str) -> bool:
     """Stopping an action must remain possible while disarmed."""
     return (name.strip().lower() in _GATE_VERBS or safety._is_cease(name)
-            or _is_cease_subcommand(name))
+            or safety._is_passive_rx(name) or _is_cease_subcommand(name))
 
 
 def _offensive_commands():

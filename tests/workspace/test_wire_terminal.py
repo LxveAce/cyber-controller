@@ -327,8 +327,13 @@ def test_a_line_that_restarts_the_board_is_a_write_and_never_goes_as_a_read(
 
 
 @pytest.mark.parametrize("ids", DOORS)
-def test_a_typed_stop_asks_nothing_and_does_not_wait_for_the_saved_settings(desk, ids):
-    line, board = "stopscan", desk.board("COM7")
+@pytest.mark.parametrize("firmware,line", [
+    ("marauder", "stopscan"), ("ghost-esp", "karma stop"), ("ghost-esp", "blespam -s"),
+    ("ghost-esp", "dhcpstarve stop"),
+])
+def test_a_typed_stop_asks_nothing_and_does_not_wait_for_the_saved_settings(
+        desk, ids, firmware, line):
+    board = desk.board("COM7", firmware)
     desk.start()
     read = desk.ask(ids["read"], port="COM7", command=line)
     send = desk.ask(ids[()], port="COM7", command=line)
@@ -339,6 +344,14 @@ def test_a_typed_stop_asks_nothing_and_does_not_wait_for_the_saved_settings(desk
         "/api/command", json={"port": "COM7", "command": line}, headers=desk.headers))
     assert older.status_code == 200, older.json
     assert board.wire == [line + "\n"] * 2
+
+
+@pytest.mark.parametrize("ids", DOORS)
+def test_switching_a_plug_off_still_asks(desk, ids):
+    desk.board("COM7", "ghost-esp")
+    desk.start()
+    reading = desk.read(ids, "COM7", "tplinktest off")
+    assert (reading["danger"], reading["asks"]) == ("lab-only", True)
 
 
 @pytest.mark.parametrize("ids", DOORS)

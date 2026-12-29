@@ -534,7 +534,7 @@ class GhostESPProtocol(BaseProtocol):
             CommandInfo("karma start", "Offensive", "KARMA evil-twin: answer probes with the SSIDs clients ask for", danger="lab-only"),
             CommandInfo("karma stop", "Offensive", "Stop KARMA"),
             CommandInfo("dhcpstarve start", "Offensive", "DHCP-starvation flood (exhaust a LAN's address pool)", danger="lab-only"),
-            CommandInfo("dhcpstarve stop", "Offensive", "Stop DHCP starvation", danger="lab-only"),
+            CommandInfo("dhcpstarve stop", "Offensive", "Stop DHCP starvation"),
             CommandInfo("dhcpstarve display", "Offensive", "Show DHCP-starvation status",
                         danger="lab-only"),
             CommandInfo("stop", "Offensive", "Stop current attack"),

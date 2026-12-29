@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 safety = pytest.importorskip("src.core.safety")
@@ -426,6 +428,7 @@ def test_passive_rx_allowlist_ungates_only_proven_passive():
         ("ghost_esp", "capture -deauth"), ("ghost_esp", "capture -beacon"),
         ("ghost_esp", "stopspam"), ("ghost_esp", "stopdeauth"),
         ("ghost_esp", "stopsaeflood"), ("esp32_div_serial", "stopattack"),
+        ("ghost_esp", "karma stop"), ("ghost_esp", "blespam -s"),
         ("marauder", "sniffbeacon"), ("marauder", "sniffdeauth"),
         ("lxveos", "bleflood"), ("lxveos", "defend"),
     ]:
@@ -439,6 +442,8 @@ def test_passive_rx_allowlist_ungates_only_proven_passive():
         ("marauder", "spoofat -t <idx>"), ("ghost_esp", "attack -d"),
         ("ghost_esp", "saeflood <password>"), ("ghost_esp", "blescan -ds"),
         ("ghost_esp", "badusb run <file>"), ("esp32_div_serial", "nrf jam"),
+        ("ghost_esp", "karma start"), ("ghost_esp", "blespam -random"),
+        ("ghost_esp", "dhcpstarve start"), ("ghost_esp", "tplinktest <on|off|loop>"),
         ("bruce", "subghz txp"), ("bruce", "ir tx_raw <freq> <samples>"),
         ("bruce", "RfSend <json>"),
     ]:
@@ -454,6 +459,38 @@ def test_passive_rx_allowlist_is_narrow_and_exact():
     # sniffpwn relies on its description alone.
     assert not _is_passive_rx("sniffpwn")
     assert not _is_passive_rx("sniffbeaconflood") and not _is_passive_rx("stopspam-and-attack")
+
+
+GHOST_STOPS = ("karma stop", "blespam -s", "dhcpstarve stop")
+
+
+@pytest.mark.parametrize("board,readings", [
+    (dict(firmware="ghost-esp"), (SAFE, SAFE, SAFE, LAB_ONLY)),
+    (dict(firmware="lxvenode", relays="ghost-esp"), (SAFE, SAFE, SAFE, LAB_ONLY)),
+    (dict(name="Ghost ESP"), (LAB_ONLY, LAB_ONLY, SAFE, LAB_ONLY)),
+    (dict(firmware="marauder"), (LAB_ONLY, LAB_ONLY, SAFE)),
+    ({}, (LAB_ONLY, LAB_ONLY, SAFE)),
+    (None, (LAB_ONLY, LAB_ONLY, SAFE)),
+    (dict(firmware="lxvenode"), (LAB_ONLY, LAB_ONLY, SAFE, LAB_ONLY)),
+])
+def test_ghost_esp_stops_go_unasked_only_where_ghost_esp_is_known(board, readings):
+    device = None if board is None else SimpleNamespace(
+        **{"firmware": "", "name": "", "relays": ""} | board)
+    for line, danger in zip((*GHOST_STOPS, "tplinktest off"), readings):
+        assert safety.device_danger(line, device) == danger, line
+
+
+@pytest.mark.parametrize("line", [
+    "KARMA  STOP", "Blespam  -S", "karma stop x", "blespam -s -apple", "help; karma stop",
+])
+def test_a_ghost_esp_stop_written_another_way_still_asks(line):
+    device = SimpleNamespace(firmware="ghost-esp", name="", relays="")
+    assert safety.device_danger(line, device) == LAB_ONLY
+
+
+@pytest.mark.parametrize("line", GHOST_STOPS)
+def test_a_ghost_esp_stop_may_follow_stop_all(line):
+    assert safety.ends_something(line)
 
 
 def test_real_cease_command_in_offensive_category_stays_safe():

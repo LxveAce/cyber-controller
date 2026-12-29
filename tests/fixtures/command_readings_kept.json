@@ -23,6 +23,7 @@
  ],
  "readings": {
   "000000000000000000000|00000000000000000000": [
+   "  dhcpstarve stop  ",
    "ARM",
    "AT",
    "AT+BLEINIT=<init>",
@@ -49,6 +50,7 @@
    "CAL-COMMIT",
    "CAL-SET",
    "CONFIRM",
+   "DHCPSTARVE STOP",
    "LOG",
    "SET-BAND",
    "SET-ENGINE",
@@ -139,6 +141,7 @@
    "decrypt <path> <pwd>",
    "defend",
    "device_info",
+   "dhcpstarve stop",
    "dialconnect",
    "disarm",
    "disconnect",
@@ -177,6 +180,7 @@
    "handshake start",
    "handshake stop",
    "help",
+   "help; dhcpstarve stop",
    "hop start",
    "hop stop",
    "httpbannerscan",
@@ -595,7 +599,6 @@
    "help; chameleon emulator",
    "help; dhcpstarve display",
    "help; dhcpstarve start",
-   "help; dhcpstarve stop",
    "help; ethpoison start",
    "help; ir dazzler",
    "help; ir inline",
@@ -637,7 +640,6 @@
    "  chameleon emulator  ",
    "  dhcpstarve display  ",
    "  dhcpstarve start  ",
-   "  dhcpstarve stop  ",
    "  ethpoison start  ",
    "  ir dazzler  ",
    "  ir inline  ",
@@ -665,7 +667,6 @@
    "CHAMELEON EMULATOR",
    "DHCPSTARVE DISPLAY",
    "DHCPSTARVE START",
-   "DHCPSTARVE STOP",
    "ETHPOISON START",
    "IR DAZZLER",
    "IR INLINE",
@@ -692,7 +693,6 @@
    "chameleon emulator",
    "dhcpstarve display",
    "dhcpstarve start",
-   "dhcpstarve stop",
    "ethpoison start",
    "listportals",
    "sinkhole reload",
@@ -728,6 +728,10 @@
    "randapmac",
    "randstamac",
    "spoofat -t <idx>"
+  ],
+  "110111111111111111111|10111111111111111111": [
+   "blespam -s",
+   "karma stop"
   ],
   "111111011101111111111|11111011101111111111": [
    "evilportal stop"
@@ -953,7 +957,6 @@
    "blespam -google",
    "blespam -ms",
    "blespam -random",
-   "blespam -s",
    "blespam -samsung",
    "blespam -t all",
    "blespam -t applejuice",
@@ -1067,7 +1070,6 @@
    "help; subghz txp",
    "karma -p <idx>",
    "karma start",
-   "karma stop",
    "nfc emulate file <path>",
    "nfc emulate ndef url <url>",
    "nfc emulate uid <uid>",
