@@ -242,6 +242,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 ### Removed
 
 - The old desktop tab window is removed. The app's graphical interface is the web workspace, in a desktop window or a browser.
+- Offline maps: the older pages no longer download street tiles, because the map providers' terms do not allow saving areas for offline use. Tiles already saved on this computer still show.
 - The wheel no longer installs 32 icon files that nothing in the app read.
 
 ## [2.1.0-beta.3] (2026-12-16)
