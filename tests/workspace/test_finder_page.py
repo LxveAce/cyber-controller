@@ -145,8 +145,15 @@ def test_the_status_says_each_state_in_its_words(desk):
     desk.pass_time(2)
     assert desk.says() == "Last heard 4 s ago. The meter holds its last value."
     desk.pass_time(3)
-    assert desk.says() == ("Not heard for 7 s. This device changes its address, so Finder looks for one "
-                           "like it.")
+    assert desk.says() == ("Not heard for 7 s. Its address is random and may have changed. Finder never changes "
+                           "device by itself. Devices with its name and maker are listed under Lookalikes.")
+    assert desk.read()["meter"]["level"] is not None
+    desk.pass_time(6)
+    page = desk.read()
+    assert page["says"].startswith("Not heard for 13 s. ")
+    meter = page["meter"]
+    assert (meter["level"], meter["smoothed"], meter["last"]) == (None, None, None)
+    assert (meter["range"], meter["peak"]) == ("Unavailable. No reading.", -60)
     desk.page.send("finder.stop")
     desk.start(kind="Wi-Fi", address=OTHER)
     desk.publish(access_point(desk.clock[0], -57, address=OTHER))
@@ -301,7 +308,7 @@ def test_the_scan_that_ends_leaves_the_meter_to_run_out(desk):
     assert desk.source("host_ble:default")["state"] == "Running"
     desk.field._services["host_ble"].stop()
     desk.pass_time(3)
-    assert desk.says() == "Last heard 4 s ago. The meter holds its last value."
+    assert desk.says() == "Last heard 3 s ago. The meter holds its last value."
     row = desk.source("host_ble:default")
     assert (row["state"], row["readings"]) == ("Idle", 1)
     desk.field._services["host_ble"]._recovery = "manual"

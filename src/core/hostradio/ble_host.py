@@ -205,9 +205,6 @@ class BleHostScanner:
             reason = "Bluetooth LE adapter timed out."
         except Exception:
             reason = "Bluetooth LE scan failed. Check the adapter and Bluetooth service."
-        finally:
-            with self._lock:
-                self._seen = _last_heard()
         with self._lock:
             if self._recovery != "release_unconfirmed":
                 self._recovery = "manual"
@@ -299,8 +296,8 @@ class BleHostScanner:
 
     def repeat_age(self, address: str, heard_at: float) -> float | None:
         """How long ago an advertisement equal to the one published at *heard_at* was last heard,
-        itself included. None when no scan runs, or when the last reading of *address* in this
-        scan is another."""
+        itself included. None when the last reading of *address* since the last scan began is
+        another."""
         with self._lock:
             entry = self._seen.get(address)
             if entry is None or entry["published_at"] != heard_at:

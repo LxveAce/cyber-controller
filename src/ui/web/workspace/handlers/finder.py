@@ -316,8 +316,9 @@ def _says(look):
         "live": (f"Steady. host_ble:default heard the same reading again {ago} s ago." if look.repeated
                  else f"Heard {ago} s ago."),
         "coasting": f"Last heard {ago} s ago. The meter holds its last value.",
-        "searching": (f"Not heard for {ago} s. This device changes its address, "
-                      "so Finder looks for one like it."),
+        "searching": (f"Not heard for {ago} s. Its address is random and may have changed. "
+                      "Finder never changes device by itself. "
+                      "Devices with its name and maker are listed under Lookalikes."),
         "lost": f"Lost. Last heard {ago} s ago. Peak {_dbm(look.peak)} dBm.",
     }[look.state]
 

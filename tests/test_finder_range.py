@@ -17,6 +17,7 @@ BOARD = SourceRef("board", "COM7")
 IBEACON = bytes.fromhex("1aff4c000215" + "11" * 16 + "00010002" + "c5")
 UID = bytes([0x15, 0x16, 0xAA, 0xFE, 0x00, 0xEC]) + bytes(16)
 URL = bytes([0x07, 0x16, 0xAA, 0xFE, 0x10, 0xEE, 0x01, 0x61])
+OTHER_UUID = bytes.fromhex("1aff4c000215" + "22" * 16 + "00010002" + "c5")
 TLM = bytes([0x11, 0x16, 0xAA, 0xFE, 0x20]) + bytes(13)
 
 
@@ -123,35 +124,133 @@ def test_a_hunt_that_has_nothing_to_compare_says_so(bench):
     assert not bench.finder.look().comparable
 
 
-def moved(bench, address=NEXT, type="random", name="Beacon"):
+def stays(bench, address=NEXT, type="random", name="Beacon"):
     bench.hear(-61, address, type, name)
     bench.hear(-62, address, type, name)
-    return bench.finder.look().radio.address == address
+    look = bench.finder.look()
+    return (look.radio.address, look.moves) == (TAG, 0)
 
 
-def test_two_candidates_hold_the_move_until_one_falls_silent(bench):
+def one_like_it_after_the_silence(bench):
     bench.hear()
     bench.follow()
-    bench.now += 3
-    for address in (NEXT, THIRD):
-        assert not moved(bench, address)
-    bench.now += 4
-    assert not moved(bench)
-    bench.now += 27
-    assert bench.lookalikes() == [NEXT]
-    assert moved(bench)
+    bench.now += 7
+    bench.hear(-61, NEXT)
+    bench.hear(-62, NEXT)
 
 
-def test_one_heard_beside_the_device_is_listed_and_never_moved_to(bench):
+def it_varied_under_another_name(bench):
+    bench.hear()
+    bench.follow()
+    bench.now += 7
+    bench.hear(-61, NEXT, name="Other")
+    bench.hear(-62, NEXT, name="Other")
+    bench.hear(-62, NEXT)
+
+
+def another_beacon_identity(bench):
+    bench.hear(payload=IBEACON)
+    bench.follow()
+    bench.now += 7
+    bench.hear(-61, NEXT, payload=OTHER_UUID)
+    bench.hear(-62, NEXT, payload=OTHER_UUID)
+
+
+def it_was_heard_before(bench):
+    bench.hear(-61, NEXT)
+    bench.now += 40
+    bench.hear()
+    bench.follow()
+    bench.now += 7
+    bench.hear(-61, NEXT)
+    bench.hear(-62, NEXT)
+
+
+def it_states_no_type(bench):
+    bench.hear()
+    bench.follow()
+    bench.now += 7
+    bench.hear(-61, NEXT, type="")
+    bench.hear(-62, NEXT, type="")
+
+
+def it_was_heard_beside(bench):
     bench.hear()
     bench.follow()
     bench.hear(-61, NEXT)
     bench.now += 1
     bench.hear(-59)
     bench.now += 7
-    assert not moved(bench)
+    bench.hear(-61, NEXT)
+    bench.hear(-62, NEXT)
+
+
+@pytest.mark.parametrize("heard", [
+    one_like_it_after_the_silence, it_varied_under_another_name, another_beacon_identity, it_was_heard_before,
+    it_states_no_type, it_was_heard_beside])
+def test_no_report_changes_the_device_followed(bench, heard):
+    heard(bench)
+    look = bench.finder.look()
+    assert (look.radio.address, look.moves, look.state) == (TAG, 0, "searching")
+    assert not [row for row in look.history if isinstance(row, Marker)]
     assert bench.lookalikes() == [NEXT]
-    assert moved(bench, THIRD)
+    assert (bench.finder.read()["address"], bench.finder.read()["lookalikes"]) == (TAG, 1)
+    look = bench.finder.pin(look.candidates[0].radio.id)
+    assert (look.radio.address, look.moves, look.state) == (NEXT, 1, "live")
+
+
+def test_a_second_change_and_a_return_are_each_one_press(bench):
+    bench.hear()
+    bench.follow()
+    bench.now += 7
+    bench.hear(-61, NEXT, type="")
+    assert bench.finder.pin(f"bluetooth::{NEXT}").radio == Radio("bluetooth", "", NEXT)
+    bench.now += 7
+    bench.hear(-61, THIRD, type="")
+    bench.hear(-62, THIRD, type="")
+    look = bench.finder.look()
+    assert (look.radio.address, look.state) == (NEXT, "coasting")
+    assert set(bench.lookalikes()) == {THIRD, TAG}
+    assert bench.finder.pin(f"bluetooth::{THIRD}").radio.address == THIRD
+    bench.now += 7
+    bench.hear()
+    assert bench.finder.look().radio.address == THIRD
+    look = bench.finder.pin(f"bluetooth:random:{TAG}")
+    assert (look.radio.address, look.moves) == (TAG, 3)
+
+
+@pytest.mark.parametrize("silent,state", [
+    (2.5, "live"), (2.6, "coasting"), (5.9, "coasting"), (6.0, "searching"), (12.0, "searching"),
+    (12.1, "searching"), (90, "searching")])
+def test_a_reading_is_shown_for_twelve_seconds_while_the_device_is_searched_for(bench, silent, state):
+    bench.hear(-90, payload=IBEACON)
+    bench.follow()
+    bench.now += silent
+    look = bench.finder.look()
+    assert look.state == state
+    assert (look.smoothed, look.raw, look.raw_source, look.level) == (
+        (-90, -90, "board:COM7", 0) if silent <= 12 else (None, None, None, None))
+    assert look.peak == -90 and look.reference
+
+
+def test_the_older_view_reads_as_it_did_while_a_device_is_searched_for(bench):
+    bench.hear(-90, payload=IBEACON)
+    bench.follow()
+    bench.now += 90
+    read = bench.finder.read()
+    assert (read["state"], read["word"], read["smoothed"], read["level"], read["rssi"]) == (
+        "searching", "SEARCHING", -90, 0, None)
+
+
+def test_one_heard_beside_the_device_and_one_heard_after_are_listed_alike(bench):
+    bench.hear()
+    bench.follow()
+    bench.hear(-61, NEXT)
+    bench.now += 1
+    bench.hear(-59)
+    bench.now += 7
+    assert stays(bench) and stays(bench, THIRD)
+    assert set(bench.lookalikes()) == {NEXT, THIRD}
 
 
 def test_a_late_report_shows_that_two_were_heard_together(bench):
@@ -160,7 +259,7 @@ def test_a_late_report_shows_that_two_were_heard_together(bench):
     bench.now += 8
     bench.hear(-61, NEXT)
     bench.hear(-62, NEXT, late=9)
-    assert not moved(bench)
+    assert stays(bench)
     assert bench.finder.look().candidates[0].first_at == 999
 
 
@@ -172,9 +271,10 @@ def test_the_hunt_compares_the_name_and_maker_stated_last(bench):
     bench.hear(late=1)
     assert bench.finder.look().name == "Renamed"
     bench.now += 7
-    assert not moved(bench)
+    assert stays(bench)
     assert bench.lookalikes() == []
-    assert moved(bench, THIRD, name="Renamed")
+    assert stays(bench, THIRD, name="Renamed")
+    assert bench.lookalikes() == [THIRD]
 
 
 def test_a_device_that_changed_its_name_is_no_lookalike(bench):
@@ -206,7 +306,7 @@ def test_a_lookalike_is_remembered_however_many_others_are_heard(bench):
         bench.now += 0.1
         bench.hear(address=f"C2:00:00:00:{number // 256:02X}:{number % 256:02X}", name="", maker=None)
     assert bench.finder.look().crowded
-    assert not moved(bench)
+    assert stays(bench)
     assert bench.finder.look().candidates[0].first_at == 1000
 
 
@@ -214,7 +314,7 @@ def test_a_public_address_is_listed_and_never_moved_to(bench):
     bench.hear()
     bench.follow()
     bench.now += 7
-    assert not moved(bench, type="public")
+    assert stays(bench, type="public")
     assert bench.lookalikes() == [NEXT]
 
 
@@ -225,19 +325,6 @@ def test_a_pin_follows_the_candidate_and_starts_from_its_last_reading(bench):
     look = bench.finder.pin(f"bluetooth:random:{NEXT}")
     assert (look.radio.address, look.raw, look.state, look.moves) == (NEXT, -75, "live", 1)
     assert bench.lookalikes() == [TAG]
-
-
-def test_a_pinned_device_that_states_no_type_is_never_left_for_another(bench):
-    bench.hear()
-    bench.follow()
-    bench.hear(-75, NEXT, type="")
-    assert bench.finder.pin(f"bluetooth::{NEXT}").radio == Radio("bluetooth", "", NEXT)
-    bench.now += 7
-    assert bench.finder.look().state == "coasting"
-    assert not moved(bench, THIRD)
-    bench.hear(-75, NEXT)
-    bench.now += 7
-    assert bench.finder.look().state == "searching"
 
 
 @pytest.mark.parametrize("port", ["COM7", "COM8"])
@@ -271,15 +358,6 @@ def test_a_pinned_device_is_measured_afresh(bench):
     assert len([row for row in bench.finder.look().history if isinstance(row, Heard)]) > 8
 
 
-def test_a_move_measures_afresh_and_keeps_the_peak(bench):
-    bench.hear(-40)
-    bench.follow()
-    bench.now += 7
-    assert moved(bench)
-    look = bench.finder.look()
-    assert (look.smoothed, look.peak) == (-62, -40)
-
-
 def test_a_pin_of_a_device_silent_for_a_while_waits_for_it(bench):
     bench.hear()
     bench.follow()
@@ -287,17 +365,6 @@ def test_a_pin_of_a_device_silent_for_a_while_waits_for_it(bench):
     bench.now += 11
     look = bench.finder.pin(f"bluetooth:random:{NEXT}")
     assert (look.state, look.smoothed, look.raw, look.peak) == ("waiting", None, None, None)
-
-
-def test_the_hunt_waits_six_seconds_before_it_moves(bench):
-    bench.hear()
-    bench.follow()
-    bench.now += 5.9
-    assert bench.finder.look().state == "coasting"
-    assert not moved(bench)
-    bench.now = 1006.0
-    assert bench.finder.look().state == "searching"
-    assert moved(bench)
 
 
 def test_a_pin_that_is_no_candidate_is_refused(bench):
@@ -336,18 +403,13 @@ def test_the_power_stated_before_the_hunt_counts(bench, after):
     assert (found.stated, found.source) == (Calibration("iBeacon", -59), "board:COM7")
 
 
-def test_a_pin_and_a_move_forget_the_power_of_the_old_address(bench):
+def test_a_pin_forgets_the_power_of_the_old_address(bench):
     bench.hear(payload=IBEACON)
     assert bench.follow().reference
     bench.hear(-70, NEXT)
     assert bench.finder.pin(f"bluetooth:random:{NEXT}").reference is None
     bench.hear(-71, NEXT, payload=IBEACON)
     assert bench.finder.look().reference.radio.address == NEXT
-    bench.now += 7
-    assert moved(bench, THIRD)
-    assert bench.finder.look().reference is None
-    bench.hear(-63, THIRD, payload=UID)
-    assert bench.finder.look().reference.stated == Calibration("Eddystone", -61)
 
 
 @pytest.mark.parametrize("payload,stated", [

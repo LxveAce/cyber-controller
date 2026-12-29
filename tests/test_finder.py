@@ -86,7 +86,7 @@ def test_rejects_stale_and_unrelated_readings(monkeypatch):
     assert len(finder.read()["sources"]) == 2
 
 
-def test_random_address_follow_needs_stable_fingerprint(monkeypatch):
+def test_one_like_the_followed_device_is_counted_and_not_followed(monkeypatch):
     clock = [100.0]
     monkeypatch.setattr(finder_module, "time", lambda: clock[0])
     hub = Hub()
@@ -100,8 +100,8 @@ def test_random_address_follow_needs_stable_fingerprint(monkeypatch):
     hub.callback(observation(107, -59, address="CC:DD", kind="ble", name="Beacon", mfgr_id=76))
     assert finder.read()["address"] == "AA:BB"
     hub.callback(observation(107, -58, address="CC:DD", kind="ble", name="Beacon", mfgr_id=76))
-    assert finder.read()["address"] == "CC:DD"
-    assert finder.read()["moves"] == 1
+    read = finder.read()
+    assert (read["address"], read["moves"], read["state"], read["lookalikes"]) == ("AA:BB", 0, "searching", 1)
 
 
 class Clock:
@@ -257,7 +257,10 @@ def test_the_hunt_never_moves_to_wifi_or_to_a_public_address(clock, hub, finder)
     assert (finder.look().radio.address, finder.look().moves) == (TAG, 0)
     for rssi in (-60, -59):
         hub.publish("observation", bluetooth(clock, rssi, "A4:C1:38:0B:22:82", name="Beacon", maker=76))
-    assert (finder.look().radio.address, finder.look().moves) == ("A4:C1:38:0B:22:82", 1)
+    look = finder.look()
+    assert (look.radio.address, look.moves) == (TAG, 0)
+    assert {row.radio for row in look.candidates} == {
+        Radio("bluetooth", "", "A4:C1:38:0B:22:82"), Radio("bluetooth", "public", OTHER)}
 
 
 def test_five_hundred_devices_are_kept_and_the_rest_is_said(clock, hub, finder):
@@ -469,16 +472,53 @@ def test_a_scan_that_ends_does_not_forget_that_two_were_heard_together(clock, hu
     assert (finder.look().radio.address, finder.look().moves) == (TAG, 0)
 
 
-def test_the_end_of_a_scan_and_a_new_one_end_the_repeat(clock, scan):
+def test_the_end_of_a_scan_keeps_the_last_repeat_and_a_new_scan_ends_it(clock, scan):
     finder = scan.finder
     scan.hear()
+    first = clock.now
     finder.begin(Radio("bluetooth", "random", TAG))
     still(clock, scan, 5)
     assert finder.look().state == "live"
     scan.scanner.stop()
-    assert (finder.look().state, finder.look().repeated) == ("coasting", False)
+    look = finder.look()
+    assert (look.state, look.repeated, look.heard) == ("live", True, clock.now)
+    clock.now += 3
+    look = finder.look()
+    assert (look.state, look.repeated, look.heard) == ("coasting", True, clock.now - 3)
+    assert scan.scanner.repeat_age(TAG, first) == 3
+    assert look.sources[0].heard == clock.now - 3
     scan.begin()
-    assert (finder.look().state, finder.look().repeated) == ("coasting", False)
+    assert scan.scanner.repeat_age(TAG, first) is None
+    look = finder.look()
+    assert (look.state, look.repeated, look.heard) == ("searching", False, clock.now - 8)
+
+
+def test_a_scan_that_ended_unread_does_not_hand_the_hunt_to_one_like_it(clock, hub, scan):
+    finder = scan.finder
+    scan.hear()
+    finder.begin(Radio("bluetooth", "random", TAG))
+    still(clock, scan, 20)
+    scan.scanner.stop()
+    clock.now += 1
+    for rssi in (-51, -52):
+        hub.publish("observation", bluetooth(clock, rssi, OTHER, "random", name="Beacon", maker=76))
+    look = finder.look()
+    assert (look.radio.address, look.moves, look.state, look.heard) == (TAG, 0, "live", clock.now - 1)
+    assert [row.radio.address for row in look.candidates] == [OTHER]
+
+
+def test_a_scan_that_ended_unread_is_remembered_all_the_same(clock, scan):
+    finder = scan.finder
+    scan.hear()
+    finder.begin(Radio("bluetooth", "random", TAG))
+    still(clock, scan, 20)
+    scan.scanner.stop()
+    clock.now += 1
+    look = finder.look()
+    assert (look.state, look.heard) == ("live", clock.now - 1)
+    clock.now += 12
+    look = finder.look()
+    assert (look.state, look.heard, look.smoothed) == ("searching", clock.now - 13, None)
 
 
 def test_a_newer_reading_ends_the_repeat_of_the_older(clock, scan):
