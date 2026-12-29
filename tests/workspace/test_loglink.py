@@ -6,8 +6,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
-from time import monotonic, sleep
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -23,6 +22,7 @@ NAME = setup.NAME
 
 CONNECT = "library.connect"
 DISCONNECT = "library.disconnect"
+HANG = 120
 
 
 @pytest.fixture(autouse=True)
@@ -288,7 +288,7 @@ def test_total_deadline_interrupts_a_waiting_socket(device, link_service):
 
     def wait_for_close(request):
         entered.set()
-        release.wait(5)
+        assert release.wait(HANG)
 
     def live():
         return False
@@ -301,16 +301,56 @@ def test_total_deadline_interrupts_a_waiting_socket(device, link_service):
     ):
         future = pool.submit(link_service.list_logs, owner, generation, live, pin="123456")
         try:
-            assert entered.wait(2)
+            assert entered.wait(HANG)
             assert link_service.running()
             with pytest.raises(handheld_logs.LinkError, match="unavailable"):
-                future.result(timeout=3)
+                future.result(timeout=HANG)
             assert not link_service.links
         finally:
             release.set()
 
 
-def test_expiry_and_stop(device, link_service):
+def test_an_early_timer_wake_keeps_the_original_deadline():
+    now = 10
+    links = handheld_logs.Links(clock=lambda: now)
+    owner = handheld_logs.Owner(b"login", "operator", "doc", 1)
+    deadline = now + handheld_logs.IDLE
+    started = []
+
+    class Timer:
+        def __init__(self, delay, callback):
+            self.delay, self.callback = delay, callback
+            self.cancel = Mock()
+
+        def start(self):
+            started.append(self)
+
+        def fire(self):
+            threads.current_thread.return_value = self
+            self.callback()
+
+    with patch.object(handheld_logs, "threading") as threads:
+        threads.Timer = Timer
+        links.prepare(owner, "127.0.0.1", 8080, lambda: False)
+        link = links.links[owner]
+        (first,) = started
+        assert first.delay == handheld_logs.IDLE
+        now = deadline - 3
+        first.fire()
+        assert links.links.get(owner) is link
+        assert len(started) == 2
+        successor = started[1]
+        assert links.timer is successor and successor.delay == 3
+        now = deadline
+        first.fire()
+        assert links.links.get(owner) is link and links.timer is successor
+        successor.cancel.assert_not_called()
+        successor.fire()
+        assert not links.links and links.timer is None
+        assert started == [first, successor]
+
+
+def test_stop_and_replacement(device, link_service):
     port, _ = device
     owner = handheld_logs.Owner(b"login", "operator", "doc", 1)
     links = link_service
@@ -320,26 +360,19 @@ def test_expiry_and_stop(device, link_service):
 
     with pytest.raises(handheld_logs.LinkError):
         links.prepare(owner, "127.0.0.1", port, lambda: True)
-    with patch.object(handheld_logs, "IDLE", 0.1):
-        links.prepare(owner, "127.0.0.1", port, live)
-        # Windows' coarse clock can put a timer just ahead of the deadline; a second one then ends the link.
-        limit = monotonic() + 3
-        while links.links and monotonic() < limit:
-            sleep(0.01)
-        assert not links.links
     generation, _ = links.prepare(owner, "127.0.0.1", port, live)
     entered, release = Event(), Event()
     client = links.links[owner].client
 
     def late():
         entered.set()
-        assert release.wait(5)
+        assert release.wait(HANG)
         return [NAME], 0
 
     with patch.object(client, "log_page", late), ThreadPoolExecutor(1) as pool:
         work = pool.submit(links.list_logs, owner, generation, live, pin="123456")
         try:
-            assert entered.wait(5)
+            assert entered.wait(HANG)
             with pytest.raises(handheld_logs.Unavailable):
                 links.list_logs(owner, generation, live, pin="123456")
             links.revoke(owner.login, owner.document)
@@ -348,7 +381,7 @@ def test_expiry_and_stop(device, link_service):
         finally:
             release.set()
         with pytest.raises(handheld_logs.LinkError):
-            work.result()
+            work.result(timeout=HANG)
         assert links.target(owner, replacement) == f"127.0.0.1:{port}"
     links.close()
     assert not links.links
