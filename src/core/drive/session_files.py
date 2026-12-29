@@ -95,13 +95,13 @@ def _staged(folder: Path, data: bytes) -> Iterator[tuple[Path, Published]]:
     if not _TEMP.fullmatch(temp.name):
         raise ValueError("invalid temporary name")
     # A collision belongs to another write and must stay outside cleanup.
-    stream = open(temp, "xb", opener=lambda p, flags: os.open(p, flags, 0o600))
+    handle = open(temp, "xb", opener=lambda p, flags: os.open(p, flags, 0o600))
     try:
-        with stream as output:
-            if output.write(data) != len(data):
+        with handle as stream:
+            if stream.write(data) != len(data):
                 raise OSError("incomplete file write")
-            output.flush()
-            os.fsync(output.fileno())
+            stream.flush()
+            os.fsync(stream.fileno())
         if not _regular(_info(temp)):
             raise OSError("expected a temporary file")
         measured = _measure(temp)
