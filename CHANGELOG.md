@@ -17,10 +17,10 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 ### Added
 
-- In Settings > Access, set, change or remove the password the app asks at its start, and make a key file on a USB drive. The page says what a start asks for, what opens the vault and, before each change, what could be lost. With a password and a key, either one is enough unless you choose otherwise. The recovery code, the choice of what is asked and the wipe stay on the older Settings page.
 - With an access gate set, a WiGLE, WDG Wars or Wardrift key you save goes into the app's encrypted vault and not into the settings file. Older keys move there at a start in which the vault is open. A key stays in the settings file, not encrypted, when that file cannot be written or holds a different key from the vault's. Tools > Settings > Upload keys says where each key lies and has a button that moves or removes what is left. It also says when a damaged settings file, set aside earlier, may still hold one. Uploads then need the app unlocked.
 - Tools > Settings > Upload keys has a switch, Upload on its own. With it on, a drive you end with Stop and save on the older Drive page sends its finished files to every service with a key, without asking again. Ending a drive in the workspace, STOP ALL and a survey's save and stop keep them on this computer. An older settings file with the choice on no longer stops a drive or a survey from starting, and Stop works.
 - Capture > Library > Device history looks for one address in your saved drives and shows when and where it was heard, newest first, at most 500 sightings at once. It is off until you switch it on. A search reads whole drives from the newest back and opens no further one once it has read 1,000,000 rows; a button goes on with older drives. It stores nothing new and sends nothing. The page says when an address is one a device makes up.
+- In Settings > Access, set or change the password the app asks at its start, make a key file on a USB drive, or remove the gate. The page says what a start asks for, what opens the vault and, before each change, what could be lost. With a password and a key, either one is enough unless you choose otherwise. Removing the gate takes away the password, the key, the recovery code and the wipe together. A start then asks for nothing, and the app opens the vault by itself. To make a recovery code, choose what is asked or set the wipe, use the older Settings page.
 - In Analyze > Evidence, tick the inputs of a Recon survey: this computer's Wi-Fi, Bluetooth and deep scan, each board, each detector and the ready scanner nodes. The table shows how fast each one reports, which one was lost and when it came back. Stop after a set time, by hand or with STOP ALL. A Recon log keeps addresses and names only if you ask for it.
 - Analyze > Evidence > Recon history lists the log of every survey, when it ended and why. Open one to read it from the newest entry back, and save up to 16 MiB of it as JSON lines or CSV. Addresses, names, makers, places and evidence are left out unless you tick them, and are not shown while the app is locked.
 - In Devices > Inventory, unlock a board that waits at its password prompt. The review says how many tries are left, and one review sends one password. Boards without a proven firmware are listed beside it: identify one or name it by hand. These replace the identity view and the note button that Inventory had, and links to that view open at these boards.
@@ -232,7 +232,6 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - Listen now finishes the current WAV before changing frequency. A slow or incomplete save leaves the receiver at the old frequency. Listen reports empty takes, lost audio, the recording limit and unfinished files from an earlier run.
 - A delayed Tune or Stop recording from the older Listen page leaves a newer recording alone. Stop receiver reports when it is still waiting and shows the final file once saving ends.
 - STOP ALL now cancels pending prompts and sends while a page checks what to do next. If a request has already gone out, the page still shows its result.
-- If Access setup creates a recovery code after you press STOP ALL, the page says the code is unconfirmed and explains how to replace it.
 - If the Qt check fails or hangs, automatic desktop startup uses your browser on a free local port by default. Use `--port` to choose the port. The app explains how to stop it and shows the address when no browser opens.
 - Resuming a drive keeps readable aircraft and mesh rows, reports unreadable or excess rows, and saves the original snapshots as local .bak files before replacing them.
 - Aircraft and mesh ZIPs report skipped rows. Dates past year 3000 no longer stop WiGLE, summary or GPX exports, and incomplete Unicode in a Bluetooth name no longer prevents resume or export.
@@ -262,9 +261,9 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - Desktop builds now include `CREDITS.md` and `DISCLAIMER.md` alongside `LICENSE`.
 - Listen restores gain, volume and squelch together, steps the selected preset, keeps newer edits and lets you undo changes before saving.
 - Recon's records no longer keep a password typed as `user:password@host`, or that of a proxy whose user name is a mail address. An imported Nmap command is cut short where an unquoted password may begin.
-- A flash or restore that fails before esptool begins to write now says nothing was written, instead of asking you to check the board.
+- When esptool ends a flash or restore with an error before it starts to erase or write, the result now says nothing was written instead of asking you to check the board.
 - When another action holds a board's port, the STOP ALL result says the board may still be transmitting and no longer promises that the stop will be sent.
-- Undo puts a quarantined log back in its place among the logs still there, also after an earlier log was deleted in Library.
+- Undo puts a quarantined log back in its place among the logs still there, also after an earlier log was deleted in Library. A log quarantined by an earlier development build can come back too late in the list after such a deletion.
 
 ### Removed
 
