@@ -195,3 +195,51 @@ def test_missing_bleak_points_to_setup_only_in_a_copy_setup_installed(host, monk
         system.setattr(sys, "platform", platform)
         assert scanner.available() == (False, said)
         assert scanner.status()["reason"] == said
+
+
+def test_a_scan_that_has_not_stopped_says_so_until_its_thread_ends(host, monkeypatch):
+    scanner, fake, _ = host
+    started, held, free = Event(), Event(), Event()
+
+    async def start(self):
+        started.set()
+
+    async def hold(self):
+        held.set()
+        while not free.is_set():
+            await asyncio.sleep(0.001)
+
+    monkeypatch.setattr(fake, "start", start)
+    monkeypatch.setattr(fake, "stop", hold)
+    assert scanner.unstopped() == ""
+    scanner.start()
+    try:
+        assert started.wait(2) and scanner.unstopped() == ""
+        scanner.cancel_all()
+        assert held.wait(2)
+        assert [scanner.unstopped(), scanner.unstopped()] == ["Bluetooth LE is still stopping."] * 2
+        assert scanner.status()["running"]
+    finally:
+        free.set()
+    assert scanner.stop()["ok"]
+    assert scanner.unstopped() == ""
+
+
+def test_an_adapter_that_was_not_released_is_told_after_every_stop(host, monkeypatch):
+    scanner, fake, _ = host
+    started = Event()
+
+    async def start(self):
+        started.set()
+
+    async def refuse(self):
+        raise OSError("adapter is gone")
+
+    monkeypatch.setattr(fake, "start", start)
+    monkeypatch.setattr(fake, "stop", refuse)
+    scanner.start()
+    assert started.wait(2)
+    for _ in range(2):
+        assert not scanner.stop()["ok"]
+        assert scanner.unstopped() == scanner.status()["reason"]
+        assert "release was not confirmed" in scanner.unstopped()

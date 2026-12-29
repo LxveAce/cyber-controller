@@ -333,6 +333,15 @@ class BleHostScanner:
                 return {"ok": False, "reason": self._reason}
         return {"ok": True, "reason": ""}
 
+    def unstopped(self) -> str:
+        """Why the last scan has not ended, for as long as that is so. Changes nothing."""
+        with self._lock:
+            if self._recovery == "release_unconfirmed":
+                return self._reason
+            if self._stopping and self._thread is not None and self._thread.is_alive():
+                return "Bluetooth LE is still stopping."
+            return ""
+
     def close(self) -> None:
         self.stop()
 
