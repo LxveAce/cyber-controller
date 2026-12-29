@@ -53,6 +53,10 @@ SHARING_NOTES = (
     "A service keeps what it receives. This app cannot take an upload back.",
 )
 NO_KEY = "No service has a usable key"
+KEPT_HERE = "Saved on this computer. Nothing was queued."
+STOPPED_FIRST = "STOP ALL came first. Nothing was queued."
+LATER = "The settings are in use. If uploads are on, the files are queued once they are free."
+UNREADY = "Upload preparation failed."
 
 
 #: The admission for a drive that ends without uploading. No queue takes it, so the drive is
@@ -256,9 +260,27 @@ class UploadQueue:
         only when ``uploads.auto_upload`` is on, and never when they came from an import.
 
         *asked_at* is what :meth:`admit` gave when the work that finished the files was asked
-        for. When STOP ALL came since, nothing is queued. Without it, the offer is admitted now."""
+        for. When STOP ALL came since, nothing is queued. Without it, the offer is admitted now.
+
+        A drive ends inside this call, so it waits for no settings write. While one runs, the
+        answer says so, and it is filled in once the files were queued."""
         if asked_at is None:
             asked_at = self.admit()
+        if keys.free():
+            return self._offer(files, imported, asked_at)
+        answer = {"queued": 0, "skipped": [], "said": self._held(asked_at) or LATER}
+
+        def later():
+            try:
+                answer.update({"said": KEPT_HERE} | self._offer(files, imported, asked_at))
+            except Exception as exc:  # noqa: BLE001 - nobody is left to catch it
+                log.error("Queuing the files of an ended drive raised %s", type(exc).__name__)
+                answer.update(said=UNREADY, error=UNREADY)
+
+        threading.Thread(target=later, name="upload-offer", daemon=True).start()
+        return answer
+
+    def _offer(self, files, imported: bool, asked_at: int) -> dict:
         on = automatic(self._settings())
         if imported or not on:
             return {"queued": 0, "skipped": [], "mode": "auto" if on else "manual"}
@@ -268,12 +290,18 @@ class UploadQueue:
         self._note("uploads_auto_queue", files=len(files), services=ready, queued=answer["queued"])
         if answer["queued"]:
             self._wake(asked_at)
-        return {**answer, "mode": "auto", "said": self._said(files, ready, answer)}
+        said = (self._held(asked_at) if answer.get("stopped")
+                else self._said(files, ready, answer))
+        return {**answer, "mode": "auto", "said": said}
+
+    def _held(self, asked_at: int) -> str:
+        """Why nothing asked for at *asked_at* is queued, or "" while it still may be."""
+        if asked_at < 0:
+            return KEPT_HERE
+        return STOPPED_FIRST if asked_at != self._stops else ""
 
     def _said(self, files: list[UploadFile], ready: list[str], answer: dict) -> str:
         """What an automatic offer did, in words for the person who ended the drive."""
-        if answer.get("stopped"):
-            return "STOP ALL came first. Nothing was queued."
         if not ready:
             return f"{NO_KEY}. Nothing was queued."
         refused = {(row["file"], row["service"]) for row in answer["skipped"]}

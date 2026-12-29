@@ -254,7 +254,10 @@ def test_settle_leaves_a_different_newer_key_for_the_person(home, opened):
     keys.save("wigle", OLD)
     in_file("wigle", NEW)
     assert keys.settle() == ()
-    assert keys.kept("wigle").also_in_file and saved("wigle") == NEW
+    assert keys.kept("wigle") == keys.Held("set", "locked", also_in_file=True, differs=True)
+    assert saved("wigle") == NEW and keys.key("wigle") == OLD
+    assert keys.move("wigle") == keys.Held("set", "locked")
+    assert saved("wigle") == "" and keys.key("wigle") == OLD
 
 
 def test_settle_does_nothing_without_an_open_vault(home, opened):

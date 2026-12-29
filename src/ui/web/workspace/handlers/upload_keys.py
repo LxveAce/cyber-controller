@@ -51,6 +51,8 @@ AUTO = {
 }
 NOT_WRITTEN = "Only until the app closes. The settings file cannot be written."
 COPY = "A copy is still in the settings file, which could not be written."
+DIFFERS = ("The settings file still holds a different {} key, not encrypted and not used. Move the "
+           "key to remove it.")
 SET_ASIDE = " A damaged settings file the app once set aside may still hold a key."
 
 
@@ -144,7 +146,7 @@ def _subject(request):
             raise Refused("conflict", f"There is no {LABELS[service]} key"
                           f"{' to move' if act == 'move' else ''}. Nothing was changed.")
     facts = [("act", act), ("state", found.state), ("place", place),
-             ("revision", str(revision))]
+             ("revision", str(revision)), ("differs", str(found.differs))]
     if isinstance(request, Save):
         facts.append(("automatic", _switch()[0]))
     return Subject("upload-key", service, tuple(facts))
@@ -173,6 +175,11 @@ def _review(call, request):
         return (f"Forget the saved {label} key on this computer. You will have to enter it "
                 f"again. It stays valid at {label} until you revoke it there. Files waiting "
                 f"to go there stay waiting.{aside}")
+    if act == "move" and facts["differs"] == "True":
+        where = ("locked storage" if facts["place"] == "locked" else "the app's encrypted storage")
+        return (f"Remove the different {label} key from the settings file. The app keeps no copy of "
+                f"it. The key in {where} stays in use. The removed key stays valid at {label} until "
+                f"you revoke it there.{aside}")
     if act == "move" and facts["place"] == "open":
         return (f"Move the saved {label} key into the app's encrypted storage. No password or "
                 f"key guards it now. It stays valid at {label}.{aside}")
@@ -260,11 +267,12 @@ def _auto_subject(call, request):
     takers, (record, _) = _takers(call), _recording(call)
     with settings._WRITE_LOCK:
         now, unknown = _switch()
+        held = " ".join(str(_observe(service)[1]) for service in SERVICES)
     if now == request.choice and not unknown:
         raise Refused("conflict", "This is already set. Nothing was changed.")
     return Subject("upload-auto", "switch", (
         ("wanted", request.choice), ("now", "unknown" if unknown else now),
-        ("services", ", ".join(takers)), ("drive", record)))
+        ("services", ", ".join(takers)), ("keys", held), ("drive", record)))
 
 
 def _auto_subjects(call, request):
@@ -286,8 +294,8 @@ def _auto_review(call, request):
                      "later adds its service, and drives you end with Stop, save and upload go "
                      "there without asking again.")
     lines += queue.SHARING_NOTES
-    lines.append("Imported recordings are never sent on their own. STOP ALL and End drive locally "
-                 "keep the files here.")
+    lines.append("Imported recordings are never sent on their own. STOP ALL, Stop and save and End "
+                 "drive locally keep the files here.")
     if name:
         lines.append(f"Drive {name} is recording and will upload when you end it that way.")
     return "\n".join(lines)
@@ -350,7 +358,7 @@ def _status(service: str) -> KeyStatus:
     else:
         now = IN_FILE
     if found.also_in_file:
-        now += f" {COPY}"
+        now += f" {DIFFERS.format(label) if found.differs else COPY}"
     empty = found.state == "none"
     return KeyStatus(
         now,

@@ -5,9 +5,12 @@ import gzip
 import hashlib
 import hmac
 import json
+import threading
+import time
 
 import pytest
 
+from src.config import settings as app_settings
 from src.core import wardrive_upload as W
 from src.core.uploads import keys
 from src.core.uploads import queue as Q
@@ -305,6 +308,86 @@ def test_finished_files_queue_themselves_only_in_auto_mode_and_never_from_an_imp
 ])
 def test_uploading_on_its_own_needs_a_plain_yes(view, on):
     assert Q.automatic(view) is on
+
+
+def test_a_service_that_skips_a_file_is_not_named_for_it(tmp_path):
+    service = Service(*[(200, {"success": True, "ok": True})] * 4)
+    queue = queue_for(tmp_path, service, load=settings(auto_upload=True))
+    path = survey(tmp_path)
+    queue.enqueue([path], ["wigle"], user="tester", confirmed=True)
+    assert queue.wait_idle(5)
+    answer = queue.offer([path])
+    assert answer["said"] == "Queued 1 file for WDG Wars." and answer["queued"] == 1
+    assert [row["service"] for row in answer["skipped"]] == ["wigle"]
+    assert queue.wait_idle(5)
+    other = survey(tmp_path, "other.wigle.csv", OTHER_CSV)
+    answer = queue.offer([path, other])
+    assert answer["said"] == "Queued 1 file for WiGLE and WDG Wars." and answer["queued"] == 2
+    assert {(row["file"], row["service"]) for row in answer["skipped"]} == {
+        (path.name, "wigle"), (path.name, "wdgwars")}
+    assert queue.wait_idle(5)
+
+
+@pytest.mark.parametrize("since", ["nothing", "STOP ALL", "switched off", "never asked"])
+def test_an_offer_does_not_wait_for_a_settings_write(tmp_path, since):
+    view = settings(auto_upload=since != "switched off")
+    held, let_go = threading.Event(), threading.Event()
+
+    def writing():
+        with app_settings._WRITE_LOCK:
+            held.set()
+            let_go.wait(30)
+
+    def load():
+        with app_settings._WRITE_LOCK:
+            return view()
+
+    service = Service(*[(200, {"success": True, "ok": True})] * 2)
+    queue = queue_for(tmp_path, service, load=load)
+    writer = threading.Thread(target=writing)
+    writer.start()
+    answers = []
+    offer = threading.Thread(target=lambda: answers.append(queue.offer(
+        [survey(tmp_path)], asked_at=-1 if since == "never asked" else None)))
+    try:
+        assert held.wait(10)
+        offer.start()
+        offer.join(10)
+        assert answers and answers[0]["said"] == (
+            Q.KEPT_HERE if since == "never asked" else
+            "The settings are in use. If uploads are on, the files are queued once they are free.")
+        if since == "STOP ALL":
+            queue.cancel_all()
+    finally:
+        let_go.set()
+        writer.join()
+        offer.join()
+    said = {"nothing": "Queued 1 file for WiGLE and WDG Wars.",
+            "STOP ALL": "STOP ALL came first. Nothing was queued."}.get(since, Q.KEPT_HERE)
+    for _ in range(500):
+        if "mode" in answers[0]:
+            break
+        time.sleep(0.02)
+    assert answers[0]["said"] == said
+    assert queue.wait_idle(5)
+    assert len(service.asked) == (2 if since == "nothing" else 0)
+
+
+def test_what_goes_wrong_in_an_offer_made_later_is_said(tmp_path, monkeypatch):
+    queue = queue_for(tmp_path, Service(), load=settings(auto_upload=True))
+    monkeypatch.setattr(keys, "free", lambda: False)
+
+    def files():
+        raise OSError("private place")
+        yield
+
+    answer = queue.offer(files())
+    for _ in range(500):
+        if "error" in answer:
+            break
+        time.sleep(0.02)
+    assert (answer["said"], answer["error"], answer["queued"]) == (
+        "Upload preparation failed.", "Upload preparation failed.", 0)
 
 
 def test_an_automatic_offer_says_what_it_did(tmp_path):

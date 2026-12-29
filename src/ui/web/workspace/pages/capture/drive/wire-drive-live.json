@@ -35,7 +35,16 @@
       "dangerClass": ["STOP"], "qualifiers": [],
       "prerequisites": [],
       "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["grid"], "handler": "drive.finish", "requestSchema": {"record":"string","auto":"boolean"},
+      "context": ["grid"], "handler": "drive.finish", "requestSchema": {"record":"string"},
+      "confirmation": "none", "outputs": [{"type":"drive","redact":[]}]
+    },
+    {
+      "id": "drive.finishUpload", "label": "Stop, save and upload", "page": "drive",
+      "menuPath": ["Run", "Capture", "Drive", "Stop, save and upload"], "shortcut": null,
+      "dangerClass": ["STOP"], "qualifiers": [],
+      "prerequisites": [],
+      "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["grid"], "handler": "drive.finishUpload", "requestSchema": {"record":"string"},
       "confirmation": "none", "outputs": [{"type":"drive","redact":[]}]
     },
     {

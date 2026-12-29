@@ -6,12 +6,13 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from time import monotonic, time
+from time import monotonic, sleep, time
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import pytest
 
+from src.config import settings
 from src.core.drive import service
 from src.core.drive.board_feed import BoardSource
 from src.core.drive.store import SessionStore
@@ -115,9 +116,9 @@ def test_passive_observations_stop_save_and_report(workspace):
     assert "private" not in str(status) and "02:00" not in str(status)
     query["cursor"] = status["next_cursor"]
     assert not send("drive.monitor", query).json["result"]["rows"]
-    assert send("drive.finish", {"record": "wrong", "auto": False}).status_code == 409
+    assert send("drive.finish", {"record": "wrong"}).status_code == 409
     assert field.service("drive").state()["active"]
-    saved = send("drive.finish", {"record": record, "auto": False})
+    saved = send("drive.finish", {"record": record})
     assert saved.json["result"]["state"] == "stopped"
     assert not ingestor.feed.handlers()
     summary = send("drive.summary", {"record": record}).json["result"]
@@ -157,7 +158,7 @@ def test_emergency_stop_keeps_drive_local(workspace):
 
 
 @pytest.mark.parametrize("forwarded", [True, False])
-@pytest.mark.parametrize("command", ["drive.finish", "drive.halt"])
+@pytest.mark.parametrize("command", ["drive.finish", "drive.finishUpload", "drive.halt"])
 def test_stops_remain_available_after_access_changes(workspace, forwarded, command):
     send, field, ingestor, _ = workspace
     uploads = field._services["uploads"] = Mock()
@@ -169,7 +170,7 @@ def test_stops_remain_available_after_access_changes(workspace, forwarded, comma
     assert send("drive.preflight", {"board": "USB-A"}, forwarded=forwarded).status_code == 403
     denied = send("drive.begin", {"board": "USB-A", "check": ""}, forwarded=forwarded)
     assert denied.status_code == 403
-    request = {"record": record, "auto": True}
+    request = {"record": record}
     field.load_settings = AUTOMATIC
     if command == "drive.halt":
         request = {}
@@ -178,10 +179,7 @@ def test_stops_remain_available_after_access_changes(workspace, forwarded, comma
     assert not field.service("drive").state()["active"]
     assert field.service("drive_store").load(record).state == "stopped"
     assert not ingestor.feed.handlers()
-    if command == "drive.halt":
-        uploads.offer.assert_not_called()
-    else:
-        uploads.offer.assert_called_once()
+    assert uploads.offer.called is (command != "drive.halt")
 
 
 @pytest.fixture
@@ -199,13 +197,13 @@ def test_the_review_names_the_services_and_a_stop_makes_one_offer(uploading):
     send, field, ingestor, uploads = uploading
     words = send("drive.begin", preflight(send)).json["consequences"]
     assert ("Upload on its own is on. Ending this drive with Stop, save and upload sends its "
-            "finished files to WiGLE and Wardrift. End drive locally and STOP ALL keep them "
-            "here.") in words
+            "finished files to WiGLE and Wardrift. Stop and save, End drive locally and STOP ALL "
+            "keep them here.") in words
     record = start(send)
     observe(ingestor)
     assert send("drive.monitor", {"record": record, "cursor": 0}).json["result"]["auto"]
     uploads.offer.assert_not_called()
-    ended = send("drive.finish", {"record": record, "auto": True}).json["result"]
+    ended = send("drive.finishUpload", {"record": record}).json["result"]
     assert ended["said"] == "Queued 1 file for WiGLE and Wardrift."
     uploads.offer.assert_called_once()
     assert not uploads.offer.call_args.kwargs["imported"]
@@ -229,15 +227,18 @@ def test_without_a_key_the_review_says_nothing_is_sent(uploading):
     assert "Upload on its own" not in words
 
 
-@pytest.mark.parametrize("case", ["operator", "viewer", "page showed it off", "STOP ALL first"])
-def test_only_an_operator_who_saw_the_upload_sends(uploading, tmp_path, monkeypatch, case):
+@pytest.mark.parametrize("case", ["operator", "viewer", "Stop and save", "switched off",
+                                  "STOP ALL first"])
+def test_only_an_operator_who_asks_for_the_upload_sends(uploading, tmp_path, monkeypatch, case):
     send, field, ingestor, _ = uploading
     provider = Mock(spec=["describe", "eligible", "send"])
     provider.describe.return_value = {"label": "WiGLE", "configured": True}
     provider.eligible.return_value = {"eligible": True, "reason": ""}
     provider.send.return_value = {"ok": False, "state": "rejected", "detail": ""}
     queue = field._services["uploads"] = UploadQueue(
-        Ledger(tmp_path / "ledger.json"), AUTOMATIC, None, {"wigle": provider})
+        Ledger(tmp_path / "ledger.json"), lambda: field.load_settings(), None, {"wigle": provider})
+    if case == "switched off":
+        field.load_settings = lambda: {}
     record = start(send)
     observe(ingestor)
     drive = field.service("drive")
@@ -254,7 +255,8 @@ def test_only_an_operator_who_saw_the_upload_sends(uploading, tmp_path, monkeypa
             return fetch(name)
 
         monkeypatch.setattr(field, "service", service)
-    reply = send("drive.finish", {"record": record, "auto": case != "page showed it off"})
+    reply = send("drive.finish" if case == "Stop and save" else "drive.finishUpload",
+                 {"record": record})
     assert reply.status_code == 200, reply.json
     queue.wait_idle(10)
     assert not drive.state()["active"]
@@ -263,7 +265,59 @@ def test_only_an_operator_who_saw_the_upload_sends(uploading, tmp_path, monkeypa
     assert reply.json["result"]["said"] == {
         "operator": "Queued 1 file for WiGLE.",
         "STOP ALL first": "STOP ALL came first. Nothing was queued.",
+        "Stop and save": "",
     }.get(case, "Saved on this computer. Nothing was queued.")
+
+
+@pytest.mark.parametrize("command", ["drive.finish", "drive.finishUpload", "drive.halt"])
+def test_a_stop_is_answered_while_the_settings_are_written(uploading, tmp_path, command):
+    send, field, ingestor, _ = uploading
+    record = start(send)
+    observe(ingestor)
+
+    def load():
+        with settings._WRITE_LOCK:
+            return AUTOMATIC()
+
+    provider = Mock(spec=["describe", "eligible", "send"])
+    provider.describe.return_value = {"label": "WiGLE", "configured": True}
+    provider.eligible.return_value = {"eligible": True, "reason": ""}
+    provider.send.return_value = {"ok": False, "state": "rejected", "detail": ""}
+    field.load_settings = load
+    queue = UploadQueue(Ledger(tmp_path / "ledger.json"), load, None, {"wigle": provider})
+    drive = field.service("drive")
+    drive._uploads.queue = field._services["uploads"] = queue
+    held, let_go, replies = threading.Event(), threading.Event(), []
+
+    def writing():
+        with settings._WRITE_LOCK:
+            held.set()
+            let_go.wait(30)
+
+    writer = threading.Thread(target=writing)
+    asks = threading.Thread(target=lambda: replies.append(
+        send(command, {} if command == "drive.halt" else {"record": record})))
+    writer.start()
+    try:
+        assert held.wait(10)
+        asks.start()
+        asks.join(10)
+        assert replies and replies[0].status_code == 200
+        assert not drive.running()
+        assert field.service("drive_store").load(record).state == "stopped"
+    finally:
+        let_go.set()
+        writer.join()
+        asks.join()
+    uploads = command == "drive.finishUpload"
+    if uploads:
+        assert replies[0].json["result"]["said"] == (
+            "The settings are in use. If uploads are on, the files are queued once they are free.")
+        for _ in range(500):
+            if provider.send.called:
+                break
+            sleep(0.02)
+    assert queue.wait_idle(10) and provider.send.called is uploads
 
 
 @pytest.mark.parametrize("held", ["closed vault", "held fence"])

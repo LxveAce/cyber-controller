@@ -41,6 +41,8 @@ class Held:
     state: State
     place: Place | None = None
     also_in_file: bool = False
+    #: What the file still holds there is not the key in the vault.
+    differs: bool = False
 
 
 class KeysKept(Exception):
@@ -138,7 +140,7 @@ def _look(service: str) -> tuple[Held, str]:
         filed, copy = _in_file(service)
         left = _left_in_file(service)
     if locked == "set":
-        return Held("set", _guard(), left), value
+        return Held("set", _guard(), left, left and filed != "none" and copy != value), value
     # A key that only waits in memory for the settings file still holds until the app closes.
     in_use = copy if isinstance(copy, str) else ""
     if filed == "set":
@@ -148,6 +150,14 @@ def _look(service: str) -> tuple[Held, str]:
 
 def _guard() -> Place:
     return "locked" if physical_key.is_configured() else "open"
+
+
+def free() -> bool:
+    """Whether nobody else writes the settings now, so that a key can be read without a wait."""
+    if not settings._WRITE_LOCK.acquire(blocking=False):
+        return False
+    settings._WRITE_LOCK.release()
+    return True
 
 
 def kept(service: str) -> Held:

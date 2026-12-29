@@ -114,7 +114,8 @@ test("with the switch on, Drive names the services and says what an ended drive 
   assert.equal(await tell("automatic"), true);
   const stop = page.getByRole("button", {name: "Stop, save and upload", exact: true});
   const halt = page.getByRole("button", {name: "End drive locally", exact: true});
-  for (const end of [stop, halt]) {
+  const quiet = {click: () => page.keyboard.press("Shift+F5")};
+  for (const end of [stop, halt, quiet]) {
     await page.reload();
     await page.getByText(/USB-A is ready/).waitFor();
     await page.getByRole("button", {name: /^Start drive/}).click();
@@ -130,9 +131,9 @@ test("with the switch on, Drive names the services and says what an ended drive 
     const said = page.getByText("Queued 1 file for WiGLE and Wardrift.", {exact: true});
     assert.equal(await said.count(), end === stop ? 1 : 0);
   }
-  const ended = invokes.filter(entry => ["drive.finish", "drive.halt"].includes(entry.id));
-  assert.deepEqual(ended.map(entry => entry.id), ["drive.finish", "drive.halt"]);
-  assert.equal(ended[0].request.auto, true);
+  const ended = invokes.filter(entry =>
+    ["drive.finishUpload", "drive.finish", "drive.halt"].includes(entry.id));
+  assert.deepEqual(ended.map(entry => entry.id), ["drive.finishUpload", "drive.halt", "drive.finish"]);
   assert.deepEqual(errors, []);
 });
 

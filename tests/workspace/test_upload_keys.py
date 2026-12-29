@@ -456,6 +456,16 @@ def test_every_other_state_of_a_key_is_said(locked, monkeypatch):
     assert row["now"] == ("Key saved, in locked storage. A copy is still in the settings file, "
                           "which could not be written.")
     assert bench.send(row["move"]).result == "Saved."
+    settings.patch_settings({"uploads": {"wigle_token": OTHER}})
+    row = rows(bench)[0]
+    assert row["now"] == ("Key saved, in locked storage. The settings file still holds a different "
+                          "WiGLE key, not encrypted and not used. Move the key to remove it.")
+    removed = bench.send(row["move"])
+    assert ("Remove the different WiGLE key from the settings file. The app keeps no copy of it. "
+            "The key in locked storage stays in use. The removed key stays valid at WiGLE until "
+            "you revoke it there.") in removed.review
+    assert removed.result == "Saved." and store.key("wigle") == OLD
+    assert rows(bench)[0]["now"] == "Key saved, in locked storage."
     with patch.object(store.physical_key, "is_configured", lambda: False):
         settings.patch_settings({"uploads": {"wdgwars_token": OLD}})
         words = bench.send(MOVE, confirm=False, service="wdgwars").review
@@ -547,8 +557,8 @@ def test_the_switch_says_where_ended_drives_go(keys):
             "service.",
             "These files hold the places you surveyed and what was heard there.",
             "This app cannot take an upload back.",
-            "Imported recordings are never sent on their own. STOP ALL and End drive locally keep "
-            "the files here.",
+            "Imported recordings are never sent on their own. STOP ALL, Stop and save and End drive "
+            "locally keep the files here.",
             "Drive Night drive (20260101T000000Z-abcd) is recording and will upload when you end "
             "it that way."):
         assert said in words
@@ -566,13 +576,21 @@ def test_the_switch_says_where_ended_drives_go(keys):
     assert bench.send(AUTO, choice="off").code == "conflict"
 
 
-@pytest.mark.parametrize("change", ["key", "drive", "switch", "nothing"])
+@pytest.mark.parametrize("change", ["key", "replaced", "forgotten and saved", "drive", "switch",
+                                    "nothing"])
 def test_a_switch_reviewed_before_a_change_is_stale(keys, change):
     bench, field, headers = keys
     recording(field, "")
+    if change in ("replaced", "forgotten and saved"):
+        assert bench.send(SAVE, service="wigle", key=OLD).state == "done"
     data = event(bench, AUTO, choice="on")
     confirm = review(bench, headers, data)
-    if change == "key":
+    if change == "replaced":
+        assert bench.send(SAVE, service="wigle", key=NEW).state == "done"
+    elif change == "forgotten and saved":
+        assert bench.send(FORGET, service="wigle").state == "done"
+        assert bench.send(SAVE, service="wigle", key=OLD).state == "done"
+    elif change == "key":
         assert bench.client.post("/api/uploads/keys", headers=headers,
                                  json=dict(service="wigle", key="abcd")).status_code == 200
     elif change == "drive":
