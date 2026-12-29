@@ -455,7 +455,7 @@ PLAIN = ["-sV", "-p", "80,443", "-T4", "-Pn", "--top-ports", "20", "--script",
          "http-title and safe", "-oG", "-", "--min-rate=100", "--", "192.0.2.1", "example.net",
          "2001:db8::1", "--datadir", "C:\\nmap data\\", 'a"b', "it's", "[removed]",
          "http://127.0.0.1:8080", "http://[2001:db8::1]:8080", "socks4://h:1080,http://g:3128",
-         "user@host", "a@b:c", "--script-args-file", "args.txt", "--proxies", "\u00a0", ""]
+         "user@host", "--script-args-file", "args.txt", "--proxies", "\u00a0", ""]
 FILLING = [*"abc019 ,'\"\\=@:/{}\t", "\u00a0", "[removed]", "=-", "--"]
 SPELLINGS = ["--script-args", "-script-args", "--script-arg", "--script-a", "--script-args=",
              "-script-args="]

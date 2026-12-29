@@ -195,9 +195,65 @@ def test_a_bare_user_password_target_stays_out_of_records(rig, caplog):
     ("2001:db8::7", "2001:db8::7"),
     ("fe80::1%eth0", "fe80::1%eth0"),
     ("http://user@host.invalid:8080", "http://user@host.invalid:8080"),
+    # The user name of a proxy may be a mail address.
+    ("http://me@mail.invalid:S3cr3tW0@a.invalid:8", "http://me@mail.invalid:[removed]@a.invalid:8"),
+    ("http://me@mail.invalid:80808@a.invalid:8", "http://me@mail.invalid:[removed]@a.invalid:8"),
+    ("http://a.invalid:3128,socks4://me@mail.invalid:S3cr@3tW0@b.invalid",
+     "http://a.invalid:3128,socks4://me@mail.invalid:[removed]@b.invalid"),
+    # The colon after a drive letter begins a path, whatever folder holds an @.
+    ("C:/data/person@work/x", "C:/data/person@work/x"),
+    ("--datadir=C:/data/person@work/x", "--datadir=C:/data/person@work/x"),
+    ("-iLC:/data/person@work/x", "-iLC:/data/person@work/x"),
 ])
-def test_a_word_with_no_scheme_loses_only_its_password(word, kept):
+def test_a_word_loses_only_its_password(word, kept):
     assert recorded(("-sV", word)) == f"nmap -sV {kept}"
+
+
+@pytest.mark.parametrize("text, kept", [
+    ("user:S3cr 3tW0@host.invalid 192.0.2.2",
+     "user:[removed] [removed]@host.invalid 192.0.2.2"),
+    ("user: S3cr3tW0@host.invalid", "user:[removed] [removed]@host.invalid"),
+    ("user:12 S3cr3tW0@host.invalid", "user:[removed] [removed]@host.invalid"),
+    ("user:S3cr c:r 3t@W0@host.invalid", "user:[removed] [removed] [removed]@host.invalid"),
+    ("me@mail.invalid:S3cr 3tW0@host.invalid",
+     "me@mail.invalid:[removed] [removed]@host.invalid"),
+    ("--proxies http://u:S3cr 3tW0@a.invalid:8",
+     "--proxies http://u:[removed] [removed]@a.invalid:8"),
+    ("--proxies http://me@mail.invalid:S3cr 3tW0@a.invalid",
+     "--proxies http://me@mail.invalid:[removed] [removed]@a.invalid"),
+    ("--proxies http://u:S3cr 3tW0@a.invalid,http://v:S3cr 3tW0@b.invalid",
+     "--proxies http://u:[removed] [removed]@a.invalid,http://v:[removed] [removed]@b.invalid"),
+    ("-b user:S3cr 3tW0@relay.invalid:21", "-b user:[removed] [removed]@relay.invalid:21"),
+    ("-buser:S3cr 3tW0@relay.invalid", "-buser:[removed] [removed]@relay.invalid"),
+    # The part after the blank is the value of an option, and goes whole as that value does.
+    ("user:S3cr --script-args=pass=3tW0@x", "user:[removed] [removed]"),
+])
+def test_each_part_of_a_password_typed_with_a_blank_is_taken_out(text, kept):
+    assert recorded(tuple(text.split())) == f"nmap {kept}"
+
+
+@pytest.mark.parametrize("words", [
+    "--proxies http://a.invalid:3128", "--proxies http://a.invalid:3128/x",
+    "--proxies http://[2001:db8::1]:8080", "--proxies http://[2001:db8::1]", "-b relay.invalid:21",
+    "2001:db8::7", "2001:db8::/32", "fe80::1%eth0", "--spoof-mac 02:00:00:AA:BB:01",
+    "-p T:80,443,U:53", "-pU:53", "--datadir C:/data/x", "--datadir=C:/data/x",
+])
+def test_a_colon_of_another_kind_opens_no_password(words):
+    assert recorded((*words.split(), "user@host.invalid")) == shlex.join(
+        ["nmap", *words.split(), "user@host.invalid"])
+
+
+@pytest.mark.parametrize("command, targets", [
+    ("-sV", f"user:{SECRET[:6]} {SECRET[6:]}@host.invalid"),
+    ("-sV", f"http://me@mail.invalid:{SECRET}@host.invalid"),
+    (f"--proxies http://u:{SECRET[:6]} {SECRET[6:]}@proxy.invalid:8080", "192.0.2.1"),
+])
+def test_a_typed_password_with_a_blank_or_a_mail_name_is_kept_nowhere(
+        rig, caplog, command, targets):
+    records, _scan_id = started_records(rig, caplog, command, targets)
+
+    assert not {name: text for name, text in records.items() if exposed(text)}
+    assert not exposed(checked(rig, command, targets).get_data(as_text=True))
 
 
 def test_a_target_that_is_the_value_of_script_args_is_kept_as_the_command_keeps_it(rig):
@@ -479,7 +535,16 @@ def test_a_printed_line_with_no_taken_value_is_as_before(tmp_path):
     (f"nmap --proxies http://u:{SECRET[:4]} {SECRET[4:8]} {SECRET[8:]}@a.invalid:8 host.invalid",
      "nmap --proxies http://u:[removed]"),
     (f"nmap --proxies=http://a.invalid,socks4://u:{SECRET[:6]} {SECRET[6:]}@b.invalid -sV",
-     "nmap --proxies=http://a.invalid,socks4:[removed]"),
+     "nmap --proxies=http://a.invalid,socks4://u:[removed]"),
+    (f"nmap --proxies http://me@mail.invalid:{SECRET}@a.invalid:8 host.invalid",
+     "nmap --proxies http://me@mail.invalid:[removed]"),
+    (f"nmap --proxies http://me@mail.invalid:{SECRET[:6]} {SECRET[6:]}@a.invalid host.invalid",
+     "nmap --proxies http://me@mail.invalid:[removed]"),
+    (f"nmap -sV user:{SECRET[:6]} {SECRET[6:]}@host.invalid", "nmap -sV user:[removed]"),
+    ("nmap --datadir C:/maps/person@work/data host.invalid",
+     "nmap --datadir C:/maps/person@work/data host.invalid"),
+    ('"C:\\\\maps\\\\person@work\\\\nmap.exe" -p T:80 2001:db8::7 user@host.invalid',
+     '"C:\\\\maps\\\\person@work\\\\nmap.exe" -p T:80 2001:db8::7 user@host.invalid'),
     (f"nmap --script-args http://u:{SECRET} user@host.invalid", "nmap --script-args [removed]"),
     # Whether 8080 is a port or begins a password cannot be told, so it goes.
     ("nmap --proxies http://proxy.invalid:8080 user@host.invalid",
@@ -639,7 +704,8 @@ def a_covered_form(rng: random.Random, secret: str, last: bool) -> tuple[list[st
     if kind == 7:
         return [rng.choice(["-b", "-Fb"]) + f"user:{secret}@relay.invalid"], []
     if kind == 8:
-        return [], [rng.choice(["http://", ""]) + f"user:{secret}@host.invalid"]
+        name = rng.choice(["user", "me@mail.invalid"])
+        return [], [rng.choice(["http://", ""]) + f"{name}:{secret}@host.invalid"]
     if kind == 9:
         return ["-b"], [f"user:{secret}@relay.invalid"]
     return [rng.choice(SPELLINGS)], [secret]
@@ -665,6 +731,7 @@ def a_hostile_line(rng: random.Random, secret: str) -> str:
                        "host.invalid",
                        f"nmap -b user:{secret[:cut]} {secret[cut:]}@relay.invalid host.invalid",
                        f"nmap -Fbuser:{secret[:cut]} {secret[cut:]}@relay.invalid host.invalid",
+                       f"nmap user:{secret[:cut]} {secret[cut:]}@host.invalid",
                        f"nmap --proxies http://u:{secret[:cut]} {secret[cut:]}@proxy.invalid:8080 "
                        "host.invalid"])
 

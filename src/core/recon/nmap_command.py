@@ -197,7 +197,17 @@ def _refused(args: list[str], index: int) -> str:
 #: option, as in --proxies=http://...
 _ADDRESS = re.compile(r"(?:^|(?<=[,=]))[A-Za-z][A-Za-z0-9+.-]*://")
 #: What follows <scheme>:// in an address with a password: <name>:<password>@<rest>.
-_PASSWORD = re.compile(r"[^/:@]*:(.*)@", re.DOTALL)
+_PASSWORD = re.compile(r"([^/:]*):(.*)@", re.DOTALL)
+#: A port and what may follow it in an address. The @ of http://user@host:8080/a@b is in its path.
+_PORT = re.compile(r"\d{1,5}(?:/|\Z)")
+#: The name or host an address begins with, up to its colon. An IPv6 host has colons of its own.
+_NAME = re.compile(r"(?:\[[0-9A-Fa-f:.%]*\]|(?!\[[0-9A-Fa-f:.%]*\])[^/:]*):")
+_OPTION_START = r"(?:--?[A-Za-z-]+=|-iL|-p)?"
+#: A Windows path, whose folders may hold an @.
+_DRIVE = re.compile(_OPTION_START + r"[A-Za-z]:[\\/]")
+#: A word whose colons are those of an IPv6 or MAC address, or of a port list such as T:80,U:53.
+_COLONS = re.compile(_OPTION_START + r"(?:[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7}"
+                     r"(?:%\w+)?(?:/\d+)?|[TUSP]:[-\d,TUSP:*\[\]]+)")
 
 
 class _Cut(NamedTuple):
@@ -211,17 +221,55 @@ class _Cut(NamedTuple):
 def _passwords(word: str) -> tuple[_Cut, ...]:
     """Each password written inside an address in *word*, alone or in a list joined by commas.
     A password may hold an @ of its own, so it runs to the last @ before the next address.
-    What stands before the first <scheme>:// is read as <name>:<password>@<rest>."""
+    What stands before the first <scheme>:// is read as <name>:<password>@<rest>, unless it is
+    a Windows path."""
     found = list(_ADDRESS.finditer(word))
     bare = found[0].start() if found else len(word)
     colon, last = word.find(":", 0, bare), word.rfind("@", 0, bare)
-    cuts = [_Cut(colon + 1, last)] if 0 <= colon < last else []
+    cuts = [_Cut(colon + 1, last)] if 0 <= colon < last and not _DRIVE.match(word) else []
     for address, following in zip(found, [*found[1:], None]):
         password = _PASSWORD.match(word, address.end(),
                                    following.start() if following else len(word))
-        if password:
-            cuts.append(_Cut(*password.span(1)))
+        if password and not ("@" in password[1] and _PORT.match(word, password.start(2))):
+            cuts.append(_Cut(*password.span(2)))
     return tuple(cuts)
+
+
+def _opened(word: str, port: bool) -> int:
+    """Where a password begins in *word* that has no @ after it there, or -1. With *port*, a
+    number that may be the port of an address begins none."""
+    address = None
+    for address in _ADDRESS.finditer(word):
+        pass
+    if address:
+        name = _NAME.match(word, address.end())
+        start = name.end() if name else 0
+    else:
+        start = 0 if _DRIVE.match(word) or _COLONS.fullmatch(word) else word.find(":") + 1
+    if not start or word.find("@", start) >= 0 or port and _PORT.match(word, start):
+        return -1
+    return start
+
+
+def _join_split(words: list[str] | tuple[str, ...], masks: list[tuple[_Cut, ...]],
+                bounces: set[int], imported: bool) -> None:
+    """Add to *masks* each password that a blank with no quotes around it cut into several
+    words: from where it begins in one word to the last @ of the next word that holds one."""
+    ends = [index for index, word in enumerate(words) if "@" in word]
+    done = 0
+    for end in ends:
+        for index in range(done, end):
+            start = _opened(words[index],
+                            port=not imported and (index in bounces or "://" in words[index]))
+            if start < 0 or masks[index] and masks[index][-1].end > start:
+                continue
+            masks[index] = (*masks[index], _Cut(start, len(words[index])))
+            for at in range(index + 1, end + 1):
+                stop = words[at].rfind("@") if at == end else len(words[at])
+                masks[at] = (_Cut(0, max([stop, *(cut.end for cut in masks[at])]),
+                                  any(cut.pairs for cut in masks[at])),)
+            break
+        done = end
 
 
 def _bounce(value: str, start: int, whole: bool) -> tuple[_Cut, ...]:
@@ -239,9 +287,10 @@ def _bounce(value: str, start: int, whole: bool) -> tuple[_Cut, ...]:
 
 
 def _masks(words: list[str] | tuple[str, ...], *,
-           whole_bounce: bool = False) -> list[tuple[_Cut, ...]]:
+           imported: bool = False) -> list[tuple[_Cut, ...]]:
     """For each word, the stretches of it the record takes out, none when it keeps it whole.
-    With *whole_bounce*, a value of -b with no password is taken out too.
+    With *imported*, for a line whose quoting is not trusted, a value of -b with no password is
+    taken out too, and the port of an address when a later word holds an @.
 
     The value of --script-args goes: a script's password is given there, and where it ends
     inside the value cannot be told without Nmap's own syntax for script arguments, so the
@@ -251,12 +300,15 @@ def _masks(words: list[str] | tuple[str, ...], *,
     inside an address, with or without <scheme>:// before its name, wherever it stands, and the
     password of -b, attached to it, in a group such as -Fb, or the next word."""
     masks = [_passwords(word) for word in words]
+    bounces = set()
     for index, word in enumerate(words):
         bounce = next((value for letter, value in _short_options(word) if letter == "b"), None)
         if bounce:
-            masks[index] = _bounce(bounce, len(word) - len(bounce), whole_bounce)
+            masks[index] = _bounce(bounce, len(word) - len(bounce), imported)
+            bounces.add(index)
         elif bounce is not None and index + 1 < len(words):
-            masks[index + 1] = _bounce(words[index + 1], 0, whole_bounce)
+            masks[index + 1] = _bounce(words[index + 1], 0, imported)
+            bounces.add(index + 1)
     # Read after -b, so that a value of --script-args that reads like -b still goes whole.
     for index, word in enumerate(words):
         name, equals, _value = word.partition("=")
@@ -266,6 +318,7 @@ def _masks(words: list[str] | tuple[str, ...], *,
                 masks[index] = (_Cut(len(name) + 1, len(word), pairs=True),)
             elif index + 1 < len(words):
                 masks[index + 1] = (_Cut(0, len(words[index + 1]), pairs=True),)
+    _join_split(words, masks, bounces, imported)
     return masks
 
 
@@ -342,18 +395,12 @@ def recorded_line(line: str) -> str:
     Where a word of the line ends is only as good as the file's quoting, and a file need not
     be Nmap's: a value with a blank that was not quoted runs on into the words after it. So
     nothing after a secret is kept, and a value of -b goes also when it holds no password.
-    So does what follows <scheme>://<name>: when only a later word holds an @, since a blank
-    may have cut a password in two."""
+    So does the port of an address when a later word holds an @, since it may be the first
+    part of a password that a blank cut in two."""
     found = list(_LINE_WORD.finditer(line))
     words = [_LINE_QUOTING.sub(lambda quoting: quoting.group(1) or "", match.group())
              for match in found]
-    last_at = max((index for index, word in enumerate(words) if "@" in word), default=-1)
-    for index, (match, word, cuts) in enumerate(
-            zip(found, words, _masks(words, whole_bounce=True))):
-        if not cuts and index < last_at and "@" not in word:
-            address = _ADDRESS.search(word)
-            colon = word.find(":", address.end()) if address else -1
-            cuts = (_Cut(colon + 1, len(word)),) if colon >= 0 else ()
+    for match, word, cuts in zip(found, words, _masks(words, imported=True)):
         if cuts:
             return line[:match.start()] + _masked((word[:cuts[0].start], ""))
     return line
