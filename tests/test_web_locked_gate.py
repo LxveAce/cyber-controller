@@ -410,6 +410,28 @@ def test_a_drive_ends_and_keeps_its_files_while_the_gate_is_shut(ws, gate, drivi
     assert driving.drive.state()["uploads"]["files"] == []
 
 
+@pytest.mark.parametrize("body", [KEEP, DISCARD])
+@pytest.mark.parametrize("damaged", [False, True])
+def test_a_drive_ends_when_no_status_can_be_read(ws, gate, driving, monkeypatch, damaged, body):
+    def unavailable(*_args):
+        raise RuntimeError("no status")
+
+    monkeypatch.setattr(driving.drive._ctx.service("position"), "status", unavailable)
+    monkeypatch.setattr(driving.drive._uploads, "status", unavailable)
+    monkeypatch.setattr(driving.drive, "state", unavailable)
+    if damaged:
+        gate.gate_file.write_bytes(b"{")
+    else:
+        wrong()
+
+    answer = ws.post(driving.url, body)
+
+    assert answer.status_code == 200, answer.data
+    assert answer.get_json()["warnings"][-1]["text"] == KEPT
+    assert not driving.drive.running() and driving.store.load(driving.id).state == "stopped"
+    assert driving.queue.wait_idle(5) and driving.provider.sent == []
+
+
 def test_another_drive_s_stop_ends_nothing_while_the_gate_is_shut(ws, driving):
     wrong()
 

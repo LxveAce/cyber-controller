@@ -305,11 +305,7 @@ def register(app, ctx):
     def _end_and_keep(id):
         """A stop is never refused, but a discard deletes and a kept drive can be sent. So while
         the access gate is locked a stop does neither."""
-        running = service("drive").state()["session"]
-        if running is None or running["id"] != id:
-            raise ValueError("No matching drive is running.")
-        service("drive").cancel_all()
-        saved = service("drive_store").load(id)
+        saved = service("drive").stop(id, keep=True, upload_admission=NOT_SENT)
         kept = DriveWarning("storage", "The access gate is locked: the files were kept. "
                                        "None was removed or sent.", time.time(), False, False)
         return replace(saved, warnings=(*saved.warnings, kept))
