@@ -22,9 +22,10 @@
         <select id="profile-select" class="form-control">
             <option value="">Select profile...</option>
             {% for name in profiles %}
-            <option value="{{ name }}">{{ name }}</option>
+            <option value="{{ name }}" data-mode="{{ modes[name] }}">{{ name }}</option>
             {% endfor %}
         </select>
+        <div id="mode-hint" class="form-hint" role="status"></div>
     </div>
 
     <div class="form-group">
@@ -38,7 +39,7 @@
             allow it. If several builds match, it asks you to choose.</div>
     </div>
 
-    <button id="btn-flash" class="btn btn-accent btn-block">Flash</button>
+    <button id="btn-flash" class="btn btn-accent btn-block"{% if asks %} data-asks{% endif %}>Flash</button>
 
     <div class="progress-container">
         <div class="progress-bar" id="flash-progress" style="width: 0%"></div>
@@ -64,9 +65,17 @@
     const logEl = document.getElementById('flash-log');
     const statusEl = document.getElementById('flash-status');
     const progressBar = document.getElementById('flash-progress');
-    const { display, flashOptions, refused, boardUnknown: unknown } = CCFirmwareDisplay;
+    const { display, flashOptions, refused, boardUnknown: unknown, flashMode, overwrites, bootHelp } = CCFirmwareDisplay;
     let variantReqSeq = 0;
     let job = null;
+
+    function profileMode() {
+        return flashMode('', profileSelect.selectedOptions[0]?.dataset.mode);
+    }
+
+    function showMode() {
+        document.getElementById('mode-hint').textContent = profileSelect.value ? profileMode().words : '';
+    }
 
     function showBuilds(builds) {
         variantSelect.replaceChildren(document.getElementById('no-build').content.cloneNode(true));
@@ -131,8 +140,14 @@
         const board = portSelect.selectedOptions[0]?.dataset.board;
         const profile = profileSelect.value;
         const variant = variantSelect.value;
+        const written = profileMode();
         if (!port || !profile) return finishFlash('Select both port and profile.');
         if (!socket.connected) return finishFlash('Waiting for the progress connection. Try again when connected.');
+
+        const question = 'Flash ' + profile + ' to ' + port + '?\n\n' +
+            (variant ? 'Build: ' + variant + '.' : 'No build chosen.') + '\n\n' +
+            written.words + '\n\n' + overwrites + '\n\n' + bootHelp;
+        if (btn.dataset.asks !== undefined && !window.confirm(question)) return;
 
         const request = {profile, early: []};
         job = request;
@@ -148,7 +163,8 @@
             const response = await fetch('/api/flash', {
                 method: 'POST',
                 headers: {'Content-Type': 'application/json', 'X-CSRF-Token': window.CSRF_TOKEN},
-                body: JSON.stringify({port, profile_id: profile, variant, ...(board ? {board} : {})}),
+                body: JSON.stringify({port, profile_id: profile, variant, ...(board ? {board} : {}),
+                    ...(written.mode ? {mode: written.mode} : {})}),
             });
             const data = await response.json();
             if (job !== request) return;
@@ -226,5 +242,7 @@
     });
     btn.addEventListener('click', startFlash);
     profileSelect.addEventListener('change', loadVariants);
+    profileSelect.addEventListener('change', showMode);
+    showMode();  // A browser can restore the chosen profile without a change event.
 </script>
 {% endblock %}

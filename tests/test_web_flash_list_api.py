@@ -821,7 +821,7 @@ def test_every_list_and_lookup_keep_the_profiles_loaded_at_start(monkeypatch, tm
 
 def _offered_on_the_older_page(page):
     choice = page.split('id="profile-select"', 1)[1].split("</select>", 1)[0]
-    return [html.unescape(name) for name in re.findall(r'<option value="([^"]+)">', choice)]
+    return [html.unescape(name) for name in re.findall(r'<option value="([^"]+)" data-mode="[^"]*">', choice)]
 
 
 @MACHINES
@@ -837,3 +837,46 @@ def test_the_older_page_offers_only_what_can_be_flashed(monkeypatch, tools):
     assert offered == [row.name for row in flash_badges.rows(tools) if not row.reason]
     assert len(offered) == (27 if tools is _no_tools else 32)
     assert "RayHunter" not in offered and "Bruce" in offered
+
+
+def test_the_older_page_carries_the_mode_each_profile_is_written_in(rig):
+    page = rig.client.get("/flash").get_data(as_text=True)
+
+    choice = page.split('id="profile-select"', 1)[1].split("</select>", 1)[0]
+    shown = {html.unescape(name): mode for name, mode in
+             re.findall(r'<option value="([^"]+)" data-mode="([^"]*)">', choice)}
+    offered = [row for row in flash_badges.rows(_all_tools) if not row.reason]
+    assert shown == {row.name: row.mode for row in offered}
+    assert (shown["ESP32 BLE Collector"], shown["ESP32 Marauder"]) == ("app", "full")
+    assert any(row.backend != "esptool" and shown[row.name] == "" for row in offered)
+
+
+def test_each_mode_control_of_the_firmware_tab_carries_its_profiles_own_mode(rig):
+    page = rig.client.get("/reform").get_data(as_text=True)
+
+    shown = {}
+    for tag in re.findall(r'<select class="field fw-mode"[^>]*>', page):
+        fields = dict(re.findall(r'(data-[a-z]+)="([^"]*)"', tag))
+        shown[html.unescape(fields["data-profile"])] = fields.get("data-mode")
+    assert shown == {row.name: row.mode for row in flash_badges.rows(_all_tools)
+                     if row.backend == "esptool" and not row.reason}
+    assert (shown["ESP32 BLE Collector"], shown["ESP32 Marauder"]) == ("app", "full")
+
+
+@pytest.mark.parametrize("saved, asks", [
+    ({}, True),
+    ({"safety": {"confirm_dangerous": False}}, False),
+    ({"safety": {"suppress_all_warnings": True}, "_disclaimer_ack": True}, False),
+    ({"safety": {"suppress_all_warnings": True}}, True),
+    (None, True),
+], ids=["defaults", "confirming off", "all warnings off", "all warnings off, notice not accepted",
+        "unreadable"])
+def test_the_older_page_asks_exactly_when_the_app_asks(rig, data_root, saved, asks):
+    data_root.mkdir(exist_ok=True)
+    kept = b'{"safety": {"confirm_dangerous": false}, \xff' if saved is None else json.dumps(saved).encode()
+    (data_root / "settings.json").write_bytes(kept)
+
+    page = rig.client.get("/flash").get_data(as_text=True)
+
+    button = re.search(r'<button id="btn-flash"[^>]*>', page).group()
+    assert ("data-asks" in button) is asks

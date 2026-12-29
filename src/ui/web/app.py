@@ -3047,10 +3047,11 @@ def create_app(
     def flash_page():
         ports = device_manager.scan_ports()
         # This page can't confirm unproven firmware, so omit every row with a refusal reason.
-        offered = [row.name for row in flash_badges.rows(paths=profiles) if not row.reason]
+        modes = {row.name: row.mode for row in flash_badges.rows(paths=profiles) if not row.reason}
         # A flash names the board the page listed on its port, as the device list names it.
         boards = {p.port: _board_name(device_manager.get_device(p.port) or p) for p in ports}
-        return render_template("flash.html", ports=ports, profiles=offered, boards=boards)
+        return render_template("flash.html", ports=ports, profiles=list(modes), modes=modes,
+                               boards=boards, asks=_needs_confirm(safety.LAB_ONLY))
 
     @app.route("/targets")
     @requires_auth

@@ -181,9 +181,9 @@ test("a restore names the board it was confirmed for, and a change during the qu
   assert.match(again.byId["fw-backup-progress"].textContent, /selected board changed/);
 });
 
-function queuePage(respond) {
+function queuePage(respond, modeSelect = { value: "" }) {
   const chosen = el({ dataset: { port: "COM7", board: SHOWN } });
-  const fwRow = el({ querySelector: () => ({ value: "" }) });
+  const fwRow = el({ querySelector: selector => selector === ".fw-mode" ? modeSelect : { value: "" } });
   const flashButton = el({ dataset: { profile: "Marauder" }, closest: () => fwRow });
   const parts = {};
   for (const id of ["fw-queue-add", "fw-queue-run", "fw-queue-clear", "fw-queue-stop", "fw-queue-message",
@@ -200,7 +200,120 @@ function queuePage(respond) {
     postJSON: (url, body) => { posts.push({ url, body }); return respond(posts.length); } };
   run("flash_queue.js", page);
   page.window.CCViews["device-fw"](ctx);
-  return { parts, handlers, chosen, posts };
+  return { page, parts, handlers, chosen, posts };
+}
+
+const WORDS = {
+  "": "The profile chooses the mode and may erase the whole flash. Settings and user data are not guaranteed to remain.",
+  app: "The profile chooses App only. App only leaves the boot files in place and requests no full erase. It does not promise to preserve settings or user data. A profile requiring an erase is refused.",
+  full: "The profile chooses Full. Full requests the app and boot files where available. It may replace boot files and erase settings and user data. A missing boot chain is refused.",
+};
+
+function olderFlashPage({ asks, mode, variant = "" } = {}) {
+  const port = el({ dataset: { board: SHOWN } }), profile = el({ dataset: { mode } });
+  const byId = { "no-build": el({ content: { cloneNode: () => el() } }) };
+  for (const id of ["variant-hint", "mode-hint", "flash-log", "flash-status", "flash-progress"]) byId[id] = el();
+  byId["port-select"] = el({ value: "COM7", selectedOptions: [port] });
+  byId["profile-select"] = el({ value: "ESP32 Marauder", selectedOptions: [profile] });
+  byId["variant-select"] = el({ value: variant });
+  byId["btn-flash"] = el({ textContent: "Flash", dataset: asks ? { asks: "" } : {} });
+  const page = world(byId, { "/api/variants?profile=ESP32%20Marauder": { fetched: true, variants: [] } });
+  page.context.socket = { connected: true, on() {} };
+  const html = fs.readFileSync(path.join(STATIC, "..", "templates", "flash.html"), "utf8");
+  const opening = '<script nonce="{{ csp_nonce }}">';
+  vm.runInContext(html.slice(html.lastIndexOf(opening) + opening.length, html.lastIndexOf("</script>")), page.context);
+  const asked = [];
+  page.window.confirm = text => { asked.push(text); return true; };
+  return { page, byId, port, profile, asked,
+    posts: () => page.sent.filter(({ url }) => url === "/api/flash").map(({ body }) => body) };
+}
+
+test("a no to the older Flash page sends nothing and leaves the page as it was", async () => {
+  const { page, byId, posts } = olderFlashPage({ asks: true, mode: "full" });
+  byId["flash-status"].textContent = "Earlier result";
+  let asked = 0;
+  page.window.confirm = () => { asked += 1; return false; };
+  await byId["btn-flash"].fire("click");
+  assert.deepEqual(posts(), []);
+  assert.equal(asked, 1);
+  for (const id of ["btn-flash", "port-select", "profile-select", "variant-select"]) {
+    assert.equal(byId[id].disabled, false, id);
+  }
+  assert.equal(byId["btn-flash"].textContent, "Flash");
+  assert.equal(byId["flash-status"].textContent, "Earlier result");
+});
+
+for (const mode of ["full", "app"]) for (const variant of ["", "cyd.bin"]) {
+  test("a yes flashes what the question named: " + mode + ", " + (variant || "no build"), async () => {
+    const { page, byId, port, profile, posts } = olderFlashPage({ asks: true, mode, variant });
+    const asked = [];
+    // Everything on the page changes while the person reads the question.
+    page.window.confirm = text => {
+      asked.push(text);
+      port.dataset.board = ANOTHER;
+      profile.dataset.mode = mode === "app" ? "full" : "app";
+      byId["port-select"].value = "COM8";
+      byId["profile-select"].value = "Bruce";
+      byId["variant-select"].value = "other.bin";
+      return true;
+    };
+    await byId["btn-flash"].fire("click");
+    assert.deepEqual(asked, ["Flash ESP32 Marauder to COM7?\n\n" +
+      (variant ? "Build: cyd.bin." : "No build chosen.") + "\n\n" + WORDS[mode] +
+      "\n\nThis overwrites the device firmware and cannot be undone mid-write.\n\n" +
+      "For manual download mode, hold BOOT, tap EN/RST once, then release BOOT when the board connects."]);
+    assert.deepEqual(posts(), [{ port: "COM7", profile_id: "ESP32 Marauder", variant, board: SHOWN, mode }]);
+  });
+}
+
+test("with warnings off the older Flash page asks nothing and still sends the mode", async () => {
+  const { byId, asked, posts } = olderFlashPage({ mode: "full" });
+  await byId["btn-flash"].fire("click");
+  assert.deepEqual(asked, []);
+  assert.deepEqual(posts(), [{ port: "COM7", profile_id: "ESP32 Marauder", variant: "", board: SHOWN, mode: "full" }]);
+});
+
+test("a profile whose mode is not known is said to choose it, and no mode is sent", async () => {
+  const { byId, asked, posts } = olderFlashPage({ asks: true, mode: "" });
+  await byId["btn-flash"].fire("click");
+  assert.equal(asked.length, 1);
+  assert.ok(asked[0].includes("\n\n" + WORDS[""] + "\n\n"));
+  assert.deepEqual(posts(), [{ port: "COM7", profile_id: "ESP32 Marauder", variant: "", board: SHOWN }]);
+});
+
+test("the older Flash page names the profile's mode under the profile", async () => {
+  const { byId, profile } = olderFlashPage({ mode: "full" });
+  const select = byId["profile-select"];
+  for (const mode of ["app", "full", ""]) {
+    profile.dataset.mode = mode;
+    await select.fire("change");
+    assert.equal(byId["mode-hint"].textContent, WORDS[mode]);
+  }
+  select.value = "";
+  select.selectedOptions = [el()];
+  await select.fire("change");
+  assert.equal(byId["mode-hint"].textContent, "");
+});
+
+for (const [name, select, shown, mode] of [
+  ["the profile's own", { value: "", dataset: { mode: "app" } }, "app, the profile's mode", "app"],
+  ["the person's choice", { value: "full", dataset: { mode: "app" } }, "full", "full"],
+  ["no mode control", null, "profile mode", undefined],
+]) {
+  test("the queue names and sends the mode set at Add: " + name, async () => {
+    const { page, parts, posts } = queuePage(() => new Promise(() => {}), select);
+    const asked = [];
+    page.window.confirm = text => { asked.push(text); return true; };
+    await parts["#fw-queue-add"].fire("click");
+    const listed = parts["#fw-queue-jobs"].children.at(-1).children[0].textContent;
+    if (select) Object.assign(select, { value: "", dataset: { mode: select.dataset.mode === "app" ? "full" : "app" } });
+    await parts["#fw-queue-run"].fire("click");
+    assert.equal(listed, "COM7 · Marauder · " + shown + " · Ready");
+    assert.equal(asked.length, 1);
+    assert.ok(asked[0].includes("\n\nCOM7 · Marauder · build chosen by profile · " + shown + "\n\n"), asked[0]);
+    assert.deepEqual(JSON.parse(JSON.stringify(posts.map(({ body }) => body))), [{ port: "COM7", profile_id: "Marauder", variant: "",
+      ...(mode ? { mode } : {}), board: SHOWN }]);
+  });
 }
 
 test("each queued flash names the board the port list showed when it was added", async () => {
