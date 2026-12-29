@@ -641,10 +641,11 @@ def change_upload_key(asked):
 @sweeps("api_wardrive_upload")
 def wardrive_file(asked):
     from src.core import wardrive_upload
+    from src.core.uploads import keys
 
-    def upload(path, token, *, any_format, **options):
-        asked.reached.append(("upload", any_format))
-        return {}
+    def upload(method, url, headers, body, timeout):
+        asked.reached.append("upload")
+        return 200, '{"success":true}'
 
     made = asked.make()
     path = asked.tmp_path / "drive.csv"
@@ -657,12 +658,13 @@ def wardrive_file(asked):
         return True
 
     asked.monkeypatch.setattr(os.path, "isfile", check_file)
-    asked.monkeypatch.setattr(wardrive_upload, "upload_csv", upload)
-    asked.monkeypatch.setattr(wardrive_upload, "is_configured", lambda token: True)
+    path.write_bytes(b"local file")
+    asked.monkeypatch.setattr(wardrive_upload, "https_request", upload)
+    asked.monkeypatch.setattr(keys, "key", lambda service: "synthetic")
     answer = made.ask("/api/wardrive/upload", "POST", json={"path": str(path)})
     if asked.form in AT_THIS_COMPUTER:
         assert answer.status_code == 200
-        assert asked.reached == ["file check", ("upload", True)]
+        assert asked.reached == ["file check", "upload"]
     return refused_as_not_here(answer)
 
 

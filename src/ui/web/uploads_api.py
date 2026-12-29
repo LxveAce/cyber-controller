@@ -162,6 +162,7 @@ def register(app, ctx):
             return {"error": "invalid_selection"}, 400
         result = safe(work.enqueue(files, services, user=session.get("user", ""),
                                    confirmed=data.get("confirm") is True,
+                                   again=data.get("again") is True,
                                    asked_at=upload_stop_count(ctx, work, upload_admission)))
         return (result, 409) if isinstance(result, dict) and result.get("error") == "confirm_required" else result
 

@@ -8,6 +8,7 @@ WorkspaceRoutes.registerExtension("sharing", "parity-radio-file-sharing", (root,
   const commands = new Map(context.registry.commands.map(item => [item.id, item]));
   const names = {wdgwars: "WDG Wars", wardrift: "Wardrift"};
   const states = {new: "No receipt", changed: "Different version", pending: "Pending", done: "Accepted",
+    unconfirmed: "Answered without confirming",
     rejected: "Refused", duplicate: "Duplicate", retry: "Retry", auth: "Awaiting access",
     nothing: "Nothing to send", conflict: "Conflicting receipt", unknown: "Unknown"};
   let generation = 0;

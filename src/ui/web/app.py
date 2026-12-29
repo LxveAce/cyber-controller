@@ -2359,45 +2359,51 @@ def create_app(
     @requires_csrf
     @gate_api.refusals
     def api_wardrive_upload(*, upload_admission):
-        """Upload an existing WigleWifi CSV to WiGLE. Live surveys still require a connected GPS
-        device and have no web backend. Send nothing until Settings has a WiGLE token. Use only
-        wardrive_upload's fixed HTTPS endpoint so callers cannot redirect the upload. Return
-        only WiGLE's transid and message, never the token or file bytes.
-        """
+        """Send one local file to WiGLE without adding it to the queue or keeping a receipt."""
         local_request("A file is sent to WiGLE")
         from src.core import local_paths, wardrive_upload
         data = _json_body()
         path = str(data.get("path", "")).strip()
         if not path:
-            return jsonify({"error": "path is required — pick a WiGLE CSV first"}), 400
+            return jsonify({"ok": False, "error": "Pick a file to upload first"}), 400
         refused = local_paths.refusal(path)
         if refused:
             return jsonify({"ok": False, "error": refused}), 400
         if not os.path.isfile(path):
-            return jsonify({"error": "that file doesn't exist (or isn't a file)"}), 400
+            return jsonify({"ok": False, "error": "That file is not available"}), 400
         token = upload_keys.key("wigle")
-        if not wardrive_upload.is_configured(token):
-            return jsonify({"error": "no WiGLE token set — add it in Settings ▸ Wardrive uploads first"}), 400
+        if not token:
+            return jsonify({"ok": False, "error": "Add a WiGLE token in Settings first"}), 400
+        requests = 0
 
         def check_stop():
             if field_wiring.upload_stopped(field_ctx, upload_admission):
-                raise wardrive_upload.UploadStopped("STOP ALL canceled the upload. Nothing was sent.")
+                raise wardrive_upload.UploadStopped
+
+        def asked(*args):
+            nonlocal requests
+            check_stop()
+            requests += 1
+            return wardrive_upload.https_request(*args)
 
         _audit("wardrive_upload", user=session.get("user"))
         try:
             check_stop()
-            res = wardrive_upload.upload_csv(path, token, provider="wigle",
-                                             donate=bool(data.get("donate", False)),
-                                             any_format=True, check_stop=check_stop)
-        except wardrive_upload.UploadStopped as exc:
-            return jsonify({"ok": False, "stopped": True, "error": str(exc)}), 409
-        except wardrive_upload.NotAWardriveFile as exc:
-            return jsonify({"ok": False, "error": str(exc)}), 400
-        except wardrive_upload.UploadError as exc:
-            # The rejection message is safe to show and contains no credentials.
-            return jsonify({"ok": False, "error": str(exc)}), 502
-        return jsonify({"ok": True, "transid": res.get("transid", ""),
-                        "message": res.get("message", "uploaded"), "format": res.get("format")})
+            result = wardrive_upload.send_file(
+                "wigle", path, token, kind="wigle", donate=bool(data.get("donate")),
+                any_format=True, timeout=60.0, transport=asked,
+            )
+        except wardrive_upload.UploadStopped:
+            return jsonify({"ok": False, "stopped": True,
+                            "error": "STOP ALL canceled the upload. Nothing was sent."}), 409
+        except FileNotFoundError:
+            return jsonify({"ok": False, "error": "That file is no longer available"}), 400
+        if not requests:
+            return jsonify({"ok": False, "error": result["detail"]}), 400
+        if result["state"] != wardrive_upload.DONE:
+            return jsonify({"ok": False, "state": result["state"], "error": result["detail"]}), 502
+        return jsonify({"ok": True, "transid": result["ref"], "message": result["detail"],
+                        "format": result["format"]})
 
     # Only one run can be active, so the worker can share a single stop flag.
     _crack_run = {"busy": False, "stop": False, "handle": None, "key": "", "wordlist": ""}

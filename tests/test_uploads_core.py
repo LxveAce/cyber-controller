@@ -17,6 +17,7 @@ from src.core import wardrive_upload as W
 from src.core.uploads import keys
 from src.core.uploads import queue as Q
 from src.core.uploads.ledger import Ledger
+from tests.test_wardrive_upload import Replies
 
 WIGLE_KEY = "QUlEYWJjZGVmMTIzNDU2Nzg5MDpzZWNyZXQ="
 WDG_KEY = "ab12" * 16
@@ -41,8 +42,8 @@ class Service:
 
 
 @pytest.fixture(autouse=True)
-def _own_settings_file(data_root):
-    """The keys below are saved for real."""
+def _own_settings_file(data_root, monkeypatch):
+    monkeypatch.setattr(W, "_pause", lambda delay: None, raising=False)
 
 
 def settings(**uploads):
@@ -86,7 +87,9 @@ def test_wigle_answers_become_outcomes(status, answer, state):
 
 
 @pytest.mark.parametrize("status, answer, state", [
-    (202, {"ok": True, "job_id": "j-7"}, W.DONE),
+    (202, {"ok": True, "job_id": "j-7"}, "unconfirmed"),
+    (200, {"error": "invalid file"}, W.REJECTED),
+    (200, {"ok": True, "error": "unclear"}, "unconfirmed"),
     (200, {"ok": False, "error": "bad header"}, W.REJECTED),
     (409, {"error": "duplicate file"}, W.DUPLICATE),
     (403, {}, W.AUTH),
@@ -95,19 +98,20 @@ def test_wigle_answers_become_outcomes(status, answer, state):
 def test_wdgwars_answers_become_outcomes(status, answer, state):
     result = W.wdgwars_outcome(status, json.dumps(answer))
     assert result["state"] == state
-    if state == W.DONE:
-        assert result["ref"] == "j-7"
+    assert result["ref"] == ""
 
 
-def test_wdgwars_falls_back_to_the_older_route_and_sends_aircraft_as_gzip(tmp_path):
+@pytest.mark.parametrize("missing", [404, 405])
+def test_wdgwars_falls_back_to_the_older_route_and_sends_aircraft_as_gzip(tmp_path, missing):
     path = survey(tmp_path, "drive1.aircraft.json.gz", gzip.compress(b'{"now": 1, "aircraft": []}'))
-    service = Service((404, ""), (200, {"ok": True, "job_id": "j-9"}))
-    result = W.send_file("wdgwars", path, WDG_KEY, kind="aircraft_gz", transport=service)
-    assert result == {"state": W.DONE, "detail": "WDG Wars took the file", "ref": "j-9"}
+    service = Service((missing, ""), (200, {"ok": True, "captured": 12}))
+    result = W.send_file("wdgwars", path, WDG_KEY, kind="aircraft_gz", transport=service,
+                         donate=True)
+    assert result == {"state": W.DONE, "detail": "WDG Wars took the file", "ref": ""}
     assert [url for _, url, _, _ in service.asked] == [
         "https://wdgwars.pl/api/v2/upload-csv", "https://wdgwars.pl/api/upload-csv"]
     _, _, headers, body = service.asked[1]
-    assert headers["X-API-Key"] == WDG_KEY
+    assert headers["X-API-Key"] == WDG_KEY and b"donate" not in body
     assert b'filename="drive1.aircraft.json.gz"' in body and b"Content-Type: application/gzip" in body
 
 
@@ -255,7 +259,9 @@ def test_a_confirmed_file_is_sent_and_its_outcome_filed_per_service(tmp_path):
 
 
 def test_a_refused_key_holds_the_service_until_a_test_passes(tmp_path):
-    service = Service((401, {}), (200, {}), (200, {"ok": True}))
+    service = Service((401, {}), (200, {}), (202, {"ok": True, "job_id": 1}),
+                      (200, {"ok": True, "status": "done"}), (202, {"ok": True, "job_id": 2}),
+                      (200, {"ok": True, "status": "done"}))
     queue = queue_for(tmp_path, service)
     first, second = survey(tmp_path), survey(tmp_path, "drive2.wigle.csv")
     queue.enqueue([first, second], ["wdgwars"], user="ace", confirmed=True)
@@ -268,7 +274,8 @@ def test_a_refused_key_holds_the_service_until_a_test_passes(tmp_path):
 
 
 def test_retry_reopens_only_what_was_refused(tmp_path):
-    service = Service((400, {"message": "bad file"}), (503, ""), (200, {"ok": True}))
+    service = Service((400, {"message": "bad file"}), (503, ""),
+                      (202, {"ok": True, "job_id": 7}), (200, {"ok": True, "status": "done"}))
     queue = queue_for(tmp_path, service)
     queue.enqueue([survey(tmp_path)], ["wdgwars"], user="ace", confirmed=True)
     assert queue.wait_idle(5)
@@ -278,7 +285,7 @@ def test_retry_reopens_only_what_was_refused(tmp_path):
     assert queue.retry("drive1.wigle.csv")["reopened"] == 0 and queue.wait_idle(5)
     entry = queue.state()["services"]["wdgwars"]["last"]
     assert (entry["state"], entry["tries"]) == ("done", 3)
-    assert queue.retry()["reopened"] == 0 and queue.wait_idle(5) and len(service.asked) == 3
+    assert queue.retry()["reopened"] == 0 and queue.wait_idle(5) and len(service.asked) == 4
 
 
 def test_a_file_that_is_gone_gets_no_new_result(tmp_path):
@@ -688,13 +695,13 @@ def test_entries_filed_before_digests_were_kept_still_load(tmp_path):
 
 def test_reusing_a_name_needs_confirmation_and_keeps_both_receipts(tmp_path):
     path = survey(tmp_path)
-    service = Service((200, {"ok": True, "job_id": "first"}),
-                      (200, {"ok": True, "job_id": "second"}))
+    service = Service((202, {"ok": True, "job_id": 1}), (200, {"ok": True, "status": "done"}),
+                      (202, {"ok": True, "job_id": 2}), (200, {"ok": True, "status": "done"}))
     queue = queue_for(tmp_path, service)
     queue.enqueue([path], ["wdgwars"], user="tester", confirmed=True)
     assert queue.wait_idle(5)
     first = queue.outcomes(digest())["wdgwars"]
-    assert first["ref"] == "first"
+    assert first["ref"] == "1"
     queue.close()
 
     queue = queue_for(tmp_path, service, settings(auto_upload=True, wigle_token=""))
@@ -705,27 +712,27 @@ def test_reusing_a_name_needs_confirmation_and_keeps_both_receipts(tmp_path):
     assert preview["state"] == "changed"
     assert queue.offer([path])["queued"] == 0
     assert queue.enqueue([path], ["wdgwars"], user="tester", confirmed=False)["queued"] == 0
-    assert queue.wait_idle(5) and len(service.asked) == 1
+    assert queue.wait_idle(5) and len(service.asked) == 2
     assert queue.outcomes(digest(OTHER_CSV)) == {}
     assert queue.enqueue([path], ["wdgwars"], user="tester", confirmed=True)["queued"] == 1
-    assert queue.wait_idle(5) and len(service.asked) == 2
+    assert queue.wait_idle(5) and len(service.asked) == 4
     queue.close()
 
     restarted = queue_for(tmp_path, service)
     assert restarted.outcomes(digest())["wdgwars"] == first
-    assert restarted.outcomes(digest(OTHER_CSV))["wdgwars"]["ref"] == "second"
+    assert restarted.outcomes(digest(OTHER_CSV))["wdgwars"]["ref"] == "2"
     assert restarted.state()["services"]["wdgwars"]["sent"] == 2
     for data in (OTHER_CSV, CSV):
         path.write_bytes(data)
         assert restarted.enqueue([path], ["wdgwars"], user="tester", confirmed=True)["queued"] == 0
-    assert restarted.wait_idle(5) and len(service.asked) == 2
+    assert restarted.wait_idle(5) and len(service.asked) == 4
 
 
 def test_a_legacy_receipt_cannot_identify_new_bytes_or_supply_progress(tmp_path):
     path = survey(tmp_path)
     ledger = tmp_path / "ledger.json"
     old = Ledger(ledger).set(path.name, "wdgwars", W.DONE, "accepted", "old", sent=33)
-    service = Service((200, {"ok": True, "job_id": "new"}))
+    service = Service((202, {"ok": True, "job_id": 3}), (200, {"ok": True, "status": "done"}))
     queue = queue_for(tmp_path, service, settings(auto_upload=True, wigle_token=""))
     preview = queue.preview([path], ["wdgwars"])["files"][0]["services"]["wdgwars"]
     assert preview["state"] == "unknown"
@@ -736,7 +743,7 @@ def test_a_legacy_receipt_cannot_identify_new_bytes_or_supply_progress(tmp_path)
     assert queue.wait_idle(5)
     entries = [row["wdgwars"] for row in Ledger(ledger).entries().values()]
     assert old in entries and len(entries) == 2
-    new, = [row for row in entries if row["ref"] == "new"]
+    new, = [row for row in entries if row["ref"] == "3"]
     assert new["sha256"] == digest() and new["tries"] == 1 and "sent" not in new
 
 
@@ -774,3 +781,211 @@ def test_replacing_a_file_while_it_waits_does_not_transfer_confirmation(tmp_path
     assert queue.wait_idle(5) and not service.asked
     assert queue.outcomes(digest())["wdgwars"]["state"] == Q.PENDING
     assert queue.outcomes(digest(OTHER_CSV)) == {}
+
+
+@pytest.mark.parametrize("answer", ['{"success":true}', ""])
+def test_an_answered_file_is_not_sent_twice_if_both_saves_fail(tmp_path, monkeypatch, answer):
+    service = Service((200, answer), (200, {"success": True}))
+    queue = queue_for(tmp_path, service)
+    save = queue._ledger._save
+    first = survey(tmp_path)
+    attempts = []
+
+    def refuse_answer(rows):
+        if rows[first.name]["wigle"]["state"] != "pending" and len(attempts) < 2:
+            attempts.append(rows)
+            raise OSError("busy")
+        save(rows)
+
+    monkeypatch.setattr(queue._ledger, "_save", refuse_answer)
+    queue.enqueue([first], ["wigle"], user="test", confirmed=True)
+    assert queue.wait_idle(5) and len(attempts) == 2 and queue.state()["failures"] == 1
+    second = survey(tmp_path, "second.wigle.csv", OTHER_CSV)
+    queue.enqueue([second], ["wigle"], user="test", confirmed=True)
+    assert queue.wait_idle(5)
+    assert [CSV in body for _, _, _, body in service.asked] == [True, False]
+    waiting, = queue.state()["waiting_files"]
+    assert waiting["key"] == first.name and not waiting["ready"]
+
+
+@pytest.mark.parametrize("failure", ["request", "getresponse", "read"])
+@pytest.mark.parametrize("service,kind", [
+    ("wigle", "wigle"), ("wdgwars", "wigle"), ("wdgwars", "aircraft_gz"), ("wdgwars", "mesh_gz"),
+])
+def test_failure_before_or_after_a_file_went_out(tmp_path, monkeypatch, failure, service, kind):
+    remote = Replies(monkeypatch)
+    remote.failure = failure
+    remote.replies.append((200, ""))
+    if kind == "mesh_gz":
+        path = mesh_file(tmp_path, [node("0123abcd")])
+    elif kind == "aircraft_gz":
+        path = survey(tmp_path, "drive.aircraft.json.gz", gzip.compress(b"{}"))
+    else:
+        path = survey(tmp_path)
+    queue = queue_for(tmp_path, W.https_request)
+    queue.enqueue([path], [service], confirmed=True, user="tester")
+    assert queue.wait_idle(5) and len(remote.calls) == 1
+    row = queue.state()["services"][service]["last"]
+    if failure == "request" or kind == "mesh_gz":
+        assert row["state"] == "retry" and "could not be reached" in row["detail"]
+    else:
+        assert row["state"] == "unconfirmed" and row["ref"] == ""
+        assert row["detail"] == (W.PROVIDERS[service].label + " gave no answer after the whole "
+                                 "file went out. Check your uploads there before sending again.")
+    assert "private" not in str(row)
+
+
+@pytest.mark.parametrize("service", ["wigle", "wdgwars"])
+@pytest.mark.parametrize("size", [67108864, 67108865])
+@pytest.mark.parametrize("via_provider", [False, True])
+def test_csv_upload_reads_once_up_to_the_limit(tmp_path, monkeypatch, service, size, via_provider):
+    from tests.test_wardrive_upload_sends_only_a_wigle_csv import _Reads
+
+    settings()
+    path = tmp_path / "large.wigle.csv"
+    row = b"00:11:22:33:44:55,cafe\n"
+    count, tail = divmod(size - len(CSV), len(row))
+    with path.open("wb") as stream:
+        stream.write(CSV)
+        stream.write(row * (count - 1))
+        stream.write(row[:-1] + b"x" * tail + b"\n")
+    assert path.stat().st_size == size
+    reads, calls = [], []
+    monkeypatch.setattr(W, "open", lambda path, mode: _Reads(path, reads), raising=False)
+
+    def transport(method, url, headers, body, timeout):
+        calls.append(method)
+        assert body.count(b'name="file"') == 1
+        start = body.index(b"\r\n\r\n") + 4
+        assert body[start + size:].startswith(b"\r\n--")
+        assert hashlib.sha256(memoryview(body)[start:start + size]).hexdigest() == Q._digest(path)
+        return 200, '{"success":true}'
+
+    if via_provider:
+        result = Q.ServiceProvider(service, transport=transport).send(Q.upload_file(path))
+    else:
+        result = W.send_file(service, path, keys.key(service), kind="wigle", transport=transport)
+    assert reads == [67108865]
+    if size > 67108864:
+        assert calls == [] and result["state"] == "rejected"
+    else:
+        assert calls == ["POST"]
+
+
+@pytest.mark.parametrize("service", ["wigle", "wdgwars"])
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+@pytest.mark.parametrize("other", [False, True])
+def test_queue_never_follows_a_redirect(tmp_path, monkeypatch, service, status, other):
+    remote = Replies(monkeypatch)
+    host = "api.wigle.net" if service == "wigle" else "wdgwars.pl"
+    remote.location = "https://" + ("other.invalid" if other else host) + "/elsewhere"
+    remote.replies.append((status, '{"message":"duplicate","ok":true,"success":true}'))
+    queue = queue_for(tmp_path, W.https_request)
+    queue.enqueue([survey(tmp_path)], [service], user="test", confirmed=True)
+    assert queue.wait_idle(5)
+    assert [call[:2] for call in remote.calls] == [(host, "POST")]
+    answer = queue.outcomes(digest())[service]
+    assert answer["state"] == "rejected" and "redirect" in answer["detail"]
+
+
+@pytest.mark.parametrize("end", ["done", "failed", "pending", "timeout", "stopped"])
+def test_a_job_is_checked_without_reposting_the_file(tmp_path, monkeypatch, end):
+    remote = Replies(monkeypatch)
+    remote.replies.append((202, json.dumps({"ok": True, "job_id": 42,
+                                           "poll_url": "https://other.invalid/elsewhere"})))
+    states = ["queued", "processing", end] if end in ("done", "failed") else ["queued"] * 7
+    for state in states:
+        remote.replies.append((200, json.dumps({"ok": True, "job_id": 42, "status": state,
+                                               "result": {"imported": 900, "captured": 30}})))
+
+    def request(*args):
+        if len(remote.calls) == 2 and end == "stopped":
+            queue.cancel_all()
+            raise W.UploadStopped
+        remote.failure = "getresponse" if end == "timeout" and len(remote.calls) == 2 else None
+        return W.https_request(*args)
+
+    queue = queue_for(tmp_path, request)
+    queue.enqueue([survey(tmp_path)], ["wdgwars"], user="test", confirmed=True)
+    assert queue.wait_idle(5)
+    result = queue.outcomes(digest())["wdgwars"]
+    assert result["state"] == {"done": "done", "failed": "rejected"}.get(end, "unconfirmed")
+    if end != "failed":
+        assert result["ref"] == "42"
+    reads = 1 if end == "stopped" else len(states)
+    assert remote.waits == [2.0] + [3.0] * (1 if end == "stopped" else reads - 1)
+    first, *rest = remote.calls
+    assert first[:3] == ("wdgwars.pl", "POST", "/api/v2/upload-csv")
+    assert len(rest) == reads
+    for host, method, path, headers, body, timeout in rest:
+        assert (host, method, path) == ("wdgwars.pl", "GET", "/api/v2/upload-job/42")
+        assert headers["X-API-Key"] == WDG_KEY and body is None and timeout == W.TEST_TIMEOUT
+
+
+def test_unconfirmed_bytes_need_a_deliberate_resend_even_after_restart(tmp_path):
+    service = Service((200, ""), (200, ""), (200, '{"success":true}'))
+    load = settings(auto_upload=True)
+    path = survey(tmp_path)
+    queue = queue_for(tmp_path, service, load)
+    assert queue.offer([path])["queued"] == 2 and queue.wait_idle(5)
+    for destination in queue.state()["services"].values():
+        assert destination["unconfirmed"] == 1
+        assert not any(destination[k] for k in ("sent", "waiting", "nothing", "refused"))
+    assert queue.state()["waiting_files"] == []
+    assert queue.offer([path])["queued"] == 0
+    queue.cancel_all()
+    queue.close()
+    queue = queue_for(tmp_path, service, load)
+    assert not queue._ledger.incomplete and queue._next(set(), set()) is None
+    assert queue.retry()["reopened"] == queue.retry(path.name)["reopened"] == 0
+    assert queue.test("wigle")["wigle"]["ok"] and queue.wait_idle(5)
+    assert queue.offer([path])["queued"] == 0
+    for again in (False, 1, "true"):
+        result = queue.enqueue([path], ["wigle"], user="test", confirmed=True, again=again)
+        assert result["queued"] == 0 and "Check your uploads" in result["skipped"][0]["reason"]
+    check = queue.enqueue([path], ["wigle", "wdgwars"], user="test", confirmed=False)
+    assert check["again"] == 2 and "second copy" in check["reasons"][1]
+    assert all(label in check["reasons"][1] for label in ("WiGLE", "WDG Wars"))
+    path.write_bytes(OTHER_CSV)
+    assert queue.enqueue([path], ["wigle"], user="test", confirmed=False)["again"] == 0
+    path.write_bytes(CSV)
+    before = queue.admit()
+    queue.cancel_all()
+    assert queue.enqueue([path], ["wigle"], user="test", confirmed=True, again=True,
+                         asked_at=before)["stopped"]
+    assert queue.wait_idle(5) and [call[0] for call in service.asked] == ["POST", "POST", "GET"]
+    assert queue.enqueue([path], ["wigle"], user="test", confirmed=True, again=True)["queued"] == 1
+    assert queue.wait_idle(5) and len(service.asked) == 4
+    rows = Ledger(tmp_path / "ledger.json").get(path.name)
+    assert rows["wigle"]["state"] == "done" and rows["wigle"]["tries"] == 2
+    assert rows["wdgwars"]["state"] == "unconfirmed" and rows["wdgwars"]["tries"] == 1
+
+
+def test_review_checks_only_known_names_and_counts_only_matching_versions(tmp_path, monkeypatch):
+    service = Service((200, '{"success":true}'), (200, ""))
+    queue = queue_for(tmp_path, service)
+    path = survey(tmp_path)
+    queue.enqueue([path], ["wigle"], confirmed=True, user="test")
+    assert queue.wait_idle(5)
+    path.write_bytes(OTHER_CSV)
+    queue.enqueue([path], ["wigle"], confirmed=True, user="test")
+    assert queue.wait_idle(5)
+    read = Q._digest
+    seen = []
+
+    def trace(file):
+        seen.append(file)
+        return read(file)
+
+    monkeypatch.setattr(Q, "_digest", trace)
+    other = survey(tmp_path, "new.wigle.csv")
+    result = queue.enqueue([path, other], ["wigle", "wdgwars"], user="test", confirmed=False)
+    assert seen == [path] and result["again"] == 1
+    assert "WiGLE" in result["reasons"][1] and "WDG Wars" not in result["reasons"][1]
+    preview = queue.preview([path], ["wigle"])["files"][0]
+    assert preview["services"]["wigle"]["state"] == "unconfirmed"
+    assert queue.enqueue([path], ["wigle"], user="test", confirmed=True)["queued"] == 0
+    path.write_bytes(CSV)
+    assert queue.enqueue([path], ["wigle"], user="test", confirmed=False)["again"] == 0
+    assert json.loads((tmp_path / "ledger.json").read_text())["version"] == 1
+    assert len(service.asked) == 2

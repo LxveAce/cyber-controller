@@ -10,12 +10,12 @@ import time
 from pathlib import Path
 
 from src.core.field import files
-from src.core.wardrive_upload import AUTH, DONE, DUPLICATE, NOTHING, REJECTED, RETRY
+from src.core.wardrive_upload import AUTH, DONE, DUPLICATE, NOTHING, REJECTED, RETRY, UNCONFIRMED
 
 PENDING = "pending"
 SETTLED = (DONE, DUPLICATE, REJECTED, NOTHING)
 WAITING = (PENDING, RETRY, AUTH)
-STATES = SETTLED + WAITING
+STATES = SETTLED + WAITING + (UNCONFIRMED,)
 
 DETAIL_LIMIT = 160
 REF_LIMIT = 64

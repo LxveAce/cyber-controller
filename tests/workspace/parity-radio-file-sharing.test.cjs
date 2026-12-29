@@ -146,6 +146,16 @@ test("Sharing uses the saved summary and the receipt in the mounted workspace", 
     assert.ok(!(await panel.innerText()).includes(plan.sha256));
     await ui.open(await ui.preview(ids.Aircraft, "wdgwars"));
     assert.equal((await ui.confirm()).archives, 1);
+    const uncertain = await ui.preview(ids.Aircraft, "wdgwars");
+    assert.equal(uncertain.receipt, "unconfirmed");
+    assert.match(await panel.innerText(), /Answered without confirming/);
+    await ui.open(uncertain);
+    assert.match(await page.getByRole("dialog").innerText(), /Sending again can make a second copy/);
+    await page.keyboard.press("Escape");
+    await ui.status("Cancelled or refused");
+    assert.equal((await ui.progress()).archives, 1);
+    await ui.open(await ui.preview(ids.Aircraft, "wdgwars"));
+    assert.equal((await ui.confirm()).archives, 2);
     await ui.preview(ids.Aircraft, "wdgwars");
     assert.match(await panel.innerText(), /Accepted/);
   });

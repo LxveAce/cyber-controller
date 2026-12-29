@@ -21,14 +21,11 @@ import os
 import re
 import secrets
 import time
-import urllib.error
-import urllib.request
 import zlib
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Tuple
 from urllib.parse import urlsplit
 
-DEFAULT_TIMEOUT = 60.0            # a wardrive CSV can be large; give the upload room but don't hang forever.
 _BOUNDARY = "----CyberControllerWardriveBoundary7MA4YWxkTrZu0gW"
 _USER_AGENT = "CyberController-Wardrive/1.0"
 #: The largest file one upload sends. WiGLE states no limit of its own on its public pages.
@@ -37,31 +34,12 @@ MAX_UPLOAD_BYTES = 64 * 1024 * 1024
 _WIGLE_FIRST_LINE = b"WigleWifi-"
 
 
-class UploadError(Exception):
-    """An upload could not be completed (offline, bad credentials, the service rejected the file). The caller
-    surfaces the message and leaves the CSV on disk to retry later."""
+class UploadStopped(Exception):
+    """The next request was stopped before it left this computer."""
 
 
-class UploadStopped(UploadError):
-    """The upload was stopped before the request left this computer."""
-
-
-class NotAWardriveFile(UploadError):
-    """The file is not one this module sends: it is larger than one upload, or (as
-    :class:`NotAWigleCsv`) not a WiGLE CSV where only one is taken. Nothing was sent."""
-
-
-class NotAWigleCsv(NotAWardriveFile):
-    """The file was not sent: the caller takes only a WiGLE CSV, and this one is not. Nothing was
-    sent."""
-
-
-# Compatibility name for callers that import WigleError.
-WigleError = UploadError
-
-
-def _looks_ok_2xx(status: int) -> bool:
-    return 200 <= status < 300
+class AnswerLost(OSError):
+    """The request went out but its answer could not be read."""
 
 
 def _b(s: str) -> bytes:
@@ -86,89 +64,28 @@ def build_multipart(filename: str, filedata: bytes, extra_fields: "Optional[Dict
     return f"multipart/form-data; boundary={boundary}", b"".join(parts)
 
 
-def parse_wigle_response(text: str) -> Dict[str, Any]:
-    """WiGLE's JSON reply -> ``{"transid": ..., "message": ...}`` on success, or raise :class:`UploadError`
-    with WiGLE's own message on a rejection. WiGLE returns ``{"success": true, "results":[{"transid": ...}]}``
-    (older responses put ``transid`` at the top level); a failure carries ``success: false`` + ``message``."""
-    try:
-        data = json.loads(text)
-    except ValueError as exc:
-        raise UploadError(f"WiGLE returned a non-JSON response: {text[:120]!r}") from exc
-    if not isinstance(data, dict):
-        raise UploadError("WiGLE returned an unexpected response")
-    if not data.get("success", False):
-        raise UploadError(str(data.get("message") or "WiGLE rejected the upload"))
-    transid = ""
-    results = data.get("results")
-    if isinstance(results, list) and results and isinstance(results[0], dict):
-        transid = str(results[0].get("transid") or "")
-    transid = transid or str(data.get("transid") or "")
-    return {"transid": transid, "message": str(data.get("message") or "uploaded")}
-
-
-def parse_wdgwars_response(text: str) -> Dict[str, Any]:
-    """The caller verified HTTP 2xx. Accept unfamiliar success formats and extract a JSON
-    message or ID when available. Raise only for an explicit JSON error or success:false.
-    """
-    text = (text or "").strip()
-    if not text:
-        return {"transid": "", "message": "uploaded"}
-    try:
-        data = json.loads(text)
-    except ValueError:
-        return {"transid": "", "message": text[:200]}     # plain-text "OK"-style body on a 2xx = success
-    if isinstance(data, dict):
-        if data.get("success") is False or data.get("error"):
-            raise UploadError(str(data.get("message") or data.get("error") or "WDG Wars rejected the upload"))
-        tid = str(data.get("id") or data.get("transid") or data.get("session") or "")
-        return {"transid": tid, "message": str(data.get("message") or data.get("status") or "uploaded")}
-    return {"transid": "", "message": "uploaded"}
-
-
 class Provider:
-    """A wardriving upload target: a fixed HTTPS endpoint, how to attach the credential, and how to read the
-    reply. Code-controlled (the operator picks a key, never a URL), so it is not an SSRF surface."""
+    """A fixed HTTPS endpoint and the credential it accepts."""
 
     def __init__(self, key: str, label: str, url: str,
-                 auth: "Callable[[str], Tuple[str, str]]", parse: "Callable[[str], Dict[str, Any]]",
-                 extra_fields: "Optional[Dict[str, str]]" = None) -> None:
+                 auth: Callable[[str], Tuple[str, str]]) -> None:
         self.key = key
         self.label = label
         self.url = url
         self._auth = auth
-        self._parse = parse
-        self.extra_fields = extra_fields or {}
 
     def auth_header(self, token: str) -> "Tuple[str, str]":
         return self._auth(token)
-
-    def parse(self, text: str) -> Dict[str, Any]:
-        return self._parse(text)
 
 
 PROVIDERS: "Dict[str, Provider]" = {
     "wigle": Provider(
         "wigle", "WiGLE", "https://api.wigle.net/api/v2/file/upload",
-        auth=lambda t: ("Authorization", f"Basic {t}"), parse=parse_wigle_response),
+        auth=lambda t: ("Authorization", f"Basic {t}")),
     "wdgwars": Provider(
         "wdgwars", "WDG Wars", "https://wdgwars.pl/api/upload-csv",
-        auth=lambda t: ("X-API-Key", t), parse=parse_wdgwars_response),
+        auth=lambda t: ("X-API-Key", t)),
 }
-DEFAULT_PROVIDER = "wigle"
-
-
-def get_provider(key: str) -> Provider:
-    return PROVIDERS.get((key or "").strip().lower(), PROVIDERS[DEFAULT_PROVIDER])
-
-
-def provider_choices() -> "list[Tuple[str, str]]":
-    """(key, label) pairs for the UI provider selector, in a stable order."""
-    return [(k, p.label) for k, p in PROVIDERS.items()]
-
-
-def is_configured(token: "str | None") -> bool:
-    """Offer upload only when the token is nonempty."""
-    return bool((token or "").strip())
 
 
 def _is_wigle_csv(data: bytes) -> bool:
@@ -177,95 +94,14 @@ def _is_wigle_csv(data: bytes) -> bool:
     return data.removeprefix(codecs.BOM_UTF8).lstrip().startswith(_WIGLE_FIRST_LINE)
 
 
-def upload_csv(csv_path: str, token: str, *, provider: str = DEFAULT_PROVIDER, donate: bool = False,
-               timeout: float = DEFAULT_TIMEOUT, any_format: bool = False,
-               check_stop: Callable[[], None] | None = None) -> Dict[str, Any]:
-    """Upload the WigleWifi CSV at *csv_path* to the chosen *provider* using *token*. Returns the parsed
-    result (a ``transid``/``message``) and the ``format`` the file was sent as; raises
-    :class:`UploadError` on any failure (no token, unreadable file, offline, non-2xx, rejection).
-    After file preparation, *check_stop* can raise :class:`UploadStopped` to cancel the request.
-
-    A file larger than :data:`MAX_UPLOAD_BYTES` is never sent, and a file that is not a WiGLE CSV
-    is sent only when *any_format* says the caller takes one: both raise
-    :class:`NotAWardriveFile` before anything leaves the computer."""
-    prov = get_provider(provider)
-    token = (token or "").strip()
-    if not token:
-        raise UploadError(f"no {prov.label} token set — add it in Settings ▸ Wardrive uploads first")
-    # A pasted token may contain internal line breaks even after stripping. Reject it here
-    # because http.client can include the entire header value in a logged exception.
-    if any(ord(c) < 0x20 or ord(c) == 0x7F for c in token):
-        raise UploadError(f"that {prov.label} token looks malformed (it has a line break or control "
-                          f"character) — re-copy the value as a single line")
-    if not prov.url.lower().startswith("https://"):   # Never upload over plaintext.
-        raise UploadError("refusing to upload over a non-HTTPS endpoint")
-    name = os.path.basename(csv_path)
-    try:
-        with open(csv_path, "rb") as fh:
-            data = fh.read(MAX_UPLOAD_BYTES + 1)
-    except OSError as exc:
-        raise UploadError(f"could not read {name}: {exc}") from exc
-    if not data:
-        raise UploadError("the wardrive CSV is empty — capture some APs first")
-    if len(data) > MAX_UPLOAD_BYTES:
-        raise NotAWardriveFile(f"{name} is larger than {MAX_UPLOAD_BYTES // (1024 * 1024)} MB, "
-                               "more than one upload sends from here, so nothing was sent.")
-    wigle = _is_wigle_csv(data)
-    if not (wigle or any_format):
-        raise NotAWigleCsv(f"{name} is not a WiGLE CSV: its first line does not start with "
-                           "WigleWifi. Only a WiGLE CSV is sent from here, so nothing was sent.")
-    sent_as = {"format": "WiGLE CSV" if wigle else "not a WiGLE CSV, sent as it is"}
-
-    fields = dict(prov.extra_fields)
-    if donate and prov.key == "wigle":
-        fields["donate"] = "on"
-    content_type, body = build_multipart(name, data, fields)
-    hdr_name, hdr_val = prov.auth_header(token)
-    req = urllib.request.Request(
-        prov.url, data=body, method="POST",
-        headers={
-            hdr_name: hdr_val,
-            "Content-Type": content_type,
-            "Accept": "application/json",
-            "User-Agent": _USER_AGENT,
-        },
-    )
-    if check_stop is not None:
-        check_stop()
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 — fixed https endpoint
-            status = getattr(resp, "status", 200)
-            raw = resp.read().decode("utf-8", "replace")
-    except urllib.error.HTTPError as exc:
-        body_txt = ""
-        try:
-            body_txt = exc.read().decode("utf-8", "replace")
-        except Exception:  # noqa: BLE001
-            pass
-        if exc.code in (401, 403):
-            raise UploadError(f"{prov.label} rejected the token ({exc.code}) — check the token in Settings") from exc
-        try:
-            return prov.parse(body_txt)   # a JSON error body -> its message
-        except UploadError:
-            raise
-        except Exception as exc2:  # noqa: BLE001
-            raise UploadError(f"{prov.label} upload failed (HTTP {exc.code})") from exc2
-    except urllib.error.URLError as exc:
-        # urllib raises it only while it connects and sends.
-        raise UploadError(f"couldn't reach {prov.label} (offline?): {exc}") from exc
-    except (OSError, http.client.HTTPException) as exc:
-        # These come while the answer is awaited or read, after the whole request went out.
-        raise UploadError(f"{prov.label} gave no answer the app could read after the whole file "
-                          f"went out ({exc}). The file may have arrived. Look at your uploads on "
-                          f"{prov.label} before you send it again.") from exc
-    if not _looks_ok_2xx(status):
-        raise UploadError(f"{prov.label} upload failed (HTTP {status})")
-    return {**prov.parse(raw), **sent_as}
-
-
-# What a service did with one file. The first four are final; "auth" waits for a working key and
-# "retry" for another attempt.
 DONE, DUPLICATE, REJECTED, NOTHING, AUTH, RETRY = "done", "duplicate", "rejected", "nothing", "auth", "retry"
+
+UNCONFIRMED = "unconfirmed"
+UNSURE = "{label} answered without confirming. Check your uploads there before sending again."
+LOST = ("{label} gave no answer after the whole file went out. "
+        "Check your uploads there before sending again.")
+JOB = ("WDG Wars queued the file as job {job} and had not finished when the app last asked. "
+       "Check your uploads there before sending again.")
 
 UPLOAD_HOSTS = ("api.wigle.net", "wdgwars.pl", "wardrift.net")
 ACCEPTS = {"wigle": ("wigle",), "wdgwars": ("wigle", "aircraft_gz", "mesh_gz")}
@@ -281,6 +117,8 @@ LATEST_SIGHTING = 4102444800
 
 _WDGWARS = "https://wdgwars.pl"
 _WDGWARS_FILE_PATHS = ("/api/v2/upload-csv", "/api/upload-csv")
+_JOB_WAITS = (2.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0)
+_pause = time.sleep
 _KEY_CHECKS = {"wigle": "https://api.wigle.net/api/v2/profile/user", "wdgwars": _WDGWARS + "/api/me"}
 _MASK = "•" * 4
 _MESH_IDS = {"meshtastic": re.compile(r"[0-9a-f]{8}"), "meshcore": re.compile(r"[0-9a-f]{16}")}
@@ -303,7 +141,7 @@ def mask_key(value: "str | None") -> str:
     return _MASK + value[len(value) - 4:] if len(value) > 8 else _MASK
 
 
-def outcome(state: str, detail: str, ref: str = "") -> Dict[str, str]:
+def outcome(state: str, detail: str, ref: str = "") -> dict[str, str]:
     return {"state": state, "detail": detail, "ref": ref}
 
 
@@ -320,8 +158,11 @@ def https_request(method: str, url: str, headers: Dict[str, str], body: "bytes |
     connection = http.client.HTTPSConnection(target.hostname, timeout=timeout)
     try:
         connection.request(method, target.path, body=body, headers=headers)
-        reply = connection.getresponse()
-        return reply.status, reply.read(REPLY_LIMIT).decode("utf-8", "replace")
+        try:
+            reply = connection.getresponse()
+            return reply.status, reply.read(REPLY_LIMIT).decode("utf-8", "replace")
+        except (OSError, http.client.HTTPException):
+            raise AnswerLost() from None
     finally:
         connection.close()
 
@@ -330,6 +171,8 @@ def _call(transport, method: str, url: str, headers: Dict[str, str], body: "byte
           timeout: float) -> "Tuple[int, str]":
     try:
         return transport(method, url, headers, body, timeout)
+    except AnswerLost:
+        raise
     except (OSError, http.client.HTTPException):
         # The original error is dropped: its text can repeat a header, and the key is in one.
         raise _Unreachable() from None
@@ -363,7 +206,7 @@ def _key_problem(label: str, token: "str | None") -> str:
 def _json(text: str) -> Dict[str, Any]:
     try:
         data = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         return {}
     return data if isinstance(data, dict) else {}
 
@@ -413,13 +256,17 @@ def _wigle_ref(answer: Dict[str, Any]) -> str:
     return _words(str(answer.get("transid") or ""), 64)
 
 
-def wigle_outcome(status: int, text: str) -> Dict[str, str]:
-    """WiGLE's answer to a file. A refusal that says the file is already there counts as delivered."""
+def wigle_outcome(status: int, text: str) -> dict[str, str]:
+    """Only a positive receipt or an explicit duplicate establishes delivery."""
+    if 300 <= status < 400:
+        return outcome(REJECTED, "WiGLE asked for a redirect. The file was not forwarded.")
     answer = _json(text)
-    if status == 200 and answer.get("success") is not False:
-        return outcome(DONE, "WiGLE took the file", _wigle_ref(answer))
     reason = _reason(answer)
-    if status == 200:
+    if 200 <= status < 300:
+        if answer.get("success") is True:
+            return outcome(DONE, "WiGLE took the file", _wigle_ref(answer))
+        if answer.get("success") is not False:
+            return outcome(UNCONFIRMED, UNSURE.format(label="WiGLE"))
         refused = outcome(REJECTED, f"WiGLE refused the file: {reason or 'no reason given'}")
     else:
         refused = _refusal("WiGLE", status, reason)
@@ -429,17 +276,47 @@ def wigle_outcome(status: int, text: str) -> Dict[str, str]:
     return refused
 
 
-def wdgwars_outcome(status: int, text: str) -> Dict[str, str]:
-    """WDG Wars' answer to a CSV or an aircraft archive."""
+def wdgwars_outcome(status: int, text: str, *,
+                    path: str = _WDGWARS_FILE_PATHS[0]) -> dict[str, str]:
+    """The older endpoint returns counts. The newer one only creates a job."""
+    if 300 <= status < 400:
+        return outcome(REJECTED, "WDG Wars asked for a redirect. The file was not forwarded.")
     answer = _json(text)
-    reason = _reason(answer)
-    if status in (200, 201, 202):
-        if answer.get("ok") is False or answer.get("success") is False or answer.get("error"):
-            return outcome(REJECTED, f"WDG Wars refused the file: {reason or 'no reason given'}")
-        return outcome(DONE, "WDG Wars took the file", _words(str(answer.get("job_id") or ""), 64))
-    if status == 409 and "duplicate" in text.lower():
-        return outcome(DUPLICATE, "WDG Wars already had this file")
-    return _refusal("WDG Wars", status, reason)
+    if not 200 <= status < 300:
+        if status == 409 and "duplicate" in text.lower():
+            return outcome(DUPLICATE, "WDG Wars already had this file")
+        return _refusal("WDG Wars", status, _reason(answer))
+
+    ok, error = answer.get("ok"), answer.get("error")
+    if ok is False or (ok is not True and isinstance(error, str) and error):
+        reason = _reason(answer) or "no reason given"
+        return outcome(REJECTED, f"WDG Wars refused the file: {reason}")
+    if ok is True and path == _WDGWARS_FILE_PATHS[0]:
+        job = _count(answer, "job_id")
+        if job:
+            return outcome(UNCONFIRMED, JOB.format(job=job), str(job))
+    if ok is True and path == _WDGWARS_FILE_PATHS[1] and not error:
+        for field in ("imported", "captured", "updated", "duplicates"):
+            value = answer.get(field)
+            if type(value) is int and value >= 0:
+                return outcome(DONE, "WDG Wars took the file")
+    return outcome(UNCONFIRMED, UNSURE.format(label="WDG Wars"))
+
+
+def wdgwars_job_outcome(status: int, text: str, job: int) -> dict[str, str] | None:
+    """A job read can settle this file only when it identifies the same job."""
+    answer = _json(text)
+    if status != 200 or answer.get("ok") is not True:
+        return None
+    if "job_id" in answer and _count(answer, "job_id") != job:
+        return None
+    if answer.get("status") == "done":
+        return outcome(DONE, "WDG Wars took the file", str(job))
+    if answer.get("status") == "failed":
+        result = answer.get("result")
+        reason = _reason(answer) or (_reason(result) if isinstance(result, dict) else "")
+        return outcome(REJECTED, f"WDG Wars refused the file: {reason or 'no reason given'}")
+    return None
 
 
 def has_data_row(head: bytes) -> bool:
@@ -569,14 +446,32 @@ def _attachment_name(name: str) -> str:
     return kept or "upload"
 
 
-def _send_wdgwars_file(name: str, data: bytes, auth: "Tuple[str, str]", file_type: str, transport) -> Dict[str, str]:
+def _send_wdgwars_file(name: str, data: bytes, auth: Tuple[str, str], file_type: str,
+                       transport, timeout: float) -> dict[str, str]:
     content_type, body = build_multipart(name, data, file_type=file_type)
     headers = _headers(auth, content_type)
     for path in _WDGWARS_FILE_PATHS:
-        status, text = _call(transport, "POST", _WDGWARS + path, headers, body, SEND_TIMEOUT)
+        status, text = _call(transport, "POST", _WDGWARS + path, headers, body, timeout)
         if status not in (404, 405):
             break
-    return wdgwars_outcome(status, text)
+    posted = wdgwars_outcome(status, text, path=path)
+    if not posted["ref"]:
+        return posted
+
+    job = int(posted["ref"])
+    url = f"{_WDGWARS}/api/v2/upload-job/{job}"
+    for delay in _JOB_WAITS:
+        _pause(delay)
+        try:
+            status, text = _call(transport, "GET", url, _headers(auth), None, TEST_TIMEOUT)
+        except UploadStopped:
+            break
+        except (_Unreachable, AnswerLost):
+            continue
+        result = wdgwars_job_outcome(status, text, job)
+        if result is not None:
+            return result
+    return posted
 
 
 def _send_wdgwars_mesh(data: bytes, key: str, auth: "Tuple[str, str]", transport, progress,
@@ -609,13 +504,16 @@ def _send_wdgwars_mesh(data: bytes, key: str, auth: "Tuple[str, str]", transport
 
 def send_file(service: str, path: "str | os.PathLike[str]", token: str, *, kind: str, name: str = "",
               transport=https_request, progress: "Callable[[int, int], None] | None" = None,
-              sent: int = 0) -> Dict[str, str]:
+              sent: int = 0, donate: bool = False, any_format: bool = False,
+              timeout: float = SEND_TIMEOUT) -> dict[str, str]:
     """Send one finished file to ``service`` and say how it went, as ``{"state", "detail", "ref"}``.
 
     ``kind`` is the file's kind as the field records name it (``wigle``, ``aircraft_gz``,
     ``mesh_gz``). A WiGLE CSV larger than :data:`MAX_UPLOAD_BYTES` is not sent. The key never
     appears in the answer. For mesh files, ``sent`` counts eligible nodes already processed.
-    A missing file raises ``FileNotFoundError``. A canceled request raises ``UploadStopped``."""
+    With ``any_format`` a nonempty file can go in place of a CSV and the result names its format.
+    A missing file raises ``FileNotFoundError``. A stop before sending raises ``UploadStopped``.
+    After a job was created, a stop leaves the job number for the person to check."""
     provider = PROVIDERS.get(service)
     if provider is None or service not in ACCEPTS:
         return outcome(REJECTED, "Unknown upload service")
@@ -636,26 +534,35 @@ def send_file(service: str, path: "str | os.PathLike[str]", token: str, *, kind:
         if len(data) > MAX_UPLOAD_BYTES:
             limit = MAX_UPLOAD_BYTES // (1024 * 1024)
             return outcome(REJECTED, f"The file is larger than {limit} MB, more than one upload sends")
-        if not has_data_row(data[:CSV_HEAD]):
+        if any_format and not data:
+            return outcome(NOTHING, "The file is empty. Nothing was sent.")
+        if not any_format and not has_data_row(data[:CSV_HEAD]):
             return outcome(NOTHING, "Nothing to send. The file has no rows")
     try:
-        return _deliver(provider, kind, _attachment_name(name or Path(path).name), data, key,
-                        _keeping_back(transport, key), progress, sent)
-    except _Unreachable:
-        return outcome(RETRY, f"{provider.label} could not be reached. Try again when online")
+        result = _deliver(provider, kind, _attachment_name(Path(name or path).name), data, key,
+                          _keeping_back(transport, key), progress, sent, donate, timeout)
+    except (AnswerLost, _Unreachable) as exc:
+        if isinstance(exc, AnswerLost) and kind != "mesh_gz":
+            result = outcome(UNCONFIRMED, LOST.format(label=provider.label))
+        else:
+            result = outcome(RETRY, f"{provider.label} could not be reached. Try again when online")
+    if any_format and kind == "wigle":
+        result["format"] = "WiGLE CSV" if _is_wigle_csv(data) else "not a WiGLE CSV, sent as it is"
+    return result
 
 
 def _deliver(provider: Provider, kind: str, name: str, data: bytes, key: str, transport, progress,
-             sent: int) -> Dict[str, str]:
+             sent: int, donate: bool, timeout: float) -> dict[str, str]:
     auth = provider.auth_header(key)
     if kind == "mesh_gz":
         return _send_wdgwars_mesh(data, key, auth, transport, progress, sent)
     if provider.key == "wigle":
-        content_type, body = build_multipart(name, data)
-        status, text = _call(transport, "POST", provider.url, _headers(auth, content_type), body, SEND_TIMEOUT)
+        content_type, body = build_multipart(name, data, {"donate": "on"} if donate else None)
+        headers = _headers(auth, content_type)
+        status, text = _call(transport, "POST", provider.url, headers, body, timeout)
         return wigle_outcome(status, text)
     file_type = "application/gzip" if kind == "aircraft_gz" else "text/csv"
-    return _send_wdgwars_file(name, data, auth, file_type, transport)
+    return _send_wdgwars_file(name, data, auth, file_type, transport, timeout)
 
 
 def test_key(provider: str, token: str, *, transport=https_request) -> Dict[str, Any]:
@@ -673,7 +580,7 @@ def test_key(provider: str, token: str, *, transport=https_request) -> Dict[str,
     try:
         status, text = _call(_keeping_back(transport, key), "GET", url, _headers(known.auth_header(key)), None,
                              TEST_TIMEOUT)
-    except _Unreachable:
+    except (_Unreachable, AnswerLost):
         return {"ok": False, "state": RETRY, "detail": f"{known.label} could not be reached. Try again when online"}
     if status == 200:
         if known.key == "wigle" and _json(text).get("success") is False:

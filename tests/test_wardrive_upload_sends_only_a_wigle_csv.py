@@ -4,9 +4,6 @@ from __future__ import annotations
 
 import codecs
 import http.client
-import io
-import urllib.error
-import urllib.request
 
 import pytest
 
@@ -16,6 +13,7 @@ from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
 from src.ui.web import app as webapp
+from tests.test_wardrive_upload import Replies
 
 TOKEN = "dGVzdDp0b2tlbg=="
 NOT_HERE = {
@@ -44,27 +42,15 @@ def _isolated(monkeypatch, data_root, tmp_path):
     app_settings.save_settings(settings)
 
 
-class _Reply(io.BytesIO):
-    status = 200
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_args):
-        self.close()
-
-
 @pytest.fixture
 def sent(monkeypatch):
-    """The bodies handed to the stand-in for the network call."""
-    bodies = []
+    remote = Replies(monkeypatch)
+    remote.replies = [(200, '{"success":true,"results":[{"transid":"stand-in"}]}')] * 2
+    return remote.bodies
 
-    def urlopen(request, **_kwargs):
-        bodies.append(request.data)
-        return _Reply(b'{"success": true, "results": [{"transid": "stand-in"}]}')
 
-    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
-    return bodies
+def send(path, **options):
+    return wardrive_upload.send_file("wigle", path, TOKEN, kind="wigle", **options)
 
 
 @pytest.fixture
@@ -94,11 +80,6 @@ def upload(client, path, peer=HERE, headers=None):
                        headers={"X-CSRF-Token": "tok", **(headers or {})}, environ_base=peer)
 
 
-def not_a_wigle_csv(name: str) -> str:
-    return (f"{name} is not a WiGLE CSV: its first line does not start with WigleWifi. "
-            "Only a WiGLE CSV is sent from here, so nothing was sent.")
-
-
 @pytest.fixture
 def private(tmp_path):
     made = tmp_path / "private-notes.txt"
@@ -115,9 +96,7 @@ def survey(tmp_path):
 
 
 def test_a_file_that_is_not_a_wigle_csv_is_not_sent(sent, private):
-    with pytest.raises(wardrive_upload.NotAWardriveFile) as refused:
-        wardrive_upload.upload_csv(str(private), TOKEN)
-    assert str(refused.value) == not_a_wigle_csv("private-notes.txt")
+    assert send(private)["state"] == "nothing"
     assert sent == []
 
 
@@ -142,8 +121,10 @@ def test_a_file_of_any_format_is_sent_from_this_computer_and_said_so(apps, sent,
     client = apps()
     answer = upload(client, private)
     assert answer.status_code == 200
-    assert answer.get_json() == {"ok": True, "transid": "stand-in", "message": "uploaded",
-                                 "format": "not a WiGLE CSV, sent as it is"}
+    assert answer.get_json() == {
+        "ok": True, "transid": "stand-in", "message": "WiGLE took the file",
+        "format": "not a WiGLE CSV, sent as it is",
+    }
     assert len(sent) == 1 and private.read_bytes() in sent[0]
     answer = upload(client, survey)
     assert answer.status_code == 200
@@ -152,7 +133,7 @@ def test_a_file_of_any_format_is_sent_from_this_computer_and_said_so(apps, sent,
 
 
 def test_any_format_is_sent_only_when_the_caller_says_so(sent, private):
-    answer = wardrive_upload.upload_csv(str(private), TOKEN, any_format=True)
+    answer = send(private, any_format=True)
     assert answer["format"] == "not a WiGLE CSV, sent as it is"
     assert len(sent) == 1 and private.read_bytes() in sent[0]
 
@@ -192,18 +173,17 @@ def test_a_file_larger_than_one_upload_is_not_sent(sent, bounded, tmp_path, any_
     big = tmp_path / "big.csv"
     big.write_bytes(b"WigleWifi-" + b"x" * 55)
     assert big.stat().st_size == 65
-    with pytest.raises(wardrive_upload.NotAWardriveFile) as refused:
-        wardrive_upload.upload_csv(str(big), TOKEN, any_format=any_format)
-    assert str(refused.value) == ("big.csv is larger than 0 MB, more than one upload sends from "
-                                  "here, so nothing was sent.")
+    result = send(big, any_format=any_format)
+    assert result["state"] == "rejected" and "larger" in result["detail"]
     assert sent == []
     assert bounded and max(bounded) <= 65
 
 
 def test_a_file_of_exactly_one_upload_is_sent_whole(sent, bounded, tmp_path):
     full = tmp_path / "full.csv"
-    full.write_bytes(b"WigleWifi-" + b"x" * 54)
-    wardrive_upload.upload_csv(str(full), TOKEN)
+    full.write_bytes(b"WigleWifi-\nheader\n" + b"x" * 46)
+    assert full.stat().st_size == 64
+    assert send(full)["state"] == "done"
     assert len(sent) == 1 and full.read_bytes() in sent[0]
 
 
@@ -212,7 +192,7 @@ def test_the_bound_holds_for_a_request_made_here(apps, sent, bounded, tmp_path):
     big.write_bytes(b"<detection-run>" + b"x" * 50)
     answer = upload(apps(), big)
     assert answer.status_code == 400
-    assert answer.get_json()["error"].endswith("so nothing was sent.")
+    assert "larger" in answer.get_json()["error"]
     assert sent == []
 
 
@@ -220,9 +200,7 @@ def test_the_bound_is_said_in_mb(sent, monkeypatch, tmp_path):
     monkeypatch.setattr(wardrive_upload, "MAX_UPLOAD_BYTES", 1024 * 1024)
     big = tmp_path / "big.csv"
     big.write_bytes(b"WigleWifi-" + b"x" * (1024 * 1024 - 9))
-    with pytest.raises(wardrive_upload.NotAWardriveFile) as refused:
-        wardrive_upload.upload_csv(str(big), TOKEN)
-    assert str(refused.value).startswith("big.csv is larger than 1 MB, ")
+    assert "larger than 1 MB" in send(big)["detail"]
     assert sent == []
 
 
@@ -240,7 +218,7 @@ def test_one_upload_is_64_mb():
 def test_a_wigle_csv_is_sent_whole_under_its_own_name(sent, tmp_path, name, text):
     made = tmp_path / name
     made.write_text(text, encoding="utf-8")
-    answer = wardrive_upload.upload_csv(str(made), TOKEN)
+    answer = send(made, any_format=True)
     assert answer["format"] == "WiGLE CSV"
     assert len(sent) == 1 and made.read_bytes() in sent[0]
     assert f'filename="{name}"'.encode() in sent[0]
@@ -251,80 +229,37 @@ def test_a_wigle_csv_is_sent_whole_under_its_own_name(sent, tmp_path, name, text
 def test_a_first_line_that_only_looks_like_wigles_is_not_sent(sent, tmp_path, first_line):
     made = tmp_path / "notes.csv"
     made.write_text(first_line + "\n" + wardrive.WIGLE_HEADER + "\n", encoding="utf-8")
-    with pytest.raises(wardrive_upload.NotAWigleCsv):
-        wardrive_upload.upload_csv(str(made), TOKEN)
+    assert send(made)["state"] == "nothing"
     assert sent == []
 
 
 def test_a_byte_order_mark_alone_does_not_make_a_wigle_csv(sent, tmp_path):
     made = tmp_path / "marked.txt"
     made.write_bytes(codecs.BOM_UTF8 + b"\nnot,a,survey\nWigleWifi-1.6\n")
-    with pytest.raises(wardrive_upload.NotAWardriveFile):
-        wardrive_upload.upload_csv(str(made), TOKEN)
+    assert send(made)["state"] == "nothing"
     assert sent == []
 
 
-def may_have_arrived(exc: BaseException) -> str:
-    return (f"WiGLE gave no answer the app could read after the whole file went out ({exc}). "
-            "The file may have arrived. Look at your uploads on WiGLE before you send it again.")
-
-
-class _ReplyCutShort(_Reply):
-    def read(self, *_args):
-        raise http.client.IncompleteRead(b"")
-
-
-AFTER_IT_WENT_OUT = [
-    pytest.param(TimeoutError("timed out"), None, id="timeout"),
-    pytest.param(ConnectionResetError(10054, "reset"), None, id="reset"),
-    pytest.param(http.client.RemoteDisconnected("closed"), None, id="remote-disconnected"),
-    pytest.param(None, http.client.IncompleteRead(b""), id="incomplete-read"),
-]
-
-
-@pytest.fixture
-def went_out(monkeypatch):
-    """A stand-in for the network call that takes the whole body and then fails as asked."""
-    taken = []
-
-    def failing(raised):
-        def urlopen(request, **_kwargs):
-            taken.append(request.data)
-            if raised is not None:
-                raise raised
-            return _ReplyCutShort(b"")
-        monkeypatch.setattr(urllib.request, "urlopen", urlopen)
-        return taken
-
-    return failing
-
-
-@pytest.mark.parametrize("raised, read_raises", AFTER_IT_WENT_OUT)
-def test_an_upload_with_no_answer_after_it_went_out_may_have_arrived(went_out, survey, raised,
-                                                                     read_raises):
-    taken = went_out(raised)
-    with pytest.raises(wardrive_upload.UploadError) as failed:
-        wardrive_upload.upload_csv(str(survey), TOKEN)
-    assert taken and survey.read_bytes() in taken[0]
-    assert str(failed.value) == may_have_arrived(raised or read_raises)
-
-
-@pytest.mark.parametrize("raised, read_raises", AFTER_IT_WENT_OUT)
-def test_the_page_is_told_the_upload_may_have_arrived(apps, went_out, survey, raised,
-                                                      read_raises):
-    went_out(raised)
+@pytest.mark.parametrize("failure", [
+    TimeoutError("timed out"), ConnectionResetError(10054, "reset"),
+    http.client.RemoteDisconnected("closed"), http.client.IncompleteRead(b""),
+])
+def test_the_page_is_told_an_upload_may_have_arrived(apps, monkeypatch, survey, failure):
+    remote = Replies(monkeypatch)
+    remote.failure = failure
     answer = upload(apps(), survey)
+    assert len(remote.calls) == 1 and survey.read_bytes() in remote.calls[0][4]
     assert answer.status_code == 502
-    error = answer.get_json()["error"]
-    assert "couldn't reach" not in error
-    assert error == may_have_arrived(raised or read_raises)
+    assert answer.json == {
+        "ok": False, "state": "unconfirmed",
+        "error": "WiGLE gave no answer after the whole file went out. "
+                 "Check your uploads there before sending again.",
+    }
 
 
-@pytest.mark.parametrize("reason", ["offline", ConnectionRefusedError(10061, "refused")])
-def test_an_upload_that_could_not_be_sent_is_still_said_to_be_unreachable(went_out, survey,
-                                                                           reason):
-    went_out(urllib.error.URLError(reason))
-    with pytest.raises(wardrive_upload.UploadError) as failed:
-        wardrive_upload.upload_csv(str(survey), TOKEN)
-    assert str(failed.value).startswith("couldn't reach WiGLE (offline?): ")
-    assert "may have arrived" not in str(failed.value)
+def test_a_failed_connection_still_says_unreachable(apps, monkeypatch, survey):
+    remote = Replies(monkeypatch)
+    remote.failure = "request"
+    answer = upload(apps(), survey)
+    assert answer.status_code == 502 and answer.json["state"] == "retry"
+    assert "could not be reached" in answer.json["error"] and "private" not in answer.text

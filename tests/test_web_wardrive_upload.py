@@ -3,6 +3,7 @@ token nor the file contents. A fake handles the upload so no traffic leaves."""
 from __future__ import annotations
 
 import json
+import urllib.request
 
 import pytest
 
@@ -13,7 +14,9 @@ from src.core import wardrive_upload
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
+from src.core.uploads import keys
 from src.ui.web.app import create_app
+from tests.test_wardrive_upload import Replies
 
 
 @pytest.fixture(autouse=True)
@@ -24,9 +27,9 @@ def _isolate(monkeypatch, data_root, tmp_path):
     monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
 
 
-def _client(authed=True):
+def _client(authed=True, audit=None):
     app, _sio = create_app(DeviceManager(), FlashEngine(), EventBus(), TargetPool(),
-                           host_shell_loopback=True)
+                           host_shell_loopback=True, audit=audit)
     c = app.test_client()
     if authed:
         with c.session_transaction() as sess:
@@ -72,33 +75,88 @@ def test_upload_requires_a_real_path():
     assert r.status_code == 400
 
 
-def test_upload_success_returns_transid(tmp_path, monkeypatch):
-    _set_token()
-    seen = {}
+@pytest.fixture
+def remote(monkeypatch):
+    replies = Replies(monkeypatch)
 
-    def _fake_upload(path, token, *, provider="wigle", donate=False, **_):
-        seen.update(path=path, token=token, provider=provider, donate=donate)
-        return {"transid": "20260812-00042", "message": "uploaded"}
+    def forbid_redirects(request, **kwargs):
+        target = urllib.request.HTTPRedirectHandler().redirect_request(
+            request, None, 302, "Found", {}, "https://other.invalid/upload")
+        pytest.fail(f"used urlopen, would forward auth: {target.has_header('Authorization')}")
 
-    monkeypatch.setattr(wardrive_upload, "upload_csv", _fake_upload)
-    r = _client().post("/api/wardrive/upload", json={"path": str(_csv(tmp_path)), "donate": True},
+    monkeypatch.setattr(urllib.request, "urlopen", forbid_redirects)
+    return replies
+
+
+def post_file(client, path):
+    return client.post("/api/wardrive/upload", json={"path": str(path), "donate": True},
                        headers={"X-CSRF-Token": "tok"})
+
+
+def test_upload_success_returns_transid(tmp_path, remote):
+    _set_token()
+    remote.replies.append((200, '{"success":true,"transid":"20260812-00042"}'))
+    r = post_file(_client(), _csv(tmp_path))
     assert r.status_code == 200
-    body = r.get_json()
-    assert body["ok"] is True and body["transid"] == "20260812-00042"
-    assert seen["provider"] == "wigle" and seen["donate"] is True
-    assert "token" not in body and "dGVzdDp0b2tlbg==" not in json.dumps(body)
+    assert r.json == {"ok": True, "transid": "20260812-00042", "message": "WiGLE took the file",
+                      "format": "WiGLE CSV"}
+    (host, method, path, headers, body, timeout), = remote.calls
+    assert (host, method, path, timeout) == ("api.wigle.net", "POST", "/api/v2/file/upload", 60)
+    assert headers["Authorization"] == "Basic dGVzdDp0b2tlbg=="
+    assert b'name="donate"\r\n\r\non\r\n' in body
+    assert "dGVzdDp0b2tlbg==" not in json.dumps(r.json)
 
 
-def test_upload_error_is_surfaced_not_raised(tmp_path, monkeypatch):
+def test_local_upload_never_follows_a_redirect(tmp_path, remote):
     _set_token()
+    client, path = _client(), _csv(tmp_path)
+    for host in ("api.wigle.net", "other.invalid"):
+        remote.location = f"https://{host}/elsewhere"
+        for status in (301, 302, 303, 307, 308):
+            remote.calls.clear()
+            remote.replies.append((status, '{"success":true,"message":"duplicate"}'))
+            r = post_file(client, path)
+            assert r.status_code == 502 and r.json["state"] == "rejected"
+            assert not r.json["ok"] and "redirect" in r.json["error"]
+            assert [call[:3] for call in remote.calls] == [
+                ("api.wigle.net", "POST", "/api/v2/file/upload")]
 
-    def _boom(*_a, **_k):
-        raise wardrive_upload.UploadError("WiGLE rejected the token (401) — check the token in Settings")
 
-    monkeypatch.setattr(wardrive_upload, "upload_csv", _boom)
-    r = _client().post("/api/wardrive/upload", json={"path": str(_csv(tmp_path))},
-                       headers={"X-CSRF-Token": "tok"})
-    assert r.status_code == 502
-    assert r.get_json()["ok"] is False
-    assert "WiGLE" in r.get_json()["error"]
+def test_upload_error_is_surfaced_not_raised(tmp_path, remote):
+    _set_token()
+    client, path = _client(), _csv(tmp_path)
+    cases = [(401, "bad token", "auth"), (200, "{}", "unconfirmed"),
+             (200, '{"success":false,"message":"duplicate"}', "duplicate"),
+             (200, '{"success":false,"message":"dGVzdDp0b2tlbg=="}', "rejected"),
+             (200, '{"success":true,"extra":"' + "a" * 65536 + '"}', "unconfirmed"),
+             (503, "", "retry")]
+    for status, text, state in cases:
+        remote.replies.append((status, text))
+        r = post_file(client, path)
+        assert r.status_code == 502 and r.json["state"] == state and r.json["ok"] is False
+        assert "WiGLE" in r.json["error"] and "dGVzdDp0b2tlbg==" not in r.text
+    assert len(remote.calls) == len(cases)
+
+
+def test_unreadable_or_empty_file_does_not_make_a_request(tmp_path, remote, monkeypatch):
+    _set_token()
+    client, path = _client(), _csv(tmp_path)
+    path.write_bytes(b"")
+    r = post_file(client, path)
+    assert r.status_code == 400 and not r.json["ok"] and "empty" in r.json["error"]
+
+    def gone(*args):
+        raise FileNotFoundError("private path")
+
+    monkeypatch.setattr(wardrive_upload, "open", gone, raising=False)
+    r = post_file(client, path)
+    assert r.status_code == 400 and not r.json["ok"] and "private" not in r.text
+    assert not remote.calls
+
+
+def test_malformed_key_is_refused_before_contact(tmp_path, remote, monkeypatch):
+    client = _client()
+    monkeypatch.setattr(keys, "key", lambda service: "bad key")
+    r = post_file(client, _csv(tmp_path))
+    assert r.status_code == 400 and not r.json["ok"] and "space" in r.json["error"]
+    assert not remote.calls

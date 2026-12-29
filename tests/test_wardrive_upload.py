@@ -1,42 +1,72 @@
 """A fake network call keeps uploads off WiGLE and WDG Wars."""
 from __future__ import annotations
 
-import io
-import urllib.error
+import http.client
+import json
+import socket
+from types import SimpleNamespace
 
 import pytest
 
 from src.core import wardrive_upload as W
 
 
-def _resp(body: bytes, status: int = 200):
-    class _R:
-        def __init__(self):
-            self.status = status
+class Replies:
+    """An HTTPS connection that records requests and reads only scripted answers."""
 
-        def read(self):
-            return body
+    def __init__(self, monkeypatch):
+        self.calls = []
+        self.bodies = []
+        self.waits = []
+        self.replies = []
+        self.failure = None
+        self.location = None
+        monkeypatch.setattr(socket.socket, "connect", self.offline)
+        monkeypatch.setattr(http.client, "HTTPSConnection", self.connect)
+        monkeypatch.setattr(W, "_pause", self.waits.append, raising=False)
 
-        def __enter__(self):
-            return self
+    @staticmethod
+    def offline(*args):
+        pytest.fail("unexpected network connection")
 
-        def __exit__(self, *a):
-            return False
+    def fail_read(self, limit):
+        raise self.failure
 
-    return _R()
+    def connect(self, host, timeout):
+        def request(method, path, body, headers):
+            self.calls.append((host, method, path, headers, body, timeout))
+            self.bodies.append(body)
+            if self.failure == "request":
+                raise ConnectionRefusedError("private connection error")
+
+        def getresponse():
+            if isinstance(self.failure, http.client.IncompleteRead):
+                return SimpleNamespace(status=200, read=self.fail_read)
+            if isinstance(self.failure, Exception):
+                raise self.failure
+            if self.failure == "getresponse":
+                raise http.client.RemoteDisconnected("private connection error")
+            status, text = self.replies.pop(0)
+
+            def read(limit):
+                assert limit == W.REPLY_LIMIT
+                if self.failure == "read":
+                    raise http.client.IncompleteRead(b"private reply")
+                return text.encode()[:limit]
+
+            return SimpleNamespace(status=status, read=read, headers={"Location": self.location})
+
+        return SimpleNamespace(request=request, getresponse=getresponse, close=lambda: None)
 
 
-def test_is_configured():
-    assert not W.is_configured(None) and not W.is_configured("") and not W.is_configured("   ")
-    assert W.is_configured("QVBJTkFNRTpUT0tFTg==")
+@pytest.fixture
+def replies(monkeypatch):
+    return Replies(monkeypatch)
 
 
-def test_provider_choices_and_lookup():
-    keys = [k for k, _ in W.provider_choices()]
-    assert "wigle" in keys and "wdgwars" in keys
-    assert W.get_provider("wigle").url.startswith("https://api.wigle.net/")
-    assert W.get_provider("wdgwars").url == "https://wdgwars.pl/api/upload-csv"
-    assert W.get_provider("nonsense").key == W.DEFAULT_PROVIDER   # unknown -> default
+def test_providers_use_fixed_endpoints():
+    assert W.PROVIDERS["wigle"].url == "https://api.wigle.net/api/v2/file/upload"
+    assert W.PROVIDERS["wdgwars"].url == "https://wdgwars.pl/api/upload-csv"
 
 
 def test_build_multipart_carries_the_file_and_extra_fields():
@@ -46,122 +76,98 @@ def test_build_multipart_carries_the_file_and_extra_fields():
     assert 'name="file"; filename="drive.csv"' in text
     assert "Content-Type: text/csv" in text and "WigleWifi-1.6" in text
     assert 'name="donate"' in text and "\r\non\r\n" in text
-    assert text.rstrip().endswith("--")            # closing boundary
+    assert text.rstrip().endswith("--")
 
 
-def test_parse_wigle_success_and_failure():
-    assert W.parse_wigle_response('{"success": true, "results": [{"transid": "20260721-00042"}]}')["transid"] \
-        == "20260721-00042"
-    assert W.parse_wigle_response('{"success": true, "transid": "20260721-1"}')["transid"] == "20260721-1"
-    with pytest.raises(W.UploadError, match="too many uploads"):
-        W.parse_wigle_response('{"success": false, "message": "too many uploads today"}')
-    with pytest.raises(W.UploadError):
-        W.parse_wigle_response("<html>rate limited</html>")
+@pytest.mark.parametrize("classify,label,field", [
+    (W.wigle_outcome, "WiGLE", "success"), (W.wdgwars_outcome, "WDG Wars", "ok"),
+])
+@pytest.mark.parametrize("status,text", [
+    (200, ""), (200, "<html>login</html>"), (202, "<html>login</html>"), (204, ""),
+    (200, "{"), (200, "[]"), (200, "{}"), (200, '"hello"'), (200, "null"),
+    (200, '{"field":1}'), (200, '{"field":"true"}'), (200, '{"field":null}'),
+    (200, '{"field":true,"data":"unfinished'),
+])
+def test_unclear_answers_are_not_receipts(classify, label, field, status, text):
+    assert classify(status, text.replace("field", field)) == {
+        "state": "unconfirmed", "ref": "",
+        "detail": (f"{label} answered without confirming. "
+                   "Check your uploads there before sending again."),
+    }
 
 
-def test_parse_wdgwars_lenient_on_2xx_but_honours_explicit_failure():
-    # A 2xx response can still report failure in the JSON body.
-    assert W.parse_wdgwars_response("OK")["message"] == "OK"
-    assert W.parse_wdgwars_response('{"id": "sess-9", "message": "stored"}')["transid"] == "sess-9"
-    assert W.parse_wdgwars_response("")["message"] == "uploaded"
-    with pytest.raises(W.UploadError, match="quota"):
-        W.parse_wdgwars_response('{"success": false, "message": "quota exceeded"}')
+@pytest.mark.parametrize("ids,ref", [
+    ({"results": [{"transid": "old"}]}, "old"), ({"transid": "top"}, "top"),
+    ({"results": {"transids": [{"transId": "nested"}]}}, "nested"),
+    ({"transid": "t" * 80}, "t" * 64), ({}, ""),
+])
+def test_wigle_receipt(ids, ref):
+    assert W.wigle_outcome(201, json.dumps({"success": True, **ids})) == W.outcome(
+        "done", "WiGLE took the file", ref)
 
 
-def test_upload_requires_a_token(tmp_path):
-    csv = tmp_path / "d.csv"
-    csv.write_text("WigleWifi-1.6\n", encoding="utf-8")
-    with pytest.raises(W.UploadError, match="no WiGLE token"):
-        W.upload_csv(str(csv), "", provider="wigle")
-    with pytest.raises(W.UploadError, match="no WDG Wars token"):
-        W.upload_csv(str(csv), "", provider="wdgwars")
+@pytest.mark.parametrize("job", ["j-7", 0, -1, True, 1.5, None])
+def test_job_number_must_be_a_positive_integer(job):
+    result = W.wdgwars_outcome(202, json.dumps({"ok": True, "job_id": job}))
+    assert result["state"] == "unconfirmed" and result["ref"] == ""
 
 
-def test_upload_rejects_a_token_with_a_line_break(tmp_path, monkeypatch):
-    # strip() leaves line breaks inside pasted tokens. Reject them before sending a request.
-    csv = tmp_path / "d.csv"
-    csv.write_text("WigleWifi-1.6\nrow\n", encoding="utf-8")
-
-    def must_not_be_called(req, timeout=None):
-        raise AssertionError("network was hit despite a malformed token")
-
-    monkeypatch.setattr(W.urllib.request, "urlopen", must_not_be_called)
-    with pytest.raises(W.UploadError, match="malformed"):
-        W.upload_csv(str(csv), "Basic AbC\nSeCReT")
-    with pytest.raises(W.UploadError, match="malformed"):
-        W.upload_csv(str(csv), "tok\ren", provider="wdgwars")
+def test_a_job_number_is_not_acceptance():
+    result = W.wdgwars_outcome(202, '{"ok":true,"job_id":42}')
+    assert result == W.outcome("unconfirmed", (
+        "WDG Wars queued the file as job 42 and had not finished when the app last asked. "
+        "Check your uploads there before sending again."), "42")
 
 
-def test_upload_rejects_missing_and_empty_files(tmp_path):
-    with pytest.raises(W.UploadError, match="could not read"):
-        W.upload_csv(str(tmp_path / "nope.csv"), "tok")
-    empty = tmp_path / "empty.csv"
-    empty.write_text("", encoding="utf-8")
-    with pytest.raises(W.UploadError, match="empty"):
-        W.upload_csv(str(empty), "tok")
+@pytest.mark.parametrize("fields,state", [
+    ({"imported": 305, "captured": 12, "updated": 88, "duplicates": 4, "no_gps": 0,
+      "bad_rows": 1}, "done"),
+    ({"captured": 0}, "done"), ({"updated": 1}, "done"), ({"duplicates": 0}, "done"),
+    ({"imported": True}, "unconfirmed"), ({"imported": -1}, "unconfirmed"),
+    ({"updated": "1"}, "unconfirmed"), ({"no_gps": 2}, "unconfirmed"),
+    ({"imported": 7, "error": "conflict"}, "unconfirmed"), ({}, "unconfirmed"),
+])
+def test_only_the_older_path_takes_counts_as_a_receipt(fields, state):
+    text = json.dumps({"ok": True, **fields})
+    assert W.wdgwars_outcome(200, text)["state"] == "unconfirmed"
+    result = W.wdgwars_outcome(200, text, path="/api/upload-csv")
+    assert result["state"] == state and result["ref"] == ""
 
 
-def test_wigle_upload_success_uses_basic_auth(tmp_path, monkeypatch):
-    csv = tmp_path / "d.csv"
-    csv.write_text("WigleWifi-1.6\nrow\n", encoding="utf-8")
-    seen = {}
-
-    def fake_urlopen(req, timeout=None):
-        seen["url"] = req.full_url
-        seen["auth"] = req.get_header("Authorization")
-        seen["method"] = req.get_method()
-        return _resp(b'{"success": true, "results": [{"transid": "20260721-99"}]}')
-
-    monkeypatch.setattr(W.urllib.request, "urlopen", fake_urlopen)
-    out = W.upload_csv(str(csv), "TOKEN123", provider="wigle", donate=True)
-    assert out["transid"] == "20260721-99"
-    assert seen["url"] == W.get_provider("wigle").url and seen["method"] == "POST"
-    assert seen["auth"] == "Basic TOKEN123"
+@pytest.mark.parametrize("status,text", [
+    (404, '{"ok":true,"status":"done"}'), (200, "<html>"), (200, '{"status":"done"}'),
+    (200, '{"ok":true,"status":"queued"}'), (200, '{"ok":true,"status":"processing"}'),
+    (200, '{"ok":true,"status":"unknown"}'), (200, '{"ok":true,"status":"DONE"}'),
+    (200, '{"ok":true,"status":"done","job_id":2}'),
+    (200, '{"ok":true,"status":"done","job_id":true}'),
+    (200, '{"ok":true,"status":"done","job_id":"1"}'),
+])
+def test_only_this_finished_job_counts(status, text):
+    assert W.wdgwars_job_outcome(status, text, 1) is None
 
 
-def test_wdgwars_upload_success_uses_x_api_key(tmp_path, monkeypatch):
-    csv = tmp_path / "d.csv"
-    csv.write_text("WigleWifi-1.6\nrow\n", encoding="utf-8")
-    seen = {}
-
-    def fake_urlopen(req, timeout=None):
-        seen["url"] = req.full_url
-        seen["key"] = req.get_header("X-api-key")   # urllib normalises the header name's case
-        seen["auth"] = req.get_header("Authorization")
-        return _resp(b'{"id": "wd-2026", "message": "stored"}')
-
-    monkeypatch.setattr(W.urllib.request, "urlopen", fake_urlopen)
-    out = W.upload_csv(str(csv), "abcdef0123456789", provider="wdgwars")
-    assert out["transid"] == "wd-2026"
-    assert seen["url"] == "https://wdgwars.pl/api/upload-csv"
-    assert seen["key"] == "abcdef0123456789"        # the key rides X-API-Key, not Basic auth
-    assert seen["auth"] is None
+@pytest.mark.parametrize("extra,reason", [
+    ({"error": "bad header"}, "bad header"), ({"result": {"reason": "bad row"}}, "bad row"),
+    ({}, "no reason given"),
+])
+def test_failed_job_is_a_refusal(extra, reason):
+    text = json.dumps({"ok": True, "status": "failed", **extra})
+    result = W.wdgwars_job_outcome(200, text, 42)
+    assert result["state"] == "rejected"
+    assert result["detail"] == "WDG Wars refused the file: " + reason
 
 
-def test_upload_offline_is_wrapped(tmp_path, monkeypatch):
-    csv = tmp_path / "d.csv"
-    csv.write_text("WigleWifi-1.6\nrow\n", encoding="utf-8")
-
-    def boom(req, timeout=None):
-        raise urllib.error.URLError("offline")
-
-    monkeypatch.setattr(W.urllib.request, "urlopen", boom)
-    with pytest.raises(W.UploadError, match="couldn't reach WDG Wars"):
-        W.upload_csv(str(csv), "tok", provider="wdgwars")
+@pytest.mark.parametrize("service", ["wigle", "wdgwars"])
+@pytest.mark.parametrize("token", ["", "   ", "key\nmore", "key\rmore", "not printable\x00"])
+def test_bad_keys_never_reach_a_header(tmp_path, service, token, replies):
+    result = W.send_file(service, tmp_path / "missing.csv", token, kind="wigle")
+    assert result["state"] == "auth" and not replies.calls
 
 
-def test_upload_401_reports_bad_token(tmp_path, monkeypatch):
-    csv = tmp_path / "d.csv"
-    csv.write_text("WigleWifi-1.6\nrow\n", encoding="utf-8")
-
-    def unauthorized(req, timeout=None):
-        raise urllib.error.HTTPError(W.get_provider("wigle").url, 401, "Unauthorized", {},
-                                     io.BytesIO(b'{"success": false, "message": "bad auth"}'))
-
-    monkeypatch.setattr(W.urllib.request, "urlopen", unauthorized)
-    with pytest.raises(W.UploadError, match="rejected the token"):
-        W.upload_csv(str(csv), "badtok")
-
-
-def test_wigle_error_alias_is_upload_error():
-    assert W.WigleError is W.UploadError
+def test_file_missing_or_empty(tmp_path, replies):
+    path = tmp_path / "missing.csv"
+    with pytest.raises(FileNotFoundError):
+        W.send_file("wigle", path, "fake", kind="wigle")
+    path.touch()
+    assert W.send_file("wigle", path, "fake", kind="wigle")["state"] == "nothing"
+    assert not replies.calls

@@ -14,7 +14,6 @@ import random
 import re
 import sys
 import tempfile
-import urllib.request
 from contextlib import contextmanager
 from types import SimpleNamespace
 
@@ -675,20 +674,11 @@ def posted(monkeypatch):
     app_settings.save_settings(settings)
     bodies = []
 
-    class Reply(io.BytesIO):
-        status = 200
+    def transport(method, url, headers, body, timeout):
+        bodies.append(body)
+        return 200, '{"success": true, "results": [{"transid": "stand-in"}]}'
 
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_args):
-            self.close()
-
-    def urlopen(request, **_kwargs):
-        bodies.append(request.data)
-        return Reply(b'{"success": true, "results": [{"transid": "stand-in"}]}')
-
-    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(wardrive_upload, "https_request", transport)
     return bodies
 
 
@@ -923,7 +913,7 @@ def test_a_wardrive_file_on_this_computer_is_read_and_sent_whole(client, posted,
         assert answer.status_code == 200, answer.get_json()
         assert answer.get_json()["transid"] == "stand-in"
         assert len(posted) == 1 and survey.read_bytes() in posted[0]
-        assert f'filename="{ORDINARY[2]}"'.encode() in posted[0]
+        assert b'filename="lista _.txt"' in posted[0]
 
 
 #: Linux and macOS allow ordinary files and folders with Windows device names.

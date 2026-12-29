@@ -1096,19 +1096,20 @@ def test_stop_all_takes_effect_before_upload_cleanup_runs(ws, sharing):  # noqa:
 @pytest.mark.parametrize("point", ["body", "path", "configured", "reading", "prepared", "no_queue"])
 def test_direct_wardrive_upload_stays_local_when_stop_all_precedes_contact(
         ws, data_root, tmp_path, monkeypatch, point):  # noqa: F811
-    import io
-    import urllib.request
-
     from src.core import local_paths, wardrive_upload
     from src.core.uploads import keys
+    from tests.test_wardrive_upload_sends_only_a_wigle_csv import _Reads
 
+    reads = []
+    monkeypatch.setattr(wardrive_upload, "open", lambda path, mode: _Reads(path, reads),
+                        raising=False)
     sent = []
 
-    def transport(request, **kwargs):
-        sent.append(request.data)
-        return io.BytesIO(b'{"success":true,"transid":"receipt"}')
+    def transport(method, url, headers, body, timeout):
+        sent.append(body)
+        return 200, '{"success":true,"transid":"receipt"}'
 
-    monkeypatch.setattr(urllib.request, "urlopen", transport)
+    monkeypatch.setattr(wardrive_upload, "https_request", transport)
     ws.board()
     ws.start(host_shell_loopback=True)
     ctx = ws.app.extensions["cc_field"]
@@ -1118,9 +1119,9 @@ def test_direct_wardrive_upload_stays_local_when_stop_all_precedes_contact(
     target = {
         "body": ws.app.request_class.get_json,
         "path": local_paths.refusal,
-        "configured": wardrive_upload.is_configured,
-        "reading": wardrive_upload.upload_csv,
-        "prepared": urllib.request.Request.__init__,
+        "configured": keys.key,
+        "reading": _Reads.read,
+        "prepared": wardrive_upload._headers,
         "no_queue": wardrive_upload.build_multipart,
     }[point]
     url = "/api/wardrive/upload"

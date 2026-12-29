@@ -212,6 +212,9 @@ def _consequence(plan):
                      f"{plan['missing']} without positions.")
         if plan["family"] == "Aircraft":
             lines.append(f"{plan['old']} older than 72 hours · {plan['undated']} undated.")
+    if plan["receipt"] == ledger.UNCONFIRMED:
+        lines.append(f"{DESTINATIONS[plan['destination']]} answered without confirming. "
+                     "Check your uploads there. Sending again can make a second copy.")
     lines.append("Identifiers and locations may be retained by the destination. You cannot recall an upload.")
     return "\n".join(lines)
 
@@ -267,7 +270,8 @@ def bind(services):
                     if not queue._eligible(destination, file)["eligible"]:
                         abort(409, "The destination cannot take this file. Check provider access.")
                     # Register the reviewed digest, never a later read of a changed file.
-                    if queue._queue_one(file, destination, digest, asked_at, automatic=False):
+                    if queue._queue_one(file, destination, digest, asked_at, automatic=False,
+                                        again=plan["receipt"] == ledger.UNCONFIRMED):
                         abort(409, "Could not queue this version. Check its receipt.")
                     queue._note("uploads_queue", user=call.user, files=1, services=[destination], queued=1)
                     queue._wake(asked_at)

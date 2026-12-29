@@ -29,6 +29,7 @@ from src.core.uploads.ledger import (
     REJECTED,
     RETRY,
     STATES,
+    UNCONFIRMED,
     WAITING,
     Ledger,
 )
@@ -47,7 +48,7 @@ _ENDINGS = (
 )
 _COUNTED = {
     DONE: "sent", DUPLICATE: "sent", REJECTED: "refused", NOTHING: "nothing",
-    PENDING: "waiting", RETRY: "waiting", AUTH: "waiting",
+    PENDING: "waiting", RETRY: "waiting", AUTH: "waiting", UNCONFIRMED: "unconfirmed",
 }
 STOPPED_WHILE_QUEUED = "STOP ALL came while this was being queued. Queue it again to send it"
 SHARING_NOTES = (
@@ -235,8 +236,7 @@ class UploadQueue:
         chosen = self._chosen(services)
         rows = []
         for file in map(upload_file, files):
-            known = self._ledger.get(file.key)
-            digest = _digest(file.path) if known and file.path.is_file() else ""
+            digest = self._known_digest(file)
             per_service = {}
             for name in chosen:
                 answer = self._eligible(name, file)
@@ -248,7 +248,11 @@ class UploadQueue:
             rows.append({"key": file.key, "name": file.name, "kind": file.kind, "services": per_service})
         return {"files": rows, "services": {name: self._describe(name) for name in chosen}}
 
-    def enqueue(self, files, services, *, user, confirmed, asked_at: int | None = None) -> dict:
+    def _known_digest(self, file: UploadFile) -> str:
+        return _digest(file.path) if self._ledger.get(file.key) and file.path.is_file() else ""
+
+    def enqueue(self, files, services, *, user, confirmed, asked_at: int | None = None,
+                again: bool = False) -> dict:
         """Queue the files for the services. Without ``confirmed=True`` nothing is queued and the
         answer says what would leave this computer, for the person to confirm."""
         if asked_at is None:
@@ -256,13 +260,27 @@ class UploadQueue:
         files = [upload_file(item) for item in files]
         chosen = self._chosen(services)
         if confirmed is not True:
-            labels = ", ".join(self._describe(name)["label"] for name in chosen) or "no service"
+            labels = {name: self._describe(name)["label"] for name in chosen}
+            targets = ", ".join(labels.values()) or "no service"
+            reasons = [f"{len(files)} files would be sent to {targets}"]
+            uncertain = []
+            for file in files:
+                digest = self._known_digest(file)
+                if not digest:
+                    continue
+                for name in chosen:
+                    _, state = self._ledger.match(file.key, name, digest)
+                    if state == UNCONFIRMED:
+                        uncertain.append(name)
+            if uncertain:
+                where = listed(labels[name] for name in dict.fromkeys(uncertain))
+                reasons.append(f"{len(uncertain)} of them may already be at {where}, which "
+                               "answered without confirming. Sending again can make a second copy.")
             return {
                 "error": "confirm_required", "level": "shares-data", "queued": 0,
-                "reasons": [f"{len(files)} files would be sent to {labels}"],
-                "notes": list(SHARING_NOTES),
+                "reasons": reasons, "again": len(uncertain), "notes": list(SHARING_NOTES),
             }
-        answer = self._queue(files, chosen, asked_at)
+        answer = self._queue(files, chosen, asked_at, again=again)
         known = [name for name in chosen if name in self._providers]
         self._note("uploads_queue", user=user, files=len(files), services=known, queued=answer["queued"])
         if answer["queued"]:
@@ -420,7 +438,7 @@ class UploadQueue:
             if name in blocked:
                 check = tests.setdefault(name, {"ok": False, "state": AUTH, "detail": ""})
                 check["detail"] = ". ".join(filter(None, ("Uploads are blocked", check["detail"])))
-            counts = {"sent": 0, "waiting": 0, "refused": 0, "nothing": 0}
+            counts = dict.fromkeys(_COUNTED.values(), 0)
             last = None
             for file_key, per_service in entries.items():
                 entry = per_service.get(name)
@@ -505,7 +523,7 @@ class UploadQueue:
         return {"eligible": answer.get("eligible") is True, "reason": str(answer.get("reason") or "")}
 
     def _queue_one(self, file: UploadFile, name: str, digest: str, asked_at: int,
-                   automatic: bool) -> str:
+                   automatic: bool, again: bool = False) -> str:
         """Register a job only after saving its identity, or return the reason it was skipped. A
         file asked for before the last STOP ALL is not registered."""
         if not digest:
@@ -514,6 +532,10 @@ class UploadQueue:
             if self._apply_stops() != asked_at:
                 return STOPPED_WHILE_QUEUED
             key, state = self._ledger.match(file.key, name, digest)
+            if state == UNCONFIRMED and again is not True:
+                label = self._describe(name)["label"]
+                return (f"{label} answered without confirming before. Check your uploads there, "
+                        "then confirm sending it again")
             if state == "conflict":
                 return "This ledger key belongs to another file"
             if state == REJECTED:
@@ -534,7 +556,7 @@ class UploadQueue:
             return ""
 
     def _queue(self, files: list[UploadFile], services: list[str], asked_at: int | None = None,
-               *, automatic=False) -> dict:
+               *, automatic=False, again: bool = False) -> dict:
         """Queue each file for each service, as asked for at stop count *asked_at* (now when not
         given). When STOP ALL came meanwhile, the jobs it let go of and the ones not yet
         registered stay unqueued: ``queued`` is 0 and ``stopped`` is said."""
@@ -548,7 +570,7 @@ class UploadQueue:
                 reason = answer["reason"]
                 if answer["eligible"]:
                     digest = _digest(file.path) if digest is None else digest
-                    reason = self._queue_one(file, name, digest, asked_at, automatic)
+                    reason = self._queue_one(file, name, digest, asked_at, automatic, again)
                     if not reason:
                         queued += 1
                         continue
@@ -654,6 +676,8 @@ class UploadQueue:
                     result.update(state=PENDING, detail="Waiting to continue")
                 saved = self._mark(file.key, service, result["state"], result["detail"], result["ref"],
                                    result.get("sent"))
+                if result["state"] in (DONE, DUPLICATE, NOTHING, UNCONFIRMED):
+                    self._jobs.pop((file.key, service), None)
             if not saved or result["state"] == RETRY:
                 held.add(service)
             elif result["state"] == AUTH:

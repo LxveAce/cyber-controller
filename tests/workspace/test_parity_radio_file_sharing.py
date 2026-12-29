@@ -70,6 +70,9 @@ class Replies:
         self.mismatch = False
 
     def transport(self, method, url, headers, body, timeout):
+        if method == "GET":
+            assert url == "https://wdgwars.pl/api/v2/upload-job/42"
+            return 200, '{"ok":true,"job_id":42,"status":"done"}'
         assert method == "POST"
         if url.endswith("/signals"):
             batch = json.loads(gzip.decompress(body))
@@ -89,7 +92,9 @@ class Replies:
                                         meshcore_already_seen=1, meshcore_rejected=1))
         assert url.endswith("/upload-csv")
         self.files.append(body)
-        return 200, '{"ok":true}'
+        if len(self.files) == 1:
+            return 200, '{"ok":true}'
+        return 202, '{"ok":true,"job_id":42}'
 
 
 @contextmanager
@@ -106,6 +111,7 @@ def desktop(root):
         patch("socket.getaddrinfo", side_effect=AssertionError) as dns,
         patch("serial.Serial.open", side_effect=AssertionError) as port,
         patch("subprocess.Popen", side_effect=AssertionError) as process,
+        patch("src.core.wardrive_upload._pause"),
         patch.object(keys, "key", return_value="offline-example"),
         patch.object(wardrift, "time", SimpleNamespace(time=lambda: replies.now)),
         redirect_stderr(StringIO()),
@@ -161,6 +167,8 @@ def challenge(desk, plan):
     reply = desk.post(QUEUE, data)
     assert reply.status_code == 428, reply.json
     assert plan["sha256"] in reply.json["consequences"]
+    if plan["receipt"] == "unconfirmed":
+        assert "Sending again can make a second copy." in reply.json["consequences"]
     return data, reply.json["decision"]
 
 
@@ -185,6 +193,12 @@ def test_compressed_summary_only_and_destination_bound_consent(desk):
     submit(desk, plan)
     body, = desk.replies.files
     assert desk.archive in body and b"application/gzip" in body and b"trip." not in body
+    pending = review(desk, "Aircraft", "wdgwars")
+    assert pending["receipt"] == "unconfirmed" and not pending["reason"]
+    assert desk.post(QUEUE, data).status_code == 409
+    assert len(desk.replies.files) == 1
+    submit(desk, pending)
+    assert len(desk.replies.files) == 2
     assert review(desk, "Aircraft", "wdgwars")["receipt"] == "done"
 
 
