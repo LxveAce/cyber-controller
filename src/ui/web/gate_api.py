@@ -98,17 +98,18 @@ class Shut(NamedTuple):
         return f"{self.words} {NOT_SHOWN if shown else NOTHING_STARTED}"
 
 
-def shut(gate: dict | None = None) -> Shut | None:
+def shut() -> Shut | None:
     """Why this copy starts and shows nothing on the older pages now, or None: a gate that is set
-    counts down after wrong answers. *gate* is :func:`state` for a caller that has read it. This
-    never raises. A gate whose state cannot be read is shut."""
+    counts down after wrong answers. This never raises. A state that cannot be read is shut."""
     try:
-        if gate is None:
-            gate = (pk.lockout_status() if pk.config_state() == "configured"
-                    else {"locked": False})
-        if not gate["locked"]:
+        # Judged from one read. A second that failed would give the defaults, which hold no wrong
+        # answers, for a gate the first saw to be set.
+        gate = pk.load_config()
+        wait = pk._lockout_remaining(gate) if gate["password"] or gate["key"] else 0
+        if not wait:
             return None
-        wait = int(gate.get("remaining_secs", 0))
+        # Writes down a clock that went back. Until then every look starts the wait again.
+        pk.lockout_status()
     except Exception:
         log.exception("The access gate's state could not be read")
         return Shut("unreadable", "The access gate's state could not be read.", 0)
@@ -132,7 +133,7 @@ def refusal(shown: bool = False):
 def allows_operator(vault: Callable) -> bool:
     """A valid web session may still have a locked local access gate."""
     gate = state()
-    return (shut(gate) is None and gate["vault"] != "corrupt"
+    return (not gate["locked"] and shut() is None and gate["vault"] != "corrupt"
             and (gate["state"] == "unconfigured"
                  or (gate["state"] == "configured" and vault() is not None)))
 
@@ -366,7 +367,16 @@ def register(app, *, requires_auth, requires_csrf, local_only: bool,
             why = f" ({failed.strerror})" if failed.strerror else ""
             raise _Refused(500, "not_written",
                            f"The key could not be written{why}. Nothing was changed.") from None
-        return done(key_id=key_id, vault_open=vault_opened())
+        opened = vault_opened()
+        state = checked_state()
+        answer = {"ok": True, "state": state, "key_id": key_id, "vault_open": opened}
+        if state["key_id"] != key_id:
+            # The key counts as made once its file is in place. The gate takes it one write later,
+            # and until then the file may open nothing.
+            answer |= {"ok": False, "message": (
+                f"The key {key_id} is on the drive, but the last step at the gate was refused. "
+                "Until the gate takes it, it may open nothing. Make a new key again.")}
+        return jsonify(answer)
 
     @app.route("/api/gate/policy", methods=["POST"])
     @requires_auth

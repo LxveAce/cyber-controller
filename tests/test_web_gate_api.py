@@ -84,6 +84,25 @@ def counters(home) -> tuple[int, int]:
     return cfg.get("failed_attempts", 0), cfg.get("wipe_failures", 0)
 
 
+def test_a_key_the_gate_has_not_taken_is_not_called_made(home, rig, monkeypatch):
+    unlocked(home, home.with_password("p0"))
+
+    def refused():
+        raise PermissionError(13, "Permission denied")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pk, "promote_key_verifier", refused)
+        answer = rig.post("/api/gate/key", {"drive": "<the stick>", "current": "p0"})
+
+    said = answer.get_json()
+    (made, _), = pk.present_key_files()
+    assert (said["ok"], said["key_id"]) == (False, made) and said["state"]["key_id"] != made
+    assert said["message"].startswith(f"The key {made} is on the drive, but the last step at the gate was refused.")
+
+    again = rig.post("/api/gate/key", {"drive": "<the stick>", "current": "p0"}).get_json()
+    assert again["ok"] is True and again["state"]["key_id"] == again["key_id"] and "message" not in again
+
+
 @pytest.mark.parametrize("path", CHANGES)
 def test_no_change_of_the_gate_is_taken_from_another_computer(home, rig, path):
     opened = home.with_password("p0")

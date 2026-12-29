@@ -208,7 +208,10 @@ def test_the_two_doors_agree(ws):
     wrong()
 
     assert bootstrap(ws.client)[1]["role"] == "viewer"
-    assert 'id="stop-all"' in ws.client.get("/", follow_redirects=True).get_data(as_text=True)
+    # An old address the workspace answers opens the workspace, not the locked page.
+    for old in ("/", "/reform", "/devices"):
+        opened = ws.client.get(old, follow_redirects=True)
+        assert opened.status_code == 200 and b'id="workspace-config"' in opened.data, old
     refused(ws.post("/api/broadcast", ATTACK))
 
 
@@ -296,7 +299,7 @@ def test_a_gate_that_cannot_be_read_is_shut(ws, monkeypatch):
     def broken():
         raise OSError("a disk that does not answer")
 
-    monkeypatch.setattr(pk, "lockout_status", broken)
+    monkeypatch.setattr(pk, "load_config", broken)
 
     answer = ws.post("/api/broadcast", ATTACK)
 
@@ -304,6 +307,31 @@ def test_a_gate_that_cannot_be_read_is_shut(ws, monkeypatch):
     assert answer.get_json() == {
         "error": f"The access gate's state could not be read. {gate_api.NOTHING_STARTED}",
         "refused": True, "gate": "unreadable", "retry_after": 0}
+
+
+def test_one_failed_read_does_not_open_a_locked_gate(ws, monkeypatch):
+    """The gate was seen to be set. A read after that one which fails gives the defaults, and those
+    hold no wrong answers."""
+    wrong()
+    real, read = pk._read_config, []
+
+    def then_fails(**how):
+        read.append(real(**how))
+        return read[0] if len(read) == 1 else ("corrupt", {**pk._defaults(), "__corrupt__": True})
+
+    monkeypatch.setattr(pk, "_read_config", then_fails)
+
+    assert gate_api.shut() is not None
+
+
+def test_a_clock_that_went_back_does_not_keep_it_shut(ws, gate):
+    gate.now[0] += 10 ** 6
+    wrong()
+    gate.now[0] -= 10 ** 6
+    assert gate_api.shut().wait == 30
+    gate.now[0] += 31
+
+    assert gate_api.shut() is None
 
 
 def _socket(ws):

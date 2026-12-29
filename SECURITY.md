@@ -77,8 +77,9 @@ A flash, restore, erase or panel detection probe can destroy data. Check the boa
   While that window runs, a signed-in session of a running app starts nothing and is shown nothing on
   the older pages and their addresses, from this computer or another one: the answer is HTTP 423 with
   the time left. The workspace allows what it allows a viewer. Whatever stops, disconnects or closes
-  still works and is asked for no password. What was running goes on, and a page that already follows
-  a board keeps getting its lines.
+  still works and is asked for no password. What was running goes on. A page that was open keeps
+  getting the lines of a board it follows and what the app announces to every signed-in page: a new
+  target, a board that came or went, a crack or a macro that ended.
 - Recovery code (optional): a code made on request and shown once, for a forgotten password or a
   lost key. Typed at the unlock prompt it passes the gate whatever the policy, and it opens the vault.
   It is 130 random bits. The app keeps a salted scrypt verifier of it and a vault keyslot wrapped by it,
