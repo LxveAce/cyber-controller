@@ -14,11 +14,12 @@ const path = "/work/analyze/evidence";
 const invoke = "/api/work/invoke";
 const describe = "/api/work/describe";
 const surveyId = "surveySession.state";
+const finderId = "finder.read";
 const commands = "/api/work/commands";
 const exportId = "evidence.exportHistory";
 const reconId = "reconHistory.refresh";
-// These two panels read by themselves, beside what this test presses.
-const beside = [reconId, surveyId];
+// These panels read by themselves, beside what this test presses.
+const beside = [reconId, surveyId, finderId];
 
 test("Evidence reads the selected history once, clears refused reads and unmounts", {timeout: 60000}, async t => {
   const browser = await chromium.launch({channel: "chrome", headless: true,
@@ -54,7 +55,7 @@ test("Evidence reads the selected history once, clears refused reads and unmount
     const event = url.pathname === invoke ? req.postDataJSON() : null;
     if (event) {
       assert.equal(req.method(), "POST");
-      assert.ok(["evidence.history", exportId, reconId, surveyId].includes(event.id));
+      assert.ok(["evidence.history", exportId, ...beside].includes(event.id));
       assert.ok(headers["x-csrf-token"]);
       assert.equal(event.documentId, headers["x-workspace-document"]);
       assert.equal(event.registryRevision, snapshot.revision);

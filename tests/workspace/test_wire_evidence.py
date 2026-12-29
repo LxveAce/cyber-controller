@@ -31,6 +31,7 @@ from tests.survey_rig import Feed
 from tests.test_alert_classify import observation
 from tests.test_field_scaffold import assert_owner_only
 from tests.test_log_files import _a_link_to_a_folder
+from tests.workspace import finder_rig
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap
 from tests.workspace.test_wire_drive_live import opened
 
@@ -476,9 +477,14 @@ def test_export_review_binds_source_and_bytes(tmp_path):
         assert len(list(folder.iterdir())) == 1
 
 
+# The page's other panels read by themselves.
+BESIDE = ("reconHistory.refresh", "surveySession.state", "finder.read")
+
+
 def serve(root):
     with (patch.dict(os.environ, CC_ALERTS_DIR=str(root)),
           workspace(root) as (client, headers, field, engine, records)):
+        finder_rig.seat(field)
         measured(field)
         watch, _ = recording(field)
         combine(watch)
@@ -492,9 +498,9 @@ def serve(root):
             before = engine.call_count
             if path == INVOKE:
                 command = json.loads(message["data"])["id"]
-                assert command in (COMMAND, EXPORT, "reconHistory.refresh", "surveySession.state")
+                assert command in (COMMAND, EXPORT, *BESIDE)
             response = client.open(**message)
-            if path == INVOKE and command in ("reconHistory.refresh", "surveySession.state"):
+            if path == INVOKE and command in BESIDE:
                 assert response.status_code == 200 and engine.call_count == before
             elif path == INVOKE and command == EXPORT:
                 if response.status_code == 200:
