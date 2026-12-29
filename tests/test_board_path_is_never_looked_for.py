@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import builtins
-import csv
 import glob
 import io
 import json
@@ -82,10 +81,8 @@ def share_calls(monkeypatch):
     return calls
 
 
-def test_a_record_kept_from_before_loads_lists_and_exports_without_asking_the_disk(
+def test_a_record_kept_from_before_loads_and_lists_without_asking_the_disk(
         share_calls, tmp_path):
-    from src.core.capture_export import captures_to_csv
-
     kept = tmp_path / "captures.json"
     kept.write_text(json.dumps([{
         "bssid": BSSID, "capture_type": "eapol", "ssid": "LabNet", "device_source": "COM7",
@@ -94,6 +91,6 @@ def test_a_record_kept_from_before_loads_lists_and_exports_without_asking_the_di
         "crack_status": "uncracked", "raw": "PCAP saved to " + BOARD_PATH}]), encoding="utf-8")
 
     store = CaptureStore(persist_path=str(kept))
-    header, row = list(csv.reader(io.StringIO(captures_to_csv(store.all()))))
-    assert row[header.index("board_path")] == BOARD_PATH
+    record, = store.all()
+    assert record.pcap_path == BOARD_PATH
     assert share_calls == []

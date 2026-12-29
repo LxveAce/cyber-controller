@@ -129,7 +129,7 @@ def test_failed_services_explain_their_own_routes_without_exception_text(monkeyp
     assert ctx.service_error("aircraft") is None
 
 
-def test_field_csv_cells_keep_the_capture_exports_quoting_and_formula_guards():
+def test_field_csv_cells_keep_the_quoting_and_formula_guards():
     for prefix in ("", "=", "+", "-", "@", "\t", "\r"):
         for suffix in ("plain", 'a,"b"', "two\nlines"):
             value = prefix + suffix
