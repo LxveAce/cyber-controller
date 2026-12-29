@@ -3811,7 +3811,9 @@ def create_app(
         return data.get("confirm") is True or data.get("consent") is True
 
     def _needs_confirm(danger: str) -> bool:
-        return safety.confirmation_required(danger, app_settings.load_settings())
+        # The switches are read only for a line that can ask: the read waits for a write of the
+        # settings file, and a typed stop must not.
+        return bool(danger) and safety.confirmation_required(danger, app_settings.load_settings())
 
     def _confirm_body(danger: str, text: str, error: str, port: str = "") -> dict:
         """What is asked before *text* goes. For a board on *port* that must be armed before it

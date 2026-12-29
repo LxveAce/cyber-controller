@@ -193,3 +193,26 @@ test("the dock's terminal holds a line that restarts the board for its review, a
       ["terminal.lineChange", "terminal.lineChange", "terminal.line"]);
     assert.deepEqual(errors, []);
   });
+
+test("with warnings off the dock's terminal sends a line that restarts the board without a question",
+  {timeout: 90000}, async t => {
+    const rig = await open(t, "/work/operate/console", "warnings-off");
+    const {page, errors, posts} = rig;
+    await page.goto(rig.origin + "/work/operate/console");
+    const com7 = await page.locator("#device option").filter({hasText: "COM7"}).getAttribute("value");
+    await page.locator("#device").selectOption(com7);
+    const dock = page.locator(".ws-dock");
+    await dock.getByRole("tab", {name: "Terminal"}).click();
+    const pane = dock.getByRole("tabpanel", {name: "Terminal"});
+    const input = pane.getByRole("textbox", {name: "Line for the board"});
+    await input.fill("reboot");
+    await input.press("Enter");
+    // A prompt that shows instead leaves the line unsent, so this wait ends in a failure.
+    await pane.locator(".ws-status [role=status]").getByText("Sent to COM7.").waitFor();
+    assert.ok(await pane.getByRole("button", {name: /^Review and send/}).isHidden());
+    assert.equal(await page.getByRole("dialog").count(), 0);
+    assert.deepEqual(await rig.wire("COM7"), ["reboot\n"]);
+    assert.deepEqual(posts.filter(event => event.id.startsWith("terminal.line")).map(event => event.id),
+      ["terminal.lineChange", "terminal.lineChange"]);
+    assert.deepEqual(errors, []);
+  });

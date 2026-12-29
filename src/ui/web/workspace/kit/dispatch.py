@@ -228,8 +228,10 @@ def register(app, bp, book, services, requires_auth, authorize):
 
     app.extensions["cc_fallback_role"] = fallback_role
 
-    def current(key=None, *, closed=False, owed=False):
-        """The document *key* names. A closed one only when *closed*: for its stops."""
+    def current(key=None, *, closed=False, owed=False, asks=True):
+        """The document *key* names. A closed one only when *closed*: for its stops. The Safety
+        switches are read only when *asks*: that read can wait for a write of the settings file,
+        and a stop never waits."""
         if key is None:
             key = request.headers.get("X-Workspace-Document", session.get("workspace_last"))
         slot = None
@@ -253,7 +255,7 @@ def register(app, bp, book, services, requires_auth, authorize):
         capabilities = {**document.capabilities, "madeHere": local,
                         "localOnly": services.field.local_only, "local": local_only,
                         "hostShell": local_only and "cc_host_shell" in app.extensions,
-                        "asking": safety.asking(app_settings.load_settings())}
+                        "asking": not asks or safety.asking(app_settings.load_settings())}
         capabilities.pop("fixture", None)
         host = services.host()
         granted = fallback_role() if host == "browser" else None
@@ -375,7 +377,8 @@ def register(app, bp, book, services, requires_auth, authorize):
 
     def resolve(event):
         key, document, scope, access = current(event.get("documentId"), closed=True,
-                                               owed=event["id"] == "withdraw")
+                                               owed=event["id"] == "withdraw",
+                                               asks=book.registry.reviewed(event["id"]))
         item = book.registry.resolve(event, access=access, context=document.context,
                                      document_id=key, revision=document.revision)
         # A page closed by newer pages keeps its stops: nothing else of it runs.

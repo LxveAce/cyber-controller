@@ -455,7 +455,10 @@ def register(app, *, hub: Callable[[], Any], requires_auth, requires_csrf,
                 response["owed_stops"] = owed
             return jsonify(response), 409
         danger = plan.worst_danger
-        if safety.confirmation_required(danger, load_settings()) and not confirmed(data):
+        # The switches are read only for a send that can ask: the read waits for a write of the
+        # settings file, and a stop must not.
+        if (danger and safety.confirmation_required(danger, load_settings())
+                and not confirmed(data)):
             return jsonify({**confirm_body(danger, plan.to_send, ASK), **app_work}), 403
         if not stop:
             ports = [board.port for board in plan.concrete]

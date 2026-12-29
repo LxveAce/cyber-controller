@@ -1,6 +1,7 @@
 import json
 import re
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
 from unittest.mock import MagicMock, patch
@@ -62,6 +63,20 @@ def sign_in(app):
     with client.session_transaction() as session:
         headers = {"X-CSRF-Token": session["csrf"]}
     return client, headers
+
+
+def while_settings_are_held(send):
+    """What *send* gives while another thread keeps the saved settings to itself, as a slow or
+    refused write does. A test's own settings wait like the saved ones."""
+    read = settings.load_settings
+
+    def waits():
+        with settings._WRITE_LOCK:
+            return read()
+
+    with (patch.object(settings, "load_settings", waits),
+          ThreadPoolExecutor(max_workers=1) as pool, settings._WRITE_LOCK):
+        return pool.submit(send).result(timeout=10)
 
 
 def bootstrap(client, path=HOME, **kwargs):
@@ -221,6 +236,44 @@ def test_gate_read_failure_preserves_viewer_stops(tmp_path):
                 reply = client.post(INVOKE, headers=headers, json=event)
                 assert reply.status_code == 200, (name, reply.json)
                 assert reply.json["result"] == [name, "viewer"]
+
+
+def test_no_stop_waits_for_the_saved_settings(tmp_path):
+    book = bindings.catalogue(routes.ROOT, required={"context.filter"})
+    stops = {item["id"]: item for item in
+             book.registry.snapshot(Access("operator", "browser", {}))["commands"]
+             if item["dangerClass"] == ["STOP"]}
+    assert len(stops) > 20 and {item["confirmation"] for item in stops.values()} == {"none"}
+    values = {"string": "example", "integer": 1, "boolean": False, "boolean?": False}
+    bind = bindings.Catalogue.bind
+
+    def observe(call):
+        return call.command["id"]
+
+    observe.classify = lambda call: ({"STOP"}, set())
+
+    def instrument(book, services):
+        return {name: observe if name in stops else handler
+                for name, handler in bind(book, services).items()}
+
+    with patch.object(bindings.Catalogue, "bind", instrument), factory() as app:
+        app.config["WORKSPACE_ENABLED"] = True
+        app.extensions["cc_field"]._services["drive_store"] = SessionStore(tmp_path)
+        client, headers = sign_in(app)
+        for name, item in stops.items():
+            page = item["page"]
+            panes = routes.PAGES[page][1].get("panes", {})
+            pane = next((pane for pane, scope in panes.items() if scope == book.owners[name]), None)
+            _, boot, _ = bootstrap(client, f"/work/{routes.PAGES[page][0]}/{page}"
+                                   + (f"?pane={pane}" if pane else ""))
+            event = dict(id=name, documentId=boot["documentId"], revision=boot["revision"],
+                         registryRevision=client.get(COMMANDS).json["revision"],
+                         request={key: values[kind] for key, kind in item["requestSchema"].items()})
+            reply = while_settings_are_held(
+                lambda: client.post(INVOKE, headers=headers, json=event))
+            assert reply.status_code != 403, (name, reply.json)
+            if name != "stop-all":
+                assert (reply.status_code, reply.json["result"]) == (200, name)
 
 
 def test_damaged_layout_reports_the_read_failure(tmp_path, caplog):

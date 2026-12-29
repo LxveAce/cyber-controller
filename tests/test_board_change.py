@@ -102,6 +102,9 @@ def test_each_marked_line_reads_as_its_change_however_it_is_written(firmware, na
     ("settings -r", "marauder", "reset"),
     ("join -p secret -a 0", "marauder", "join"),
     ("reboot; update -s", "marauder", "update"),
+    ("settings -r; update -s", "marauder", "update"),
+    ("join -s; settings -r", "marauder", "reset"),
+    ("reboot; join -s", "marauder", "join"),
     ('AT+CWJAP="a","b"', "esp_at", "join"),
     ("AT+CWJAP?", "esp_at", ""),
     ("#to,3,reboot", "", "restart"),
@@ -150,8 +153,13 @@ def test_a_stop_is_never_a_change_unless_it_restarts_the_board():
 
 def test_the_words_name_the_change_and_the_line():
     assert set(safety.CHANGE_WORDS) == set(safety.CHANGES)
-    assert safety.change_text(" reboot ", "restart") == (
-        "This line restarts the board. What it was doing ends.\n\nCommand:  reboot")
+    for line, kind, words in (
+        ("update -s", "update", "This line starts a firmware update on the board."),
+        ("settings -r", "reset", "This line resets the board's saved settings."),
+        ("join -s", "join", "This line joins the board to a network."),
+        (" reboot ", "restart", "This line restarts the board. What it was doing ends."),
+    ):
+        assert safety.change_text(line, kind) == f"{words}\n\nCommand:  {line.strip()}"
 
 
 @pytest.mark.parametrize("kind", safety.CHANGES)

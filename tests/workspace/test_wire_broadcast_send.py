@@ -23,7 +23,8 @@ from tests.ports import identified
 from tests.test_a_send_that_may_have_gone_says_so import _interrupted, _refused_before_a_byte
 from tests.test_web_send_gate import PROMPT_LINE, FakeSerial
 from tests.test_web_target_actions import Workspace, _creds, safety_settings  # noqa: F401
-from tests.workspace.test_dispatch import COMMANDS, INVOKE, OfflineField, bootstrap, sign_in
+from tests.workspace.test_dispatch import (
+    COMMANDS, INVOKE, OfflineField, bootstrap, sign_in, while_settings_are_held)
 
 PAGE = "/work/operate/broadcast"
 DEAUTH_WIRE = ["select -a all\n", "attack -t deauth\n"]
@@ -164,6 +165,15 @@ def test_checked_stop_writes_only_to_the_boards_named(ws):
         assert ws.ask("stop-all")().status_code == 200
         for service in (scans, work, macro):
             service.assert_called_once()
+
+
+@pytest.mark.parametrize("name,data", [
+    ("stop-all", {}), ("broadcast.stop", {"ports": '["COM7"]'})])
+def test_a_stop_of_a_board_does_not_wait_for_the_saved_settings(ws, name, data):
+    board = ws.board("COM7")
+    ws.start()
+    reply = while_settings_are_held(ws.ask(name, **data))
+    assert (reply.status_code, board.wire) == (200, ["stopscan\n"])
 
 
 @pytest.mark.parametrize("during_post", [False, True])

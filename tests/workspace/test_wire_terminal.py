@@ -21,7 +21,8 @@ from src.ui.web.workspace.kit.providers import FieldDocuments
 from src.ui.web.workspace.kit.registry import Access
 from tests.test_web_send_gate import PROMPT_LINE
 from tests.test_web_target_actions import _creds, safety_settings  # noqa: F401
-from tests.workspace.test_dispatch import COMMANDS, INVOKE, OfflineField, bootstrap, sign_in
+from tests.workspace.test_dispatch import (
+    COMMANDS, INVOKE, OfflineField, bootstrap, sign_in, while_settings_are_held)
 from tests.workspace.test_wire_broadcast_send import Boards
 from tests.workspace.test_wire_fleet import QUERY
 
@@ -322,6 +323,17 @@ def test_a_line_that_restarts_the_board_is_a_write_and_never_goes_as_a_read(
     sent = post(review.json["decision"])
     assert sent.status_code == 200, sent.json
     assert com7.wire == ["reboot\n"]
+
+
+@pytest.mark.parametrize("ids", DOORS)
+def test_a_typed_stop_does_not_wait_for_the_saved_settings(desk, ids):
+    board = desk.board("COM7")
+    desk.start()
+    read = desk.ask(ids["read"], port="COM7", command="stopscan")
+    send = desk.ask(ids[()], port="COM7", command="stopscan")
+    assert while_settings_are_held(read).json["result"]["send"]["id"] == ids[()]
+    assert while_settings_are_held(send).status_code == 200
+    assert board.wire == ["stopscan\n"]
 
 
 def test_a_reviewed_restart_goes_only_to_the_connection_the_review_saw(desk):

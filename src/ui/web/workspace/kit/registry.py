@@ -204,6 +204,11 @@ class Registry:
                 self._commands[item["id"]] = item
         self._commands = dict(sorted(self._commands.items()))
 
+    def reviewed(self, name: str) -> bool:
+        """Whether the command *name* waits for a person's review before it runs."""
+        item = self._commands.get(name)
+        return item is not None and item["confirmation"] == "required"
+
     def _view(self, access: Access):
         commands = []
         disabled = {}

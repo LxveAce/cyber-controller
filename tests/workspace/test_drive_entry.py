@@ -9,7 +9,8 @@ from threading import Barrier
 
 import pytest
 
-from tests.workspace.test_dispatch import COMMANDS, HOME, INVOKE, bootstrap
+from tests.workspace.test_dispatch import (
+    COMMANDS, HOME, INVOKE, bootstrap, while_settings_are_held)
 from tests.workspace.test_wire_drive_live import PAGE, observe, opened
 
 CHECK = "inventory.driveCheck"
@@ -71,7 +72,8 @@ def test_two_launches_share_one_recorder_and_stop_keeps_work(tmp_path, port):
         assert second(STOP, {"record": "stale"}).status_code == 409
         ingestor.remove_event_observer.assert_not_called()
         field.load_settings = lambda: {"uploads": {"auto_upload": True}}
-        stopped = second(STOP, {"record": record}, forwarded=True)
+        stopped = while_settings_are_held(
+            lambda: second(STOP, {"record": record}, forwarded=True))
         assert stopped.status_code == 200, stopped.json
         assert stopped.json["result"]["record"] == record
         assert first(STOP, {"record": record}).status_code == 409
