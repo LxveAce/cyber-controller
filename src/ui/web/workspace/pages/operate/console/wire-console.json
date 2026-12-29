@@ -47,6 +47,15 @@
       "outputs": [{"type": "serial-line", "redact": []}]
     },
     {
+      "id": "console.sendChange", "label": "Send", "page": "console",
+      "menuPath": ["Tools", "Operate", "Console", "Send line · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "console.send",
+      "requestSchema": {"port": "string", "command": "string"}, "confirmation": "required",
+      "outputs": [{"type": "serial-line", "redact": []}]
+    },
+    {
       "id": "console.sendIllegal", "label": "Send", "page": "console",
       "menuPath": ["Tools", "Operate", "Console", "Send line · TX · illegal-tx"], "shortcut": null,
       "dangerClass": ["TX"], "qualifiers": ["illegal-tx"], "prerequisites": [],

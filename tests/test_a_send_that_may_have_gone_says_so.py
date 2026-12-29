@@ -93,7 +93,8 @@ def test_a_password_in_a_command_that_may_have_gone_is_left_out_of_its_record(
     rig.start()
     monkeypatch.setattr(conn, "write", _interrupted(conn))
 
-    response = rig.post("/api/command", {"port": "COM7", "command": "join -a 3 -p hunter2"})
+    response = rig.post("/api/command", {
+        "port": "COM7", "command": "join -a 3 -p hunter2", "confirm": True})
 
     assert response.status_code == 502
     (record,) = _records(rig, "serial_command")
@@ -434,7 +435,8 @@ def test_each_end_of_a_console_command(rig, monkeypatch, caplog, name):
     _start(rig, monkeypatch, end)
 
     with caplog.at_level(logging.DEBUG):
-        response = rig.post("/api/command", {"port": "COM7", "command": end.line})
+        response = rig.post("/api/command", {"port": "COM7", "command": end.line,
+                                             "confirm": True})
 
     body = response.get_json(silent=True) or {}
     assert (response.status_code, body.get("status"), body.get("error")) == {
@@ -462,7 +464,8 @@ def test_each_end_of_a_console_command_says_how_much_of_its_line_went(rig, monke
     end = ENDS[name]
     _start(rig, monkeypatch, end)
 
-    body = rig.post("/api/command", {"port": "COM7", "command": end.line}).get_json()
+    body = rig.post("/api/command", {"port": "COM7", "command": end.line,
+                                             "confirm": True}).get_json()
 
     assert body.get("disposition") == WENT[end.kind]
 
@@ -485,7 +488,7 @@ def test_each_end_of_a_terminal_line(rig, socket_handlers, monkeypatch, caplog, 
 
     with caplog.at_level(logging.DEBUG):
         emitted = rig.socket(socket_handlers["send_command"],
-                             {"port": "COM7", "command": end.line}, monkeypatch)
+                             {"port": "COM7", "command": end.line, "confirm": True}, monkeypatch)
 
     assert emitted == [("serial_output", {"port": "COM7", "app": True, "line": {
         "sent": f"> {end.line}",
@@ -686,7 +689,7 @@ class _Drawn:
 
 
 def _console_kind(rig, line, _patch, _handlers):
-    response = rig.post("/api/command", {"port": "COM7", "command": line})
+    response = rig.post("/api/command", {"port": "COM7", "command": line, "confirm": True})
     body = response.get_json(silent=True)
     if body is None:
         return "outside"
@@ -696,7 +699,8 @@ def _console_kind(rig, line, _patch, _handlers):
 
 
 def _terminal_kind(rig, line, patch, handlers):
-    emitted = rig.socket(handlers["send_command"], {"port": "COM7", "command": line}, patch)
+    emitted = rig.socket(handlers["send_command"],
+                         {"port": "COM7", "command": line, "confirm": True}, patch)
     (said,) = [data["line"] for event, data in emitted if event == "serial_output"]
     return ("sent" if said == f"> {line}" else "not_written" if said == f"[{NOTHING_SENT}]"
             else "may_have_gone" if said == f"[{NOT_SURE}]" else "refused")
@@ -796,7 +800,7 @@ def test_a_take_back_that_fails_stops_no_other_and_is_logged_by_its_kind_alone(
     _taking_back(rig, _cannot_take_back, taken_back.append)
 
     with caplog.at_level(logging.DEBUG):
-        response = rig.post("/api/command", {"port": "COM3", "command": LINE})
+        response = rig.post("/api/command", {"port": "COM3", "command": LINE, "confirm": True})
 
     assert taken_back == [LINE]
     assert "take-back of a line to COM3 failed (ValueError)" in caplog.text

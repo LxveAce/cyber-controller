@@ -258,7 +258,7 @@
           status.textContent = target.outcome.textContent;
           return;
         }
-        if (reading.send.qualifiers.length) {
+        if (reading.asks) {
           held = {reading, entry: target};
           target.outcome.textContent = "Waiting for your review.";
           words.textContent = reading.words || "This command is labelled " + label + ".";

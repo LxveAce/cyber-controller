@@ -15,7 +15,8 @@ from tests.test_web_target_actions import _creds, safety_settings, ws  # noqa: F
 def typed_records(ws, *commands):  # noqa: F811
     """Type each of *commands* to COM7 and give the records of what was typed."""
     for command in commands:
-        assert ws.post("/api/command", {"port": "COM7", "command": command}).status_code == 200
+        assert ws.post("/api/command", {"port": "COM7", "command": command,
+                                         "confirm": True}).status_code == 200
     return [details for action, details in ws.audit.records if action == "serial_command"]
 
 

@@ -2,9 +2,10 @@
 
 The line is read as that route reads it before it writes anything: the same danger class for
 that board, the same Safety settings and the same confirmation words. A line the route reads
-as safe goes as it would from any page of the app. A labelled line (lab-only or illegal-tx)
-goes only after the workspace review, which supplies the route's ``confirm``; the route then
-writes it on the connection the review saw, or not at all.
+as safe goes as it would from any page of the app. A labelled line (lab-only or illegal-tx) and
+one that changes the board (a restart, a reset, an update, a join) go only after the workspace
+review, which supplies the route's ``confirm``; the route then writes the line on the connection
+the review saw, or not at all.
 
 Inventory's Terminal command checks that the board is registered and connected before the
 page opens the terminal on it. Nothing here writes to a board but the route.
@@ -24,13 +25,15 @@ from .wire_broadcast_send import CHANGED_READING, qualifiers
 #: The longest line the route takes.
 LONGEST = 256
 TERMINAL = {"read": "terminal.reading", (): "terminal.line", ("lab-only",): "terminal.lineLab",
-            ("illegal-tx",): "terminal.lineIllegal"}
+            ("illegal-tx",): "terminal.lineIllegal", "change": "terminal.lineChange"}
 UNKNOWN = ("Interrupted. The line may have reached the board. Check the terminal and the log "
            "before sending it again.")
 
 
 def label(level):
-    """The classes a send of a line of *level* carries."""
+    """The class a send of a line of *level* carries, then its qualifiers."""
+    if level == "change":
+        return ["WRITES"]
     return ["TX", *level] if level else ["READ"]
 
 
@@ -70,7 +73,8 @@ def lines(services, ids):
         port, command = call.request["port"], typed(call)
         scoped(call, port)
         read = current_app.extensions["cc_command_reading"](port, command)
-        return port, command, read, qualifiers(read["danger"])
+        return port, command, read, (qualifiers(read["danger"])
+                                     or ("change" if read.get("change") else ()))
 
     def connection(port):
         hub = current_app.config.get("cc_hub")
@@ -80,7 +84,7 @@ def lines(services, ids):
         """How the route reads the line on this board and which send carries it. Sends
         nothing."""
         port, command, read, level = reading_of(call)
-        send = {"id": ids[level], "dangerClass": label(level)[:1], "qualifiers": list(level)}
+        send = {"id": ids[level], "dangerClass": label(level)[:1], "qualifiers": label(level)[1:]}
         return {"kind": "lineReading", "port": port, "command": command,
                 "danger": read["danger"], "asks": read["asks"], "words": read.get("label", ""),
                 "send": send}
@@ -120,7 +124,7 @@ def lines(services, ids):
 
     def classify(call):
         _, _, _, level = reading_of(call)
-        return set(label(level)[:1]), set(level)
+        return set(label(level)[:1]), set(label(level)[1:])
 
     def subjects(call):
         port, command, _, level = reading_of(call)

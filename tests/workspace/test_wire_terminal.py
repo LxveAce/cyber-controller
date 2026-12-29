@@ -108,6 +108,9 @@ def test_production_binds_every_line_by_its_reading_and_the_terminal_on_every_pa
             item = live[ids[level]]
             assert (item["dangerClass"], item["qualifiers"], item["confirmation"]) == (
                 ["TX"], list(level), "required")
+        item = live[ids["change"]]
+        assert (item["dangerClass"], item["qualifiers"], item["confirmation"]) == (
+            ["WRITES"], [], "required")
     assert live["console.commands"]["dangerClass"] == ["READ"]
     # The fixture commands they stand in for are gone from production.
     for fixture in ("console.catalog", "console.read", "console.lab", "console.restricted"):
@@ -290,6 +293,48 @@ def test_with_the_questions_turned_off_a_labelled_line_is_still_reviewed(desk, s
     assert com7.wire == ["attack -t deauth\n"]
 
 
+WORDS = "This line restarts the board. What it was doing ends.\n\nCommand:  reboot"
+
+
+@pytest.mark.parametrize("asks", [True, False])
+@pytest.mark.parametrize("ids", DOORS)
+def test_a_line_that_restarts_the_board_is_a_write_and_never_goes_as_a_read(
+        desk, ids, asks, safety_settings):  # noqa: F811
+    com7 = desk.board("COM7")
+    desk.start()
+    safety_settings(confirm=asks, acknowledged=True)
+    assert desk.read(ids, "COM7", "reboot") == {
+        "kind": "lineReading", "port": "COM7", "command": "reboot", "danger": "", "asks": asks,
+        "words": WORDS,
+        "send": {"id": ids["change"], "dangerClass": ["WRITES"], "qualifiers": []}}
+    for wrong in (ids[()], ids[("lab-only",)], ids[("illegal-tx",)]):
+        reply = desk.ask(wrong, port="COM7", command="reboot")()
+        assert (reply.status_code, reply.json["error"]) == (403, UNCLASSIFIED)
+    for other in (SAFE, LAB):
+        assert desk.ask(ids["change"], port="COM7", command=other)().status_code == 403
+    assert com7.wire == []
+    post = desk.ask(ids["change"], port="COM7", command="reboot")
+    review = post()
+    assert review.status_code == 428 and com7.wire == []
+    sent = post(review.json["decision"])
+    assert sent.status_code == 200, sent.json
+    assert com7.wire == ["reboot\n"]
+
+
+def test_a_reviewed_restart_goes_only_to_the_connection_the_review_saw(desk):
+    com7 = desk.board("COM7")
+    desk.start()
+    post = desk.ask("terminal.lineChange", port="COM7", command="reboot")
+    decision = post().json["decision"]
+    later = [desk.relink("COM7")]
+    assert post(decision).status_code in {403, 409}
+    desk.between_confirmation_and_send(lambda: later.append(desk.relink("COM7")))
+    post = desk.ask("terminal.lineChange", port="COM7", command="reboot")
+    sent = post(post().json["decision"])
+    assert (sent.status_code, sent.json["error"]) == (409, CHANGED_BOARD)
+    assert com7.wire == later[0].wire == later[1].wire == []
+
+
 def test_the_console_lists_the_boards_commands_with_the_reading_each_is_sent_with(desk):
     desk.board("COM7")
     desk.start()
@@ -302,7 +347,10 @@ def test_the_console_lists_the_boards_commands_with_the_reading_each_is_sent_wit
     device = desk.dm.get_device("COM7")
     for name, row in rows.items():
         level = wire_terminal.qualifiers(safety.device_danger(name, device))
+        if not level and safety.board_change(name, device):
+            level = "change"
         assert row["label"] == " · ".join(wire_terminal.label(level)), name
+    assert (rows["reboot"]["label"], rows["update -s"]["label"]) == ("WRITES", "WRITES")
     assert rows["scanall"]["label"] == "READ"
     assert any(row["label"] == "TX · lab-only" for row in rows.values())
     assert desk.ask("console.commands", port="COM5")().status_code == 400

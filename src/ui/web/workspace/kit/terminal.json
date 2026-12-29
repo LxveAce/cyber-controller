@@ -32,6 +32,15 @@
       "outputs": [{"type": "serial-line", "redact": []}]
     },
     {
+      "id": "terminal.lineChange", "label": "Send line", "page": "context",
+      "menuPath": ["Tools", "Terminal", "Send line · WRITES"], "shortcut": null,
+      "dangerClass": ["WRITES"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["global"], "handler": "terminal.line",
+      "requestSchema": {"port": "string", "command": "string"}, "confirmation": "required",
+      "outputs": [{"type": "serial-line", "redact": []}]
+    },
+    {
       "id": "terminal.lineIllegal", "label": "Send line", "page": "context",
       "menuPath": ["Tools", "Terminal", "Send line · TX · illegal-tx"], "shortcut": null,
       "dangerClass": ["TX"], "qualifiers": ["illegal-tx"], "prerequisites": [],

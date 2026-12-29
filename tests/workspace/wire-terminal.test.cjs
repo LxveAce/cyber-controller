@@ -157,3 +157,39 @@ test("Inventory opens the dock's terminal on a board, which shows its lines and 
     assert.deepEqual(await rig.wire("COM7"), [...sentBeforeStop, "stopscan\n"]);
     assert.deepEqual(errors, []);
   });
+
+test("the dock's terminal holds a line that restarts the board for its review, and sends a stop at once",
+  {timeout: 90000}, async t => {
+    const rig = await open(t, "/work/operate/console");
+    const {page, errors, posts} = rig;
+    await page.goto(rig.origin + "/work/operate/console");
+    const com7 = await page.locator("#device option").filter({hasText: "COM7"}).getAttribute("value");
+    await page.locator("#device").selectOption(com7);
+    const dock = page.locator(".ws-dock");
+    await dock.getByRole("tab", {name: "Terminal"}).click();
+    const pane = dock.getByRole("tabpanel", {name: "Terminal"});
+    const input = pane.getByRole("textbox", {name: "Line for the board"});
+    const message = pane.locator(".ws-status [role=status]");
+    const dialog = page.getByRole("dialog");
+    await input.fill("reboot");
+    await input.press("Enter");
+    const proceed = pane.getByRole("button", {name: "Review and send · WRITES", exact: true});
+    await proceed.waitFor();
+    assert.match(await pane.locator(".dock-review pre").textContent(), /^This line restarts the board\./);
+    assert.deepEqual(await rig.wire("COM7"), []);
+    await proceed.click();
+    await dialog.getByRole("button", {name: "Confirm"}).click();
+    await message.getByText("Sent to COM7.").waitFor();
+    assert.deepEqual(await rig.wire("COM7"), ["reboot\n"]);
+
+    await input.fill("stopscan");
+    await input.press("Enter");
+    await pane.getByRole("log", {name: "Serial output"}).locator(".dock-frame")
+      .filter({hasText: "stopscan"}).waitFor();
+    assert.ok(await proceed.isHidden());
+    assert.equal(await dialog.count(), 0);
+    assert.deepEqual(await rig.wire("COM7"), ["reboot\n", "stopscan\n"]);
+    assert.deepEqual(posts.filter(event => event.id.startsWith("terminal.line")).map(event => event.id),
+      ["terminal.lineChange", "terminal.lineChange", "terminal.line"]);
+    assert.deepEqual(errors, []);
+  });

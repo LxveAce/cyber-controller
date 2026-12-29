@@ -425,7 +425,7 @@ class LxveOSProtocol(BaseProtocol):
             C("loglevel", "System", "Set ESP-IDF log verbosity", args="<tag|*> <level>"),
             C("nvs", "System", "Operator key/value store",
               args="get | set <key> [value] | export | import <blob>"),
-            C("reboot", "System", "Reboot the device"),
+            C("reboot", "System", "Reboot the device", changes="restart"),
             # Wi-Fi monitoring is passive.
             C("scan", "Recon-WiFi", "Passive Wi-Fi AP scan"),
             # stream=True: a continuous packet monitor -> high-bandwidth. Gated on a LoRa/compact relay

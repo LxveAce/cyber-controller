@@ -5,6 +5,7 @@
     {"scope": "console", "id": "console.reading", "handler": "console.reading", "classes": ["READ"], "freeText": ["command"]},
     {"scope": "console", "id": "console.send", "handler": "console.send", "classes": ["READ"], "freeText": ["command"]},
     {"scope": "console", "id": "console.sendLab", "handler": "console.send", "classes": ["TX"], "freeText": ["command"]},
+    {"scope": "console", "id": "console.sendChange", "handler": "console.send", "classes": ["WRITES"], "freeText": ["command"]},
     {"scope": "console", "id": "console.sendIllegal", "handler": "console.send", "classes": ["TX"], "freeText": ["command"]}
   ]
 }

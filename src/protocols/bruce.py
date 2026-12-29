@@ -127,7 +127,7 @@ class BruceProtocol(BaseProtocol):
             CommandInfo("info", "System", "Show device / firmware info"),
             CommandInfo("free", "System", "Show free heap memory"),
             CommandInfo("uptime", "System", "Show device uptime"),
-            CommandInfo("reboot", "System", "Reboot device"),
+            CommandInfo("reboot", "System", "Reboot device", changes="restart"),
             CommandInfo("webui", "System", "Start the on-device web UI / server"),
             CommandInfo("date", "System", "Show the device date/time (RTC)"),
             CommandInfo("display <option>", "System", "TFT serial-logging control", "option"),
@@ -137,12 +137,13 @@ class BruceProtocol(BaseProtocol):
             CommandInfo("optionsJSON", "System", "Dump the on-device menu options as JSON"),
             # A factory reset erases the device configuration and needs explicit confirmation.
             CommandInfo("factory_reset", "System", "Reset all settings to factory defaults",
-                        danger="lab-only"),
+                        danger="lab-only", changes="reset"),
             CommandInfo("settings", "Config", "Dump device settings as JSON"),
             CommandInfo("settings <key> <value>", "Config", "Read or change a setting", "key,value"),
             # The Bruce wiki omits commands registered in wifi_commands.cpp and
             # rfid_commands.cpp. Some Wi-Fi operations still require the device menu.
-            CommandInfo("wifi on", "WiFi", "Connect to a known network (else start AP mode)"),
+            CommandInfo("wifi on", "WiFi", "Connect to a known network (else start AP mode)",
+                        changes="join"),
             CommandInfo("wifi off", "WiFi", "Disconnect from the current WiFi network"),
             CommandInfo("wifi add <ssid> <pwd>", "WiFi", "Save a WiFi credential", "ssid pwd"),
             CommandInfo("arp", "WiFi", "ARP-scan the LAN for live hosts (needs a WiFi STA)"),
@@ -249,7 +250,7 @@ class BruceProtocol(BaseProtocol):
             CommandInfo("poweroff", "Power", "Power off (deep sleep; wakes on reset)"),
             CommandInfo("sleep", "Power", "Enter sleep mode"),
             CommandInfo("power off", "Power", "Power off (deep sleep)"),
-            CommandInfo("power reboot", "Power", "Reboot the device"),
+            CommandInfo("power reboot", "Power", "Reboot the device", changes="restart"),
             CommandInfo("power sleep", "Power", "Enter sleep mode"),
             CommandInfo("clock", "System", "Show the device time / clock"),
             CommandInfo("screen brightness <value>", "System", "Set backlight brightness (0-255)",

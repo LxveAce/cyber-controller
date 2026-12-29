@@ -162,10 +162,10 @@ class FlipperProtocol(BaseProtocol):
             # device.
             CommandInfo("info power", "Power", "Battery / charge / voltage info"),
             CommandInfo("power off", "Power", "Shut down the Flipper (drops the serial link)"),
-            CommandInfo("power reboot", "Power", "Reboot Flipper"),
+            CommandInfo("power reboot", "Power", "Reboot Flipper", changes="restart"),
             CommandInfo("update install <path>", "Power",
                         "Install a firmware update from a .tgz on the SD card (bare 'update' only prints help)",
-                        "path"),
+                        "path", changes="update"),
         ]
 
     def format_command(self, cmd: str, args: dict[str, str] | None = None) -> str:

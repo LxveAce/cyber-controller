@@ -86,7 +86,7 @@ class EspAtProtocol(BaseProtocol):
             CommandInfo("AT", "System", "Ping the AT interface (expect OK)"),
             CommandInfo("AT+GMR", "System", "Show AT / SDK / compile version banner"),
             CommandInfo("AT+CMD?", "System", "List every AT command the current firmware build supports"),
-            CommandInfo("AT+RST", "System", "Restart / reboot the module"),
+            CommandInfo("AT+RST", "System", "Restart / reboot the module", changes="restart"),
             CommandInfo("AT+SYSRAM?", "System", "Query free and minimum-ever heap memory"),
             CommandInfo("AT+CWLAP", "Wi-Fi", "List/scan nearby Wi-Fi access points"),
             CommandInfo("AT+CWLAPOPT=<options>", "Wi-Fi",

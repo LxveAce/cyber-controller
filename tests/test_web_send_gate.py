@@ -350,11 +350,14 @@ def test_name_fallback_never_lowers_the_base_reading_of_any_catalog_line(rig, mo
             if old or aligned:
                 assert answer.status_code == 403, (firmware, info.name, old, aligned)
                 assert answer.get_json()["danger"] == safety.worst_of(old, aligned)
+            elif info.changes:
+                assert answer.status_code == 403, (firmware, info.name)
+                assert answer.get_json()["change"] == info.changes
             else:
                 assert answer.status_code == 200, (firmware, info.name)
     assert len(conn.wire) == sum(
         not safety.command_danger(info.name, "")
-        and not safety.command_danger(info.name, firmware)
+        and not safety.command_danger(info.name, firmware) and not info.changes
         for firmware in PROTOCOLS for info in get_protocol(firmware).cached_commands())
 
 
@@ -1254,6 +1257,83 @@ def test_which_warnings_the_safety_switches_control(
     _terminal_warning(line, asks, monkeypatch)
     _scan_warning(tmp_path, asks)
     _message_warning(tmp_path, asks, monkeypatch)
+
+
+SWITCHES = [
+    # confirm, suppress, the first-use notice accepted, whether the app asks
+    (True, False, True, True), (False, False, True, False), (True, True, True, False),
+    (False, True, True, False), (True, True, False, True),
+]
+
+
+@pytest.mark.parametrize("confirm,suppress,accepted,asks", SWITCHES)
+def test_a_typed_restart_asks_as_the_safety_switches_say(
+        rig, settings, socket_handlers, monkeypatch, confirm, suppress, accepted, asks):
+    conn = rig.open()
+    rig.start()
+    settings(confirm=confirm, suppress=suppress, acknowledged=accepted)
+    line = {"port": "COM7", "command": "reboot"}
+    label = "This line restarts the board. What it was doing ends.\n\nCommand:  reboot"
+
+    reply = rig.post("/api/command", line)
+    assert reply.status_code == (403 if asks else 200)
+    if asks:
+        assert reply.get_json() == {
+            "error": "Confirm the change to the board.", "needs_confirm": True, "danger": "",
+            "change": "restart", "label": label, "disposition": "definitely_not_written"}
+    assert conn.wire == ([] if asks else ["reboot\n"])
+    conn.wire.clear()
+
+    emitted = rig.socket(socket_handlers["send_command"], line, monkeypatch)
+    asked = [data for event, data in emitted if event == "confirm_required"]
+    assert asked == ([{**line, "danger": "", "label": label}] if asks else [])
+    assert conn.wire == ([] if asks else ["reboot\n"])
+    conn.wire.clear()
+
+    assert rig.post("/api/command", {**line, "confirm": True}).status_code == 200
+    rig.socket(socket_handlers["send_command"], {**line, "confirm": True}, monkeypatch)
+    assert conn.wire == ["reboot\n"] * 2
+
+
+@pytest.mark.parametrize("confirm,suppress,accepted,asks", SWITCHES)
+def test_a_stop_goes_at_the_first_request_whatever_the_switches_say(
+        rig, settings, confirm, suppress, accepted, asks):
+    conn = rig.open()
+    rig.start()
+    settings(confirm=confirm, suppress=suppress, acknowledged=accepted)
+    for line in ("stopscan -f", "disarm", "\x03"):
+        assert rig.post("/api/command", {"port": "COM7", "command": line}).status_code == 200
+    assert conn.wire == ["stopscan -f\n", "disarm\n", b"\x03"]
+
+
+def test_a_line_that_is_dangerous_and_changes_the_board_has_one_question(rig):
+    conn = rig.open()
+    rig.start()
+    line = {"port": "COM7", "command": "join -s"}
+    body = rig.post("/api/command", line).get_json()
+    assert body["danger"] == "lab-only" and "change" not in body
+    assert rig.post("/api/command", {**line, "confirm": True}).status_code == 200
+    assert conn.wire == ["join -s\n"]
+
+
+def test_a_restart_no_person_typed_to_one_board_is_not_asked_about(rig, tmp_path, monkeypatch):
+    conn = rig.open()
+    _recorder, done = _macros(rig, tmp_path, monkeypatch, _steps("reboot"))
+    assert rig.post("/api/macros/run", {"name": "Recorded", "port": "COM7"}).status_code == 202
+    assert _finished(done)[0]["success"]
+    assert conn.wire == ["reboot\n"]
+    reply = rig.post("/api/broadcast", {"command": "reboot", "ports": ["COM7"]})
+    assert reply.status_code == 200, reply.get_json()
+    assert conn.wire == ["reboot\n"] * 2
+
+
+def test_a_survey_step_is_not_asked_about(rig):
+    conn = rig.open()
+    rig.start()
+    send = rig.app.extensions["cc_recon"]._boards._send
+    status, body = send("COM7", "reboot", False)
+    assert (status, body["status"]) == (200, "sent")
+    assert conn.wire == ["reboot\n"]
 
 
 def _terminal_warning(line, asks, monkeypatch):

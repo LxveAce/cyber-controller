@@ -369,14 +369,21 @@ def _ends_in_catalog(words: list[str], entry: CommandInfo) -> bool:
     return any(form.strip().partition(" ")[0] == words[position] for form in forms.split("|"))
 
 
-def _ends_one(line: str) -> bool:
-    from src.protocols import PROTOCOLS
-
+def _far_line(line: str) -> str:
+    """The command inside ``#to,<node>,<command>``, or "" when it names no node. Any other line
+    is itself."""
     while line.startswith("#to,"):
         node, _, line = line[4:].partition(",")
         if not node.strip():
-            return False
+            return ""
         line = line.strip()
+    return line
+
+
+def _ends_one(line: str) -> bool:
+    from src.protocols import PROTOCOLS
+
+    line = _far_line(line)
     if not line:
         return False
     words = line.split()
@@ -407,6 +414,79 @@ def ends_something(line: str) -> bool:
     line = line.replace(CTRL_C, "")
     parts = [_normalized(part) for part in _SEPARATORS.split(line) if part.strip()]
     return bool(parts) and all(_ends_one(part) for part in parts)
+
+
+#: What a typed line can change on a board, most serious first, and the words it is asked with.
+CHANGES: tuple[str, ...] = ("update", "reset", "join", "restart")
+CHANGE_WORDS: dict[str, str] = {
+    "update": "This line starts a firmware update on the board.",
+    "reset": "This line resets the board's saved settings.",
+    "join": "This line joins the board to a network.",
+    "restart": "This line restarts the board. What it was doing ends.",
+}
+
+#: Flags that make a line change the board, by its first word. The firmware looks for them among
+#: all the words of the line, so a catalog name, which has one order, does not cover them.
+_CHANGE_FLAGS: dict[str, dict[str, str]] = {
+    # marauder: -r restores the defaults (CommandLine.cpp:884-890, CommandLine.h:153)
+    "settings": {"-r": "reset"},
+    "join": {"-a": "join", "-s": "join"},  # marauder: CommandLine.cpp:1872-1896
+    "update": {"-s": "update"},
+}
+
+#: Starts of lines that change the board and stand in no firmware's catalog.
+_CHANGE_PREFIXES: dict[str, str] = {
+    "at+cwjap=": "join",  # ESP-AT's join (src/core/command_secrets.py)
+}
+
+
+def _changes_one(line: str, protocols: list[BaseProtocol]) -> set[str]:
+    far = _far_line(line)
+    if not far:
+        return set()
+    # A hub passes a command on without the "#" its catalog name has.
+    spellings = (far,) if far == line else (far, "#" + far.removeprefix("#"))
+    kinds = {entry.changes for protocol in protocols for spelling in spellings
+             if (entry := protocol.folded_command_info(spelling)) is not None}
+    verb, *rest = far.split()
+    flags = _CHANGE_FLAGS.get(verb, {})
+    kinds.update(flags[word] for word in rest if word in flags)
+    kinds.update(kind for start, kind in _CHANGE_PREFIXES.items() if far.startswith(start))
+    return kinds
+
+
+def board_change(command: str, device: Any = None) -> str:
+    """What *command*, typed to *device*, changes on it: "" or the first of :data:`CHANGES` that
+    any part of the line reads as.
+
+    *device* is read as :func:`device_danger` reads it. Every catalog is asked for a board whose
+    firmware is not known, and for a node whose far board is not. A line that ends something is
+    never held for this, except one that restarts the board."""
+    from src.core.device_manager import presses_in
+    from src.protocols import PROTOCOLS, get_protocol, resolve_protocol_name
+
+    if presses_in(command):
+        return ""
+    names: set[str | None] = set()
+    if device is not None:
+        names = {resolve_protocol_name(name)
+                 for name in (device.firmware, device.name, device.relays)} - {None}
+    if not names or ("lxvenode" in names and not device.relays):
+        protocols = [cls() for cls in dict.fromkeys(PROTOCOLS.values())]
+    else:
+        protocols = [get_protocol(name) for name in names]
+    kinds: set[str] = set()
+    for part in _SEPARATORS.split(command):
+        if part.strip():
+            kinds |= _changes_one(_normalized(part), protocols)
+    if ends_something(command):
+        kinds &= {"restart"}
+    return next((kind for kind in CHANGES if kind in kinds), "")
+
+
+def change_text(command: str, kind: str) -> str:
+    """What is asked before a typed line that changes the board goes."""
+    return f"{CHANGE_WORDS[kind]}\n\nCommand:  {command.strip()}"
 
 
 def _line_reading(command: str, protocol: BaseProtocol) -> str:
@@ -501,6 +581,12 @@ def confirmation_required(danger: str, settings: dict[str, Any] | None) -> bool:
     if needs_first_run_disclaimer(settings):
         settings = {SAFETY_SECTION: {**_safety_section(settings), KEY_SUPPRESS_ALL: False}}
     return should_confirm(danger, settings)
+
+
+def asking(settings: dict[str, Any] | None) -> bool:
+    """Whether the app asks before a send. A question with no danger class of its own, such as the
+    one before a line that restarts a board, follows this, so it needs no switch of its own."""
+    return confirmation_required(LAB_ONLY, settings)
 
 
 def tx_hard_block(danger: str, supports_arm: bool, arm_state: str) -> bool:

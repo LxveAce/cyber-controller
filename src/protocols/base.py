@@ -90,6 +90,11 @@ class CommandInfo:
             is unaffected; the flag is inert on a normal USB/Wi-Fi link.
         featured: True when the protocol recommends this verb as a primary
             action. Defaults to False.
+        changes: What the command changes on the board: "update" its firmware,
+            "reset" its saved settings, "join" it to a network as a station,
+            "restart" it, or "" for none of these. It is not a danger class.
+            A person who types such a line is asked first (see
+            ``src.core.safety.board_change``).
     """
 
     name: str
@@ -99,6 +104,7 @@ class CommandInfo:
     danger: str = ""
     stream: bool = False
     featured: bool = False
+    changes: str = ""
 
 
 class BaseProtocol(ABC):

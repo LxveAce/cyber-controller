@@ -134,7 +134,7 @@ class QuartermasterNodeProtocol(BaseProtocol):
             CommandInfo("#LED", _NODE,
                         "Tell the board which pin its light is on, or that it has none",
                         args=",none | ,<kind>,<gpio>[,<active_low>]"),
-            CommandInfo("#REBOOT", _NODE, "Restart the board"),
+            CommandInfo("#REBOOT", _NODE, "Restart the board", changes="restart"),
             # The key's placeholder is in the name: the activity log reads names to learn where
             # a command carries a secret, and cuts the key from a hub line there.
             CommandInfo("#HUB,<channel>,<psk>", _HUB,

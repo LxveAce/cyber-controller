@@ -248,7 +248,8 @@ def test_a_password_typed_in_the_console_during_a_survey_is_not_kept_in_its_outp
     scan_id = rig.post("/api/recon/scans", WIFI).get_json()["scan"]["id"]
     wait_until(lambda: rig.conns["SIM7"].board.scanning)
 
-    typed = rig.post("/api/command", {"port": "SIM7", "command": "join -a 0 -p hunter2secret"})
+    typed = rig.post("/api/command", {
+        "port": "SIM7", "command": "join -a 0 -p hunter2secret", "confirm": True})
     assert typed.status_code == 200, typed.get_json()
     wait_until(lambda: "#join" in rig.client.get(
         f"/api/recon/scans/{scan_id}/output").get_json()["text"])

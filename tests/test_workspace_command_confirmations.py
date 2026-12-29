@@ -98,7 +98,8 @@ def test_the_workspace_terminal_and_console_ask_exactly_what_the_typed_route_ask
                                                                                   tmp_path):
     """The dock's terminal and Operate / Console read each line with the typed route's own
     reading and send it with the command of that reading. With the questions on, a line is
-    reviewed exactly when the route asks; with them off, a labelled line is still reviewed.
+    reviewed exactly when the route asks; with them off, a line the app labels still needs the
+    decision of its review.
     The board gets exactly the line."""
     from src.ui.web.workspace.handlers.wire_console import CONSOLE
     from src.ui.web.workspace.handlers.wire_terminal import TERMINAL
@@ -147,7 +148,7 @@ def test_the_workspace_terminal_and_console_ask_exactly_what_the_typed_route_ask
                         sent = post(first.get_json()["decision"]) if reviewed else first
                         if reviewed and mode == "on":
                             reviewed_at.setdefault(door, set()).add((firmware, line))
-                        expect = asks if mode == "on" else bool(reading["danger"])
+                        expect = asks if mode == "on" else reading["send"]["id"] != ids[()]
                         if (reviewed != expect or reading["asks"] != asks
                                 or (asks and reading["danger"] != danger)
                                 or sent.status_code != 200

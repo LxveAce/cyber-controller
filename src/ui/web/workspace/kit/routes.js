@@ -894,8 +894,8 @@
       if (/^listen\.(start|receive|retune|beginAudio|logAudio)$/.test(id)) {
         return "Choose a receiver and frequency in Listen and acknowledge its notice.";
       }
-      if (/^console\.send(Lab|Illegal)?$/.test(id)) return "Choose a board and enter the line in Console.";
-      if (/^terminal\.line(Lab|Illegal)?$/.test(id)) return "Choose a board and enter the line in Terminal.";
+      if (/^console\.send(Lab|Illegal|Change)?$/.test(id)) return "Choose a board and enter the line in Console.";
+      if (/^terminal\.line(Lab|Illegal|Change)?$/.test(id)) return "Choose a board and enter the line in Terminal.";
       if (id === "terminal.reopen") return "Choose This computer in Terminal and open the shell there.";
       if (id === "terminal.run") return "Choose This computer in Terminal and enter the line there.";
     }

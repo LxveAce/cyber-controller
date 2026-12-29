@@ -167,3 +167,46 @@ test("Operate / Console lists the board's commands, sends lines through the door
     assert.deepEqual(await rig.wire("COM7"), [...sentBeforeStop, "stopscan\n"]);
     assert.deepEqual(errors, []);
   });
+
+test("Console holds a line that restarts the board for its review, and sends a stop at once",
+  {timeout: 90000}, async t => {
+    const rig = await open(t, "/work/operate/console");
+    const {page, errors, posts} = rig;
+    await page.goto(rig.origin + "/work/operate/console");
+    const panel = page.locator(".wire-console");
+    const input = panel.getByRole("textbox", {name: "Command for the board"});
+    const status = panel.locator(".console-status");
+    const dialog = page.getByRole("dialog");
+    const com7 = await page.locator("#device option").filter({hasText: "COM7"}).getAttribute("value");
+    await page.locator("#device").selectOption(com7);
+    await panel.getByRole("button", {name: "Load the board's commands"}).click();
+    const row = panel.getByRole("table", {name: "Commands of the board"}).getByRole("row")
+      .filter({has: page.getByRole("rowheader", {name: "reboot", exact: true})});
+    assert.match(await row.textContent(), /^rebootWRITES/);
+
+    await input.fill("reboot");
+    await input.press("Enter");
+    const proceed = panel.getByRole("button", {name: "Review and send · WRITES", exact: true});
+    await proceed.waitFor();
+    assert.equal(await panel.locator(".dock-review pre").textContent(),
+      "This line restarts the board. What it was doing ends.\n\nCommand:  reboot");
+    assert.equal(await status.textContent(), "Labelled WRITES. Nothing is sent until you review it.");
+    assert.deepEqual(await rig.wire("COM7"), []);
+    await proceed.click();
+    await dialog.getByText("Write or change stored data or device state.").waitFor();
+    assert.deepEqual(await rig.wire("COM7"), []);
+    await dialog.getByRole("button", {name: "Confirm"}).click();
+    await status.getByText("Sent to COM7.").waitFor();
+    assert.deepEqual(await rig.wire("COM7"), ["reboot\n"]);
+
+    await input.fill("stopscan");
+    await input.press("Enter");
+    await panel.getByRole("log", {name: "Console transcript"}).locator(".console-entry")
+      .filter({hasText: "stopscan"}).getByText("Sent to COM7.").waitFor();
+    assert.ok(await proceed.isHidden());
+    assert.equal(await dialog.count(), 0);
+    assert.deepEqual(await rig.wire("COM7"), ["reboot\n", "stopscan\n"]);
+    assert.deepEqual(posts.filter(event => event.id.startsWith("console.send")).map(event => event.id),
+      ["console.sendChange", "console.sendChange", "console.send"]);
+    assert.deepEqual(errors, []);
+  });

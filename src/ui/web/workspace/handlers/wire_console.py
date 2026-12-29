@@ -16,7 +16,7 @@ from .wire_broadcast_send import qualifiers
 from .wire_terminal import label, lines
 
 CONSOLE = {"read": "console.reading", (): "console.send", ("lab-only",): "console.sendLab",
-           ("illegal-tx",): "console.sendIllegal"}
+           ("illegal-tx",): "console.sendIllegal", "change": "console.sendChange"}
 
 
 def bind(services):
@@ -37,7 +37,8 @@ def bind(services):
             name = info.name
             if not name.strip():
                 continue
-            level = qualifiers(safety.device_danger(name, device))
+            level = (qualifiers(safety.device_danger(name, device))
+                     or ("change" if safety.board_change(name, device) else ()))
             rows.append({"command": name, "category": info.category or "",
                          "description": info.description or "", "args": info.args or "",
                          "takesValue": any(mark in name for mark in "<>[]"),

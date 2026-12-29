@@ -412,8 +412,8 @@ def test_only_the_recorded_port_is_recorded_whatever_way_the_command_was_sent(
                     ).status_code == 200
     web.socket(socket_handlers["send_command"], {"port": "COM7", "command": "stopscan"},
                monkeypatch)
-    web.socket(socket_handlers["send_command"], {"port": "COM8", "command": "reboot"},
-               monkeypatch)
+    web.socket(socket_handlers["send_command"], {"port": "COM8", "command": "reboot",
+                                                "confirm": True}, monkeypatch)
 
     steps = web.post("/api/macros/record/stop", {}).get_json()["macro"]["steps"]
     assert [step["command"] for step in steps] == ["scanall", "stopscan"]

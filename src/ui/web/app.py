@@ -3798,6 +3798,10 @@ def create_app(
         """The worse of today's firmware reading and the action identity's reading."""
         return safety.device_danger(command, device_manager.get_device(port) if port else None)
 
+    def _change_of(command: str, port: str) -> str:
+        """What a typed line changes on the board, for the question before it."""
+        return safety.board_change(command, device_manager.get_device(port))
+
     # All device writes share these checks. Safety settings govern when a dangerous
     # command requires explicit confirmation. A board waiting at its Dead Man's Switch
     # prompt must never receive a command.
@@ -3829,12 +3833,17 @@ def create_app(
     def _command_reading(port: str, command: str) -> dict:
         """What ``/api/command`` reads of *command* on *port* before it writes anything: the
         danger class, whether it asks for confirmation under the current Safety settings, and,
-        for a dangerous line, the words its confirmation shows. Sends nothing."""
+        for a dangerous line or one that changes the board, the words its confirmation shows.
+        Sends nothing."""
         danger = _danger_of(command, port)
-        reading = {"danger": danger, "asks": _needs_confirm(danger)}
         if danger:
-            reading["label"] = _confirm_body(danger, command, "", port)["label"]
-        return reading
+            return {"danger": danger, "asks": _needs_confirm(danger),
+                    "label": _confirm_body(danger, command, "", port)["label"]}
+        change = _change_of(command, port)
+        if change:
+            return {"danger": "", "asks": safety.asking(app_settings.load_settings()),
+                    "change": change, "label": safety.change_text(command, change)}
+        return {"danger": "", "asks": False}
 
     app.extensions["cc_command_reading"] = _command_reading
 
@@ -3889,6 +3898,11 @@ def create_app(
         if _needs_confirm(danger) and not confirmed:
             return _none_of_it_went((403, _confirm_body(
                 danger, command, "This command is dangerous. Confirm it to send it.", port)))
+        change = "" if danger or origin is not Origin.PERSON else _change_of(command, port)
+        if change and not confirmed and safety.asking(app_settings.load_settings()):
+            return _none_of_it_went((403, {
+                "error": "Confirm the change to the board.", "needs_confirm": True, "danger": "",
+                "change": change, "label": safety.change_text(command, change)}))
         held = ""
         ends = safety.ends_something(command)
         if ends and origin is Origin.PERSON:

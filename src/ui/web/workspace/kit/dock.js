@@ -650,7 +650,7 @@
           message.textContent = "Not sent. The board changed while the line was read.";
           return;
         }
-        if (reading.send.qualifiers.length) {
+        if (reading.asks) {
           held = reading;
           words.textContent = reading.words || "This line is labelled " + door.label(reading) + ".";
           proceed.textContent = "Review and send · " + door.label(reading);

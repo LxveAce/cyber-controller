@@ -78,7 +78,10 @@ def test_connect_registers_opens_and_command_reaches_connection(monkeypatch):
     assert dm.get_device("COM5") is not None
     assert dm.get_connection("COM5") is fake
 
-    resp = _post(client, "/api/command", {"port": "COM5", "command": "reboot"})
+    asked = _post(client, "/api/command", {"port": "COM5", "command": "reboot"})
+    assert asked.status_code == 403 and asked.get_json()["needs_confirm"] is True
+    assert fake.writes == []
+    resp = _post(client, "/api/command", {"port": "COM5", "command": "reboot", "confirm": True})
     assert resp.status_code == 200
     assert resp.get_json()["status"] == "sent"
     assert fake.writes == ["reboot"], "the command must actually reach the opened serial connection"

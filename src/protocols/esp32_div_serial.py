@@ -196,7 +196,7 @@ class Esp32DivSerialProtocol(BaseProtocol):
             CommandInfo("version", "System", "Firmware version"),
             CommandInfo("status", "System", "Current status (poll-safe)"),
             CommandInfo("stop", "System", "Stop all operations"),
-            CommandInfo("reboot", "System", "Reboot the device"),
+            CommandInfo("reboot", "System", "Reboot the device", changes="restart"),
             CommandInfo("led <r> <g> <b>", "System", "Set the LED colour (0-255)", "r,g,b"),
             CommandInfo("led off", "System", "Turn the LED off"),
             CommandInfo("settings", "System", "Show settings"),
