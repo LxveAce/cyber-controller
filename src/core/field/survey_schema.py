@@ -60,6 +60,17 @@ STATEMENTS: tuple[str, ...] = (
         SELECT RAISE(ABORT, 'a part index is never given twice');
     END
     """,
+    # INSERT OR REPLACE takes the old row away without asking an update or a delete trigger, so
+    # each rule about a kept row has a trigger on the insert beside it.
+    """
+    CREATE TRIGGER session_part_index_is_never_replaced
+    BEFORE INSERT ON session
+    WHEN EXISTS (SELECT 1 FROM session s
+                 WHERE (s.id = NEW.id OR s.n = NEW.n) AND s.next_part > NEW.next_part)
+    BEGIN
+        SELECT RAISE(ABORT, 'a part index is never given twice');
+    END
+    """,
     # `held_counts` is what holding the part took out of the drive's counts, so that release
     # puts back exactly that.
     """
@@ -96,6 +107,16 @@ STATEMENTS: tuple[str, ...] = (
         SELECT RAISE(ABORT, 'a row number is never given twice');
     END
     """,
+    """
+    CREATE TRIGGER head_is_never_replaced
+    BEFORE INSERT ON head
+    WHEN EXISTS (SELECT 1 FROM head h
+                 WHERE h.session = NEW.session AND h.stream = NEW.stream
+                   AND h.last_ord > NEW.last_ord)
+    BEGIN
+        SELECT RAISE(ABORT, 'a row number is never given twice');
+    END
+    """,
     # Kept for good, with nothing of what was removed. `session` is text because the drive's own
     # row may be gone. `part` is empty where the whole drive went. `open` is 1 only inside the
     # removing transaction. `files_left` lists files still to delete after the commit, so a
@@ -111,6 +132,28 @@ STATEMENTS: tuple[str, ...] = (
         open       INTEGER NOT NULL CHECK (open IN (0, 1)),
         files_left TEXT NOT NULL DEFAULT '[]'
     )
+    """,
+    """
+    CREATE TRIGGER removal_is_never_changed
+    BEFORE UPDATE OF id, session, part, kind, at ON removal
+    BEGIN
+        SELECT RAISE(ABORT, 'a removal is kept as it was made');
+    END
+    """,
+    """
+    CREATE TRIGGER removal_is_never_deleted
+    BEFORE DELETE ON removal
+    BEGIN
+        SELECT RAISE(ABORT, 'a removal is kept as it was made');
+    END
+    """,
+    """
+    CREATE TRIGGER removal_is_never_replaced
+    BEFORE INSERT ON removal
+    WHEN EXISTS (SELECT 1 FROM removal WHERE id = NEW.id)
+    BEGIN
+        SELECT RAISE(ABORT, 'a removal is kept as it was made');
+    END
     """,
     # Evidence. `body` is the line as it is kept, without its newline, and `heard` the sample's
     # own name and label where the line carries later ones. The columns from `at` to `cell`
@@ -154,6 +197,16 @@ STATEMENTS: tuple[str, ...] = (
     BEFORE UPDATE ON event
     BEGIN
         SELECT RAISE(ABORT, 'a kept row is never changed');
+    END
+    """,
+    """
+    CREATE TRIGGER event_is_never_replaced
+    BEFORE INSERT ON event
+    WHEN EXISTS (SELECT 1 FROM event WHERE id = NEW.id)
+      OR EXISTS (SELECT 1 FROM event
+                 WHERE session = NEW.session AND stream = NEW.stream AND ord = NEW.ord)
+    BEGIN
+        SELECT RAISE(ABORT, 'a kept row is never replaced');
     END
     """,
     """
@@ -234,6 +287,8 @@ STATEMENTS: tuple[str, ...] = (
     CREATE INDEX state_cell ON state (cell, layer, session, lat, lon, my)
     WHERE cell IS NOT NULL
     """,
+    # Each row a removal deletes is looked up here, to hold the reference to it.
+    "CREATE INDEX state_ref ON state (ref) WHERE ref IS NOT NULL",
     # A line of an old file that is not a whole JSON object, byte for byte, so the file can be
     # written out again exactly. `ended` is 0 for a last line without a newline.
     """
@@ -251,6 +306,15 @@ STATEMENTS: tuple[str, ...] = (
     BEFORE UPDATE ON damaged_line
     BEGIN
         SELECT RAISE(ABORT, 'a kept line is never changed');
+    END
+    """,
+    """
+    CREATE TRIGGER damaged_line_is_never_replaced
+    BEFORE INSERT ON damaged_line
+    WHEN EXISTS (SELECT 1 FROM damaged_line
+                 WHERE session = NEW.session AND stream = NEW.stream AND ord = NEW.ord)
+    BEGIN
+        SELECT RAISE(ABORT, 'a kept line is never replaced');
     END
     """,
     # One row per old folder looked at. `files` lists each file's digest and line counts.

@@ -41,10 +41,15 @@ _SAY = {
     "damaged": "The drive folder's database is damaged and was not opened. It was not changed.",
 }
 _IN_USE = "Another Cyber Controller is using this drive folder."
+_NO_LOCK = "This drive folder cannot be locked, so it can only be read."
 _FOLDER_READ_ONLY = "The drive folder is read-only."
 _SLOW = "This drive folder cannot use fast saving. Pages may pause while a drive records."
 _NOT_PRIVATE = ("This drive folder could not be kept to your account. "
                 "Other accounts on this computer may be able to read recordings.")
+
+# What the lock call says where another holder has the file. Any other error is a folder that
+# cannot be locked.
+_HELD = {errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK, errno.EDEADLK}
 
 _SETTINGS = (
     "PRAGMA busy_timeout = 5000",
@@ -86,6 +91,7 @@ class _Reader:
     def __init__(self, connection: sqlite3.Connection):
         self.connection = connection
         self.busy = Lock()
+        connection.execute("PRAGMA query_only = ON")
 
     def __del__(self):
         self.connection.close()
@@ -113,15 +119,25 @@ def _uri(path: Path, mode: str) -> str:
     return f"file://{'' if text.startswith('/') else '/'}{quote(text, safe='/:')}?mode={mode}"
 
 
-def _holds_schema(connection: sqlite3.Connection) -> bool:
-    """Whether this is a survey database, False for an empty file. Raises SurveyUnavailable."""
-    if not connection.execute("SELECT count(*) FROM sqlite_master").fetchone()[0]:
+def _is_ours(application_id: int, version: int) -> bool:
+    """Whether the two numbers are a survey's. Raises SurveyUnavailable for a newer one."""
+    if application_id != survey_schema.APPLICATION_ID:
         return False
-    if connection.execute("PRAGMA application_id").fetchone()[0] != survey_schema.APPLICATION_ID:
-        raise SurveyUnavailable("not_a_survey")
-    if connection.execute("PRAGMA user_version").fetchone()[0] > survey_schema.SCHEMA:
+    if version > survey_schema.SCHEMA:
         raise SurveyUnavailable("newer_schema")
     return True
+
+
+def _holds_schema(connection: sqlite3.Connection) -> bool:
+    """Whether this is a survey database, False for one nobody has used. Raises
+    SurveyUnavailable."""
+    tables, application_id, version = (connection.execute(ask).fetchone()[0] for ask in (
+        "SELECT count(*) FROM sqlite_master", "PRAGMA application_id", "PRAGMA user_version"))
+    if _is_ours(application_id, version):
+        return tables > 0
+    if tables or application_id or version:
+        raise SurveyUnavailable("not_a_survey")
+    return False
 
 
 def _connect(target: str) -> tuple[sqlite3.Connection, bool]:
@@ -152,7 +168,13 @@ def _manifest(drive: DriveSession) -> str:
 
 def _drive(row: Sequence) -> DriveSession:
     values = dict(zip(_COLUMNS.split(", "), row, strict=True))
-    return DriveSession.from_json({**values, **json.loads(values["manifest"]), "parts": []})
+    try:
+        manifest = json.loads(values["manifest"])
+    except RecursionError as exc:
+        raise ValueError("the drive's manifest is nested too deeply") from exc
+    if not isinstance(manifest, dict):
+        raise ValueError("the drive's manifest is not an object")
+    return DriveSession.from_json({**manifest, **values, "parts": []})
 
 
 def _load(connection: sqlite3.Connection, id: str) -> DriveSession:
@@ -200,9 +222,11 @@ def open_survey(folder: Path, *, app_version: str) -> Survey:
         private = _keep_private(survey)
         try:
             lock = file_lock.hold(survey / "owner.lock")
+        except FileNotFoundError as exc:
+            raise SurveyUnavailable("missing_folder") from exc
         except OSError as exc:
             if exc.filename is None:
-                read_only = _IN_USE
+                read_only = _IN_USE if exc.errno in _HELD else _NO_LOCK
             elif _refuses_writes(exc):
                 read_only = _FOLDER_READ_ONLY
             else:
@@ -251,8 +275,12 @@ class Survey:
             try:
                 reader = self._open_reader()
             except sqlite3.OperationalError as exc:
-                # A crash without a write-ahead log leaves a save that only a writer can take back.
-                if read_only or _code(exc) != sqlite3.SQLITE_READONLY:
+                if getattr(exc, "sqlite_errorcode", 0) != sqlite3.SQLITE_READONLY_ROLLBACK:
+                    raise
+                # A crash without a write-ahead log leaves a save that only a writer can take
+                # back, and taking it back changes the file, so whose it is comes first.
+                self._refuse_another_programs_file()
+                if read_only:
                     raise
                 reader = None
             journal = "" if reader is None else self._journal(reader.connection)
@@ -272,6 +300,13 @@ class Survey:
                     raise
                 return journal, _FOLDER_READ_ONLY
             return journal, ""
+
+    def _refuse_another_programs_file(self) -> None:
+        """Read the two numbers from the file's own header, where SQLite would not answer."""
+        with self._file.open("rb") as file:
+            header = file.read(100)
+        if header and not _is_ours(int.from_bytes(header[68:72]), int.from_bytes(header[60:64])):
+            raise SurveyUnavailable("not_a_survey")
 
     @staticmethod
     def _journal(connection: sqlite3.Connection) -> str:
@@ -310,7 +345,6 @@ class Survey:
                 raise
             connection, whole = _connect(_uri(self._file, "ro&immutable=1"))
         reader = _Reader(connection)
-        connection.execute("PRAGMA query_only = ON")
         return reader if whole else None
 
     def _reader(self) -> _Reader:
@@ -328,9 +362,8 @@ class Survey:
             # The copy of the app that owns the folder may make the database yet, so this empty
             # one serves a single question.
             connection, _ = _connect("file::memory:")
-            reader = _Reader(connection)
             survey_schema.apply(connection)
-            return reader
+            return _Reader(connection)
         self._mine.reader = reader
         return reader
 
@@ -400,6 +433,8 @@ class Survey:
             parts=[], files=[file.to_json() for file in files], warnings=[],
             app_version=self._app_version,
         ))
+        if len({file.name for file in drive.files}) != len(drive.files):
+            raise ValueError("two files of a drive have the same name")
         with self._write() as connection:
             for suffix in count():
                 id = f"{stem}-{suffix}" if suffix else stem
@@ -456,10 +491,9 @@ class Survey:
     def attach(self, id: str, file: SourceFile) -> DriveSession:
         """List a file with the drive, in place of one of the same name."""
         def change(drive):
-            if any(kept.name == file.name for kept in drive.files):
-                return replace(drive, files=tuple(
-                    file if kept.name == file.name else kept for kept in drive.files))
-            return replace(drive, files=(*drive.files, file))
+            files = {kept.name: kept for kept in drive.files}
+            files[file.name] = file
+            return replace(drive, files=tuple(files.values()))
         return self._change(id, change)
 
     def detach(self, id: str, name: str) -> DriveSession:

@@ -26,6 +26,7 @@ from src.security import file_lock, win_acl
 ROOT = Path(__file__).resolve().parents[1]
 IN_USE = "Another Cyber Controller is using this drive folder."
 FOLDER_READ_ONLY = "The drive folder is read-only."
+NO_LOCK = "This drive folder cannot be locked, so it can only be read."
 SLOW = "This drive folder cannot use fast saving. Pages may pause while a drive records."
 NOT_PRIVATE = ("This drive folder could not be kept to your account. "
                "Other accounts on this computer may be able to read recordings.")
@@ -140,6 +141,13 @@ def test_a_trigger_that_is_taken_and_does_nothing_is_missing(monkeypatch):
     assert survey_schema.prove().missing == ("trigger",)
 
 
+@pytest.mark.parametrize("statement", survey_schema.STATEMENTS,
+                         ids=lambda text: " ".join(text.split()[1:3]))
+def test_a_library_that_refuses_any_one_statement_is_not_whole(statement, monkeypatch):
+    refusing(monkeypatch, lambda sql: sql == " ".join(statement.split()))
+    assert survey_schema.prove().missing
+
+
 def test_a_library_that_cannot_open_a_scratch_database_is_reported(monkeypatch):
     def refuse(*_args, **_options):
         raise sqlite3.OperationalError("out of memory")
@@ -150,10 +158,31 @@ def test_a_library_that_cannot_open_a_scratch_database_is_reported(monkeypatch):
 
 # The schema.
 
-TABLES = {"meta", "stream", "session", "part", "head", "removal", "event", "candidate", "state",
-          "damaged_line", "import_receipt"}
-TRIGGERS = {"session_part_index_only_grows", "head_only_grows", "event_is_never_changed",
-            "event_leaves_only_by_removal", "damaged_line_is_never_changed"}
+# Each table's columns, then each set of columns that no two rows share.
+TABLES = {
+    "meta": ("key value", ["key"]),
+    "stream": ("n name shape", ["n", "name"]),
+    "session": ("n id name origin state started_at stopped_at row_policy app_version manifest"
+                " last_batch next_part revision saved_at", ["n", "id"]),
+    "part": ("session idx kind state held held_counts created_at filename rows bytes sha256",
+             ["session idx"]),
+    "head": ("session stream last_ord", ["session stream"]),
+    "removal": ("id session part kind rows at open files_left", ["id"]),
+    "event": ("id session stream ord part at key layer lat lon my cell body heard",
+              ["id", "session stream ord"]),
+    "candidate": ("session stream part key slot rank at layer lat lon my cell body heard",
+                  ["session stream part key slot"]),
+    "state": ("session stream key pos at layer lat lon my cell body ref",
+              ["session stream key", "session stream pos"]),
+    "damaged_line": ("session stream ord raw ended", ["session stream ord"]),
+    "import_receipt": ("session folder state imported_at checked_at files difference revision",
+                       ["session"]),
+}
+TRIGGERS = {"session_part_index_only_grows", "session_part_index_is_never_replaced",
+            "head_only_grows", "head_is_never_replaced",
+            "removal_is_never_changed", "removal_is_never_deleted", "removal_is_never_replaced",
+            "event_is_never_changed", "event_is_never_replaced", "event_leaves_only_by_removal",
+            "damaged_line_is_never_changed", "damaged_line_is_never_replaced"}
 PLACE = ["session", "cell", "layer", "lat", "lon", "my"]
 CELL = ["cell", "layer", "session", "lat", "lon", "my"]
 INDEXES = {
@@ -165,7 +194,10 @@ INDEXES = {
     "candidate_cell": CELL,
     "state_place": PLACE,
     "state_cell": CELL,
+    "state_ref": ["ref"],
 }
+# The column whose rows alone an index holds.
+HOLDS = {"event_key": "key", "event_part": "part", "state_ref": "ref"}
 
 
 def test_a_first_open_makes_the_whole_schema(folder, survey):
@@ -180,11 +212,51 @@ def test_a_first_open_makes_the_whole_schema(folder, survey):
         made = {kind: {name for name, in db.execute(
             "SELECT name FROM sqlite_master WHERE type = ? AND name NOT LIKE 'sqlite_%'", (kind,))}
             for kind in ("table", "index", "trigger")}
-        assert made == {"table": TABLES, "index": set(INDEXES), "trigger": TRIGGERS}
+        assert made == {"table": set(TABLES), "index": set(INDEXES), "trigger": TRIGGERS}
         for name, columns in INDEXES.items():
             assert [row[2] for row in db.execute(f"PRAGMA index_info({name})")] == columns, name
             assert db.execute("SELECT partial FROM pragma_index_list(?) WHERE name = ?",
                               (name.split("_")[0], name)).fetchone() == (1,)
+
+
+@pytest.mark.parametrize("table", TABLES)
+def test_a_table_has_its_columns_and_its_keys(folder, survey, table):
+    columns, keys = TABLES[table]
+    with closing(raw(folder)) as db:
+        info = db.execute(f"PRAGMA table_info({table})").fetchall()
+        assert [row[1] for row in info] == columns.split()
+        found = {" ".join(row[1] for row in sorted(info, key=lambda row: row[5]) if row[5])}
+        for _, index, unique, *_ in db.execute(f"PRAGMA index_list({table})"):
+            if unique:
+                found.add(" ".join(row[2] for row in db.execute(f"PRAGMA index_info({index})")))
+        assert found == set(keys)
+
+
+@pytest.mark.parametrize("name", INDEXES)
+def test_an_index_answers_for_the_rows_that_have_its_value(folder, survey, name):
+    table, column = name.split("_")[0], HOLDS.get(name, "cell")
+    with closing(raw(folder)) as db:
+        # SQLite refuses the query where the index does not hold every row asked for.
+        db.execute(f"SELECT 1 FROM {table} INDEXED BY {name} WHERE {column} IS NOT NULL")
+        with pytest.raises(sqlite3.OperationalError, match="no query solution"):
+            db.execute(f"SELECT 1 FROM {table} INDEXED BY {name}")
+
+
+def test_a_deleted_row_is_looked_up_among_the_latest_rows_and_not_searched_for(folder, survey):
+    with closing(raw(folder)) as db:
+        plan = [row[3] for row in db.execute("EXPLAIN QUERY PLAN DELETE FROM event WHERE id = 1")]
+    asked = [step for step in plan if re.search(r"\bstate\b", step)]
+    assert asked and all("state_ref" in step and "SCAN" not in step for step in asked), plan
+
+
+def test_a_write_holds_the_file_before_its_first_statement(folder, survey):
+    with closing(raw(folder)) as other:
+        other.execute("PRAGMA busy_timeout = 0")
+        with survey._write():
+            with pytest.raises(sqlite3.OperationalError, match="locked"):
+                other.execute("BEGIN IMMEDIATE")
+        other.execute("BEGIN IMMEDIATE")
+        other.execute("ROLLBACK")
 
 
 def test_every_connection_has_the_settings(survey):
@@ -229,12 +301,57 @@ def test_a_kept_row_is_never_changed(rows):
         rows.execute("UPDATE damaged_line SET raw = x'01'")
 
 
+def replaced(rows, table, key, column):
+    """The row that key names, put again with INSERT OR REPLACE and another value in a column."""
+    names = [row[1] for row in rows.execute(f"PRAGMA table_info({table})")]
+    row = dict(zip(names, rows.execute(f"SELECT * FROM {table} WHERE {key}").fetchone(),
+                   strict=True))
+    row.update(column)
+    return (f"INSERT OR REPLACE INTO {table} VALUES ({', '.join('?' * len(row))})",
+            tuple(row.values()))
+
+
+def test_a_kept_row_is_never_replaced(rows):
+    rows.execute("INSERT INTO damaged_line VALUES (1, 1, 9, x'00', 1)")
+    # With a removal open as well: that lets rows go, and lets none be put in their place.
+    for open in (0, 1):
+        rows.execute("INSERT INTO removal (session, kind, at, open)"
+                     " SELECT id, 'removed', 0, ? FROM session WHERE n = 1", (open,))
+        for table, key, column in (
+                ("event", "id = 1", dict(body="x")),
+                ("event", "id = 1", dict(body="x", id=None)),
+                ("event", "id = 1", dict(body="x", ord=77)),
+                ("damaged_line", "ord = 9", dict(raw=b"x"))):
+            before = rows.execute(f"SELECT * FROM {table}").fetchall()
+            with pytest.raises(sqlite3.IntegrityError, match="is never replaced"):
+                rows.execute(*replaced(rows, table, key, column))
+            assert rows.execute(f"SELECT * FROM {table}").fetchall() == before
+
+
+def test_a_removal_is_kept_as_it_was_made(rows):
+    rows.execute("INSERT INTO removal (session, part, kind, at, open)"
+                 " VALUES ('one', 1, 'removed', 5, 1)")
+    kept = rows.execute("SELECT * FROM removal").fetchall()
+    for column, value in dict(id=9, session="two", part=2, kind="sent_back", at=6).items():
+        with pytest.raises(sqlite3.IntegrityError, match="a removal is kept as it was made"):
+            rows.execute(f"UPDATE removal SET {column} = ?", (value,))
+    with pytest.raises(sqlite3.IntegrityError, match="a removal is kept as it was made"):
+        rows.execute("DELETE FROM removal")
+    with pytest.raises(sqlite3.IntegrityError, match="a removal is kept as it was made"):
+        rows.execute(*replaced(rows, "removal", "id = 1", dict(session="two")))
+    assert rows.execute("SELECT * FROM removal").fetchall() == kept
+
+    rows.execute("UPDATE removal SET open = 0, rows = 3, files_left = '[\"a\"]'")
+    assert rows.execute("SELECT open, rows, files_left FROM removal").fetchall() == [
+        (0, 3, '["a"]')]
+
+
 def test_a_kept_row_leaves_only_through_an_open_removal_of_its_drive_and_part(rows):
     def left():
         return rows.execute("SELECT session, part FROM event ORDER BY id").fetchall()
 
     def removal(drive, part, open):
-        rows.execute("DELETE FROM removal")
+        rows.execute("UPDATE removal SET open = 0")
         rows.execute("INSERT INTO removal (session, part, kind, at, open)"
                      " SELECT id, ?, 'removed', 0, ? FROM session WHERE n = ?", (part, open, drive))
 
@@ -253,12 +370,20 @@ def test_a_kept_row_leaves_only_through_an_open_removal_of_its_drive_and_part(ro
 
 
 def test_numbers_that_were_given_never_fall(rows):
-    rows.execute("UPDATE head SET last_ord = 6 WHERE session = 1")
+    for last in (6, 6):   # a save that adds no row gives the number it found
+        rows.execute("UPDATE head SET last_ord = ? WHERE session = 1", (last,))
     with pytest.raises(sqlite3.IntegrityError, match="a row number is never given twice"):
         rows.execute("UPDATE head SET last_ord = 5 WHERE session = 1")
-    rows.execute("UPDATE session SET next_part = 3 WHERE n = 1")
+    with pytest.raises(sqlite3.IntegrityError, match="a row number is never given twice"):
+        rows.execute("INSERT OR REPLACE INTO head VALUES (1, 1, 5)")
+    rows.execute("INSERT INTO head VALUES (1, 1, 7)"
+                 " ON CONFLICT (session, stream) DO UPDATE SET last_ord = excluded.last_ord")
+    for part in (3, 3):
+        rows.execute("UPDATE session SET next_part = ? WHERE n = 1", (part,))
     with pytest.raises(sqlite3.IntegrityError, match="a part index is never given twice"):
         rows.execute("UPDATE session SET next_part = 2 WHERE n = 1")
+    with pytest.raises(sqlite3.IntegrityError, match="a part index is never given twice"):
+        rows.execute(*replaced(rows, "session", "n = 1", dict(next_part=2)))
 
 
 def test_a_state_row_has_a_body_or_points_at_a_kept_row(rows):
@@ -337,6 +462,51 @@ def another_program_cut_short(path):
         path.with_name(name).write_bytes(data)
 
 
+def left_half_saved(path, *statements):
+    """A database without a write-ahead log whose program stopped in the middle of a save, as the
+    files lie then. The first writer to ask it anything takes that save back."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(path, isolation_level=None)) as db:
+        db.execute("CREATE TABLE notes (words)")
+        for statement in statements:
+            db.execute(statement)
+        db.execute("PRAGMA cache_size = 1")   # so the save reaches the file before its commit
+        db.execute("BEGIN IMMEDIATE")
+        db.executemany("INSERT INTO notes VALUES (?)", [("x" * 500,)] * 400)
+        names = (path.name, "survey.db-journal")
+        kept = {name: path.with_name(name).read_bytes() for name in names}
+        db.execute("ROLLBACK")
+    for name, data in kept.items():
+        path.with_name(name).write_bytes(data)
+    assert all(kept.values())
+
+
+def another_program_half_saved(path):
+    left_half_saved(path, "PRAGMA application_id = 77")
+
+
+def another_program_half_saved_without_an_id(path):
+    left_half_saved(path)
+
+
+def newer_half_saved(path):
+    left_half_saved(path, "PRAGMA user_version = 2",
+                    f"PRAGMA application_id = {survey_schema.APPLICATION_ID}")
+
+
+def newer_without_a_table(path):
+    write_database(path, "PRAGMA user_version = 2",
+                   f"PRAGMA application_id = {survey_schema.APPLICATION_ID}")
+
+
+def another_program_without_a_table(path):
+    write_database(path, "PRAGMA application_id = 77")
+
+
+def another_version_without_a_table(path):
+    write_database(path, "PRAGMA user_version = 2")
+
+
 def newer(path):
     write_database(path, "CREATE TABLE meta (key)", "PRAGMA user_version = 2",
                    f"PRAGMA application_id = {survey_schema.APPLICATION_ID}")
@@ -350,21 +520,31 @@ def malformed(path):
     path.write_bytes(data)
 
 
-@pytest.mark.parametrize(("build", "reason", "say"), [
-    (not_a_database, "not_a_survey", "The file survey.db in the drive folder is not this app's "
-                                     "database. It was not changed."),
-    (another_program, "not_a_survey", "The file survey.db in the drive folder is not this app's "
-                                      "database. It was not changed."),
-    (another_program_without_an_id, "not_a_survey",
-     "The file survey.db in the drive folder is not this app's database. It was not changed."),
-    (another_program_cut_short, "not_a_survey",
-     "The file survey.db in the drive folder is not this app's database. It was not changed."),
-    (newer, "newer_schema", "This drive folder's database was made by a newer Cyber Controller. "
-                            "Update the app to open it."),
-    (malformed, "damaged", "The drive folder's database is damaged and was not opened. "
-                           "It was not changed."),
+REFUSED = {
+    "not_a_survey": "The file survey.db in the drive folder is not this app's database. "
+                    "It was not changed.",
+    "newer_schema": "This drive folder's database was made by a newer Cyber Controller. "
+                    "Update the app to open it.",
+    "damaged": "The drive folder's database is damaged and was not opened. It was not changed.",
+}
+
+
+@pytest.mark.parametrize(("build", "reason"), [
+    (not_a_database, "not_a_survey"),
+    (another_program, "not_a_survey"),
+    (another_program_without_an_id, "not_a_survey"),
+    (another_program_cut_short, "not_a_survey"),
+    (another_program_half_saved, "not_a_survey"),
+    (another_program_half_saved_without_an_id, "not_a_survey"),
+    (another_program_without_a_table, "not_a_survey"),
+    (another_version_without_a_table, "not_a_survey"),
+    (newer, "newer_schema"),
+    (newer_half_saved, "newer_schema"),
+    (newer_without_a_table, "newer_schema"),
+    (malformed, "damaged"),
 ])
-def test_a_file_that_is_not_this_stores_is_left_as_it_is(folder, build, reason, say):
+def test_a_file_that_is_not_this_stores_is_left_as_it_is(folder, build, reason):
+    say = REFUSED[reason]
     build(database(folder))
     before = {path: path.read_bytes() for path in database(folder).parent.iterdir()}
 
@@ -383,6 +563,20 @@ def test_a_missing_drive_folder_is_said_and_not_made(tmp_path):
     assert (refused.value.reason, refused.value.say) == (
         "missing_folder", "Drive storage is unavailable.")
     assert list(tmp_path.iterdir()) == []
+
+
+def test_a_drive_folder_that_goes_away_while_it_opens_is_not_made_again(folder, monkeypatch):
+    real = file_lock.hold
+
+    def pulled(path):
+        folder.rename(folder.with_name("detached"))
+        return real(path)
+
+    monkeypatch.setattr(file_lock, "hold", pulled)
+    with pytest.raises(SurveyUnavailable) as refused:
+        open_survey(folder, app_version="2.1.0")
+    assert refused.value.reason == "missing_folder"
+    assert not folder.exists()
 
 
 def test_an_empty_file_becomes_the_database(folder):
@@ -457,6 +651,19 @@ def test_a_second_store_reads_and_the_next_writes_once_the_first_is_closed(folde
         assert store.sessions()[0].name == "taken"
 
 
+@pytest.mark.parametrize("number", [errno.ENOLCK, errno.EINVAL, errno.ENOSYS])
+def test_a_folder_without_file_locks_opens_for_reading_and_says_that(folder, monkeypatch, number):
+    with closing(open_survey(folder, app_version="2.1.0")) as store:
+        drive = make(store)
+
+    def none(fh, *, wait):
+        raise OSError(number, "no locks here")
+
+    monkeypatch.setattr(file_lock, "_lock", none)
+    with closing(open_survey(folder, app_version="2.1.0")) as store:
+        reads_and_refuses(store, drive, NO_LOCK)
+
+
 def test_a_store_that_opened_before_the_database_was_made_reads_it_once_it_is(folder):
     (folder / "survey").mkdir()
     held = file_lock.hold(folder / "survey" / "owner.lock")
@@ -467,6 +674,9 @@ def test_a_store_that_opened_before_the_database_was_made_reads_it_once_it_is(fo
     with closing(second):
         assert second.opened.read_only == IN_USE
         assert second.sessions() == []
+        with second._read() as connection:
+            with pytest.raises(sqlite3.OperationalError, match="readonly"):
+                connection.execute("INSERT INTO meta VALUES ('a', 'b')")
         with pytest.raises(FileNotFoundError, match="^unknown session$"):
             second.session("20260101-000000")
         assert not database(folder).exists()
@@ -596,6 +806,12 @@ def test_a_drive_that_could_not_be_read_back_is_not_made(survey, wrong):
     assert survey.sessions() == []
 
 
+def test_a_drive_lists_one_file_for_a_name(survey):
+    with pytest.raises(ValueError, match="same name"):
+        make(survey, files=[a_file(size=1), a_file("other.csv"), a_file(size=2)])
+    assert survey.sessions() == []
+
+
 def test_an_id_is_never_given_twice(folder, survey, clock):
     first, second = make(survey), make(survey)
     assert second.id == f"{first.id}-1"
@@ -636,6 +852,23 @@ def test_a_drive_of_a_source_this_app_does_not_know_does_not_hide_the_others(
         survey.session(other.id)
 
 
+@pytest.mark.parametrize("manifest", [
+    "null", "[]", "7", '"text"', "", "{", "{}", "[" * 100_000 + "]" * 100_000],
+    ids=lambda text: text[:6] or "empty")
+def test_a_drive_whose_manifest_is_not_one_does_not_hide_the_others(
+        folder, survey, clock, manifest):
+    kept = make(survey, "kept")
+    clock[0] += 1
+    other = make(survey, "other")
+    with closing(raw(folder)) as db:
+        db.execute("UPDATE session SET manifest = ? WHERE id = ?", (manifest, other.id))
+
+    assert survey.sessions() == [kept]
+    for ask in (survey.session, lambda id: survey.rename(id, "x")):
+        with pytest.raises(ValueError):
+            ask(other.id)
+
+
 def test_each_change_raises_the_revision_by_one_and_is_kept(folder):
     with closing(open_survey(folder, app_version="2.1.0")) as store:
         drive, other = make(store), make(store, "other")
@@ -646,9 +879,8 @@ def test_each_change_raises_the_revision_by_one_and_is_kept(folder):
             store.attach(drive.id, a_file("a.csv", size=99)),
             store.detach(drive.id, "b.csv"),
         ]
-        assert [[(f.name, f.bytes) for f in step.files] for step in steps] == [
-            [], [("a.csv", 12)], [("a.csv", 12), ("b.csv", 12)], [("a.csv", 99), ("b.csv", 12)],
-            [("a.csv", 99)]]
+        a, b, again = a_file("a.csv"), a_file("b.csv"), a_file("a.csv", size=99)
+        assert [step.files for step in steps] == [(), (a,), (a, b), (again, b), (again,)]
         assert store.revision(drive.id) == len(steps)
         assert store.session(drive.id) == steps[-1]
         assert store.revision(other.id) == 0
