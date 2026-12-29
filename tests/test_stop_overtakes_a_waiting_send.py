@@ -931,7 +931,8 @@ def test_a_line_that_moves_for_one_stop_alone_says_whether_that_stop_was_read(du
                    before_write=lambda: conn.set_dtr(during))
 
     assert (sent.delivered, sent.line_open) == (True, during)
-    assert dm.stop_order.covered(PORT, EVERYTHING, dm.bind(PORT), since) is during
+    assert dm.stop_order.covered(
+        PORT, EVERYTHING, dm.bind(PORT), since, dm.generation(PORT)) is during
 
 
 @pytest.mark.parametrize("during, after, then, covered", [
@@ -955,7 +956,8 @@ def test_what_the_confirmation_of_a_stop_sends_comes_after_that_stop(during, aft
 
     assert (sent.delivered, sent.line_open) == (True, during)
     assert len(conn._serial.written) == 2
-    assert dm.stop_order.covered(PORT, EVERYTHING, dm.bind(PORT), since) is covered
+    assert dm.stop_order.covered(
+        PORT, EVERYTHING, dm.bind(PORT), since, dm.generation(PORT)) is covered
 
 
 def test_a_line_that_was_refused_does_not_undo_the_stop_before_it(
