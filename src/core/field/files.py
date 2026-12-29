@@ -1,5 +1,6 @@
 """Field stores and bounded views of live data."""
 
+import errno
 import os
 import secrets
 import shutil
@@ -22,6 +23,24 @@ except ModuleNotFoundError as exc:
         rows: list[dict]
         next_cursor: int
         dropped: int
+
+
+_WINDOWS = os.name == "nt"
+
+
+def sync_folder(folder: Path) -> bool:
+    if _WINDOWS:
+        return False
+    fd = os.open(folder, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    try:
+        os.fsync(fd)
+    except OSError as exc:
+        if exc.errno in (errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP):
+            return False
+        raise
+    finally:
+        os.close(fd)
+    return True
 
 
 def atomic_write(path: Path, data: bytes) -> None:

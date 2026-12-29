@@ -1,0 +1,14 @@
+{
+    "src/core/drive/session_files.py": {
+        "_discard": {
+            "reason": "NEVER_FINISHED",
+            "counts": {"unlink": 1},
+            "why": "Only a temporary file left by a failed, redundant or interrupted write goes."
+        },
+        "derived": {
+            "reason": "WRITES_ITS_NEW_COPY",
+            "counts": {"replace": 1},
+            "why": "A verified export replaces an older copy that no longer matches the queued file."
+        }
+    }
+}
