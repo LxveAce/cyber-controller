@@ -169,7 +169,7 @@ function page(fetch) {
   const io = () => ({ connected: true, on(name, fn) { listeners[name] = fn; } });
   const context = vm.createContext({
     document: { getElementById: get, createElement: element },
-    io, window: { confirm: () => true, CCViews: {}, io }, Option: function () {},
+    io, window: { confirm: () => true, CCViews: {}, io, addEventListener() {} }, Option: function () {},
     setTimeout() {}, clearTimeout() {},
     fetch: async (url, init) => {
       if (init?.method === "POST") posts.push(url);

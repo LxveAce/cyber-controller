@@ -69,12 +69,11 @@
     let variantReqSeq = 0;
     let job = null;
 
-    function profileMode() {
-        return flashMode('', profileSelect.selectedOptions[0]?.dataset.mode);
-    }
-
+    // One read gives both the mode shown and the mode sent.
     function showMode() {
-        document.getElementById('mode-hint').textContent = profileSelect.value ? profileMode().words : '';
+        const written = flashMode('', profileSelect.selectedOptions[0]?.dataset.mode);
+        document.getElementById('mode-hint').textContent = profileSelect.value ? written.words : '';
+        return written;
     }
 
     function showBuilds(builds) {
@@ -140,7 +139,7 @@
         const board = portSelect.selectedOptions[0]?.dataset.board;
         const profile = profileSelect.value;
         const variant = variantSelect.value;
-        const written = profileMode();
+        const written = showMode();
         if (!port || !profile) return finishFlash('Select both port and profile.');
         if (!socket.connected) return finishFlash('Waiting for the progress connection. Try again when connected.');
 
@@ -243,6 +242,7 @@
     btn.addEventListener('click', startFlash);
     profileSelect.addEventListener('change', loadVariants);
     profileSelect.addEventListener('change', showMode);
-    showMode();  // A browser can restore the chosen profile without a change event.
+    // A browser can restore the chosen profile without a change event, before it shows the page.
+    window.addEventListener('pageshow', showMode);
 </script>
 {% endblock %}

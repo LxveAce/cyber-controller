@@ -29,14 +29,14 @@ function el(fields = {}) {
 
 // A page's world: its elements by id, the requests it sent, and the progress socket it opened.
 function world(byId, answers) {
-  const created = [], sent = [], sockets = [];
+  const created = [], sent = [], sockets = [], onWindow = el();
   const document = {
     getElementById: id => byId[id] || null,
     createElement: () => { const node = el(); created.push(node); return node; },
     querySelector: () => null, querySelectorAll: () => [],
   };
   const window = {
-    CSRF_TOKEN: "t", confirm: () => true,
+    CSRF_TOKEN: "t", confirm: () => true, addEventListener: (type, fn) => onWindow.addEventListener(type, fn),
     io() {
       const handlers = {};
       const socket = { on: (name, fn) => { handlers[name] = fn; },
@@ -55,7 +55,7 @@ function world(byId, answers) {
     MutationObserver: class { observe() {} }, Promise, JSON, Number, Array, Error, Map });
   const reader = path.join(STATIC, "firmware_end.js");
   vm.runInContext(fs.readFileSync(reader, "utf8"), context);
-  return { context, window, document, created, sent, sockets,
+  return { context, window, document, created, sent, sockets, onWindow,
     connect: () => sockets.at(-1).handlers.connect() };
 }
 
@@ -281,6 +281,32 @@ test("a profile whose mode is not known is said to choose it, and no mode is sen
   assert.deepEqual(posts(), [{ port: "COM7", profile_id: "ESP32 Marauder", variant: "", board: SHOWN }]);
 });
 
+test("the older Flash page names the mode of a profile the browser brought back", async () => {
+  const { page, byId, profile } = olderFlashPage({ mode: "app" });
+  const select = byId["profile-select"];
+  // The browser fills the form in again before it shows the page, with no change event.
+  for (const mode of ["app", "full"]) {
+    profile.dataset.mode = mode;
+    await page.onWindow.fire("pageshow");
+    assert.equal(byId["mode-hint"].textContent, WORDS[mode]);
+  }
+  select.value = "";
+  await page.onWindow.fire("pageshow");
+  assert.equal(byId["mode-hint"].textContent, "");
+});
+
+for (const [before, mode] of [["app", "full"], ["full", "app"]]) {
+  test("the mode shown is the mode sent when the profile changed unseen to one of " + mode, async () => {
+    const { page, byId, profile, asked, posts } = olderFlashPage({ mode: before });
+    await page.onWindow.fire("pageshow");
+    profile.dataset.mode = mode;
+    await byId["btn-flash"].fire("click");
+    assert.deepEqual(asked, []);
+    assert.equal(byId["mode-hint"].textContent, WORDS[mode]);
+    assert.deepEqual(posts().map(body => body.mode), [mode]);
+  });
+}
+
 test("the older Flash page names the profile's mode under the profile", async () => {
   const { byId, profile } = olderFlashPage({ mode: "full" });
   const select = byId["profile-select"];
@@ -297,16 +323,20 @@ test("the older Flash page names the profile's mode under the profile", async ()
 
 for (const [name, select, shown, mode] of [
   ["the profile's own", { value: "", dataset: { mode: "app" } }, "app, the profile's mode", "app"],
+  ["the profile's own, full", { value: "", dataset: { mode: "full" } }, "full, the profile's mode", "full"],
   ["the person's choice", { value: "full", dataset: { mode: "app" } }, "full", "full"],
+  ["the person's choice of app", { value: "app", dataset: { mode: "full" } }, "app", "app"],
   ["no mode control", null, "profile mode", undefined],
 ]) {
   test("the queue names and sends the mode set at Add: " + name, async () => {
     const { page, parts, posts } = queuePage(() => new Promise(() => {}), select);
     const asked = [];
+    const other = mode === "app" ? "full" : "app";
     page.window.confirm = text => { asked.push(text); return true; };
     await parts["#fw-queue-add"].fire("click");
     const listed = parts["#fw-queue-jobs"].children.at(-1).children[0].textContent;
-    if (select) Object.assign(select, { value: "", dataset: { mode: select.dataset.mode === "app" ? "full" : "app" } });
+    // The person then sets the row to the other mode, for a later job.
+    if (select) Object.assign(select, { value: other, dataset: { mode: other } });
     await parts["#fw-queue-run"].fire("click");
     assert.equal(listed, "COM7 · Marauder · " + shown + " · Ready");
     assert.equal(asked.length, 1);

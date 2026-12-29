@@ -530,11 +530,18 @@ for (const [value, own, words, mode] of [
   ['', 'full', 'The profile chooses Full. ' + MODE_WORDS.full, 'full'],
   ['', 'app', 'The profile chooses App only. ' + MODE_WORDS.app, 'app'],
   ['app', 'full', MODE_WORDS.app, 'app'],
+  ['full', 'app', MODE_WORDS.full, 'full'],
   [undefined, undefined, MODE_WORDS[''], undefined]]) {
   test(`the question names the mode that is sent: chosen ${value}, the profile's ${own}`, async () => {
-    const p = page({}, undefined, own ? [modeControl(value, own).select] : []);
+    const select = own && modeControl(value, own).select;
+    const p = page({}, undefined, own ? [select] : []);
     const asked = [];
-    p.context.window.confirm = text => { asked.push(text); return true; };
+    p.context.window.confirm = text => {
+      asked.push(text);
+      // The mode control changes while the person reads the question.
+      if (select) select.value = select.dataset.mode = mode === 'app' ? 'full' : 'app';
+      return true;
+    };
     p.button.fire('click');
     await settle();
     assert.equal(asked.length, 1);
