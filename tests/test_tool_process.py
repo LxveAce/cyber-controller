@@ -83,7 +83,7 @@ def test_command_echo_keeps_its_origin_after_paths_are_shortened():
     lines = []
     code = tool_process.run(
         [sys.executable, "-c", "print('Hash of data verified.')"], lines.append,
-        echo="Wrote 7 bytes at 0x1000 in 0.1 seconds.", name=PYTHON, silence=10)
+        echo="Wrote 7 bytes at 0x1000 in 0.1 seconds.", name=PYTHON, silence=HANG)
     assert code == 0
     assert isinstance(lines[0], tool_process.CommandEcho)
     regions = flash_core.WrittenRegions()
@@ -201,7 +201,7 @@ def bounded():
     """
     lines: list = []
 
-    def call(function, within: float = 120.0):
+    def call(function, within: float = HANG):
         result: dict = {}
 
         def target():
@@ -359,7 +359,7 @@ def test_a_windows_tool_is_assigned_before_it_is_resumed(monkeypatch):
     monkeypatch.setattr(tool_process, "_resume_process", resume, raising=False)
     lines = []
     assert tool_process.run(tool("print('ready')"), lines.append, echo="$ tool",
-                            name="tool", silence=10) == 0
+                            name="tool", silence=HANG) == 0
     assert [step[0] for step in order] == ["start", "assign", "resume"]
     assert order[0][1] & 0x4
     assert "ready" in lines
@@ -373,7 +373,7 @@ def test_failed_windows_admission_reports_no_tool_output(monkeypatch):
     monkeypatch.setattr(tool_process, "_job_holding", refused)
     lines = []
     code = tool_process.run(tool("print('ready')"), lines.append, echo="$ tool",
-                            name="tool", silence=10)
+                            name="tool", silence=HANG)
     assert code is tool_process.NOT_STARTED
     assert "ready" not in lines
 
@@ -383,7 +383,7 @@ def test_failed_windows_resume_reaps_the_suspended_tool(monkeypatch):
     monkeypatch.setattr(tool_process._ntdll, "NtResumeProcess", lambda handle: 8)
     lines = []
     code = tool_process.run(tool("print('ready')"), lines.append, echo="$ tool",
-                            name="tool", silence=10)
+                            name="tool", silence=HANG)
     assert code is tool_process.NOT_STARTED
     assert "ready" not in lines
 
@@ -411,7 +411,7 @@ def test_delayed_windows_admission_contains_the_first_child_on_cancel(monkeypatc
     def work():
         with tool_process.for_work(stop):
             result["code"] = tool_process.run(starts_a_child(SLEEPS), record,
-                                              echo="$ tool", name=PYTHON, silence=10)
+                                              echo="$ tool", name=PYTHON, silence=HANG)
 
     thread = threading.Thread(target=work, daemon=True)
     thread.start()
