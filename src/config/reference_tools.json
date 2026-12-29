@@ -1050,8 +1050,8 @@
       "does": "A mesh stack and its radio firmware.",
       "area": "lora",
       "url": "https://github.com/markqvist/Reticulum",
-      "licence": "Reticulum License, RNode GPL-3.0",
-      "licence_from": "LICENSE",
+      "licence": "Reticulum License, RNode GPL-3.0+",
+      "licence_from": "LICENSE of each and the file headers of RNode",
       "licence_url": "https://raw.githubusercontent.com/markqvist/Reticulum/master/LICENSE",
       "licence_read": true,
       "use": [
@@ -1061,7 +1061,7 @@
       "bundled": false,
       "priority": 3,
       "note": null,
-      "limit": "Its licence forbids use in any system that has among its functions the ability to purposefully harm people, and any use, direct or indirect, in making a training dataset for artificial intelligence. Only run it or match it, and take no code from it."
+      "limit": "Reticulum's licence forbids use in any system whose functions include the ability to purposefully harm people. It also forbids any use, direct or indirect, in creating a training dataset for artificial intelligence, machine learning or language models, and any use that contributes to the training or development of such a model or algorithm. RNode has separate terms, the GPL, without these limits. Only run or match either one, and take no code from it."
     },
     {
       "name": "esptool",
