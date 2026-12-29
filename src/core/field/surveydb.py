@@ -330,8 +330,8 @@ class _Drive:
         first, given = self._head(stream) + 1, len(rows)
         fitting: list[ReadyRow] = []
         for row in rows:
-            if row.fits(first + len(fitting)):
-                fitting.append(row)
+            if row.fits(number := first + len(fitting)):
+                fitting.append(survey_rows.under(entry, row, number))
         rows = fitting
         self._connection.executemany(
             f"INSERT INTO event (session, stream, ord, part, key, {_PLACED}, body, heard)"
@@ -378,7 +378,9 @@ class _Drive:
             "SELECT idx FROM part WHERE session = ? AND state = 'active' ORDER BY idx",
             (self.n,))]
 
-    def write_part(self, ready: survey_rows.ReadyPart) -> int:
+    def write_part(self, ready: survey_rows.ReadyPart, ended: bool) -> int:
+        """Write a part of this drive, and close it where the save does or the drive has ended.
+        Gives how many of its rows were not kept."""
         part, open = ready.part, self.open_parts()
         if part.index not in open:
             self._open_part(part, open)
@@ -388,16 +390,16 @@ class _Drive:
         self._connection.executemany(
             "DELETE FROM candidate WHERE session = ? AND stream = ? AND part = ? AND key = ?"
             " AND slot = ?", [(*held, key, slot) for key, slot in ready.gone])
+        if closes := part.closes or ("complete" if ended else None):
+            return lost + self.close_part(part.index, closes, ready.choices)
+        choices = [one for one in ready.choices if one[1].can_wait()]
         self._connection.executemany(
             f"INSERT INTO candidate (session, stream, part, key, slot, rank, {_PLACED}, body,"
             " heard) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
             f" ON CONFLICT (session, stream, part, key, slot) DO UPDATE SET {_REPLACED}",
             ((*held, choice.key, choice.slot, survey_rows.rank_of(row.given),
               *row.columns[1:], survey_rows.choice_line(row), row.heard)
-             for choice, row in ready.choices))
-        if part.closes:
-            self.close_part(part.index, part.closes)
-            return lost
+             for choice, row in choices))
         self._connection.execute(
             "UPDATE part SET (rows, bytes) = (SELECT count(*), coalesce(sum(size), 0) FROM ("
             "SELECT length(CAST(body AS BLOB)) + 1 AS size FROM event"
@@ -405,7 +407,7 @@ class _Drive:
             " SELECT length(CAST(body AS BLOB)) + 1 FROM candidate"
             " WHERE session = ?1 AND stream = ?2 AND part = ?3))"
             " WHERE session = ?1 AND idx = ?3", held)
-        return lost
+        return lost + len(ready.choices) - len(choices)
 
     def _open_part(self, part: survey_rows.PartWrite, open: list[int]) -> None:
         next_part, = self._connection.execute(
@@ -421,27 +423,53 @@ class _Drive:
         self._connection.execute("UPDATE session SET next_part = ? WHERE n = ?",
                                  (part.index + 1, self.n))
 
-    def close_part(self, index: int, state: str) -> None:
-        """Keep the part's choices for good, in the order they were heard, and count it."""
+    def close_part(self, index: int, state: str,
+                   choices: Sequence[tuple[survey_rows.Choice, ReadyRow]] = ()) -> int:
+        """Keep the part's choices for good, in the order they were heard, and count it. A choice
+        made in this save with no room for its number leaves its slot as it was. Gives how many
+        were not kept."""
         entry = survey_rows.selecting()
         held = (self.n, self._stream(entry), index)
-        choices = self._connection.execute(
-            "SELECT CAST(body AS BLOB), heard FROM candidate"
-            " WHERE session = ? AND stream = ? AND part = ? ORDER BY at, rank, key, slot",
-            held).fetchall()
-        self.settle(entry, [survey_rows.sealed(entry, *choice) for choice in choices], index)
+        made = [(choice.key, choice.slot, row.columns.at, survey_rows.rank_of(row.given), row)
+                for choice, row in choices]
+        slots: dict[tuple[str, int], list] = {}
+        for key, slot, at, rank, row in [
+                (*order, survey_rows.sealed(entry, body, heard))
+                for *order, body, heard in self._connection.execute(
+                    "SELECT key, slot, at, rank, CAST(body AS BLOB), heard FROM candidate"
+                    " WHERE session = ? AND stream = ? AND part = ?", held)] + made:
+            # The database holds no number past 64 bits, and the line has it whole.
+            arrival = row.given if type(row.given) is int else rank
+            slots.setdefault((key, slot), []).append(((at, arrival, key, slot), row))
+        first, lost, again = self._head(held[1]) + 1, 0, True
+        while again:
+            again, rows = False, []
+            for kept in sorted(filter(None, slots.values()), key=lambda kept: kept[-1][0]):
+                if kept[-1][1].fits(first + len(rows)):
+                    rows.append(kept[-1][1])
+                    continue
+                kept.pop()
+                lost += 1
+                # What the slot held before has a place of its own in the order.
+                if again := bool(kept):
+                    break
+        self.settle(entry, rows, index)
         self._connection.execute(
             "DELETE FROM candidate WHERE session = ? AND stream = ? AND part = ?", held)
         self._connection.execute(
             "UPDATE part SET state = ?, rows = ?, bytes = ?, sha256 = ?"
             " WHERE session = ? AND idx = ?",
             (state, *_measured(self._connection, *held), self.n, index))
+        return lost
+
+    def has_ended(self) -> bool:
+        state, = self._connection.execute(
+            "SELECT state FROM session WHERE n = ?", (self.n,)).fetchone()
+        return state not in _RECORDING
 
     def close_unless_recording(self) -> None:
         """A drive that has ended keeps no choice that could still be replaced."""
-        state, = self._connection.execute(
-            "SELECT state FROM session WHERE n = ?", (self.n,)).fetchone()
-        if state not in _RECORDING:
+        if self.has_ended():
             for index in self.open_parts():
                 self.close_part(index, "complete")
 
@@ -949,7 +977,9 @@ class Survey:
         values = {name: value for name, value in values.items() if value is not None}
         if batch.state is not None:
             values.update(state=batch.state, stopped_at=batch.stopped_at)
-        lost = ready.lost + sum([drive.write_part(part) for part in ready.parts])
+        ended = drive.has_ended() if batch.state is None else batch.state not in _RECORDING
+        lost = ready.lost + sum([
+            drive.write_part(part, ended and part is ready.parts[-1]) for part in ready.parts])
         lost += sum([drive.settle(stream, rows) for stream, rows in ready.rows])
         if batch.token is not None:
             values["last_batch"] = f"{lost} {batch.token}"

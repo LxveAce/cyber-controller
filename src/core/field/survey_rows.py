@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal, NamedTuple
 
 from src.core.field import streams
@@ -85,8 +85,30 @@ class Columns(NamedTuple):
     cell: int | None = None
 
 
+class _Unnumbered(Mapping):
+    """A row before it has its number. ``read`` tells that a declaration asked for the number, or
+    for more than a mapping can say."""
+
+    def __init__(self, row: dict, number: str):
+        self._row, self._number, self.read = row, number, False
+
+    def __getitem__(self, name):
+        self.read |= name == self._number
+        return self._row[name]
+
+    def __iter__(self):
+        return iter(self._row)
+
+    def __len__(self):
+        return len(self._row)
+
+    def __repr__(self):
+        return repr(dict(self))
+
+
 class ReadyRow(NamedTuple):
-    """A row ready to be written. ``tail`` is None where the line carries no row number."""
+    """A row ready to be written. ``tail`` is None where the line carries no row number, and
+    ``by_number`` tells that its columns are made from that number."""
 
     head: str
     tail: str | None = None
@@ -94,6 +116,7 @@ class ReadyRow(NamedTuple):
     columns: Columns = Columns()
     latest: tuple[tuple[Table, Columns], ...] = ()
     heard: str | None = None
+    by_number: bool = False
 
     def line(self, number: object) -> str:
         return self.head if self.tail is None else f"{self.head}{number}{self.tail}"
@@ -101,6 +124,11 @@ class ReadyRow(NamedTuple):
     def fits(self, number: object) -> bool:
         """Whether the line may be that long. One with no number was measured when it was made."""
         return self.tail is None or len(self.line(number).encode()) <= MAX_BODY
+
+    def can_wait(self) -> bool:
+        """Whether the line has room for the number it arrived with, which it carries until its
+        part closes, and for any it may get then."""
+        return self.fits(_json(self.given)) and self.fits(_LAST_NUMBER)
 
 
 class ReadyPart(NamedTuple):
@@ -160,17 +188,15 @@ def _asked(ask: Callable, value: object) -> object:
         return ask(value)
     except Exception:
         # A declaration is another module's code, and what it cannot say is an empty column.
+        if isinstance(value, _Unnumbered):
+            value.read = True
         return None
 
 
-def columns_of(entry: Stream | Table, row: dict, number: int | None = None) -> Columns:
+def columns_of(entry: Stream | Table, row: Mapping, number: int | None = None) -> Columns:
     """The columns a declaration gives for a line that was read back. A row without a key stands
     under its own number in a table of a stream's last rows, and takes the one place such rows
-    share in any other. No declaration is shown the number a row is given, which is not known
-    until the row is written."""
-    numbered = entry if isinstance(entry, Stream) else entry.of
-    if numbered is not None and numbered.numbered in row:
-        row = {name: value for name, value in row.items() if name != numbered.numbered}
+    share in any other."""
     key = _asked(entry.key, row)
     if isinstance(entry, Table):
         key = _state_key(key)
@@ -185,7 +211,7 @@ def columns_of(entry: Stream | Table, row: dict, number: int | None = None) -> C
     at = _asked(epoch, time)
     place = _asked(entry.place, row)
     # The map draws no marker whose time is there and wrong.
-    if isinstance(place, dict) and (time is None or at is not None):
+    if isinstance(place, Mapping) and (time is None or at is not None):
         lat, lon = _asked(latitude, place.get("lat")), _asked(longitude, place.get("lon"))
         if lat is not None and lon is not None:
             my = lonlat_to_tile_frac(lat, lon, 0)[1]
@@ -219,8 +245,7 @@ def _around(row: dict, number: str, ascii: bool) -> tuple[str, str]:
             after if after == "}" else f",{after}")
 
 
-def _encoded(entry: Stream | Table, record: Record | dict,
-             choice: bool = False) -> tuple[ReadyRow, dict]:
+def _encoded(entry: Stream | Table, record: Record | dict) -> tuple[ReadyRow, dict]:
     """The line of a row, and the row as that line reads under the number 1. Raises where it
     cannot be a line."""
     row = record.to_json() if isinstance(record, Record) else record
@@ -229,23 +254,31 @@ def _encoded(entry: Stream | Table, record: Record | dict,
     ascii = isinstance(entry, Stream) and entry.ascii
     number = entry.numbered if isinstance(entry, Stream) else None
     if number is None:
-        kept, numbers = ReadyRow(_json(row, ascii)), (1,)
+        kept = ReadyRow(_json(row, ascii))
     else:
         kept = ReadyRow(*_around(row, number, ascii), row.get(number))
-        given = _json(kept.given, ascii)
-        given.encode()
-        # A choice is numbered when its part closes, and any number must fit it then.
-        numbers = (given, _LAST_NUMBER) if choice else (1,)
-    if any(len(kept.line(number).encode()) > MAX_BODY for number in numbers):
+        _json(kept.given).encode()
+    if len(kept.line(1).encode()) > MAX_BODY:
         raise ValueError("a row is too long")
     return kept, json.loads(kept.line(1))
 
 
-def kept_of(entry: Stream | Table, record: Record | dict, heard: Record | None = None, *,
-            choice: bool = False) -> ReadyRow | None:
+def _placed(entry: Stream | Table, kept: ReadyRow, row: Mapping) -> ReadyRow:
+    latest = latest_tables(entry) if isinstance(entry, Stream) else ()
+    return kept._replace(columns=columns_of(entry, row),
+                         latest=tuple((table, columns_of(table, row)) for table in latest))
+
+
+def under(entry: Stream | Table, kept: ReadyRow, number: object) -> ReadyRow:
+    """The row with the columns it has under this number."""
+    return _placed(entry, kept, json.loads(kept.line(number))) if kept.by_number else kept
+
+
+def kept_of(entry: Stream | Table, record: Record | dict, heard: Record | None = None,
+            ) -> ReadyRow | None:
     """The row ready to be written, or None where it cannot be a line."""
     try:
-        kept, row = _encoded(entry, record, choice)
+        kept, row = _encoded(entry, record)
         words = None
         if heard is not None:
             _, sample = _encoded(entry, heard)
@@ -255,11 +288,12 @@ def kept_of(entry: Stream | Table, record: Record | dict, heard: Record | None =
     except Exception:
         # One row that cannot be written costs that row alone. The caller counts it.
         return None
-    latest = latest_tables(entry) if isinstance(entry, Stream) else ()
-    return kept._replace(
-        columns=columns_of(entry, row),
-        latest=tuple((table, columns_of(table, row)) for table in latest),
-        heard=_json(words, entry.ascii) if words else None)
+    kept = kept._replace(heard=_json(words, entry.ascii) if words else None)
+    if kept.tail is None:
+        return _placed(entry, kept, row)
+    seen = _Unnumbered(row, entry.numbered)
+    kept = _placed(entry, kept, seen)._replace(by_number=seen.read)
+    return under(entry, kept, _json(kept.given))
 
 
 def sealed(stream: Stream, line: bytes, heard: str | None) -> ReadyRow:
@@ -329,13 +363,28 @@ def _ready_part(stream: Stream, part: PartWrite) -> tuple[ReadyPart, int]:
     _checked_rows(stream, [choice.heard for choice in part.kept if choice.heard is not None])
     rows = ready_rows(stream, part.rows)
     choices = [(choice, kept) for choice in part.kept if is_text(choice.key)
-               and (kept := kept_of(stream, choice.record, choice.heard, choice=True))
-               is not None]
+               and (kept := kept_of(stream, choice.record, choice.heard)) is not None]
     lost = len(part.rows) - len(rows) + len(part.kept) - len(choices)
     # Without a time a choice has no place in the order a part closes in.
     rows += [kept for _, kept in choices if kept.columns.at is None]
     choices = [(choice, kept) for choice, kept in choices if kept.columns.at is not None]
     return ReadyPart(part, rows, choices, [end for end in part.gone if is_text(end[0])]), lost
+
+
+def _joined(parts: Sequence[ReadyPart]) -> list[ReadyPart]:
+    """The writes of one part as one write, up to the one that closes it. Whether a choice must
+    wait is known only from the last of them."""
+    found: list[ReadyPart] = []
+    for new in parts:
+        last = found[-1] if found else None
+        if last is None or last.part.index != new.part.index or last.part.closes:
+            found.append(new)
+            continue
+        gone = set(new.gone)
+        kept = [one for one in last.choices if (one[0].key, one[0].slot) not in gone]
+        found[-1] = ReadyPart(replace(last.part, closes=new.part.closes), last.rows + new.rows,
+                              kept + new.choices, last.gone + new.gone)
+    return found
 
 
 def ready_rows(entry: Stream | Table, rows: Sequence[Record | dict]) -> list[ReadyRow]:
@@ -354,6 +403,9 @@ def ready(batch: Batch) -> Ready:
     """Make every line of a batch. Raises for what is the caller's fault."""
     if batch.taken_at is not None:
         epoch(batch.taken_at)
+    # One that reads back as another value would let a batch sent again be written twice.
+    if batch.token is not None and not is_text(batch.token):
+        raise ValueError("a token is text")
     for stream in batch.rows:
         check_stream(stream)
     for table in (*batch.tables, *batch.dropped):
@@ -365,4 +417,4 @@ def ready(batch: Batch) -> Ready:
     lost = sum(count for _, count in made)
     for given, kept in ((batch.rows, rows), (batch.tables, tables)):
         lost += sum(map(len, given.values())) - sum(len(some) for _, some in kept)
-    return Ready([part for part, _ in made], rows, tables, dropped, lost)
+    return Ready(_joined([part for part, _ in made]), rows, tables, dropped, lost)

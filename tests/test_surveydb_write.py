@@ -660,6 +660,28 @@ def test_a_stream_and_a_table_declared_later_need_no_other_change(folder, words)
         assert survey.check(id) == ()
 
 
+def test_columns_made_from_a_row_number_follow_the_number(folder, monkeypatch):
+    counted = Stream("counted", None, numbered="n", at=lambda row: row["n"])
+    latest = Table("latest_counted", None, key=lambda row: str(row.get("n")), of=counted)
+    chosen = replace(OBSERVATIONS, at=lambda row: row["seq"])
+    entries = (chosen, *streams.declared()[1:], counted, latest)
+    monkeypatch.setattr(streams, "declared", lambda: entries)
+    with closing(open_survey(folder, app_version="2.1.0")) as survey:
+        id = make(survey).id
+        survey.flush(Batch(id, None, rows={counted: [{}, {"n": 9}]}, parts=[
+            PartWrite(1, created_at=1.0, rows=[ap(1, seq=70)], kept=[
+                pick(2, seq=80), pick(3, seq=60)])]))
+        assert survey.append(id, counted, [{"n": 1}]) == 1
+        assert ask(folder, "SELECT at FROM candidate ORDER BY at") == [(60.0,), (80.0,)]
+        nothing_differs(survey)
+        survey.flush(Batch(id, None, state="stopped"))
+        assert list(survey.rows(id, latest)) == [{"n": 1}, {"n": 2}, {"n": 3}]
+        assert ask(folder, "SELECT ord, at FROM event ORDER BY stream, ord") == [
+            (1, 1.0), (2, 2.0), (3, 3.0)] * 2
+        assert [row["address"][-1] for row in survey.rows(id, chosen)] == list("132")
+        nothing_differs(survey)
+
+
 def test_each_row_has_its_own_fate(folder, survey, drive, caplog):
     refused, impossible = "a\0b", [ap(9, name="\ud800"), ap(9, rssi=float("nan")),
                                    ap(9, name="x" * survey_rows.MAX_BODY), ap(9, rssi=b"x")]
@@ -712,11 +734,144 @@ def test_a_choice_of_a_large_arrival_number_comes_after_a_small_one(survey, driv
     assert [row["address"][-1] for row in survey.rows(drive.id, OBSERVATIONS)] == list("321")
 
 
+def ended(folder, how, id, survey):
+    """The part closed by a save, by the drive's end, or by the next opening."""
+    if how == "opening":
+        survey.close()
+        return open_survey(folder, app_version="2.1.0")
+    survey.flush(Batch(id, None, parts=[PartWrite(1, closes="complete")]) if how == "part"
+                 else Batch(id, None, state="stopped"))
+    return survey
+
+
+@pytest.mark.parametrize("how", ["part", "drive", "opening", "one save"])
+def test_choices_of_one_time_are_kept_in_the_order_of_their_numbers(folder, journal, how):
+    picks = [pick(7, seq=2**63), pick(1, seq=2**63), pick(2, seq=2**63 - 1), pick(3, seq=1),
+             pick(4, seq=-2**63), pick(5, seq=-2**64), pick(6, seq=2**70), pick(8, seq=1, at=99.0),
+             pick(9, seq=True)]
+    survey = open_survey(folder, app_version="2.1.0")
+    id = make(survey).id
+    survey.flush(Batch(id, None, parts=[PartWrite(
+        1, created_at=1.0, kept=picks, closes="complete" if how == "one save" else None)]))
+    if how != "one save":
+        survey = ended(folder, how, id, survey)
+    with closing(survey):
+        assert [row["address"][-1] for row in survey.rows(id, OBSERVATIONS)] == list("854932176")
+
+
+def test_a_spoiled_choice_keeps_its_place_among_those_of_one_time(folder):
+    survey = open_survey(folder, app_version="2.1.0")
+    id = make(survey).id
+    survey.flush(Batch(id, None, parts=[PartWrite(1, created_at=1.0, kept=[
+        pick(3, seq=1), pick(2, seq=2), pick(1, seq=3)])]))
+    with closing(raw(folder)) as db:
+        db.execute("UPDATE candidate SET body = '{' WHERE rank = 2")
+    with closing(ended(folder, "opening", id, survey)) as survey:
+        texts = [line.text for line in survey.lines(id, OBSERVATIONS)]
+        assert texts[1] == "{" and [json.loads(texts[n])["address"][-1] for n in (0, 2)] == [
+            "3", "1"]
+        assert len(survey.check(id)) == 1
+    with closing(raw(folder)) as db:
+        db.execute("PRAGMA foreign_keys = OFF")
+        for table in ("event", "part", "head", "session"):
+            for name, in db.execute("SELECT name FROM sqlite_master WHERE type = 'trigger'"
+                                    " AND tbl_name = ?", (table,)).fetchall():
+                db.execute(f"DROP TRIGGER {name}")
+            db.execute(f"DELETE FROM {table}")
+
+
+def filled(n=1, **values):
+    """The name that makes a sighting's line as long as a line may be under a one-digit number."""
+    empty = ap(n, name="", **values).to_json()
+    line = json.dumps(empty, ensure_ascii=False, separators=(",", ":"))
+    return "x" * (survey_rows.MAX_BODY - len(line.encode()))
+
+
+@pytest.mark.parametrize("how", ["no time", "part", "drive", "ended drive", "waits"])
+def test_a_choice_kept_for_good_at_once_may_be_as_long_as_any_row(folder, survey, journal, how):
+    values = dict(at="late") if how == "no time" else {}
+    id = make(survey).id
+    if how == "ended drive":
+        survey.flush(Batch(id, None, state="stopped"))
+    whole = pick(1, name=filled(**values), **values)
+    batch = Batch(
+        id, "t", state="stopped" if how == "drive" else None,
+        parts=[PartWrite(1, created_at=1.0, kept=[whole],
+                         closes="complete" if how == "part" else None)])
+    answer = survey.flush(batch)
+    lost = int(how == "waits")
+    assert (answer.lost, answer.heads.get("observations", 0)) == (lost, 1 - lost)
+    assert survey.flush(batch) == replace(answer, repeated=True)
+    assert [len(line.text.encode()) for line in survey.lines(id, OBSERVATIONS)] == [
+        survey_rows.MAX_BODY] * (1 - lost)
+    assert ask(folder, "SELECT 1 FROM candidate") == []
+
+
+@pytest.mark.parametrize("ends", [dict(closes="complete"), dict(state="stopped")])
+def test_a_choice_with_no_room_for_its_number_leaves_its_place_as_it_was(
+        folder, survey, drive, ends):
+    survey.flush(Batch(drive.id, None, parts=[PartWrite(1, created_at=1.0, kept=[
+        pick(1, at=1.0, seq=1), pick(2, at=2.0, seq=2), pick(3, at=30.0, seq=3)])]))
+    batch = Batch(drive.id, "t", state=ends.get("state"), parts=[PartWrite(
+        1, closes=ends.get("closes"), rows=[ap(n) for n in range(20, 26)], kept=[
+            # The ninth and the tenth row, until the second is back in its place before them.
+            pick(1, at=8.0, seq=4), pick(4, at=9.0, seq=5, name=filled(4, at=9.0)),
+            pick(2, at=10.0, seq=6, name=filled(2, at=10.0)), pick(5, at=11.0, seq=7, name=filled(5, at=11.0)),
+            pick(3, at=0.5, seq=8), pick(3, at=0.75, seq=9, name=filled(3, at=0.75) + "x")])],
+        rows={OBSERVATIONS: [ap(30)]})
+    answer = survey.flush(batch)
+    kept = [(row["seq"], row["address"][-2:], row["heard_at"])
+            for row in survey.rows(drive.id, OBSERVATIONS)][6:]
+    assert kept == [(7, "03", 0.5), (8, "02", 2.0), (9, "01", 8.0), (10, "1E", 100.0)]
+    assert (answer.lost, answer.heads) == (4, {"observations": 10})
+    assert survey.flush(batch) == replace(answer, repeated=True)
+
+
+@pytest.mark.parametrize("ends", [dict(closes="incomplete"), dict(state="stopped"), {}])
+def test_one_save_may_write_a_part_more_than_once(folder, survey, drive, ends):
+    closes = ends.get("closes")
+    survey.flush(Batch(drive.id, None, parts=[PartWrite(1, created_at=1.0, kept=[
+        pick(5, at=5.0), pick(6, at=6.0)])]))
+    answer = survey.flush(Batch(drive.id, "t", state=ends.get("state"), parts=[
+        PartWrite(1, kept=[pick(1, at=1.0, name=filled(1, at=1.0)), pick(2, at=2.0),
+                           pick(3, at=3.0)], gone=[(named(5), 0)]),
+        PartWrite(1, rows=[ap(9)] * 8, kept=[pick(3, at=2.5), pick(4, at=4.0)],
+                  gone=[(named(2), 0), (named(6), 0)]),
+        PartWrite(1, kept=[pick(6, at=0.5, name=filled(6, at=0.5) + "x")], closes=closes)]))
+    assert answer.lost == (1 if ends else 2)
+    kept = [(row["address"][-1], row["heard_at"]) for row in survey.rows(drive.id, OBSERVATIONS)]
+    choices = [("1", 1.0), ("3", 2.5), ("4", 4.0)]
+    assert kept == [("9", 100.0)] * 8 + (choices if ends else [])
+    assert ask(folder, "SELECT at FROM candidate ORDER BY at") == ([] if ends else [(2.5,), (4.0,)])
+    assert [part.state for part in answer.session.parts] == [
+        closes or ("complete" if ends else "active")]
+
+
+def test_the_drives_end_closes_no_part_for_the_next(folder, survey, drive):
+    before = dump(folder)
+    for parts in ([PartWrite(1, created_at=1.0), PartWrite(2, created_at=1.0)],
+                  [PartWrite(1, created_at=1.0, closes="complete"), PartWrite(1)]):
+        with pytest.raises(ValueError):
+            survey.flush(Batch(drive.id, None, state="stopped", parts=parts))
+        assert dump(folder) == before
+
+
+def test_a_choice_with_no_room_for_its_number_takes_none(survey, drive):
+    survey.flush(Batch(drive.id, None, parts=[PartWrite(
+        1, created_at=1.0, rows=[ap(9)] * 8, kept=[pick(1, at=30.0)])]))
+    assert survey.flush(Batch(drive.id, None, parts=[PartWrite(1, closes="complete", kept=[
+        pick(2, at=1.0, name=filled(2, at=1.0)),
+        pick(1, at=2.0, name=filled(1, at=2.0))])])).lost == 1
+    assert [(row["seq"], row["address"][-1], row["heard_at"])
+            for row in survey.rows(drive.id, OBSERVATIONS)][8:] == [(9, "2", 1.0), (10, "1", 30.0)]
+
+
 def test_a_choice_that_cannot_be_kept_leaves_its_place_as_it_was(survey, drive, folder):
     survey.flush(Batch(drive.id, None, parts=[
         PartWrite(1, created_at=1.0, kept=[pick(1, at=5.0)])]))
     before = ask(folder, "SELECT * FROM candidate")
-    for bad in (pick(1, name="\ud800"), pick(1, heard=ap(1, name="\ud800"))):
+    for bad in (pick(1, name="\ud800"), pick(1, heard=ap(1, name="\ud800")),
+                pick(1, seq="\ud800")):
         assert survey.flush(Batch(drive.id, None, parts=[PartWrite(1, kept=[bad])])).lost == 1
         assert ask(folder, "SELECT * FROM candidate") == before
 

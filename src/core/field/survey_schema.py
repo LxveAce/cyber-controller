@@ -32,8 +32,9 @@ STATEMENTS: tuple[str, ...] = (
     )
     """,
     # `manifest` is a JSON object with the keys sources, counts, files and warnings, as
-    # DriveSession.to_json gives them. `last_batch` is the token of the last flush kept, so a
-    # batch sent twice is written once. `saved_at` is empty until rows are first saved.
+    # DriveSession.to_json gives them. `last_batch` holds how many rows of the last flush with a
+    # token were not kept, a space and that token, so a batch sent twice is written once.
+    # `saved_at` is empty until rows are first saved.
     """
     CREATE TABLE session (
         n           INTEGER PRIMARY KEY AUTOINCREMENT,

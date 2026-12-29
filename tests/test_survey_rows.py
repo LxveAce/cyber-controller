@@ -174,12 +174,11 @@ def test_a_line_may_be_as_long_as_the_limit_and_no_longer():
     assert (whole.fits(9), whole.fits(10)) == (True, False)
     assert kept_of(numbered, Words("x" * (room + 1))) is None
 
-    # A choice is numbered when its part closes, and whatever number it gets must fit.
+    # A choice that waits is numbered when its part closes, and whatever number it gets must fit.
     room = MAX_BODY - len(folder_line({"name": "", "n": 2**63 - 1}))
-    assert kept_of(numbered, Words("x" * room), choice=True).fits(2**63 - 1)
-    assert kept_of(numbered, Words("x" * (room + 1)), choice=True) is None
-    assert kept_of(numbered, {"name": "x" * room, "n": 10**30}) is not None
-    assert kept_of(numbered, {"name": "x" * room, "n": 10**30}, choice=True) is None
+    assert kept_of(numbered, Words("x" * room)).can_wait()
+    assert not kept_of(numbered, Words("x" * (room + 1))).can_wait()
+    assert not kept_of(numbered, {"name": "x" * room, "n": 10**30}).can_wait()
 
 
 # Columns.
@@ -204,14 +203,41 @@ def test_a_declaration_that_raises_or_says_nonsense_gives_an_empty_column():
         assert getattr(columns_of(Stream("words", None, **{name: fails}), {}), name, None) is None
 
 
-def test_a_declaration_is_not_shown_the_number_a_row_is_given():
-    entry = Stream("words", None, numbered="n", key=lambda row: str(sorted(row)),
-                   at=lambda row: row["n"])
-    of = Table("last", None, key=lambda row: str(sorted(row)), of=entry)
-    row = {"a": 1, "n": 5}
-    assert columns_of(entry, row) == survey_rows.Columns(key="['a']")
-    assert columns_of(of, row, 5).key == '"[\'a\']"'
-    assert row == {"a": 1, "n": 5}
+READS_THE_NUMBER = {
+    "item": lambda row: str(row["n"]),
+    "get": lambda row: str(row.get("n")),
+    "copy": lambda row: str(dict(row)),
+    "spread": lambda row: str({**row}),
+    "items": lambda row: str(sorted(row.items())),
+    "text": str,
+    "json": json.dumps,
+    "method of a dict": lambda row: str(row.copy()),
+}
+
+
+@pytest.mark.parametrize("name", READS_THE_NUMBER)
+def test_columns_made_from_the_number_are_made_from_the_one_a_row_is_given(monkeypatch, name):
+    reads = READS_THE_NUMBER[name]
+    entry = Stream("words", None, numbered="n", key=reads)
+    of = Table("last", None, key=reads, of=entry)
+    plain = Table("others", None, key=lambda row: row["a"], of=entry)
+    monkeypatch.setattr(streams, "declared", lambda: (entry, of, plain))
+    kept = kept_of(entry, {"a": "b", "n": 5})
+    for number in (5, 3, 12):
+        row = {"a": "b", "n": number}
+        given = survey_rows.under(entry, kept, number)
+        assert given.columns == columns_of(entry, row)
+        assert given.columns.key == reads(row)
+        assert given.latest == ((of, columns_of(of, row, number)),
+                                (plain, columns_of(plain, row, number)))
+    # Until it has a number of its own, the one it arrived with stands.
+    assert kept.columns == survey_rows.under(entry, kept, 5).columns
+
+
+def test_no_declared_stream_makes_its_columns_twice():
+    for name in ("Café", "a\0b"):
+        kept = kept_of(OBSERVATIONS, sighting(name=name))
+        assert survey_rows.under(OBSERVATIONS, kept, 9) is kept
 
 
 def test_a_spoiled_choice_is_kept_even_where_its_line_grew():
@@ -319,6 +345,8 @@ FAULTS = {
     "a part's number": (ValueError, dict(parts=[PartWrite(0)])),
     "a part's time": (ValueError, dict(parts=[PartWrite(1, created_at=-1)])),
     "the batch's time": (ValueError, dict(taken_at=float("nan"))),
+    "a token that is a number": (ValueError, dict(token=5)),
+    "a token that is not UTF-8": (ValueError, dict(token="\ud800")),
 }
 
 
@@ -326,7 +354,7 @@ FAULTS = {
 def test_the_callers_fault_is_raised_and_quotes_no_row(name):
     error, values = FAULTS[name]
     with pytest.raises(error) as raised:
-        survey_rows.ready(Batch("20260101-000000", None, **values))
+        survey_rows.ready(Batch("20260101-000000", **{"token": None, **values}))
     assert "AA:BB" not in str(raised.value) and "Café" not in str(raised.value)
 
 
