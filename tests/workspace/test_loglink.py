@@ -302,9 +302,15 @@ def test_total_deadline_interrupts_a_waiting_socket(device, link_service):
         future = pool.submit(link_service.list_logs, owner, generation, live, pin="123456")
         try:
             assert entered.wait(HANG)
+            request_timer = link_service.timer
             assert link_service.running()
-            with pytest.raises(handheld_logs.LinkError, match="unavailable"):
+            with pytest.raises(handheld_logs.LinkError, match="unavailable") as caught:
                 future.result(timeout=HANG)
+            cause = caught.value
+            while cause.__cause__ is not None:
+                cause = cause.__cause__
+            assert not isinstance(cause, TimeoutError)
+            assert request_timer.interval <= handheld_logs.WAIT
             assert not link_service.links
         finally:
             release.set()
