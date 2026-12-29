@@ -9,7 +9,7 @@ import re
 import sqlite3
 import time
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
 from pathlib import PureWindowsPath
 from typing import Literal, Self, get_args
@@ -256,11 +256,13 @@ def adopt(main: Survey, staging: Survey, manifest: DriveSession,
             raise ValueError("the scratch store is not empty")
         _insert(db, "session", _SESSION, [(
             drive.id, drive.name, drive.origin, drive.state, drive.started_at, drive.stopped_at,
-            drive.row_policy, drive.app_version, _manifest(drive), None, last + 1, None, 0)])
+            drive.row_policy, drive.app_version, _manifest(drive), None, drive.next_index(), None,
+            0)])
         number = _Drive(db, drive.id).n
         _insert(db, "part", f"session, {_PART}", [
             (number, *part.to_json().values()) for part in drive.parts])
-        if _load(db, drive.id) != drive:
+        # The next part's number has a column of its own, which a drive is not read back with.
+        if replace(_load(db, drive.id), next_part=None) != replace(drive, next_part=None):
             raise refused
     return staged
 

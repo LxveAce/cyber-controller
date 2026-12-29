@@ -23,6 +23,7 @@ from src.core.drive.legacy_folder import (
 )
 from src.core.drive.store import SessionStore
 from src.core.field import streams, survey_keep, survey_rows
+from src.core.field.drive import DriveWarning
 from src.core.field.lines import Line
 from src.core.field.observation import Observation
 from src.core.field.source import FileKind
@@ -148,6 +149,19 @@ def projected(folder):
     return recovered_manifest(folder, now=NOW)
 
 
+def unmarked(drive):
+    """The drive without its next part number, which the store keeps in a column of its own."""
+    return replace(drive, next_part=None)
+
+
+def last_part_removed(tmp_path):
+    path = drives.part_removed(tmp_path)
+    store = SessionStore(tmp_path)
+    last = store.load(path.name).parts[-1]
+    store.delete_file(path.name, "parts", last.filename, confirm=True)
+    return path
+
+
 def selector(folder):
     return part_of(replace(folder, manifest=projected(folder)))
 
@@ -238,8 +252,8 @@ def busy_main(main):
 
 @both
 @pytest.mark.parametrize("make_folder", [
-    drives.clean_representative, drives.clean_full, drives.part_removed, drives.crash_after_journal,
-    drives.crash_after_part_file, drives.journal_conflict])
+    drives.clean_representative, drives.clean_full, drives.part_removed, last_part_removed,
+    drives.crash_after_journal, drives.crash_after_part_file, drives.journal_conflict])
 def test_adopt_preserves_the_projected_drive(tmp_path, main, scratch, opener, make_folder):
     folder = read_folder(make_folder(tmp_path / "old"))
     drive, files, store = projected(folder), stamps(folder), scratch()
@@ -248,17 +262,18 @@ def test_adopt_preserves_the_projected_drive(tmp_path, main, scratch, opener, ma
 
     assert (staged.main, staged.store, staged.session, staged.files) == (
         main, store, drive.id, files)
-    assert store.session(drive.id) == drive
+    assert unmarked(store.session(drive.id)) == unmarked(drive)
     if folder.interrupted:
         assert (drive.origin, drive.state) == ("recovered", "incomplete")
         assert len(drive.warnings) == len(folder.manifest.warnings) + 1
     if make_folder is drives.part_removed:
         assert [part.index for part in drive.parts] == [1, 3]
+    if make_folder is last_part_removed:
+        assert ([part.index for part in drive.parts], drive.next_index()) == ([1], 4)
     before = dump(store.folder)
     # A number that was given to a removed part is not given again.
-    last = max(part.index for part in drive.parts) + 1
     assert ask(store.folder, "SELECT next_part, revision, last_batch, saved_at FROM session") == [
-        (last, 0, None, None)]
+        (drive.next_index(), 0, None, None)]
     assert ask(store.folder, "SELECT DISTINCT held, held_counts FROM part") == [(0, None)]
     assert not any(before[table] for table in (
         "head", "event", "state", "candidate", "damaged_line", "removal", "import_receipt"))
@@ -267,10 +282,11 @@ def test_adopt_preserves_the_projected_drive(tmp_path, main, scratch, opener, ma
     assert dump(store.folder) == before
     store.close()
     again = opener(store.folder)
-    assert again.session(drive.id) == drive and dump(again.folder) == before
+    assert unmarked(again.session(drive.id)) == unmarked(drive) and dump(again.folder) == before
 
 
-def test_adopt_refuses_what_the_store_cannot_hold(tmp_path, main, scratch, opener):
+def test_adopt_refuses_what_the_store_cannot_hold(
+        tmp_path, main, scratch, opener, monkeypatch):
     folder = read_folder(drives.part_removed(tmp_path / "old"))
     drive, files, store = projected(folder), stamps(folder), scratch()
     first, third = drive.parts
@@ -290,6 +306,11 @@ def test_adopt_refuses_what_the_store_cannot_hold(tmp_path, main, scratch, opene
     refused("manifest", "session.json", started_at=-1.0)
     refused("manifest", "session.json", name="\ud800")
     refused("manifest", "session.json", counts={"unheard of": 1})
+    with monkeypatch.context() as patch:
+        other = replace(drive, warnings=(DriveWarning("time", "Late.", NOW, False, False),))
+        kept = survey_keep._manifest(other)
+        patch.setattr(survey_keep, "_manifest", lambda drive: kept)
+        refused("manifest", "session.json")
     for same in (main, opener(main.folder)):
         with pytest.raises(ValueError, match="outside the survey"):
             adopt(main, same, drive, files)
@@ -309,7 +330,7 @@ def test_adopt_refuses_what_the_store_cannot_hold(tmp_path, main, scratch, opene
     assert not any(dump(store.folder).values())
     imported = replace(drive, parts=(first, replace(third, index=2**63 - 2)), origin="import")
     assert adopt(main, store, imported, files).session == drive.id
-    assert store.session(drive.id) == imported
+    assert unmarked(store.session(drive.id)) == unmarked(imported)
 
 
 STAMP = FileStamp("session.json", 5, "ab" * 32, (5, -1, 2**64), 0, 0, False)
@@ -645,7 +666,7 @@ def test_a_file_that_was_absent_is_kept_only_for_its_recovered_rows(
 
 @mixed
 @pytest.mark.parametrize("make_folder", [
-    drives.torn_whole, drives.part_removed, drives.board_totals])
+    drives.torn_whole, drives.part_removed, last_part_removed, drives.board_totals])
 def test_an_admitted_drive_answers_as_its_copy_did(
         tmp_path, main, scratch, opener, journals, make_folder):
     others = busy_main(main)
@@ -660,7 +681,9 @@ def test_an_admitted_drive_answers_as_its_copy_did(
 
     drive = admit_from(main, verified)
 
-    assert drive == projected(folder)
+    assert unmarked(drive) == unmarked(projected(folder))
+    assert ask(main.folder, "SELECT next_part FROM session WHERE id = ?", drive.id) == [
+        (projected(folder).next_index(),)]
     for _ in range(2):
         assert reads(main, drive.id) == before
         assert [reads(main, id) for id in others] == untouched
