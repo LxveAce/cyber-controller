@@ -37,7 +37,7 @@ MODES = {
            "promise to preserve settings or user data. A profile requiring an erase is refused.",
     "full": "Full requests the app and boot files where available. It may replace boot files and "
             "erase settings and user data. A missing boot chain is refused, and so is a full "
-            "write to a board that does not report its flash size.",
+            "write of separate files to a board that does not report its flash size.",
 }
 # The labels of the page's Mode choice.
 MODE_NAMES = {"app": "App only", "full": "Full"}
