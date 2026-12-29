@@ -132,6 +132,7 @@ test("with the switch on, Drive names the services and says what an ended drive 
   }
   const ended = invokes.filter(entry => ["drive.finish", "drive.halt"].includes(entry.id));
   assert.deepEqual(ended.map(entry => entry.id), ["drive.finish", "drive.halt"]);
+  assert.equal(ended[0].request.auto, true);
   assert.deepEqual(errors, []);
 });
 

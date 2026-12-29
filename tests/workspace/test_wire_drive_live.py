@@ -21,6 +21,7 @@ from src.core.uploads.ledger import Ledger
 from src.core.uploads.queue import ServiceProvider, UploadQueue
 from src.security import access_gate
 from src.security.macro_storage_owner import storage_fence
+from src.ui.web import gate_api
 from tests.support.gate_home import GateHome
 from tests.test_board_road import BoardInput
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
@@ -114,9 +115,9 @@ def test_passive_observations_stop_save_and_report(workspace):
     assert "private" not in str(status) and "02:00" not in str(status)
     query["cursor"] = status["next_cursor"]
     assert not send("drive.monitor", query).json["result"]["rows"]
-    assert send("drive.finish", {"record": "wrong"}).status_code == 409
+    assert send("drive.finish", {"record": "wrong", "auto": False}).status_code == 409
     assert field.service("drive").state()["active"]
-    saved = send("drive.finish", {"record": record})
+    saved = send("drive.finish", {"record": record, "auto": False})
     assert saved.json["result"]["state"] == "stopped"
     assert not ingestor.feed.handlers()
     summary = send("drive.summary", {"record": record}).json["result"]
@@ -168,7 +169,7 @@ def test_stops_remain_available_after_access_changes(workspace, forwarded, comma
     assert send("drive.preflight", {"board": "USB-A"}, forwarded=forwarded).status_code == 403
     denied = send("drive.begin", {"board": "USB-A", "check": ""}, forwarded=forwarded)
     assert denied.status_code == 403
-    request = {"record": record}
+    request = {"record": record, "auto": True}
     field.load_settings = AUTOMATIC
     if command == "drive.halt":
         request = {}
@@ -204,7 +205,7 @@ def test_the_review_names_the_services_and_a_stop_makes_one_offer(uploading):
     observe(ingestor)
     assert send("drive.monitor", {"record": record, "cursor": 0}).json["result"]["auto"]
     uploads.offer.assert_not_called()
-    ended = send("drive.finish", {"record": record}).json["result"]
+    ended = send("drive.finish", {"record": record, "auto": True}).json["result"]
     assert ended["said"] == "Queued 1 file for WiGLE and Wardrift."
     uploads.offer.assert_called_once()
     assert not uploads.offer.call_args.kwargs["imported"]
@@ -226,6 +227,43 @@ def test_without_a_key_the_review_says_nothing_is_sent(uploading):
     field.load_settings = lambda: {}
     words = send("drive.begin", preflight(send)).json["consequences"]
     assert "Upload on its own" not in words
+
+
+@pytest.mark.parametrize("case", ["operator", "viewer", "page showed it off", "STOP ALL first"])
+def test_only_an_operator_who_saw_the_upload_sends(uploading, tmp_path, monkeypatch, case):
+    send, field, ingestor, _ = uploading
+    provider = Mock(spec=["describe", "eligible", "send"])
+    provider.describe.return_value = {"label": "WiGLE", "configured": True}
+    provider.eligible.return_value = {"eligible": True, "reason": ""}
+    provider.send.return_value = {"ok": False, "state": "rejected", "detail": ""}
+    queue = field._services["uploads"] = UploadQueue(
+        Ledger(tmp_path / "ledger.json"), AUTOMATIC, None, {"wigle": provider})
+    record = start(send)
+    observe(ingestor)
+    drive = field.service("drive")
+    if case == "viewer":
+        monkeypatch.setattr(gate_api, "allows_operator", lambda vault: False)
+    elif case == "STOP ALL first":
+        fetch = field.service
+
+        def service(name):
+            if name == "drive":
+                # The order STOP ALL tells them in, once the request is here.
+                field._order.ask()
+                queue.cancel_all()
+            return fetch(name)
+
+        monkeypatch.setattr(field, "service", service)
+    reply = send("drive.finish", {"record": record, "auto": case != "page showed it off"})
+    assert reply.status_code == 200, reply.json
+    queue.wait_idle(10)
+    assert not drive.state()["active"]
+    assert field.service("drive_store").load(record).state == "stopped"
+    assert provider.send.called is (case == "operator")
+    assert reply.json["result"]["said"] == {
+        "operator": "Queued 1 file for WiGLE.",
+        "STOP ALL first": "STOP ALL came first. Nothing was queued.",
+    }.get(case, "Saved on this computer. Nothing was queued.")
 
 
 @pytest.mark.parametrize("held", ["closed vault", "held fence"])

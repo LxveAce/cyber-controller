@@ -242,7 +242,7 @@ def test_receiver_clocks_loss_recovery_and_report(workspace):
     assert restored["recovery"] and not restored["warnings"]
     assert restored["total"] == 3 and len(restored["rows"]) == 2
     assert restored["counts"]["unplaced"] == 1 and restored["counts"]["placed"] == 2
-    assert send("drive.finish", {"record": record}).status_code == 200
+    assert send("drive.finish", {"record": record, "auto": False}).status_code == 200
     assert send("drive.summary", {"record": record}).json["result"]["rows"] == 3
     rows = replay.store.read(record, "observations", 0, 10).rows
     assert [row["lat"] is None for row in rows] == [False, True, False]
@@ -257,7 +257,7 @@ def test_live_eviction_is_not_recording_loss(workspace):
     assert view["evicted"] == 3 and view["counts"]["dropped"] == 0
     assert view["total"] == view["counts"]["unplaced"] == 2003
     assert len(view["rows"]) == 24 and view["rows"][0]["seq"] == 2003
-    assert send("drive.finish", {"record": record}).status_code == 200
+    assert send("drive.finish", {"record": record, "auto": False}).status_code == 200
     assert send("drive.summary", {"record": record}).json["result"]["rows"] == 2003
 
 

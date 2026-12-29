@@ -35,7 +35,7 @@
       "dangerClass": ["STOP"], "qualifiers": [],
       "prerequisites": [],
       "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["grid"], "handler": "drive.finish", "requestSchema": {"record":"string"},
+      "context": ["grid"], "handler": "drive.finish", "requestSchema": {"record":"string","auto":"boolean"},
       "confirmation": "none", "outputs": [{"type":"drive","redact":[]}]
     },
     {

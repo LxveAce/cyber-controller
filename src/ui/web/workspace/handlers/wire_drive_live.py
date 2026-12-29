@@ -11,6 +11,9 @@ from src.core.redaction import Known, redact
 from src.core.uploads import queue
 from src.ui.web import gate_api
 
+#: An admission that no queue takes: the drive ends and is saved, and nothing is queued.
+NOT_SENT = object(), 0
+
 
 def _draft(board):
     return {"sources": ["boards"], "boards": {"ports": [board]}}
@@ -128,13 +131,21 @@ def bind(services):
         if record not in call.document.objects:
             abort(409, "Choose the running drive.")
         recorder = drive()
+        uploads = getattr(recorder._uploads, "queue", None)
+        # STOP ALL tells the app first and the queue second. Read here the other way round, one
+        # that comes between the two reads still changes the count the queue checks.
+        count = uploads.admit() if uploads is not None else 0
+        wanted = call.request["auto"] and call.access.role == "operator"
+        admission = (uploads, count) if wanted and not call.stopped() else NOT_SENT
         try:
-            saved = recorder.stop(record, keep=True)
+            saved = recorder.stop(record, keep=True, upload_admission=admission)
         except ValueError:
             abort(409, "No matching drive is running.")
         # The offer's answer stays with the drive that ended until the next one starts.
         offered = recorder._uploads
         said = offered.result.get("said", "") if offered and offered.session_id == saved.id else ""
+        if said and not wanted:
+            said = "Saved on this computer. Nothing was queued."
         return dict(kind="driveEnded", record=saved.id, state=saved.state, said=said)
 
     def halt(call):

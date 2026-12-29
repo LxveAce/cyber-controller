@@ -186,7 +186,7 @@ WorkspaceRoutes.registerExtension("drive", "wire-drive-live", (root, context) =>
     }
     saved.hidden = true;
     said = "";
-    requests["drive.finish"] = {record: recording};
+    requests["drive.finish"] = {record: recording, auto: data.auto};
     delete requests["drive.begin"];
     const counts = data.counts;
     missed += data.dropped;

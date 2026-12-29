@@ -232,7 +232,7 @@ def test_gate_read_failure_explains_the_refusal(caplog):
 def test_gate_read_failure_preserves_viewer_stops(tmp_path):
     stops = {
         "drive.halt": ("drive", {}),
-        "drive.finish": ("drive", {"record": "example"}),
+        "drive.finish": ("drive", {"record": "example", "auto": True}),
         "listen.halt": ("listen", {"runId": "example", "decoder": False}),
         "spectrum.halt": ("spectrum", {"job": "example"}),
         "inventory.driveStop": ("inventory", {"record": "example"}),
