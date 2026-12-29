@@ -3,8 +3,8 @@
 
 Pass --source-root, --commit and --out. The full 40-hex commit must resolve to itself.
 If supplied, --tree must match its tree. Select tracked paths from git ls-tree using
-build.py's --add-data directories, globs and files. Require all three explicit
-data/recon files in the commit. Hash commit bytes and compare each working file with git
+build.py's --add-data directories, globs and files. Require every explicitly declared
+file in the commit. Hash commit bytes and compare each working file with git
 show <commit>:<path>. Missing, changed and extra files fail. Inventory and hash .pack
 files without decrypting them. Only tool manifests for the build host and their named
 payloads are required in the archive. The Qt theme modules are code collected by
@@ -38,16 +38,14 @@ DECLARED_DIRS = [
     "src/core/default_macros", "assets",
 ]
 DECLARED_GLOBS = [("src/ui/qtshell/theme", r"\.qss$")]
-RECON_RESOURCE_FILES = (
-    "data/recon/device_catalog.json",
-    "data/recon/device_catalog.schema.json",
-    "data/recon/PROVENANCE.md",
-)
 DECLARED_FILES = [
+    "LICENSE", "CREDITS.md", "DISCLAIMER.md",
+    "docs/HOWTO.md", "docs/USER_GUIDE.md", "docs/WORKSPACE_GUIDE.md", "docs/RECON.md",
     "src/config/os_catalog.json", "src/config/oui_table.tsv.gz", "src/config/oui_table.SOURCE.md",
-    "src/config/ble_company_ids.tsv.gz", "src/config/ble_company_ids.SOURCE.md", "docs/HOWTO.md",
+    "src/config/ble_company_ids.tsv.gz", "src/config/ble_company_ids.SOURCE.md",
     "src/config/reference_tools.json",
-    *RECON_RESOURCE_FILES,
+    "data/recon/device_catalog.json", "data/recon/device_catalog.schema.json",
+    "data/recon/PROVENANCE.md",
 ]
 CONDITIONAL_DIRS = ["deadmans-switch/host", "deadmans-switch/firmware/partitions"]
 OPAQUE_SUFFIXES = (".pack",)
@@ -97,7 +95,7 @@ def build(source_root: Path, commit: str, tree: str | None) -> dict:
 
     tracked = _git(source_root, "ls-tree", "-r", "--name-only", commit).decode().splitlines()
     expected = sorted(p for p in tracked if _is_declared(p))
-    missing_required = sorted(set(RECON_RESOURCE_FILES) - set(expected))
+    missing_required = sorted(set(DECLARED_FILES) - set(expected))
     if missing_required:
         raise ValueError(json.dumps({"missing_required_resources_in_commit": missing_required}))
 
@@ -213,7 +211,7 @@ def build(source_root: Path, commit: str, tree: str | None) -> dict:
                             "verified_against": "git"},
         "coverage": ("expected set = pinned commit inventory (git ls-tree) filtered to build.py "
                      "--add-data resources; each verified present + byte-identical to git show "
-                     "<commit>:<path>; includes three required data/recon catalog/support files"),
+                     "<commit>:<path>; every explicitly declared file is required in the commit"),
         "exclusions": [
             "other platforms' tool manifests and payloads remain inventoried but are not required",
             "encrypted tool .pack payloads are opaque (inventoried/hashed, not decrypted)",

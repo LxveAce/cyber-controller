@@ -31,6 +31,19 @@ _ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_CO
         "GIT_CONFIG_SYSTEM": os.devnull}
 
 REQUIRED_RESOURCES = {
+    "LICENSE": b"Licence\n",
+    "CREDITS.md": b"# Credits\n",
+    "DISCLAIMER.md": b"# Disclaimer\n",
+    "docs/HOWTO.md": b"# how\n",
+    "docs/USER_GUIDE.md": b"# User guide\n",
+    "docs/WORKSPACE_GUIDE.md": b"# Workspace guide\n",
+    "docs/RECON.md": b"# Recon\n",
+    "src/config/os_catalog.json": b"{}\n",
+    "src/config/reference_tools.json": b"{}\n",
+    "src/config/oui_table.tsv.gz": b"\x1f\x8b\x00OUI\n",
+    "src/config/oui_table.SOURCE.md": b"# OUI source\n",
+    "src/config/ble_company_ids.tsv.gz": b"\x1f\x8b\x00BLE\n",
+    "src/config/ble_company_ids.SOURCE.md": b"# Bluetooth source\n",
     "data/recon/device_catalog.json": b'{"devices": []}\n',
     "data/recon/device_catalog.schema.json": b'{"type": "object"}\n',
     "data/recon/PROVENANCE.md": b"# Catalog provenance\n",
@@ -48,11 +61,6 @@ SEED = {
     "src/config/tools/aircrack.pack": b"\x00OPAQUE\x01",
     "src/ui/qtshell/theme/cyber_dark.qss": b".x{}\n",
     "src/ui/qtshell/theme/__init__.py": b"# code, not data\n",
-    "src/config/os_catalog.json": b"{}\n",
-    "src/config/reference_tools.json": b"{}\n",
-    "src/config/oui_table.tsv.gz": b"\x1f\x8b\x00OUI\n",
-    "src/config/ble_company_ids.tsv.gz": b"\x1f\x8b\x00BLE\n",
-    "docs/HOWTO.md": b"# how\n",
 }
 
 
@@ -134,7 +142,8 @@ def test_archive_requires_only_the_native_tool_pairs(tmp_path, monkeypatch, syst
                 if r["required"] and r["path"].startswith(G.TOOL_DIR + "/")}
     assert {p.relative_to(repo).as_posix() for p in bundled} == required == native
     expected = {p for p in files if not p.startswith("src/config/tools/")} | native
-    for i, missing in enumerate([None, *sorted(native), "src/config/maps/shared.manifest.json"]):
+    omissions = [None, *sorted(native), "src/config/maps/shared.manifest.json", "LICENSE"]
+    for i, missing in enumerate(omissions):
         archive = tmp_path / f"bundle-{i}.pkg"
         entries = [(p, str(repo / p), False, "x") for p in sorted(expected) if p != missing]
         CArchiveWriter(str(archive), entries, "libpython3.12.so.1.0")
