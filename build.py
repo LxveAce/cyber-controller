@@ -18,8 +18,6 @@ import sys
 import time
 from pathlib import Path
 
-from scripts import gen_frozen_resource_manifest as resources
-
 _ROOT = Path(__file__).resolve().parent
 _ENTRY = _ROOT / "src" / "app.py"
 _ICON = _ROOT / "assets" / "icon.ico"
@@ -90,6 +88,8 @@ def _tool_pack_files(tools_dir: Path, system: str) -> list[Path]:
 
     A pack holds programs for one system and is dead weight in a build for another.
     """
+    from scripts import gen_frozen_resource_manifest as resources
+
     target = resources.TOOL_PLATFORMS.get(system)
     if target is None:
         return []
