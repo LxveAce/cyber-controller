@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from hashlib import file_digest, sha256
+from itertools import islice
 from pathlib import Path
 from stat import S_ISDIR, S_ISREG
 from weakref import finalize
@@ -254,6 +255,14 @@ def _page(physical: tuple[str | None, ...], cursor: int, limit: int,
     return Page(rows, cursor, dropped)
 
 
+def _after(folder: OldFolder, name: str, cursor: int):
+    cached = _cache_for(folder).streams.get(name)
+    texts = cached if cached is not None else (line.text for line in file_lines(folder, name))
+    for text in islice(texts, cursor, None):
+        if text is not None:
+            yield json.loads(text)
+
+
 def _project(folder: OldFolder, journal: dict) -> tuple[DriveSession, dict[str, tuple[str, ...]]]:
     additions = {}
     try:
@@ -267,12 +276,14 @@ def _project(folder: OldFolder, journal: dict) -> tuple[DriveSession, dict[str, 
             cursor = integer(journal["cursors"][name])
             if not rows:
                 continue
-            stored = _page(_physical(folder, name), cursor, len(rows)).rows
-            if stored != rows[:len(stored)]:
-                return folder.manifest, additions
+            matched = 0
+            for wanted, stored in zip(rows, _after(folder, name, cursor)):
+                if wanted != stored:
+                    return folder.manifest, additions
+                matched += 1
             additions[name] = tuple(
                 json.dumps(row, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
-                for row in rows[len(stored):]
+                for row in rows[matched:]
             )
     except (KeyError, TypeError, ValueError, RecursionError):
         return folder.manifest, additions
@@ -314,8 +325,12 @@ def recovered_manifest(folder: OldFolder, *, now: float) -> DriveSession:
                    next_part=next_part or None, warnings=(*session.warnings, warning))
 
 
-def part_of(folder: OldFolder) -> Callable[[Line], int | None]:
-    parts = folder.manifest.parts
+def part_of(folder: OldFolder, *,
+            manifest: DriveSession | None = None) -> Callable[[Line], int | None]:
+    _cache_for(folder)
+    if manifest is not None and manifest.id != folder.manifest.id:
+        raise ValueError("session id mismatch")
+    parts = (manifest or folder.manifest).parts
     recorded = {item.name for item in folder.files if _role(item.name) == "recording part"}
 
     def first_seq(name):
