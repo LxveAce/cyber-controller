@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 import pytest
 
+from src.core.alerts.classify import classify_ble
 from src.core.alerts.evidence_log import CSV_COLUMNS, CSV_HEAD, EvidenceLog, redacted
 from src.core.alerts.recon import Plan, ReconMode
 from src.ui.web import gate_api
@@ -25,6 +26,7 @@ from tests import survey_rig
 from tests.survey_rig import Context
 from tests.test_evidence_log import entry
 from tests.test_log_files import _a_link_to_a_folder
+from tests.test_packet_workspace import FIND_MY_KINDS, away_frame, sighting
 from tests.workspace import bench
 from tests.workspace.test_dispatch import INVOKE, factory, sign_in
 
@@ -276,6 +278,18 @@ def test_storage_faults_are_told_and_the_list_stays(desk, caplog):
         damaged.write_text(mark + "\n", encoding="utf-8")
         assert desk.logs()[SHORT]["ended"] == "No end was recorded"
         assert desk.logs()[FULL]["ended"].endswith("stopped by a person")
+
+
+def test_history_and_its_copy_name_the_kind_a_find_my_frame_states(desk):
+    heard = [classify_ble(sighting(away_frame(status)))[0] for status, _, _ in FIND_MY_KINDS]
+    names = [label for _, label, _ in FIND_MY_KINDS]
+    desk.write(SHORT, (entry(number, category=hit.category, label=hit.label, confidence=hit.confidence)
+                       for number, hit in enumerate(heard)))
+    rows = desk.open(SHORT)["entries"]["rows"]
+    assert [row["label"] for row in reversed(rows)] == names
+    assert {row["category"] for row in rows} == {"AirTag / Find My"}
+    copy, _ = desk.save(SHORT)
+    assert [json.loads(line)["label"] for line in copy["file"]["text"].splitlines()] == names
 
 
 def test_a_saved_full_log_holds_private_facts_only_with_the_tick(desk):
