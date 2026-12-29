@@ -5646,7 +5646,8 @@ def create_app(
         if deadline is None:
             deadline = time.monotonic() + server_lifecycle.FLASH_WAIT_SECONDS
 
-        def left(most=float("inf")):
+        # Within one tick of the clock the subtraction can round to just above the limit.
+        def left(most=server_lifecycle.FLASH_WAIT_SECONDS):
             return max(0.0, min(most, deadline - time.monotonic()))
 
         def logged(step, message):

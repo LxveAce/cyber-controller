@@ -959,7 +959,22 @@ def test_a_crack_tool_that_cannot_be_terminated_does_not_stop_the_other_stops(
     assert crack_gone.wait(HANG), "the crack was not let go"
 
 
-def test_the_bounded_wait_for_work_still_runs_when_a_stop_fails(desktop, monkeypatch, tmp_path):
+class StoppedClock:
+    """The time module as an app sees it that asks twice within one tick of the clock."""
+
+    # From here a deadline less the time it was set at is more than the wait it was set for.
+    NOW = 16117.425143971615
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+    def monotonic(self):
+        return self.NOW
+
+
+@pytest.mark.parametrize("one_tick", [False, True])
+def test_the_bounded_wait_for_work_still_runs_when_a_stop_fails(
+        desktop, monkeypatch, tmp_path, one_tick):
     running, release = a_crack_that_cannot_be_stopped(monkeypatch)
     crack_gone = let_go_of(monkeypatch, "crack")
     monkeypatch.setattr(server_lifecycle, "STOP_WAIT_SECONDS", 0.3)
@@ -970,6 +985,10 @@ def test_the_bounded_wait_for_work_still_runs_when_a_stop_fails(desktop, monkeyp
     live = desktop()
     start_crack(live, tmp_path, "hashcat")
     assert running.wait(HANG)
+    if one_tick:
+        limit = server_lifecycle.FLASH_WAIT_SECONDS
+        assert StoppedClock.NOW + limit - StoppedClock.NOW > limit
+        monkeypatch.setattr(webapp, "time", StoppedClock())
     closing = Closing(live.server)
     try:
         assert closing.finished_within(HANG), "the wait for running work has no limit"
