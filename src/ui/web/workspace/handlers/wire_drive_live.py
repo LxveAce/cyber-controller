@@ -71,12 +71,12 @@ def bind(services):
         if not automatic():
             return "The recording stays on this computer until you upload it."
         ready = takers()
-        kept = "Stop and save, End drive locally and STOP ALL keep them here."
+        on = "Upload on its own is on. Ending this drive here keeps its files on this computer. "
         if not ready:
-            return (f"Upload on its own is on. {queue.NO_KEY} now, so nothing is sent until you "
-                    f"save one. Then Stop, save and upload sends this drive's finished files. {kept}")
-        return ("Upload on its own is on. Ending this drive with Stop, save and upload sends its "
-                f"finished files to {queue.listed(ready)}. {kept}")
+            return (f"{on}{queue.NO_KEY} now, so nothing is sent until you save one. Then Stop and "
+                    "save on the older Drive page sends its finished files.")
+        return (f"{on}Stop and save on the older Drive page sends its finished files to "
+                f"{queue.listed(ready)}.")
 
     def begin(call):
         field = services.field
@@ -104,6 +104,7 @@ def bind(services):
         position = _position(state)
         if not record:
             saved = [row for row in call.document.table.rows if row["state"] == "stopped"]
+            # The older Drive page can end a drive too, and then its files may have been sent.
             ended = recorder._uploads
             said = ended.result.get("said", "") if (
                 ended and ended.session_id in call.document.objects) else ""
@@ -126,33 +127,16 @@ def bind(services):
                     warnings=[redact(w["text"], Known()).text for w in state["warnings"]],
                     next_cursor=page["next_cursor"], dropped=page["dropped"], auto=automatic())
 
-    def end(call, admission):
+    def finish(call):
         record = call.request["record"]
         if record not in call.document.objects:
             abort(409, "Choose the running drive.")
         recorder = drive()
         try:
-            saved = recorder.stop(record, keep=True, upload_admission=admission)
+            saved = recorder.stop(record, keep=True, upload_admission=queue.NOT_SENT)
         except ValueError:
             abort(409, "No matching drive is running.")
-        # The offer's answer stays with the drive that ended until the next one starts.
-        offered = recorder._uploads
-        answer = offered.result if offered and offered.session_id == saved.id else {}
-        return dict(kind="driveEnded", record=saved.id, state=saved.state, said=""), answer
-
-    def finish(call):
-        return end(call, queue.NOT_SENT)[0]
-
-    def upload(call):
-        uploads = getattr(drive()._uploads, "queue", None)
-        # STOP ALL tells the app first and the queue second. Read here the other way round, one
-        # that comes between the two reads still changes the count the queue checks.
-        count = uploads.admit() if uploads is not None else 0
-        stopped = call.stopped()
-        sends = call.access.role == "operator" and not stopped
-        ended, answer = end(call, (uploads, count) if sends else queue.NOT_SENT)
-        said = queue.STOPPED_FIRST if stopped else answer.get("said") or answer.get("error")
-        return ended | {"said": said or queue.KEPT_HERE}
+        return dict(kind="driveEnded", record=saved.id, state=saved.state)
 
     def halt(call):
         drive().cancel_all()
@@ -170,8 +154,8 @@ def bind(services):
     begin.subjects = subjects
     begin.review = review
     begin.classify = lambda call: ({"TX", "WRITES"}, set())
-    finish.classify = upload.classify = lambda call: ({"STOP"}, set())
+    finish.classify = lambda call: ({"STOP"}, set())
     for read in preflight, monitor, summary:
         read.classify = lambda call: ({"READ"}, set())
     return {"drive.preflight": preflight, "drive.begin": begin, "drive.monitor": monitor,
-            "drive.finish": finish, "drive.finishUpload": upload, "drive.halt": halt, "drive.summary": summary}
+            "drive.finish": finish, "drive.halt": halt, "drive.summary": summary}

@@ -108,41 +108,32 @@ test("Drive checks the board, follows the recorder and opens the saved report", 
   assert.deepEqual(errors, []);
 });
 
-test("with the switch on, Drive names the services and says what an ended drive queued", async t => {
+test("with the switch on, Drive names the services and every way to end a drive keeps it here", async t => {
   const {page, tell, invokes, errors} = await require("./panel-page.cjs").open(t, {
     path: "/work/capture/drive", server: "tests.workspace.test_wire_drive_live"});
   assert.equal(await tell("automatic"), true);
-  const stop = page.getByRole("button", {name: "Stop, save and upload", exact: true});
   const halt = page.getByRole("button", {name: "End drive locally", exact: true});
   const quiet = {click: () => page.keyboard.press("Shift+F5")};
   const notice = words => page.getByText(words, {exact: true});
-  for (const end of [stop, halt, quiet]) {
+  for (const end of [halt, quiet]) {
     await page.reload();
     await page.getByText(/USB-A is ready/).waitFor();
     await page.getByRole("button", {name: /^Start drive/}).click();
     const review = page.locator("dialog[open]");
-    await review.getByText(/sends its finished files to WiGLE and Wardrift/).waitFor();
+    await review.getByText(/older Drive page sends its finished files to WiGLE and Wardrift/).waitFor();
     await review.getByText("Confirm", {exact: true}).click();
-    await stop.waitFor();
-    assert.ok(await halt.isVisible());
+    await halt.waitFor();
+    assert.equal(await page.getByRole("button", {name: /upload/i}).count(), 0);
     assert.equal(await page.getByRole("button", {name: "Stop and save", exact: true}).count(), 0);
     await end.click();
     await page.getByText(/1 saved row/).waitFor();
     await page.getByText(/USB-A is ready/).waitFor();
-    if (end === stop) {
-      await notice("The drive is saved. Its files are still being made ready. They are queued " +
-        "when that is done, if uploads are on.").waitFor();
-      assert.equal(await tell("queued"), true);
-      await page.getByRole("button", {name: "Refresh drive", exact: true}).click();
-      await notice("Queued 1 file for WiGLE and Wardrift.").waitFor();
-      await page.getByText(/USB-A is ready/).waitFor();
-    }
     if (end === quiet) await notice("Saved on this computer. Nothing was queued.").waitFor();
-    assert.equal(await notice("Queued 1 file for WiGLE and Wardrift.").count(), end === stop ? 1 : 0);
+    assert.equal(await notice("Queued 1 file for WiGLE and Wardrift.").count(), 0);
   }
   const ended = invokes.filter(entry =>
-    ["drive.finishUpload", "drive.finish", "drive.halt"].includes(entry.id));
-  assert.deepEqual(ended.map(entry => entry.id), ["drive.finishUpload", "drive.halt", "drive.finish"]);
+    ["drive.finish", "drive.halt"].includes(entry.id));
+  assert.deepEqual(ended.map(entry => entry.id), ["drive.halt", "drive.finish"]);
   assert.deepEqual(errors, []);
 });
 

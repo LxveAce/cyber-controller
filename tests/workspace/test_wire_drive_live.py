@@ -6,7 +6,7 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from time import monotonic, sleep, time
+from time import monotonic, time
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -19,10 +19,9 @@ from src.core.drive.store import SessionStore
 from src.core.field.geo import Fix
 from src.core.uploads import keys
 from src.core.uploads.ledger import Ledger
-from src.core.uploads.queue import KEPT_HERE, LATER, ServiceProvider, UploadQueue
+from src.core.uploads.queue import KEPT_HERE, ServiceProvider, UploadQueue
 from src.security import access_gate
 from src.security.macro_storage_owner import storage_fence
-from src.ui.web import gate_api
 from tests.support.gate_home import GateHome
 from tests.test_board_road import BoardInput
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
@@ -158,7 +157,7 @@ def test_emergency_stop_keeps_drive_local(workspace):
 
 
 @pytest.mark.parametrize("forwarded", [True, False])
-@pytest.mark.parametrize("command", ["drive.finish", "drive.finishUpload", "drive.halt"])
+@pytest.mark.parametrize("command", ["drive.finish", "drive.halt"])
 def test_stops_remain_available_after_access_changes(workspace, forwarded, command):
     send, field, ingestor, _ = workspace
     uploads = field._services["uploads"] = Mock()
@@ -193,27 +192,24 @@ def uploading(workspace):
     return send, field, ingestor, uploads
 
 
-def test_the_review_names_the_services_and_a_stop_makes_one_offer(uploading):
+def test_the_review_says_where_a_drive_ended_here_or_there_goes(uploading):
     send, field, ingestor, uploads = uploading
     words = send("drive.begin", preflight(send)).json["consequences"]
-    assert ("Upload on its own is on. Ending this drive with Stop, save and upload sends its "
-            "finished files to WiGLE and Wardrift. Stop and save, End drive locally and STOP ALL "
-            "keep them here.") in words
+    assert ("Upload on its own is on. Ending this drive here keeps its files on this computer. "
+            "Stop and save on the older Drive page sends its finished files to WiGLE and "
+            "Wardrift.") in words
     record = start(send)
     observe(ingestor)
     assert send("drive.monitor", {"record": record, "cursor": 0}).json["result"]["auto"]
     uploads.offer.assert_not_called()
-    ended = send("drive.finishUpload", {"record": record}).json["result"]
-    assert ended["said"] == "Queued 1 file for WiGLE and Wardrift."
-    uploads.offer.assert_called_once()
-    assert not uploads.offer.call_args.kwargs["imported"]
 
 
 def test_only_a_page_that_lists_the_drive_says_what_its_upload_came_to(uploading):
     send, field, ingestor, uploads = uploading
     record = start(send)
     observe(ingestor)
-    send("drive.finishUpload", {"record": record})
+    # Ended on the older Drive page, which this page hears of by its own refresh.
+    field.service("drive").stop(record, keep=True)
     ask = {"record": "", "cursor": 0}
     said = uploads.offer.return_value["said"]
     assert send("drive.monitor", ask).json["result"]["said"] == said
@@ -233,66 +229,40 @@ def test_without_a_key_the_review_says_nothing_is_sent(uploading):
     send, field, _, uploads = uploading
     uploads.ready.return_value = []
     words = send("drive.begin", preflight(send)).json["consequences"]
-    assert "Upload on its own is on. No service has a usable key" in words
+    assert "No service has a usable key now, so nothing is sent until you save one." in words
     field.load_settings = lambda: {}
     words = send("drive.begin", preflight(send)).json["consequences"]
     assert "Upload on its own" not in words
 
 
-@pytest.mark.parametrize("case", ["operator", "viewer", "Stop and save", "switched off",
-                                  "STOP ALL first"])
-def test_only_an_operator_who_asks_for_the_upload_sends(uploading, tmp_path, monkeypatch, case):
+@pytest.mark.parametrize("command", ["drive.finish", "drive.halt"])
+def test_no_way_to_end_a_drive_here_uploads_it(uploading, tmp_path, command):
     send, field, ingestor, _ = uploading
     provider = Mock(spec=["describe", "eligible", "send"])
     provider.describe.return_value = {"label": "WiGLE", "configured": True}
     provider.eligible.return_value = {"eligible": True, "reason": ""}
     provider.send.return_value = {"ok": False, "state": "rejected", "detail": ""}
     queue = field._services["uploads"] = UploadQueue(
-        Ledger(tmp_path / "ledger.json"), lambda: field.load_settings(), None, {"wigle": provider})
-    if case == "switched off":
-        field.load_settings = lambda: {}
+        Ledger(tmp_path / "ledger.json"), AUTOMATIC, None, {"wigle": provider})
     record = start(send)
     observe(ingestor)
-    drive = field.service("drive")
-    if case == "viewer":
-        monkeypatch.setattr(gate_api, "allows_operator", lambda vault: False)
-    elif case == "STOP ALL first":
-        fetch, told = field.service, []
-
-        def service(name):
-            if name == "drive" and not told:
-                # The order STOP ALL tells them in, once the request is here.
-                told.append(name)
-                field._order.ask()
-                queue.cancel_all()
-            return fetch(name)
-
-        monkeypatch.setattr(field, "service", service)
-    reply = send("drive.finish" if case == "Stop and save" else "drive.finishUpload",
-                 {"record": record})
+    refused = send("drive.finishUpload", {"record": record})
+    assert refused.status_code == 403 and refused.json["refused"] and field.service("drive").running()
+    reply = send(command, {} if command == "drive.halt" else {"record": record})
     assert reply.status_code == 200, reply.json
-    queue.wait_idle(10)
-    assert not drive.state()["active"]
+    assert queue.wait_idle(10) and not provider.send.called
+    assert not field.service("drive").running()
     assert field.service("drive_store").load(record).state == "stopped"
-    assert provider.send.called is (case == "operator")
-    assert reply.json["result"]["said"] == {
-        "operator": "Queued 1 file for WiGLE.",
-        "STOP ALL first": "STOP ALL came first. Nothing was queued.",
-        "Stop and save": "",
-    }.get(case, "Saved on this computer. Nothing was queued.")
 
 
-@pytest.mark.parametrize("holds", ["the settings", "the settings as they are read", "the queue"])
-@pytest.mark.parametrize("command", ["drive.finish", "drive.finishUpload", "drive.halt"])
+@pytest.mark.parametrize("holds", ["the settings", "the queue"])
+@pytest.mark.parametrize("command", ["drive.finish", "drive.halt"])
 def test_a_stop_is_answered_whatever_holds_the_upload_up(uploading, tmp_path, command, holds):
     send, field, ingestor, _ = uploading
     record = start(send)
     observe(ingestor)
 
     def load():
-        if holds == "the settings as they are read" and not holder.ident:
-            holder.start()
-            assert held.wait(10)
         with settings._WRITE_LOCK:
             return AUTOMATIC()
 
@@ -315,9 +285,8 @@ def test_a_stop_is_answered_whatever_holds_the_upload_up(uploading, tmp_path, co
     asks = threading.Thread(target=lambda: replies.append(
         send(command, {} if command == "drive.halt" else {"record": record})))
     try:
-        if holds != "the settings as they are read":
-            holder.start()
-            assert held.wait(10)
+        holder.start()
+        assert held.wait(10)
         asks.start()
         asks.join(10)
         assert replies and replies[0].status_code == 200
@@ -325,23 +294,12 @@ def test_a_stop_is_answered_whatever_holds_the_upload_up(uploading, tmp_path, co
         assert field.service("drive_store").load(record).state == "stopped"
     finally:
         let_go.set()
-        if holder.ident:
-            holder.join()
+        holder.join()
         asks.join()
-    uploads = command == "drive.finishUpload"
-    if uploads:
-        assert replies[0].json["result"]["said"] == (
-            "The drive is saved. Its files are still being made ready. They are queued when that "
-            "is done, if uploads are on.")
-    said = {"drive.finishUpload": "Queued 1 file for WiGLE.",
-            "drive.finish": "Saved on this computer. Nothing was queued."}.get(command, "")
-    for _ in range(40):
-        status = send("drive.monitor", {"record": "", "cursor": 0}).json["result"]
-        if status["said"] == said:
-            break
-        sleep(0.25)
+    said = "Saved on this computer. Nothing was queued." if command == "drive.finish" else ""
+    status = send("drive.monitor", {"record": "", "cursor": 0}).json["result"]
     assert (status["state"], status["said"]) == ("stopped", said)
-    assert queue.wait_idle(10) and provider.send.called is uploads
+    assert queue.wait_idle(10) and not provider.send.called
 
 
 @pytest.mark.parametrize("held", ["closed vault", "held fence"])
@@ -424,23 +382,17 @@ def test_refused_drive_reports_what_was_kept(workspace, monkeypatch, status, mes
 if __name__ == "__main__":
     from tests.workspace.panel_shell import respond
 
-    # What the upload queue came to, which a test changes after the stop was answered.
-    offered = {"said": LATER}
     with TemporaryDirectory() as folder, opened(Path(folder)) as (client, _, field, ingestor):
         for line in sys.stdin:
             message = json.loads(line)
-            if message.get("tell") == "queued":
-                offered["said"] = "Queued 1 file for WiGLE and Wardrift."
-                print("true", flush=True)
-                continue
             if "tell" in message:
                 load = field.load_settings
                 field.load_settings = lambda: {**load(), **AUTOMATIC()}
                 uploads = field._services["uploads"] = Mock()
                 uploads.ready.return_value = ["WiGLE", "Wardrift"]
                 uploads.admit.return_value = 0
-                uploads.offer = lambda files, imported, asked_at: (
-                    {"said": KEPT_HERE} if asked_at < 0 else offered)
+                uploads.offer = lambda files, imported, asked_at: {"said": (
+                    KEPT_HERE if asked_at < 0 else "Queued 1 file for WiGLE and Wardrift.")}
                 print("true", flush=True)
                 continue
             if "body" in message:

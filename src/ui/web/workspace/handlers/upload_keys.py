@@ -45,8 +45,8 @@ GOES = {
     "file": "It goes into the settings file, not encrypted.",
 }
 AUTO = {
-    "on": "A drive you end with Stop, save and upload sends its finished files, without asking "
-          "again.",
+    "on": "A drive you end with Stop and save on the older Drive page sends its finished files, "
+          "without asking again. Ending one in this workspace keeps them here.",
     "off": "Files are sent only when you queue them.",
 }
 NOT_WRITTEN = "Only until the app closes. The settings file cannot be written."
@@ -198,7 +198,8 @@ def _review(call, request):
                 f"{label}.{aside}")
     first = (f"Save this {label} key on this computer." if act == "save" else
              f"Replace the saved {label} key. The app keeps no copy of the old one.")
-    automatic = (f" Upload on its own is on: finished drives will go to {label}."
+    automatic = (" Upload on its own is on: drives you end with Stop and save on the older Drive "
+                 f"page will go to {label}."
                  if facts["automatic"] == "on" else "")
     return (f"{first} {GOES[facts['place']]} It is not tested now. Files already waiting for a "
             f"valid {label} key can go out with it, at the next upload or at once if one is "
@@ -294,16 +295,16 @@ def _auto_review(call, request):
     takers, (_, name) = _takers(call), _recording(call)
     lines = ["Upload on its own."]
     if takers:
-        lines[0] += (" When you end a drive with Stop, save and upload, its finished files go to "
-                     f"{queue.listed(takers)}, without asking again. A key saved later adds its "
-                     "service.")
+        lines[0] += (" When you end a drive with Stop and save on the older Drive page, its "
+                     f"finished files go to {queue.listed(takers)}, without asking again. A key "
+                     "saved later adds its service.")
     else:
         lines[0] += (f" {queue.NO_KEY} now, so nothing is sent until you save one. A key saved "
-                     "later adds its service, and drives you end with Stop, save and upload go "
-                     "there without asking again.")
+                     "later adds its service, and drives you end with Stop and save on the older "
+                     "Drive page go there without asking again.")
     lines += queue.SHARING_NOTES
-    lines.append("Imported recordings are never sent on their own. STOP ALL, Stop and save and End "
-                 "drive locally keep the files here.")
+    lines.append("Imported recordings are never sent on their own. STOP ALL and ending a "
+                 "drive in this workspace keep the files here.")
     if name:
         lines.append(f"Drive {name} is recording and will upload when you end it that way.")
     return "\n".join(lines)

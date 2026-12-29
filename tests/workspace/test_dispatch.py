@@ -233,7 +233,6 @@ def test_gate_read_failure_preserves_viewer_stops(tmp_path):
     stops = {
         "drive.halt": ("drive", {}),
         "drive.finish": ("drive", {"record": "example"}),
-        "drive.finishUpload": ("drive", {"record": "example"}),
         "listen.halt": ("listen", {"runId": "example", "decoder": False}),
         "spectrum.halt": ("spectrum", {"job": "example"}),
         "inventory.driveStop": ("inventory", {"record": "example"}),

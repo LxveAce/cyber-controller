@@ -45,9 +45,8 @@ WorkspaceRoutes.registerExtension("drive", "wire-drive-live", (root, context) =>
   notice.className = "ws-warning";
   const refresh = button(root, "Refresh drive", "drive.monitor");
   const stop = button(root, "Stop and save", "drive.finish");
-  const upload = button(root, "Stop, save and upload", "drive.finishUpload");
   const halt = button(root, "End drive locally", "drive.halt");
-  halt.hidden = upload.hidden = stop.hidden = true;
+  halt.hidden = stop.hidden = true;
   const live = add(root, "div");
   const saved = add(root, "fieldset");
   saved.hidden = true;
@@ -153,9 +152,8 @@ WorkspaceRoutes.registerExtension("drive", "wire-drive-live", (root, context) =>
     grid?.destroy();
     grid = null;
     live.replaceChildren();
-    upload.hidden = stop.hidden = true;
+    stop.hidden = true;
     delete requests["drive.finish"];
-    delete requests["drive.finishUpload"];
   }
 
   function showStatus(data) {
@@ -163,7 +161,7 @@ WorkspaceRoutes.registerExtension("drive", "wire-drive-live", (root, context) =>
     stoppedRecord = "";
     recording = data.record;
     stop.hidden = !recording || data.auto;
-    halt.hidden = upload.hidden = !recording || !data.auto;
+    halt.hidden = !recording || !data.auto;
     inputs.hidden = !!recording;
     inputs.disabled = starting;
     if (recording !== last) missed = 0;
@@ -188,7 +186,7 @@ WorkspaceRoutes.registerExtension("drive", "wire-drive-live", (root, context) =>
     }
     saved.hidden = true;
     said = "";
-    requests["drive.finish"] = requests["drive.finishUpload"] = {record: recording};
+    requests["drive.finish"] = {record: recording};
     delete requests["drive.begin"];
     const counts = data.counts;
     missed += data.dropped;
@@ -218,7 +216,7 @@ WorkspaceRoutes.registerExtension("drive", "wire-drive-live", (root, context) =>
         stoppedRecord = recording;
         recording = "";
         clearSources();
-        notice.textContent = said = detail.said || "";
+        notice.textContent = said = "";
         status.textContent = "Drive stopped.";
         poll(0);
         break;

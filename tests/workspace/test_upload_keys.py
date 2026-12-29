@@ -584,13 +584,13 @@ def test_the_switch_says_where_ended_drives_go(keys):
     choice = switch(bench)
     words = bench.send(choice["on"], confirm=False).review
     for said in (
-            "Upload on its own. When you end a drive with Stop, save and upload, its finished "
-            "files go to WiGLE and Wardrift, without asking again. A key saved later adds its "
-            "service.",
+            "Upload on its own. When you end a drive with Stop and save on the older Drive page, "
+            "its finished files go to WiGLE and Wardrift, without asking again. A key saved later "
+            "adds its service.",
             "These files hold the places you surveyed and what was heard there.",
             "This app cannot take an upload back.",
-            "Imported recordings are never sent on their own. STOP ALL, Stop and save and End drive "
-            "locally keep the files here.",
+            "Imported recordings are never sent on their own. STOP ALL and ending a drive in this "
+            "workspace keep the files here.",
             "Drive Night drive (20260101T000000Z-abcd) is recording and will upload when you end "
             "it that way."):
         assert said in words
@@ -599,9 +599,13 @@ def test_the_switch_says_where_ended_drives_go(keys):
     assert settings.load_settings()["uploads"]["auto_upload"] is True
     choice = switch(bench)
     assert choice["now"] == "On, for WiGLE and Wardrift." and choice["on"] is None
+    assert choice["means"] == (
+        "A drive you end with Stop and save on the older Drive page sends its finished files, "
+        "without asking again. Ending one in this workspace keeps them here.")
     assert bench.client.get("/api/uploads/state").json["mode"] == "auto"
     words = bench.send(SAVE, confirm=False, service="wdgwars", key="abcd").review
-    assert "Upload on its own is on: finished drives will go to WDG Wars." in words
+    assert ("Upload on its own is on: drives you end with Stop and save on the older Drive page "
+            "will go to WDG Wars.") in words
     off = bench.send(choice["off"])
     assert "Files already queued still go out; STOP ALL holds them." in off.review
     assert settings.load_settings()["uploads"]["auto_upload"] is False
