@@ -39,7 +39,8 @@ ALLOWED = [
      'log.info("Web remote serving at %s", url)',
      OWN_SERVER),
     ('src/app.py',
-     'log.warning("Browser did not open (%s). Open %s manually.", detail, self.url)',
+     'log.warning(log_files.LAUNCH_WARNINGS["browser_not_opened"].message, detail, '
+     'f" Open {self.url} manually.")',
      OWN_SERVER),
     ('src/core/cross_comm.py',
      'log.warning("AutoRouter: rejecting {mac} target with malformed MAC %r", mac)',

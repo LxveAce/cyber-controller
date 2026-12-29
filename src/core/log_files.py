@@ -237,19 +237,20 @@ LAUNCH_ERRORS = {
     "browser_import": _Fault("browser", "Browser UI startup import failed (", "module: %s)"),
 }
 
+LAUNCH_WARNINGS: dict[str, _Fault] = {
+    "launcher_dialog": _Fault("startup", "Launcher dialog unavailable;", " defaulting to --ui web"),
+    "webview_not_started": _Fault("desktop", "The system-webview shell did not start (", "rc=%s)"),
+    "webview_failed": _Fault("desktop", "The system-webview shell failed (", "%s)."),
+    "qt_window_failed": _Fault("desktop", "The Qt desktop window failed (", "%s)."),
+    "no_window_shell": _Fault("desktop", "No native desktop window shell available;",
+                              " falling back to the browser UI."),
+    "browser_not_opened": _Fault("browser", "Browser did not open (", "%s).%s"),
+    "shutdown_interrupted": _Fault("shutdown", "Shutdown interrupted; cleanup may be incomplete."),
+}
+
 _FAULT_MESSAGES = {
     ("cyber-controller", "ERROR"): LAUNCH_ERRORS.values(),
-    ("cyber-controller", "WARNING"): (
-        _Fault("startup", "Launcher dialog unavailable;"),
-        _Fault("desktop", "The system-webview shell did not start ("),
-        _Fault("desktop", "The system-webview shell failed ("),
-        _Fault("desktop", "The Qt desktop window failed ("),
-        _Fault("desktop", "No native desktop window shell available;"),
-        _Fault("browser", "Web remote did not report serving within "),
-        _Fault("browser", "Browser did not open ("),
-        _Fault("browser", "Browser helper could not start ("),
-        _Fault("shutdown", "Shutdown interrupted; cleanup may be incomplete."),
-    ),
+    ("cyber-controller", "WARNING"): LAUNCH_WARNINGS.values(),
     ("src.ui.web.desktop", "ERROR"): (
         _Fault("desktop", "pywebview is not installed "),
         _Fault("desktop", "Web server did not come up on 127.0.0.1:"),

@@ -445,12 +445,12 @@ def _launch_desktop(dm, fe, bus, pool, health=None, macro=None, audit=None, *, p
             if rc == 0:
                 return rc
             no_engine = rc == NO_ENGINE
-            log.warning("The system-webview shell did not start (rc=%s)", rc)
+            log.warning(log_files.LAUNCH_WARNINGS["webview_not_started"].message, rc)
         except DesktopCleanupError:
             raise
         except Exception as exc:
             # A backend can put the complete sign-in address in its exception.
-            log.warning("The system-webview shell failed (%s).", type(exc).__name__)
+            log.warning(log_files.LAUNCH_WARNINGS["webview_failed"].message, type(exc).__name__)
 
     if not declines and shell != "pywebview" and rc != UNSUPPORTED_QT:
         if shell != "qtweb" and importlib.util.find_spec("PyQt5") is None:
@@ -465,7 +465,8 @@ def _launch_desktop(dm, fe, bus, pool, health=None, macro=None, audit=None, *, p
             except DesktopCleanupError:
                 raise
             except Exception as exc:
-                log.warning("The Qt desktop window failed (%s).", type(exc).__name__)
+                log.warning(log_files.LAUNCH_WARNINGS["qt_window_failed"].message,
+                            type(exc).__name__)
                 rc = 1
 
     if shell in ("qtweb", "pywebview"):
@@ -489,7 +490,7 @@ def _launch_desktop(dm, fe, bus, pool, health=None, macro=None, audit=None, *, p
         message = FORCED_MSHTML if forced else NO_WEBVIEW2
     if declines:
         message = declines[0] + " " + (message if no_engine else "Opening the workspace in your browser.")
-    log.warning("No native desktop window shell available; falling back to the browser UI.")
+    log.warning(log_files.LAUNCH_WARNINGS["no_window_shell"].message)
     if has_display():
         _tell_user(message + EXIT_ADVICE)
     elif declines:
@@ -559,11 +560,14 @@ class LaunchReady:
             return
         detail = error_type or reason.removesuffix(".")
         if self.url:
-            log.warning("Browser did not open (%s). Open %s manually.", detail, self.url)
+            log.warning(log_files.LAUNCH_WARNINGS["browser_not_opened"].message, detail,
+                        f" Open {self.url} manually.")
         else:
             explanation = f" {reason}" if error_type else ""
-            text = (f"Browser did not open ({detail}).{explanation} Look for the 'Web remote serving at' "
-                    f"line in the log.{self.advice}")
+            text = log_files.LAUNCH_WARNINGS["browser_not_opened"].message % (
+                detail,
+                f"{explanation} Look for the 'Web remote serving at' line in the log.{self.advice}",
+            )
             log.warning("%s", text)
             if sys.stderr is not None:
                 print(text, file=sys.stderr)
@@ -1274,7 +1278,7 @@ def _start(args: argparse.Namespace, log_file: str | None) -> int:
                 from src.ui.dialogs import select_ui
                 args.ui = select_ui()
             except Exception:
-                log.warning("Launcher dialog unavailable; defaulting to --ui web")
+                log.warning(log_files.LAUNCH_WARNINGS["launcher_dialog"].message)
                 args.ui = "web"
             if args.ui == "quit":
                 log.info("The interface chooser was closed; nothing was started.")
@@ -1352,7 +1356,7 @@ def _start(args: argparse.Namespace, log_file: str | None) -> int:
         except KeyboardInterrupt:
             # Do not retry an interrupted lifecycle operation here. The existing atexit
             # registration remains available; do not claim every connection has been closed.
-            log.warning("Shutdown interrupted; cleanup may be incomplete.")
+            log.warning(log_files.LAUNCH_WARNINGS["shutdown_interrupted"].message)
             if code == 0:
                 code = 130
 
