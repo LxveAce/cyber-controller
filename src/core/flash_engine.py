@@ -101,9 +101,9 @@ class FlashOutcome:
     #: The last word for the person: why nothing was written, or why it failed. Empty when the
     #: progress messages said all there is to say.
     message: str = ""
-    #: True means esptool was asked to write or another write tool succeeded. False means
-    #: the operation ended before the write. A bare backend result, an exception or a failed
-    #: non-esptool run can leave the write uncertain (None).
+    #: True means esptool wrote or said it began to, or another write tool succeeded. False
+    #: means the operation ended before the write. A bare backend result, an exception or a
+    #: failed non-esptool run can leave the write uncertain (None).
     wrote: bool | None = None
     #: esptool said, of every region it wrote, that the hash in flash matched the image's.
     verified: bool = False
@@ -228,8 +228,8 @@ class BackupOutcome:
 class RestoreOutcome:
     ok: bool
     message: str = ""
-    #: Whether esptool was asked to write. False when the restore ended before that. None when
-    #: it is not known, because something failed that was not esptool.
+    #: Whether esptool wrote or said it began to. False when the restore ended before that. None
+    #: when it is not known, because something failed that was not esptool.
     wrote: bool | None = False
     #: esptool said, of all it wrote, that the hash in flash matched the backup's.
     verified: bool = False
@@ -317,6 +317,16 @@ def _cut_short(said, doing: str) -> "tuple[str, bool | None, str] | None":
         words = left if began else f"Cancelled. {left}"
         return words + _after_a_cancel(why), began, STOPPED_CANCELLED
     return f"{why} {left} {flash_core.PRESS_RESET}", began, STOPPED_SILENT
+
+
+def _failed_after_writing(code: int, said) -> bool | None:
+    """Whether a write that ended with the error *code*, and that the app did not cut short,
+    changed the board, by the lines esptool *said*."""
+    if flash_core.began_to_change(said):
+        return True
+    # Below zero esptool gave no exit code: the app lost hold of the run, or a signal ended it.
+    # It may have said more than was read.
+    return None if code < 0 else False
 
 
 def _backup_size_bytes(size: str) -> int:
@@ -2218,7 +2228,8 @@ class FlashEngine:
         if progress:
             progress(100 if rc == 0 else 0,
                      (done or "Flash complete") if rc == 0 else "Flash failed")
-        return FlashOutcome(rc == 0, message=done if rc == 0 else "", wrote=True,
+        return FlashOutcome(rc == 0, message=done if rc == 0 else "",
+                            wrote=rc == 0 or _failed_after_writing(rc, said),
                             verified=rc == 0 and regions.verified, chip=chip)
 
     @classmethod
@@ -3246,7 +3257,8 @@ class FlashEngine:
             message = _esptool_said("Restore failed.", said)
             if progress:
                 progress(0, message)
-            return RestoreOutcome(False, message=message, wrote=True, chip=board.chip)
+            return RestoreOutcome(False, message=message,
+                                  wrote=_failed_after_writing(code, said), chip=board.chip)
         if progress:
             progress(100, "Restore complete")
         return RestoreOutcome(True, wrote=True, verified=regions.verified, chip=board.chip)
@@ -3426,7 +3438,7 @@ class FlashEngine:
                     port, chip, path, capture, app_offset=hex(app_at), baud=baud,
                     support=files_at or None, mark=mark)),
                 flash_mb=board.flash_mb, chip=chip)
-            if outcome.wrote and not outcome.ok and not outcome.message:
+            if not outcome.ok and not outcome.message:
                 return replace(outcome, message=_esptool_said("Flash failed.", said))
             return outcome
 

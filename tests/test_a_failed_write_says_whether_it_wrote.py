@@ -1,0 +1,67 @@
+"""A write that esptool itself ended with an error says whether the board was changed."""
+import pytest
+
+from src.core.flash_engine import RestoreOutcome
+from tests.test_flash_tool_ended import (
+    BEFORE_THE_WRITE,
+    CHIP,
+    PORT,
+    READ,
+    ROM_ERASES,
+    WORKS,
+    WRITING_4,
+    WRITING_5,
+    Esptool,
+    empty_stores,  # noqa: F401 - an autouse fixture
+    kept_backup,
+)
+
+NO_ANSWER = "A fatal error occurred: Failed to connect to ESP32: No serial data received."
+LOST = "A fatal error occurred: Lost connection."
+WRITES = ("flash", "file", "restore")
+
+
+def _failed(monkeypatch, work, lines, code=2):
+    kept_backup()
+    esptool = Esptool(monkeypatch, (READ, 0), (lines, code))
+    outcome = WORKS[work][0](esptool)
+    assert not outcome.ok and not outcome.stopped and len(esptool.ran) == 2
+    return outcome
+
+
+@pytest.mark.parametrize("work", WRITES)
+@pytest.mark.parametrize("before", [[], CHIP], ids=["no answer", "before the write"])
+def test_an_esptool_that_never_began_wrote_nothing(monkeypatch, work, before):
+    assert _failed(monkeypatch, work, [*before, NO_ANSWER]).wrote is False
+
+
+@pytest.mark.parametrize("work", WRITES)
+@pytest.mark.parametrize("line", [WRITING_4, WRITING_5, ROM_ERASES],
+                         ids=["4.7.0", "5.3.0", "a loader in ROM"])
+def test_an_esptool_that_began_has_written(monkeypatch, work, line):
+    assert _failed(monkeypatch, work, [*CHIP, *BEFORE_THE_WRITE, line, LOST]).wrote is True
+
+
+@pytest.mark.parametrize("work, first", [("file", "Flash failed."), ("restore", "Restore failed.")])
+def test_a_write_that_never_began_still_says_why(monkeypatch, work, first):
+    outcome = _failed(monkeypatch, work, [NO_ANSWER])
+
+    assert outcome.message == f"{first} esptool said: " + NO_ANSWER.partition(": ")[2]
+
+
+@pytest.mark.parametrize("work", WRITES)
+@pytest.mark.parametrize("before, wrote", [([], None), ([WRITING_5], True)],
+                         ids=["before a word of the write", "while it was writing"])
+def test_a_run_the_app_lost_hold_of_is_not_known_to_have_written_nothing(
+        monkeypatch, work, before, wrote):
+    lines = [*CHIP, *before, "[error] Stream failure"]
+
+    assert _failed(monkeypatch, work, lines, -1).wrote is wrote
+
+
+def test_a_flash_that_worked_has_written(monkeypatch):
+    kept_backup()
+    esptool = Esptool(monkeypatch, (READ, 0), ([*BEFORE_THE_WRITE, WRITING_5], 0))
+
+    assert WORKS["restore"][0](esptool) == RestoreOutcome(True, wrote=True, chip="esp32")
+    assert esptool.ran[1][esptool.ran[1].index("--port") + 1] == PORT

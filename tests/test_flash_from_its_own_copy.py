@@ -389,7 +389,7 @@ ENDS = {
     "a full flash that ended well": (a_full_flash, {}, 0, FlashOutcome(True, wrote=True,
                                                                       chip="esp32")),
     "a full flash whose write failed": (a_full_flash, {"code": 2}, 0, FlashOutcome(
-        False, wrote=True, chip="esp32")),
+        False, wrote=False, chip="esp32")),
     "the app of a build that ended well": (an_app_alone, {}, 0, FlashOutcome(
         True, wrote=True, chip="esp32", mode="app")),
     "the app of a build that was refused": (an_app_alone, {}, 2, FlashOutcome(
@@ -398,7 +398,7 @@ ENDS = {
             "be read, and an app goes to the place that table gives. Flash this firmware in full "
             "first."))),
     "the app of a build whose write failed": (an_app_alone, {"code": 2}, 0, FlashOutcome(
-        False, wrote=True, chip="esp32", mode="app")),
+        False, wrote=False, chip="esp32", mode="app")),
 }
 
 
@@ -425,7 +425,7 @@ def a_tool_that_raised(argv, on_line, **_kwargs):
 OWN_ENDS = {
     "refused: a file in Intel HEX": (
         "mine.hex", b":080000000102030405060708D4\r\n:00000001FF\r\n", None, False),
-    "a write that failed": ("mine.bin", WHOLE_IMAGE, lambda argv, on_line, **_kwargs: 2, True),
+    "a write that failed": ("mine.bin", WHOLE_IMAGE, lambda argv, on_line, **_kwargs: 2, False),
     "a write that raised": ("mine.bin", WHOLE_IMAGE, a_tool_that_raised, None),
 }
 

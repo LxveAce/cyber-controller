@@ -1493,7 +1493,7 @@
           "ok": false,
           "stopped": "",
           "verified": false,
-          "wrote": true
+          "wrote": false
         },
         "last_said": [
           0,
@@ -1939,7 +1939,7 @@
           "ok": false,
           "stopped": "",
           "verified": false,
-          "wrote": true
+          "wrote": null
         },
         "last_said": [
           0,
@@ -2404,7 +2404,7 @@
           "ok": false,
           "stopped": "",
           "verified": false,
-          "wrote": true
+          "wrote": false
         },
         "last_said": [
           0,
@@ -2813,7 +2813,7 @@
           "ok": false,
           "stopped": "",
           "verified": false,
-          "wrote": true
+          "wrote": null
         },
         "last_said": [
           0,
@@ -3278,7 +3278,7 @@
           "ok": false,
           "stopped": "",
           "verified": false,
-          "wrote": true
+          "wrote": false
         },
         "last_said": [
           0,
@@ -3670,7 +3670,7 @@
           "ok": false,
           "stopped": "",
           "verified": false,
-          "wrote": true
+          "wrote": null
         },
         "last_said": [
           0,

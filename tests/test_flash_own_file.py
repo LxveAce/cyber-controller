@@ -927,7 +927,7 @@ def test_a_write_that_esptool_could_not_do_is_a_flash_that_failed(bench):
 
     outcome = b.flash()
 
-    assert outcome == FlashOutcome(False, wrote=True, verified=False, chip="esp32s3", message=(
+    assert outcome == FlashOutcome(False, wrote=False, verified=False, chip="esp32s3", message=(
         "Flash failed. esptool said: Failed to connect to ESP32: No serial data received."))
     assert b.said[-1] == (0, "Flash failed") and (0, NO_ANSWER) in b.said
     assert b.engine.status == FlashStatus.ERROR

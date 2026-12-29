@@ -674,7 +674,7 @@ def test_a_flash_is_verified_when_esptool_said_so_of_every_region(rig, says, ver
 
 
 def test_a_write_that_failed_is_not_verified_whatever_was_said(rig):
-    r = rig(core=Core(says=VERIFIED, code=2))
+    r = rig(core=Core(says=["Writing at 0x00000000...", *VERIFIED], code=2))
 
     outcome = r.flash(variant="fw_old_hardware.bin")
 
@@ -921,7 +921,8 @@ def test_a_copy_kept_for_offline_use_is_erased_for_in_its_write(rig, monkeypatch
 
 
 def test_a_write_that_fails_with_the_erase_in_it_is_a_flash_that_failed(rig):
-    r = rig(core=Core(says=["A fatal error occurred: Failed to enter flash download mode"], code=2))
+    r = rig(core=Core(says=["Erasing flash memory (this may take a while)...",
+                            "A fatal error occurred: Failed to enter flash download mode"], code=2))
 
     outcome = r.flash(erase_first=True, variant="fw_old_hardware.bin")
 

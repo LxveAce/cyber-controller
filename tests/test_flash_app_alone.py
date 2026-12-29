@@ -495,7 +495,7 @@ def test_an_app_for_a_chip_with_a_number_nobody_knows_is_left_to_esptool(bench):
     outcome = b.flash(flash_mode="app", variant="v8")
 
     assert len(b.writes) == 1, "esptool is handed it"
-    assert outcome == FlashOutcome(False, wrote=True, chip="esp32c5", mode="app")
+    assert outcome == FlashOutcome(False, wrote=False, chip="esp32c5", mode="app")
     assert b.written == {}
     assert any("is not an an ESP32-C5 image" in line for line in b.lines)
 

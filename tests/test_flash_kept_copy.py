@@ -542,7 +542,7 @@ def test_a_kept_copy_whose_write_failed_does_not_say_it_was_flashed(monkeypatch)
 
     outcome, said = flash_rnode(monkeypatch)
 
-    assert (outcome.ok, outcome.wrote, outcome.message) == (False, True, "")
+    assert (outcome.ok, outcome.wrote, outcome.message) == (False, False, "")
     assert said[-1] == "Flash failed"
 
 
@@ -764,7 +764,12 @@ def test_a_flash_that_wrote_nothing_names_no_release(monkeypatch):
 
 def test_a_write_that_failed_names_the_release_it_wrote(monkeypatch):
     serve(monkeypatch, rnode_release("1.86"))
-    monkeypatch.setattr(flash_core, "_run_stream", lambda argv, on_line, *, result=False: 2)
+
+    def fails_as_it_writes(argv, on_line, *, result=False):
+        on_line("Writing at 0x00000000...")
+        return 2
+
+    monkeypatch.setattr(flash_core, "_run_stream", fails_as_it_writes)
 
     outcome, _said = flash_rnode(monkeypatch)
 

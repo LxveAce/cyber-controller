@@ -510,7 +510,7 @@ def test_a_restore_that_esptool_could_not_do_says_what_esptool_said(bench):
 
     outcome = b.engine.restore_outcome(PORT, "kept.bin", b.progress, sha256=backup_sha())
 
-    assert outcome == RestoreOutcome(False, wrote=True, chip="esp32", message=(
+    assert outcome == RestoreOutcome(False, wrote=False, chip="esp32", message=(
         "Restore failed. esptool said: Failed to connect to ESP32: No serial data received."))
     assert b.said[-1] == (0, outcome.message) and b.engine.status == FlashStatus.ERROR
 
@@ -518,7 +518,7 @@ def test_a_restore_that_esptool_could_not_do_says_what_esptool_said(bench):
 def test_a_restore_that_failed_is_not_verified_whatever_was_printed(bench):
     kept()
 
-    outcome = bench(says=WROTE_5, code=2).engine.restore_outcome(PORT, "kept.bin",
+    outcome = bench(says=["Writing at 0x00000000...", *WROTE_5], code=2).engine.restore_outcome(PORT, "kept.bin",
                                                                  sha256=backup_sha())
 
     assert (outcome.ok, outcome.wrote, outcome.verified) == (False, True, False)
