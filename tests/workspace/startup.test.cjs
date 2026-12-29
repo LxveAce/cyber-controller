@@ -48,7 +48,8 @@ test("the chooser, unlock, recovery and startup diagnostics stay with their loca
   assert.match(recovery, /words, QLineEdit\.Password\)\s+return answer if ok else None/);
   const app = read("../app.py");
   assert.match(app, /args\.ui = select_ui\(\)[\s\S]+_gate\.enforce\([\s\S]+_offer_recovery\(_gate, args\.ui\)[\s\S]+ = _bootstrap\(\)/);
-  assert.match(app, /_launch_notice\(args\.ui, f"Cyber Controller could not start/);
+  assert.match(app, /LAUNCH_ERRORS\["bootstrap"\]\.message\s+log\.exception\(message\)\s+_launch_notice\(args\.ui, f"\{message\}: /);
+  assert.match(read("../core/log_files.py"), /"bootstrap": _Fault\("startup", "Cyber Controller could not start"\)/);
   assert.match(app, /_launch_notice\(args\.ui, "Cyber Controller stopped because of an error/);
   assert.ok(JSON.parse(workspace("kit/routes.json")).kit.includes(manifest.slug));
   assert.deepEqual(manifest.commands, []);
