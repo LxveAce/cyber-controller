@@ -983,7 +983,7 @@ def test_a_drive_whose_manifest_is_not_one_does_not_hide_the_others(
 
 def test_each_change_raises_the_revision_by_one_and_is_kept(folder):
     with closing(open_survey(folder, app_version="2.1.0")) as store:
-        drive, other = make(store), make(store, "other")
+        drive, other = make(store, state="stopped"), make(store, "other", state="stopped")
         steps = [
             store.rename(drive.id, "Pier"),
             store.attach(drive.id, a_file("a.csv")),
@@ -1155,7 +1155,7 @@ def test_a_folder_without_a_write_ahead_log_still_keeps_drives(folder, monkeypat
 def test_a_save_cut_short_without_a_write_ahead_log_is_taken_back(folder, tmp_path, monkeypatch):
     connect_with(monkeypatch, WithoutWal)
     with closing(open_survey(folder, app_version="2.1.0")) as store:
-        drive = make(store)
+        drive = make(store, state="stopped")
         with closing(raw(folder)) as db:
             # A small cache writes to the file before the commit, as a long save would.
             db.execute("PRAGMA cache_size = 1")
