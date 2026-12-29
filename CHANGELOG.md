@@ -99,6 +99,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - Drive alerts now use the Bluetooth maker number reported by a board. For example, maker 76 rules out a Flock alert for a device named Flock-ABCDEF. An incomplete name no longer triggers a watched-name match on its first 64 characters.
 - Settings saves the choices you change and lets you confirm the values shown for damaged settings. Older files keep their switches. Other values that match a past default now follow the current default, including a flash speed of 921600, which becomes Auto.
 - The older Flash page asks before it overwrites a board, following your Safety settings, and it, the Firmware tab and the flash queue name the write mode a profile chooses and flash in that mode.
+- The README lists P4 for Bruce, and C3, P4 and S31 for M5Launcher. Flask is held below version 4. The build and its resource check now choose tool packs by one rule.
 
 ### Fixed
 
@@ -250,6 +251,8 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - In Devices > Firmware > Jobs, hidden write choices no longer reach menus, a start's result stays when the page updates during its review, and the flash-size note names only full writes of separate files. The dock drops its readings as soon as a status read is refused.
 - Fixed timing-sensitive tests for alert delivery, report redaction and process startup.
 - The local version check in Firmware > Tools now recognizes legacy Nordic programs and keeps Adafruit post-release numbers. It shows an unknown version for qFlipper release candidates or when it cannot confirm that the program exited.
+- The app now warns at startup and in Updates when it cannot save the installed version. Finder clears its last reading when the signal goes quiet. The Notifications picker names recognized tracker kinds.
+- Quarantine now moves a log instead of copying it, Undo puts it back, and taken names, damaged quarantine records and unreadable upload history are shown instead of hidden.
 
 ### Removed
 
