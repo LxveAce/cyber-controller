@@ -11,6 +11,7 @@ DECLARED = (
     "listen_watch",
     "survey_session", "recon_history",
     "board_gate",
+    "app_gate",
     "finder",
     "local_guide",
 )

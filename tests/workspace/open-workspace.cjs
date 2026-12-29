@@ -16,6 +16,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import patch
 from src.core.alerts.drive_watch import DriveWatch
+from src.ui.web import gate_api
 from src.ui.web.workspace.kit.frame import render_shell
 from tests.workspace.test_wire_drive_live import opened
 
@@ -34,7 +35,7 @@ with patch("platform.node", return_value="offline"), opened(Path.home() / "recor
         client.application.extensions["cc_fallback_close"] = FallbackClose()
     else:
         client.application.extensions["cc_workspace_host"] = sys.argv[1]
-    locked = patch("src.ui.web.gate_api.state", return_value={"locked": True})
+    locked = patch("src.ui.web.gate_api.state", return_value={**gate_api.state(), "locked": True})
     render = patch("src.ui.web.workspace.kit.frame.render_shell", preview)
     with (locked if sys.argv[2] == "viewer" else nullcontext(),
           render if sys.argv[3] == "true" else nullcontext()):
