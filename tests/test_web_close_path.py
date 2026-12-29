@@ -1053,7 +1053,8 @@ def record_close(app, socketio, monkeypatch, failures):
     monkeypatch.setattr(owned["field_ctx"], "close_all", step("field"))
     monkeypatch.setattr(owned["recon_service"], "close", step("scans"))
     for prefix in ("", "other "):
-        owned["_host_shells"][prefix] = types.SimpleNamespace(kill=step(prefix + "shell"))
+        owned["_host_shells"][prefix] = types.SimpleNamespace(
+            session=types.SimpleNamespace(kill=step(prefix + "shell")))
         serial = types.SimpleNamespace(remove_line_callback=step(prefix + "serial"))
         gps = types.SimpleNamespace(remove_line_callback=step(prefix + "gps"))
         owned["_serial_subs"][prefix] = (None, serial)
@@ -1110,7 +1111,8 @@ def test_close_after_a_request_timeout_drains_polling_and_can_be_retried(desktop
     engine = owned["socketio"].server.eio
     assert engine.sockets and engine.service_task_handle is not None
     calls = []
-    owned["_host_shells"]["page"] = types.SimpleNamespace(kill=lambda: calls.append("shell"))
+    owned["_host_shells"]["page"] = types.SimpleNamespace(
+        session=types.SimpleNamespace(kill=lambda: calls.append("shell")))
     conn = types.SimpleNamespace(remove_line_callback=calls.append)
     owned["_serial_subs"]["port"] = ("serial", conn)
     owned["_gps_connections"][0] = (conn, "gps")
