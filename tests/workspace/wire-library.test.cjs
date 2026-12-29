@@ -59,7 +59,7 @@ test("one keyboard delivery, new evidence per selection, stale refusal and teard
       ["x-workspace-document", "x-csrf-token", "content-type"].includes(key)));
     const message = {method: request.method(), path: path + url.search, headers, data: request.postData()};
     const {reads, ...reply} = await send(message);
-    if (path === invoke && request.postDataJSON().id !== "library.recordings") {
+    if (path === invoke && !["library.recordings", "devicePast.read"].includes(request.postDataJSON().id)) {
       posts.push({message, reads, result: JSON.parse(reply.body).result});
     }
     await route.fulfill(reply);

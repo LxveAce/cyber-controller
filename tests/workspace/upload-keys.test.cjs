@@ -234,12 +234,16 @@ test("let ended drives upload on their own, and stop it again", {timeout: 90000}
   const {page, errors, invokes} = await open(t, {path, server, hasTouch: true});
   const panel = section(page);
   await page.setViewportSize({width: 390, height: 844});
+  await page.locator("#workspace").evaluate(node => node.dataset.textSize = "largest");
+  const fits = async () => assert.ok(await page.locator("#document").evaluate(
+    node => node.scrollWidth <= node.clientWidth), "The page scrolls sideways");
   await panel.getByText("Off.", {exact: true}).waitFor();
+  await fits();
   await box(page).fill(fresh);
   await button(page, "Save a Wardrift key").tap();
   await choose(page, "Confirm");
   await button(page, "Forget the Wardrift key").waitFor();
-  const on = button(page, "Upload ended drives on its own");
+  const on = button(page, "Upload on its own");
   for (const action of ["Cancel", "Confirm"]) {
     await on.tap();
     await dialog(page).waitFor();
@@ -251,7 +255,8 @@ test("let ended drives upload on their own, and stop it again", {timeout: 90000}
   }
   await panel.getByText("On, for Wardrift.", {exact: true}).waitFor();
   assert.equal(await on.count(), 0);
-  await button(page, "Stop uploading on its own").tap();
+  await fits();
+  await button(page, "Upload only by hand").tap();
   await choose(page, "Confirm");
   await panel.getByText("Off.", {exact: true}).waitFor();
   const confirmed = invokes.filter(item => item.id === "uploadKeys.auto" && item.decision);

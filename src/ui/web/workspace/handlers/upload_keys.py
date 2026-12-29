@@ -329,7 +329,7 @@ def _automatic(takers: list[str]) -> Choice:
         if state == wanted and not unknown:
             return None
         return auto.offer(choice=wanted, label=(
-            "Upload ended drives on its own" if wanted == "on" else "Stop uploading on its own"))
+            "Upload on its own" if wanted == "on" else "Upload only by hand"))
 
     return Choice(now, AUTO[state], offer("on"), offer("off"))
 

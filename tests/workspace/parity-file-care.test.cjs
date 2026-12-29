@@ -46,7 +46,7 @@ async function mount(t) {
       key.startsWith("x-workspace-") || ["content-type", "x-csrf-token"].includes(key)));
     const message = {method: request.method(), path: path + url.search, headers, data: request.postData()};
     const reply = await send(message);
-    if (path === invoke && request.postDataJSON().id !== "library.recordings") {
+    if (path === invoke && !["library.recordings", "devicePast.read"].includes(request.postDataJSON().id)) {
       assert.ok(headers["x-csrf-token"]);
       posts.push({message, event: JSON.parse(message.data), status: reply.status,
         result: JSON.parse(reply.body).result});
