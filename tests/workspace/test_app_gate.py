@@ -631,23 +631,55 @@ def test_a_change_the_vault_has_yet_to_follow_is_a_result(desk, monkeypatch):
     monkeypatch.undo()
 
 
-def assert_reply_is_true(desk, name, told, had):
-    """What the page was told of a change, held against what opens the app afterwards."""
+def standing(desk):
+    """The factors the gate takes and every key file on the stick. The policy is left out: while
+    a gate has one factor its policy asks for nothing else, and it is written before a second."""
+    cfg = pk.load_config()
+    return ({name: cfg.get(name) for name in ("password", "key", "key_next", "recovery", "open")},
+            {path.name: path.read_bytes() for path in desk.home.stick.iterdir()})
+
+
+NOT_TAKEN = "but the last step at the gate was refused."
+
+
+def assert_the_key_is_as_said(said, stood):
+    """A key that is said to be made is the gate's, its file is on the stick, and the old one is
+    out. A key the gate has not taken is said to be that."""
+    cfg = pk.load_config()
+    (made, secret), = pk.present_key_files()
+    assert made in said
+    if (cfg.get("key") or {}).get("key_id") != made:
+        assert NOT_TAKEN in said, said
+        return
+    assert NOT_TAKEN not in said and pk._check_verifier(secret, cfg["key"]), said
+    old = json.loads(stood[1].get(pk.KEY_FILENAME, b"{}")).get("secret")
+    if old:
+        assert not any(pk._check_verifier(bytes.fromhex(old), cfg[slot])
+                       for slot in ("key", "key_next") if cfg.get(slot))
+
+
+def assert_reply_is_true(desk, name, told, had, stood):
+    """What the page was told of a change, held against what stands and opens the app now.
+    *stood* is :func:`standing` from just before it."""
     said = told.result["words"] if told.state == "done" else told.reason
     if told.state == "unknown":
         assert "Nothing was changed" not in said
         assert any(desk.start(way) for way in (None, had, "p-next"))
     elif told.state == "done":
         assert "Nothing was changed" not in said
+        if name == "key":
+            assert_the_key_is_as_said(said, stood)
+        # A vault behind a gate that asks for nothing: the app does not start.
+        shut = not pk.is_configured() and vault.exists() and pk.open_secret() is None
+        assert shut == ("the next start will be refused" in said), said
         way = {"password": "p-next", "remove": None}.get(name, had)
         assert desk.start(way), said
         assert pk.is_configured() == (name != "remove"), said
     else:
         # The second is the older route's: a slot of the vault may wait, and the gate is as it was.
         assert "Nothing was changed" in said or "still has its prior policy" in said, said
+        assert standing(desk) == stood, said
         assert desk.start(had) or not vault.exists(), said
-        if name == "password":
-            assert not (pk.is_configured() and pk.verify_admin_password("p-next")), said
 
 
 @contextlib.contextmanager
@@ -689,14 +721,41 @@ def test_the_reply_to_a_change_refused_at_any_write_is_true(desk, monkeypatch, t
         put_back(desk, tmp_path, before)
         desk.password, desk.code = had, code
         assert desk.start(had) or not vault.exists()
+        stood = standing(desk)
         with refused_at_write(write, monkeypatch) as asked:
             told = desk.press(name)
-        assert_reply_is_true(desk, name, told, had)
+        assert_reply_is_true(desk, name, told, had, stood)
         if asked[0] < write:
             break
     else:
         raise AssertionError("the change never ended")
     assert write > 1
+
+
+@pytest.mark.parametrize("build, way_on", [
+    (lambda desk: None, "Off, but the next start will be refused. Close the app and start it with "
+                        "--recover-gate."),
+    (password, "Until it is taken, a start asks for what it asked before. Make a new key again."),
+    (key, "Until it is taken, a start asks for what it asked before. Make a new key again."),
+    (removed, "Until it is taken, a start asks for what it asked before. Make a new key again.")])
+def test_a_key_the_gate_has_not_taken_is_not_called_made(desk, monkeypatch, build, way_on):
+    build(desk)
+
+    def refused():
+        raise PermissionError(13, "Permission denied")
+    with monkeypatch.context() as patch:
+        patch.setattr(pk, "promote_key_verifier", refused)
+        told = desk.press("key")
+    (made, _), = pk.present_key_files()
+    assert told.state == "done"
+    assert told.result["words"] == f"The key {made} is on stick, {NOT_TAKEN} {way_on}"
+    if "recover-gate" in way_on:
+        assert desk.offers() == {} and way_on in desk.read()["gate"]
+        assert not access_gate.enforce(None) and "--recover-gate" in access_gate.why_refused()
+        return
+    again = desk.press("key")
+    assert NOT_TAKEN not in again.result["words"]
+    assert access_gate.gate_state()["key_id"] in again.result["words"]
 
 
 def put_back(desk, tmp_path, before):
@@ -722,14 +781,14 @@ def test_a_change_that_is_cut_off_at_any_write_leaves_a_way_in(desk, monkeypatch
         put_back(desk, tmp_path, before)
         desk.password, desk.code = had, code
         assert desk.start(had) or not vault.exists()
-        told = None
+        told, stood = None, standing(desk)
         with dies_at_write(write, monkeypatch) as made, contextlib.suppress(Died):
             told = desk.press(name)
         if told is None:
             last = desk.page().unseen()[-1]
             assert (last["state"], last["reason"]) == ("unknown", envelope.UNKNOWN)
         else:
-            assert_reply_is_true(desk, name, told, had)
+            assert_reply_is_true(desk, name, told, had, stood)
         ways = [None, had, "p-next", code]
         assert any(desk.start(way) for way in ways), f"cut off before write {write}: nobody gets in"
         if made[0] < write - 1:

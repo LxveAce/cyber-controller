@@ -9,6 +9,7 @@ import pytest
 
 from src.security import access_gate
 from src.security import physical_key as pk
+from src.ui.web.workspace.handlers import app_gate
 from tests.support.gate_home import GateHome
 from tests.workspace.bench import workspace_app
 from tests.workspace.panel_shell import respond
@@ -29,6 +30,8 @@ def tell(desk, event, changes):
     if "later" in event:
         now = pk._now() + event["later"]
         changes.setattr(pk, "_now", lambda: now)
+    if "review" in event:
+        changes.setattr(app_gate, "_after", lambda *_, **__: event["review"])
     if "start" in event:
         desk.start(event["start"])
     if "code" in event:

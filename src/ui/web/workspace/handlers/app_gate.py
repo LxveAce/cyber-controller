@@ -491,8 +491,17 @@ def make_key(call, request: NewKey) -> Said:
     if "unfinished" not in data:
         data = _send("gate_key", "/api/gate/key", stick=True, drive=request.drive,
                      current=request.current)
-    return _said(data, f"The key {data.get('key_id')} is on {_place(Path(request.drive))}. Take it "
-                 "out and keep it apart from this computer.")
+    if "unfinished" in data:
+        return _said(data, "")
+    there = f"The key {data['key_id']} is on {_place(Path(request.drive))}"
+    state = gate_api.state()
+    if state["key_id"] != data["key_id"]:
+        # The route counts a key as made once its file is in place. The gate takes it one write
+        # later, and until then the file may open nothing.
+        way_on = (_gate_words(state) if _shut_out(state) else "Until it is taken, a start asks for "
+                  "what it asked before. Make a new key again.")
+        return Said(f"{there}, but the last step at the gate was refused. {way_on}")
+    return _said(data, f"{there}. Take it out and keep it apart from this computer.")
 
 
 # Declared after the actions, so that their fields stand above what is read.

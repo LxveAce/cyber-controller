@@ -54,12 +54,12 @@ async function review(page, answer = "Confirm") {
   return text;
 }
 
-async function setPassword(page, value, {current, name = "Set a password"} = {}) {
+async function setPassword(page, value, {current, name = "Set a password", answer} = {}) {
   await field(page, "gate.password", "new").fill(value);
   await field(page, "gate.password", "again").fill(value);
   if (current !== undefined) await field(page, "gate.password", "current").fill(current);
   await button(section(page, "gate.read"), name).tap();
-  return review(page);
+  return review(page, answer);
 }
 
 async function picture(page, name) {
@@ -72,9 +72,16 @@ async function picture(page, name) {
 }
 
 // Everything a page keeps or shows, by the place it is in. A planted word is put into each place
-// just before it is read, to show that the search reads that place.
+// itself, never into what was read from it, to show that the search reads that place.
 async function surfaces(view, planted = "") {
   const {page} = view;
+  if (planted) {
+    // The app sends the word in a review, and the slots hold it while that review is open.
+    await view.tell({review: planted});
+    await page.evaluate(word => { window.keptRequests.planted = {current: word}; }, planted);
+    await setPassword(page, "not sent", {current: "not sent", name: "Change the password", answer: "Cancel"});
+    await page.evaluate(() => { delete window.keptRequests.planted; });
+  }
   const html = (locator, word = planted) => locator.evaluate((el, word) => {
     const extra = document.createTextNode(word);
     el.append(extra);
@@ -99,7 +106,13 @@ async function surfaces(view, planted = "") {
   await page.evaluate(word => localStorage.setItem("made-up", word), planted || "a harmless word");
   kept.storage = await page.evaluate(() => JSON.stringify([{...localStorage}, {...sessionStorage}]));
   await page.evaluate(() => localStorage.removeItem("made-up"));
-  kept.address = await page.evaluate(word => location.href + word + JSON.stringify(history.state), planted);
+  kept.address = await page.evaluate(word => {
+    const {href} = location, {state} = history;
+    if (word) history.replaceState({...state, word}, "", href + "#" + word);
+    const text = location.href + JSON.stringify(history.state);
+    history.replaceState(state, "", href);
+    return text;
+  }, planted);
 
   await page.getByRole("menuitem", {name: "Tools", exact: true}).click();
   for (const name of ["Settings", "Access", "Access gate"]) {
@@ -115,16 +128,21 @@ async function surfaces(view, planted = "") {
 
   await page.evaluate(word => console.info(word), planted || "a harmless word");
   kept.console = logged.get(page).concat(view.consoled, view.errors).join("\n");
-  if (planted) logged.set(page, logged.get(page).filter(text => text !== planted));
-  kept.replies = JSON.stringify(view.invokes.map(entry => entry.reply)) + planted;
-  kept.reviews = reviews.get(page).join("\n") + planted;
-  kept.requests = slots.get(page).concat(await page.evaluate(() => JSON.stringify(window.keptRequests))).join("\n") + planted;
+  kept.replies = JSON.stringify(view.invokes.map(entry => entry.reply));
+  kept.reviews = reviews.get(page).join("\n");
+  kept.requestsInReview = slots.get(page).join("\n");
+  kept.requests = await page.evaluate(word => {
+    if (word) window.keptRequests.planted = {current: word};
+    const text = JSON.stringify(window.keptRequests);
+    delete window.keptRequests.planted;
+    return text;
+  }, planted);
   return kept;
 }
 const controls = {raw: /\[\d+ characters\]/, drawn: /That did not pass the gate/, fields: /stick/,
   storage: /a harmless word/, address: /settings\/access/, menu: /Remove the gate/, palette: /password/i,
   console: /a harmless word/, replies: /After this: A start asks/, reviews: /After this: A start asks/,
-  requests: /"gate\.read"/};
+  requestsInReview: /"gate\.read"/, requests: /"gate\.read"/};
 const holding = (kept, word) => Object.keys(kept).filter(name => kept[name].includes(word));
 
 test("A password is set, changed and removed, and no page surface keeps it", {timeout: 180000}, async t => {
@@ -151,7 +169,7 @@ test("A password is set, changed and removed, and no page surface keeps it", {ti
   assert.deepEqual(holding(kept, marker), []);
   assert.deepEqual(Object.keys(kept).sort(), Object.keys(controls).sort());
   for (const [place, control] of Object.entries(controls)) assert.match(kept[place], control, place);
-  assert.deepEqual(holding(await surfaces(view, marker), marker), Object.keys(kept));
+  assert.deepEqual(holding(await surfaces(view, "planted-word"), "planted-word").sort(), Object.keys(kept).sort());
 
   await field(page, "gate.remove", "current").fill(marker + "first");
   await button(panel, "Remove the gate").tap();
