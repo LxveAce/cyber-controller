@@ -249,6 +249,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - On the older pages, the question about ending work is asked again when that work changes, and its buttons stay in reach below a long list.
 - In Devices > Firmware > Jobs, hidden write choices no longer reach menus, a start's result stays when the page updates during its review, and the flash-size note names only full writes of separate files. The dock drops its readings as soon as a status read is refused.
 - Fixed timing-sensitive tests for alert delivery, report redaction and process startup.
+- The local version check in Firmware > Tools now recognizes legacy Nordic programs and keeps Adafruit post-release numbers. It shows an unknown version for qFlipper release candidates or when it cannot confirm that the program exited.
 
 ### Removed
 
