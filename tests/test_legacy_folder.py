@@ -210,21 +210,34 @@ def test_parts_match_finished_files_and_wigle_slices(tmp_path, make):
     select = part_of(folder)
     lines = list(file_lines(folder, "observations"))
     indexes = [select(line) for line in lines]
+    if make is drives.part_removed:
+        assert indexes == [1, 1, None, None, 3, 3]
     rows = [Observation.from_json(json.loads(line.text)) for line in lines]
     exports = dict(_finished_files(SessionStore(tmp_path), session, 0))
+    if make is drives.imported_wigle:
+        assert not exports
+        assert indexes == [None, 0, None, 1]
     for part in session.parts:
         selected = [row for index, row in zip(indexes, rows) if index == part.index]
         assert len(selected) == part.rows
         if part.kind == FileKind.WIGLE:
             assert _wigle(session, selected, None) == _wigle(session, rows, part.index)
         else:
+            recorded = (path / part.filename).read_bytes().splitlines()
+            assert [json.loads(line) for line in recorded] == [row.to_json() for row in selected]
             assert _wigle(session, selected, None).encode() == exports[
                 f"{session.id}-{part.index}.wigle.csv"
             ]
-    if make is drives.part_removed:
-        assert indexes == [1, 1, 3, 3, None, None]
-    if make is drives.imported_wigle:
-        assert indexes == [None, 0, None, 1]
+
+
+@pytest.mark.parametrize("make", [drives.missing_part_file, drives.clean_full])
+def test_part_without_a_sequence_continues_the_previous_count(tmp_path, make):
+    path = make(tmp_path)
+    if make is drives.clean_full:
+        (path / "part-00002.jsonl").write_bytes(b"{}\n{}\n")
+    folder = read_folder(path)
+    select = part_of(folder)
+    assert [select(line) for line in file_lines(folder, "observations")] == [1, 1, 2, 2]
 
 
 def test_recorder_part_counts_preceding_wigle_rows(tmp_path):

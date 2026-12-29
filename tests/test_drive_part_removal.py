@@ -1,3 +1,4 @@
+import json
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -10,6 +11,7 @@ from src.core.field.drive import DrivePart
 from src.core.field.geo import Fix
 from src.core.field.hub import FieldHub
 from src.core.field.source import FileKind
+from src.ui.web.workspace.handlers import parity_file_care as care
 from tests.test_board_road import BoardInput
 
 FIRST, SECOND, THIRD = "10:00:00:00:00:01", "10:00:00:00:00:02", "10:00:00:00:00:03"
@@ -49,6 +51,97 @@ def record(field, bssid, id=None):
     return field.drive.stop(id, keep=True)
 
 
+@pytest.fixture
+def queue():
+    offered = []
+
+    def consume(files, **kwargs):
+        offered.extend((item["key"], item["path"].read_bytes()) for item in files)
+        return {}
+
+    return SimpleNamespace(admit=lambda: 0, offer=consume, offered=offered)
+
+
+def assert_third_only(queue, key):
+    (name, data), = queue.offered
+    assert name == f"{key}/{key}-3.wigle.csv"
+    assert THIRD.encode() in data
+    assert FIRST.encode() not in data and SECOND.encode() not in data
+
+
+@pytest.mark.parametrize(("removed", "expected"), [(1, [2, 3]), (2, [1, 3])])
+def test_resume_offers_only_the_new_part_after_removal(field, queue, removed, expected):
+    store = field.service("drive_store")
+    key = record(field, FIRST).id
+    saved = record(field, SECOND, key)
+    name = saved.parts[removed - 1].filename
+    store.delete_file(key, "parts", name, confirm=True)
+    field.services["uploads"] = queue
+    resumed = record(field, THIRD, key)
+    assert [part.index for part in resumed.parts] == expected
+    assert not (store.session_dir(key) / name).exists()
+    assert_third_only(queue, key)
+
+
+def test_resume_leaves_the_quarantined_part_free_for_undo(field, queue):
+    store = field.service("drive_store")
+    key = record(field, FIRST).id
+    saved = record(field, SECOND, key)
+    second = saved.parts[1]
+    folder = store.session_dir(key)
+    original = (folder / second.filename).read_bytes()
+
+    def change(action):
+        choice, = (c for c in care._choices(store, [key])
+                   if c.action == action and c.log.item == second)
+        review, save = care._log_change(store, choice, folder)
+        assert not review["blocked"]
+        save()
+
+    change(care.HOLD)
+    field.services["uploads"] = queue
+    resumed = record(field, THIRD, key)
+    change(care.UNDO)
+    assert [part.index for part in resumed.parts] == [1, 3]
+    assert store.load(key).parts == (*saved.parts, resumed.parts[-1])
+    assert (folder / second.filename).read_bytes() == original
+    assert_third_only(queue, key)
+
+
+def test_old_manifest_keeps_numbering_after_removal(field):
+    store = field.service("drive_store")
+    key = record(field, FIRST).id
+    path = store.session_dir(key) / "session.json"
+    manifest = json.loads(path.read_bytes())
+    manifest.pop("next_part", None)
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    saved = record(field, SECOND, key)
+    assert [part.index for part in saved.parts] == [1, 2]
+    store.delete_file(key, "parts", saved.parts[1].filename, confirm=True)
+    assert json.loads(path.read_bytes())["next_part"] == 3
+    resumed = record(field, THIRD, key)
+    assert [part.index for part in resumed.parts] == [1, 3]
+    restored = store.load(key)
+    assert restored.next_part == 3
+    assert restored.next_index() == 4
+
+
+@pytest.mark.parametrize("change", ["byte", "row"])
+def test_offer_rejects_a_changed_part_after_stop(field, queue, change):
+    store = field.service("drive_store")
+    first = record(field, FIRST)
+    batch = service._DriveUploads(queue, store, first)
+    saved = record(field, SECOND, first.id)
+    path = store.session_dir(first.id) / saved.parts[-1].filename
+    data = path.read_bytes()
+    changed = data.replace(SECOND.encode(), THIRD.encode(), 1) if change == "byte" else data + data
+    assert changed != data
+    path.write_bytes(changed)
+    result = batch.offer(store, saved, 0)
+    assert queue.offered == []
+    assert result.warnings[-1].text == "Drive saved. Upload preparation failed."
+
+
 @pytest.mark.xfail(strict=True, reason="a removed part's rows stay in the observation stream")
 def test_removed_part_leaves_every_export_and_later_files(field):
     store = field.service("drive_store")
@@ -85,8 +178,6 @@ def test_drive_state_shows_a_failing_field_subscriber(field):
 
 def test_quarantine_review_says_the_part_rows_stay(tmp_path):
     from hashlib import sha256
-
-    from src.ui.web.workspace.handlers import parity_file_care as care
 
     store = SessionStore(tmp_path)
     session = store.create("live", "Drive")

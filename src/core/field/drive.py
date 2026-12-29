@@ -76,3 +76,8 @@ class DriveSession(Record):
     files: tuple[SourceFile, ...] = checked(sequence(SourceFile.from_json))
     warnings: tuple[DriveWarning, ...] = checked(sequence(DriveWarning.from_json))
     app_version: str = checked(text)
+    next_part: int | None = checked(optional(integer), default=None)
+
+    def next_index(self) -> int:
+        """Removed parts may still have a held copy or a queued export under their number."""
+        return max(self.next_part or 1, max((p.index for p in self.parts), default=0) + 1)

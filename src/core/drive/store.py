@@ -21,7 +21,7 @@ from typing import NamedTuple
 from src.core import install, kept_files
 from src.core.field import files, streams
 from src.core.field.codec import Page, filename, integer, pattern
-from src.core.field.drive import DriveSession
+from src.core.field.drive import DrivePart, DriveSession
 from src.core.field.source import FileKind, SourceFile
 
 _BACKUP = re.compile(r"([a-z_]+)\.([1-9][0-9]*)\.bak", re.IGNORECASE | re.ASCII)
@@ -444,6 +444,24 @@ class SessionStore:
                 raise ValueError("finish recording before opening a file")
             return self._saved_file(session, group, name).read_bytes()
 
+    def part_rows(self, id: str, part: DrivePart) -> list[dict]:
+        incomplete = "Incomplete drive part."
+        if (part.kind != FileKind.CC_JSON or part.state != "complete"
+                or part.filename != f"part-{part.index:05d}.jsonl"):
+            raise ValueError(incomplete)
+        data = self.read_file(id, "parts", part.filename)
+        if len(data) != part.bytes or sha256(data).hexdigest() != part.sha256:
+            raise ValueError(incomplete)
+        rows = []
+        for line in BytesIO(data):
+            row = _decode_line(line)
+            if row is None:
+                raise ValueError(incomplete)
+            rows.append(row)
+        if len(rows) != part.rows:
+            raise ValueError(incomplete)
+        return rows
+
     def delete_file(self, id: str, group: str, name: str, *, confirm: bool = False) -> None:
         if confirm is not True:
             raise ValueError("file removal needs confirmation")
@@ -453,7 +471,8 @@ class SessionStore:
                 raise ValueError("finish recording before removing a file")
             path = self._saved_file(session, group, name)
             if group == "parts":
-                updated = replace(session, parts=tuple(part for part in session.parts if part.filename != name))
+                parts = tuple(part for part in session.parts if part.filename != name)
+                updated = replace(session, parts=parts, next_part=session.next_index())
             else:
                 updated = replace(session, files=tuple(source for source in session.files if source.name != name))
             try:

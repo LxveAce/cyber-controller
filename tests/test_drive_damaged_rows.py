@@ -262,7 +262,7 @@ def test_a_clean_folder_exports_the_bytes_it_did(survey):
         "csv": "87c9e241d5cfe21d0afff3a67288321dd36c8a1d76ce25823be18bca2644b7ba",
         "kml": "3fb762edd362f2e5a0ba77210ab307d39897e42cd6185e1f609f13b2f798c1fa",
         "geojson": "04afd674c1c7b2465c16024eb39ca1a7ea475fc150bf270477882b69a3986b4d",
-        "json": "cf3e59e64e0693fccb2427b803f6d06bd709a89078bd3a71534db68286eb5878",
+        "json": "12b0cad6c265c5fd002f663fe61fb3dbce2adb5c14ef06e50bb17d9fef586fda",
         "gpx": "617643ad0cbea6d2d452c9888b94d54af27dcfbf8bce23aeb2b4a730d18be1b7",
     }
     for fmt, expected in digests.items():

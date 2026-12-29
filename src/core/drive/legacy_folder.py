@@ -315,13 +315,40 @@ def recovered_manifest(folder: OldFolder, *, now: float) -> DriveSession:
 
 def part_of(folder: OldFolder) -> Callable[[Line], int | None]:
     parts = folder.manifest.parts
-    physical = (p.index if p.kind == FileKind.CC_JSON else None
-                for p in parts for _ in range(p.rows))
+    recorded = {item.name for item in folder.files if _role(item.name) == "recording part"}
+
+    def first_seq(name):
+        if name not in recorded:
+            return None
+        path = folder.path / name
+        with _reading("recording part"):
+            _check_path(path, "recording part")
+            with path.open("rb") as stream:
+                first = stream.readline()
+        try:
+            return integer(json.loads(first)["seq"], low=1)
+        except (KeyError, TypeError, ValueError, RecursionError):
+            return None
+
+    def recorder_parts():
+        start = 1
+        for part in parts:
+            if part.kind == FileKind.CC_JSON and part.rows:
+                # Removed parts leave their lines in the stream.
+                start = first_seq(part.filename) or start
+                yield range(start, start + part.rows), part.index
+            start += part.rows
+
+    physical = recorder_parts()
+    current = next(physical, None)
     placed = (p.index for p in parts if p.kind == FileKind.WIGLE for _ in range(p.rows))
     has_wigle = any(p.kind == FileKind.WIGLE for p in parts)
 
     def select(line: Line) -> int | None:
-        index = next(physical, None)
+        nonlocal current
+        while current and line.ord >= current[0].stop:
+            current = next(physical, None)
+        index = current[1] if current and line.ord in current[0] else None
         if not has_wigle or line.text is None:
             return index
         try:

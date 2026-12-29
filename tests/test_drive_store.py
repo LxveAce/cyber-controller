@@ -11,6 +11,28 @@ from src.core import install
 from src.core.drive.store import SessionStore, build
 from src.core.field import files
 from src.core.field.codec import Page
+from src.core.field.drive import DrivePart
+from src.core.field.source import FileKind
+
+
+@pytest.mark.parametrize(("data", "changes"), [
+    pytest.param(b"{}\n", {"bytes": 2}, id="size"),
+    pytest.param(b"{}\n", {"sha256": "0" * 64}, id="digest"),
+    pytest.param(b"{}\n", {"rows": 2}, id="count"),
+    pytest.param(b"{}", {}, id="torn"),
+    pytest.param(b"[]\n", {}, id="invalid"),
+    pytest.param(b"{}\n", {"kind": FileKind.WIGLE}, id="kind"),
+])
+def test_part_rows_requires_a_whole_recorder_part(tmp_path, data, changes):
+    store = SessionStore(tmp_path)
+    session = store.create("live", "Walk")
+    entry = DrivePart(1, "part-00001.jsonl", FileKind.CC_JSON, 1, len(data),
+                      sha256(data).hexdigest(), "complete", 10)
+    part = replace(entry, **changes)
+    (store.session_dir(session.id) / part.filename).write_bytes(data)
+    store.save(replace(session, state="stopped", parts=(part,)))
+    with pytest.raises(ValueError, match=r"^Incomplete drive part\.$"):
+        store.part_rows(session.id, part)
 
 
 def test_cursor_counts_a_torn_line_once_and_resumes(tmp_path):

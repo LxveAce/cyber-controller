@@ -515,7 +515,7 @@ class DriveRecorder:
         self._pending = _pending_rows()
         self._alert_versions: dict[str, tuple[int, float]] = {}
         self._parts = list(session.parts)
-        index = max((part.index for part in self._parts), default=0) + 1
+        index = session.next_index()
         self._part = _Part(index, policy, prefs)
         self._cursors = dict.fromkeys(self._pending, 0)
         self._stored = self._counts["rows"]

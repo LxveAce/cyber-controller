@@ -29,7 +29,7 @@ from src.core.field.codec import (
 )
 from src.core.field.drive import DriveSession, DriveWarning
 from src.core.field.observation import Observation
-from src.core.field.source import SourceRef
+from src.core.field.source import FileKind, SourceRef
 from src.core.lora.files import write_mesh_files
 from src.core.uploads.ledger import DONE, DUPLICATE, WAITING
 from src.core.wardrive import (
@@ -206,19 +206,13 @@ def _snapshot_stem(session_id, rows):
     return f"{session_id[:15]}-{int.from_bytes(digest.digest()[:7])}"
 
 
-def _finished_files(store, session, first_part):
-    # Recorder parts are JSONL. Only placed, addressed rows can go in a WiGLE file.
-    cursor = sum(part.rows for part in session.parts[:first_part])
-    for part in session.parts[first_part:]:
-        if not part.rows or part.state != "complete":
-            cursor += part.rows
+def _finished_files(store, session, first_index: int):
+    for part in session.parts:
+        if (part.index < first_index or part.kind != FileKind.CC_JSON
+                or part.state != "complete" or not part.rows):
             continue
-        page = store.read(session.id, streams.OBSERVATIONS.name, cursor, part.rows)
-        if page.dropped or len(page.rows) != part.rows:
-            raise ValueError("Incomplete drive part.")
-        cursor = page.next_cursor
         lines = [wigle_preamble(session.app_version), WIGLE_HEADER]
-        for row in page.rows:
+        for row in store.part_rows(session.id, part):
             obs = Observation.from_json(row)
             if obs.address and obs.lat is not None and obs.rssi is not None:
                 lines.append(csv_line(to_wigle_row_full(obs), WIGLE_NUMERIC))
@@ -243,7 +237,7 @@ class _DriveUploads:
     def __init__(self, queue, store, session):
         self.queue = queue
         self.session_id = session.id
-        self.first_part = len(session.parts)
+        self.first_index = session.next_index()
         self.folder = store.session_dir(session.id) / "exports"
         self.files = {}
         self.result = {}
@@ -269,7 +263,7 @@ class _DriveUploads:
             return session
 
         def exports():
-            for name, data in _finished_files(store, session, self.first_part):
+            for name, data in _finished_files(store, session, self.first_index):
                 if name in self.files:
                     continue
                 store.write_export(session.id, name, data)
