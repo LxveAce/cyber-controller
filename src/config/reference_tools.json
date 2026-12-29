@@ -1,0 +1,1612 @@
+{
+  "version": 1,
+  "read_on": "2026-12-28",
+  "areas": [
+    {
+      "id": "packets",
+      "title": "Packets and capture files"
+    },
+    {
+      "id": "wireless",
+      "title": "Wi-Fi, Bluetooth, hosts, recovery"
+    },
+    {
+      "id": "sdr",
+      "title": "SDR, aircraft, signals"
+    },
+    {
+      "id": "lora",
+      "title": "LoRa and mesh"
+    },
+    {
+      "id": "devices",
+      "title": "Devices, firmware, consoles"
+    },
+    {
+      "id": "flipper",
+      "title": "Flipper"
+    },
+    {
+      "id": "survey",
+      "title": "Survey, maps, sensing"
+    }
+  ],
+  "tools": [
+    {
+      "name": "Wireshark, TShark and dumpcap",
+      "does": "The packet analyser, its command line and its capture program.",
+      "area": "packets",
+      "url": "https://gitlab.com/wireshark/wireshark",
+      "licence": "GPL-2.0+",
+      "licence_from": "COPYING",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "run",
+        "match"
+      ],
+      "bundled": false,
+      "priority": 1,
+      "note": "The deep scan runs TShark. Display filters, the protocol tree, conversations, endpoints, the I/O graph and followed streams should agree with it.",
+      "limit": null
+    },
+    {
+      "name": "capinfos, editcap and mergecap",
+      "does": "Show facts about a capture file, convert and split captures, and merge them.",
+      "area": "packets",
+      "url": "https://www.wireshark.org/docs/man-pages/",
+      "licence": "GPL-2.0+",
+      "licence_from": "COPYING and capinfos.c",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "run",
+        "match"
+      ],
+      "bundled": false,
+      "priority": 1,
+      "note": "Packet counts and duration should equal those of capinfos. A merge should order packets by frame time, as mergecap does.",
+      "limit": null
+    },
+    {
+      "name": "Npcap",
+      "does": "The Windows capture driver.",
+      "area": "packets",
+      "url": "https://npcap.com",
+      "licence": "own EULA, not open source",
+      "licence_from": "LICENSE",
+      "licence_url": "https://raw.githubusercontent.com/nmap/npcap/master/LICENSE",
+      "licence_read": true,
+      "use": [],
+      "bundled": false,
+      "priority": 1,
+      "note": null,
+      "limit": "The user installs it. The app only loads it, and never ships or fetches it."
+    },
+    {
+      "name": "libpcap and tcpdump",
+      "does": "The capture library and its command.",
+      "area": "packets",
+      "url": "https://github.com/the-tcpdump-group/libpcap",
+      "licence": "BSD-3",
+      "licence_from": "LICENSE",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "code"
+      ],
+      "bundled": false,
+      "priority": 2,
+      "note": "The app already reads through libpcap.",
+      "limit": null
+    },
+    {
+      "name": "Zeek",
+      "does": "Turns traffic into connection logs.",
+      "area": "packets",
+      "url": "https://github.com/zeek/zeek",
+      "licence": "BSD-3",
+      "licence_from": "COPYING",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "run",
+        "match"
+      ],
+      "bundled": false,
+      "priority": 2,
+      "note": "Connection, DNS, HTTP and TLS records should agree with it.",
+      "limit": null
+    },
+    {
+      "name": "Suricata",
+      "does": "Intrusion detection.",
+      "area": "packets",
+      "url": "https://github.com/OISF/suricata",
+      "licence": "GPL-2.0",
+      "licence_from": "LICENSE",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "run"
+      ],
+      "bundled": false,
+      "priority": 3,
+      "note": "Run it over a saved file.",
+      "limit": null
+    },
+    {
+      "name": "Arkime",
+      "does": "Capture search.",
+      "area": "packets",
+      "url": "https://github.com/arkime/arkime",
+      "licence": "Apache-2.0",
+      "licence_from": "LICENSE",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "match"
+      ],
+      "bundled": false,
+      "priority": 3,
+      "note": "Session search should agree with it.",
+      "limit": null
+    },
+    {
+      "name": "termshark",
+      "does": "A terminal front end over TShark.",
+      "area": "packets",
+      "url": "https://github.com/gcla/termshark",
+      "licence": "MIT",
+      "licence_from": "LICENSE",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "code"
+      ],
+      "bundled": false,
+      "priority": 3,
+      "note": "Shows how to drive TShark as a child program.",
+      "limit": null
+    },
+    {
+      "name": "PyShark",
+      "does": "A Python front end over TShark.",
+      "area": "packets",
+      "url": "https://github.com/KimiNewt/pyshark",
+      "licence": "MIT",
+      "licence_from": "LICENSE.txt",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "code"
+      ],
+      "bundled": false,
+      "priority": 3,
+      "note": "Shows how to drive TShark as a child program.",
+      "limit": null
+    },
+    {
+      "name": "dpkt",
+      "does": "A packet reader.",
+      "area": "packets",
+      "url": "https://github.com/kbandla/dpkt",
+      "licence": "BSD-3",
+      "licence_from": "LICENSE",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "code"
+      ],
+      "bundled": false,
+      "priority": 3,
+      "note": "A second reader in tests.",
+      "limit": null
+    },
+    {
+      "name": "python-pcapng",
+      "does": "A PCAPNG reader.",
+      "area": "packets",
+      "url": "https://github.com/rshk/python-pcapng",
+      "licence": "Apache-2.0",
+      "licence_from": "LICENSE",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "code"
+      ],
+      "bundled": false,
+      "priority": 3,
+      "note": "A second reader in tests.",
+      "limit": null
+    },
+    {
+      "name": "Scapy",
+      "does": "A packet toolkit.",
+      "area": "packets",
+      "url": "https://github.com/secdev/scapy",
+      "licence": "GPL-2.0",
+      "licence_from": "LICENSE",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [],
+      "bundled": false,
+      "priority": 3,
+      "note": null,
+      "limit": "Never import it into the app."
+    },
+    {
+      "name": "USBPcap",
+      "does": "USB capture on Windows.",
+      "area": "packets",
+      "url": "https://github.com/desowin/usbpcap",
+      "licence": "driver GPL-2.0, command BSD-2",
+      "licence_from": "README",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "run"
+      ],
+      "bundled": false,
+      "priority": 3,
+      "note": "The app has no USB page yet.",
+      "limit": "Only run it."
+    },
+    {
+      "name": "aircrack-ng suite",
+      "does": "Wi-Fi capture and key recovery, with airodump-ng and airdecap-ng.",
+      "area": "wireless",
+      "url": "https://github.com/aircrack-ng/aircrack-ng",
+      "licence": "GPL-2.0",
+      "licence_from": "LICENSE",
+      "licence_url": "https://raw.githubusercontent.com/aircrack-ng/aircrack-ng/master/LICENSE",
+      "licence_read": true,
+      "use": [
+        "run",
+        "match"
+      ],
+      "bundled": true,
+      "priority": 1,
+      "note": "The app already runs it, and Windows builds also carry it. The access point and client table should agree with airodump-ng.",
+      "limit": null
+    },
+    {
+      "name": "hcxtools",
+      "does": "Turns captures into the hashcat format with hcxpcapngtool.",
+      "area": "wireless",
+      "url": "https://github.com/ZerBea/hcxtools",
+      "licence": "MIT",
+      "licence_from": "license.txt",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "run",
+        "code"
+      ],
+      "bundled": false,
+      "priority": 1,
+      "note": "The app already runs it. The app's hash lines should equal its output.",
+      "limit": null
+    },
+    {
+      "name": "hashcat",
+      "does": "Password recovery on a graphics card.",
+      "area": "wireless",
+      "url": "https://github.com/hashcat/hashcat",
+      "licence": "MIT",
+      "licence_from": "docs/license.txt",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "run",
+        "code"
+      ],
+      "bundled": false,
+      "priority": 1,
+      "note": "The app already runs it. Code may come from its own files.",
+      "limit": null
+    },
+    {
+      "name": "Kismet",
+      "does": "A wireless detector, logger and wardriver.",
+      "area": "wireless",
+      "url": "https://github.com/kismetwireless/kismet",
+      "licence": "GPL-2.0",
+      "licence_from": "LICENSE",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "run",
+        "match"
+      ],
+      "bundled": false,
+      "priority": 1,
+      "note": "The device list and alerts should agree with it, and exports with kismetdb_to_wiglecsv. Read its kismetdb files. Run it through its REST API.",
+      "limit": null
+    },
+    {
+      "name": "Nmap",
+      "does": "A host, port and service scanner.",
+      "area": "wireless",
+      "url": "https://github.com/nmap/nmap",
+      "licence": "NPSL 0.95, GPL-2 plus terms",
+      "licence_from": "LICENSE",
+      "licence_url": "https://raw.githubusercontent.com/nmap/nmap/master/LICENSE",
+      "licence_read": true,
+      "use": [
+        "run",
+        "match"
+      ],
+      "bundled": false,
+      "priority": 1,
+      "note": "The app already runs the user's own copy. Port states and service names should agree with it.",
+      "limit": "Never bundle it, download it for the user or read its data files."
+    },
+    {
+      "name": "bettercap",
+      "does": "Wi-Fi, BLE and network recon.",
+      "area": "wireless",
+      "url": "https://github.com/bettercap/bettercap",
+      "licence": "GPL-3.0",
+      "licence_from": "LICENSE.md",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "run",
+        "match"
+      ],
+      "bundled": false,
+      "priority": 2,
+      "note": "Live recon tables and scripted sessions should agree with it. Run it through its REST API.",
+      "limit": null
+    },
+    {
+      "name": "hcxdumptool",
+      "does": "Handshake capture on Linux.",
+      "area": "wireless",
+      "url": "https://github.com/ZerBea/hcxdumptool",
+      "licence": "MIT",
+      "licence_from": "license.txt",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "run",
+        "code"
+      ],
+      "bundled": false,
+      "priority": 2,
+      "note": "Run it on Linux.",
+      "limit": null
+    },
+    {
+      "name": "BlueZ btmon",
+      "does": "A Bluetooth traffic monitor.",
+      "area": "wireless",
+      "url": "https://github.com/bluez/bluez",
+      "licence": "own files LGPL-2.1+, GPL-2.0+ as built",
+      "licence_from": "file headers",
+      "licence_url": "https://raw.githubusercontent.com/bluez/bluez/master/monitor/main.c",
+      "licence_read": true,
+      "use": [
+        "match"
+      ],
+      "bundled": false,
+      "priority": 2,
+      "note": "The app reads btsnoop logs, so counts should agree.",
+      "limit": null
+    },
+    {
+      "name": "Sniffle",
+      "does": "BLE sniffer firmware and its host program.",
+      "area": "wireless",
+      "url": "https://github.com/nccgroup/Sniffle",
+      "licence": "GPL-3.0",
+      "licence_from": "LICENSE",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "run"
+      ],
+      "bundled": false,
+      "priority": 2,
+      "note": "Run it with its board, whose firmware the app lists. Read its captures.",
+      "limit": null
+    },
+    {
+      "name": "AirGuard",
+      "does": "Finds trackers that follow you.",
+      "area": "wireless",
+      "url": "https://github.com/seemoo-lab/AirGuard",
+      "licence": "Apache-2.0",
+      "licence_from": "LICENSE",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "code"
+      ],
+      "bundled": false,
+      "priority": 2,
+      "note": "Its rules for what counts as following.",
+      "limit": null
+    },
+    {
+      "name": "Chasing-Your-Tail-NG",
+      "does": "Finds followers in Kismet logs.",
+      "area": "wireless",
+      "url": "https://github.com/ArgeliusLabs/Chasing-Your-Tail-NG",
+      "licence": "MIT",
+      "licence_from": "LICENSE",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "code"
+      ],
+      "bundled": false,
+      "priority": 2,
+      "note": "Its follower scoring.",
+      "limit": null
+    },
+    {
+      "name": "John the Ripper",
+      "does": "Password recovery.",
+      "area": "wireless",
+      "url": "https://github.com/openwall/john",
+      "licence": "GPL-2.0+ with exceptions",
+      "licence_from": "LICENSE",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "run"
+      ],
+      "bundled": false,
+      "priority": 3,
+      "note": "A further recovery engine.",
+      "limit": null
+    },
+    {
+      "name": "btlejack",
+      "does": "A Bluetooth sniffing hardware tool.",
+      "area": "wireless",
+      "url": "https://github.com/virtualabs/btlejack",
+      "licence": "MIT",
+      "licence_from": "licence file",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "code"
+      ],
+      "bundled": false,
+      "priority": 3,
+      "note": null,
+      "limit": null
+    },
+    {
+      "name": "Ubertooth",
+      "does": "A Bluetooth sniffing hardware tool.",
+      "area": "wireless",
+      "url": "https://github.com/greatscottgadgets/ubertooth",
+      "licence": "GPL-2.0",
+      "licence_from": "licence file",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "run"
+      ],
+      "bundled": false,
+      "priority": 3,
+      "note": null,
+      "limit": null
+    },
+    {
+      "name": "Sparrow-wifi",
+      "does": "A Wi-Fi, BLE and GPS survey window.",
+      "area": "wireless",
+      "url": "https://github.com/ghostop14/sparrow-wifi",
+      "licence": "GPL-3.0",
+      "licence_from": "LICENSE",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "match"
+      ],
+      "bundled": false,
+      "priority": 3,
+      "note": "The survey screen should agree with it.",
+      "limit": null
+    },
+    {
+      "name": "naabu",
+      "does": "A fast port scanner.",
+      "area": "wireless",
+      "url": "https://github.com/projectdiscovery/naabu",
+      "licence": "MIT",
+      "licence_from": "licence file",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "run",
+        "code"
+      ],
+      "bundled": false,
+      "priority": 3,
+      "note": null,
+      "limit": null
+    },
+    {
+      "name": "ZMap",
+      "does": "A fast port scanner.",
+      "area": "wireless",
+      "url": "https://github.com/zmap/zmap",
+      "licence": "Apache-2.0",
+      "licence_from": "licence file",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "run",
+        "code"
+      ],
+      "bundled": false,
+      "priority": 3,
+      "note": null,
+      "limit": null
+    },
+    {
+      "name": "arp-scan",
+      "does": "A LAN scanner.",
+      "area": "wireless",
+      "url": "https://github.com/royhills/arp-scan",
+      "licence": "GPL-3.0",
+      "licence_from": "licence file",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "run"
+      ],
+      "bundled": false,
+      "priority": 3,
+      "note": null,
+      "limit": "Only run it."
+    },
+    {
+      "name": "masscan",
+      "does": "A large-range scanner.",
+      "area": "wireless",
+      "url": "https://github.com/robertdavidgraham/masscan",
+      "licence": "AGPL-3.0",
+      "licence_from": "licence file",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "run"
+      ],
+      "bundled": false,
+      "priority": 3,
+      "note": null,
+      "limit": "Only run it."
+    },
+    {
+      "name": "rtl_433",
+      "does": "Decodes sensors and remotes.",
+      "area": "sdr",
+      "url": "https://github.com/merbanan/rtl_433",
+      "licence": "GPL-2.0",
+      "licence_from": "COPYING",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "run",
+        "match"
+      ],
+      "bundled": false,
+      "priority": 1,
+      "note": "The app already runs it. Its JSON fields should agree.",
+      "limit": null
+    },
+    {
+      "name": "rtl-sdr programs",
+      "does": "The receiver programs rtl_power, rtl_fm and rtl_sdr.",
+      "area": "sdr",
+      "url": "https://gitea.osmocom.org/sdr/rtl-sdr",
+      "licence": "GPL-2.0",
+      "licence_from": "COPYING",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "run"
+      ],
+      "bundled": false,
+      "priority": 1,
+      "note": "The app already runs them.",
+      "limit": null
+    },
+    {
+      "name": "HackRF tools",
+      "does": "The HackRF programs hackrf_sweep and hackrf_info.",
+      "area": "sdr",
+      "url": "https://github.com/greatscottgadgets/hackrf",
+      "licence": "GPL-2.0",
+      "licence_from": "COPYING",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "run"
+      ],
+      "bundled": false,
+      "priority": 1,
+      "note": "The app already runs them.",
+      "limit": null
+    },
+    {
+      "name": "readsb",
+      "does": "An aircraft decoder.",
+      "area": "sdr",
+      "url": "https://github.com/wiedehopf/readsb",
+      "licence": "GPL-3.0+",
+      "licence_from": "LICENSE",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "run"
+      ],
+      "bundled": false,
+      "priority": 1,
+      "note": "The app already runs it.",
+      "limit": null
+    },
+    {
+      "name": "dump1090-fa",
+      "does": "An aircraft decoder.",
+      "area": "sdr",
+      "url": "https://github.com/flightaware/dump1090",
+      "licence": "GPL-2.0+",
+      "licence_from": "LICENSE",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "run"
+      ],
+      "bundled": false,
+      "priority": 1,
+      "note": "The app already runs it.",
+      "limit": null
+    },
+    {
+      "name": "dump1090",
+      "does": "The original aircraft decoder.",
+      "area": "sdr",
+      "url": "https://github.com/antirez/dump1090",
+      "licence": "BSD-3",
+      "licence_from": "LICENSE",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "code"
+      ],
+      "bundled": false,
+      "priority": 2,
+      "note": null,
+      "limit": null
+    },
+    {
+      "name": "tar1090",
+      "does": "An aircraft web map.",
+      "area": "sdr",
+      "url": "https://github.com/wiedehopf/tar1090",
+      "licence": "GPL-2.0",
+      "licence_from": "LICENSE",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "match"
+      ],
+      "bundled": false,
+      "priority": 2,
+      "note": "The map and table should agree with it.",
+      "limit": null
+    },
+    {
+      "name": "SoapySDR",
+      "does": "One interface to many radios.",
+      "area": "sdr",
+      "url": "https://github.com/pothosware/SoapySDR",
+      "licence": "Boost 1.0",
+      "licence_from": "LICENSE_1_0.txt",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "code"
+      ],
+      "bundled": false,
+      "priority": 2,
+      "note": "Adds radios without a driver for each.",
+      "limit": null
+    },
+    {
+      "name": "SDR++",
+      "does": "A receiver with a waterfall.",
+      "area": "sdr",
+      "url": "https://github.com/AlexandreRouma/SDRPlusPlus",
+      "licence": "GPL-3.0",
+      "licence_from": "licence file",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "match"
+      ],
+      "bundled": false,
+      "priority": 2,
+      "note": "The waterfall, tuning and bookmarks should agree with it.",
+      "limit": null
+    },
+    {
+      "name": "GQRX",
+      "does": "A receiver with a waterfall.",
+      "area": "sdr",
+      "url": "https://github.com/gqrx-sdr/gqrx",
+      "licence": "GPL-3.0",
+      "licence_from": "licence file",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "match"
+      ],
+      "bundled": false,
+      "priority": 2,
+      "note": "The waterfall, tuning and bookmarks should agree with it.",
+      "limit": null
+    },
+    {
+      "name": "SDRangel",
+      "does": "A receiver with a waterfall.",
+      "area": "sdr",
+      "url": "https://github.com/f4exb/sdrangel",
+      "licence": "GPL-3.0",
+      "licence_from": "licence file",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "match"
+      ],
+      "bundled": false,
+      "priority": 2,
+      "note": "The waterfall, tuning and bookmarks should agree with it.",
+      "limit": null
+    },
+    {
+      "name": "Universal Radio Hacker",
+      "does": "Signal analysis.",
+      "area": "sdr",
+      "url": "https://github.com/jopohl/urh",
+      "licence": "GPL-3.0",
+      "licence_from": "licence file",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "match"
+      ],
+      "bundled": false,
+      "priority": 2,
+      "note": "The steps from recording to pulses to bits should agree with it.",
+      "limit": null
+    },
+    {
+      "name": "inspectrum",
+      "does": "Signal analysis.",
+      "area": "sdr",
+      "url": "https://github.com/miek/inspectrum",
+      "licence": "GPL-3.0",
+      "licence_from": "licence file",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "match"
+      ],
+      "bundled": false,
+      "priority": 2,
+      "note": "The steps from recording to pulses to bits should agree with it.",
+      "limit": null
+    },
+    {
+      "name": "SigMF",
+      "does": "The recording metadata standard.",
+      "area": "sdr",
+      "url": "https://github.com/sigmf/SigMF",
+      "licence": "CC BY-SA 4.0",
+      "licence_from": "LICENSE.md",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "match"
+      ],
+      "bundled": false,
+      "priority": 2,
+      "note": "Recordings should follow its format.",
+      "limit": "Do not copy its schema file."
+    },
+    {
+      "name": "sigmf-python",
+      "does": "The Python library for the recording metadata standard.",
+      "area": "sdr",
+      "url": "https://github.com/sigmf/sigmf-python",
+      "licence": "LGPL-3.0",
+      "licence_from": "licence file",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "match"
+      ],
+      "bundled": false,
+      "priority": 2,
+      "note": "Recordings should follow its format.",
+      "limit": null
+    },
+    {
+      "name": "multimon-ng",
+      "does": "A pager decoder.",
+      "area": "sdr",
+      "url": "https://github.com/EliasOenal/multimon-ng",
+      "licence": "GPL-2.0",
+      "licence_from": "COPYING",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "run"
+      ],
+      "bundled": false,
+      "priority": 2,
+      "note": "A new decoder entry.",
+      "limit": null
+    },
+    {
+      "name": "direwolf",
+      "does": "An APRS decoder.",
+      "area": "sdr",
+      "url": "https://github.com/wb2osz/direwolf",
+      "licence": "GPL-2.0",
+      "licence_from": "licence file",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "run"
+      ],
+      "bundled": false,
+      "priority": 3,
+      "note": null,
+      "limit": null
+    },
+    {
+      "name": "AIS-catcher",
+      "does": "A ship decoder.",
+      "area": "sdr",
+      "url": "https://github.com/jvde-github/AIS-catcher",
+      "licence": "GPL-3.0",
+      "licence_from": "licence file",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "run"
+      ],
+      "bundled": false,
+      "priority": 3,
+      "note": null,
+      "limit": null
+    },
+    {
+      "name": "SatDump",
+      "does": "A satellite decoder.",
+      "area": "sdr",
+      "url": "https://github.com/SatDump/SatDump",
+      "licence": "GPL-3.0",
+      "licence_from": "licence file",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "run"
+      ],
+      "bundled": false,
+      "priority": 3,
+      "note": null,
+      "limit": null
+    },
+    {
+      "name": "GNU Radio",
+      "does": "A signal toolkit.",
+      "area": "sdr",
+      "url": "https://github.com/gnuradio/gnuradio",
+      "licence": "GPL-3.0",
+      "licence_from": "licence file",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "run"
+      ],
+      "bundled": false,
+      "priority": 3,
+      "note": null,
+      "limit": null
+    },
+    {
+      "name": "gr-lora_sdr",
+      "does": "A LoRa decoder for GNU Radio.",
+      "area": "sdr",
+      "url": "https://github.com/tapparelj/gr-lora_sdr",
+      "licence": "GPL-3.0",
+      "licence_from": "licence file",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "run"
+      ],
+      "bundled": false,
+      "priority": 3,
+      "note": null,
+      "limit": null
+    },
+    {
+      "name": "Meshtastic Python command line",
+      "does": "The Meshtastic command line.",
+      "area": "lora",
+      "url": "https://github.com/meshtastic/python",
+      "licence": "GPL-3.0",
+      "licence_from": "LICENSE.md",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "run",
+        "match"
+      ],
+      "bundled": false,
+      "priority": 1,
+      "note": "The node list, channel and config views should agree with it.",
+      "limit": null
+    },
+    {
+      "name": "Meshtastic protobufs",
+      "does": "The Meshtastic wire definitions.",
+      "area": "lora",
+      "url": "https://github.com/meshtastic/protobufs",
+      "licence": "GPL-3.0",
+      "licence_from": "LICENSE",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "match"
+      ],
+      "bundled": false,
+      "priority": 1,
+      "note": "The wire format should agree with it.",
+      "limit": "Never copy its .proto or generated files."
+    },
+    {
+      "name": "MeshCore firmware",
+      "does": "The MeshCore mesh firmware.",
+      "area": "lora",
+      "url": "https://github.com/meshcore-dev/MeshCore",
+      "licence": "MIT",
+      "licence_from": "license.txt",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "code"
+      ],
+      "bundled": false,
+      "priority": 1,
+      "note": null,
+      "limit": null
+    },
+    {
+      "name": "meshcore_py",
+      "does": "The MeshCore Python library.",
+      "area": "lora",
+      "url": "https://github.com/meshcore-dev/meshcore_py",
+      "licence": "MIT",
+      "licence_from": "LICENSE",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "code"
+      ],
+      "bundled": false,
+      "priority": 1,
+      "note": null,
+      "limit": null
+    },
+    {
+      "name": "lora-packet",
+      "does": "A LoRaWAN decoder.",
+      "area": "lora",
+      "url": "https://github.com/anthonykirby/lora-packet",
+      "licence": "MIT",
+      "licence_from": "LICENSE",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "code"
+      ],
+      "bundled": false,
+      "priority": 2,
+      "note": "Check the app's LoRaWAN decoding against it.",
+      "limit": null
+    },
+    {
+      "name": "ChirpStack",
+      "does": "A LoRaWAN network server.",
+      "area": "lora",
+      "url": "https://github.com/chirpstack/chirpstack",
+      "licence": "MIT",
+      "licence_from": "LICENSE",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "code"
+      ],
+      "bundled": false,
+      "priority": 2,
+      "note": "Check the app's LoRaWAN decoding against it.",
+      "limit": null
+    },
+    {
+      "name": "Reticulum and RNode",
+      "does": "A mesh stack and its radio firmware.",
+      "area": "lora",
+      "url": "https://github.com/markqvist/Reticulum",
+      "licence": "Reticulum License, RNode GPL-3.0",
+      "licence_from": "LICENSE",
+      "licence_url": "https://raw.githubusercontent.com/markqvist/Reticulum/master/LICENSE",
+      "licence_read": true,
+      "use": [
+        "run",
+        "match"
+      ],
+      "bundled": false,
+      "priority": 3,
+      "note": null,
+      "limit": "Only run it or match it."
+    },
+    {
+      "name": "esptool",
+      "does": "ESP flashing.",
+      "area": "devices",
+      "url": "https://github.com/espressif/esptool",
+      "licence": "GPL-2.0",
+      "licence_from": "LICENSE",
+      "licence_url": "https://github.com/espressif/esptool",
+      "licence_read": true,
+      "use": [
+        "run"
+      ],
+      "bundled": true,
+      "priority": 1,
+      "note": "The app already runs it as its own process, and its builds also ship it.",
+      "limit": null
+    },
+    {
+      "name": "cc2538-bsl",
+      "does": "TI CC13xx and CC26xx flashing.",
+      "area": "devices",
+      "url": "https://github.com/JelmerT/cc2538-bsl",
+      "licence": "BSD-3",
+      "licence_from": "LICENSE.md",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "run",
+        "code"
+      ],
+      "bundled": false,
+      "priority": 1,
+      "note": "The app already runs it.",
+      "limit": null
+    },
+    {
+      "name": "dfu-util",
+      "does": "USB flashing.",
+      "area": "devices",
+      "url": "https://sourceforge.net/p/dfu-util/",
+      "licence": "GPL-2.0",
+      "licence_from": "COPYING",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "run"
+      ],
+      "bundled": false,
+      "priority": 1,
+      "note": "The app already runs it.",
+      "limit": null
+    },
+    {
+      "name": "adafruit-nrfutil",
+      "does": "nRF flashing.",
+      "area": "devices",
+      "url": "https://github.com/adafruit/Adafruit_nRF52_nrfutil",
+      "licence": "BSD-3",
+      "licence_from": "license.txt",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "run"
+      ],
+      "bundled": false,
+      "priority": 1,
+      "note": "The app already runs it.",
+      "limit": null
+    },
+    {
+      "name": "Android platform-tools",
+      "does": "The Android tools that hold adb.",
+      "area": "devices",
+      "url": "https://developer.android.com/studio/terms",
+      "licence": "Google SDK terms",
+      "licence_from": "terms page",
+      "licence_url": "https://developer.android.com/studio/terms",
+      "licence_read": true,
+      "use": [
+        "run"
+      ],
+      "bundled": false,
+      "priority": 1,
+      "note": "The app already runs the user's own copy.",
+      "limit": "Do not bundle it."
+    },
+    {
+      "name": "esp-idf-monitor",
+      "does": "A serial monitor that decodes crashes.",
+      "area": "devices",
+      "url": "https://github.com/espressif/esp-idf-monitor",
+      "licence": "Apache-2.0",
+      "licence_from": "LICENSE",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "code"
+      ],
+      "bundled": false,
+      "priority": 2,
+      "note": "Crash decoding in Console.",
+      "limit": null
+    },
+    {
+      "name": "picotool",
+      "does": "The RP2040 and RP2350 tool.",
+      "area": "devices",
+      "url": "https://github.com/raspberrypi/picotool",
+      "licence": "BSD-3",
+      "licence_from": "LICENSE.TXT",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "run",
+        "code"
+      ],
+      "bundled": false,
+      "priority": 2,
+      "note": null,
+      "limit": null
+    },
+    {
+      "name": "Raspberry Pi Imager",
+      "does": "An image writer.",
+      "area": "devices",
+      "url": "https://github.com/raspberrypi/rpi-imager",
+      "licence": "Apache-2.0",
+      "licence_from": "licence file",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "match",
+        "code"
+      ],
+      "bundled": false,
+      "priority": 2,
+      "note": "A write should be followed by a verify, as it does.",
+      "limit": null
+    },
+    {
+      "name": "balenaEtcher",
+      "does": "An image writer.",
+      "area": "devices",
+      "url": "https://github.com/balena-io/etcher",
+      "licence": "Apache-2.0",
+      "licence_from": "licence file",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "match",
+        "code"
+      ],
+      "bundled": false,
+      "priority": 2,
+      "note": "A write should be followed by a verify, as it does.",
+      "limit": null
+    },
+    {
+      "name": "Rufus",
+      "does": "A USB boot maker.",
+      "area": "devices",
+      "url": "https://github.com/pbatard/rufus",
+      "licence": "GPL-3.0",
+      "licence_from": "licence file",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "match"
+      ],
+      "bundled": false,
+      "priority": 3,
+      "note": null,
+      "limit": "Only match it."
+    },
+    {
+      "name": "Ventoy",
+      "does": "A USB boot maker.",
+      "area": "devices",
+      "url": "https://github.com/ventoy/Ventoy",
+      "licence": "GPL-3.0",
+      "licence_from": "licence file",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "match"
+      ],
+      "bundled": false,
+      "priority": 3,
+      "note": null,
+      "limit": "Only match it."
+    },
+    {
+      "name": "esptool-js",
+      "does": "ESP flashing from a browser.",
+      "area": "devices",
+      "url": "https://github.com/espressif/esptool-js",
+      "licence": "Apache-2.0",
+      "licence_from": "LICENSE",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "code"
+      ],
+      "bundled": false,
+      "priority": 3,
+      "note": null,
+      "limit": null
+    },
+    {
+      "name": "pyserial miniterm",
+      "does": "A serial terminal.",
+      "area": "devices",
+      "url": "https://github.com/pyserial/pyserial",
+      "licence": "BSD-3",
+      "licence_from": "licence file",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "code"
+      ],
+      "bundled": false,
+      "priority": 3,
+      "note": null,
+      "limit": null
+    },
+    {
+      "name": "PuTTY",
+      "does": "A serial terminal.",
+      "area": "devices",
+      "url": "https://www.chiark.greenend.org.uk/~sgtatham/putty/licence.html",
+      "licence": "MIT",
+      "licence_from": "licence page",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "code"
+      ],
+      "bundled": false,
+      "priority": 3,
+      "note": null,
+      "limit": null
+    },
+    {
+      "name": "tio",
+      "does": "A serial terminal.",
+      "area": "devices",
+      "url": "https://github.com/tio/tio",
+      "licence": "GPL-2.0+",
+      "licence_from": "licence file",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "match"
+      ],
+      "bundled": false,
+      "priority": 3,
+      "note": "Reconnect and logging should agree with it.",
+      "limit": null
+    },
+    {
+      "name": "qFlipper and its command line",
+      "does": "The Flipper updater.",
+      "area": "flipper",
+      "url": "https://github.com/flipperdevices/qFlipper",
+      "licence": "GPL-3.0",
+      "licence_from": "LICENSE",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "run"
+      ],
+      "bundled": false,
+      "priority": 1,
+      "note": "The app already runs it.",
+      "limit": null
+    },
+    {
+      "name": "Flipper firmware",
+      "does": "Serial commands and file formats.",
+      "area": "flipper",
+      "url": "https://github.com/flipperdevices/flipperzero-firmware",
+      "licence": "GPL-3.0",
+      "licence_from": "LICENSE",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "match"
+      ],
+      "bundled": false,
+      "priority": 1,
+      "note": "Command behaviour and the .sub, .nfc and .ir formats should agree with it.",
+      "limit": null
+    },
+    {
+      "name": "pyFlipper",
+      "does": "A Python wrapper for the Flipper serial commands.",
+      "area": "flipper",
+      "url": "https://github.com/wh00hw/pyFlipper",
+      "licence": "MIT",
+      "licence_from": "LICENSE",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "code"
+      ],
+      "bundled": false,
+      "priority": 2,
+      "note": null,
+      "limit": null
+    },
+    {
+      "name": "ufbt",
+      "does": "Builds and launches Flipper apps.",
+      "area": "flipper",
+      "url": "https://github.com/flipperdevices/flipperzero-ufbt",
+      "licence": "GPL-3.0+",
+      "licence_from": "licence file",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "run"
+      ],
+      "bundled": false,
+      "priority": 3,
+      "note": null,
+      "limit": null
+    },
+    {
+      "name": "flipperzero_protobuf_py",
+      "does": "The Flipper remote protocol in Python.",
+      "area": "flipper",
+      "url": "https://github.com/flipperdevices/flipperzero_protobuf_py",
+      "licence": "declares BSD-3, no licence file",
+      "licence_from": "pyproject.toml",
+      "licence_url": null,
+      "licence_read": false,
+      "use": [],
+      "bundled": false,
+      "priority": 3,
+      "note": null,
+      "limit": "Ask upstream first, because it includes the unlicensed definitions."
+    },
+    {
+      "name": "Flipper protobuf definitions",
+      "does": "The definitions of the Flipper remote protocol.",
+      "area": "flipper",
+      "url": "https://github.com/flipperdevices/flipperzero-protobuf",
+      "licence": "none found",
+      "licence_from": "none found",
+      "licence_url": null,
+      "licence_read": false,
+      "use": [
+        "match"
+      ],
+      "bundled": false,
+      "priority": 3,
+      "note": null,
+      "limit": "Do not copy it. Only match it."
+    },
+    {
+      "name": "Flipper Lab",
+      "does": "The Flipper web app.",
+      "area": "flipper",
+      "url": "https://github.com/flipperdevices/lab.flipper.net",
+      "licence": "declares MIT, no licence file",
+      "licence_from": "frontend/package.json",
+      "licence_url": "https://raw.githubusercontent.com/flipperdevices/lab.flipper.net/HEAD/frontend/package.json",
+      "licence_read": false,
+      "use": [
+        "match"
+      ],
+      "bundled": false,
+      "priority": 3,
+      "note": null,
+      "limit": "Do not copy it. Only match it."
+    },
+    {
+      "name": "WiGLE WiFi Wardriving",
+      "does": "The WiGLE wardriving app.",
+      "area": "survey",
+      "url": "https://github.com/wiglenet/wigle-wifi-wardriving",
+      "licence": "BSD-3",
+      "licence_from": "LICENSE",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "match",
+        "code"
+      ],
+      "bundled": false,
+      "priority": 1,
+      "note": "The survey screen and CSV columns should agree with it. The app writes WiGLE CSV.",
+      "limit": null
+    },
+    {
+      "name": "WiGLE service and data",
+      "does": "The WiGLE network map service.",
+      "area": "survey",
+      "url": "https://wigle.net/eula.html",
+      "licence": "individual, non-commercial data licence",
+      "licence_from": "terms page",
+      "licence_url": "https://wigle.net/eula.html",
+      "licence_read": true,
+      "use": [],
+      "bundled": false,
+      "priority": 1,
+      "note": null,
+      "limit": "Upload, key check and your own account statistics only, which the app already does. Do not fetch or re-share its map or network data."
+    },
+    {
+      "name": "gpsd",
+      "does": "A GPS service.",
+      "area": "survey",
+      "url": "https://gitlab.com/gpsd/gpsd",
+      "licence": "BSD-2",
+      "licence_from": "COPYING",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "run"
+      ],
+      "bundled": false,
+      "priority": 1,
+      "note": "The app already runs it.",
+      "limit": null
+    },
+    {
+      "name": "MapLibre GL JS",
+      "does": "Map drawing.",
+      "area": "survey",
+      "url": "https://github.com/maplibre/maplibre-gl-js",
+      "licence": "BSD-3",
+      "licence_from": "licence file",
+      "licence_url": "https://github.com/maplibre/maplibre-gl-js",
+      "licence_read": true,
+      "use": [
+        "code"
+      ],
+      "bundled": true,
+      "priority": 1,
+      "note": "Already in the app with its licence file.",
+      "limit": null
+    },
+    {
+      "name": "PMTiles",
+      "does": "Map tile files.",
+      "area": "survey",
+      "url": "https://github.com/protomaps/PMTiles",
+      "licence": "BSD-3",
+      "licence_from": "licence file",
+      "licence_url": "https://github.com/protomaps/PMTiles",
+      "licence_read": true,
+      "use": [
+        "code"
+      ],
+      "bundled": true,
+      "priority": 1,
+      "note": "Already in the app with its licence file.",
+      "limit": null
+    },
+    {
+      "name": "opendroneid-core-c",
+      "does": "Drone Remote ID.",
+      "area": "survey",
+      "url": "https://github.com/opendroneid/opendroneid-core-c",
+      "licence": "Apache-2.0",
+      "licence_from": "LICENSE",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "code"
+      ],
+      "bundled": false,
+      "priority": 2,
+      "note": "Check the app's Remote ID decoding against it.",
+      "limit": null
+    },
+    {
+      "name": "RuView",
+      "does": "Wi-Fi sensing.",
+      "area": "survey",
+      "url": "https://github.com/ruvnet/RuView",
+      "licence": "MIT",
+      "licence_from": "LICENSE",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "code"
+      ],
+      "bundled": false,
+      "priority": 2,
+      "note": "The app already has a RuView client.",
+      "limit": null
+    },
+    {
+      "name": "esp-csi",
+      "does": "Wi-Fi sensing.",
+      "area": "survey",
+      "url": "https://github.com/espressif/esp-csi",
+      "licence": "Apache-2.0",
+      "licence_from": "LICENSE",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "code"
+      ],
+      "bundled": false,
+      "priority": 2,
+      "note": null,
+      "limit": null
+    },
+    {
+      "name": "GPSBabel",
+      "does": "A GPS file converter.",
+      "area": "survey",
+      "url": "https://github.com/GPSBabel/gpsbabel",
+      "licence": "GPL-2.0",
+      "licence_from": "COPYING",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "run"
+      ],
+      "bundled": false,
+      "priority": 3,
+      "note": null,
+      "limit": null
+    },
+    {
+      "name": "ATAK-CIV",
+      "does": "A team map app.",
+      "area": "survey",
+      "url": "https://github.com/deptofdefense/AndroidTacticalAssaultKit-CIV",
+      "licence": "GPL-3.0",
+      "licence_from": "LICENSE.md",
+      "licence_url": null,
+      "licence_read": true,
+      "use": [
+        "match"
+      ],
+      "bundled": false,
+      "priority": 3,
+      "note": "The app's markers and mission packages should open in it.",
+      "limit": null
+    }
+  ]
+}

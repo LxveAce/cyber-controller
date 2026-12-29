@@ -32,7 +32,7 @@ _ACTIVE_TEXT = re.compile(
 )
 
 
-def _check_text(value: str) -> None:
+def check_text(value: str) -> None:
     if (
         type(value) is not str
         or not value
@@ -75,9 +75,9 @@ class ReferenceEntry:
         if type(self.prerequisites) is not tuple:
             raise ValueError("Prerequisites must be a tuple of labels")
         for value in (self.name, self.description, *self.prerequisites):
-            _check_text(value)
+            check_text(value)
         if self.revision is not None:
-            _check_text(self.revision)
+            check_text(self.revision)
         if self.evidence_date is not None and type(self.evidence_date) is not date:
             raise ValueError("Evidence needs a calendar date")
         if type(self.revision_verified) is not bool or type(self.licence_verified) is not bool:
@@ -127,7 +127,7 @@ class ReferenceIndex:
         if type(as_of) is not date or type(max_age_days) is not int or max_age_days < 0:
             raise ValueError("Provide a date and a nonnegative evidence lifetime in days")
         if revision is not None:
-            _check_text(revision)
+            check_text(revision)
         terms = query.casefold().split()
         matches = []
         for entry, text in self._rows:
