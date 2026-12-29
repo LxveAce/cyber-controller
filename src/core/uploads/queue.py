@@ -16,6 +16,7 @@ from pathlib import Path
 
 from src.core import install, wardrive_upload
 from src.core.field.source import FileKind
+from src.core.uploads import keys
 from src.core.uploads.ledger import (
     AUTH,
     DETAIL_LIMIT,
@@ -118,19 +119,15 @@ def upload_file(item) -> UploadFile:
 
 
 class ServiceProvider:
-    """WiGLE or WDG Wars, with the key the person saved in settings."""
+    """WiGLE or WDG Wars, with the key the person saved."""
 
-    def __init__(self, service: str, load_settings: Callable[[], dict], *,
-                 transport=wardrive_upload.https_request):
+    def __init__(self, service: str, *, transport=wardrive_upload.https_request):
         self.service = service
         self.label = wardrive_upload.PROVIDERS[service].label
-        self._load_settings = load_settings
         self._transport = transport
 
     def _token(self) -> str:
-        section = (self._load_settings() or {}).get("uploads")
-        value = section.get(f"{self.service}_token") if isinstance(section, dict) else ""
-        return value.strip() if isinstance(value, str) else ""
+        return keys.key(self.service)
 
     def describe(self) -> dict:
         token = self._token()
@@ -144,7 +141,9 @@ class ServiceProvider:
         if file.kind not in wardrive_upload.ACCEPTS[self.service]:
             return {"eligible": False, "reason": f"{self.label} does not take this kind of file"}
         if not self._token():
-            return {"eligible": False, "reason": f"No {self.label} key is saved"}
+            locked = keys.kept(self.service).state == "closed"
+            return {"eligible": False,
+                    "reason": keys.LOCKED if locked else f"No {self.label} key is saved"}
         if not file.path.is_file():
             return {"eligible": False, "reason": "The file is no longer there"}
         if file.kind == FileKind.WIGLE.value and not wardrive_upload.has_data_row(_head(file.path)):
@@ -627,8 +626,7 @@ class UploadQueue:
 
 
 def build(ctx) -> UploadQueue:
-    providers: dict[str, object] = {
-        name: ServiceProvider(name, ctx.load_settings) for name in ("wigle", "wdgwars")
-    }
+    keys.settle()
+    providers: dict[str, object] = {name: ServiceProvider(name) for name in ("wigle", "wdgwars")}
     providers["wardrift"] = WardriftProvider(ctx.load_settings)
     return UploadQueue(Ledger(install.uploads_dir() / "ledger.json"), ctx.load_settings, ctx.audit, providers)

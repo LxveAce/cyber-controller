@@ -14,7 +14,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from src.core.field import files
-
+from src.core.uploads import keys
 
 SERVICES = ("wigle", "wdgwars", "wardrift")
 URLS = {
@@ -150,19 +150,15 @@ class StatsReader:
         files.atomic_write_private(self._path, json.dumps(document, ensure_ascii=False, sort_keys=True).encode("utf-8"))
 
     def _identity(self, service):
-        settings = self._load_settings() or {}
-        uploads = settings.get("uploads") if isinstance(settings, dict) else {}
-        uploads = uploads if isinstance(uploads, dict) else {}
         if service == "wardrift":
             username = self._session.get("username")
             token = self._session.get("token")
             if not isinstance(username, str) or not isinstance(token, str) or not token:
                 return "", ""
             return username, sha256(username.encode("utf-8")).hexdigest()
-        key = uploads.get(f"{service}_token")
-        if not isinstance(key, str) or not key.strip():
+        key = keys.key(service)
+        if not key:
             return "", ""
-        key = key.strip()
         return key, sha256(key.encode("utf-8")).hexdigest()
 
     def _account(self, service, credential, reported):

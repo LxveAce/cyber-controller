@@ -3,7 +3,14 @@ from types import SimpleNamespace
 import pytest
 from flask import Flask
 
+from src.config import settings as app_settings
+from src.core.uploads import keys
 from src.ui.web.uploads_api import register
+
+
+@pytest.fixture(autouse=True)
+def _own_settings_file(data_root):
+    """Keys are saved for real."""
 
 
 class Queue:
@@ -40,7 +47,7 @@ def app_client(local=True):
     app = Flask(__name__)
     app.secret_key = "test"
     queue = Queue()
-    settings = {"uploads": {"wigle_token": "secret-value", "auto_upload": False}}
+    keys.save("wigle", "secret-value")
 
     def auth(view):
         return view
@@ -48,16 +55,12 @@ def app_client(local=True):
     def csrf(view):
         return view
 
-    def patch(change):
-        settings["uploads"].update(change["uploads"])
-
     ctx = SimpleNamespace(requires_auth=auth, requires_csrf=csrf, local_only=local,
-                          behind_proxy=False, load_settings=lambda: settings,
-                          patch_settings=patch,
+                          behind_proxy=False, load_settings=app_settings.load_settings,
                           service=lambda name: queue if name == "uploads" else SimpleNamespace(
                               overview=lambda: {"total": 1}, refresh=lambda service: {"total": 2}))
     register(app, ctx)
-    return app.test_client(), queue, settings
+    return app.test_client(), queue, app_settings.load_settings
 
 
 def test_queue_needs_confirmation_and_preview():
@@ -71,10 +74,10 @@ def test_queue_needs_confirmation_and_preview():
 
 
 def test_keys_are_local_and_never_echoed():
-    client, _, settings = app_client()
+    client, _, load = app_client()
     assert client.post("/api/uploads/keys", json={"service": "wigle", "key": "new-secret"}).json == {
         "ok": True, "service": "wigle", "configured": True}
-    assert settings["uploads"]["wigle_token"] == "new-secret"
+    assert load()["uploads"]["wigle_token"] == "new-secret"
     state = client.get("/api/uploads/state").json
     assert state["waiting"] == 1
     assert state["waiting_files"][0]["name"] == "sample.csv"
@@ -111,18 +114,43 @@ def test_retry_one_or_all_requires_a_local_request_before_queue_access():
 
 
 def test_credentials_match_provider_fields_and_never_return():
-    client, _, settings = app_client()
+    client, _, load = app_client()
     for service, field in (("wigle", "wigle_token"), ("wdgwars", "wdgwars_token"),
                            ("wardrift", "wardrift_key")):
         secret = service + "-private"
         saved = client.post("/api/uploads/keys", json={"service": service, "key": secret})
         assert saved.status_code == 200
         assert secret not in saved.text
-        assert settings["uploads"][field] == secret
+        assert load()["uploads"][field] == secret
         assert secret not in client.get("/api/uploads/state").text
         cleared = client.delete("/api/uploads/keys/" + service)
         assert cleared.status_code == 200
-        assert settings["uploads"][field] == ""
+        assert load()["uploads"][field] == ""
+
+
+@pytest.mark.parametrize("value", ["two words", "abc", "x" * 201, "", 9, None])
+def test_a_malformed_key_is_refused_and_the_old_one_stays(value):
+    client, _, load = app_client()
+    answer = client.post("/api/uploads/keys", json={"service": "wigle", "key": value})
+    assert answer.status_code == 400 and answer.json["error"]
+    assert load()["uploads"]["wigle_token"] == "secret-value"
+
+
+@pytest.mark.parametrize("raised, status, words", [
+    (keys.KeysBusy("The app's storage is in use. Nothing was changed. Try again."), 409, "in use"),
+    (keys.KeysInDoubt(), 500, "may or may not"),
+])
+def test_a_key_that_was_not_changed_is_said_in_words(monkeypatch, raised, status, words):
+    client, _, _ = app_client()
+
+    def refuse(*args):
+        raise raised
+
+    monkeypatch.setattr(keys, "save", refuse)
+    monkeypatch.setattr(keys, "forget", refuse)
+    for answer in (client.post("/api/uploads/keys", json={"service": "wigle", "key": "abcd"}),
+                   client.delete("/api/uploads/keys/wigle")):
+        assert answer.status_code == status and words in answer.json["error"]
 
 
 @pytest.mark.parametrize("method, path, action", [

@@ -14,8 +14,8 @@ from hashlib import sha256
 
 from src.config.settings import patch_settings
 from src.core import wardrive_upload
+from src.core.uploads import keys
 from src.core.uploads.ledger import AUTH, DONE, DUPLICATE, NOTHING, REJECTED, RETRY
-
 
 _BASE = "https://wardrift.net/v1/ingest/"
 _MAX_FILE = 64 * 1024 * 1024
@@ -149,8 +149,7 @@ class WardriftProvider:
         return section if isinstance(section, dict) else {}
 
     def _key(self):
-        value = self._settings().get("wardrift_key")
-        return value.strip() if isinstance(value, str) else ""
+        return keys.key("wardrift")
 
     def describe(self):
         key = self._key()
@@ -163,7 +162,9 @@ class WardriftProvider:
         if file.kind not in {"wigle", "aircraft_gz", "mesh_gz"}:
             return {"eligible": False, "reason": "Wardrift does not take this kind of file"}
         if wardrive_upload._key_problem("Wardrift", self._key()):
-            return {"eligible": False, "reason": "No usable Wardrift key is saved"}
+            locked = keys.kept("wardrift").state == "closed"
+            return {"eligible": False,
+                    "reason": keys.LOCKED if locked else "No usable Wardrift key is saved"}
         if not file.path.is_file():
             return {"eligible": False, "reason": "The file is no longer there"}
         limit = 10 * 1024 * 1024 if file.kind == "wigle" else _MAX_FILE

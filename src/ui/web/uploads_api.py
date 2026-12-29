@@ -2,11 +2,10 @@
 
 from flask import request, session
 
+from src.core.uploads import keys
+from src.core.uploads.keys import SERVICES
 from src.ui.web import gate_api
 from src.ui.web.field_wiring import admit_upload, upload_stop_count
-
-SERVICES = ("wigle", "wdgwars", "wardrift")
-KEY_FIELDS = {"wigle": "wigle_token", "wdgwars": "wdgwars_token", "wardrift": "wardrift_key"}
 
 
 def register(app, ctx):
@@ -24,12 +23,7 @@ def register(app, ctx):
         return value if value in SERVICES else None
 
     def secrets():
-        uploads = ctx.load_settings().get("uploads", {})
-        if not isinstance(uploads, dict):
-            return ()
-        return tuple(str(value) for name, value in uploads.items()
-                     if any(word in name.lower() for word in ("key", "token", "secret"))
-                     and isinstance(value, str) and value)
+        return tuple(filter(None, map(keys.key, SERVICES)))
 
     def safe(value):
         hidden = secrets()
@@ -68,6 +62,16 @@ def register(app, ctx):
             return None
         return value
 
+    def changed(write):
+        """Run one change of a key. None when it was made, else the reply that says why not."""
+        try:
+            write()
+        except keys.KeysKept as refused:
+            return {"error": str(refused)}, 409
+        except keys.KeysInDoubt:
+            return {"error": keys.IN_DOUBT}, 500
+        return None
+
     @app.route("/api/uploads/state")
     @ctx.requires_auth
     def uploads_state():
@@ -91,10 +95,13 @@ def register(app, ctx):
         data = body()
         service = service_name(data.get("service"))
         key = data.get("key")
-        if service is None or not isinstance(key, str) or not key.strip() or len(key) > 1024:
+        if service is None or not isinstance(key, str):
             return {"error": "invalid_key"}, 400
-        ctx.patch_settings({"uploads": {KEY_FIELDS[service]: key.strip()}})
-        return {"ok": True, "service": service, "configured": True}
+        refused = keys.problem(keys.LABELS[service], key)
+        if refused:
+            return {"error": refused}, 400
+        return changed(lambda: keys.save(service, key)) or {
+            "ok": True, "service": service, "configured": True}
 
     @app.route("/api/uploads/keys/<service>", methods=["DELETE"])
     @ctx.requires_auth
@@ -104,8 +111,8 @@ def register(app, ctx):
         gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "An upload key is removed")
         if service_name(service) is None:
             return {"error": "invalid_service"}, 400
-        ctx.patch_settings({"uploads": {KEY_FIELDS[service]: ""}})
-        return {"ok": True, "service": service, "configured": False}
+        return changed(lambda: keys.forget(service)) or {
+            "ok": True, "service": service, "configured": False}
 
     @app.route("/api/uploads/test", methods=["POST"])
     @admit_upload(app, ctx)

@@ -288,7 +288,7 @@ def test_listen_starts_again_after_stop_all(radio):  # noqa: F811
     assert listen.running()
 
 
-def test_the_upload_queue_sends_again_after_stop_all(tmp_path):
+def test_the_upload_queue_sends_again_after_stop_all(tmp_path, data_root):
     gate, asked, checks = threading.Event(), [], []
 
     def network(method, url, headers, body, timeout):
@@ -794,10 +794,11 @@ def sharing(ws, mine, tmp_path):  # noqa: F811
     ("preparing", 0), ("first", 1), ("between", 1), ("second", 2), ("last", 3), ("reconfirmed", 1),
 ])
 def test_stop_all_allows_only_the_current_upload_batch_to_finish(
-        ws, sharing, tmp_path, service, kind, size, point, completed):  # noqa: F811
+        ws, data_root, sharing, tmp_path, service, kind, size, point, completed):  # noqa: F811
     from src.core import wardrive_upload
+    from src.core.uploads import keys
     from src.core.uploads.queue import ServiceProvider
-    from tests.test_uploads_core import mesh_file, node, settings
+    from tests.test_uploads_core import WDG_KEY, mesh_file, node
     from tests.test_wardrift import provider
 
     ctx, queue, _, _ = sharing
@@ -835,7 +836,8 @@ def test_stop_all_allows_only_the_current_upload_batch_to_finish(
         client, _ = provider(transport)
         target, event = client._post, "call"
     else:
-        client = ServiceProvider(service, settings(), transport=transport)
+        keys.save(service, WDG_KEY)
+        client = ServiceProvider(service, transport=transport)
         target, event = wardrive_upload.wdgwars_mesh_body, "return"
     queue._providers[service] = client
 
@@ -875,9 +877,11 @@ def test_stop_all_allows_only_the_current_upload_batch_to_finish(
 
 
 @pytest.mark.parametrize("status", [404, 405])
-def test_stop_all_prevents_an_upload_to_the_fallback_address(ws, sharing, status):  # noqa: F811
+def test_stop_all_prevents_an_upload_to_the_fallback_address(
+        ws, data_root, sharing, status):  # noqa: F811
+    from src.core.uploads import keys
     from src.core.uploads.queue import ServiceProvider
-    from tests.test_uploads_core import settings
+    from tests.test_uploads_core import WDG_KEY
 
     ctx, queue, _, selection = sharing
     addresses = []
@@ -891,7 +895,8 @@ def test_stop_all_prevents_an_upload_to_the_fallback_address(ws, sharing, status
             return status, "{}"
         return 200, '{"ok":true}'
 
-    queue._providers["wdgwars"] = ServiceProvider("wdgwars", settings(), transport=transport)
+    keys.save("wdgwars", WDG_KEY)
+    queue._providers["wdgwars"] = ServiceProvider("wdgwars", transport=transport)
     selection["services"] = ["wdgwars"]
     try:
         assert ws.post("/api/uploads/queue", selection).json["queued"] == 1
@@ -1090,12 +1095,12 @@ def test_stop_all_takes_effect_before_upload_cleanup_runs(ws, sharing):  # noqa:
 
 @pytest.mark.parametrize("point", ["body", "path", "configured", "reading", "prepared", "no_queue"])
 def test_direct_wardrive_upload_stays_local_when_stop_all_precedes_contact(
-        ws, tmp_path, monkeypatch, point):  # noqa: F811
+        ws, data_root, tmp_path, monkeypatch, point):  # noqa: F811
     import io
     import urllib.request
 
-    from src.config import settings
     from src.core import local_paths, wardrive_upload
+    from src.core.uploads import keys
 
     sent = []
 
@@ -1109,10 +1114,7 @@ def test_direct_wardrive_upload_stays_local_when_stop_all_precedes_contact(
     ctx = ws.app.extensions["cc_field"]
     if point != "no_queue":
         assert ctx.service("uploads") is not None
-    load = settings.load_settings
-    monkeypatch.setattr(settings, "load_settings", lambda: {
-        **load(), "uploads": {"wigle_token": "synthetic"},
-    })
+    keys.save("wigle", "synthetic")
     target = {
         "body": ws.app.request_class.get_json,
         "path": local_paths.refusal,

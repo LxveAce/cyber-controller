@@ -129,12 +129,13 @@ A flash, restore, erase or panel detection probe can destroy data. Check the boa
   destroys its own keys. Off by default. It is set in Settings, Access Gate, at this computer and
   after the gate's question, with the number typed twice. The number is 3 or more: one slip at the
   prompt, or two, must not destroy everything.
-  - What goes: the encrypted vault (the node keys, and the key that opens encrypted macros and
-    saved sessions), the access gate's settings, and the secure container. Each file is overwritten
-    and then deleted.
+  - What goes: the encrypted vault (the node keys, the upload keys for WiGLE, WDG Wars and Wardrift,
+    and the key that opens encrypted macros and saved sessions), the access gate's settings, and the
+    secure container. Each file is overwritten and then deleted.
   - What stays: macros that are not encrypted, captures and wardrive logs, Recon scans and
-    saved Flock data, the settings with the WiGLE token in them, the web sign-in, the app's log and
-    the activity log, your firmware profiles, downloaded firmware, tools, wordlists and map tiles.
+    saved Flock data, the settings with any upload key not yet moved into the vault, the web
+    sign-in, the app's log and the activity log, your firmware profiles, downloaded firmware, tools,
+    wordlists and map tiles.
     The activity log can retain failed attempts and commands sent to boards.
   - Only a wrong secret counts. A password that does not match, a recovery code that is
     well-formed and is not the gate's, a key file on the stick that belongs to another gate. A

@@ -3,6 +3,7 @@
 import json
 import logging
 import sys
+import threading
 from base64 import b64encode
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
@@ -14,12 +15,16 @@ import pytest
 from src.config import settings
 from src.core import diagnostics, redaction
 from src.core.storage import paths
+from src.core.uploads import keys as store
 from src.core.uploads import queue
+from src.core.uploads.keys import FIELDS, SERVICES
 from src.core.uploads.ledger import Ledger
 from src.core.uploads.wardrift import WardriftProvider
+from src.security import access_gate
 from src.security.audit_trail import AuditTrail
+from src.security.macro_storage_owner import storage_fence
 from src.ui.web import gate_api
-from src.ui.web.uploads_api import KEY_FIELDS, SERVICES
+from tests.support.gate_home import GateHome
 from tests.test_uploads_core import Service, queue_for, survey
 from tests.workspace.bench import INVOKE, Bench
 from tests.workspace.test_wire_appearance import workspace
@@ -27,6 +32,9 @@ from tests.workspace.test_wire_appearance import workspace
 READ = "uploadKeys.read"
 SAVE = "uploadKeys.save"
 FORGET = "uploadKeys.forget"
+MOVE = "uploadKeys.move"
+IN_FILE = "Key saved, in the settings file, not encrypted."
+NO_VAULT = IN_FILE + " Set a password or key in Access to lock it."
 SERVICE_LABELS = tuple(zip(SERVICES, ("WiGLE", "WDG Wars", "Wardrift"), strict=True))
 
 
@@ -45,7 +53,7 @@ def editor(root):
         settings.patch_settings({"uploads": {"wardrift_sequence": 42,
                                              "wardrift_reporter": "reporter"}})
         field = app.extensions["cc_field"]
-        providers = {name: queue.ServiceProvider(name, settings.load_settings, transport=offline)
+        providers = {name: queue.ServiceProvider(name, transport=offline)
                      for name in ("wigle", "wdgwars")}
         providers["wardrift"] = WardriftProvider(settings.load_settings, transport=offline)
         field._services["uploads"] = queue.UploadQueue(
@@ -80,15 +88,16 @@ def test_save_and_replace_one_key(keys, service, label):
         pending = bench.send(row["save"], key="  " + value + " ", confirm=False)
         assert pending.status == 428 and f"{act} {label} key" in pending.review
         assert "at once if one is running" in pending.review
+        assert "It goes into the settings file, not encrypted." in pending.review
         assert path.read_bytes() == before
         saved = bench.send(row["save"], key="  " + value + " ")
         assert saved.state == "done" and saved.result == "Saved."
-        expected["uploads"][KEY_FIELDS[service]] = value
+        expected["uploads"][FIELDS[service]] = value
         assert json.loads(path.read_text()) == expected
         row = rows(Bench(bench.client, "preferences"))[SERVICES.index(service)]
         state = bench.client.get("/api/uploads/state").json
         assert state["services"][service]["configured"]
-        assert row["now"] == "Key saved."
+        assert row["now"] == NO_VAULT and row["move"] is None
         assert row["save"]["label"] == f"Replace the {label} key"
 
 
@@ -98,7 +107,7 @@ def test_forget_one_key(keys, service, label):
     assert rows(bench)[0]["forget"] is None
     missing = bench.send(FORGET, service=service)
     assert missing.code == "conflict" and f"There is no {label} key" in missing.reason
-    settings.patch_settings({"uploads": dict.fromkeys(KEY_FIELDS.values(), OLD)})
+    settings.patch_settings({"uploads": dict.fromkeys(FIELDS.values(), OLD)})
     path = paths.file("settings")
     before = path.read_bytes()
     offer = rows(bench)[SERVICES.index(service)]["forget"]
@@ -114,7 +123,7 @@ def test_forget_one_key(keys, service, label):
     assert "A damaged settings file the app once set aside may still hold a key." in result.review
     assert kept.name not in result.review
     expected = json.loads(before)
-    expected["uploads"][KEY_FIELDS[service]] = ""
+    expected["uploads"][FIELDS[service]] = ""
     assert json.loads(path.read_text()) == expected
     assert rows(bench)[SERVICES.index(service)]["now"] == "No key."
     assert not bench.client.get("/api/uploads/state").json["services"][service]["configured"]
@@ -385,6 +394,126 @@ def test_private_surfaces(keys, ending, command, monkeypatch, caplog):
         clean("control " + NEW[-4:], "control")
 
 
+@pytest.fixture
+def locked(keys, tmp_path, monkeypatch):
+    """The same desk on a computer with a gate and an open vault."""
+    monkeypatch.setattr(store, "_opened", None)
+    (tmp_path / "gate").mkdir()
+    home = GateHome.make(tmp_path / "gate", monkeypatch)
+    handle = home.with_password()
+    monkeypatch.setattr(access_gate, "_CURRENT_VAULT", handle)
+    yield (*keys, home, handle)
+    access_gate.revoke_current_vault()
+
+
+def traces(folder, *markers):
+    """The files of this computer that hold a marker or its end."""
+    return [path.name for path in folder.rglob("*") if path.is_file()
+            and any(marker[-4:].encode() in path.read_bytes() for marker in markers)]
+
+
+@pytest.mark.parametrize("service,label", SERVICE_LABELS)
+def test_a_key_goes_into_locked_storage_and_leaves_no_trace(
+        locked, tmp_path, service, label, caplog, monkeypatch):
+    bench, field, _, _, _ = locked
+    trail = AuditTrail()
+    monkeypatch.setattr(field, "audit", lambda action, **info: trail.record(action, info))
+    place = SERVICES.index(service)
+    settings.patch_settings({"uploads": {FIELDS[service]: OLD}})
+    row = rows(bench)[place]
+    assert row["now"] == IN_FILE and traces(tmp_path, OLD) == ["settings.json"]
+    assert row["move"]["label"] == f"Move the {label} key"
+    pending = bench.send(row["move"], confirm=False)
+    assert (
+        f"Move the saved {label} key into locked storage. Uploads then need the app unlocked. "
+        "A wipe after wrong passwords destroys the key with the vault, and so does losing every "
+        f"way to open the gate. It stays valid at {label}.") in pending.review
+    moved = bench.send(row["move"])
+    assert moved.state == "done"
+    row = rows(bench)[place]
+    assert row["now"] == "Key saved, in locked storage." and row["move"] is None
+    assert traces(tmp_path, OLD) == []
+    replaced = bench.send(row["save"], key=NEW)
+    assert replaced.state == "done" and "It goes into locked storage." in replaced.review
+    assert store.key(service) == NEW
+    assert traces(tmp_path, OLD, NEW) == []
+    assert bench.client.get("/api/uploads/state").json["services"][service]["configured"]
+    assert bench.send(rows(bench)[place]["forget"]).state == "done"
+    assert rows(bench)[place]["now"] == "No key." and store.key(service) == ""
+    clean(str((pending.review, moved.result, replaced.review, trail.entries, caplog.text,
+               bench.unseen())), "workspace_started")
+
+
+def test_every_other_state_of_a_key_is_said(locked, monkeypatch):
+    bench, _, _, _, handle = locked
+    settings.patch_settings({"uploads": {"wigle_token": OLD}})
+    with patch.object(settings, "patch_settings", side_effect=OSError(FAULT)):
+        assert bench.send(MOVE, service="wigle").result == (
+            "Saved. A copy is still in the settings file, which could not be written.")
+    row = rows(bench)[0]
+    assert row["now"] == ("Key saved, in locked storage. A copy is still in the settings file, "
+                          "which could not be written.")
+    assert bench.send(row["move"]).result == "Saved."
+    with patch.object(store.physical_key, "is_configured", lambda: False):
+        settings.patch_settings({"uploads": {"wdgwars_token": OLD}})
+        words = bench.send(MOVE, confirm=False, service="wdgwars").review
+        assert "into the app's encrypted storage. No password or key guards it now." in words
+        assert "locked storage" not in words
+        assert rows(bench)[0]["now"] == ("Key saved, in the app's encrypted storage. No password "
+                                         "or key guards it now.")
+        assert "No password or key guards it now." in bench.send(
+            SAVE, confirm=False, service="wigle", key=NEW).review
+    handle.set(store.ENTRY, ["bad"])
+    assert rows(bench)[0]["now"] == "The saved key could not be read."
+    settings.patch_settings({"uploads": {"wardrift_key": OLD}})
+    access_gate.revoke_current_vault()
+    # A locked gate refuses this read outright. The rows speak when the gate lets a person in
+    # and the vault did not open with it.
+    monkeypatch.setattr(gate_api, "allows_operator", lambda vault: True)
+    wigle, _, wardrift = rows(bench)
+    assert wigle["now"] == "Locked. Unlock the app to see or change this key."
+    assert wardrift["now"] == IN_FILE + " Unlock the app to change it."
+    for row in (wigle, wardrift):
+        assert row["save"] is row["forget"] is row["move"] is None
+    answer = bench.send(SAVE, service="wigle", key=NEW)
+    assert answer.code == "unavailable" and answer.reason.startswith("Locked.")
+
+
+def test_a_held_storage_lock_refuses_at_once(locked):
+    bench, _, _, _, _ = locked
+    held, let_go = threading.Event(), threading.Event()
+
+    def hold():
+        with storage_fence():
+            held.set()
+            let_go.wait(30)
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    try:
+        assert held.wait(10)
+        answer = bench.send(SAVE, service="wigle", key=NEW)
+        assert answer.state == "refused"
+        assert answer.reason == "The app's storage is in use. Nothing was changed. Try again."
+    finally:
+        let_go.set()
+        holder.join()
+    assert rows(bench)[0]["now"] == "No key."
+
+
+def test_a_vault_that_opened_during_the_review_makes_it_stale(keys, tmp_path, monkeypatch):
+    bench, _, headers = keys
+    data = event(bench, SAVE, service="wigle", key=NEW)
+    confirm = review(bench, headers, data)
+    monkeypatch.setattr(store, "_opened", None)
+    (tmp_path / "gate").mkdir()
+    handle = GateHome.make(tmp_path / "gate", monkeypatch).with_password()
+    monkeypatch.setattr(access_gate, "_CURRENT_VAULT", handle)
+    reply = bench.client.post(INVOKE, json=data, headers=confirm)
+    assert reply.json["refused"] and store.kept("wigle").state == "none"
+    access_gate.revoke_current_vault()
+
+
 def test_save_does_not_start_a_pass_but_a_running_pass_sees_the_key(keys, tmp_path):
     bench, field, _ = keys
     settings.patch_settings({"uploads": {"wdgwars_token": "oldkey", "wigle_token": "testkey"}})
@@ -416,12 +545,20 @@ if __name__ == "__main__":
         raise OSError(FAULT + changes["uploads"]["wigle_token"])
 
     with (TemporaryDirectory() as folder, editor(Path(folder)) as (bench, _, _),
-          ExitStack() as stack):
+          pytest.MonkeyPatch.context() as changes, ExitStack() as stack):
         for line in sys.stdin:
             request = json.loads(line)
             if request.get("tell") == "damaged":
                 settings.patch_settings({"uploads": {"wdgwars_token": [OTHER]}})
                 answer = True
+            elif request.get("tell") == "locked":
+                settings.patch_settings({"uploads": {"wigle_token": OLD}})
+                (Path(folder) / "gate").mkdir()
+                handle = GateHome.make(Path(folder) / "gate", changes).with_password()
+                changes.setattr(access_gate, "_CURRENT_VAULT", handle)
+                answer = True
+            elif request.get("tell") == "trace":
+                answer = bool(traces(Path(folder), OLD, NEW))
             elif request.get("tell") == "fail":
                 settings.patch_settings({"uploads": {"wigle_token": OLD, "wardrift_key": OTHER}})
                 stack.enter_context(patch.object(settings, "patch_settings", failed_write))

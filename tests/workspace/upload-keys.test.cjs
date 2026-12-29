@@ -7,6 +7,8 @@ const {open} = require("./panel-page.cjs");
 const path = "/work/settings/preferences";
 const server = "tests.workspace.test_upload_keys";
 const labels = ["WiGLE", "WDG Wars", "Wardrift"];
+const inFile = "Key saved, in the settings file, not encrypted. " +
+  "Set a password or key in Access to lock it.";
 const old = "old-J7zP", fresh = "new-T9xW", other = "other-G4qN", fault = "error-F2uR";
 
 function clean(value, control) {
@@ -76,7 +78,6 @@ test("save and replace one upload key at a time", {timeout: 120000}, async t => 
   assert.equal(await key.getAttribute("autocomplete"), "off");
   assert.deepEqual(await panel.locator("h3").allTextContents(), labels);
   assert.equal(await panel.locator("input[type=password]").count(), 1);
-  assert.match(await panel.innerText(), /not encrypted/);
   await button(page, "Save a WiGLE key").tap();
   assert.ok(await key.evaluate(node => document.activeElement === node));
   assert.ok(!invokes.some(entry => entry.id === "uploadKeys.save"));
@@ -90,6 +91,7 @@ test("save and replace one upload key at a time", {timeout: 120000}, async t => 
     assert.equal(await key.inputValue(), "");
     await choose(page, "Confirm");
     await replace.waitFor();
+    assert.match(await panel.innerText(), /in the settings file, not encrypted/);
     await page.reload();
     await replace.waitFor();
     for (const action of ["Cancel", "Confirm"]) {
@@ -156,7 +158,7 @@ test("a lost reply leaves the key saved and no private text in the pending recor
   clean(await page.evaluate(() => window.pending), "Save key");
   await page.reload();
   await button(page, "Replace the WiGLE key").waitFor();
-  clean(await page.locator("body").innerText(), "Key saved.");
+  clean(await page.locator("body").innerText(), inFile);
   assert.deepEqual(errors, []);
 });
 
@@ -171,13 +173,13 @@ test("cancel or confirm Forget with a touch on a narrow screen", {timeout: 90000
     await save.tap();
     await choose(page, "Confirm");
     await forget.waitFor();
-    const state = section(page).getByText("Key saved.", {exact: true});
+    const state = section(page).getByText(inFile, {exact: true});
     await state.scrollIntoViewIfNeeded();
     assert.ok(await state.evaluate(node => {
       const text = document.createRange();
       text.selectNodeContents(node);
-      const rect = text.getBoundingClientRect();
-      return node.contains(document.elementFromPoint(rect.right - 2, rect.top + rect.height / 2));
+      return [...text.getClientRects()].every(line =>
+        node.contains(document.elementFromPoint(line.right - 2, line.top + line.height / 2)));
     }), "The action column covered the end of the saved state");
     for (const action of ["Cancel", "Confirm"]) {
       await forget.tap();
@@ -193,6 +195,38 @@ test("cancel or confirm Forget with a touch on a narrow screen", {timeout: 90000
   assert.equal(confirmed.length, 3);
   for (const entry of confirmed) assert.deepEqual(Object.keys(entry.request), ["service"]);
   clean(invokes.map(entry => entry.reply), "Forget the saved");
+  assert.deepEqual(errors, []);
+});
+
+test("move an old key into locked storage, then replace it there", {timeout: 90000}, async t => {
+  const {page, tell, errors, invokes} = await open(t, {path, server, hasTouch: true});
+  const panel = section(page);
+  await button(page, "Save a WiGLE key").waitFor();
+  assert.equal(await tell("locked"), true);
+  await button(page, "Reload").click();
+  await panel.getByText("Key saved, in the settings file, not encrypted.", {exact: true}).waitFor();
+  await page.setViewportSize({width: 390, height: 844});
+  const move = button(page, "Move the WiGLE key");
+  for (const action of ["Cancel", "Confirm"]) {
+    await move.tap();
+    await dialog(page).waitFor();
+    clean(await dialog(page).innerText(), "A wipe after wrong passwords destroys the key");
+    await choose(page, action);
+    await dialog(page).waitFor({state: "hidden"});
+  }
+  const kept = panel.getByText("Key saved, in locked storage.", {exact: true});
+  await kept.waitFor();
+  assert.equal(await move.count(), 0);
+  await box(page).fill(fresh);
+  await button(page, "Replace the WiGLE key").tap();
+  await dialog(page).waitFor();
+  clean(await dialog(page).innerText(), "It goes into locked storage.");
+  await choose(page, "Confirm");
+  await panel.getByText("Saved.", {exact: true}).first().waitFor();
+  await kept.waitFor();
+  assert.equal(await tell("trace"), false);
+  clean(await panel.innerHTML(), "Upload keys");
+  clean(invokes.map(entry => entry.reply), "Move the saved");
   assert.deepEqual(errors, []);
 });
 

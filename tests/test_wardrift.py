@@ -1,11 +1,21 @@
 import gzip
 import json
+
+import pytest
+
+from src.core.uploads import keys
 from src.core.uploads.queue import UploadFile
 from src.core.uploads.wardrift import WardriftProvider
 
 
+@pytest.fixture(autouse=True)
+def _own_settings_file(data_root):
+    """The key below is saved for real."""
+
+
 def provider(transport):
-    saved = {"uploads": {"wardrift_key": "example-key", "wardrift_reporter": "", "wardrift_sequence": 0}}
+    keys.save("wardrift", "example-key")
+    saved = {"uploads": {"wardrift_reporter": "", "wardrift_sequence": 0}}
 
     def patch(change):
         saved["uploads"].update(change["uploads"])

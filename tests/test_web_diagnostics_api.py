@@ -26,6 +26,7 @@ from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
 from src.core.serial_handler import ConnectionState, SerialConnection
 from src.core.storage import paths
+from src.core.uploads import keys as upload_keys
 from src.models.capture import CaptureRecord
 from src.models.device import Device
 from src.models.target import Target, TargetType
@@ -161,6 +162,50 @@ def test_the_app_hands_the_routes_what_it_knows_is_private(rig, monkeypatch):
     assert sorted(known.ports) == ["/dev/cu.usbserial-A50285BI", "COM7", "COM9"]
     assert (known.computer_names, known.homes) == (("deskbox",), ("C:\\Users\\robin",))
     assert facts == {"ui": "web", "devices": 3, "connected": 1, "ports": 3}
+
+
+def held_in_the_vault(monkeypatch, handle):
+    monkeypatch.setattr(upload_keys.vault, "exists", lambda: True)
+    monkeypatch.setattr(upload_keys.access_gate, "get_current_vault", lambda: handle)
+    monkeypatch.setattr(upload_keys, "_opened", None)
+
+
+class OpenVault:
+    def __init__(self, entry):
+        self.entry = entry
+
+    def is_current(self):
+        return True
+
+    def get(self, name, default=None):
+        if isinstance(self.entry, Exception):
+            raise self.entry
+        return self.entry if name == upload_keys.ENTRY else default
+
+
+def test_a_report_hides_an_upload_key_that_lies_in_the_vault(rig, ring, monkeypatch):
+    made = rig()
+    held_in_the_vault(monkeypatch, OpenVault({"wigle": WIGLE, "wardrift": GH}))
+    logged(ring, f"control line, then {WIGLE} and {GH}")
+    text = made.make(note=f"I typed {WIGLE}").json["text"]
+    assert "control line" in text and WIGLE not in text and GH not in text
+    assert "could not list all" not in text
+
+
+@pytest.mark.parametrize("handle", [None, OpenVault(ValueError("damaged " + WIGLE)),
+                                    OpenVault(OSError("busy")), OpenVault({"wigle": 9})])
+def test_a_report_is_still_made_when_the_vault_cannot_be_read_and_says_so(
+        rig, ring, monkeypatch, handle):
+    made = rig()
+    made.settings["uploads"]["wdgwars_token"] = GITHUB
+    held_in_the_vault(monkeypatch, handle)
+    logged(ring, f"control line, then {GITHUB}")
+    answer = made.make(note="")
+    assert answer.status_code == 200
+    text = answer.json["text"]
+    assert ("The app could not list all of its secrets, so some may not have been looked for."
+            in text)
+    assert "control line" in text and GITHUB not in text and WIGLE not in text
 
 
 def test_a_secret_that_is_empty_or_not_set_is_not_handed_over(rig, monkeypatch):

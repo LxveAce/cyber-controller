@@ -7,10 +7,22 @@ from types import SimpleNamespace
 import pytest
 
 from src.core.field import files
-from src.core.uploads import wardrift
+from src.core.uploads import keys, stats, wardrift
 from src.core.uploads.ledger import Ledger
 from src.core.uploads.queue import UploadQueue
-from src.core.uploads.stats import StatsReader
+
+MADE_UP = {}
+
+
+@pytest.fixture(autouse=True)
+def _keys_of_the_made_up_settings(monkeypatch):
+    monkeypatch.setattr(keys, "key", lambda service: MADE_UP["load"]().get("uploads", {}).get(
+        keys.FIELDS[service], ""))
+
+
+def StatsReader(load, *args, **how):  # noqa: N802
+    MADE_UP["load"] = load
+    return stats.StatsReader(load, *args, **how)
 
 
 def test_refresh_keeps_offline_totals_and_daily_growth(tmp_path):
@@ -254,6 +266,7 @@ def aircraft_preview(tmp_path, monkeypatch, now, document):
     def unexpected(*args, **kwargs):
         pytest.fail("Preview must not send or save anything")
 
+    MADE_UP["load"] = lambda: settings
     provider = wardrift.WardriftProvider(lambda: settings, patch=unexpected, transport=unexpected)
     queue = UploadQueue(Ledger(tmp_path / "ledger.json"), settings, unexpected, {"wardrift": provider})
     report = queue.preview([str(path)], ["wardrift"])

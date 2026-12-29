@@ -24,6 +24,7 @@ from urllib.parse import urlsplit
 from flask import Response, jsonify, request
 
 from src.core import diagnostics, redaction
+from src.core.uploads import keys
 from src.ui.web.gate_api import asked_here, refusals, sent
 from src.ui.web.problem_reports import SEND_TO, Reports
 
@@ -279,6 +280,7 @@ def gathered(*, targets: Callable[[], Iterable], captures: Callable[[], Iterable
     of_settings = listed(of_the_settings, "secret", "computer", "user") or []
     passed_over.extend("secret" for kind, _value in of_settings if kind == _ONLY_WHOLE)
     tokens =(*(value for kind, value in of_settings if kind == "secret"),
+              *(listed(keys.in_vault, "secret") or ()),
               credentials.generated_password or "",
               *(environ.get(name, "") for name in ENV_SECRETS))
     # The name the app uses when none was set names nobody.

@@ -82,6 +82,7 @@ from src.core.resources import resource_path
 from src.core.serial_handler import PortInUse, WithheldLine, WriteDisposition
 from src.core.storage import paths
 from src.core.target_freshness import summarize_freshness
+from src.core.uploads import keys as upload_keys
 from src.models.device import Device
 from src.protocols import resolve_protocol_name
 from src.security import secure_store, web_lockout
@@ -2374,7 +2375,7 @@ def create_app(
             return jsonify({"ok": False, "error": refused}), 400
         if not os.path.isfile(path):
             return jsonify({"error": "that file doesn't exist (or isn't a file)"}), 400
-        token = str(app_settings.load_settings().get("uploads", {}).get("wigle_token", "")).strip()
+        token = upload_keys.key("wigle")
         if not wardrive_upload.is_configured(token):
             return jsonify({"error": "no WiGLE token set — add it in Settings ▸ Wardrive uploads first"}), 400
 
@@ -2658,7 +2659,7 @@ def create_app(
             },
             "security": {"secure_container": secure_store.enabled()},
             "vault": {"dir": _vault_folder(s, default_dir), "default_dir": default_dir},
-            "uploads": {"wigle_token_set": bool(s["uploads"]["wigle_token"])},
+            "uploads": {"wigle_token_set": upload_keys.kept("wigle").state == "set"},
         }
 
     def _with_problem(body: dict, *, view: dict | None = None, changed: bool = False,
@@ -2785,12 +2786,13 @@ def create_app(
             _put("flash", "flash_baud", iv)
 
         tok = _sec("uploads").get("wigle_token")
-        if isinstance(tok, str):
-            stripped = tok.strip()
-            # A mask leaves the stored token alone. A blank clears it.
-            if not stripped or stripped.strip("•*·"):
-                local_request("The WiGLE token is changed")
-                _put("uploads", "wigle_token", stripped)
+        # A mask leaves the stored token alone. A blank clears it.
+        if not isinstance(tok, str) or (tok.strip() and not tok.strip("•*· ")):
+            tok = None
+        if tok is not None:
+            local_request("The WiGLE token is changed")
+            if tok.strip() and upload_keys.problem("WiGLE", tok):
+                errors.append("uploads.wigle_token")
 
         # Older pages can echo a stored speed that is absent from the current menu.
         stored = app_settings.load_settings()
@@ -2857,9 +2859,21 @@ def create_app(
                 body["error"] = "Only Dark is available as a theme."
             elif "interface.loadout" in errors:
                 body["error"] = "Check the startup tools, hardware and firmware choices."
+            elif "uploads.wigle_token" in errors:
+                body["error"] = upload_keys.problem("WiGLE", tok)
             return jsonify(body), 400
 
         try:
+            if tok is not None:
+                try:
+                    if tok.strip():
+                        upload_keys.save("wigle", tok)
+                    else:
+                        upload_keys.forget("wigle")
+                except upload_keys.KeysKept as refused:
+                    # The other choices wait too, so that one press either saves or does not.
+                    return jsonify({"ok": False, "errors": ["uploads.wigle_token"],
+                                    "error": str(refused)}), 409
             committed = app_settings.patch_settings(changes)
         except Exception:
             log.exception("settings write failed")

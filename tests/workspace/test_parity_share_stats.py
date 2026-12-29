@@ -8,6 +8,7 @@ from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
+from src.core.uploads import keys
 from src.core.uploads.stats import DAY, URLS, StatsReader
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
 
@@ -72,6 +73,8 @@ def desktop(folder):
             app = stack.enter_context(factory())
         app.config.update(WORKSPACE_ENABLED=True)
         source = Providers()
+        stack.enter_context(patch.object(
+            keys, "key", lambda name: source.settings["uploads"][keys.FIELDS[name]]))
         field = app.extensions["cc_field"]
 
         def restore():

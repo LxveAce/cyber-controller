@@ -12,6 +12,7 @@ from src.config import settings as app_settings
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
+from src.core.uploads import keys as upload_keys
 from src.ui.web.app import create_app
 
 
@@ -365,6 +366,37 @@ def test_wigle_blank_string_clears_token(_isolate):
     c.post("/api/settings", json={"uploads": {"wigle_token": ""}},
            headers={"X-CSRF-Token": "tok"})
     assert json.loads(_isolate.read_text())["uploads"]["wigle_token"] == ""
+
+
+@pytest.mark.parametrize("value", ["two words", "abc", "x" * 201])
+def test_a_malformed_wigle_token_is_refused_and_nothing_is_saved(_isolate, value):
+    c = _client()
+    c.post("/api/settings", json={"uploads": {"wigle_token": "earlier"}},
+           headers={"X-CSRF-Token": "tok"})
+    before = _isolate.read_bytes()
+    r = c.post("/api/settings", json={"uploads": {"wigle_token": value},
+                                      "serial": {"default_baud": 9600}},
+               headers={"X-CSRF-Token": "tok"})
+    assert r.status_code == 400 and r.get_json()["errors"] == ["uploads.wigle_token"]
+    assert "4 to 200 characters" in r.get_json()["error"]
+    assert _isolate.read_bytes() == before
+
+
+def test_a_token_the_vault_refuses_keeps_every_other_choice_too(_isolate, monkeypatch):
+    c = _client()
+
+    def busy(*args):
+        raise upload_keys.KeysBusy("The app's storage is in use. Nothing was changed. Try again.")
+
+    monkeypatch.setattr(upload_keys, "save", busy)
+    monkeypatch.setattr(upload_keys, "forget", busy)
+    before = _isolate.read_bytes() if _isolate.exists() else b""
+    for value in ("something", ""):
+        r = c.post("/api/settings", json={"uploads": {"wigle_token": value},
+                                          "serial": {"default_baud": 9600}},
+                   headers={"X-CSRF-Token": "tok"})
+        assert r.status_code == 409 and "in use" in r.get_json()["error"]
+        assert (_isolate.read_bytes() if _isolate.exists() else b"") == before
 
 
 def test_version_endpoint_reports_running_build():

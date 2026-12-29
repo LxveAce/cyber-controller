@@ -17,7 +17,7 @@ import pytest
 
 from src.core.drive.store import SessionStore
 from src.core.field.source import FileKind
-from src.core.uploads import wardrift
+from src.core.uploads import keys, wardrift
 from src.core.uploads.ledger import Ledger
 from src.core.uploads.queue import ServiceProvider, UploadQueue
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
@@ -95,17 +95,18 @@ class Replies:
 @contextmanager
 def desktop(root):
     replies = Replies()
-    synthetic = {"uploads": {"wardrift_key": "offline-example", "wdgwars_token": "offline-example"}}
+    synthetic = {"uploads": {}}
     providers = {
         "wardrift": wardrift.WardriftProvider(lambda: synthetic, transport=replies.transport,
                                              patch=lambda change: synthetic["uploads"].update(change["uploads"])),
-        "wdgwars": ServiceProvider("wdgwars", lambda: synthetic, transport=replies.transport),
+        "wdgwars": ServiceProvider("wdgwars", transport=replies.transport),
     }
     with (
         patch("socket.socket.connect", side_effect=AssertionError) as network,
         patch("socket.getaddrinfo", side_effect=AssertionError) as dns,
         patch("serial.Serial.open", side_effect=AssertionError) as port,
         patch("subprocess.Popen", side_effect=AssertionError) as process,
+        patch.object(keys, "key", return_value="offline-example"),
         patch.object(wardrift, "time", SimpleNamespace(time=lambda: replies.now)),
         redirect_stderr(StringIO()),
         factory() as app,

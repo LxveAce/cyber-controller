@@ -9,6 +9,7 @@ import json
 import pytest
 
 from src.core import wardrive_upload as W
+from src.core.uploads import keys
 from src.core.uploads import queue as Q
 from src.core.uploads.ledger import Ledger
 
@@ -34,8 +35,17 @@ class Service:
         return status, answer if isinstance(answer, str) else json.dumps(answer)
 
 
+@pytest.fixture(autouse=True)
+def _own_settings_file(data_root):
+    """The keys below are saved for real."""
+
+
 def settings(**uploads):
+    """Save the two keys and give the settings a queue is made with."""
     saved = {"wigle_token": WIGLE_KEY, "wdgwars_token": WDG_KEY, "auto_upload": False, **uploads}
+    for service in ("wigle", "wdgwars"):
+        value = saved[keys.FIELDS[service]]
+        keys.save(service, value) if value else keys.forget(service)
     return lambda: {"uploads": saved}
 
 
@@ -51,7 +61,7 @@ def digest(data=CSV):
 
 def queue_for(tmp_path, service, load=None, audit=None):
     load = load or settings()
-    providers = {name: Q.ServiceProvider(name, load, transport=service) for name in ("wigle", "wdgwars")}
+    providers = {name: Q.ServiceProvider(name, transport=service) for name in ("wigle", "wdgwars")}
     return Q.UploadQueue(Ledger(tmp_path / "ledger.json"), load, audit, providers)
 
 
