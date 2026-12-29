@@ -337,23 +337,40 @@ def test_the_older_page_reads_and_exports_a_finished_report(desk):
     assert "Incomplete coverage (recording-active)" in running["html"]
 
 
-def test_an_analysis_that_finishes_during_the_read_is_seen(desk):
-    _, done, _ = read(desk, "snapshot")["recordings"]
-    path = "/api/analysis-report/" + DONE
+class Finishing(dict):
+    def __init__(self, replies, added):
+        super().__init__(replies)
+        self.added = added
 
-    class Rebuilt(dict):
-        def __getitem__(self, key):
-            if key != path:
-                return super().__getitem__(key)
-            # As the daemon does: the name joins the finished list again each time it is analyzed.
+    def __getitem__(self, key):
+        if key == "/api/analysis-report/" + DONE:
             state = self["/api/analysis"]
-            self["/api/analysis"] = {**state, "finished": [*state["finished"], DONE]}
-            return ndjson(HEADER)
+            self["/api/analysis"] = {**state, "finished": [*state["finished"], *self.added]}
+        return super().__getitem__(key)
 
-    desk.replies = Rebuilt(desk.replies)
+
+def test_another_recording_finishing_does_not_change_the_selected_report(desk):
+    _, done, _ = read(desk, "snapshot")["recordings"]
+    desk.replies = Finishing(desk.replies, [OLD])
+    desk.replies["/api/analysis"]["queued"] = []
     found = read(desk, done["report"])
-    assert found["rows"] == 0 and found["coverage"].startswith("Incomplete")
+    assert found["coverage"] == "Complete" and found["final"] == "Yes"
+    assert "Complete coverage" in read(desk, found["export"])["outcome"]
+
+
+@pytest.mark.parametrize("count, report, rows", [(1, ndjson(HEADER), 0), (2, FULL, 3)],
+                         ids=["one more completion", "two to four completions"])
+def test_an_analysis_that_finishes_during_the_read_is_seen(desk, count, report, rows):
+    _, done, _ = read(desk, "snapshot")["recordings"]
+    desk.replies = Finishing(desk.replies, [DONE] * count)
+    before = [OLD] + [DONE] * count
+    desk.replies["/api/analysis"]["finished"] = before
+    desk.replies["/api/analysis-report/" + DONE] = report
+    found = read(desk, done["report"])
+    assert found["rows"] == rows
+    assert found["coverage"].startswith("Incomplete")
     assert found["final"].startswith("No. A new analysis") and found["export"] is None
+    desk.replies["/api/analysis"]["finished"] = before
     made = read(desk, done["export"])
     assert made["file"] is None and "Read the report again" in made["outcome"]
     older = older_page(desk, "report", DONE)
