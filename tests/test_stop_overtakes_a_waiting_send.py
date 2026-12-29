@@ -9,7 +9,8 @@ from src.core import action_resolver, broadcast, safety
 from src.core.broadcast import BroadcastVerb, broadcast_capability
 from src.core.device_manager import Origin, PortRunning, Presses, SendRefused, Stop
 from src.core.serial_handler import WriteDisposition, WriteErrorCode, WriteReceipt
-from src.core.stop_order import DISARM, STOP_ALL as EVERYTHING, StopOrder
+from src.core.stop_order import DISARM, StopOrder
+from src.core.stop_order import STOP_ALL as EVERYTHING
 from src.protocols import flipper
 from src.ui.web import arm_api
 from tests.test_ctrl_c_press import managed, real_connection
