@@ -774,7 +774,10 @@
           receive(next);
         } catch (error) {
           if (!signal.aborted && !again && last === before) {
-            failed("Status read failed (" + error.message + ").", error.denied);
+            if (error.denied && last) {
+              last = {instance: last.instance, revision: last.revision, operator: false};
+            }
+            failed("Status read failed (" + error.message + ").", error.denied, last);
           }
         } finally {
           win.clearTimeout(timeout);
@@ -2226,9 +2229,10 @@
       sounds.accept(current ? next.alerts : null, next.instance);
       frame.setStatus(next);
       dock.setStatus(next);
-    }, (reason, denied) => {
+    }, (reason, denied, last) => {
       sounds.accept(null);
       frame.statusFailed(reason, denied);
+      if (denied && last) dock.setStatus(last);
     });
     let tabs;
     if (win.CCDocuments) {

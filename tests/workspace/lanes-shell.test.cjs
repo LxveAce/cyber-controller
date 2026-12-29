@@ -12,7 +12,8 @@ const {boot} = require("../../src/ui/web/workspace/kit/routes.js");
 const {current, stopLog} = require("../../src/ui/web/workspace/kit/frame.js");
 const catalog = require("../../src/ui/web/workspace/kit/routes.json");
 
-async function shell({route, capabilities, newer = false, frameStatus = () => {}, dockStatus = () => {}}) {
+async function shell({route, capabilities, newer = false, frameStatus = () => {}, dockStatus = () => {},
+  readStatus = () => Response.json(status()), statusFailed = assert.fail}) {
   const nodes = {};
   const listeners = {};
   const waiting = new Map();
@@ -67,12 +68,12 @@ async function shell({route, capabilities, newer = false, frameStatus = () => {}
     WorkspaceFrame: {current, mount(_, adapters) {
       frame = adapters;
       log = stopLog(adapters);
-      return {setStatus: frameStatus, statusFailed: assert.fail,
+      return {setStatus: frameStatus, statusFailed,
         update() {}, destroy() {}, refreshSafety() {}, confirmWithdrawal: async () => true,
         compose: () => ({followStart() {}, update() {}, files() {}, destroy() {}})};
     }},
     fetch(url, options) {
-      if (url === "/api/work/status") return Promise.resolve(Response.json(status()));
+      if (url === "/api/work/status") return Promise.resolve(readStatus());
       if (url === "/api/work/outcomes/seen") {
         return Promise.resolve(Response.json({seen: JSON.parse(options.body).requestIds}));
       }
@@ -138,6 +139,35 @@ test("boot requires status delivery to both the frame and dock", async () => {
   const route = {slug: "map", stage: "analyze"};
   for (const missing of ["frameStatus", "dockStatus"]) {
     await assert.rejects(shell({route, capabilities: {}, [missing]: null}), /setStatus/);
+  }
+});
+
+test("a denied status read clears the dock immediately, but a temporary failure keeps the jobs", async () => {
+  const first = Promise.withResolvers();
+  const failures = [];
+  const reading = {...status(), operator: true};
+  reading.jobs.value.push({kind: "backup", label: "Backup"});
+  let dock, code = 200;
+  const page = await shell({route: {slug: "firmware", stage: "devices"}, capabilities: {},
+    readStatus: () => Response.json(code === 200 ? reading : {}, {status: code}),
+    statusFailed(reason, denied) { failures.push([reason, denied]); },
+    dockStatus(next) { dock = next; first.resolve(); }});
+  await first.promise;
+  assert.equal(dock.jobs.value[0].label, "Backup");
+  code = 503;
+  await page.frame.refreshStatus();
+  assert.equal(dock.jobs.value[0].label, "Backup");
+  for (const denied of [401, 403]) {
+    code = denied;
+    await page.frame.refreshStatus();
+    assert.deepEqual(failures.at(-1), ["Status read failed (HTTP " + denied + ").", true]);
+    assert.equal(dock.jobs, undefined);
+    assert.equal(dock.operator, false);
+    assert.equal(dock.instance, reading.instance);
+    assert.equal(dock.revision, reading.revision);
+    code = 200;
+    await page.frame.refreshStatus();
+    assert.equal(dock.jobs.value[0].label, "Backup");
   }
 });
 
