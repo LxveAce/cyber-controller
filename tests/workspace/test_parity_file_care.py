@@ -280,6 +280,39 @@ def test_interrupted_transfer_offers_one_way_forward(tmp_path, action, stop, lis
     assert not copy.exists() and not receipt.exists()
 
 
+@pytest.mark.parametrize("reuse", [False, True], ids=["name-taken", "original-changed"])
+def test_quarantine_preserves_a_file_changed_during_verification(tmp_path, reuse):
+    store, (session, _) = seed(tmp_path)
+    key, name = session.id, session.files[0].name
+    folder = store.session_dir(key)
+    original = folder / "originals" / name
+    data = original.read_bytes()
+    if reuse:
+        change(store, key, name, HOLD)
+        original.write_bytes(data)
+        store.save(session)
+
+    choice, = log_choices(store, key, name)
+    plan, save = care._log_change(store, choice, folder)
+    copy = folder / "quarantine" / (plan["receipt"] + ".log")
+    read = care._read
+
+    def change_during_read(path, *args, **kwargs):
+        content = read(path, *args, **kwargs)
+        if path == copy:
+            assert original.exists() == reuse
+            original.write_bytes(b"new bytes")
+        return content
+
+    with (
+        patch.object(care, "_read", change_during_read),
+        pytest.raises(ValueError if reuse else FileExistsError),
+    ):
+        save()
+    assert original.read_bytes() == b"new bytes"
+    assert copy.read_bytes() == data and store.load(key) == session
+
+
 def test_quarantine_reuses_an_identical_copy_from_an_earlier_restore(tmp_path):
     store, (session, _) = seed(tmp_path)
     key, name = session.id, session.files[0].name
