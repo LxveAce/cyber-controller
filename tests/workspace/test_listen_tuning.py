@@ -9,16 +9,20 @@ import time
 from contextlib import contextmanager, redirect_stderr
 from functools import partial
 from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Event
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from werkzeug.exceptions import BadRequest
 
-from src.core import tool_process
+from src.core import install, tool_process
 from src.core.sdr import discovery, programs, runner
 from src.core.sdr.audio import ListenService
 from src.core.sdr.owner import ReceiverOwner
+from src.ui.web.workspace.handlers.listen_tuning import _preview
 from src.ui.web.workspace.handlers.wire_listen_live import NOTICE
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
 
@@ -148,14 +152,20 @@ def draft(row, mode="am", hz=118000000, gain="7.7", squelch=5):
 
 def test_mhz_channels_and_fractional_grid_preview_only():
     with desktop() as desk:
-        def preview(mhz, channel="", offset=0, country="US", status=200):
-            reply = desk.send("previewTuning", dict(country=country, mhz=mhz,
-                                                    channel=channel, offset=offset))
+        def preview(mhz, channel="", offset=0, country="US", status=200, **changes):
+            request = dict(country=country, mhz=mhz, channel=channel, offset=offset,
+                           preset="ignored", mode="ignored", step_hz=-1, automatic=True, edit=17)
+            reply = desk.send("previewTuning", request | changes)
             assert reply.status_code == status, reply.json
+            if status == 200:
+                assert reply.json["result"]["edit"] == 17
             return reply.json.get("result")
 
         assert preview("99,5")["step_hz"] == 200000
         assert preview("99.5")["mode"] == "wfm"
+        assert preview("121.5")["preset"] == "air"
+        assert preview("24")["step_hz"] == 12500
+        assert preview("24")["mode"] == "nfm"
         assert preview("118", offset=1, country="GB")["freq_hz"] == 118008333
         assert preview("118.008333", offset=2, country="GB")["freq_hz"] == 118025000
         assert preview("118", offset=-1, country="GB")["freq_hz"] == 136975000
@@ -167,8 +177,43 @@ def test_mhz_channels_and_fractional_grid_preview_only():
             preview(bad, status=400)
         preview("162.55", "8", status=400)
         preview("99.5", offset=101, status=400)
+        preview("99.5", edit=-1, status=400)
+        for edit in (True, 1.5, "0"):
+            preview("99.5", edit=edit, status=409)
         desk.field.local_only = False
         preview("99.5", status=403)
+        assert not desk.radio.calls
+
+
+@pytest.mark.parametrize("edit", [-1, True, 1.5, "0"])
+def test_preview_rejects_invalid_edit_numbers(edit):
+    with pytest.raises(BadRequest, match="edit"):
+        _preview(SimpleNamespace(request=dict(country="US", mhz="118", channel="", offset=0,
+                                              automatic=True, step_hz=0, mode="", preset="", edit=edit)))
+
+
+def test_explicit_steps_keep_the_displayed_band_mode_and_spacing():
+    with desktop() as desk:
+        def step(status=200, **choices):
+            request = dict(country="US", mhz="121.5", channel="", offset=1, preset="guard",
+                           mode="am", step_hz=0, automatic=False, edit=0)
+            reply = desk.send("previewTuning", request | choices)
+            assert reply.status_code == status, reply.json
+            return reply.json.get("result")
+
+        guard = step()
+        assert (guard["preset"], guard["freq_hz"], guard["edit"]) == ("guard", 121500000, 0)
+        free = step(preset="", step_hz=5000, mode="nfm")
+        assert (free["preset"], free["freq_hz"], free["mode"]) == ("", 121505000, "nfm")
+        assert step(preset="", mhz="24", step_hz=5000, offset=-1)["freq_hz"] == 1766000000
+        assert step(preset="wx", mhz="162.55", channel="7", mode="nfm")["channel"] == 1
+        assert step(preset="air", country="GB", mhz="118", step_hz=8333, offset=3)[
+            "freq_hz"] == 118025000
+        assert step(preset="air", mhz="136.975", step_hz=25000)["freq_hz"] == 118000000
+        for invalid in (dict(step_hz=5000), dict(preset=""), dict(preset="air", step_hz=7),
+                        dict(mode="rtl_433"), dict(mhz="121.51"), dict(channel="1"),
+                        dict(country="GB", preset="wx", mhz="162.55")):
+            step(400, **invalid)
         assert not desk.radio.calls
 
 
@@ -274,7 +319,8 @@ def test_interrupted_stream_reports_cause(hz, reason):
 
 
 def browser_session():
-    with redirect_stderr(StringIO()), desktop() as desk:
+    with (TemporaryDirectory() as folder, patch.object(install, "config_dir", return_value=Path(folder)),
+          redirect_stderr(StringIO()), desktop() as desk):
         assets = {path: desk.client.get(path).get_data(as_text=True)
                   for path in re.findall(r'"(/work/assets/[^"]+)"', desk.html)}
         print(json.dumps(dict(html=desk.html, assets=assets)), flush=True)

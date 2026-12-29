@@ -35,8 +35,10 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
   const hint = add(identity, "span", "", "ws-warning");
   const settings = add(panel, "div", "", "listen-line");
   const gain = add(add(settings, "label", "Receiver gain "), "select");
+  add(gain, "option", "Automatic").value = "auto";
   const squelch = add(add(settings, "label", "Receiver squelch "), "select");
   for (let i = 0; i <= 9; i++) add(squelch, "option", i ? String(i) : "Off").value = i;
+  const off = add(settings, "span", "Off in wide FM");
   const gate = add(settings, "button", "Apply squelch · WRITES");
   const volume = add(add(settings, "label", "Output volume "), "input");
   volume.type = "range";
@@ -93,8 +95,124 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
     occupied: "A different job has this receiver.",
     unknown: "Receiver status unavailable. Refresh to check."
   };
-  let targets = [], sequence = 0, complete = true, chosen = false, check, blocked = "";
+  let targets = [], sequence = 0, complete = true, check, blocked = "";
   let beforeTake, starting, recording, lastGood, ready = "";
+  const defaults = {country: "US", preset: "", freq_hz: 99500000, mode: "wfm",
+    step_hz: 100000, gain: "auto", volume: 0.6, squelch: 0};
+  const listeners = new Set();
+  let draft = {receiver: "", epoch: 0, base: null, choices: defaults, edit: 0, preview: ""};
+  let delivered, plan, decoderMode = false;
+
+  function read() {
+    const {base, choices} = draft;
+    const dirty = !!base && (!!draft.preview ||
+      Object.keys(defaults).some(key => choices[key] !== base.choices[key]));
+    return {...draft, choices: {...choices}, base: structuredClone(base), dirty};
+  }
+
+  function setGains(gains) {
+    gain.replaceChildren();
+    for (const value of gains) {
+      add(gain, "option", value === "auto" ? "Automatic" : value + " dB").value = value;
+    }
+  }
+
+  function replaceChoices(choices) {
+    accept.checked = false;
+    withdrawn.textContent = "";
+    draft = {...draft, choices, edit: draft.edit + 1, preview: ""};
+    frequency.value = choices.freq_hz;
+    mode.value = choices.mode;
+    decoderMode = false;
+    gain.value = choices.gain;
+    volume.value = Math.round(choices.volume * 100);
+    squelch.value = choices.squelch;
+    adjust();
+  }
+
+  function select(key, epoch) {
+    if (key === draft.receiver || epoch <= draft.epoch) return;
+    draft = {...draft, receiver: key, epoch, base: null};
+    plan = null;
+    if (mode.value === "rtl_433") {
+      accept.checked = false;
+      draft = {...draft, edit: draft.edit + 1, choices: {...defaults, freq_hz: frequency.valueAsNumber}};
+      gain.value = defaults.gain;
+      volume.value = "60";
+      squelch.value = "0";
+      adjust();
+    } else replaceChoices(defaults);
+  }
+
+  function matches(profile) {
+    return !life.signal.aborted && profile.receiver === draft.receiver &&
+      (profile.epoch === undefined || profile.epoch === draft.epoch) && profile.generation >= (draft.base?.generation ?? 0);
+  }
+
+  function restore(profile, expectedEdit) {
+    if (!matches(profile)) return "changed";
+    draft = {...draft, base: profile};
+    const apply = draft.edit === expectedEdit && !run;
+    if (apply) {
+      cancel();
+      setGains(profile.gains);
+      plan = profile.plan;
+      replaceChoices(profile.choices);
+    }
+    publish();
+    return apply ? "applied" : "edited";
+  }
+
+  function saved(profile, sentEdit) {
+    if (!matches(profile) || sentEdit > draft.edit) return;
+    draft = {...draft, base: profile};
+    publish();
+  }
+
+  function edit(patch, preview) {
+    const tuning = "freq_hz" in patch || "country" in patch || "preset" in patch;
+    preview ??= tuning ? "" : draft.preview;
+    cancel();
+    const choices = {...draft.choices, ...patch};
+    if ("freq_hz" in patch && !("preset" in patch)) {
+      const band = plan?.presets.find(row => row.key === choices.preset);
+      const hz = choices.freq_hz;
+      if (band && (hz < band.low_hz || hz > band.high_hz ||
+          (band.channels_hz && !band.channels_hz.includes(hz)))) choices.preset = "";
+    }
+    if (!choices.preset && !choices.step_hz) choices.step_hz = 12500;
+    draft = {...draft, choices, preview, edit: draft.edit + 1};
+    if ("freq_hz" in patch && !Object.is(frequency.valueAsNumber, choices.freq_hz)) {
+      frequency.value = choices.freq_hz;
+    }
+    if ("mode" in patch) {
+      mode.value = choices.mode;
+      decoderMode = false;
+    }
+    if ("gain" in patch) gain.value = choices.gain;
+    if ("squelch" in patch) squelch.value = choices.squelch;
+    if ("volume" in patch) {
+      volume.value = Math.round(choices.volume * 100);
+      adjust();
+    }
+    publish();
+    return read();
+  }
+
+  const live = {
+    frequency, mode, publish, recordable, read, select, edit, restore, saved,
+    get target() { return context.denied || decoderMode || latest?.decoder ? null : latest || null; },
+    get label() { return devices.get(draft.receiver)?.label; },
+    get locked() { return unavailable() || (pending && "Wait for the receiver command."); },
+    get running() { return !!run || latest?.release === "active"; },
+    get plan() { return plan; },
+    set plan(value) { plan = value; },
+    subscribe(listener) {
+      listeners.add(listener);
+      listener(read());
+      return () => listeners.delete(listener);
+    }
+  };
 
   function updateKeep() {
     leaving.hidden = !run || run.decoder;
@@ -139,7 +257,8 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
     const conflict = targets.find(row => row.receiver === receiver.value && row.release !== "released");
     return (run && reasons[latest?.release || "active"]) || reasons[conflict?.release] ||
       blocked || (!complete && reasons.unknown) || (device?.busy && reasons.active) ||
-      (device?.ambiguous && device.hint) || "";
+      (device?.ambiguous && (device.hint || "Ambiguous receiver. Refresh receivers.")) ||
+      (device && (device.busy !== false || device.ambiguous !== false) && reasons.unknown) || "";
   }
 
   function acknowledgement() {
@@ -148,13 +267,15 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
 
   // The recording panels ask here and send what it returns, so the pair is judged in one place.
   function recordable(hz) {
-    return complete && latest?.release === "active" && !latest.decoder && !frequency.dataset.preview && accept.checked && hz === acknowledgedHz &&
+    return complete && latest?.release === "active" && !latest.decoder && !draft.preview &&
+      frequency.validity.valid && accept.checked && hz === acknowledgedHz &&
       latest?.mode === acknowledgedMode ? acknowledgement() : null;
   }
 
   function publish() {
     const requests = context.requests;
-    const hz = frequency.valueAsNumber;
+    const {choices, preview} = draft;
+    const hz = choices.freq_hz;
     if (accept.checked && (!Object.is(hz, acknowledgedHz) || mode.value !== acknowledgedMode)) {
       accept.checked = false;
       withdrawn.textContent = "Frequency or mode changed. Acknowledge the notice again to start, tune or record.";
@@ -163,7 +284,7 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
       withdrawn.textContent = run && !run.decoder && !recordable(latest.freq_hz) ?
         "This acknowledgement is for " + acknowledgedHz + " Hz. Tune there before recording." : "";
     }
-    const invalid = frequency.validationMessage || (!Number.isInteger(hz) || !frequency.validity.valid ?
+    const invalid = preview || frequency.validationMessage || (!Number.isInteger(hz) || !frequency.validity.valid ?
       "Enter a frequency between 24 and 1766 MHz." : "");
     const wait = pending ? "Waiting for the receiver command." : "";
     const active = unavailable();
@@ -179,14 +300,14 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
     bind(refresh, "listen.discover", {}, run && reasons.active || wait);
     const decoder = mode.value === "rtl_433";
     const gated = !decoder && mode.value !== "wfm";
-    const threshold = gated ? Number(squelch.value) : 0;
-    const custom = !decoder && (gain.value !== "auto" || threshold !== 0);
+    const threshold = gated ? choices.squelch : 0;
+    const custom = !decoder && (choices.gain !== "auto" || threshold !== 0);
     start.dataset.startCommand = start.dataset.command = custom ? "listen.receive" : "listen.start";
     delete requests[custom ? "listen.start" : "listen.receive"];
-    const options = custom ? {gain: gain.value, squelch: threshold} : {};
-    bind(start, start.dataset.command, { receiver: receiver.value, freq_hz: hz, mode: mode.value,
+    const options = custom ? {gain: choices.gain, squelch: threshold} : {};
+    bind(start, start.dataset.command, { receiver: draft.receiver, freq_hz: hz, mode: mode.value,
       ...acknowledgement(), ...options }, active || wait || invalid ||
-      (!receiver.value && "Refresh and choose a free receiver.") ||
+      (!draft.receiver && "Refresh and choose a free receiver.") ||
       (!accept.checked && "Acknowledge the notice first."));
     tune.textContent = run && latest.phase === "recording" && hz !== latest.freq_hz ?
       "Finish WAV and tune · WRITES" : "Tune · WRITES";
@@ -207,11 +328,15 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
     accept.disabled = !!pending;
     gain.disabled = receiver.disabled || decoder;
     squelch.disabled = !gated || !!pending;
+    off.hidden = mode.value !== "wfm";
     squelch.title = gated ? "" : "Squelch applies to AM and narrow FM only.";
     volume.disabled = mute.disabled = decoder;
-    frequency.disabled = !!pending || !!run?.decoder;
-    host.dispatchEvent(new CustomEvent("listen-controls",
-      {detail: {frequency, mode, publish, recordable, target: context.denied || latest?.decoder ? null : latest || null}}));
+    frequency.disabled = (!!pending && pending !== check) || !!run?.decoder;
+    if (draft !== delivered) {
+      delivered = draft;
+      for (const listener of listeners) listener(read());
+    }
+    host.dispatchEvent(new CustomEvent("listen-controls", {detail: live}));
   }
 
   function adjust() {
@@ -315,7 +440,7 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
       latest.file && (latest.record ? "Previous " : "") + latest.file.says,
       latest.release === "released" && "Receiver released.",
       latest.requestedGain != null && "Requested gain " + gainText(latest.requestedGain),
-      latest.gain && latest.gain !== "Unknown" && "Reported gain " + gainText(latest.gain)]
+      latest.gain != null && latest.gain !== "Unknown" && "Reported gain " + gainText(latest.gain)]
       .filter(Boolean).join(" · ");
   }
 
@@ -336,22 +461,20 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
   function inventory(report, problem = "") {
     const prior = receiver.value;
     const choice = receiver.selectedOptions[0];
-    const savedGain = gain.value;
     devices.clear();
     receiver.replaceChildren();
-    gain.replaceChildren();
-    for (const value of report.gains) {
-      add(gain, "option", value === "auto" ? "Automatic" : value + " dB").value = value;
-    }
-    if (report.gains.includes(savedGain)) gain.value = savedGain;
+    setGains(report.gains);
     for (const row of report.receivers) {
-      devices.set(row.key, row);
+      if (devices.has(row.key)) devices.get(row.key).ambiguous = true;
+      else devices.set(row.key, {...row});
+      if (row.active) remember({...row.active, receiver: row.key});
+    }
+    for (const row of devices.values()) {
       const option = add(receiver, "option", row.label + (row.busy ? " (in use)" : ""));
       option.value = row.key;
       option.disabled = row.ambiguous;
       option.dataset.hint = row.hint;
       option.dataset.serialId = row.serialId;
-      if (row.active) remember({...row.active, receiver: row.key});
     }
     if (prior && !devices.has(prior)) {
       // Preserve the selected key without offering a missing device as a new choice.
@@ -361,9 +484,15 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
     }
     const first = report.receivers.find(row => row.active) ||
       devices.get(targets.find(row => row.phase === "finishing")?.receiver) ||
-      report.receivers.find(row => !row.busy && !row.ambiguous);
+      Array.from(devices.values()).find(row => row.busy === false && row.ambiguous === false);
     receiver.value = prior || first?.key || "";
     const current = devices.get(receiver.value);
+    const key = current?.key || "";
+    if (draft.receiver !== key) select(key, draft.epoch + 1);
+    if (report.gains.includes(draft.choices.gain)) gain.value = draft.choices.gain;
+    else {
+      draft = {...draft, choices: {...draft.choices, gain: gain.value}, edit: draft.edit + 1};
+    }
     if (current?.active && !latest) {
       latest = {...current.active, receiver: current.key, release: "active"};
     }
@@ -373,7 +502,9 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
       .map(row => row.label + " · " + row.hint).join(" ");
     blocked = problem;
     if (!run && !prior) {
-      status.textContent = report.reason || (receiver.value ? "Receiver available." :
+      status.textContent = !report.receivers.length ?
+        "No RTL-SDR found. You can still check bands and open recordings." :
+        report.reason || (receiver.value ? "Receiver available." :
         "No unambiguous free receiver. Check driver access and other programs.");
     }
     reconcile();
@@ -423,7 +554,8 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
     if (check !== ticket || life.signal.aborted) return;
     // No list arrived. A cancelled or refused read says nothing about presence.
     endCheck();
-    if (!ticket.cancelled) blocked = reasons.unknown;
+    if (ticket.target && ticket.cancelled) return;
+    blocked = reasons.unknown;
     if (!latest) status.textContent = blocked;
     publish();
   }
@@ -509,14 +641,6 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
     age.textContent = "";
     complete = detail.complete;
     targets = detail.targets;
-    if (!chosen && !run && !latest) {
-      const busy = targets.find(row => devices.has(row.receiver) &&
-        (row.phase === "finishing" || ["active", "stopping", "held"].includes(row.release)));
-      if (busy) {
-        receiver.value = busy.receiver;
-        showIdentity();
-      }
-    }
     reconcile();
     staleTimer();
   }, listening);
@@ -527,7 +651,6 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
       const cancelled = starting?.cancelled || pending?.cancelled;
       starting = null;
       if (cancelled && stopped.has(report.runId)) return;
-      chosen = true;
       keep.checked = false;
       recording = beforeTake = undefined;
       refusal = tuneNote = blocked = ready = "";
@@ -632,9 +755,13 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
   refresh.onclick = () => discover();
   start.onclick = () => submit(start.dataset.command);
   gate.onclick = () => submit("listen.gate");
-  volume.oninput = mute.oninput = adjust;
+  mute.oninput = adjust;
+  volume.oninput = () => edit({volume: Number(volume.value) / 100});
+  gain.onchange = () => edit({gain: gain.value});
+  squelch.onchange = () => edit({squelch: Number(squelch.value)});
+  frequency.oninput = () => edit({freq_hz: frequency.valueAsNumber});
   adjust();
-  function edit() {
+  function cancel() {
     context.emit("cancelConfirmation");
     // The shell has retired the current read. A later list belongs to a new request.
     if (check?.target) {
@@ -643,12 +770,12 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
     }
   }
   serial.oninput = async () => {
-    edit();
+    cancel();
     invalidate();
-    chosen = true;
     latest = null;
     const value = serial.value.trim();
     receiver.value = "";
+    if (draft.receiver) select("", draft.epoch + 1);
     showIdentity();
     publish();
     hint.textContent = "Choose a receiver or enter its exact serial.";
@@ -663,15 +790,17 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
       return;
     }
     receiver.value = key;
-    receiver.dispatchEvent(new Event("change", {bubbles: true}));
+    chooseReceiver();
   };
   function showIdentity() {
     const choice = receiver.selectedOptions[0];
     selected.textContent = choice ? choice.textContent + " · Serial ID " + choice.dataset.serialId : "";
   }
-  receiver.onchange = () => {
+  function chooseReceiver() {
+    if (receiver.value === draft.receiver) return;
+    cancel();
     invalidate();
-    chosen = true;
+    select(receiver.value, draft.epoch + 1);
     refusal = blocked = ready = "";
     latest = activeFor(receiver.value);
     if (latest) showStatus();
@@ -680,17 +809,21 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
     showIdentity();
     hint.textContent = receiver.selectedOptions[0]?.dataset.hint || "";
     publish();
-  };
+  }
+  receiver.onchange = chooseReceiver;
   tune.onclick = () => submit("listen.retune");
   stop.onclick = () => halt(context.requests["listen.halt"]);
   mode.onchange = () => {
-    if (mode.value === "rtl_433") frequency.value = "433920000";
-    else if (frequency.value === "433920000") frequency.value = "99500000";
-    publish();
+    if (mode.value === "rtl_433") {
+      decoderMode = true;
+      edit({freq_hz: 433920000, preset: ""});
+    } else if (decoderMode) {
+      edit({mode: mode.value, freq_hz: frequency.value === "433920000" ?
+        defaults.freq_hz : frequency.valueAsNumber});
+    } else edit({mode: mode.value});
   };
-  panel.oninput = event => {
-    if (event.target === keep || event.target === volume || event.target === mute || event.target === serial) return;
-    edit();
+  accept.onchange = () => {
+    cancel();
     publish();
   };
   host.addEventListener("result", heard, listening);
@@ -756,6 +889,7 @@ WorkspaceRoutes.registerExtension("listen", "wire-listen-live", (root, initial) 
     },
     unmount() {
       life.abort();
+      listeners.clear();
       clearTimeout(timer);
       silence();
       if (run && !run.decoder && !keep.checked && !stopping.has(run.runId) && !stopped.has(run.runId)) {

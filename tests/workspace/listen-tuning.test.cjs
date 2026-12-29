@@ -36,6 +36,7 @@ async function workspace(t) {
   const origin = "https://workspace.invalid";
   const home = "/work/capture/listen";
   await page.addInitScript(() => {
+    document.addEventListener("listen-controls", event => { window.controls = event.detail; }, true);
     const start = AudioBufferSourceNode.prototype.start;
     const connect = AudioBufferSourceNode.prototype.connect;
     AudioBufferSourceNode.prototype.connect = function (destination, ...args) {
@@ -149,6 +150,147 @@ test("MHz, numbered channels and rapid fractional steps preview before starting"
   await accept.check();
   assert.ok(await start.isEnabled());
   assert.ok(commands.every(c => !["listen.start", "listen.receive", "listen.retune"].includes(c.id)));
+});
+
+test("a fixed preset survives stepping and a typed base wins over the last preview", async t => {
+  const {page, commands, prefs, visible, tuning, preview, mhz, mode, live, start, accept} =
+    await workspace(t);
+  await prefs.getByLabel("Preset").selectOption("guard");
+  await visible(prefs, "Air emergency · Air voice");
+  await tuning.getByText("Step up").click();
+  await preview(/Hz/);
+  assert.equal(await live.getByLabel("Frequency (Hz)").inputValue(), "121500000");
+  await preview("Fixed frequency");
+  assert.equal(await prefs.getByLabel("Preset").inputValue(), "guard");
+  const sent = () => commands.filter(c => c.id === "listen.previewTuning").map(c => c.request);
+  assert.equal(sent().length, 1);
+  assert.equal(sent()[0].automatic, false);
+  await prefs.getByLabel("Country").selectOption("GB");
+  await visible(prefs, "Band plan for GB");
+  await accept.check();
+  await mhz.evaluate(input => {
+    input.value = "118";
+    input.dispatchEvent(new Event("input", {bubbles: true}));
+    for (let i = 0; i < 3; i++) input.dispatchEvent(new KeyboardEvent("keydown",
+      {key: "ArrowUp", bubbles: true}));
+  });
+  assert.ok(await start.isDisabled());
+  await preview("118025000 Hz");
+  assert.equal(sent().length, 2);
+  assert.equal(sent()[1].automatic, true);
+  assert.equal(sent()[1].mhz, "118");
+  assert.equal(sent()[1].offset, 3);
+  assert.ok(sent()[1].edit >= sent()[0].edit + 4);
+  assert.equal(await mode.inputValue(), "am");
+  await page.evaluate(edit => {
+    document.querySelector("#document").dispatchEvent(new CustomEvent("result", {detail: {
+      kind: "tuningPreview", country: "US", freq_hz: 99500000, preset: "fm",
+      step_hz: 200000, edit, mode: "wfm", title: "FM broadcast"
+    }}));
+  }, sent()[0].edit);
+  assert.equal(await mhz.inputValue(), "118.025");
+  assert.equal(await prefs.getByLabel("Preset").inputValue(), "air");
+  await page.keyboard.press("F10");
+  for (const name of ["Tools", "Capture", "Listen", "Preview tuning"]) {
+    await page.getByRole("menuitem", {name, exact: true}).first().press("Enter");
+  }
+  await preview("118025000 Hz");
+  await page.waitForFunction(edit => window.controls.read().edit > edit,
+    sent()[1].edit + 1);
+  await page.locator(".palette-trigger").click();
+  await page.locator(".ws-palette input").fill("listen.previewTuning");
+  await page.locator(".ws-palette input").press("Enter");
+  await page.waitForFunction(edit => window.controls.read().edit > edit,
+    sent()[2].edit + 1);
+  const {edit, ...menu} = sent()[2];
+  const {edit: later, ...palette} = sent()[3];
+  assert.deepEqual(menu, palette);
+  assert.equal(menu.preset, "air");
+  assert.equal(menu.step_hz, 8333);
+  assert.equal(menu.automatic, false);
+  assert.equal(later, edit + 1);
+});
+
+test("a restored audio draft supplies the reviewed start and local playback level", async t => {
+  const {page, commands, prefs, visible, live, start, stop, accept, gain, mode, squelch,
+    mhz, confirm, status, dialog} = await workspace(t);
+  const volume = live.getByLabel("Output volume");
+  const preset = prefs.getByLabel("Preset");
+  await preset.selectOption("guard");
+  await visible(prefs, "Air emergency · Air voice");
+  await gain.selectOption("33.8");
+  await volume.fill("55");
+  await squelch.selectOption("8");
+  await prefs.getByText(/Gain.*auto → 33.8/).waitFor();
+  await prefs.getByText("Save settings · WRITES").click();
+  await confirm();
+  await visible(prefs, "Saved ·");
+  await accept.check();
+  await gain.selectOption("auto");
+  await volume.fill("20");
+  await squelch.selectOption("1");
+  await live.getByLabel("Mute", {exact: true}).check();
+  const before = commands.length;
+  await prefs.getByText("Restore settings", {exact: true}).click();
+  await visible(prefs, /Restored · .* · AM · Fixed · Gain 33.8 · Volume 55% · Squelch 8/);
+  assert.deepEqual(commands.slice(before).filter(c => c.id !== "listen.watch").map(c => c.id),
+    ["listen.restoreChoices"]);
+  assert.equal(await page.evaluate(() => !!window.audioOutput), false);
+  assert.equal(await accept.isChecked(), false);
+  assert.equal(await start.isDisabled(), true);
+  assert.equal(await mhz.inputValue(), "121.5");
+  assert.ok(await live.getByLabel("Mute", {exact: true}).isChecked());
+  await live.getByLabel("Mute", {exact: true}).uncheck();
+  await mode.selectOption("wfm");
+  assert.equal(await squelch.inputValue(), "8");
+  assert.ok(await squelch.isDisabled());
+  await live.getByText("Off in wide FM").waitFor();
+  await accept.check();
+  await start.click();
+  await dialog.waitFor();
+  assert.equal(commands.findLast(c => c.id === "listen.receive").request.squelch, 0);
+  await page.keyboard.press("Escape");
+  await status("cancelled");
+  await mode.selectOption("am");
+  assert.equal(await squelch.inputValue(), "8");
+  await volume.fill("11");
+  await prefs.getByText(/Volume.*55% → 11%/).waitFor();
+  const edits = commands.length;
+  await prefs.getByText("Undo edits").click();
+  assert.equal(await volume.inputValue(), "55");
+  assert.deepEqual(commands.slice(edits).filter(c => c.id !== "listen.watch"), []);
+  await accept.check();
+  await start.click();
+  await dialog.waitFor();
+  const request = commands.findLast(c => c.id === "listen.receive").request;
+  assert.deepEqual([request.mode, request.freq_hz, request.gain, request.squelch,
+    request.acknowledgedHz, request.acknowledgedMode], ["am", 121500000, "33.8", 8, 121500000, "am"]);
+  await page.keyboard.press("Escape");
+  await status("cancelled");
+  await page.keyboard.press("F10");
+  for (const name of ["Run", "Capture", "Listen"]) {
+    await page.getByRole("menuitem", {name, exact: true}).press("Enter");
+  }
+  await page.getByRole("menuitem", {name: /^Start with gain and squelch/}).first().press("Enter");
+  await dialog.waitFor();
+  assert.deepEqual(commands.findLast(c => c.id === "listen.receive").request, request);
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({state: "hidden"});
+  await page.locator(".palette-trigger").click();
+  await page.locator(".ws-palette input").fill("listen.receive");
+  await page.locator(".ws-palette input").press("Enter");
+  await dialog.waitFor();
+  assert.deepEqual(commands.findLast(c => c.id === "listen.receive").request, request);
+  await confirm();
+  await status("Reported gain 33.8 dB");
+  await page.waitForFunction(() => !!window.audioOutput);
+  assert.ok(Math.abs(await page.evaluate(() => window.audioOutput.gain.value) - 0.55) < 0.001);
+  assert.ok(await prefs.getByText("Undo edits").isDisabled());
+  await mhz.fill("99.5");
+  await visible(page.getByRole("region", {name: "Tuning preview"}), "Stop to switch modes");
+  assert.equal(await mode.inputValue(), "am");
+  await stop.click();
+  await status("Receiver released.");
 });
 
 test("Local receiver choice, reviewed gain, live gate, buffered mono, mute and release", async t => {

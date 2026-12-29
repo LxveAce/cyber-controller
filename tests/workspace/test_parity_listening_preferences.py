@@ -1,8 +1,9 @@
 """Exercise the installed Listen commands with a synthetic receiver inventory."""
 
 import json
+import sqlite3
 import sys
-from contextlib import contextmanager, redirect_stderr
+from contextlib import closing, contextmanager, redirect_stderr
 from dataclasses import replace
 from io import StringIO
 from pathlib import Path
@@ -16,6 +17,7 @@ from src.core import install
 from src.core.sdr import calibration, discovery, programs
 from src.core.sdr.audio import ListenService
 from src.core.sdr.owner import ReceiverOwner
+from src.ui.web.workspace.handlers.parity_listening_preferences import Choices
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
 from tests.workspace.test_wire_listen_live import HOME, RTL
 
@@ -114,7 +116,7 @@ def test_two_receivers_survive_app_reopen_silently(tmp_path):
 @pytest.mark.parametrize("change", [
     {"country": "ZZ"}, {"country": "JP"}, {"preset": "unknown"}, {"freq_hz": 162430000},
     {"freq_hz": 1766000001}, {"mode": "rtl_433"}, {"step_hz": 5000}, {"step_hz": 42},
-    {"gain": "46"}, {"squelch": 10}, {"squelch": True}, {"volume": 0.55}, {"volume": True},
+    {"gain": "46"}, {"squelch": 10}, {"squelch": True}, {"volume": 0.555}, {"volume": True},
     {"receiver": "rtlsdr:unknown"}, {"acknowledged": True},
 ])
 def test_unsupported_choices_are_refused_before_review(tmp_path, change):
@@ -125,6 +127,26 @@ def test_unsupported_choices_are_refused_before_review(tmp_path, change):
         assert reply.status_code in (400, 409) and reply.json["refused"]
         assert desk.send(READ, {"receiver": receiver}).json["result"]["generation"] == 0
         assert not (tmp_path / "listening.sqlite3").exists()
+
+
+def test_every_whole_percent_is_a_valid_output_level():
+    for percent in range(101):
+        assert Choices("US", volume=percent / 100).plan()["country"] == "US"
+
+
+def test_stored_output_is_never_rounded_or_coerced(tmp_path):
+    with desktop(tmp_path) as desk:
+        receiver = keys(desk)[0]
+        draft = dict(AIR, receiver=receiver, generation=0, volume=0.55)
+        review = desk.send(SAVE, draft)
+        assert review.status_code == 428, review.json
+        assert desk.send(SAVE, draft, review.json["decision"]).status_code == 200
+        with closing(sqlite3.connect(tmp_path / "listening.sqlite3")) as db:
+            for value in (True, False, "0.55", None, -0.01, 1.01, 0.5500000000000002,
+                          float("nan"), float("inf"), float("-inf")):
+                with db:
+                    db.execute("UPDATE choices SET body=?", (json.dumps(dict(AIR, volume=value)),))
+                assert desk.send(READ, {"receiver": receiver}).status_code == 400
 
 
 def test_review_binds_choices_receiver_and_revision(tmp_path):

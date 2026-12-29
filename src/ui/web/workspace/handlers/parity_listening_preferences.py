@@ -15,6 +15,7 @@ from .wire_listen_live import _inventory, _key
 
 COUNTRIES = sorted({"MX", "BR", "CN", "JP", "TW"}.union(*bands._PLAN["regions"].values()))
 GAINS = ("auto", *map(str, _GAINS))
+VOLUMES = frozenset(percent / 100 for percent in range(101))
 
 
 def _plan(country, preset, freq_hz):
@@ -33,6 +34,12 @@ def _plan(country, preset, freq_hz):
                 uses=bands.labels(freq_hz, country, active), countries=COUNTRIES)
 
 
+def validate_step(plan, step_hz):
+    fixed = any(p["key"] == plan["preset"] and not p["step_hz"] for p in plan["presets"])
+    if type(step_hz) is not int or step_hz not in _STEPS or fixed != (step_hz == 0):
+        abort(400, "Choose a supported step for this preset.")
+
+
 @dataclass(frozen=True)
 class Choices:
     country: str
@@ -46,11 +53,9 @@ class Choices:
 
     def plan(self):
         plan = _plan(self.country, self.preset, self.freq_hz)
-        fixed = any(p["key"] == self.preset and not p["step_hz"] for p in plan["presets"])
+        validate_step(plan, self.step_hz)
         if (self.mode not in ("am", "nfm", "wfm") or self.gain not in GAINS
-                or type(self.step_hz) is not int or self.step_hz not in _STEPS
-                or fixed != (self.step_hz == 0)
-                or type(self.volume) not in (int, float) or self.volume not in (0.25, 0.6, 1)
+                or type(self.volume) not in (int, float) or self.volume not in VOLUMES
                 or type(self.squelch) is not int or not 0 <= self.squelch <= 9):
             abort(400, "Choose supported listening settings.")
         return plan

@@ -7,12 +7,15 @@ from flask import abort
 from src.core.sdr import bands
 from src.ui.web.sdr_listen_api import _HIGH, _LOW, _step
 
-from .parity_listening_preferences import COUNTRIES
+from .parity_listening_preferences import COUNTRIES, _plan, validate_step
 from .wire_listen_live import _service, receiver_start
 
 
 def _preview(call):
     data = call.request
+    edit = data["edit"]
+    if type(edit) is not int or edit < 0:
+        abort(400, "Use a nonnegative integer for the tuning edit.")
     country = data["country"]
     if country not in COUNTRIES:
         abort(400, "Choose a supported country.")
@@ -22,16 +25,27 @@ def _preview(call):
     hz = int(match[1]) * 1_000_000 + int((match[2] or "").ljust(6, "0"))
     if not _LOW <= hz <= _HIGH:
         abort(400, "Enter a frequency between 24 and 1766 MHz.")
-    presets = bands.presets(country)
-    preset = next((p for p in presets if p["low_hz"] <= hz <= p["high_hz"]
-                   and (not p.get("channels_hz") or hz in p["channels_hz"])), None)
+    if data["automatic"]:
+        presets = bands.presets(country)
+        preset = next((p for p in presets if p["low_hz"] <= hz <= p["high_hz"]
+                       and (not p.get("channels_hz") or hz in p["channels_hz"])), None)
+        step = round(preset["step_hz"]) if preset else 12500
+        mode = preset["mode"].lower() if preset else "nfm"
+    else:
+        plan = _plan(country, data["preset"], hz)
+        presets = plan["presets"]
+        preset = next((p for p in presets if p["key"] == data["preset"]), None)
+        step = data["step_hz"]
+        validate_step(plan, step)
+        mode = data["mode"]
+        if mode not in ("am", "nfm", "wfm"):
+            abort(400, "Choose an audio mode to preview tuning.")
     channels = preset.get("channels_hz", []) if preset else []
     number = data["channel"]
     if number:
         if not re.fullmatch(r"[1-9][0-9]?", number) or int(number) > len(channels):
             abort(400, "Choose a listed channel in a numbered preset.")
         hz = channels[int(number) - 1]
-    step = round(preset["step_hz"]) if preset else 12500
     offset = data["offset"]
     if abs(offset) > 100:
         abort(400, "Step up to 100 positions at a time.")
@@ -43,7 +57,7 @@ def _preview(call):
         hz = target
     return dict(kind="tuningPreview", country=country, freq_hz=hz,
                 title=preset["title"] if preset else "Free tuning",
-                mode=preset["mode"].lower() if preset else "nfm", step_hz=step,
+                preset=preset["key"] if preset else "", edit=edit, mode=mode, step_hz=step,
                 channel=channels.index(hz) + 1 if channels else None, channels=len(channels))
 
 

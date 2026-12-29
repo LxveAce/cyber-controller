@@ -6,7 +6,8 @@ WorkspaceRoutes.registerExtension("listen", "listen-tuning", (root, initial) => 
   const life = new AbortController();
   const options = {signal: life.signal};
   const command = "listen.previewTuning";
-  let context = initial, live, timer, offset = 0, generation = 0, applying = false;
+  let context = initial, live, draft, timer, sent, offset = 0, automatic = false;
+  const pending = "Wait for a valid tuning preview.";
 
   function add(parent, tag, text, cls = "") {
     const node = doc.createElement(tag);
@@ -31,8 +32,9 @@ WorkspaceRoutes.registerExtension("listen", "listen-tuning", (root, initial) => 
     "to step. Start or Tune applies the preview.", "listen-line listen-note");
 
   function request() {
-    const country = host.querySelector('[aria-label="Listening preferences"] [aria-label="Country"]');
-    return {country: country?.value || "US", mhz: mhz.value, channel: channel.value, offset};
+    const {country, preset, mode, step_hz} = draft.choices;
+    return {country, mhz: mhz.value, channel: channel.value, preset, mode, offset,
+      step_hz, edit: draft.edit, automatic};
   }
 
   function publish() {
@@ -49,70 +51,81 @@ WorkspaceRoutes.registerExtension("listen", "listen-tuning", (root, initial) => 
   }
 
   function reset() {
-    if (applying || !live) return;
     clearTimeout(timer);
-    generation++;
+    sent = undefined;
+    automatic = false;
     offset = 0;
-    delete live.frequency.dataset.preview;
-    live.frequency.setCustomValidity("");
-    mhz.value = live.frequency.value ? String(live.frequency.valueAsNumber / 1e6) : "";
-    channel.value = "";
+    const {freq_hz, preset} = draft.choices;
+    const band = live.plan?.presets.find(row => row.key === preset);
+    mhz.value = Number.isFinite(freq_hz) ? String(freq_hz / 1e6) : "";
+    channel.value = band?.channels_hz ? band.channels_hz.indexOf(freq_hz) + 1 || "" : "";
     preview.textContent = "";
+  }
+
+  function sync(next) {
+    const changed = draft?.edit !== next.edit;
+    draft = next;
+    if (changed) {
+      clearTimeout(timer);
+      sent = undefined;
+      if (!next.preview) reset();
+      else if (next.preview === pending) {
+        preview.textContent = "Checking tuning…";
+        timer = setTimeout(submit, 160);
+      } else preview.textContent = next.preview;
+    }
     publish();
   }
 
-  function show(plan) {
-    if (!live || life.signal.aborted) return;
+  function show(result) {
+    if (result?.kind !== "tuningPreview" || result.edit !== draft.edit || mhz.disabled) return;
+    const {freq_hz, step_hz, preset, mode} = result;
+    const change = live.mode.value !== mode;
+    const restart = change && live.running;
+    const step = result.channels ? "Channel " + result.channel + " of " + result.channels :
+      !step_hz ? "Fixed frequency" : step_hz === 8333 ? "25/3 kHz step" : step_hz / 1000 + " kHz step";
+    const warning = restart ? "Stop to switch modes, then preview again." : "";
+    if (restart) live.edit({}, warning);
+    else live.edit({freq_hz, step_hz, preset, mode});
+    preview.textContent = [result.country, result.title, freq_hz + " Hz", step,
+      (change ? "Mode → " : "") + mode.toUpperCase(), warning].filter(Boolean).join(" · ");
+    mhz.value = String(freq_hz / 1e6);
+    channel.value = result.channel || "";
     offset = 0;
-    const change = live.mode.value !== plan.mode;
-    const restart = change && live.mode.disabled;
-    const step = plan.channels ? "Channel " + plan.channel + " of " + plan.channels :
-      plan.step_hz === 8333 ? "25/3 kHz step" : plan.step_hz / 1000 + " kHz step";
-    preview.textContent = [plan.country, plan.title, plan.freq_hz + " Hz", step,
-      (change ? "Mode → " : "") + plan.mode.toUpperCase(),
-      restart ? "Stop to switch modes, then preview again." : ""].filter(Boolean).join(" · ");
-    mhz.value = String(plan.freq_hz / 1e6);
-    channel.value = plan.channel || "";
-    applying = true;
-    delete live.frequency.dataset.preview;
-    if (!restart) live.mode.value = plan.mode;
-    live.frequency.value = plan.freq_hz;
-    live.frequency.setCustomValidity(restart ? "Stop before changing mode." : "");
-    live.frequency.dispatchEvent(new Event("input", {bubbles: true}));
-    applying = false;
     publish();
+  }
+
+  async function submit() {
+    const request = context.requests[command];
+    if (!request) {
+      live.edit({}, "Preview interrupted. Enter the frequency again.");
+      return;
+    }
+    sent = request.edit;
+    const outcome = await context.attempt(command, request);
+    if (life.signal.aborted || sent !== request.edit || draft.edit !== request.edit) return;
+    if (outcome.state === "done" && outcome.result?.edit === sent) show(outcome.result);
+    else {
+      offset = 0;
+      live.edit({}, outcome.reason || "Preview unavailable. Check MHz and channel.");
+    }
   }
 
   function edit(delta) {
     if (mhz.disabled) return;
-    context.emit("cancelConfirmation");
-    clearTimeout(timer);
-    const ticket = ++generation;
     offset = delta ? offset + delta : 0;
-    live.frequency.dataset.preview = "pending";
-    live.frequency.setCustomValidity("Wait for a valid tuning preview.");
-    live.publish();
-    publish();
-    preview.textContent = "Checking tuning…";
-    timer = setTimeout(async () => {
-      if (ticket !== generation) return;
-      if (mhz.disabled) {
-        delete live.frequency.dataset.preview;
-        preview.textContent = "Preview interrupted. Enter the frequency again.";
-        return;
-      }
-      const result = await context.attempt(command, request());
-      if (life.signal.aborted || ticket !== generation || result.state === "done") return;
-      delete live.frequency.dataset.preview;
-      offset = 0;
-      preview.textContent = doc.getElementById("command-announcement").textContent ||
-        "Preview unavailable. Check MHz and channel.";
-      publish();
-    }, 160);
+    live.edit({}, pending);
   }
 
-  mhz.oninput = () => { channel.value = ""; edit(0); };
-  channel.oninput = () => edit(0);
+  mhz.oninput = () => {
+    channel.value = "";
+    automatic = true;
+    edit(0);
+  };
+  channel.oninput = () => {
+    automatic = false;
+    edit(0);
+  };
   down.onclick = () => edit(-1);
   up.onclick = () => edit(1);
   line.onkeydown = event => {
@@ -123,29 +136,22 @@ WorkspaceRoutes.registerExtension("listen", "listen-tuning", (root, initial) => 
   host.addEventListener("listen-controls", ({detail}) => {
     if (!live) {
       live = detail;
-      live.frequency.addEventListener("input", reset, options);
-      live.mode.addEventListener("change", () => {
-        reset();
-        live.publish();
-      }, options);
-      reset();
+      life.signal.addEventListener("abort", live.subscribe(sync), {once: true});
     }
     publish();
   }, options);
-  host.addEventListener("change", event => {
-    if (event.target.matches('[aria-label="Listening preferences"] [aria-label="Country"]')) {
-      reset();
-      live.publish();
-    }
-  }, options);
   host.addEventListener("result", ({detail}) => {
-    if (detail?.kind === "tuningPreview") show(detail);
+    // Panel attempts also broadcast before resolving. Only shell previews use this path.
+    if (live && detail?.kind === "tuningPreview" && detail.edit !== sent) show(detail);
   }, options);
   publish();
   return {
     update(next) {
       context = next;
-      reset();
+      clearTimeout(timer);
+      sent = undefined;
+      if (draft.preview === pending) live.edit({}, "Preview interrupted. Enter the frequency again.");
+      publish();
     },
     unmount() {
       life.abort();

@@ -7,9 +7,12 @@ WorkspaceRoutes.registerExtension("listen", "parity-listening-preferences", (roo
   const options = {signal: life.signal};
   const read = "listen.restoreChoices", check = "listen.bandPlan", write = "listen.saveChoices";
   let context = initial;
-  let receiver, frequency, mode;
-  let profile = null, ticket = 0, presets = [];
-  let applying = false, awaitingDiscovery = false;
+  let live, draft, attempted, starts = 0, blocked = "";
+  const tickets = new Map();
+  const names = {country: "Country", preset: "Preset", freq_hz: "Frequency (Hz)", mode: "Mode",
+    step_hz: "Step", gain: "Gain", volume: "Volume", squelch: "Squelch"};
+  const stepName = n => n === 8333 ? "25/3 kHz" : n ? n / 1000 + " kHz" : "Fixed";
+  const percent = n => Math.round(n * 100) + "%";
 
   function add(parent, tag, text = "", cls = "") {
     const node = doc.createElement(tag);
@@ -34,199 +37,284 @@ WorkspaceRoutes.registerExtension("listen", "parity-listening-preferences", (roo
   const uses = add(panel, "div", "", "listen-line listen-monitor");
   uses.setAttribute("role", "status");
   const audio = add(panel, "div", "", "listen-line");
-  const gain = field(audio, "Gain");
-  const volume = field(audio, "Volume");
-  const squelch = field(audio, "Squelch");
-  for (const level of [0.25, 0.6, 1]) add(volume, "option", level * 100 + "%").value = level;
-  for (let n = 0; n <= 9; n++) add(squelch, "option", n).value = n;
   const restore = add(audio, "button", "Restore settings");
+  const undo = add(audio, "button", "Undo edits");
   const save = add(audio, "button", "Save settings · WRITES");
+  const changes = add(audio, "span");
   const status = add(panel, "div", "", "listen-line");
   status.setAttribute("role", "status");
-  add(panel, "div", "Choose a receiver under Live listening. Presets set its frequency and mode. " +
-    "Step, gain, volume and squelch are saved choices only. Restoring never starts audio.",
-    "listen-line listen-note");
+  add(panel, "div", "Choose a receiver under Live listening. Presets set its frequency, mode and step. " +
+    "Restoring never starts audio.", "listen-line listen-note");
+
+  function validPlan(plan, data) {
+    if (!plan || plan.country !== data.country || plan.freq_hz !== data.freq_hz ||
+        plan.preset !== data.preset || !Array.isArray(plan.countries) ||
+        !plan.countries.every(code => typeof code === "string" && /^[A-Z]{2}$/.test(code)) ||
+        !plan.countries.includes(data.country) || !Array.isArray(plan.uses) ||
+        !plan.uses.every(use => typeof use === "string") || !Array.isArray(plan.presets) ||
+        !plan.presets.length) return false;
+    const hz = n => Number.isSafeInteger(n) && n >= 24000000 && n <= 1766000000;
+    const keys = new Set();
+    for (const row of plan.presets) {
+      if (!row || typeof row.key !== "string" || !row.key || keys.has(row.key) ||
+          typeof row.title !== "string" || !row.title || !["AM", "NFM", "WFM"].includes(row.mode) ||
+          !hz(row.low_hz) || !hz(row.high_hz) || !hz(row.start_hz) ||
+          row.low_hz > row.start_hz || row.start_hz > row.high_hz ||
+          !Number.isFinite(row.step_hz) || row.step_hz < 0 ||
+          ("channels_hz" in row && (!Array.isArray(row.channels_hz) ||
+            !row.channels_hz.every(hz) || !row.channels_hz.includes(row.start_hz)))) return false;
+      keys.add(row.key);
+    }
+    const band = plan.presets.find(row => row.key === data.preset);
+    return hz(data.freq_hz) && (data.preset === "" || (band && data.freq_hz >= band.low_hz &&
+      data.freq_hz <= band.high_hz && (!band.channels_hz || band.channels_hz.includes(data.freq_hz))));
+  }
+
+  function profileFor(result, ticket) {
+    if (!result) return;
+    const {generation, choices, plan} = result;
+    const {gains, steps} = ticket.id === write ? ticket.base : result;
+    if (!Number.isSafeInteger(generation) || generation < 0 || !choices ||
+        Object.keys(choices).length !== Object.keys(names).length || !validPlan(plan, choices) ||
+        !["am", "nfm", "wfm"].includes(choices.mode) ||
+        !Array.isArray(gains) || !gains.includes("auto") || !gains.includes(choices.gain) ||
+        !gains.every(n => typeof n === "string" && (n === "auto" || /^\d+(\.\d+)?$/.test(n))) ||
+        !Array.isArray(steps) || !steps.every(n => Number.isSafeInteger(n) && n >= 0) ||
+        !steps.includes(choices.step_hz) || !steps.includes(12500) ||
+        !Number.isFinite(choices.volume) || choices.volume < 0 || choices.volume > 1 ||
+        Math.round(choices.volume * 100) / 100 !== choices.volume ||
+        !Number.isInteger(choices.squelch) || choices.squelch < 0 || choices.squelch > 9) return;
+    const band = plan.presets.find(row => row.key === choices.preset);
+    if ((band?.step_hz === 0) !== (choices.step_hz === 0)) return;
+    if (ticket.id === write && (generation !== ticket.request.generation + 1 ||
+        Object.keys(names).some(k => choices[k] !== ticket.request[k]))) return;
+    return {receiver: ticket.receiver, epoch: ticket.epoch, generation, choices, plan, gains, steps};
+  }
 
   function publish() {
+    if (!draft) return;
+    const {receiver, base, choices, preview} = draft;
+    const {country: code, preset: band, freq_hz} = choices;
     const denied = context.denied || context.stale || context.connected === false;
-    const locked = denied ? "Reconnect to use settings." : receiver?.disabled ?
-      "Wait for the receiver to stop or finish its request." : "";
-    const missing = !receiver?.value && "Refresh and choose a free receiver.";
-    const unloaded = !profile && "Restore settings first.";
-    const invalid = !Number.isInteger(frequency?.valueAsNumber) || !frequency.validity.valid ?
-      "Enter a frequency between 24 and 1766 MHz." : "";
-    const decoder = mode?.value === "rtl_433" && "Choose an audio mode to save settings.";
-    const plan = {country: country.value || "US", preset: preset.value, freq_hz: frequency?.valueAsNumber};
-    const settings = {...profile, ...plan, mode: mode?.value,
-      step_hz: Number(step.value), gain: gain.value, volume: Number(volume.value),
-      squelch: Number(squelch.value)};
+    const locked = denied ? "Reconnect to use settings." : live.locked;
+    const missing = !receiver && "Refresh and choose a free receiver.";
+    const invalid = preview || (!Number.isInteger(freq_hz) || !live.frequency.validity.valid ?
+      "Enter a frequency between 24 and 1766 MHz." : "");
+    const decoder = live.mode.value === "rtl_433" && "Choose an audio mode to save settings.";
     function bind(button, id, request, reason) {
-      button.title = context.registry.reason(id, context) || locked || reason || "";
+      button.title = context.registry.reason(id, context) || reason || "";
       button.disabled = !!button.title;
       if (button.disabled) delete context.requests[id];
       else context.requests[id] = request;
     }
-    bind(restore, read, {receiver: receiver?.value}, missing);
-    bind(inspect, check, plan, !frequency ? "Wait for receiver discovery." : invalid);
-    bind(save, write, settings, missing || unloaded || invalid || decoder);
-    for (const control of [country, preset, step, gain, volume, squelch]) {
-      const regional = control === country || control === preset;
-      control.title = locked || (regional ? !country.value && "Load a tuning plan first." :
-        missing || unloaded || (control === step && step.value === "0" && "Fixed channel spacing.")) || "";
-      control.disabled = !!control.title;
-    }
+    bind(restore, read, {receiver}, locked || missing);
+    bind(inspect, check, {country: code, preset: band, freq_hz}, denied && locked || invalid);
+    bind(save, write, {receiver, generation: base?.generation, ...choices},
+      locked || missing || blocked || (!base && "Restore settings first.") || invalid || decoder ||
+      (tickets.has(write) && "Wait for the save to finish."));
+    undo.disabled = !base || live.running || !!locked;
+    step.disabled = !base || !choices.step_hz || !!locked || !!decoder;
+    country.disabled = !live.plan || live.running || denied;
+    preset.disabled = country.disabled || live.plan.country !== code;
   }
 
   function show(plan) {
-    presets = plan.presets;
+    live.plan = plan;
     country.replaceChildren();
     for (const code of plan.countries) add(country, "option", code).value = code;
-    country.value = plan.country;
     preset.replaceChildren();
     add(preset, "option", "Free tuning").value = "";
-    for (const row of presets) add(preset, "option", row.title).value = row.key;
+    for (const row of plan.presets) add(preset, "option", row.title).value = row.key;
+    country.value = plan.country;
     preset.value = plan.preset;
     uses.textContent = plan.freq_hz / 1e6 + " MHz · " + (plan.uses.length ?
       "Likely uses · " + plan.uses.join(" · ") : "No matching band use");
   }
 
-  function tune(hz, modulation) {
-    applying = true;
-    frequency.value = hz;
-    mode.value = modulation;
-    // Refresh the existing draft without triggering the mode control's frequency reset.
-    frequency.dispatchEvent(new Event("input", {bubbles: true}));
-    applying = false;
+  function value(key, n) {
+    if (key === "volume") return percent(n);
+    if (key === "step_hz") return stepName(n);
+    if (key === "mode") return n.toUpperCase();
+    if (key === "freq_hz" && !Number.isFinite(n)) return "Invalid";
+    return n === "" ? "Free tuning" : n;
+  }
+
+  function sync(next) {
+    const {base, choices} = next;
+    if (next.epoch !== draft?.epoch) {
+      blocked = "";
+      tickets.clear();
+      uses.textContent = "";
+      status.textContent = next.receiver ? "Loading settings…" : "Refresh and choose a free receiver.";
+      country.replaceChildren();
+      add(country, "option", choices.country);
+      preset.replaceChildren();
+      add(preset, "option", "Free tuning").value = "";
+      step.replaceChildren();
+      add(step, "option", stepName(choices.step_hz)).value = choices.step_hz;
+    } else if (next.edit !== draft.edit) {
+      status.textContent = blocked || (next.dirty ? "Unsaved settings." : "");
+      if (next.preview || ["freq_hz", "country", "preset"].some(k => choices[k] !== draft.choices[k])) {
+        uses.textContent = "";
+      }
+    }
+    if (base && (!draft?.base || base.steps.join() !== draft.base.steps.join())) {
+      step.replaceChildren();
+      for (const number of base.steps) {
+        const option = add(step, "option", stepName(number));
+        option.value = number;
+        option.disabled = !number;
+      }
+    }
+    draft = next;
+    country.value = choices.country;
+    preset.value = choices.preset;
+    step.value = choices.step_hz;
+    changes.textContent = base ? Object.keys(names).filter(k => choices[k] !== base.choices[k])
+      .map(k => names[k] + " " + value(k, base.choices[k]) + " → " + value(k, choices[k])).join(" · ") : "";
+    publish();
+    if (draft.preview || !live.frequency.validity.valid || !Number.isInteger(choices.freq_hz)) {
+      status.textContent = inspect.title;
+    }
+  }
+
+  function summary(state, profile) {
+    const data = profile.choices;
+    status.textContent = [state, live.label, data.mode.toUpperCase(), stepName(data.step_hz),
+      "Gain " + data.gain, "Volume " + percent(data.volume), "Squelch " + data.squelch].join(" · ");
+  }
+
+  function stamp(id, request) {
+    const {documentId, revision} = context;
+    const {receiver, epoch, edit, base} = draft;
+    const ticket = {id, request, documentId, revision, receiver, epoch, edit, base, starts};
+    tickets.set(id, ticket);
+    return ticket;
+  }
+
+  function finish(ticket, outcome) {
+    const {id, request, documentId, revision, receiver, epoch, edit} = ticket;
+    if (life.signal.aborted || tickets.get(id) !== ticket || context.documentId !== documentId ||
+        context.revision !== revision || draft.receiver !== receiver || draft.epoch !== epoch) return;
+    tickets.delete(id);
+    if (id === check) {
+      if (draft.edit !== edit || starts !== ticket.starts) return;
+      if (outcome.state === "done" && validPlan(outcome.result, request)) {
+        show(outcome.result);
+        publish();
+        status.textContent = "Band plan for " + request.country + ".";
+      } else if (outcome.reason) status.textContent = outcome.reason;
+      return;
+    }
+    if (outcome.state !== "done") {
+      if (id === write && outcome.state === "unknown") {
+        blocked = "Save outcome unknown. Restore to check.";
+      } else if (outcome.reason) {
+        blocked = outcome.reason;
+      }
+      status.textContent = blocked || (id === write ? "Save cancelled." :
+        "No settings received. Restore settings to try again.");
+      publish();
+      return;
+    }
+    const profile = profileFor(outcome.result, ticket);
+    if (!profile) {
+      status.textContent = blocked = "Invalid saved settings. Restore settings to check.";
+      publish();
+      return;
+    }
+    if (profile.generation < draft.base?.generation) return publish();
+    blocked = "";
+    if (id === write) {
+      live.saved(profile, edit);
+      summary("Saved", profile);
+    } else {
+      const state = live.restore(profile, starts === ticket.starts ? edit : -1);
+      if (state === "edited") {
+        status.textContent = "Edits kept. Restore settings to use the saved values.";
+      } else if (state === "applied") {
+        show(profile.plan);
+        summary(profile.generation ? "Restored" : "Defaults", profile);
+      }
+    }
   }
 
   async function submit(id) {
     const request = context.requests[id];
     if (!request) return;
-    const current = ++ticket;
-    const target = receiver.value;
-    status.textContent = id === write ? "Review the settings to save." : "Loading…";
-    const outcome = await context.attempt(id, request);
-    if (current !== ticket || life.signal.aborted || target !== receiver.value) return;
-    if (outcome.state !== "done") {
-      status.textContent = outcome.state === "unknown" ? "Save outcome unknown. Restore to check." :
-        doc.getElementById("command-announcement").textContent ||
-        (id === write ? "Save cancelled." : "No reply. Try again.");
+    const ticket = stamp(id, request);
+    if (id !== check) status.textContent = id === write ? "Review the settings to save." : "Loading settings…";
+    if (id === write) publish();
+    finish(ticket, await context.attempt(id, request));
+  }
+
+  function inspectBand() {
+    if (!inspect.disabled) submit(check);
+  }
+  country.onchange = () => {
+    live.edit({country: country.value, preset: ""});
+    inspectBand();
+  };
+  preset.onchange = () => {
+    const band = live.plan.presets.find(row => row.key === preset.value);
+    live.edit(band ? {preset: band.key, freq_hz: band.start_hz, mode: band.mode.toLowerCase(),
+      step_hz: Math.round(band.step_hz)} : {preset: ""});
+    inspectBand();
+  };
+  step.onchange = () => live.edit({step_hz: Number(step.value)});
+  undo.onclick = () => {
+    const {base, edit} = draft;
+    if (live.restore(base, edit) === "applied") {
+      show(base.plan);
+      summary(base.generation ? "Restored" : "Defaults", base);
+    }
+  };
+  host.addEventListener("workspaceCommandSent", ({detail}) => {
+    if (detail === "listen.start" || detail === "listen.receive") starts++;
+    if (detail === write && !tickets.has(write) && context.requests[write]) {
+      stamp(write, context.requests[write]).menu = true;
       publish();
-      return;
     }
-    const result = outcome.result;
-    if (id === check) {
-      show(result);
-      status.textContent = save.title || "Band plan for " + result.country + ".";
-    } else {
-      if (receiver.disabled) return;
-      const data = result.choices;
-      profile = {receiver: target, generation: result.generation};
-      show(result.plan);
-      if (id === read) {
-        step.replaceChildren();
-        for (const n of result.steps) {
-          const option = add(step, "option", n ? n / 1000 + " kHz" : "Fixed");
-          option.value = n;
-          option.disabled = !n;
-        }
-        gain.replaceChildren();
-        for (const n of result.gains) add(gain, "option", n === "auto" ? "Automatic" : n + " dB").value = n;
-        step.value = data.step_hz;
-        gain.value = data.gain;
-        volume.value = data.volume;
-        squelch.value = data.squelch;
-        tune(data.freq_hz, data.mode);
-      }
-      const state = id === write ? "Saved" : profile.generation ? "Restored" : "Defaults";
-      status.textContent = [state, receiver.selectedOptions[0].textContent, data.mode.toUpperCase(),
-        step.selectedOptions[0].textContent, "Gain " + gain.value, "Volume " + volume.value * 100 + "%",
-        "Squelch " + squelch.value].join(" · ");
-    }
-    publish();
-  }
-
-  function load() {
-    if (profile && profile.receiver === receiver.value) return publish();
-    ticket++;
-    profile = null;
-    uses.textContent = "";
-    for (const field of [country, preset, step, gain, volume, squelch]) field.selectedIndex = -1;
-    publish();
-    if (!restore.disabled && mode.value !== "rtl_433") return submit(read);
-    status.textContent = restore.title || "Restore settings to switch from the decoder to audio.";
-    if (!inspect.disabled) status.textContent += " Use Check band uses to see regional presets.";
-  }
-
-  function edit(event) {
-    if (applying || life.signal.aborted) return;
-    const control = event.target;
-    context.emit("cancelConfirmation");
-    ticket++;
-    if (control === receiver) return load();
-    if (control === country) preset.value = "";
-    const band = presets.find(row => row.key === preset.value);
-    if (control === preset && band) {
-      step.value = Math.round(band.step_hz);
-      tune(band.start_hz, band.mode.toLowerCase());
-    } else if (control === frequency || control === mode) {
-      const hz = frequency.valueAsNumber;
-      if (band && (hz < band.low_hz || hz > band.high_hz ||
-          (band.channels_hz && !band.channels_hz.includes(hz)))) preset.value = "";
-    }
-    if (!preset.value && step.value === "0") step.value = 12500;
-    publish();
-    status.textContent = save.title || "Unsaved settings.";
-    if ([country, preset, frequency, mode].includes(control)) {
-      uses.textContent = "";
-      if (!inspect.disabled) return submit(check);
-    }
-  }
-
-  function connect() {
-    if (life.signal.aborted) return;
-    const live = host.querySelector('[aria-label="Live listening"]');
-    if (!live) return;
-    if (!receiver) {
-      [receiver, mode] = live.querySelectorAll("select");
-      frequency = live.querySelector('input[type="number"]');
-      for (const control of [receiver, mode, frequency]) control.addEventListener("change", edit, options);
-      frequency.addEventListener("input", () => {
-        if (applying) return;
-        ticket++;
-        context.emit("cancelConfirmation");
-        uses.textContent = "";
-        publish();
-        status.textContent = save.title || "Check band uses for this frequency.";
-      }, options);
-      const observer = new MutationObserver(() => {
-        if (awaitingDiscovery && !receiver.disabled) {
-          awaitingDiscovery = false;
-          load();
-        } else publish();
-      });
-      observer.observe(receiver, {attributes: true, attributeFilter: ["disabled"]});
-      life.signal.addEventListener("abort", () => observer.disconnect());
-    }
-    awaitingDiscovery = receiver.disabled;
-    if (!awaitingDiscovery) load();
-  }
-
-  host.addEventListener("result", event => {
-    // Discovery populates the live selector in another listener on this same event.
-    if (event.detail?.receivers) queueMicrotask(connect);
   }, options);
-  panel.addEventListener("change", edit, options);
+  host.addEventListener("result", ({detail}) => {
+    const ticket = tickets.get(write);
+    if (ticket?.menu && detail?.choices && detail.plan && !detail.gains) {
+      finish(ticket, {state: "done", result: detail});
+    }
+  }, options);
+  for (const event of ["workspaceCommandUnknown", "workspaceCommandRefused"]) {
+    host.addEventListener(event, ({detail}) => {
+      const ticket = tickets.get(write);
+      if (detail === write && ticket?.menu) {
+        finish(ticket, event === "workspaceCommandUnknown" ? {state: "unknown"} :
+          {state: "refused", reason: "Save refused. Restore settings to check."});
+      }
+    }, options);
+  }
+  host.addEventListener("listen-controls", ({detail}) => {
+    if (!live) {
+      live = detail;
+      life.signal.addEventListener("abort", live.subscribe(sync), {once: true});
+      live.frequency.addEventListener("change", inspectBand, options);
+    }
+    publish();
+    if (!draft.receiver || attempted === draft.epoch) return;
+    if (live.mode.value === "rtl_433") {
+      attempted = draft.epoch;
+      status.textContent = "Restore settings to switch from the decoder to audio.";
+    } else if (!restore.disabled) {
+      attempted = draft.epoch;
+      submit(read);
+    } else status.textContent = restore.title;
+  }, options);
   for (const [button, id] of [[restore, read], [inspect, check], [save, write]]) {
     button.onclick = () => submit(id);
   }
-  publish();
-  status.textContent = restore.title;
   return {
     update(next) {
       context = next;
-      profile = null;
-      load();
+      tickets.clear();
+      publish();
     },
     unmount() {
       life.abort();

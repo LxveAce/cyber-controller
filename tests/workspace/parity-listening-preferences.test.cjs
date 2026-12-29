@@ -10,6 +10,245 @@ const {chromium} = require("playwright-core");
 const home = "/work/capture/listen";
 const origin = "https://workspace.invalid";
 
+// The shell normally retires reads on edit. Hold the panel promises directly to
+// exercise both a delivered reply and a retirement without a body.
+async function heldDesk(t) {
+  const browser = await chromium.launch({channel: "chrome", headless: true,
+    args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND", "--mute-audio"]});
+  t.after(() => browser.close());
+  const page = await browser.newPage({serviceWorkers: "block", hasTouch: true});
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  t.after(() => assert.deepEqual(errors, []));
+  await page.setContent('<main id="document"></main>');
+  await page.evaluate(() => {
+    const host = document.querySelector("#document");
+    window.desk = {
+      events: [], calls: [], panels: [], requests: {}, host,
+      fire(name, detail) { host.dispatchEvent(new CustomEvent(name, {detail})); },
+      inventory(keys, state = {}) {
+        this.fire("result", {gains: ["auto", "33.8"], receivers: keys.map(key =>
+          ({key, label: "Device " + key, ambiguous: false, busy: false, ...state}))});
+      },
+      profile(generation, hz = 118000000) {
+        const choices = {country: "US", freq_hz: hz, mode: "am", preset: "air", step_hz: 25000,
+          gain: "33.8", volume: 0.55, squelch: 8};
+        const plan = {country: "US", preset: "air", freq_hz: hz, countries: ["US"],
+          uses: ["Air voice"], presets: [{key: "air", title: "Air voice", start_hz: 118000000,
+            mode: "AM", step_hz: 25000, low_hz: 118000000, high_hz: 136975000}]};
+        return {generation, choices, plan, gains: ["auto", "33.8"], steps: [0, 12500, 25000, 100000]};
+      },
+      replies(id = "restoreChoices") { return this.calls.filter(c => c.id === "listen." + id); },
+      answer(call, result) {
+        this.fire("result", result);
+        call.resolve({state: "done", result});
+      }
+    };
+    desk.context = {
+      documentId: "doc", revision: 1, connected: true, requests: desk.requests,
+      registry: {revision: "one", reason: () => ""},
+      emit(event) {
+        if (event.type === "invoke") {
+          desk.calls.push(event.command);
+          desk.inventory(["A", "B"]);
+        }
+      },
+      attempt(id, request) {
+        return new Promise(resolve => desk.calls.push({id, request, resolve}));
+      }
+    };
+    host.addEventListener("listen-controls", ({detail}) => {
+      desk.events.push(detail);
+      desk.controls = detail;
+    });
+    window.WorkspaceRoutes = {registerExtension(slug, name, mount) {
+      const root = host.appendChild(document.createElement("div"));
+      desk.panels.push(mount(root, desk.context));
+    }};
+  });
+  for (const script of ["listen-tuning", "parity-listening-preferences", "wire-listen-live"]) {
+    await page.addScriptTag({path: "src/ui/web/workspace/pages/capture/listen/" + script + ".js"});
+  }
+  await page.waitForFunction(() => desk.replies().length === 1);
+  return page;
+}
+
+test("delivery, retirement, sent Start and a committed save each keep later typing", async t => {
+  const page = await heldDesk(t);
+  const hz = page.getByLabel("Frequency (Hz)");
+  const restore = page.getByRole("button", {name: "Restore settings"});
+  const save = page.getByRole("button", {name: /Save settings/});
+  await hz.fill("123000000");
+  await page.evaluate(() => desk.answer(desk.replies()[0], desk.profile(1)));
+  await page.getByText("Edits kept. Restore settings to use the saved values.").waitFor();
+  assert.equal(await hz.inputValue(), "123000000");
+  await restore.tap();
+  await hz.fill("123500000");
+  await page.evaluate(() => desk.replies()[1].resolve({state: "refused"}));
+  assert.equal(await page.evaluate(() => desk.controls.read().base.generation), 1);
+  assert.equal(await hz.inputValue(), "123500000");
+  for (const start of ["listen.start", "listen.receive"]) {
+    await restore.tap();
+    await page.evaluate(start => {
+      desk.fire("workspaceCommandSent", start);
+      desk.fire("workspaceCommandRefused", start);
+      desk.answer(desk.replies().at(-1), desk.profile(2));
+    }, start);
+    assert.equal(await hz.inputValue(), "123500000");
+    assert.equal(await page.evaluate(() => desk.controls.read().base.generation), 2);
+  }
+  await restore.tap();
+  await page.evaluate(() => desk.answer(desk.replies().at(-1), desk.profile(2)));
+  await hz.fill("120000000");
+  await restore.tap();
+  await save.tap();
+  await page.evaluate(() => desk.fire("workspaceCommandSent", "listen.saveChoices"));
+  await hz.fill("122000000");
+  await page.evaluate(() => {
+    const {generation, choices, plan} = desk.profile(3, 120000000);
+    desk.answer(desk.replies("saveChoices")[0], {generation, choices, plan});
+  });
+  await page.evaluate(() => desk.answer(desk.replies().at(-1), desk.profile(2)));
+  assert.equal(await hz.inputValue(), "122000000");
+  const request = await page.evaluate(() => desk.requests["listen.saveChoices"]);
+  assert.equal(request.generation, 3);
+  assert.equal(request.freq_hz, 122000000);
+  await page.getByText(/120000000 → 122000000/).waitFor();
+  await save.tap();
+  await page.evaluate(() => desk.replies("saveChoices")[1].resolve({state: "unknown"}));
+  await page.getByText("Save outcome unknown. Restore to check.").waitFor();
+  assert.ok(await save.isDisabled());
+  assert.equal(await page.evaluate(() => desk.replies("saveChoices").length), 2);
+});
+
+test("only a current free receiver can restore a complete profile", async t => {
+  const page = await heldDesk(t);
+  const receiver = page.getByRole("combobox", {name: "Receiver", exact: true});
+  const save = page.getByRole("button", {name: /Save settings/});
+  const restore = page.getByRole("button", {name: "Restore settings"});
+  const hz = page.getByLabel("Frequency (Hz)");
+  await receiver.selectOption("B");
+  await receiver.selectOption("A");
+  await page.evaluate(() => {
+    desk.answer(desk.replies()[0], desk.profile(5));
+    desk.answer(desk.replies()[1], desk.profile(5));
+  });
+  assert.equal(await hz.inputValue(), "99500000");
+  assert.ok(await save.isDisabled());
+  await page.evaluate(() => {
+    desk.transitions = 0;
+    const off = desk.controls.subscribe(() => desk.transitions++);
+    desk.answer(desk.replies()[2], desk.profile(1));
+    queueMicrotask(off);
+  });
+  assert.equal(await page.evaluate(() => desk.transitions), 2);
+  assert.equal(await hz.inputValue(), "118000000");
+  assert.ok(await page.evaluate(() => desk.events.every(c => c === desk.controls)));
+  await hz.fill("119000000");
+  await receiver.selectOption("B");
+  assert.equal(await hz.inputValue(), "99500000");
+  assert.equal(await page.getByLabel("Output volume").inputValue(), "60");
+  await page.evaluate(() => {
+    const profile = desk.profile(1);
+    profile.plan.freq_hz++;
+    desk.answer(desk.replies().at(-1), profile);
+  });
+  assert.ok(await save.isDisabled());
+  assert.equal(await hz.inputValue(), "99500000");
+  await restore.tap();
+  await page.evaluate(() => desk.answer(desk.replies().at(-1), {...desk.profile(1), gains: []}));
+  assert.ok(await save.isDisabled());
+  await restore.tap();
+  await page.evaluate(() => desk.replies().at(-1).resolve({state: "refused", reason: "Storage denied."}));
+  await page.getByText(/Storage denied/).waitFor();
+  assert.ok(await hz.isEnabled());
+  await page.evaluate(() => desk.inventory(["A"]));
+  assert.ok(await restore.isDisabled());
+  assert.ok(await save.isDisabled());
+  assert.equal(await page.evaluate(() => desk.controls.read().receiver), "");
+  const reads = await page.evaluate(() => desk.replies().length);
+  await page.evaluate(() => {
+    desk.inventory(["B"], {busy: true});
+    desk.inventory(["B"], {ambiguous: true});
+    desk.inventory(["B", "B"]);
+  });
+  assert.equal(await page.evaluate(() => desk.replies().length), reads);
+  await page.evaluate(() => {
+    document.dispatchEvent(new CustomEvent("listen-state",
+      {detail: {sequence: 1, complete: false, targets: []}}));
+    desk.inventory(["B"]);
+  });
+  assert.equal(await page.evaluate(() => desk.replies().length), reads);
+  await page.evaluate(() => document.dispatchEvent(new CustomEvent("listen-state",
+    {detail: {sequence: 2, complete: true, targets: []}})));
+  assert.equal(await page.evaluate(() => desk.replies().length), reads + 1);
+  await page.evaluate(() => {
+    const old = desk.replies().at(-1);
+    desk.panels.forEach(p => p.update({...desk.context, revision: 2}));
+    desk.answer(old, desk.profile(7));
+  });
+  assert.equal(await hz.inputValue(), "99500000");
+  await restore.tap();
+  await page.evaluate(() => {
+    desk.panels.forEach(p => p.unmount());
+    desk.answer(desk.replies().at(-1), desk.profile(8));
+  });
+  assert.equal(await page.evaluate(() => desk.controls.frequency.value), "99500000");
+});
+
+test("reorder preserves the caret and only the latest preview can change the draft", async t => {
+  const page = await heldDesk(t);
+  await page.evaluate(() => desk.answer(desk.replies()[0], desk.profile(1)));
+  const mhz = page.getByLabel("Frequency (MHz)");
+  const hz = page.getByLabel("Frequency (Hz)");
+  const start = page.getByRole("button", {name: /Start receiver/});
+  await page.getByLabel("I understand").check();
+  await mhz.fill("120.25");
+  await page.waitForFunction(() => desk.replies("previewTuning").length === 1);
+  await mhz.fill("122.125");
+  await mhz.evaluate(input => {
+    input.setSelectionRange(2, 4);
+    desk.inventory(["B", "A"]);
+  });
+  assert.deepEqual(await mhz.evaluate(el => [document.activeElement === el, el.selectionStart,
+    el.selectionEnd, el.value, desk.replies().length]), [true, 2, 4, "122.125", 1]);
+  assert.ok(await start.isDisabled());
+  await page.waitForFunction(() => desk.replies("previewTuning").length === 2);
+  await page.evaluate(() => {
+    const second = desk.replies("previewTuning")[1];
+    desk.preview = (edit, freq_hz) => ({kind: "tuningPreview", edit, freq_hz, title: "Air voice",
+      preset: "air", mode: "am", country: "US", step_hz: 25000, channel: null, channels: 0});
+    desk.fire("result", desk.preview(second.request.edit, 122125000));
+  });
+  assert.equal(await hz.inputValue(), "118000000");
+  await page.evaluate(() => {
+    const [first, second] = desk.replies("previewTuning");
+    second.resolve({state: "done", result: desk.preview(second.request.edit, 122125000)});
+    desk.answer(first, desk.preview(first.request.edit, 120250000));
+  });
+  assert.equal(await hz.inputValue(), "122125000");
+  await page.evaluate(() => {
+    const edit = desk.requests["listen.previewTuning"].edit;
+    desk.fire("result", desk.preview(edit, 123000000));
+    desk.fire("result", desk.preview(edit, 124000000));
+  });
+  assert.equal(await hz.inputValue(), "123000000");
+  await mhz.fill("bad");
+  await page.waitForFunction(() => desk.replies("previewTuning").length === 3);
+  await page.evaluate(() => desk.replies("previewTuning")[2].resolve({state: "refused", reason: "Bad MHz."}));
+  await page.getByLabel("Output volume").fill("45");
+  assert.equal(await mhz.inputValue(), "bad");
+  await page.getByLabel("I understand").check();
+  assert.ok(await start.isDisabled());
+  assert.equal(await page.evaluate(() => desk.requests["listen.saveChoices"]), undefined);
+  await page.getByLabel("Frequency (Hz)").fill("121500000");
+  assert.ok(await start.isDisabled());
+  await page.getByLabel("I understand").check();
+  assert.ok(await start.isEnabled());
+  assert.equal(await page.evaluate(() => desk.replies("discover").length), 1);
+});
+
 async function workspace(t, ...args) {
   const server = spawn("py", ["-3.12", "-m", "tests.workspace.test_parity_listening_preferences", ...args],
     {windowsHide: true, stdio: ["pipe", "pipe", "inherit"]});
@@ -52,7 +291,11 @@ async function workspace(t, ...args) {
     await page.goto(origin + home);
     const panel = page.getByRole("region", {name: "Listening preferences"});
     const live = page.getByRole("region", {name: "Live listening"});
-    const field = name => panel.getByRole("combobox", {name, exact: true});
+    function field(name) {
+      if (name === "Volume") return live.getByLabel("Output volume");
+      if (name === "Gain" || name === "Squelch") return live.getByLabel("Receiver " + name.toLowerCase());
+      return panel.getByRole("combobox", {name, exact: true});
+    }
     const button = name => panel.getByRole("button", {name});
     const visible = text => panel.getByRole("status").filter({hasText: text}).waitFor();
     const receiver = live.getByRole("combobox", {name: "Receiver", exact: true});
@@ -86,7 +329,7 @@ async function workspace(t, ...args) {
 test("Discovery leaves offline lookups to the user and preserves a decoder draft", async t => {
   const {open, silent, calls} = await workspace(t, "--plug-in");
   const {live, button, visible, mode, frequency} = await open("Refresh and choose a free receiver.");
-  await live.getByText("No RTL-SDR found.", {exact: false}).waitFor();
+  await live.getByText("No RTL-SDR found. You can still check bands and open recordings.").waitFor();
   assert.deepEqual(calls.map(call => call.id), ["listen.discover"]);
   await button("Check band uses").press("Enter");
   await visible("99.5 MHz · Likely uses · FM broadcast");
@@ -156,7 +399,7 @@ test("Two receivers restore silently after reload, with keyboard cancellation an
   await visible("156.8 MHz · Likely uses · Marine VHF · Marine distress channel 16");
   await field("Step").selectOption("5000");
   await field("Gain").selectOption("14.4");
-  await field("Volume").selectOption("0.25");
+  await field("Volume").fill("25");
   await field("Squelch").selectOption("4");
   await a.review();
   await page.keyboard.press("Escape");
@@ -175,11 +418,12 @@ test("Two receivers restore silently after reload, with keyboard cancellation an
   await visible("121.5 MHz · Likely uses · Air voice · Air emergency");
   await field("Step").selectOption("25000");
   await field("Gain").selectOption("33.8");
-  await field("Volume").selectOption("1");
+  await field("Volume").fill("55");
   await field("Squelch").selectOption("8");
   await a.save();
-  await visible("AM · 25 kHz · Gain 33.8 · Volume 100% · Squelch 8");
+  await visible("AM · 25 kHz · Gain 33.8 · Volume 55% · Squelch 8");
 
+  await stale.mode.selectOption("am");
   await stale.field("Squelch").selectOption("5");
   await stale.button("Save settings").press("Enter");
   await stale.visible("Settings changed.");
@@ -190,7 +434,7 @@ test("Two receivers restore silently after reload, with keyboard cancellation an
   await field("Preset").selectOption("wx");
   await visible("162.55 MHz");
   await field("Gain").selectOption("7.7");
-  await field("Volume").selectOption("0.25");
+  await field("Volume").fill("25");
   await field("Squelch").selectOption("3");
   await a.save();
   await visible("NFM · Fixed · Gain 7.7 · Volume 25% · Squelch 3");
@@ -198,10 +442,12 @@ test("Two receivers restore silently after reload, with keyboard cancellation an
   await visible("Restored · RTL-SDR #2");
   const values = () => Promise.all([frequency, mode, ...["Country", "Preset", "Step", "Gain",
     "Volume", "Squelch"].map(field)].map(control => control.inputValue()));
-  assert.deepEqual(await values(), ["121500000", "am", "DE", "air", "25000", "33.8", "1", "8"]);
+  assert.deepEqual(await values(), ["121500000", "am", "DE", "air", "25000", "33.8", "55", "8"]);
   await receiver.selectOption({label: "RTL-SDR #7"});
   await visible("Restored · RTL-SDR #7");
-  assert.deepEqual(await values(), ["162550000", "nfm", "US", "wx", "0", "7.7", "0.25", "3"]);
+  assert.deepEqual(await values(), ["162550000", "nfm", "US", "wx", "0", "7.7", "25", "3"]);
+  assert.equal(await page.getByLabel("Channel", {exact: true}).inputValue(), "7");
+  assert.equal(await a.panel.getByRole("combobox").count(), 3);
   assert.equal(await live.getByRole("checkbox", {name: /^I understand/}).isChecked(), false);
   assert.equal(await live.getByRole("button", {name: "Start receiver"}).isDisabled(), true);
   silent();

@@ -99,6 +99,36 @@ test("Listen plays audio, retunes, shows decoder rows and handles STOP ALL", asy
   assert.equal((await closed)[0], 0);
 });
 
+test("STOP ALL during failed entry discovery leaves Refresh usable", async t => {
+  const {page, invokes, errors} = await require("./panel-page.cjs").open(t, {
+    path: "/work/capture/listen", server: "tests.workspace.listen_keep_shell", hasTouch: true,
+    init: () => {
+      const send = window.fetch;
+      window.fetch = (url, options) => {
+        if (!window.failEntry && String(url).endsWith("/api/work/invoke") &&
+            JSON.parse(options.body).id === "listen.discover") {
+          return new Promise(resolve => {
+            window.failEntry = () => resolve(new Response("Unavailable", {status: 503}));
+          });
+        }
+        return send(url, options);
+      };
+    }
+  });
+  const live = page.getByRole("region", {name: "Live listening"});
+  const refresh = live.getByRole("button", {name: "Refresh receivers"});
+  await page.waitForFunction(() => !!window.failEntry);
+  await page.locator("#stop-all").tap();
+  await page.evaluate(() => window.failEntry());
+  await refresh.and(page.locator(":enabled")).waitFor();
+  assert.match(await live.innerText(), /Receiver status unavailable\. Refresh to check\./);
+  assert.ok(await live.getByRole("button", {name: /Start receiver/}).isDisabled());
+  await refresh.tap();
+  await live.getByText("Receiver available.").waitFor();
+  assert.equal(invokes.filter(entry => entry.id === "listen.discover").length, 1);
+  assert.deepEqual(errors, []);
+});
+
 test("the listener shows receiver progress during confirmation", async t => {
   const view = await require("./panel-page.cjs").open(t, {
     path: "/work/capture/listen", server: "tests.workspace.listen_keep_shell"
