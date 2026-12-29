@@ -324,9 +324,12 @@ def _failed_after_writing(code: int, said) -> bool | None:
     changed the board, by the lines esptool *said*."""
     if flash_core.began_to_change(said):
         return True
+    # esptool names the range it is about to erase, and 5.6.0 says that it writes only
+    # after the first block has gone to the board. An error between the two may have changed it.
+    named = any(flash_core._plain(line).startswith("Flash will be erased from ") for line in said)
     # Below zero esptool gave no exit code: the app lost hold of the run, or a signal ended it.
     # It may have said more than was read.
-    return None if code < 0 else False
+    return None if named or code < 0 else False
 
 
 def _backup_size_bytes(size: str) -> int:

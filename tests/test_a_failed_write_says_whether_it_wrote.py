@@ -42,6 +42,14 @@ def test_an_esptool_that_began_has_written(monkeypatch, work, line):
     assert _failed(monkeypatch, work, [*CHIP, *BEFORE_THE_WRITE, line, LOST]).wrote is True
 
 
+@pytest.mark.parametrize("work", WRITES)
+@pytest.mark.parametrize("lines", [BEFORE_THE_WRITE, BEFORE_THE_WRITE[:2]],
+                         ids=["compressed", "as it is"])
+def test_an_error_in_the_first_block_may_have_changed_the_board(monkeypatch, work, lines):
+    """esptool 5.6.0 says that it writes only after the first block has gone to the board."""
+    assert _failed(monkeypatch, work, [*CHIP, *lines, LOST]).wrote is None
+
+
 @pytest.mark.parametrize("work, first", [("file", "Flash failed."), ("restore", "Restore failed.")])
 def test_a_write_that_never_began_still_says_why(monkeypatch, work, first):
     outcome = _failed(monkeypatch, work, [NO_ANSWER])
