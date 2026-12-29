@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import sys
+from unittest.mock import Mock
 
 import psutil
+import pytest
 from process_completion import has_exited
 
 from src.core import flash_backends, flash_badges, flash_inventory, qflipper_tool, tool_process
@@ -188,15 +190,19 @@ def test_named_nrf_program_precedes_the_default_and_bad_override_is_named(monkey
     assert "gone" in item["next_step"]
 
 
-def test_version_check_is_explicit_bounded_and_uses_no_board_argument(monkeypatch, tmp_path):
+@pytest.mark.parametrize("printed, version, compatibility", [
+    ("1.3.3", "1.3.3", "compatible"), ("1.3.3-rc1", "unknown", "unknown"),
+])
+def test_version_check_is_explicit_bounded_and_uses_no_board_argument(
+        monkeypatch, tmp_path, printed, version, compatibility):
     program = str(tmp_path / "qFlipper-cli.exe")
     (tmp_path / "qFlipper-cli.exe").touch()
     monkeypatch.setenv("CC_QFLIPPER", program)
     calls = []
 
-    def run(argv, on_line, *, echo, name, silence, env=None):
+    def run(argv, on_line, *, echo, name, silence, seen=None):
         calls.append((argv, silence))
-        on_line("qFlipper 1.3.3")
+        on_line("qFlipper " + printed)
         return 0
 
     monkeypatch.setattr(tool_process, "run", run)
@@ -204,8 +210,43 @@ def test_version_check_is_explicit_bounded_and_uses_no_board_argument(monkeypatc
     assert flash_inventory.for_profile(raw)["requirements"][0]["version"] == "unknown"
     assert calls == []
     item = flash_inventory.for_profile(raw, check_versions=True)["requirements"][0]
-    assert item["version"] == "1.3.3"
+    assert item["version"] == version
+    assert item["compatibility"] == compatibility
     assert calls == [([program, "--version"], 3)]
+
+
+def test_only_a_signed_in_version_request_runs_the_program(monkeypatch, tmp_path):
+    from tests.test_web_flash_list_api import _all_tools, _Rig
+
+    program = str(tmp_path / "adafruit-nrfutil.exe")
+    monkeypatch.setenv("CC_GATE_CONFIG", str(tmp_path / "gate.json"))
+    monkeypatch.setenv("CC_WEB_USER", "admin")
+    monkeypatch.setenv("CC_WEB_PASS", "test-pass-123")
+    monkeypatch.setattr(flash_backends.shutil, "which", lambda name: program
+                        if name == "adafruit-nrfutil" else None)
+    calls = []
+
+    def run(command, heard, **kwargs):
+        calls.append(command)
+        heard("adafruit-nrfutil version 0.5.3.post16")
+        return 0
+
+    monkeypatch.setattr(tool_process, "run", run)
+    rig = _Rig(monkeypatch, _all_tools)
+    rig.records.record_repeat = Mock()
+    try:
+        url = "/api/firmware-requirements?profile_id=rnode_nrf&build=nrf52840&check_versions="
+        assert rig.app.test_client().get(url + "1").status_code == 401
+        assert rig.client.get("/api/firmware-list").status_code == 200
+        initial = rig.client.get(url + "0").get_json()
+        assert initial["requirements"][0]["version"] == "unknown"
+        assert calls == []
+        checked = rig.client.get(url + "1").get_json()
+        assert calls == [[program, "version"]]
+        assert checked["requirements"][0]["version"] == "0.5.3.post16"
+        assert checked["hardware_proven"] is initial["hardware_proven"] is False
+    finally:
+        rig.close()
 
 
 def test_a_timeout_and_a_program_that_cannot_start_leave_version_unknown(monkeypatch, tmp_path):
@@ -247,7 +288,170 @@ def test_an_unreadable_version_and_a_tool_without_safe_probe_remain_unknown(monk
     assert "no readable version" in nrf["version_reason"]
     assert hackrf["version"] == "unknown"
     assert "No safe version" in hackrf["version_reason"]
-    assert calls == [[program, "--version"]]
+    assert calls == [[program, "--version"], [program, "version"]]
+
+
+@pytest.mark.parametrize("program, answers, expected, compatibility", [
+    ("adafruit-nrfutil", {"version": (0, "adafruit-nrfutil version 0.5.3.post16")},
+     "0.5.3.post16", "compatible"),
+    ("Adafruit-nrfutil.exe", {"version": (0, "adafruit-nrfutil version 0.5.3.post16.dev1")},
+     "unknown", "unknown"),
+    ("nrfutil.exe", {"--version": (0, "nrfutil 7.11.1 (abc 2024)")},
+     "7.11.1", "incompatible"),
+    ("nrfutil", {"--version": (2, "nrfutil 7.11.1"), "version": (0, "nrfutil version 6.1.7")},
+     "6.1.7", "compatible"),
+    ("NRFUTIL.EXE", {"--version": (0, "help"), "version": (0, "nrfutil version 6.1.7")},
+     "6.1.7", "compatible"),
+    ("nrfutil", {"--version": (2, "unknown option"), "version": (1, "nrfutil version 6.1.7")},
+     "unknown", "unknown"),
+])
+def test_nordic_version_questions(monkeypatch, tmp_path, program, answers, expected, compatibility):
+    path = str(tmp_path / program)
+    monkeypatch.setattr(flash_backends.shutil, "which", lambda name: path)
+    calls = []
+
+    def run(command, heard, *, echo, name, silence, seen=None):
+        executable, question = command
+        assert executable == path and echo == "$ " + question
+        assert name == program.lower() and silence == 3
+        calls.append(question)
+        code, line = answers[question]
+        heard(line)
+        return code
+
+    monkeypatch.setattr(tool_process, "run", run)
+    item, = flash_inventory.for_profile({"id": "n", "backend": "nrf_dfu"},
+                                       check_versions=True)["requirements"]
+    assert calls == list(answers)
+    assert item["version"] == expected
+    assert item["compatibility"] == compatibility
+    assert bool(item["version_reason"]) == (expected == "unknown")
+
+
+@pytest.mark.parametrize("code", tool_process.Cut)
+def test_incomplete_version_check_never_retries(monkeypatch, code):
+    calls = []
+
+    def run(command, heard, **kwargs):
+        calls.append(command)
+        heard("nrfutil 7.11.1")
+        return code
+
+    monkeypatch.setattr(tool_process, "run", run)
+    assert flash_inventory._version("nrfutil", "nrf_dfu")[0] == "unknown"
+    assert calls == [["nrfutil", "--version"]]
+
+
+@pytest.mark.parametrize("code", [0, 1])
+def test_unconfirmed_exit_after_long_output_stops_the_check(monkeypatch, code):
+    calls = []
+
+    def run(command, heard, *, seen=None, **kwargs):
+        calls.append(command)
+        heard("nrfutil 7.11.1 (abc 2024)")
+        heard("x" * 9000)
+        if seen is not None:
+            seen.gone = False
+        heard(tool_process.NOT_SEEN_END)
+        return code
+
+    monkeypatch.setattr(tool_process, "run", run)
+    assert flash_inventory._version("nrfutil", "nrf_dfu") == (
+        "unknown", "The version check ended, but the program may still be running.")
+    assert calls == [["nrfutil", "--version"]]
+
+
+def test_unreadable_version_is_not_a_failed_command(monkeypatch):
+    calls = []
+
+    def run(command, heard, **kwargs):
+        calls.append(command)
+        if command[1] == "--version":
+            heard("nrfutil 7.11.1-rc2 (abc 2024)")
+            return 0
+        return 1
+
+    monkeypatch.setattr(tool_process, "run", run)
+    assert flash_inventory._version("nrfutil", "nrf_dfu") == (
+        "unknown", "The tool gave no readable version.")
+    assert calls == [["nrfutil", "--version"], ["nrfutil", "version"]]
+
+
+@pytest.mark.parametrize("line, expected", [
+    (" " * 8192 + "qFlipper 1.3.3", "unknown"),
+    ("qFlipper 1.3.3".rjust(8192) + "-rc1", "unknown"),
+    ("qFlipper 1.3.3 " + "x" * 9000, "1.3.3"),
+    (tool_process.NOT_SEEN_END + " qFlipper 1.3.3", "1.3.3"),
+], ids=["after limit", "cut suffix", "before limit", "printed notice"])
+def test_version_depends_on_bounded_output_and_the_actual_exit(monkeypatch, line, expected):
+    def run(command, heard, **kwargs):
+        heard(line)
+        return 0
+
+    monkeypatch.setattr(tool_process, "run", run)
+    assert flash_inventory._version("qFlipper-cli", "qflipper")[0] == expected
+
+
+def test_retries_share_one_deadline_but_no_output_or_exit_state(monkeypatch):
+    timer = Mock()
+    monkeypatch.setattr(flash_inventory.threading, "Timer", timer)
+    attempts = []
+
+    def run(command, heard, *, seen=None, **kwargs):
+        attempts.append(seen)
+        if command[1] == "--version":
+            heard("nrfutil 7.11.1")
+            heard("x" * 9000)
+            return 2
+        heard("nrfutil version 6.1.7")
+        return 0
+
+    monkeypatch.setattr(tool_process, "run", run)
+    assert flash_inventory._version("nrfutil", "nrf_dfu") == ("6.1.7", "")
+    assert len(attempts) == 2 and attempts[0] is not attempts[1]
+    timer.assert_called_once()
+    assert timer.call_args.args[0] == 3
+    timer.return_value.start.assert_called_once_with()
+    timer.return_value.cancel.assert_called_once_with()
+
+
+def test_expired_deadline_prevents_a_retry(monkeypatch):
+    timer = Mock()
+    monkeypatch.setattr(flash_inventory.threading, "Timer", timer)
+    calls = []
+
+    def run(command, heard, **kwargs):
+        calls.append(command)
+        timer.call_args.args[1]()
+        assert tool_process.stop_asked()
+        return 1
+
+    monkeypatch.setattr(tool_process, "run", run)
+    version, reason = flash_inventory._version("nrfutil", "nrf_dfu")
+    assert version == "unknown" and "timed out" in reason
+    assert calls == [["nrfutil", "--version"]]
+
+
+def test_version_forms_touch_only_the_computer(monkeypatch):
+    calls = []
+
+    def run(command, heard, **kwargs):
+        assert isinstance(command, tool_process.Command)
+        assert command.touches is tool_process.Touch.COMPUTER
+        assert not tool_process._on_the_port()
+        calls.append(tuple(command))
+        return 2
+
+    monkeypatch.setattr(tool_process, "run", run)
+    for name in ("adafruit-nrfutil", "nrfutil", "custom-nrfutil", "nrfutil.cmd", "qflipper-cli"):
+        flash_inventory._version(name, "nrf_dfu")
+    flash_inventory._version("qFlipper-cli", "qflipper")
+    flash_inventory._version("nrfutil", "qflipper")
+    flash_inventory._version("qFlipper-cli.cmd", "qflipper")
+    assert calls == [
+        ("adafruit-nrfutil", "version"), ("nrfutil", "--version"), ("nrfutil", "version"),
+        ("qFlipper-cli", "--version"),
+    ]
 
 
 def test_only_grounded_cli_versions_get_a_compatibility_verdict(monkeypatch, tmp_path):

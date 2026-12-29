@@ -132,16 +132,34 @@ def test_a_version_is_read_from_the_package_or_from_the_tool():
 
     assert RECORDS["esptool"].version == FromPackage("esptool")
     assert set(from_tool) == {"qflipper", "nrf_dfu"}
-    assert {version.args for version in from_tool.values()} == {("--version",)}
+    assert from_tool["qflipper"].forms == {"qflipper-cli": (("--version",),)}
+    assert from_tool["nrf_dfu"].forms == {
+        "adafruit-nrfutil": (("version",),),
+        "nrfutil": (("--version",), ("version",)),
+    }
+    for version in from_tool.values():
+        assert type(version) is FromTool
+        with pytest.raises(TypeError):
+            version.forms["other"] = (("--version",),)
     assert {name for name, record in RECORDS.items() if record.version is None} == (
         set(RECORDS) - {"esptool", "qflipper", "nrf_dfu"})
 
 
-@pytest.mark.parametrize("line", [
-    "qFlipper-cli 1.3.3", "qFlipper version 1.3.3", "adafruit-nrfutil version 0.5.3.post16",
-    "NRFUTIL v6.1.7", "nrfutil 7.11.1 (abc 2024)", "nrfutil 7", "nrfutil", "python 3.12.4",
-    "nrfutil 6.1.7.2", "mynrfutil 6.1.7", "starting\nnrfutil version 6.1.7\ndone", ""])
-def test_a_tools_version_is_read_from_its_lines_as_today(line, monkeypatch):
+@pytest.mark.parametrize("line, expected", [
+    ("qFlipper-cli 1.3.3", "1.3.3"), ("qFlipper version 1.3.3", "1.3.3"),
+    ("qFlipper-cli 1.3.3-rc1", "unknown"), ("qFlipper-cli unknown", "unknown"),
+    ("adafruit-nrfutil version 0.5.3.post16", "0.5.3.post16"),
+    ("adafruit-nrfutil version 0.5.3.post", "unknown"),
+    ("adafruit-nrfutil version 0.5.3.post16.dev1", "unknown"),
+    ("adafruit-nrfutil version 0.5.3.post16+local", "unknown"),
+    ("NRFUTIL v6.1.7", "6.1.7"), ("nrfutil 7.11.1 (abc 2024)", "7.11.1"),
+    ("nrfutil 6.1", "6.1"), ("nrfutil 6.\u0661.7", "unknown"),
+    ("nrfutil 7", "unknown"), ("nrfutil", "unknown"), ("python 3.12.4", "unknown"),
+    ("nrfutil 6.1.7.2", "6.1.7.2"), ("nrfutil 6.1.7.2.1", "unknown"),
+    ("mynrfutil 6.1.7", "unknown"), ("starting\nnrfutil version 6.1.7\ndone", "6.1.7"),
+    ("", "unknown"),
+])
+def test_printed_version_must_be_complete(line, expected, monkeypatch):
     def run(command, heard, **_):
         for each in line.splitlines():
             heard(each)
@@ -152,7 +170,7 @@ def test_a_tools_version_is_read_from_its_lines_as_today(line, monkeypatch):
 
     for name, version in today.items():
         match = re.search(RECORDS[name].version.pattern, line)
-        assert (match.group(1) if match else "unknown") == version
+        assert (match.group(1) if match else "unknown") == version == expected
 
 
 def test_nothing_that_a_later_step_fills_is_filled():
@@ -213,7 +231,7 @@ def test_a_transport_is_one_that_the_nordic_tool_takes():
 
 
 def test_what_a_backend_answers_with_cannot_be_changed():
-    for made in (Stages(), NoOptions(), Program(), FromPackage("x"), FromTool((), "x"),
+    for made in (Stages(), NoOptions(), Program(), FromPackage("x"), FromTool({}, "x"),
                  Planned((), None), Verdict(True), Backend("x", "X"),
                  *(record.options() for record in RECORDS.values())):
         assert type(made).__dataclass_params__.frozen, made
