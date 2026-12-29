@@ -157,6 +157,11 @@ def watch_write(patch, final, fault, events):
             events.append("lstat")
             if fault == "final stat":
                 raise PermissionError("final stat")
+            if fault == "missing final":
+                raise FileNotFoundError
+            if fault == "short final":
+                info = lstat(path)
+                return os.stat_result((*info[:6], info.st_size - 1, *info[7:]))
         return lstat(path, *args, **kwargs)
 
     patch.setattr(sf, "open", opened, raising=False)
@@ -170,7 +175,7 @@ def watch_write(patch, final, fault, events):
 @pytest.mark.parametrize("fault", [
     "success", "create", "partial", "flush", "file sync", "cleanup", "reopen", "short",
     "corrupt", "different", "same", "unsupported", "linked", "folder sync", "final stat",
-    "UPDATE", "COMMIT", "lost answer", "lost rename",
+    "missing final", "short final", "UPDATE", "COMMIT", "lost answer", "lost rename",
 ])
 def test_publish_before_attach(drive, tmp_path, monkeypatch, fault):
     survey, row, folder, _ = drive
@@ -193,7 +198,10 @@ def test_publish_before_attach(drive, tmp_path, monkeypatch, fault):
                 error = FileExistsError if fault == "different" else OSError
                 with pytest.raises(error) as raised:
                     sf.publish(folder, NAME, BODY)
-                if fault not in ("partial", "short", "corrupt", "different"):
+                if fault in ("missing final", "short final"):
+                    assert events[-3:] == ["promote", "folder sync", "lstat"]
+                    assert "original unavailable after saving" in str(raised.value)
+                elif fault not in ("partial", "short", "corrupt", "different"):
                     expected = {"cleanup": "file sync", "linked": "unlink"}.get(fault, fault)
                     assert expected in str(raised.value)
         if fault in ("success", "same", "UPDATE", "COMMIT", "lost answer"):
@@ -224,7 +232,7 @@ def test_publish_before_attach(drive, tmp_path, monkeypatch, fault):
     if fault == "lost rename":
         assert not final.exists()
     unlisted = fault in ("same", "different", "UPDATE", "COMMIT", "linked", "folder sync",
-                         "final stat")
+                         "final stat", "missing final", "short final")
     expected_names = tuple(sorted((*LOOSE, NAME))) if unlisted else LOOSE
     for attempt in range(2):
         with closing(open_survey(tmp_path, app_version="2.1.0")) as reopened:
@@ -368,6 +376,15 @@ def test_listing_reads_no_bodies(drive, monkeypatch):
     assert (folder / part("b")).read_bytes() == BODY
 
 
+def test_listing_ignores_an_unlisted_device_name(tmp_path, monkeypatch):
+    folder = tmp_path / "originals"
+    device = Path("NUL.csv")
+    monkeypatch.setattr(Path, "iterdir", lambda self: iter([device]))
+    monkeypatch.setattr(sf, "_info", forbidden)
+    monkeypatch.setattr(sf, "open", forbidden, raising=False)
+    assert sf.look(folder, []) == sf.FolderLook((), (), ())
+
+
 def test_full_import_reads_within_bounds(drive, monkeypatch):
     _, _, folder, exports = drive
     data = b"x" * (64 * BLOCK)
@@ -455,6 +472,37 @@ def test_derived_failure_preserves_a_whole_export(drive, monkeypatch, fault):
             sf.derived(folder, NAME, lambda: BODY, sha256=record().sha256)
     assert final.read_bytes() == (BODY if fault == "folder sync" else OTHER)
     assert not pending(folder)
+
+
+def test_export_rechecks_the_destination_before_replacing_it(drive, monkeypatch):
+    _, _, _, folder = drive
+    final = folder / NAME
+
+    def build():
+        final.mkdir()
+        return BODY
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", forbidden)
+        with pytest.raises(ValueError, match="expected an export file"):
+            sf.derived(folder, NAME, build)
+    assert final.is_dir() and not pending(folder)
+
+
+@pytest.mark.parametrize("name", ["save.part", "x" + part("a")])
+def test_tidy_spares_lookalikes_even_if_the_missing_original_matches(tmp_path, monkeypatch, name):
+    folder, exports = tmp_path / "originals", tmp_path / "exports"
+    for directory in (folder, exports):
+        directory.mkdir()
+        (directory / name).write_bytes(BODY)
+    promote = Mock()
+    monkeypatch.setattr(files, "promote", promote)
+    assert sf.tidy(folder, [record()]) == 0
+    promote.assert_not_called()
+    assert not (folder / NAME).exists()
+    assert (folder / name).read_bytes() == BODY
+    assert sf.tidy(exports) == 0
+    assert (exports / name).read_bytes() == BODY
 
 
 def test_tidy_finishes_or_removes_only_its_own(drive, monkeypatch):
@@ -631,14 +679,27 @@ def test_session_file_boundary_at_leaf(drive, monkeypatch, kind):
     assert not pending(folder)
 
 
-def test_exclusive_create_does_not_clean_up_another_write(drive, monkeypatch):
+def test_invalid_temporary_name_is_refused_before_creation(drive, monkeypatch):
     _, _, folder, _ = drive
+    monkeypatch.setattr(sf.secrets, "token_hex", lambda size: "g" * 64)
+    monkeypatch.setattr(sf, "open", forbidden, raising=False)
+    with pytest.raises(ValueError, match="invalid temporary name"):
+        sf.publish(folder, NAME, BODY)
+
+
+@pytest.mark.parametrize("group", ["originals", "exports"])
+def test_exclusive_create_does_not_clean_up_another_write(drive, monkeypatch, group):
+    _, _, originals, exports = drive
+    folder = originals if group == "originals" else exports
     temp = folder / part("0")
     temp.write_bytes(OTHER)
     token = Mock(return_value="0" * 64)
     monkeypatch.setattr(sf.secrets, "token_hex", token)
     with pytest.raises(FileExistsError):
-        sf.publish(folder, NAME, BODY)
+        if group == "originals":
+            sf.publish(folder, NAME, BODY)
+        else:
+            sf.derived(folder, NAME, lambda: BODY)
     token.assert_called_once_with(32)
     assert temp.read_bytes() == OTHER
     assert not (folder / NAME).exists()
