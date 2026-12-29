@@ -118,13 +118,20 @@ test("offline shell exercises the keyboard, dialogs, revisions and narrow layout
     const confirm = name => dialog.getByRole("button", { name }).click();
     const auto = page.getByRole("checkbox", { name: /Auto-check/ });
     assert.equal(await auto.count(), 0);
-    await page.evaluate(() => { window.reply = () => data.offline; });
+    const warning = "The installed version could not be saved. Check that the data folder is writable.";
+    await page.evaluate(warning => {
+      const installation = { current: data.sample.version, recorded: "2.3.0", outcome: "record_failed", warning };
+      view.update({ ...options, revision: 2, updates: { ...data.sample, installation } });
+      window.reply = () => data.offline;
+    }, warning);
     await click("Check now");
     assert.equal(await dialog.getByRole("checkbox").count(), 0);
     await confirm("OK");
+    assert.equal(await page.locator(".updates").getByText(warning, { exact: true }).count(), 1);
+    assert.doesNotMatch(await page.locator(".updates").innerText(), /Upgraded from/);
     assert.equal(await page.evaluate(() => calls.at(-1).id), "updates.check");
     await page.evaluate(() => {
-      view.update({ ...options, revision: 2, updates: { ...data.sample,
+      view.update({ ...options, revision: 3, updates: { ...data.sample,
         install: { ...data.sample.install, phase: "idle", tag: null } } });
       window.reply = () => data.newer;
     });

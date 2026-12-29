@@ -1119,7 +1119,7 @@ def _start(args: argparse.Namespace, log_file: str | None) -> int:
     try:
         from src.core import install
         outcome = install.reconcile()
-        if outcome in ("downgrade", "unknown"):
+        if outcome in ("downgrade", "unknown", "record_failed"):
             _launch_notice(getattr(args, "ui", None), install.snapshot().warning, log_file)
     except Exception:
         log.debug("install reconcile skipped", exc_info=True)

@@ -53,6 +53,7 @@
       case "fresh": return "New installation.";
       case "same": return "The installed version matches this build.";
       case "legacy": return "This installation predates version tracking.";
+      case "record_failed": return sentence(installation.warning);
       case "upgrade": return "Upgraded from " + (from || "an earlier version") + ".";
       case "downgrade":
         return "Downgrade warning. This build is using settings from " + (from || "a newer version") +

@@ -4,13 +4,18 @@ temporary config directory.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from functools import partial
+from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
 from src.core.storage import paths
 
 install = pytest.importorskip("src.core.install")
+SAVE_WARNING = ("The installed version could not be saved. "
+                "Check that the data folder is writable.")
 
 
 @pytest.fixture
@@ -89,6 +94,73 @@ def test_reconcile_upgrade_records_new_version(cfg):
     _seed_state(cfg, "1.3.0")
     assert install.reconcile(current="1.4.0") == "upgrade"
     assert install.installed_version() == "1.4.0"
+
+
+@contextmanager
+def refuse_marker(cfg):
+    write = Path.write_text
+
+    def refused(path, *args, **kwargs):
+        if path == cfg / ".installed_version":
+            raise PermissionError("marker locked")
+        return write(path, *args, **kwargs)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(Path, "write_text", refused)
+        yield
+
+
+def test_record_version_reports_a_refused_write(cfg, caplog):
+    with refuse_marker(cfg):
+        assert install.record_version("1.4.0") is False
+    assert "marker locked" in caplog.text
+    assert install.installed_version() is None
+
+
+@pytest.mark.parametrize("status,stored", [
+    ("fresh", None), ("legacy", None), ("same", "2.0.0-beta"), ("upgrade", "1.4.0"),
+])
+def test_failed_record_keeps_prior_state_until_retry(cfg, status, stored):
+    current = "2.0.0-beta.0"
+    if status != "fresh":
+        _seed_state(cfg, stored)
+    assert install.classify(current) == status
+    with refuse_marker(cfg):
+        assert install.reconcile(current) == "record_failed"
+    assert install.installed_version() == stored
+    assert install.snapshot() == install.VersionState(current, stored, "record_failed")
+    assert install.snapshot().warning == SAVE_WARNING
+    assert install.reconcile(current) == status
+    assert install.snapshot().warning is None
+    assert install.installed_version() == current
+
+
+@pytest.mark.parametrize("stored,outcome", [
+    ("2.0.0", "same"), ("2.1.0", "downgrade"), ("unreadable", "unknown"),
+    ("1.9.0", "migration_failed"),
+])
+def test_reconcile_skips_recording(cfg, stored, outcome, monkeypatch):
+    _seed_state(cfg, stored)
+    record = Mock()
+    monkeypatch.setattr(install, "record_version", record)
+    monkeypatch.setattr(install, "_MIGRATIONS", [("2.0.0", Mock(side_effect=OSError("busy")))])
+    assert install.reconcile("2.0.0") == outcome
+    record.assert_not_called()
+    assert install.snapshot() == install.VersionState("2.0.0", stored, outcome)
+
+
+def test_start_warns_and_continues_after_a_refused_version_write(cfg, monkeypatch):
+    from argparse import Namespace
+
+    from src import app
+    from src.core import suicide_setup
+
+    notice = Mock()
+    monkeypatch.setattr(app, "_launch_notice", notice)
+    monkeypatch.setattr(suicide_setup, "run_cli", lambda: 0)
+    with refuse_marker(cfg):
+        assert app._start(Namespace(deadman_setup=True), None) == 0
+    notice.assert_called_once_with(None, SAVE_WARNING, None)
 
 
 def test_reconcile_downgrade_keeps_newer_marker(cfg):

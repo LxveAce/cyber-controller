@@ -70,6 +70,7 @@ WorkspaceRoutes.registerExtension("updates", "wire-versions", (root, initial) =>
       fresh: "New installation.",
       legacy: "This installation predates version tracking.",
       upgrade: "Upgraded from " + recorded + ".",
+      record_failed: installation.warning,
       downgrade: installation.warning,
       unknown: "Unverified installation record. Its contents are withheld."
     };

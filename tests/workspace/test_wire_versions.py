@@ -137,6 +137,17 @@ def test_cached_attempt_keeps_last_answer_and_verification_separate():
         assert data["last_reliable"] == answer
 
 
+def test_unsaved_version_keeps_the_prior_record_in_the_reply():
+    with desktop() as desk:
+        desk.marker.return_value = "1.9.0"
+        with patch.object(install, "record_version", return_value=False):
+            install.reconcile("2.0.0")
+        assert read(desk)["installation"] == dict(
+            current="2.0.0", recorded="1.9.0", outcome="record_failed",
+            warning="The installed version could not be saved. Check that the data folder is writable.",
+        )
+
+
 def test_refusal_precedes_both_reads():
     with desktop() as desk:
         call = event(desk)
@@ -160,6 +171,9 @@ def exchange(desk, message):
         desk.receipt.phase = "staged"
         desk.receipt.tag = "v4.2.0"
         complete(desk, 30, [dict(tag_name=desk.receipt.tag, draft=False, prerelease=False)])
+    if "refused" in message:
+        with patch.object(install, "record_version", return_value=False):
+            return install.reconcile("2.0.0")
     if "reads" in message:
         return desk.marker.call_count
     if "evidence" in message:

@@ -58,6 +58,9 @@ class VersionState:
                     "against existing state.")
         if self.outcome == "migration_failed":
             return "A configuration migration failed. The app will retry it on the next start."
+        if self.outcome == "record_failed":
+            return ("The installed version could not be saved. "
+                    "Check that the data folder is writable.")
         if self.outcome == "unknown":
             return (f"This is version {self.current}, but the installed version record "
                     f"{self.recorded!r} could not be read as a version. The record was kept and "
@@ -214,13 +217,15 @@ def installed_version() -> str | None:
     return None
 
 
-def record_version(v: str = __version__) -> None:
+def record_version(v: str = __version__) -> bool:
     try:
         version_file = _version_file()
         version_file.parent.mkdir(parents=True, exist_ok=True)
         version_file.write_text(v, encoding="utf-8")
-    except Exception:
-        log.debug("could not record installed version", exc_info=True)
+    except OSError:
+        log.exception("could not record installed version")
+        return False
+    return True
 
 
 def _kept_copies_file() -> Path:
@@ -334,8 +339,8 @@ def run_migrations(from_v: str | None, to_v: str = __version__, *,
 
 
 def reconcile(current: str = __version__) -> str:
-    """Return the startup classification for any UI or headless run. Migrate upgrades and record
-    fresh, same, upgrade and legacy versions. Keep downgrade and unknown markers.
+    """Return the startup outcome. Migrate before saving and keep matching, newer or
+    unreadable markers.
     """
     global _last_reconciliation
     prior = installed_version()
@@ -345,12 +350,12 @@ def reconcile(current: str = __version__) -> str:
         run_migrations(prior, current, failed=failed)
         if failed:
             status = "migration_failed"
-        else:
+    if status in ("fresh", "upgrade", "legacy") or (status == "same" and prior != current):
+        if not record_version(current):
+            status = "record_failed"
+        elif status in ("upgrade", "legacy"):
             log.info("Cyber Controller config carried forward to v%s (was %s)",
                      current, prior or "pre-1.4")
-            record_version(current)
-    elif status in ("fresh", "same"):
-        record_version(current)
     elif status == "downgrade":
         log.warning(
             "Existing config was written by a newer version (v%s) than this build (v%s); "

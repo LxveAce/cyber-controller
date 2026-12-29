@@ -86,7 +86,7 @@ def test_same_version_start_leaves_profile_bytes_alone(home):
 def test_backup_then_record_starts_fresh_and_keeps_old_profile_in_backup(home):
     before = seed(home, "9.9.9")
     backup = install.backup_config_dir()
-    install.record_version(NEW)
+    assert install.record_version(NEW) is True
     assert backup is not None and (backup / "settings.json").read_bytes() == before
     assert (backup / ".installed_version").read_text(encoding="utf-8") == "9.9.9"
     assert install.installed_version() == NEW

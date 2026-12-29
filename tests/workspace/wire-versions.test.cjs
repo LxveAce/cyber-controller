@@ -133,11 +133,20 @@ test("installed build and cached checks from the signed-in Updates page", async 
   assert.match(await report.innerText(), /not installed yet/);
   assert.doesNotMatch(await report.innerText(), /offline|failed|unverified/i);
 
+  assert.equal(await send({refused: true}), "record_failed");
+  await button.press("Enter");
+  const warning = "The installed version could not be saved. Check that the data folder is writable.";
+  await report.getByText(warning, {exact: true}).waitFor();
+  const refused = await compare(4);
+  assert.equal(refused.installation.recorded, "1.9.0");
+  assert.equal(refused.installation.warning, warning);
+  assert.doesNotMatch(await report.innerText(), /Upgraded from/);
+
   stale = true;
   await button.press("Enter");
   await report.filter({hasText: /unavailable/i}).waitFor();
-  assert.deepEqual(posts.map(item => item.status), [200, 200, 200, 409]);
-  assert.equal(await send({reads: true}), 3 + openingRead);
+  assert.deepEqual(posts.map(item => item.status), [200, 200, 200, 200, 409]);
+  assert.equal(await send({reads: true}), 4 + openingRead);
   assert.doesNotMatch(await report.innerText(), /v4\.2\.0/);
   assert.equal(await raw.textContent(), "");
   await button.evaluate(control => {
@@ -146,6 +155,6 @@ test("installed build and cached checks from the signed-in Updates page", async 
   });
   assert.equal(await button.count(), 0);
   assert.equal(await report.count(), 0);
-  assert.equal(posts.length, 4);
+  assert.equal(posts.length, 5);
   assert.deepEqual(errors, []);
 });

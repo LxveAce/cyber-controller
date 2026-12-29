@@ -80,6 +80,7 @@
     switch (record.outcome) {
       case "fresh": return "New installation.";
       case "legacy": return "This installation predates version tracking.";
+      case "record_failed": return words(record.warning);
       case "same": return prior === current ? "The installed version matches the running build." :
         "The installed version could not be verified.";
       case "upgrade": return "Upgraded from " + (prior || "an earlier version") + ".";

@@ -14,6 +14,16 @@ function fixture(overrides={}) {
     expire:()=>{clock+=30000;for(const timer of [...timers.values()])timer.fn();}};
 }
 
+test('a refused version save stays visible after a manual check', async () => {
+  const warning = 'The installed version could not be saved. Check that the data folder is writable.';
+  const installation = {current:'2.0.1', recorded:'2.0.0', outcome:'record_failed', warning};
+  const f = fixture({getVersion: () => ({version:'2.0.1', installation}), check: () => current});
+  assert.equal(await f.control.start(), true);
+  assert.equal(f.states.at(-1).installation, warning);
+  assert.equal(await f.control.check(), true);
+  assert.equal(f.states.at(-1).installation, warning);
+});
+
 test('only explicit successful terminal replies can claim up to date',()=>{
   assert.equal(card.parseReply(current).kind,'up_to_date');
   for(const reply of [null,{},[],{...current,ok:false},{...current,ok:1},{...current,status:'QUEUED'},
