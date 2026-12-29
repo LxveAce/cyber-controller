@@ -163,6 +163,45 @@ test("keys alone start and stop a hunt on a narrow screen", async t => {
   await view.quiet();
 });
 
+test("the mounted meter clears the last reading during silence and announces its return", async t => {
+  const {chromium} = require("playwright-core");
+  const browser = await chromium.launch({channel: "chrome", headless: true,
+    args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
+  t.after(() => browser.close());
+  const page = await browser.newPage({offline: true, serviceWorkers: "block"});
+  await page.evaluate(() => {
+    window.CCPanel = {view(name, mount) {
+      if (name === "finder-meter") window.meter = mount(document.body, {
+        el: (tag, props) => Object.assign(document.createElement(tag), props)
+      });
+    }};
+  });
+  await page.addScriptTag({path: require.resolve(
+    "../../src/ui/web/workspace/pages/analyze/evidence/finder-meter.view.js")});
+  const readings = await page.evaluate(() => {
+    const status = document.querySelector("[role=status]");
+    const changes = new MutationObserver(() => {});
+    changes.observe(status, {childList: true, characterData: true, subtree: true});
+    function draw(graph) {
+      window.meter.update(graph);
+      return {words: status.textContent, changed: changes.takeRecords().length > 0,
+        path: document.querySelector("svg path")?.getAttribute("d") ?? null};
+    }
+    const live = {level: 0, word: "VERY COLD, 1 of 7", smoothed: -90, points: [{age: 0, dbm: -90}]};
+    const silent = age => ({level: null, word: null, smoothed: null,
+      points: age <= 30 ? [{age, dbm: -90}] : []});
+    return [draw(live), draw({...live, smoothed: -89}), draw(silent(13)), draw(silent(90)),
+      draw(live), draw(null)];
+  });
+  const words = "VERY COLD, 1 of 7, minus 90 dBm";
+  assert.deepEqual(readings.map(row => row.words), [words, words, "", "", words, ""]);
+  assert.equal(readings[1].changed, false);
+  assert.match(readings[2].path, /^M340\.0 /);
+  assert.equal(readings[3].path, "");
+  assert.equal(readings[4].changed, true);
+  assert.equal(readings[5].path, null);
+});
+
 test("the last seconds grow in place, and a lookalike is followed", async t => {
   const view = await finder(t);
   const {page, panel, row, button, tell, tag, shot} = view;

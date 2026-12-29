@@ -48,10 +48,10 @@
     return {
       update(graph) {
         const words = announce(previous, graph);
-        if (words) told.textContent = words;
+        if (!graph || graph.level === null) told.textContent = "";
+        else if (words) told.textContent = words;
         previous = graph;
         if (!graph) {
-          told.textContent = "";
           picture.remove();
           scale.remove();
           return;
