@@ -499,7 +499,9 @@ def test_resume_rechecks_board_and_settings(saved, change):
     with patch.object(saved.client, "post", confirming), patch.object(
             field, "load_settings", lambda: {**load(), "uploads": automatic}):
         answer = saved.bench.send("library.resume", session=saved.key)
-    assert "USB-A, USB-B" in answer.review and "Uploads start automatically." in answer.review
+    assert "USB-A, USB-B" in answer.review
+    assert ("Upload on its own is on. Ending this drive in the workspace keeps its files on this "
+            "computer. Stop and save on the older Drive page sends its finished files.") in answer.review
     if change == "none":
         assert answer.state == "done", answer
         saved.drive.resume.assert_called_once_with(saved.key)

@@ -22,6 +22,7 @@ from src.core.uploads.ledger import Ledger
 from src.core.uploads.queue import KEPT_HERE, ServiceProvider, UploadQueue
 from src.security import access_gate
 from src.security.macro_storage_owner import storage_fence
+from src.ui.web import lora_api
 from tests.support.gate_home import GateHome
 from tests.test_board_road import BoardInput
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
@@ -67,12 +68,19 @@ def opened(root):
 def workspace(tmp_path):
     with opened(tmp_path) as (client, headers, field, ingestor):
         boot = bootstrap(client, PAGE)[1]
+        opened_with = {}
+
+        def registry(command, origin):
+            """The revision the page has. Only a command that is reviewed needs the current one,
+            and asking for it reads the settings."""
+            if command == "drive.begin" or not opened_with:
+                opened_with["revision"] = client.get(COMMANDS, headers=origin).json["revision"]
+            return opened_with["revision"]
 
         def send(command, data=None, decision=None, *, forwarded=False, **changes):
             origin = {"Forwarded": "for=192.0.2.1"} if forwarded else {}
             event = dict(id=command, documentId=boot["documentId"], revision=boot["revision"],
-                         registryRevision=client.get(COMMANDS, headers=origin).json["revision"],
-                         request=data or {})
+                         registryRevision=registry(command, origin), request=data or {})
             extra = {"X-Workspace-Decision": decision,
                      "X-Workspace-Confirm": "true"} if decision else {}
             return client.post(INVOKE, headers=headers | extra | origin, json=event | changes)
@@ -215,6 +223,39 @@ def test_only_a_page_that_lists_the_drive_says_what_its_upload_came_to(uploading
     assert send("drive.monitor", ask).json["result"]["said"] == said
     field.service("drive")._uploads.session_id = "a drive this page does not list"
     assert send("drive.monitor", ask).json["result"]["said"] == ""
+
+
+def test_a_stop_goes_on_while_the_confirmed_start_reads_the_keys(uploading):
+    send, field, _, uploads = uploading
+    data = preflight(send)
+    decision = send("drive.begin", data).json["decision"]
+    reads, reading, let_go = [], threading.Event(), threading.Event()
+
+    def ready():
+        reads.append(1)
+        if len(reads) == 2:
+            reading.set()
+            let_go.wait(30)
+        return ["WiGLE", "Wardrift"]
+
+    uploads.ready.side_effect = ready
+    field._services["lora"] = SimpleNamespace(
+        status=lambda: {}, stop=lambda standalone: {"ok": True})
+    replies, stopped = [], []
+    begins = threading.Thread(target=lambda: replies.append(send("drive.begin", data, decision)))
+    stops = threading.Thread(target=lambda: stopped.append(lora_api.stop_listening(field)))
+    begins.start()
+    try:
+        assert reading.wait(10), "The start was not checked a second time."
+        stops.start()
+        stops.join(10)
+        assert stopped == [({"ok": True}, 200)]
+    finally:
+        let_go.set()
+        begins.join()
+        if stops.ident:
+            stops.join()
+    assert replies[0].status_code == 200, replies[0].json
 
 
 def test_a_key_saved_after_the_check_makes_the_start_stale(uploading):

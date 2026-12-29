@@ -453,7 +453,7 @@ def test_legacy_bookkeeping_preserves_acknowledged_settings(environment, reset):
         assert env.fetch.entered.wait(1)
         body = {"reset": True} if reset else {"serial": {"default_baud": 9600},
             "interface": {"touch_mode": "on"}, "updates": {"enabled": False},
-            "uploads": {"wigle_token": "new"}}
+            "uploads": {"wigle_token": "newer"}}
         assert post(env.app, body, "/api/settings").status_code == 200
         acknowledged = settings.load_settings()
     finally:

@@ -523,7 +523,9 @@ def _resume_plan(call, request, drive):
     if call.subjects and subject.encode() not in call.subjects:
         raise Refused("stale", CHANGED)
     sources = ", ".join(_clean(f"{ref.family} ({ref.id})") for ref in session.sources)
-    uploads = "Uploads start automatically." if uploads_start else "Uploads do not start automatically."
+    uploads = ("Upload on its own is on. Ending this drive in the workspace keeps its files on this "
+               "computer. Stop and save on the older Drive page sends its finished files."
+               if uploads_start else "Uploads do not start automatically.")
     review = (f"Resume {name}? Sources: {sources or 'none'}. Ports: {', '.join(ports) or 'none'}. "
               f"Row policy: {session.row_policy}. {uploads} "
               "An active scan sends probe requests from this computer or scanner nodes.")

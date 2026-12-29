@@ -4,7 +4,6 @@ import hashlib
 import json
 import logging
 import secrets
-from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from io import BytesIO
 from pathlib import Path
@@ -433,28 +432,29 @@ def register(app, bp, book, services, requires_auth, authorize):
         elif token is not None:
             return refused(call, "Unexpected decision.")
 
-        with services.field.starting() if review else nullcontext(True) as admitted:
-            if not admitted:
-                return refused(call, "The application is closing.", 503)
-            if review:
-                try:
-                    # This request read the switches before it took the start lock, which some
-                    # stops take too.
-                    fresh = resolve(event, call.access.capabilities["asking"])
-                except Unavailable as error:
-                    return refused(call, error.reason or "Command unavailable.")
-                except ValueError:
-                    return refused(call, "The document changed.", 409, stale=True)
-                selected = _subjects(services, handler, fresh)
-                if (selected is None or selected.decision_key(event["registryRevision"]) != key
-                        or not _classified(book, handler, fresh)):
-                    return refused(call, "The selection changed.", 409, stale=True)
-                call = replace(selected, network_stops=admission)
-                if unasked:
-                    audit("workspace_unasked", call)
-                else:
-                    audit("workspace_accepted", call)
-                audit("workspace_started", call)
+        if review:
+            with services.field.starting() as admitted:
+                if not admitted:
+                    return refused(call, "The application is closing.", 503)
+            # The starts before this one are through, so look again. Not under the start lock: some
+            # stops take it, and what a command is about can wait for a write of the settings.
+            try:
+                # The switches this request already read decide it.
+                fresh = resolve(event, call.access.capabilities["asking"])
+            except Unavailable as error:
+                return refused(call, error.reason or "Command unavailable.")
+            except ValueError:
+                return refused(call, "The document changed.", 409, stale=True)
+            selected = _subjects(services, handler, fresh)
+            if (selected is None or selected.decision_key(event["registryRevision"]) != key
+                    or not _classified(book, handler, fresh)):
+                return refused(call, "The selection changed.", 409, stale=True)
+            call = replace(selected, network_stops=admission)
+            if unasked:
+                audit("workspace_unasked", call)
+            else:
+                audit("workspace_accepted", call)
+            audit("workspace_started", call)
         # The service guards its actual start. Never hold up shutdown during a run.
         return call
 

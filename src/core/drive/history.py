@@ -91,7 +91,10 @@ def _drive(store, id, stream, key, before, found, limit, order) -> tuple[int, in
         if row is not None and stream.layer(row) not in (kind, None):
             continue
         try:
-            at = stream.at(row) if row is not None and stream.key(row) == key else None
+            if row is not None:
+                # The key names the device even of a row whose other fields cannot be read.
+                stream.record.from_json(dict(row))
+                at = stream.at(row) if stream.key(row) == key else None
         except ValueError:
             row = None
         if row is None:
