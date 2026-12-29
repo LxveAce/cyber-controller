@@ -2,6 +2,7 @@
 
 import json
 import re
+from bisect import bisect_left
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from hashlib import sha256
@@ -144,6 +145,7 @@ class Choice:
     action: str
     session: DriveSession
     log: Log | None = None
+    held_before: int = 0
 
     def describe(self):
         key = self.session.id
@@ -168,11 +170,15 @@ def _choices(store, ids, unreadable=None):
             yield Choice(SUMMARY, session)
         folder = store.session_dir(key)
         listed = {(log.group, log.name): log for log in _logs(session)}
+        held = []
         for log in _held(folder, session):
             if isinstance(log, Unreadable):
                 if unreadable is not None:
                     unreadable.add(log.session)
-                continue
+            else:
+                held.append(log)
+        gaps = {"originals": [], "parts": []}
+        for log in sorted(held, key=lambda entry: entry.position):
             identity = log.group, log.name
             current = listed.pop(identity, None)
             if current and current.item == log.item:
@@ -184,9 +190,17 @@ def _choices(store, ids, unreadable=None):
                     # Earlier restores left a verified copy with its original receipt.
                     yield Choice(HOLD, session, log)
             else:
-                yield Choice(UNDO, session, log)
+                positions = gaps[log.group]
+                positions.append(log.position)
+                yield Choice(UNDO, session, log, bisect_left(positions, log.position))
         for log in listed.values():
-            yield Choice(HOLD, session, log)
+            # Receipts count the missing entries so later holds keep their original places.
+            position = log.position
+            for gap in gaps[log.group]:
+                if gap > position:
+                    break
+                position += 1
+            yield Choice(HOLD, session, replace(log, position=position))
 
 
 def _summary(folder, session):
@@ -276,7 +290,8 @@ def _log_change(store, choice, folder):
         if undo:
             items = list(entries)
             if log.item not in items:
-                items.insert(log.position, log.item)
+                index = max(0, log.position - choice.held_before)
+                items.insert(min(index, len(items)), log.item)
                 store.save(replace(session, **{field: tuple(items)}))
             files.move_new(backup, path)
             _read(path, log.item.sha256)

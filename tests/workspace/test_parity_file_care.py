@@ -399,6 +399,32 @@ def test_recorded_parts_and_occupied_summary(opened):
     assert dest.read_bytes() == b"keep"
 
 
+@pytest.mark.parametrize("hold", [(0, 1), (1, 0)])
+@pytest.mark.parametrize("undo", [(0, 1), (1, 0)])
+def test_undo_restores_manifest_order(tmp_path, hold, undo):
+    store, (session, _) = seed(tmp_path)
+    for action, order in ((HOLD, hold), (UNDO, undo)):
+        for index in order:
+            change(store, session.id, session.files[index].name, action)
+    assert store.load(session.id).files == session.files
+
+
+def test_undo_leaves_room_for_an_earlier_hold_before_an_unmoved_file(tmp_path):
+    store, (session, _) = seed(tmp_path)
+    key = session.id
+    first, second = session.files
+    last = store.add_original(key, "last.csv", b"last")
+    store.save(replace(session, files=(first, second, last)))
+    change(store, key, first.name, HOLD)
+    change(store, key, second.name, HOLD)
+    choice, = log_choices(store, key, last.name)
+    assert choice.log.position == 2
+    change(store, key, second.name, UNDO)
+    assert store.load(key).files == (second, last)
+    change(store, key, first.name, UNDO)
+    assert store.load(key).files == (first, second, last)
+
+
 def serve(root):
     with workspace(root) as (client, _, store, sessions):
         for line in sys.stdin:
