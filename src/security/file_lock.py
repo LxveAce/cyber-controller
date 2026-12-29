@@ -152,6 +152,23 @@ def _take(lock_path: Path):
     return fh
 
 
+def hold(lock_path: Path):
+    """The lock file, open and locked now, for an owner that keeps it longer than one body.
+
+    OSError where another holder has it or it cannot be locked. Only a lock file that could not
+    be opened gives the error a file name.
+    """
+    try:
+        return _take(lock_path)
+    except ImportError as exc:
+        raise OSError("this system has no file locks") from exc
+
+
+def release(held) -> None:
+    """Give back what :func:`hold` gave."""
+    _unlock(held)
+
+
 @contextlib.contextmanager
 def required_lock(lock_path: Path):
     """Hold the lock file for the body, or raise :class:`LockNotHeld` with the cause.

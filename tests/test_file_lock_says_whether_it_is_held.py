@@ -7,7 +7,7 @@ import os
 
 import pytest
 
-from src.security.file_lock import advisory_lock
+from src.security.file_lock import advisory_lock, hold, release
 
 
 @pytest.fixture
@@ -40,3 +40,32 @@ def test_a_lock_another_process_keeps_says_it_is_not_held(lock_path, monkeypatch
 
     with advisory_lock(lock_path) as held:
         assert held is False
+
+
+def test_a_lock_kept_open_is_refused_to_a_second_holder_until_it_is_released(lock_path):
+    first = hold(lock_path)
+    try:
+        with pytest.raises(OSError) as refused:
+            hold(lock_path)
+        assert refused.value.filename is None   # held by another, and not a file that cannot open
+    finally:
+        release(first)
+
+    release(hold(lock_path))
+
+
+def test_a_lock_file_that_cannot_be_opened_is_named_in_the_error(lock_path):
+    lock_path.mkdir()
+
+    with pytest.raises(OSError) as refused:
+        hold(lock_path)
+    assert refused.value.filename == str(lock_path)
+
+
+def test_a_system_without_file_locks_is_an_os_error(lock_path, monkeypatch):
+    def none(*_args, **_kwargs):
+        raise ImportError("no such module")
+
+    monkeypatch.setattr("src.security.file_lock._lock", none)
+    with pytest.raises(OSError):
+        hold(lock_path)
