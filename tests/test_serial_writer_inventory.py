@@ -215,6 +215,11 @@ def test_the_inventory_fails_on_a_second_write_at_an_allowed_layer_site():
         "core/device_manager.py  [DeviceManager._put]  conn.write_bytes"]
 
 
+def test_neither_probe_allows_writes_throughout_the_function():
+    assert ("core/handshake.py", "_probe_write_completed") not in ALLOWED
+    assert ("core/handshake.py", "_probe_meshtastic_stream") not in ALLOWED
+
+
 @pytest.mark.parametrize("function, writer", [
     ("_probe_write_completed", "write_receipt"),
     ("_probe_write_completed", "write"),
