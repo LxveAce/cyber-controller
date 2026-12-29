@@ -407,7 +407,9 @@ test("a tap opens the shell and sends a line at 390 pixels, on a running clock",
 test("the older page has one shell for each connection", {timeout: 180000}, async t => {
   const {page, shells} = await open(t);
   await page.goto("/reform?workspace=legacy");
-  await page.getByRole("button", {name: "Accept", exact: true}).click();
+  // Shown until this home has accepted it.
+  const notice = page.getByRole("button", {name: "Accept", exact: true});
+  if (await notice.isVisible()) await notice.click();
   await page.locator("#railtab-terminal").click();
   await page.getByRole("button", {name: /Local \(host shell\)/}).click();
   const line = page.getByRole("textbox", {name: "Host command"});
