@@ -500,6 +500,19 @@ def test_a_reader_of_the_settings_does_not_put_an_offer_off(tmp_path):
     assert queue.wait_idle(5)
 
 
+def test_a_stop_that_stop_all_came_before_is_not_told_its_files_come_later(tmp_path):
+    queue, writer = queue_for(tmp_path, Service(), load=switched_on()), Writer()
+    before = queue.admit()
+    queue.cancel_all()
+    writer.start()
+    try:
+        answer = answered(lambda: queue.offer([survey(tmp_path)], asked_at=before))
+        assert answer["said"] == "STOP ALL came first. Nothing was queued."
+    finally:
+        writer.end()
+    assert filled(answer)["queued"] == 0
+
+
 @pytest.mark.parametrize("read", [1, 2, 3])
 def test_a_write_that_begins_during_an_offer_does_not_hold_it_up(tmp_path, monkeypatch, read):
     view, writer, reads = settings(auto_upload=True), Writer(), []
