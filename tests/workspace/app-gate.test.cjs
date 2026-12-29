@@ -20,8 +20,24 @@ const section = (page, id) => page.locator(`section:has([data-result="${id}"])`)
 const field = (page, id, name) => id === "gate.key" ? section(page, "gate.drives").locator(`[data-field="${name}"]`)
   : section(page, "gate.read").locator(`[data-field="${name}"]`).nth(id === "gate.remove" ? 1 : 0);
 
+// Keeps the slots the menus and the palette send from, which no element shows.
+function keepRequests() {
+  let menus;
+  Object.defineProperty(window, "CCMenus", {configurable: true, get: () => menus, set(real) {
+    menus = Object.freeze({...real, mount(root, snapshot, ...rest) {
+      window.keptRequests = snapshot.requests;
+      return real.mount(root, snapshot, ...rest);
+    }});
+  }});
+}
+
+// What each page logged, and each review it drew with the slots as they were then.
+const logged = new WeakMap(), reviews = new WeakMap(), slots = new WeakMap();
+
 async function gate(t, path = access) {
-  const view = await open(t, {path, server: "tests.workspace.app_gate_shell", hasTouch: true});
+  const view = await open(t, {path, server: "tests.workspace.app_gate_shell", hasTouch: true, init: keepRequests});
+  for (const kept of [logged, reviews, slots]) kept.set(view.page, []);
+  view.page.on("console", message => logged.get(view.page).push(message.text()));
   await region(view.page, "gate.read").getByText(/^O(ff|n)\. /).waitFor();
   await region(view.page, "gate.drives").getByText("stick", {exact: true}).waitFor();
   return view;
@@ -31,6 +47,8 @@ async function review(page, answer = "Confirm") {
   const dialog = page.locator("dialog[open]");
   await dialog.waitFor();
   const text = await dialog.innerText();
+  reviews.get(page).push(await dialog.evaluate(el => el.outerHTML));
+  slots.get(page).push(await page.evaluate(() => JSON.stringify(window.keptRequests)));
   await button(dialog, answer).tap();
   await dialog.waitFor({state: "hidden"});
   return text;
@@ -53,23 +71,60 @@ async function picture(page, name) {
   await page.setViewportSize({width: 1280, height: 900});
 }
 
-// Everything a page keeps or shows, by the place it is in.
-async function surfaces(view) {
+// Everything a page keeps or shows, by the place it is in. A planted word is put into each place
+// just before it is read, to show that the search reads that place.
+async function surfaces(view, planted = "") {
   const {page} = view;
-  const kept = await page.evaluate(() => ({
-    drawn: document.documentElement.outerHTML,
-    fields: [...document.querySelectorAll("input, textarea, select")].map(el => el.value).join("\n"),
-    storage: JSON.stringify([{...localStorage}, {...sessionStorage}]),
-    address: location.href + JSON.stringify(history.state),
-  }));
+  const html = (locator, word = planted) => locator.evaluate((el, word) => {
+    const extra = document.createTextNode(word);
+    el.append(extra);
+    const text = el.outerHTML;
+    extra.remove();
+    return text;
+  }, word);
+  const kept = {};
+  const raws = page.locator("details.ws-raw");
+  for (let i = 0; i < await raws.count(); i++) await raws.nth(i).evaluate(el => { el.open = true; });
+  await page.waitForFunction(() => [...document.querySelectorAll("details.ws-raw pre")].every(el => el.textContent));
+  kept.raw = (await Promise.all((await page.locator("details.ws-raw pre, #work-raw").all()).map(el => html(el)))).join("\n");
+  for (let i = 0; i < await raws.count(); i++) await raws.nth(i).evaluate(el => { el.open = false; });
+  kept.drawn = await html(page.locator("body"));
+
+  const filter = page.getByLabel("Filter Drives", {exact: true});
+  await filter.fill(planted || "stick");
+  kept.fields = await page.evaluate(() =>
+    [...document.querySelectorAll("input, textarea, select")].map(el => el.value).join("\n"));
+  await filter.fill("");
+
+  await page.evaluate(word => localStorage.setItem("made-up", word), planted || "a harmless word");
+  kept.storage = await page.evaluate(() => JSON.stringify([{...localStorage}, {...sessionStorage}]));
+  await page.evaluate(() => localStorage.removeItem("made-up"));
+  kept.address = await page.evaluate(word => location.href + word + JSON.stringify(history.state), planted);
+
+  await page.getByRole("menuitem", {name: "Tools", exact: true}).click();
+  for (const name of ["Settings", "Access", "Access gate"]) {
+    await page.getByRole("menuitem", {name, exact: true}).last().click();
+  }
+  await page.getByRole("menuitem", {name: /^Remove the gate/}).waitFor();
+  kept.menu = (await Promise.all((await page.locator('[role="menu"]:visible').all()).map(el => html(el)))).join("\n");
+  await page.keyboard.press("Escape");
   await page.locator(".palette-trigger").click();
   await page.locator(".ws-palette input").fill("password");
-  kept.palette = await page.locator(".ws-palette").innerHTML();
+  kept.palette = await html(page.locator(".ws-palette"));
   await page.keyboard.press("Escape");
-  kept.replies = JSON.stringify(view.invokes.map(entry => entry.reply));
-  kept.console = view.consoled.concat(view.errors).join("\n");
+
+  await page.evaluate(word => console.info(word), planted || "a harmless word");
+  kept.console = logged.get(page).concat(view.consoled, view.errors).join("\n");
+  if (planted) logged.set(page, logged.get(page).filter(text => text !== planted));
+  kept.replies = JSON.stringify(view.invokes.map(entry => entry.reply)) + planted;
+  kept.reviews = reviews.get(page).join("\n") + planted;
+  kept.requests = slots.get(page).concat(await page.evaluate(() => JSON.stringify(window.keptRequests))).join("\n") + planted;
   return kept;
 }
+const controls = {raw: /\[\d+ characters\]/, drawn: /That did not pass the gate/, fields: /stick/,
+  storage: /a harmless word/, address: /settings\/access/, menu: /Remove the gate/, palette: /password/i,
+  console: /a harmless word/, replies: /After this: A start asks/, reviews: /After this: A start asks/,
+  requests: /"gate\.read"/};
 const holding = (kept, word) => Object.keys(kept).filter(name => kept[name].includes(word));
 
 test("A password is set, changed and removed, and no page surface keeps it", {timeout: 180000}, async t => {
@@ -94,11 +149,9 @@ test("A password is set, changed and removed, and no page surface keeps it", {ti
   await picture(page, "refused");
   const kept = await surfaces(view);
   assert.deepEqual(holding(kept, marker), []);
-  assert.match(kept.drawn, /That did not pass the gate/);
-  assert.match(kept.palette, /password/i);
-  await page.evaluate(word => localStorage.setItem("planted", word), marker);
-  assert.deepEqual(holding(await surfaces(view), marker), ["storage"]);
-  await page.evaluate(() => localStorage.removeItem("planted"));
+  assert.deepEqual(Object.keys(kept).sort(), Object.keys(controls).sort());
+  for (const [place, control] of Object.entries(controls)) assert.match(kept[place], control, place);
+  assert.deepEqual(holding(await surfaces(view, marker), marker), Object.keys(kept));
 
   await field(page, "gate.remove", "current").fill(marker + "first");
   await button(panel, "Remove the gate").tap();
@@ -107,6 +160,24 @@ test("A password is set, changed and removed, and no page surface keeps it", {ti
   assert.match(await panel.innerText(), /Kept, and the app opens it by itself/);
   assert.equal((await view.tell({})).state, "unconfigured");
   assert.deepEqual(holding(await surfaces(view), marker), []);
+  assert.deepEqual(view.errors, []);
+});
+
+test("A change whose answer is lost is not called a failure", {timeout: 120000}, async t => {
+  const view = await gate(t);
+  const {page} = view;
+  // The app takes the change, and the page never hears of it.
+  const held = view.hold(entry => entry.id === "gate.password" && entry.decision);
+  await setPassword(page, marker + "lost");
+  await held.arrived;
+  await page.evaluate(() => { window.stop(); });
+  const panel = section(page, "gate.read");
+  await panel.getByText(/State unknown/).first().waitFor();
+  assert.doesNotMatch(await panel.innerText(), /Nothing was changed/);
+  held.release();
+  assert.equal((await view.tell({})).has_password, true);
+  await button(panel, "Reload").tap();
+  await panel.getByText("On. A start asks for the password.", {exact: true}).waitFor();
   assert.deepEqual(view.errors, []);
 });
 

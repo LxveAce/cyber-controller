@@ -6,13 +6,17 @@ import contextlib
 import json
 import logging
 import shutil
+from itertools import cycle
+from types import SimpleNamespace
 
 import pytest
 
-from src.security import access_gate, audit_trail, gate_admin, vault
+from src.core import diagnostics
+from src.security import access_gate, audit_trail, gate_admin, recovery_code, vault
 from src.security import physical_key as pk
 from src.security.macro_storage_owner import StorageUnavailable
 from src.ui.web.workspace.handlers import app_gate
+from src.ui.web.workspace.kit import envelope
 from tests.support.gate_home import NOTE, Died, GateHome, dies_at_write
 from tests.workspace.bench import Bench, signed_in, workspace_app
 
@@ -40,6 +44,18 @@ class Desk:
                 self.on.pop(action)()
         self.field.audit = heard
         self.client = signed_in(app, "access").client
+        self.wire = []
+        straight = self.client.open
+
+        def heard_back(*args, **more):
+            reply = straight(*args, **more)
+            path = reply.request.path
+            # The older page shows a new code once, in the reply that makes it.
+            if not path.startswith("/api/gate/"):
+                self.wire.append((reply.status_code, str(reply.headers),
+                                  reply.get_data(as_text=True)))
+            return reply
+        self.client.open = heard_back
 
     def page(self):
         return Bench(self.client, "access")
@@ -615,9 +631,84 @@ def test_a_change_the_vault_has_yet_to_follow_is_a_result(desk, monkeypatch):
     monkeypatch.undo()
 
 
-@pytest.mark.parametrize("build, name", [
-    (lambda desk: None, "password"), (lambda desk: None, "key"), (password, "password"),
-    (password, "key"), (key, "key"), (key, "password"), (password, "remove"), (asks("both"), "key")])
+def assert_reply_is_true(desk, name, told, had):
+    """What the page was told of a change, held against what opens the app afterwards."""
+    said = told.result["words"] if told.state == "done" else told.reason
+    if told.state == "unknown":
+        assert "Nothing was changed" not in said
+        assert any(desk.start(way) for way in (None, had, "p-next"))
+    elif told.state == "done":
+        assert "Nothing was changed" not in said
+        way = {"password": "p-next", "remove": None}.get(name, had)
+        assert desk.start(way), said
+        assert pk.is_configured() == (name != "remove"), said
+    else:
+        # The second is the older route's: a slot of the vault may wait, and the gate is as it was.
+        assert "Nothing was changed" in said or "still has its prior policy" in said, said
+        assert desk.start(had) or not vault.exists(), said
+        if name == "password":
+            assert not (pk.is_configured() and pk.verify_admin_password("p-next")), said
+
+
+@contextlib.contextmanager
+def refused_at_write(number, monkeypatch):
+    """The *number*-th write of the gate, the vault or the stick is refused, as when the stick
+    is pulled or another program holds the file. The ones after it go through. Yields how many
+    were asked for."""
+    asked = [0]
+
+    def counted(real):
+        def write(*args, **kwargs):
+            asked[0] += 1
+            if asked[0] == number:
+                raise PermissionError(13, "Permission denied")
+            return real(*args, **kwargs)
+        return write
+    with monkeypatch.context() as patch:
+        for owner, writer in ((pk, "save_config"), (vault, "_save_hdr"),
+                              (pk, "stage_key_file"), (pk, "commit_key_file")):
+            patch.setattr(owner, writer, counted(getattr(owner, writer)))
+        yield asked
+
+
+CUT = [(lambda desk: None, "password"), (lambda desk: None, "key"), (password, "password"),
+       (password, "key"), (key, "key"), (key, "password"), (password, "remove"),
+       (asks("both"), "key")]
+
+
+@pytest.mark.parametrize("build, name", CUT)
+def test_the_reply_to_a_change_refused_at_any_write_is_true(desk, monkeypatch, tmp_path, build,
+                                                            name):
+    build(desk)
+    desk.field.limited = lambda: False
+    had, code = desk.password, desk.code
+    before = tmp_path / "before"
+    for folder in ("state", "stick"):
+        shutil.copytree(tmp_path / folder, before / folder)
+    for write in range(1, 40):
+        put_back(desk, tmp_path, before)
+        desk.password, desk.code = had, code
+        assert desk.start(had) or not vault.exists()
+        with refused_at_write(write, monkeypatch) as asked:
+            told = desk.press(name)
+        assert_reply_is_true(desk, name, told, had)
+        if asked[0] < write:
+            break
+    else:
+        raise AssertionError("the change never ended")
+    assert write > 1
+
+
+def put_back(desk, tmp_path, before):
+    """The gate, the vault and the stick as they were copied to *before*."""
+    for folder in ("state", "stick"):
+        shutil.copytree(before / folder, tmp_path / folder, dirs_exist_ok=True)
+        for path in (tmp_path / folder).iterdir():
+            if not (before / folder / path.name).exists():
+                path.unlink()
+
+
+@pytest.mark.parametrize("build, name", CUT)
 def test_a_change_that_is_cut_off_at_any_write_leaves_a_way_in(desk, monkeypatch, tmp_path, build,
                                                               name):
     build(desk)
@@ -628,18 +719,17 @@ def test_a_change_that_is_cut_off_at_any_write_leaves_a_way_in(desk, monkeypatch
     for folder in ("state", "stick"):
         shutil.copytree(tmp_path / folder, before / folder)
     for write in range(1, 40):
-        for folder in ("state", "stick"):
-            shutil.copytree(before / folder, tmp_path / folder, dirs_exist_ok=True)
-        for path in desk.home.stick.iterdir():
-            if not (before / "stick" / path.name).exists():
-                path.unlink()
-        for path in desk.home.state.iterdir():
-            if not (before / "state" / path.name).exists():
-                path.unlink()
+        put_back(desk, tmp_path, before)
         desk.password, desk.code = had, code
         assert desk.start(had) or not vault.exists()
+        told = None
         with dies_at_write(write, monkeypatch) as made, contextlib.suppress(Died):
-            desk.press(name)
+            told = desk.press(name)
+        if told is None:
+            last = desk.page().unseen()[-1]
+            assert (last["state"], last["reason"]) == ("unknown", envelope.UNKNOWN)
+        else:
+            assert_reply_is_true(desk, name, told, had)
         ways = [None, had, "p-next", code]
         assert any(desk.start(way) for way in ways), f"cut off before write {write}: nobody gets in"
         if made[0] < write - 1:
@@ -668,15 +758,50 @@ def other_code(code):
     return code[:at] + code[at + 1] + code[at] + code[at + 2:]
 
 
-def everything_said(desk, caplog, sends):
-    return "\n".join([json.dumps([vars(send) | {"sent": None} for send in sends], default=str),
-                      json.dumps(desk.audited, default=str), json.dumps(desk.home.recorded()),
-                      "\n".join(record.getMessage() for record in caplog.records),
-                      json.dumps(desk.page().unseen())])
-
-
-def test_no_secret_is_in_an_answer_a_review_or_a_log(desk, caplog, monkeypatch):
+@pytest.fixture
+def surfaces(desk, caplog):
+    """Everything the server says or keeps, by the place it is in."""
     caplog.set_level(logging.DEBUG)
+    diagnostics.install_ring_handler().clear()
+    desk.wire.clear()
+
+    def read():
+        with desk.client.session_transaction() as session:
+            token = session["csrf"]
+        inbox = json.dumps(desk.page().unseen())
+        made = desk.client.post("/api/diagnostics", json={"note": "", "logs": "this_run"},
+                                headers={HDR: token})
+        assert made.status_code == 200, made.get_json()
+        wire = list(desk.wire)
+        lines = logging.Formatter("%(name)s %(levelname)s %(message)s")
+        return {"replies": "\n".join(body for _, _, body in wire),
+                "headers": "\n".join(headers for _, headers, _ in wire),
+                "reviews": "\n".join(body for status, _, body in wire if status == 428),
+                "errors": "\n".join(body for status, _, body in wire
+                                    if status >= 400 and status != 428),
+                "app log": "\n".join(lines.format(record) for record in caplog.records),
+                "activity record": json.dumps([desk.audited, desk.home.recorded()], default=str),
+                "diagnostic report": made.get_json()["text"], "outcome inbox": inbox}
+    yield read
+    ring = diagnostics.get_ring_handler()
+    ring.clear()
+    logging.getLogger().removeHandler(ring)
+
+
+def holding(places, *words):
+    return {place for place, text in places.items() if any(word in text for word in words)}
+
+
+CONTROLS = {"replies": "The password is set.", "headers": "application/json",
+            "reviews": "After this: ", "errors": "That did not pass the gate.",
+            "app log": "The gate's route failed.", "activity record": "access_gate_password_set",
+            "diagnostic report": "The gate's route failed.", "outcome inbox": "gate.password"}
+
+
+def test_no_secret_is_in_anything_the_server_says_or_keeps(desk, surfaces, monkeypatch):
+    # Every group holds a letter that no number, digest or name of this app can hold.
+    letters = cycle("QZ7X4VWK")
+    monkeypatch.setattr(recovery_code, "secrets", SimpleNamespace(choice=lambda _: next(letters)))
     old, new = "marker-old-password-1", "marker-new-password-2"
     first = desk.press("password", new=old)
     desk.keep_a_note()
@@ -691,15 +816,61 @@ def test_no_secret_is_in_an_answer_a_review_or_a_log(desk, caplog, monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr(gate_admin, "change_password", broken)
         sends.append(desk.press("password", new="marker-late-password", current=new))
-    assert [send.state for send in sends] == ["done", *["refused"] * 3, "done", "done", "refused"]
+        patch.setattr(gate_admin, "enroll_key", broken)
+        sends.append(desk.press("key", current=new))
+    assert [send.state for send in sends] == [
+        "done", *["refused"] * 3, "done", "done", "refused", "refused"]
+
     secret = json.loads((desk.home.stick / pk.KEY_FILENAME).read_text("utf-8"))["secret"]
-    said = everything_said(desk, caplog, sends)
-    for word in ("marker", desk.code, desk.code.replace("-", ""), secret, *desk.code.split("-")):
-        assert word not in said, f"a secret of {len(word)} characters was said"
-    for control in ("The password is set.", "workspace_accepted", "access_gate_password_set",
-                    "The gate's route failed."):
-        assert control in said, control
-    assert "marker" in said + new
+    words = ("marker", desk.code, desk.code.replace("-", ""), secret, *desk.code.split("-"))
+    places = surfaces()
+    for word in words:
+        assert holding(places, word) == set(), f"a secret of {len(word)} characters was said"
+    assert {place for place, control in CONTROLS.items() if control in places[place]} == set(places)
+
+
+def _in_a_header(desk, patch, word):
+    def add(reply):
+        reply.headers["X-Planted"] = word
+        return reply
+    patch.setitem(desk.app.after_request_funcs, None,
+                  [*desk.app.after_request_funcs.get(None, []), add])
+
+
+def _in_a_traceback(desk, patch, word):
+    try:
+        raise OSError(word)
+    except OSError:
+        app_gate.log.exception("planted")
+
+
+def _refused_with(name):
+    def plant(desk, patch, word):
+        def refuse(*_args, **_kwargs):
+            raise app_gate.Refused("conflict", word)
+        patch.setattr(app_gate, name, refuse)
+    return plant
+
+
+PLANTS = {
+    "replies": lambda desk, patch, word: patch.setattr(
+        app_gate, "_said", lambda *_: app_gate.Said(word)),
+    "headers": _in_a_header,
+    "reviews": lambda desk, patch, word: patch.setattr(app_gate, "_after", lambda *_, **__: word),
+    "errors": _refused_with("_now"),
+    "app log": _in_a_traceback,
+    "activity record": lambda desk, patch, word: desk.field.audit("planted", words=word),
+    "diagnostic report": _in_a_traceback,
+    "outcome inbox": _refused_with("_send"),
+}
+
+
+@pytest.mark.parametrize("place", CONTROLS)
+def test_the_search_finds_a_secret_put_into_each_place(desk, surfaces, monkeypatch, place):
+    offer = desk.offers()["password"]
+    PLANTS[place](desk, monkeypatch, "marker-planted")
+    desk.page().send(offer, new="p-first", again="p-first")
+    assert place in holding(surfaces(), "marker")
 
 
 @pytest.mark.parametrize("typed, other", [("a", "z"), ("password", "qqqqqqqq"), ("invalid", "zzzzzzz")])
