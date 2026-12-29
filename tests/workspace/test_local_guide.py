@@ -64,7 +64,8 @@ def test_headings_preserve_every_line_and_ignore_fenced_examples():
 @pytest.fixture
 def documents(monkeypatch):
     texts = {
-        "guide": "# Opening\nHillside\n## Opening\n" + "ß" * 200 + "Straße [x].*? hillside\n",
+        "guide": ("# Opening\nHillside\n## Opening\n"
+                  + "ß" * 200 + "Straße [x].*? hillside " + "z" * 200 + "\n"),
         "howto": "Hillside too\n",
         "user": "  \nFirst line\nLast line",
         "recon": "Another page",
@@ -72,6 +73,14 @@ def documents(monkeypatch):
     }
     monkeypatch.setattr(guide, "read_bundled", texts.__getitem__)
     return texts
+
+
+def test_browse_skips_only_the_section_heading(documents):
+    documents["guide"] = "# Opening\n\nFirst line\n## Second\n### Detail\n## Last\n"
+    result = reading()
+    assert [row.excerpt for row in result.matches[:3]] == ["First line", "### Detail", ""]
+    assert result.passage == "# Opening\n\nFirst line\n"
+    assert reading("opening").matches[0].excerpt == "# Opening"
 
 
 def test_literal_search_and_selection(documents):

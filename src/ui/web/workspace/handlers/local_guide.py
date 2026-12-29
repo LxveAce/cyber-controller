@@ -17,6 +17,7 @@ DOCUMENTS = {
     "terms": "Terms of service and use",
 }
 SECTION_ID = re.compile(r"(?:" + "|".join(DOCUMENTS) + r")\.[0-9]{1,2}|about")
+HEADING = re.compile(r" {0,3}#{1,2}[ \t]+(.*)")
 
 
 @dataclass(frozen=True)
@@ -88,7 +89,7 @@ def sections(kind: str, text: str) -> list[Section]:
                 fence = marker[1]
             elif marker[1].startswith(fence) and not marker[2].strip():
                 fence = ""
-        elif not fence and (title := re.match(r" {0,3}#{1,2}[ \t]+(.*)", line)):
+        elif not fence and (title := HEADING.match(line)):
             if heading is not None:
                 result.append(Section(f"{kind}.{len(result)}", heading, "".join(lines)))
                 lines = []
@@ -145,7 +146,8 @@ def _matches(find: str, licence: str):
                 if excerpt is None:
                     continue
             else:
-                excerpt = next((s[:140] for s in section.body.splitlines() if s.strip()), "")
+                excerpt = next((line[:140] for line in section.body.splitlines()
+                                if line.strip() and not HEADING.match(line)), "")
             hits.append((section, title, excerpt))
     if find:
         credits = "\n".join(f"{c.component} · {c.author} · {c.licence} · {c.use}" for c in CREDITS)
