@@ -213,6 +213,13 @@ def test_a_failed_stop_is_told_for_as_long_as_it_is_so(overtaken):
     assert asked == [("host_ble", "start"), ("host_ble", "stop")]
 
 
+def test_a_failed_stop_is_told_though_the_scan_ends_right_after_it(drives, monkeypatch):
+    on = drives(STILL)
+    id = on.start()
+    monkeypatch.setattr(on.scanner, "unstopped", lambda: "")
+    told_and_kept(on, id)
+
+
 def test_a_status_that_cannot_be_read_uses_nothing_up(monkeypatch):
     host, _, _ = radios(ble=STILL)
     host.start("drive", BLE)
