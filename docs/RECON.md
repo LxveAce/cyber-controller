@@ -57,9 +57,10 @@ showing a command preview or starting a scan.
   the command as the scan will keep it. Output takes each such value out of Nmap's lines. A word
   that looks like an address with a name and a password, with or without `http://` before it, such
   as `http://host:8080/path@x`, is shown as `http://host:[removed]@x` even when the part taken out
-  is no password. When a password has a blank and no quotes, as in `user:one two@host`, every word up
-  to the `@` is taken out. An imported file's command is shown up to the first of these, or up to
-  the port of an address when a later word holds an `@`. Nmap gets the command as you typed it.
+  is no password. A password with a blank must be in quotes. Without them Nmap gets it as separate
+  words, and the scan keeps those words. An imported file's command is shown up to the first of
+  these, or up to a word that may begin a password when a later word holds an `@`. Nmap gets the
+  command as you typed it.
 - **Rights**: Nmap runs with the rights Cyber Controller was started with, and Cyber Controller
   asks for no more. A SYN scan or OS detection needs root on Linux and macOS, and Npcap on Windows,
   which the Nmap installer offers. Without them the scan fails with Nmap's own message in

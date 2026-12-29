@@ -22,6 +22,7 @@ from src.core.recon.nmap_command import (
     parse_command,
     recorded,
     recorded_line,
+    taken,
 )
 from src.core.recon.nmap_runner import NmapInfo, run_scan
 from src.core.recon.nmap_xml import parse_nmap_xml
@@ -209,49 +210,35 @@ def test_a_word_loses_only_its_password(word, kept):
     assert recorded(("-sV", word)) == f"nmap -sV {kept}"
 
 
-@pytest.mark.parametrize("text, kept", [
-    ("user:S3cr 3tW0@host.invalid 192.0.2.2",
-     "user:[removed] [removed]@host.invalid 192.0.2.2"),
-    ("user: S3cr3tW0@host.invalid", "user:[removed] [removed]@host.invalid"),
-    ("user:12 S3cr3tW0@host.invalid", "user:[removed] [removed]@host.invalid"),
-    ("user:S3cr c:r 3t@W0@host.invalid", "user:[removed] [removed] [removed]@host.invalid"),
-    ("me@mail.invalid:S3cr 3tW0@host.invalid",
-     "me@mail.invalid:[removed] [removed]@host.invalid"),
-    ("--proxies http://u:S3cr 3tW0@a.invalid:8",
-     "--proxies http://u:[removed] [removed]@a.invalid:8"),
-    ("--proxies http://me@mail.invalid:S3cr 3tW0@a.invalid",
-     "--proxies http://me@mail.invalid:[removed] [removed]@a.invalid"),
-    ("--proxies http://u:S3cr 3tW0@a.invalid,http://v:S3cr 3tW0@b.invalid",
-     "--proxies http://u:[removed] [removed]@a.invalid,http://v:[removed] [removed]@b.invalid"),
-    ("-b user:S3cr 3tW0@relay.invalid:21", "-b user:[removed] [removed]@relay.invalid:21"),
-    ("-buser:S3cr 3tW0@relay.invalid", "-buser:[removed] [removed]@relay.invalid"),
-    # The part after the blank is the value of an option, and goes whole as that value does.
-    ("user:S3cr --script-args=pass=3tW0@x", "user:[removed] [removed]"),
-    # The part before the blank may hold an @ of its own, and so may each part after it.
-    ("user:S3@cr 3tW0@host.invalid", "user:[removed] [removed]@host.invalid"),
-    ("user:S3@cr x S3@cr 3tW0@host.invalid",
-     "user:[removed] [removed] [removed] [removed]@host.invalid"),
-    ("--proxies http://a.invalid,http://u:S3@cr 3t:W0@b.invalid",
-     "--proxies http://a.invalid,http://u:[removed] [removed]@b.invalid"),
-    ("--script-args pass=S3cr 3tW0@host.invalid",
-     "--script-args [removed] [removed]@host.invalid"),
-    ("--script-args=user=a,pass=S3cr x 3tW0@host.invalid 192.0.2.2",
-     "--script-args=[removed] [removed] [removed]@host.invalid 192.0.2.2"),
-])
-def test_each_part_of_a_password_typed_with_a_blank_is_taken_out(text, kept):
-    assert recorded(tuple(text.split())) == f"nmap {kept}"
+def test_a_password_typed_with_a_blank_and_no_quotes_is_kept_as_nmap_gets_it():
+    # Two words of a password read the same as two ordinary words, so neither is taken out.
+    args = ("user:S3cr", "3tW0@host.invalid")
+
+    assert recorded(args) == "nmap user:S3cr 3tW0@host.invalid"
+    assert taken(args) == ()
 
 
-@pytest.mark.parametrize("text, kept", [
-    ("--proxies http://u:S3cr3tW0@a.invalid:8 -sV user@host.invalid",
-     "--proxies http://u:[removed]@a.invalid:8 -sV user@host.invalid"),
-    ("--script-args pass=S3cr3tW0 -sV 192.0.2.2 user@host.invalid",
-     "--script-args [removed] -sV 192.0.2.2 user@host.invalid"),
-    ("--script-args=pass=S3cr3tW0 http://v:S3cr3tW0@host.invalid",
-     "--script-args=[removed] http://v:[removed]@host.invalid"),
+@pytest.mark.parametrize("text, kept, values", [
+    ("-Pn -sI zombie.invalid:113 --script smtp-open-relay "
+     "--script-args smtp-open-relay.from=tester@corp.invalid 192.0.2.5",
+     "-Pn -sI zombie.invalid:113 --script smtp-open-relay --script-args [removed] 192.0.2.5",
+     ("smtp-open-relay.from=tester@corp.invalid", "tester@corp.invalid")),
+    ("-sV --data-string probe:hello --script-args email=admin@corp.invalid 192.0.2.5",
+     "-sV --data-string probe:hello --script-args [removed] 192.0.2.5",
+     ("email=admin@corp.invalid", "admin@corp.invalid")),
+    ("-e eth0:1 -sV --script-args from=tester@corp.invalid 192.0.2.5",
+     "-e eth0:1 -sV --script-args [removed] 192.0.2.5",
+     ("from=tester@corp.invalid", "tester@corp.invalid")),
+    ("-sV host.invalid:8080 admin@other.invalid", "-sV host.invalid:8080 admin@other.invalid", ()),
+    ("--script-args a=b 192.0.2.1 u:S3cr3tW0@host.invalid",
+     "--script-args [removed] 192.0.2.1 u:[removed]@host.invalid", ("S3cr3tW0",)),
+    ("u:S3cr3tW0@a.invalid me@b.invalid", "u:[removed]@a.invalid me@b.invalid", ("S3cr3tW0",)),
 ])
-def test_a_password_ends_before_the_next_option_or_address(text, kept):
-    assert recorded(tuple(text.split())) == f"nmap {kept}"
+def test_no_typed_word_is_taken_out_for_what_another_word_holds(text, kept, values):
+    args = tuple(text.split())
+
+    assert recorded(args) == f"nmap {kept}"
+    assert taken(args) == values
 
 
 @pytest.mark.parametrize("words", [
@@ -267,14 +254,10 @@ def test_a_colon_of_another_kind_opens_no_password(words):
 
 
 @pytest.mark.parametrize("command, targets", [
-    ("-sV", f"user:{SECRET[:6]} {SECRET[6:]}@host.invalid"),
     ("-sV", f"http://me@mail.invalid:{SECRET}@host.invalid"),
-    ("-sV", f"user:{SECRET[:4]}@{SECRET[4:8]} {SECRET[8:]}@host.invalid"),
-    (f"--script-args pass={SECRET[:6]}", f"{SECRET[6:]}@host.invalid"),
-    (f"--proxies http://u:{SECRET[:6]} {SECRET[6:]}@proxy.invalid:8080", "192.0.2.1"),
+    (f"--proxies http://me@mail.invalid:{SECRET}@proxy.invalid:8080", "192.0.2.1"),
 ])
-def test_a_typed_password_with_a_blank_or_a_mail_name_is_kept_nowhere(
-        rig, caplog, command, targets):
+def test_the_password_of_a_mail_name_is_kept_nowhere(rig, caplog, command, targets):
     records, _scan_id = started_records(rig, caplog, command, targets)
 
     assert not {name: text for name, text in records.items() if exposed(text)}
