@@ -86,7 +86,9 @@ def radio(monkeypatch):
                           failures=0, released=True, on_end=lambda: None)
 
     class Capture:
-        def __init__(self, argv, env):
+        ran = True
+
+        def __init__(self, argv, env, *, own):
             rig.mode = "monitor"
             rig.channel = 11
 
@@ -291,7 +293,7 @@ def test_unconfirmed_process_exit_blocks_restoration(radio):
 
 
 def test_capture_never_borrowed_does_not_restore(radio, monkeypatch):
-    def failed(*args):
+    def failed(*args, own):
         raise OSError
 
     monkeypatch.setattr(deepscan.tool_process, "OwnedTree", failed)

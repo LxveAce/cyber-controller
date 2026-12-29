@@ -412,11 +412,15 @@ class OwnedTree:
     _once_gone: tuple = ()
     _going = threading.Lock()
 
-    def __init__(self, command: Command, env, *, split: bool = False) -> None:
+    def __init__(self, command: Command, env, *, split: bool = False,
+                 own: "Optional[Callable[[OwnedTree], None]]" = None) -> None:
+        """*own* is called with the tree before its process exists. Whoever takes the tree there
+        ends and closes it, also when this raises, and asks ``ran`` what was left behind."""
         # First of all, so that whoever started this tree finds it after an interrupt too.
         note, _work.note = getattr(_work, "note", None), None
-        if note is not None:
-            note(self)
+        takers = [take for take in (note, own) if take is not None]
+        for take in takers:
+            take(self)
         mark = _mark_of(command)
         if mark is not None:
             mark._spend()
@@ -443,7 +447,7 @@ class OwnedTree:
         except BaseException as error:
             # A tool the app could not hold is not left to run where it cannot be ended, also
             # when an interrupt came between its start and the hold.
-            if note is None:
+            if not takers:
                 try:
                     self.end()
                 finally:

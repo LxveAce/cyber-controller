@@ -1,7 +1,11 @@
 """Passive capture planning and failure cleanup."""
 
 from types import SimpleNamespace
+from unittest.mock import Mock
 
+import pytest
+
+from src.core import tool_process
 from src.core.hostradio import deepscan
 
 
@@ -63,7 +67,7 @@ def test_failed_capture_launch_leaves_adapter_unchanged(monkeypatch):
                 "\ttype managed\n\tchannel 6 (2437 MHz)")
         return SimpleNamespace(code=0, seen_gone=True, stdout=info)
 
-    def fail_tree(argv, env):
+    def fail_tree(argv, env, *, own):
         calls.append(argv)
         raise OSError("capture failed")
 
@@ -78,6 +82,96 @@ def test_failed_capture_launch_leaves_adapter_unchanged(monkeypatch):
     assert read == ["/bin/iw", "dev", "wlan1", "info"]
     assert launch[0] == "/bin/tshark"
     assert worker.stop.is_set()
+
+
+@pytest.fixture
+def launch(monkeypatch):
+    """Run a reader through the real process start, with a stand-in process and system."""
+    spare = adapter("wlan1", phy="phy1", mac="02:01:02:03:04:05", usb_id="1234:5678")
+    rig = SimpleNamespace(mode="managed", reads=[], writes=[], kills=[], exits=True,
+                          worker=deepscan._Listener(spare, []))
+    process = SimpleNamespace(pid=4321, stdout=Mock(), stderr=None, returncode=None)
+    process.poll = lambda: process.returncode
+
+    def ended(*args):
+        rig.kills.append(args)
+        if rig.exits:
+            process.returncode = -9
+
+    process.kill = ended
+
+    def killpg(pid, sign):
+        if sign == 0 and process.returncode is not None:
+            raise ProcessLookupError
+        if sign:
+            ended(pid, sign)
+
+    def capture(argv, *, whole):
+        if argv[3] == "set":
+            rig.writes.append(argv[4:])
+            rig.mode = argv[5]
+        else:
+            rig.reads.append(rig.mode)
+        info = f"ifindex 7\nwiphy 1\naddr {spare['mac']}\ntype {rig.mode}\nchannel 6\n"
+        return SimpleNamespace(code=0, seen_gone=True, stdout=info)
+
+    def run(system, started=lambda: None, **calls):
+        def popen(*args, **options):
+            started()
+            return process
+
+        monkeypatch.setattr(tool_process, "subprocess", SimpleNamespace(
+            Popen=popen, DEVNULL=-3, PIPE=-1, STDOUT=-2))
+        monkeypatch.setattr(tool_process, "os", SimpleNamespace(
+            name=system, killpg=killpg, set_blocking=Mock(side_effect=OSError("no pipe"))))
+        monkeypatch.setattr(tool_process, "signal", SimpleNamespace(SIGKILL=9))
+        for name, call in calls.items():
+            monkeypatch.setattr(tool_process, name, call, raising=False)
+        deepscan.DeepScan(SimpleNamespace())._run(rig.worker, "fake-reader", "fake-iw")
+        assert rig.worker.stop.is_set() and rig.worker.error == "OSError"
+        rig.closed = process.stdout.close.called
+
+    monkeypatch.setattr(deepscan, "_default_route", set)
+    monkeypatch.setattr(deepscan.recovery, "linux_link", lambda name: spare)
+    monkeypatch.setattr(deepscan.service, "_owners", deepscan.service.ReceiverOwner())
+    monkeypatch.setattr(tool_process, "capture", capture)
+    monkeypatch.setattr(tool_process, "GONE_WAIT", 0)
+    rig.run = run
+    rig.monitor = lambda: setattr(rig, "mode", "monitor")
+    return rig
+
+
+def test_a_reader_that_ran_and_was_not_seen_gone_keeps_its_adapter(launch):
+    launch.exits = False
+    launch.run("posix", started=launch.monitor)
+    worker = launch.worker
+    assert launch.kills and launch.closed
+    assert worker.uncertain and worker.restoration == "release_unconfirmed"
+    assert deepscan.service._owners.owner_of("phy1") == "deepscan"
+    assert launch.reads == ["managed"] and not launch.writes
+
+
+@pytest.mark.parametrize("changed", [True, False])
+def test_a_reader_that_ran_and_ended_has_its_adapter_checked(launch, changed):
+    launch.run("posix", started=launch.monitor if changed else lambda: None)
+    worker = launch.worker
+    assert launch.kills and launch.closed
+    assert launch.reads == (["managed", "monitor", "managed"] if changed else ["managed"] * 2)
+    assert launch.writes == ([["type", "managed"]] if changed else [])
+    assert not worker.uncertain and worker.restoration == "verified" and worker.check["verified"]
+    assert deepscan.service._owners.owner_of("phy1") is None
+
+
+@pytest.mark.parametrize("created", [True, False])
+def test_a_reader_that_never_ran_leaves_its_adapter_alone(launch, created):
+    launch.exits = False
+    launch.run("nt", started=Mock(side_effect=None if created else OSError("no program")),
+               _job_holding=Mock(side_effect=OSError("no job")))
+    worker = launch.worker
+    assert bool(launch.kills) is launch.closed is created
+    assert not worker.uncertain and worker.restoration == "idle" and worker.check is None
+    assert launch.reads == ["managed"] and not launch.writes
+    assert deepscan.service._owners.owner_of("phy1") is None
 
 
 def test_watch_names_include_personal_entries_and_maker_table():

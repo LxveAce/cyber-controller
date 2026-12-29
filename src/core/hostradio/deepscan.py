@@ -326,6 +326,9 @@ class _Listener:
             self.restore_reason = "Could not verify the USB adapter. Check it and refresh."
         self.restoration = "unresolved"
 
+    def own(self, tree) -> None:
+        self.tree = tree
+
     def end_capture(self) -> bool:
         try:
             try:
@@ -558,7 +561,7 @@ class DeepScan:
             if worker.stop.is_set():
                 return
             worker.tree = tool_process.OwnedTree(
-                tool_process.Command(argv, tool_process.Touch.COMPUTER), None)
+                tool_process.Command(argv, tool_process.Touch.COMPUTER), None, own=worker.own)
             worker.restoration = "borrowed"
             worker.ready.set()
             if iw and worker.steps:
@@ -624,7 +627,10 @@ class DeepScan:
             worker.ready.set()
             if hopper is not None:
                 hopper.join(timeout=5)
-            if worker.tree is None:
+            if worker.tree is None or not worker.tree.ran:
+                # Nothing touched the adapter, so it is given back as it was found.
+                if worker.tree is not None:
+                    worker.end_capture()
                 worker.release("idle")
             else:
                 if (not worker.end_capture() or hopper and hopper.is_alive()
