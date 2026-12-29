@@ -44,6 +44,7 @@ PROCESS = "src/core/tool_process.py"
 QFLIPPER = "src/core/qflipper_tool.py"
 REALTEK = "src/core/backends/rtl8720_backend.py"
 SD_BACKEND = "src/core/backends/sd_backend.py"
+SURVEY = "src/core/field/surveydb.py"
 TAILS = "src/core/tails.py"
 
 Place = tuple[str, str]
@@ -290,7 +291,14 @@ def naming_in(other: str, source: str, file: str, home: str, place: str,
     if other != file and "." not in place:
         return tuple(module_references(other, source, file, place, rare))
     sources = {file: home, other: source} if home else {other: source}
-    return tuple(ref for ref in references(sources, file, place) if ref.file == other)
+    found = tuple(ref for ref in references(sources, file, place) if ref.file == other)
+    if other == SURVEY and (file, place) == (ENGINE, "FlashEngine._writing"):
+        # Method names match on any object. Survey uses a lock with the same name.
+        lines = source.splitlines()
+        return tuple(ref for ref in found
+                     if ref.place not in {"Survey._transaction", "Survey.close"}
+                     or lines[ref.line - 1].strip() != "with self._writing:")
+    return found
 
 
 @lru_cache(maxsize=None)
@@ -473,6 +481,11 @@ FAILS = {
     "the engine's mark asked for in a new place": (
         added(NEW, "def go(engine):\n    return engine._writing()\n"),
         [("OLD_DOORS", NEW, ("go",), "FlashEngine._writing", 1, 0)]),
+    "the survey lock replaced by a request for the engine's mark": (
+        lambda sources: {SURVEY: sources[SURVEY].replace(
+            "with self._writing:", "with engine._writing():")},
+        [("OLD_DOORS", SURVEY, ("Survey._transaction",), "FlashEngine._writing", 1, 0),
+         ("OLD_DOORS", SURVEY, ("Survey.close",), "FlashEngine._writing", 1, 0)]),
     "a write of any arguments under the web's mark": (
         added(APP, "def go(work, argv, on_line):\n"
                    "    release, mark = work.reserve_write('a write', kind='a write', target='')\n"
