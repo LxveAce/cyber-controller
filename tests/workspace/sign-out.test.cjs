@@ -92,6 +92,9 @@ test("Sign out ends every tab, says so and links back to the same page", {timeou
   assert.equal(await again.getAttribute("href"), origin + WORK);
   await again.click();
   await page.waitForURL(origin + WORK);
+  // The first password after a sign-out is refused unread. When no request of the old page used
+  // that up, a person is asked twice. This browser answers once for each page it opens.
+  if (await page.getByText("Authentication required.", {exact: true}).count()) await page.reload();
   await button(page).waitFor();
 });
 
