@@ -6,6 +6,8 @@ import hashlib
 import zipfile
 from pathlib import Path
 
+import pytest
+
 from scripts import gen_frozen_resource_manifest
 from scripts import verify_distribution_resources as verify
 from src.core import resources
@@ -220,6 +222,17 @@ def _complete_wheel_members():
     for prefix, minimum in verify.MINIMUM_PREFIX_COUNTS.items():
         members.update(f"{prefix}fixture-{index}.data" for index in range(minimum))
     return members
+
+
+@pytest.mark.parametrize("name", ["HOWTO.md", "USER_GUIDE.md", "WORKSPACE_GUIDE.md", "RECON.md"])
+def test_wheel_requires_each_help_guide(tmp_path, name):
+    wheel = tmp_path / "without-guide.whl"
+    guide = f"share/cyber-controller/docs/{name}"
+    with zipfile.ZipFile(wheel, "w") as archive:
+        for member in _complete_wheel_members() - {guide}:
+            archive.writestr(member, b"fixture")
+
+    assert verify.missing_resources(wheel) == [f"missing resource: {guide}"]
 
 
 def test_wheel_verifier_requires_each_declared_resource(tmp_path):

@@ -112,7 +112,7 @@ def _build(copy: Path, wheel: Path, wrong: str) -> None:
                 member = name
                 if name in PACKS and wrong != "the packs got in":
                     continue
-            elif name.split("/")[0] in ("assets", "data") or name == "docs/HOWTO.md":
+            elif name in LISTED:
                 member = DATA + name
             else:
                 continue
@@ -335,7 +335,7 @@ def test_the_wheel_is_laid_out_as_an_install_lays_it_out_for_the_third_look(chec
 
     view = _files(work / "view")
     assert view == {name for name in COPIED - set(PACKS)
-                    if name.startswith(("src/", "assets/", "data/")) or name == "docs/HOWTO.md"}
+                    if name.startswith(("src/", "assets/", "data/", "docs/"))}
     assert (work / "view" / "assets" / "cc-logo.png").read_bytes() == (
         checkout / "assets" / "cc-logo.png").read_bytes()
 
@@ -518,14 +518,14 @@ def test_a_wheel_that_lost_its_package_is_told_in_a_screenful(checkout, tmp_path
 
 def test_a_file_the_app_looks_up_has_to_be_in_the_wheel_wherever_it_is(editable_checkout, tmp_path):
     """A resource lookup can lack a matching pyproject.toml entry."""
-    _write(editable_checkout, "docs/RECON.md")
-    _write(editable_checkout, "src/app.py", APP + 'GUIDE = resource_path("docs", "RECON.md")\n')
+    _write(editable_checkout, "docs/EXTRA.md")
+    _write(editable_checkout, "src/app.py", APP + 'GUIDE = resource_path("docs", "EXTRA.md")\n')
 
     report = run_check(editable_checkout, tmp_path)[0]
 
     assert report["failed_step"] == "holds" and report["problems"] == [
         "the wheel does not hold what the app needs:\n"
-        "docs/RECON.md is looked up by the app (src/app.py:6) and is not in the wheel: "
+        "docs/EXTRA.md is looked up by the app (src/app.py:6) and is not in the wheel: "
         "[tool.setuptools.data-files] in pyproject.toml does not take it"]
 
 
