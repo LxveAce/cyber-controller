@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const test = require("node:test");
 const vm = require("node:vm");
-const {FakeNode, all} = require("../fake_dom.cjs");
+const {FakeNode, all, button} = require("../fake_dom.cjs");
 
 const script = require.resolve("../../src/ui/web/workspace/pages/devices/firmware-jobs/wire-run.js");
 let mount;
@@ -27,15 +27,15 @@ class Element extends FakeNode {
   }
 }
 
-function jobs() {
+function jobs(overrides = {}) {
   const doc = {createElement: tag => new Element(doc, tag)};
   const host = doc.createElement("main");
   host.id = "document";
   const root = host.appendChild(doc.createElement("div"));
   const requests = {};
   const context = {documentId: "devices", revision: 1, connected: true, requests,
-    registry: {reason: () => ""}, live: {connected: () => true, watch: () => () => {}}};
-  mount(root, context);
+    registry: {reason: () => ""}, live: {connected: () => true, watch: () => () => {}}, ...overrides};
+  const panel = mount(root, context);
   const result = detail => host.fire("result", {detail});
   const field = label => all(root, node => node.getAttribute("aria-label") === label)[0];
   function choose(label, value) {
@@ -52,7 +52,9 @@ function jobs() {
   result({kind: "firmware-builds", profile: "Marauder", release: "v2.0.0",
     variants: [{name: "panel.bin"}]});
   choose("Build", "panel.bin");
-  return {choose, requests, result};
+  const click = name => button(root, name).listeners.click[0]();
+  const refresh = (documentId = context.documentId) => panel.update({...context, documentId, revision: 2});
+  return {choose, requests, result, click, field, refresh, panel};
 }
 
 test("menus get only the selected write source and keep the other choices for later", () => {
@@ -81,4 +83,78 @@ test("an update uses the selected build only while the build choice is visible",
   assert.equal(update().reading, "current");
   choose("Write", "build");
   assert.equal(update().variant, "panel.bin");
+});
+
+const started = {state: "done", result: {kind: "firmware-start", job: "backup",
+  port: "USB-A", work: "deadbeef"}};
+
+for (const [reply, notice] of [
+  [started, /Started backup on USB-A · job deadbeef/],
+  [{state: "unknown"}, /The job may have started/],
+  [{state: "refused"}, /Not started/]
+]) {
+  test("a refresh during review keeps the start reply when " + reply.state, async () => {
+    const answer = Promise.withResolvers();
+    const page = jobs({attempt: () => answer.promise});
+    const label = page.field("Backup label (optional)");
+    label.value = "Before update";
+    label.fire("input");
+    const review = page.click("Backup · WRITES");
+    page.refresh();
+    const duringReview = page.requests["firmware-jobs.backup"];
+    answer.resolve(reply);
+    await review;
+    assert.match(page.field("Firmware work").textContent, notice);
+    assert.equal(duringReview, undefined);
+    assert.equal(page.requests["firmware-jobs.backup"].label, reply === started ? "" : "Before update");
+  });
+}
+
+for (const when of ["before", "during"]) {
+  test("a refresh " + when + " review reloads boards without hiding the start receipt", async () => {
+    const answer = Promise.withResolvers();
+    const reads = [];
+    const page = jobs({attempt: () => answer.promise, invoke(id) { reads.push(id); return null; }});
+    if (when === "before") page.refresh();
+    const review = page.click("Backup · WRITES");
+    if (when === "during") page.refresh();
+    page.result({ports: [], observed_at: 1});
+    await Promise.resolve();
+    assert.deepEqual(reads, []);
+    answer.resolve(started);
+    await review;
+    assert.deepEqual(reads, ["firmware-jobs.look"]);
+    assert.match(page.field("Firmware work").textContent, /Started backup/);
+    assert.match(page.field("Boards and firmware").textContent, /could not be read/);
+  });
+}
+
+test("a superseded read cannot unlock a newer review", async () => {
+  const read = Promise.withResolvers();
+  const answer = Promise.withResolvers();
+  const page = jobs({invoke: () => read.promise, attempt: () => answer.promise});
+  const old = page.click("Detect chip");
+  page.refresh();
+  const review = page.click("Backup · WRITES");
+  read.resolve(null);
+  await old;
+  assert.equal(page.requests["firmware-jobs.backup"], undefined);
+  assert.match(page.field("Firmware work").textContent, /Waiting for the review/);
+  answer.resolve(started);
+  await review;
+  assert.match(page.field("Firmware work").textContent, /Started backup/);
+});
+
+test("a start reply cannot change a replacement document or an unmounted panel", async () => {
+  for (const leave of [page => page.refresh("other"), page => page.panel.unmount()]) {
+    const answer = Promise.withResolvers();
+    const page = jobs({attempt: () => answer.promise});
+    const notice = page.field("Firmware work");
+    const review = page.click("Backup · WRITES");
+    leave(page);
+    const before = notice.textContent;
+    answer.resolve(started);
+    await review;
+    assert.equal(notice.textContent, before);
+  }
 });

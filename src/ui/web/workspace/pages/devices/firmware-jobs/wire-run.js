@@ -66,6 +66,9 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
   const facts = add(body, "div", "", "fj-notice");
   facts.setAttribute("role", "status");
   facts.setAttribute("aria-label", "On the board");
+  const lookNotice = add(body, "div", "", "fj-notice");
+  lookNotice.setAttribute("role", "status");
+  lookNotice.setAttribute("aria-label", "Boards and firmware");
   const panel = add(body, "div", "", "fj-line");
   const identify = add(panel, "button", "Detect CYD panel · WRITES · ERASES", "ws-danger");
   identify.type = "button";
@@ -266,7 +269,7 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
       const reason = why(id);
       const hidden = !!control.closest("[hidden]");
       control.disabled = hidden || !!reason;
-      if (id === BACKUP && pending !== LOOK) label.disabled = !!reason;
+      if (id === BACKUP && pending?.id !== LOOK) label.disabled = !!reason;
       control.title = reason;
       if (control.disabled) delete context.requests[id];
       else context.requests[id] = id === LOOK ? {} : request(id);
@@ -334,7 +337,7 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
     fill(backup, detail.backups, item => [item.label, item.name, item.chip, item.flash_size, item.taken]
       .filter(Boolean).join(" · "), item => item.name, detail.backups ? "Choose a backup" :
       detail.backupsWhy);
-    if (detail.firmwareWhy) notice.textContent = detail.firmwareWhy;
+    lookNotice.textContent = detail.firmwareWhy || "";
   }
 
   function showBuilds(detail) {
@@ -361,12 +364,20 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
     if (option) option.textContent = boardText(item);
   }
 
+  function queueLook() {
+    const current = context;
+    queueMicrotask(() => {
+      if (current !== context) return;
+      if (pending?.writes) pending.reload = true;
+      else run(LOOK);
+    });
+  }
+
   function result({detail}) {
     if (waiting && Array.isArray(detail?.ports) && "observed_at" in detail) {
       // The job list has its reply. A read sent while it waited would have replaced it.
       waiting = false;
-      const current = context;
-      queueMicrotask(() => { if (current === context && !why(LOOK)) run(LOOK); });
+      queueLook();
       return;
     }
     if (detail?.kind === "firmware-start" && detail.job === "cyd-detect") started(detail, DETECT);
@@ -413,48 +424,51 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
   async function run(id) {
     const ask = context.requests[id];
     if (!ask || pending || life.signal.aborted) return;
-    const current = context;
-    pending = id;
+    const call = {id, writes: STARTS.includes(id)};
+    pending = call;
     controls();
-    const writes = STARTS.includes(id);
-    if (writes) notice.textContent = "Waiting for the review…";
+    if (call.writes) notice.textContent = "Waiting for the review…";
     let reply;
     try {
-      reply = writes ? await current.attempt(id, ask) : {state: "done", result: await current.invoke(id, ask)};
+      reply = call.writes ? await context.attempt(id, ask) :
+        {state: "done", result: await context.invoke(id, ask)};
+      if (pending !== call || life.signal.aborted) return;
     } finally {
-      if (current === context && !life.signal.aborted) pending = null;
+      if (pending === call) pending = null;
     }
-    if (current !== context || life.signal.aborted) return;
     if (id === DETECT) {
       if (reply.state === "refused") notice.textContent = reply.reason || "Not started.";
-    } else if (writes) {
+    } else if (call.writes) {
       if (reply.state === "done" && reply.result?.kind === "firmware-start") started(reply.result, id);
       else if (reply.state === "unknown") {
         notice.textContent = "The outcome is unknown. The job may have started. Check the job " +
           "list and the log before trying again.";
       } else notice.textContent = "Not started.";
     } else if (!reply.result) {
-      notice.textContent = id === LOOK ? "Boards and firmware could not be read." : "Not read.";
+      if (id === LOOK) lookNotice.textContent = "Boards and firmware could not be read.";
+      else notice.textContent = "Not read.";
     }
     controls();
+    if (call.reload && !waiting) run(LOOK);
   }
 
   function update(next) {
     // The same document keeps what was read and chosen; the next Look drops boards that left.
     const same = next.documentId === context.documentId;
     context = next;
-    pending = null;
+    if (!same || !pending?.writes) pending = null;
     if (!same) {
       label.value = "";
       choices = builds = null;
       readings = new Map();
+      lookNotice.textContent = "";
       notice.textContent = "";
       for (const select of [board, firmware, build, file, backup]) select.replaceChildren();
     }
     controls();
     // The job list beside this panel reads first: a newer read replaces one still unanswered.
     waiting = !context.registry.reason(REFRESH, context) && context.connected;
-    if (!waiting && !why(LOOK)) queueMicrotask(() => { if (context === next) run(LOOK); });
+    if (!waiting) queueLook();
   }
 
   label.addEventListener("input", controls, options);
@@ -463,7 +477,7 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
     select.addEventListener("change", controls, options);
   }
   board.addEventListener("change", () => {
-    if (pending === DETECT) context.emit("cancelConfirmation");
+    if (pending?.id === DETECT) context.emit("cancelConfirmation");
   }, options);
   firmware.addEventListener("change", () => {
     forgetBuilds();
@@ -489,7 +503,7 @@ WorkspaceRoutes.registerExtension("firmware-jobs", "wire-run", (root, initial) =
   const unwatch = context.live.watch(() => {
     if (connected === context.live.connected()) return;
     connected = context.live.connected();
-    if (!connected && pending === DETECT) context.emit("cancelConfirmation");
+    if (!connected && pending?.id === DETECT) context.emit("cancelConfirmation");
     controls();
   });
   reload.addEventListener("click", () => run(LOOK), options);
