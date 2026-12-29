@@ -333,7 +333,12 @@ def test_preview_only_monitoring_pages_use_their_installed_legacy_view():
         app.config["WORKSPACE_ENABLED"] = True
         client, _ = sign_in(app)
         boot = bootstrap(client)[1]
-        for page in ("sensing", "followers", "history", "incidents"):
+        for page in (
+            "sensing",
+            "followers",
+            "history",
+            "incidents",
+        ):
             assert page not in boot["disconnected"]
             assert page in boot["legacyPages"]
         assert "calculator" not in boot["legacyPages"]

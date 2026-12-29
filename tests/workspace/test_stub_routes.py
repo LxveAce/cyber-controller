@@ -16,10 +16,17 @@ def test_preview_pages_have_a_destination_or_an_explicit_unbuilt_state():
         client, _ = sign_in(app)
         boot = bootstrap(client)[1]
         expected = {
-            "history": "device", "sensing": "ruview", "followers": "hunt", "incidents": "hunt",
-            "graph": "hunt", "survey": "scanners",
-            "recovery": "crack", "targets": "hunt", "rules": "device",
-            "macros": "operate", "missions": None,
+            "history": "device",
+            "sensing": "ruview",
+            "followers": "hunt",
+            "incidents": "hunt",
+            "graph": "hunt",
+            "survey": "scanners",
+            "recovery": "crack",
+            "targets": "hunt",
+            "rules": "device",
+            "macros": "operate",
+            "missions": None,
         }
         assert boot["legacyPages"] == expected
         assert not expected.keys() & set(boot["disconnected"])
