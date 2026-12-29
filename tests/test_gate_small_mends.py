@@ -370,16 +370,17 @@ def test_the_mark_of_a_wipe_is_put_over_a_gate_file_that_cannot_be_read(home, re
 
 @pytest.fixture
 def unreadable(home):
-    """The gate file as a broken permission leaves it: this account may replace it and not read
-    it."""
-    def deny():
+    """The gate file, or the one named, as a broken permission leaves it: this account may
+    replace it and not read it."""
+    def deny(path=None):
+        path = path or home.gate_file
         if sys.platform == "win32":
-            subprocess.run(["icacls", str(home.gate_file), "/deny", "*S-1-1-0:(RD)"], check=True,
+            subprocess.run(["icacls", str(path), "/deny", "*S-1-1-0:(RD)"], check=True,
                            capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
         else:
-            home.gate_file.chmod(0)
+            path.chmod(0)
         try:
-            home.gate_file.read_bytes()
+            path.read_bytes()
         except PermissionError:
             return
         pytest.skip("this account reads a file whatever its permissions say")
@@ -395,7 +396,7 @@ def clear_gate(monkeypatch, *typed) -> int:
 
 
 def test_a_person_clears_a_gate_that_cannot_be_read_and_has_no_vault(
-        home, unreadable, short_wait, monkeypatch):
+        home, unreadable, short_wait, monkeypatch, capsys, caplog):
     pk.set_admin_password("p0")
     assert not vault.exists()
     unreadable()
@@ -403,6 +404,9 @@ def test_a_person_clears_a_gate_that_cannot_be_read_and_has_no_vault(
     assert clear_gate(monkeypatch) == 0
 
     assert pk.config_state() == "unconfigured"
+    printed = capsys.readouterr()
+    assert "could not be read" in caplog.text
+    assert "not changed" not in caplog.text + printed.out + printed.err
 
 
 def test_a_person_clears_a_gate_that_cannot_be_read_with_what_opens_the_vault(
@@ -576,6 +580,26 @@ def test_a_web_count_that_stays_held_is_not_written_over(
 PASS = "test-pass-123"
 
 
+def test_a_web_count_closed_to_the_account_starts_from_nothing(
+        web_locked, unreadable, short_wait):
+    unreadable(web_locked)
+
+    assert web_lockout.take_attempt(STRANGER)["locked"] is False
+
+    assert [count["failed_attempts"] for count in kept(web_locked)["counts"].values()] == [1]
+
+
+@pytest.mark.parametrize("short_of", [errno.EMFILE, errno.ENFILE, errno.ENOMEM])
+def test_a_web_lock_outlasts_a_shortage_that_passes(web_locked, reads, short_of):
+    before = web_locked.read_bytes()
+    reads(WEB, 1, error=lambda: OSError(short_of, os.strerror(short_of)))
+
+    with pytest.raises(file_lock.NotRead):
+        web_lockout.take_attempt(STRANGER)
+
+    assert web_locked.read_bytes() == before and web_lockout.status(STRANGER)["locked"]
+
+
 @pytest.fixture
 def web(home, monkeypatch):
     monkeypatch.setenv("CC_WEB_USER", "admin")
@@ -620,6 +644,15 @@ def test_a_web_sign_in_is_told_to_try_again_while_its_count_stays_held(
     holder.let_go()
     assert path.read_bytes() == before
     assert sign_in(web)[1].status_code == 302
+
+
+@pytest.mark.parametrize("password, answer", [(PASS, 302), ("wrong", 401)])
+def test_a_web_sign_in_is_judged_when_its_count_is_closed_to_the_account(
+        home, web, unreadable, short_wait, password, answer):
+    web_lockout.take_attempt("127.0.0.1")
+    unreadable(home.state / WEB)
+
+    assert sign_in(web, password)[1].status_code == answer
 
 
 @on_windows

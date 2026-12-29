@@ -211,8 +211,7 @@ def _read_config(*, to_change: bool = False) -> tuple[str, dict]:
         return "ok", _admit_config(parse_bounded_json(read_when_free(path)))
     except (OSError, ValueError) as why:
         if to_change and isinstance(why, OSError):
-            log.warning("The access gate's settings could not be read, so they are not "
-                        "changed: %s", why)
+            log.warning("The access gate's settings could not be read: %s", why)
             raise NotRead(path, why) from why
         # Not the unconfigured default: that would turn a gate the owner set into no gate.
         if (str(path), str(why)) not in _SAID_CORRUPT:

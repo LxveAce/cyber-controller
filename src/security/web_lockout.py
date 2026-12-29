@@ -19,6 +19,7 @@ and a right password gives it back. Tested after the check, sign-ins sent togeth
 from __future__ import annotations
 
 import contextlib
+import errno
 import ipaddress
 import json
 import logging
@@ -30,7 +31,13 @@ from pathlib import Path
 
 from src.security import physical_key as pk
 from src.security.encrypted_storage import parse_bounded_json
-from src.security.file_lock import NotRead, NotReplaced, read_when_free, replace_when_free
+from src.security.file_lock import (
+    NotRead,
+    NotReplaced,
+    is_in_use,
+    read_when_free,
+    replace_when_free,
+)
 from src.security.win_acl import owner_only, secure_dir
 
 log = logging.getLogger(__name__)
@@ -86,8 +93,9 @@ def _count(kept: object) -> dict | None:
 
 def _read() -> tuple[dict[str, dict], list[str]]:
     """The counts by slot and the addresses that signed in last, newest first. Both empty when
-    there is no file, or one that is not what this app writes. NotRead when the file is there and
-    could not be read: an empty table written over it would end a guesser's lock."""
+    there is no file, one that cannot be read, or one that is not what this app writes. NotRead
+    when another program holds the file or the system is short of handles or memory: that passes,
+    and an empty table written over the file would end a guesser's lock."""
     path = _path()
     try:
         if path.stat().st_size > _MAX_BYTES:
@@ -97,6 +105,11 @@ def _read() -> tuple[dict[str, dict], list[str]]:
         return {}, []
     except OSError as why:
         log.warning("The web sign-in count could not be read: %s", why)
+        short = why.errno in (errno.EMFILE, errno.ENFILE, errno.ENOMEM)
+        if not short and not is_in_use(path, why):
+            # Closed to this account or failing on the disk: waiting cures neither, and whoever
+            # closed it could have deleted it.
+            return {}, []
         raise NotRead(path, why) from why
     if type(kept) is not dict:
         return {}, []
@@ -172,8 +185,8 @@ def status(address: str) -> dict:
 def take_attempt(address: str) -> dict:
     """Count a sign-in from *address* before its password is checked, unless its count is
     locked. Returns the status the sign-in met: ``locked`` true when it is refused and nothing
-    was counted, false when its attempt was counted. NotRead or NotReplaced when the count could
-    not be read or written: the password is then not to be judged."""
+    was counted, false when its attempt was counted. NotRead when the count could not be read for
+    now, NotReplaced when it could not be written: the password is then not to be judged."""
     with _LOCK:
         table, known = _read()
         slot = _slot(address, known)
