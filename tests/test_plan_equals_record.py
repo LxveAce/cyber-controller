@@ -29,6 +29,7 @@ from src.core.firmware import registry
 from src.core.firmware.backend import NoOptions, Planned, Program
 from src.core.firmware.backends import drive, esptool, uf2
 from src.core.firmware.outcome import Refused
+from src.core.firmware.pipeline import Result
 from src.core.firmware.plan import (
     BoardRead,
     Build,
@@ -46,7 +47,6 @@ from src.core.firmware.plan import (
     dry_run,
     resolve,
 )
-from src.core.firmware.pipeline import Result
 from src.core.firmware.request import (
     Backup,
     Confirm,
@@ -392,6 +392,8 @@ def test_a_flash_that_is_refused_reads_nothing_on_a_board_that_tells_no_size(why
                       for size in (4, None))
     assert isinstance(sized, Refused) and sized.why != "no flash size"
     assert isinstance(unsized, Refused) and not _work_in(unsized)
+    if why.startswith("no tool"):
+        assert sized.why == unsized.why == "no tool"
     if why in AFTER_THE_SIZE and not backup:
         assert unsized == Refused(flash_engine._NO_SIZE_FOR_A_FULL_FLASH, "no flash size",
                                   try_mode="app", chip="esp32")
