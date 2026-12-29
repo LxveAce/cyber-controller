@@ -344,6 +344,71 @@ test("choose a board and a build, read the board, and start a reviewed flash tha
   assert.deepEqual(errors, []);
 });
 
+test("a second board starts from the same form while the first job still runs", async t => {
+  const {app, page, posts, errors, board} = await jobs(t);
+  const firmware = page.getByRole("combobox", {name: "Firmware", exact: true});
+  const build = page.getByLabel("Build", {exact: true});
+  const profile = "ESP32 Marauder";
+  const variant = "esp32_marauder_v1_22_0_old_hardware.bin";
+  const flash = page.getByRole("button", {name: /^Flash build/});
+  const dialog = page.getByRole("dialog");
+  const confirm = dialog.getByRole("button", {name: "Confirm"});
+  const notice = page.getByRole("status", {name: "Firmware work"});
+
+  await board.selectOption("USB-A");
+  await firmware.selectOption(profile);
+  await page.getByRole("button", {name: "Look up builds"}).click();
+  await build.locator("option", {hasText: "Old hardware"}).waitFor({state: "attached"});
+  await build.selectOption(variant);
+  await flash.click();
+  await dialog.waitFor();
+  assert.match(await dialog.textContent(), /Board: USB-A/);
+  await confirm.click();
+  const startedA = /^Started flash on USB-A · job ([0-9a-f]{8})\./;
+  await notice.filter({hasText: startedA}).waitFor();
+  const first = startedA.exec(await notice.textContent())[1];
+
+  await board.selectOption("USB-B");
+  assert.equal(await firmware.inputValue(), profile);
+  assert.equal(await build.inputValue(), variant);
+  assert.equal(await flash.isEnabled(), true);
+  assert.equal(await flash.getAttribute("title"), "");
+  await flash.click();
+  await dialog.waitFor();
+  const review = await dialog.textContent();
+  assert.match(review, /Board: USB-B/);
+  assert.doesNotMatch(review, /USB-A/);
+  await confirm.click();
+  const startedB = /^Started flash on USB-B · job ([0-9a-f]{8})\./;
+  await notice.filter({hasText: startedB}).waitFor();
+  const second = startedB.exec(await notice.textContent())[1];
+  assert.notEqual(second, first);
+
+  const calls = posts.filter(post => post.event.id === "firmware-jobs.flashBuild");
+  assert.deepEqual(calls.map(post => post.status), [428, 200, 428, 200]);
+  assert.equal(calls[1].reply.result.work, first);
+  assert.equal(calls[3].reply.result.work, second);
+  assert.equal(calls[1].event.request.port, "USB-A");
+  assert.deepEqual(calls[3].event.request, {...calls[1].event.request, port: "USB-B"});
+
+  const table = page.getByRole("table", {name: "Port review"});
+  await table.getByRole("row", {name: /^USB-B\b.*\bBusy flash\b/}).waitFor();
+  assert.ok(await table.getByRole("row", {name: /^USB-A\b.*\bBusy flash\b/}).isVisible());
+  const asked = await app.request({asked: true});
+  assert.deepEqual(asked.map(call => call.slice(0, 4)), [
+    ["flash", "USB-A", profile, variant], ["flash", "USB-B", profile, variant]
+  ]);
+  assert.equal(await page.getByLabel("Job ID", {exact: true}).inputValue(), second);
+  assert.equal(await page.getByLabel("Job port").inputValue(), "USB-B");
+  assert.ok(await page.getByRole("button", {name: /Request safe stop/}).isEnabled());
+
+  const link = page.getByRole("link", {name: "Existing pages", exact: true});
+  assert.ok(await link.isVisible());
+  assert.equal(await link.getAttribute("href"), "/reform?workspace=legacy");
+  await app.request({release: true});
+  assert.deepEqual(errors, []);
+});
+
 test("a board reload keeps the cursor in the backup label", async t => {
   const {page, board} = await jobs(t);
   await board.selectOption("USB-A");

@@ -39,7 +39,9 @@ From a terminal, `cyber-controller --list-backups` lists the default folder. Pas
 5. Press Flash and read Flash output. Setup preparation for Dead Man's Switch makes a host bundle only. It does not flash the board or add protection to an ordinary flash.
 6. Leave the board connected. Request safe stop can take time. Interrupting a write can leave a board unable to boot. Check the final result before retrying the same build. If the tool cannot confirm whether it wrote, inspect the board first. Even Flashed and verified does not confirm a successful boot.
 
-For several boards, use Add selected port and firmware for each job, review the Firmware queue and press Flash queue. Jobs run one at a time.
+For several boards in the workspace, open Devices > Firmware > Jobs. Choose a board and a build and press Flash build, then choose the next board and press Flash build again. The firmware and build stay chosen. Each board has its own review. Boards on different ports are written at the same time, and each has its own job in the job list. Nothing makes one board wait for another, so start the next one only when you mean both to be written at once.
+
+To review several boards together, open Existing pages, then Device → Firmware. In the Firmware queue, press Add selected port and firmware for each job. Review the queue and press Flash queue.
 
 ### Use a local file or a kept download
 
