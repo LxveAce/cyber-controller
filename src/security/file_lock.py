@@ -140,9 +140,7 @@ def _unlock(fh) -> None:
         fh.close()
 
 
-def _take(lock_path: Path):
-    """The lock file, open and locked now, or OSError."""
-    secure_dir(lock_path.parent)
+def _open_locked(lock_path: Path):
     fh = open(lock_path, "a+b")
     try:
         _lock(fh, wait=False)
@@ -152,14 +150,22 @@ def _take(lock_path: Path):
     return fh
 
 
+def _take(lock_path: Path):
+    """The lock file, open and locked now, or OSError."""
+    secure_dir(lock_path.parent)
+    return _open_locked(lock_path)
+
+
 def hold(lock_path: Path):
     """The lock file, open and locked now, for an owner that keeps it longer than one body.
 
-    OSError where another holder has it or it cannot be locked. Only a lock file that could not
-    be opened gives the error a file name.
+    Its folder is the caller's to make and protect, and is not made here: one that went away with
+    its drive must not come back empty in the same place. OSError where another holder has the
+    lock or it cannot be locked. Only a lock file that could not be opened gives the error a file
+    name.
     """
     try:
-        return _take(lock_path)
+        return _open_locked(lock_path)
     except ImportError as exc:
         raise OSError("this system has no file locks") from exc
 

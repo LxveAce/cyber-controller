@@ -62,6 +62,12 @@ def test_a_lock_file_that_cannot_be_opened_is_named_in_the_error(lock_path):
     assert refused.value.filename == str(lock_path)
 
 
+def test_a_folder_that_is_not_there_is_not_made_for_a_kept_lock(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        hold(tmp_path / "away" / "survey" / "owner.lock")
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_a_system_without_file_locks_is_an_os_error(lock_path, monkeypatch):
     def none(*_args, **_kwargs):
         raise ImportError("no such module")
