@@ -657,7 +657,7 @@ def test_every_recorded_row_has_one_place():
 JUDGED = [row for row in recorded() if row.place != "no tool"]
 
 #: Each flag that is another one than in the record, by its ending, as it was and as it is.
-#: "wrote" stands for the "started" of an erase.
+#: "wrote" stands for the "started" of an erase. A row named with its job goes before its ending.
 DIFFERENT: dict[str, dict[str, tuple]] = {
     # The run was cut short and no line told of a write. That none came shows nothing.
     "silent": {"wrote": (False, None)},
@@ -669,9 +669,11 @@ DIFFERENT: dict[str, dict[str, tuple]] = {
     # A line told of a write.
     "ended-0-not-gone": {"wrote": (None, True)},
     "ended-2-writing-not-gone": {"wrote": (None, True)},
-    # A bad code shows no write.
-    "ended-2": {"wrote": (True, None)},
-    "raises": {"wrote": (True, None)},
+    # A bad code shows no write, and that no line told of one shows nothing. The record says of
+    # every erase that failed that it was started.
+    "ended-2": {"wrote": (False, None)},
+    "erase/ended-2": {"wrote": (True, None)},
+    "erase/raises": {"wrote": (True, None)},
     # The read ended well. That its file is no backup is found after it.
     "short-file": {"ok": (False, True)},
     "record-not-written": {"ok": (False, True)},
@@ -689,7 +691,8 @@ def flags(row: Row) -> dict[str, tuple]:
 
 @pytest.mark.parametrize("row", JUDGED, ids=lambda row: f"{row.job}/{row.ending}")
 def test_a_recorded_run_reads_as_it_did_but_for_the_listed_flags(row):
-    listed = {key: values for key, values in DIFFERENT.get(row.ending, {}).items()
+    differs = DIFFERENT.get(f"{row.job}/{row.ending}", DIFFERENT.get(row.ending, {}))
+    listed = {key: values for key, values in differs.items()
               if key in row.gave or (key == "wrote" and "started" in row.gave)}
 
     assert flags(row) == listed
@@ -699,10 +702,10 @@ def test_a_recorded_run_reads_as_it_did_but_for_the_listed_flags(row):
 def test_so_many_rows_have_another_flag():
     found = Counter((key, *values) for row in JUDGED for key, values in flags(row).items())
 
-    assert found == {("wrote", False, None): 12, ("wrote", None, True): 8,
-                     ("wrote", True, None): 8, ("stopped", "silent", "output held"): 18,
+    assert found == {("wrote", False, None): 15, ("wrote", None, True): 8,
+                     ("wrote", True, None): 2, ("stopped", "silent", "output held"): 18,
                      ("ok", False, True): 2}
-    assert sum(1 for row in JUDGED if row.place != "after the read" and flags(row)) == 42
+    assert sum(1 for row in JUDGED if row.place != "after the read" and flags(row)) == 39
 
 
 @pytest.mark.parametrize("row", [row for row in JUDGED if row.ending.startswith("output-held")],
