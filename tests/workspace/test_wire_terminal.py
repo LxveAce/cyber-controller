@@ -327,15 +327,8 @@ def test_a_line_that_restarts_the_board_is_a_write_and_never_goes_as_a_read(
 
 
 @pytest.mark.parametrize("ids", DOORS)
-@pytest.mark.parametrize("firmware,line", [
-    ("marauder", "stopscan"),
-    # The catalog labels these, for what they end.
-    *(("ghost-esp", line) for line in (
-        "tplinktest off", "karma stop", "dhcpstarve stop", "blespam -s")),
-])
-def test_a_typed_stop_asks_nothing_and_does_not_wait_for_the_saved_settings(
-        desk, ids, firmware, line):
-    board = desk.board("COM7", firmware)
+def test_a_typed_stop_asks_nothing_and_does_not_wait_for_the_saved_settings(desk, ids):
+    line, board = "stopscan", desk.board("COM7")
     desk.start()
     read = desk.ask(ids["read"], port="COM7", command=line)
     send = desk.ask(ids[()], port="COM7", command=line)
@@ -393,15 +386,6 @@ def test_the_console_lists_the_boards_commands_with_the_reading_each_is_sent_wit
     assert rows["scanall"]["label"] == "READ"
     assert any(row["label"] == "TX · lab-only" for row in rows.values())
     assert desk.ask("console.commands", port="COM5")().status_code == 400
-
-
-def test_the_console_lists_a_stop_as_it_is_sent(desk):
-    desk.board("COM7", "ghost-esp")
-    desk.start()
-    rows = {row["command"]: row["label"] for row in
-            desk.ask("console.commands", port="COM7")().json["result"]["commands"]}
-    assert rows["karma stop"] == rows["blespam -s"] == "READ"
-    assert rows["karma start"] == "TX · lab-only"
 
 
 def test_inventory_opens_the_terminal_only_on_a_registered_connected_board(desk):

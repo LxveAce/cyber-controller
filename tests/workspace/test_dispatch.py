@@ -271,8 +271,8 @@ def test_no_stop_waits_for_the_saved_settings(tmp_path):
              if item["dangerClass"] == ["STOP"]}
     assert len(stops) > 20 and {item["confirmation"] for item in stops.values()} == {"none"}
     values = {"string": "example", "integer": 1, "boolean": False, "boolean?": False}
-    # The app's own handlers and its own services, idle: a stop that reads the settings on its way
-    # is found here, whatever it stops.
+    # The way to every stop's handler, and each handler as far as its first refusal on idle
+    # services, reads no settings.
     with (patch.object(OfflineField, "service", FieldContext.service), factory() as app,
           patch("subprocess.Popen", side_effect=OSError("No process in this test."))):
         app.config["WORKSPACE_ENABLED"] = True

@@ -37,7 +37,7 @@ def bind(services):
             name = info.name
             if not name.strip():
                 continue
-            level = (qualifiers(safety.typed_danger(name, device))
+            level = (qualifiers(safety.device_danger(name, device))
                      or ("change" if safety.board_change(name, device) else ()))
             rows.append({"command": name, "category": info.category or "",
                          "description": info.description or "", "args": info.args or "",
