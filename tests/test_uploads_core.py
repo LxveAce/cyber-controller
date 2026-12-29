@@ -5,8 +5,10 @@ import gzip
 import hashlib
 import hmac
 import json
+import math
 import threading
 import time
+from contextvars import ContextVar
 
 import pytest
 
@@ -391,15 +393,119 @@ def test_a_reader_of_the_settings_does_not_put_an_offer_off(tmp_path):
     assert queue.wait_idle(5)
 
 
+class Writer:
+    """A write of the settings that takes the lock when told and holds it until let go."""
+
+    def __init__(self):
+        self.held, self.let_go = threading.Event(), threading.Event()
+        self.thread = threading.Thread(target=self._hold)
+
+    def _hold(self):
+        with app_settings._WRITE_LOCK:
+            self.held.set()
+            self.let_go.wait(30)
+
+    def start(self):
+        self.thread.start()
+        assert self.held.wait(10)
+
+    def end(self):
+        self.let_go.set()
+        if self.thread.ident:
+            self.thread.join()
+
+
+@pytest.mark.parametrize("read", [1, 2, 3])
+def test_a_write_that_begins_during_an_offer_does_not_hold_it_up(tmp_path, monkeypatch, read):
+    view, writer, reads = settings(auto_upload=True), Writer(), []
+    look = keys._look
+
+    def begins(service):
+        reads.append(service)
+        if len(reads) == read:
+            writer.start()
+        return look(service)
+
+    queue = queue_for(tmp_path, Service((200, {"success": True, "ok": True})), load=view)
+    monkeypatch.setattr(keys, "_look", begins)
+    answers = []
+    offer = threading.Thread(target=lambda: answers.append(queue.offer([survey(tmp_path)])))
+    offer.start()
+    try:
+        offer.join(10)
+        assert len(reads) == read and answers and answers[0]["said"] == Q.LATER
+    finally:
+        writer.end()
+        offer.join()
+    for _ in range(500):
+        if "mode" in answers[0]:
+            break
+        time.sleep(0.02)
+    assert answers[0]["said"] == "Queued 1 file for WiGLE and WDG Wars."
+    assert queue.wait_idle(5)
+
+
+def test_a_settings_write_costs_a_stop_half_a_second(tmp_path):
+    def load():
+        with app_settings._WRITE_LOCK:
+            return {}
+
+    queue, best = queue_for(tmp_path, Service(), load=load), math.inf
+    for _ in range(4):
+        writer = Writer()
+        writer.start()
+        try:
+            began = time.monotonic()
+            assert queue.offer([])["said"] == Q.LATER
+            best = min(best, time.monotonic() - began)
+        finally:
+            writer.end()
+    # The best of four, so that a busy machine does not decide.
+    assert 0.4 < best < 1
+
+
+def test_an_offer_with_much_to_prepare_is_waited_for_when_no_write_is_in_the_way(tmp_path):
+    queue = queue_for(tmp_path, Service((200, {"success": True, "ok": True})),
+                      load=settings(auto_upload=True))
+
+    def files():
+        time.sleep(1.2)
+        yield survey(tmp_path)
+
+    assert queue.offer(files())["said"] == "Queued 1 file for WiGLE and WDG Wars."
+    assert queue.wait_idle(5)
+
+    def broken():
+        raise OSError("private place")
+        yield
+
+    with pytest.raises(OSError, match="private place"):
+        queue.offer(broken())
+
+
+def test_the_audit_entry_of_an_offer_knows_who_asked(tmp_path):
+    asker, entries = ContextVar("asker", default="nobody"), []
+    queue = queue_for(tmp_path, Service((200, {"success": True, "ok": True})),
+                      load=settings(auto_upload=True),
+                      audit=lambda action, **details: entries.append((action, asker.get())))
+    asker.set("operator")
+    queue.offer([survey(tmp_path)])
+    assert ("uploads_auto_queue", "operator") in entries
+    assert queue.wait_idle(5)
+
+
 def test_what_goes_wrong_in_an_offer_made_later_is_said(tmp_path, monkeypatch):
     queue = queue_for(tmp_path, Service(), load=settings(auto_upload=True))
     monkeypatch.setattr(keys, "free", lambda: False)
+    answered = threading.Event()
 
     def files():
+        assert answered.wait(10)
         raise OSError("private place")
         yield
 
     answer = queue.offer(files())
+    answered.set()
     for _ in range(500):
         if "error" in answer:
             break

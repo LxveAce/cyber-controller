@@ -11,6 +11,8 @@ import logging
 import threading
 import time
 from collections.abc import Callable, Mapping
+from concurrent.futures import Future, wait
+from contextvars import copy_context
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -57,6 +59,8 @@ KEPT_HERE = "Saved on this computer. Nothing was queued."
 STOPPED_FIRST = "STOP ALL came first. Nothing was queued."
 LATER = "The settings are in use. If uploads are on, the files are queued once they are free."
 UNREADY = "Upload preparation failed."
+#: Seconds a stop waits before it asks whether somebody else holds the settings.
+PATIENCE = 0.5
 
 
 #: The admission for a drive that ends without uploading. No queue takes it, so the drive is
@@ -68,6 +72,15 @@ def automatic(view) -> bool:
     """Whether a person let ended drives upload on their own. Only a plain yes counts."""
     section = view.get("uploads") if isinstance(view, Mapping) else None
     return isinstance(section, Mapping) and section.get("auto_upload") is True
+
+
+def _afterwards(offer: Future) -> dict:
+    """What an offer came to that nobody waited for."""
+    failure = offer.exception()
+    if failure is None:
+        return {"said": KEPT_HERE} | offer.result()
+    log.error("Queuing the files of an ended drive raised %s", type(failure).__name__)
+    return {"said": UNREADY, "error": UNREADY}
 
 
 def listed(labels) -> str:
@@ -262,23 +275,29 @@ class UploadQueue:
         *asked_at* is what :meth:`admit` gave when the work that finished the files was asked
         for. When STOP ALL came since, nothing is queued. Without it, the offer is admitted now.
 
-        A drive ends inside this call, so it waits half a second at most for a settings write.
-        While one goes on, the answer says so, and it is filled in once the files were queued."""
+        A drive ends inside this call, and the switch and the keys are read many times under the
+        settings lock. So another thread makes the offer, and a write of the settings costs the
+        caller half a second, whenever it begins. The answer then says that the files come later,
+        and is filled in when they did."""
         if asked_at is None:
             asked_at = self.admit()
-        if keys.free():
-            return self._offer(files, imported, asked_at)
-        answer = {"queued": 0, "skipped": [], "said": self._held(asked_at) or LATER}
+        offer = Future()
 
-        def later():
+        def make():
             try:
-                answer.update({"said": KEPT_HERE} | self._offer(files, imported, asked_at))
-            except Exception as exc:  # noqa: BLE001 - nobody is left to catch it
-                log.error("Queuing the files of an ended drive raised %s", type(exc).__name__)
-                answer.update(said=UNREADY, error=UNREADY)
+                offer.set_result(self._offer(files, imported, asked_at))
+            except BaseException as failure:  # noqa: BLE001 - raised again for who waits
+                offer.set_exception(failure)
 
-        threading.Thread(target=later, name="upload-offer", daemon=True).start()
-        return answer
+        # The audit entry names the request that asked.
+        threading.Thread(target=copy_context().run, args=(make,), name="upload-offer",
+                         daemon=True).start()
+        while not wait([offer], PATIENCE).done:
+            if not keys.free():
+                answer = {"queued": 0, "skipped": [], "said": self._held(asked_at) or LATER}
+                offer.add_done_callback(lambda made: answer.update(_afterwards(made)))
+                return answer
+        return offer.result()
 
     def _offer(self, files, imported: bool, asked_at: int) -> dict:
         on = automatic(self._settings())

@@ -270,13 +270,17 @@ def test_only_an_operator_who_asks_for_the_upload_sends(uploading, tmp_path, mon
     }.get(case, "Saved on this computer. Nothing was queued.")
 
 
+@pytest.mark.parametrize("begins", ["before the stop", "as the switch is read"])
 @pytest.mark.parametrize("command", ["drive.finish", "drive.finishUpload", "drive.halt"])
-def test_a_stop_is_answered_while_the_settings_are_written(uploading, tmp_path, command):
+def test_a_stop_is_answered_while_the_settings_are_written(uploading, tmp_path, command, begins):
     send, field, ingestor, _ = uploading
     record = start(send)
     observe(ingestor)
 
     def load():
+        if begins != "before the stop" and not writer.ident:
+            writer.start()
+            assert held.wait(10)
         with settings._WRITE_LOCK:
             return AUTOMATIC()
 
@@ -298,9 +302,10 @@ def test_a_stop_is_answered_while_the_settings_are_written(uploading, tmp_path, 
     writer = threading.Thread(target=writing)
     asks = threading.Thread(target=lambda: replies.append(
         send(command, {} if command == "drive.halt" else {"record": record})))
-    writer.start()
     try:
-        assert held.wait(10)
+        if begins == "before the stop":
+            writer.start()
+            assert held.wait(10)
         asks.start()
         asks.join(10)
         assert replies and replies[0].status_code == 200
@@ -308,7 +313,8 @@ def test_a_stop_is_answered_while_the_settings_are_written(uploading, tmp_path, 
         assert field.service("drive_store").load(record).state == "stopped"
     finally:
         let_go.set()
-        writer.join()
+        if writer.ident:
+            writer.join()
         asks.join()
     uploads = command == "drive.finishUpload"
     if uploads:

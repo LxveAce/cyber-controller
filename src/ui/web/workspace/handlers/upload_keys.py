@@ -54,6 +54,9 @@ COPY = "A copy is still in the settings file, which could not be written."
 DIFFERS = ("The settings file still holds a different {} key, not encrypted and not used. Move the "
            "key to remove it.")
 SET_ASIDE = " A damaged settings file the app once set aside may still hold a key."
+WHERE_ASIDE = ("A damaged settings file the app once set aside may still hold a key, not encrypted. It "
+               "lies beside the settings file and its name begins with settings.unreadable. Delete "
+               "it there once you have what you need from it.")
 
 
 @dataclass(frozen=True)
@@ -104,6 +107,7 @@ class UploadKeys:
     wdgwars: Annotated[KeyStatus, Shown(label=LABELS["wdgwars"])]
     wardrift: Annotated[KeyStatus, Shown(label=LABELS["wardrift"])]
     automatic: Annotated[Choice, Shown(label="Upload on its own")]
+    notes: Annotated[list[str], Shown(label="", empty="")]
 
 
 # Older editors also write these keys. Compare under the store's lock and only
@@ -164,13 +168,17 @@ def _checked(call, request):
     return subject
 
 
+def _aside() -> str:
+    found = any(paths.file("settings").parent.glob("settings.unreadable-*.json"))
+    return SET_ASIDE if found else ""
+
+
 def _review(call, request):
     with settings._WRITE_LOCK:
         facts = dict(_checked(call, request).facts)
     act = facts["act"]
     label = LABELS[request.service]
-    aside = (SET_ASIDE if any(paths.file("settings").parent.glob("settings.unreadable-*.json"))
-             else "")
+    aside = _aside()
     if act == "forget":
         return (f"Forget the saved {label} key on this computer. You will have to enter it "
                 f"again. It stays valid at {label} until you revoke it there. Files waiting "
@@ -194,7 +202,7 @@ def _review(call, request):
                  if facts["automatic"] == "on" else "")
     return (f"{first} {GOES[facts['place']]} It is not tested now. Files already waiting for a "
             f"valid {label} key can go out with it, at the next upload or at once if one is "
-            f"running.{automatic}")
+            f"running.{automatic}{aside}")
 
 
 def _change(call, request: Save | Forget | Move) -> str:
@@ -214,9 +222,9 @@ def _change(call, request: Save | Forget | Move) -> str:
             raise Uncertain() from None
         _observe(service)
         if found.also_in_file:
-            return f"Saved. {COPY}"
+            return f"Saved. {COPY}{_aside()}"
         if keys.home() != "file" or settings.last_change_written():
-            return "Saved."
+            return f"Saved.{_aside()}"
         return NOT_WRITTEN
 
 
@@ -377,4 +385,5 @@ def read(call, request: Empty) -> UploadKeys:
     takers = _takers(call)
     with settings._WRITE_LOCK:
         return UploadKeys(**{service: _status(service) for service in SERVICES},
-                          automatic=_automatic(takers))
+                          automatic=_automatic(takers),
+                          notes=[WHERE_ASIDE] if _aside() else [])

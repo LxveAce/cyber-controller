@@ -153,9 +153,8 @@ def _guard() -> Place:
 
 
 def free() -> bool:
-    """Whether a key can be read within half a second. Every reader of the settings holds their
-    lock for a moment; a writer can hold it for as long as its file takes."""
-    if not settings._WRITE_LOCK.acquire(timeout=0.5):
+    """Whether nobody holds the settings now, so that a key can be read without a wait."""
+    if not settings._WRITE_LOCK.acquire(blocking=False):
         return False
     settings._WRITE_LOCK.release()
     return True

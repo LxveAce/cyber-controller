@@ -194,8 +194,11 @@ def find(call, request: Device) -> Found:
         notes.append("1 line that names this address could not be read." if past.damaged_rows == 1
                      else f"{past.damaged_rows} lines that name this address could not be read.")
     older = None
-    later = next((id for id, why in past.unread if why == "not reached"), None)
-    if later in drives:
+    left = [id for id, why in past.unread if why == "not reached"]
+    later = next((id for id in left if id in drives), None)
+    if left and later is None:
+        notes.append("The saved drives changed. Search again.")
+    elif left:
         notes.append("Older drives were not reached. Search older drives to go on.")
         older = find.offer(kind=request.kind, address=address, older=later,
                            label="Search older drives")

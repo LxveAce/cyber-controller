@@ -72,7 +72,7 @@ def keys(tmp_path):
 def rows(bench):
     reply = bench.send(READ)
     assert reply.state == "done"
-    assert set(reply.result) == {*SERVICES, "automatic"}
+    assert set(reply.result) == {*SERVICES, "automatic", "notes"}
     return [reply.result[name] for name in SERVICES]
 
 
@@ -489,6 +489,38 @@ def test_every_other_state_of_a_key_is_said(locked, monkeypatch):
         assert row["save"] is row["forget"] is row["move"] is None
     answer = bench.send(SAVE, service="wigle", key=NEW)
     assert answer.code == "unavailable" and answer.reason.startswith("Locked.")
+
+
+def test_a_damaged_settings_file_that_may_hold_a_key_is_named(locked, tmp_path):
+    bench, _, _, _, _ = locked
+    aside = "A damaged settings file the app once set aside may still hold a key."
+    assert bench.send(READ).result["notes"] == []
+    assert aside not in bench.send(SAVE, confirm=False, service="wigle", key=NEW).review
+    (tmp_path / "settings.json").write_text('{"uploads":{"wigle_token":"' + OLD + '"}')
+    assert bench.send(READ).result["notes"] == [
+        "A damaged settings file the app once set aside may still hold a key, not encrypted. It "
+        "lies beside the settings file and its name begins with settings.unreadable. Delete "
+        "it there once you have what you need from it."]
+    saved = bench.send(SAVE, service="wigle", key=NEW)
+    assert aside in saved.review and saved.result == f"Saved. {aside}"
+    assert store.kept("wigle") == store.Held("set", "locked")
+    assert traces(tmp_path, OLD) == [path.name for path in tmp_path.glob("settings.unreadable-*")]
+    replaced = bench.send(SAVE, service="wigle", key=OTHER)
+    assert aside in replaced.review and replaced.result == f"Saved. {aside}"
+    assert bench.send(FORGET, service="wigle").result == f"Saved. {aside}"
+
+
+def test_a_file_damaged_while_a_key_is_saved_is_named_in_the_answer(locked, tmp_path, monkeypatch):
+    bench, _, _, _, _ = locked
+    put = store._put
+
+    def damaged(*args):
+        put(*args)
+        (tmp_path / "settings.json").write_text('{"uploads":{"wigle_token":"' + OLD + '"}')
+
+    monkeypatch.setattr(store, "_put", damaged)
+    assert bench.send(SAVE, service="wigle", key=NEW).result == (
+        "Saved. A damaged settings file the app once set aside may still hold a key.")
 
 
 def test_a_held_storage_lock_refuses_at_once(locked):

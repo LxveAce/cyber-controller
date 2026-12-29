@@ -157,6 +157,32 @@ def test_a_drive_removed_before_the_next_press_ends_the_search_in_words(desk, mo
     assert (answer.code, answer.reason) == ("stale", "The saved drives changed. Search again.")
 
 
+@pytest.mark.parametrize("gone", [(1,), (1, 2)])
+def test_a_drive_removed_during_the_search_does_not_hide_the_older_ones(desk, monkeypatch, gone):
+    names = [add(desk, f"Drive {start}", start, [ble(HOME, start + 1)])
+             for start in (300, 200, 100)]
+    switch_on(desk)
+    whole = device_past.history
+
+    def meanwhile(*args, **how):
+        past = whole(*args, rows=1, **how)
+        for at in gone:
+            desk.store.delete(names[at], confirm=True)
+        monkeypatch.setattr(device_past, "history", whole)
+        return past
+
+    monkeypatch.setattr(device_past, "history", meanwhile)
+    first = search(desk)
+    assert len(first["heard"]) == 1
+    if len(gone) == 2:
+        assert first["older"] is None
+        assert first["notes"][-1] == "The saved drives changed. Search again."
+        return
+    assert first["notes"][-1] == "Older drives were not reached. Search older drives to go on."
+    rest = desk.bench.send(first["older"]).result
+    assert [row["drive"] for row in rest["heard"]] == [f"Drive 100 ({names[2]})"]
+
+
 @pytest.mark.parametrize("rows, shown, said", [(500, 500, False), (501, 500, True)])
 def test_the_newest_500_are_shown_and_a_cut_is_named(desk, rows, shown, said):
     add(desk, "Long", 100, [ble(HOME, 9000)] + [ble(HOME, 101 + n) for n in range(rows - 1)])
