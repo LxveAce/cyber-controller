@@ -174,7 +174,7 @@ def test_panel_report_lock_conflict_keeps_the_firmware_warning(pages, monkeypatc
 
     monkeypatch.setattr(serial.Serial, "open", refuse)
     pages[1].detect_cyd = lambda port, **options: _read_report(port)
-    warning = ("Another program holds the port. The firmware state is unknown. "
+    warning = ("Another program holds the port. Firmware state is unknown. "
                "Check the board before retrying.")
     events = check_pages(pages, "/api/board/cyd", {"port": PORT, "confirm": True},
                          "cyd_progress", [warning])

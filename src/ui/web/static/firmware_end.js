@@ -46,6 +46,7 @@
     "Backup failed.", "Nothing was written.", "Nothing was erased.", "Panel identified.",
     "Probe reported no CYD display.", "Panel identification is inconclusive. Choose the panel manually.",
     "Port busy. Detection did not start.", "Detection failed. The firmware state is unknown; check the board before retrying.",
+    "Another program holds the port. Firmware state is unknown. Check the board before retrying.",
   ];
   const constants = new Map(publicWords.map(line => [line, line]));
 

@@ -79,7 +79,7 @@ from src.core.macro_catalog import MacroCatalog, MacroInvalid, MacroLocked, Macr
 from src.core.nodes_controller import AlreadyAttachedError, NodesController
 from src.core.redaction import Known
 from src.core.resources import resource_path
-from src.core.serial_handler import WithheldLine, WriteDisposition
+from src.core.serial_handler import PortInUse, WithheldLine, WriteDisposition
 from src.core.storage import paths
 from src.core.target_freshness import summarize_freshness
 from src.models.device import Device
@@ -1086,8 +1086,10 @@ def create_app(
         try:
             baud = int(app_settings.load_settings().get("serial", {}).get("default_baud", 115200))
             device_manager.open_connection(port, baud=baud, owner="web")
-        except Exception:
-            device_manager.set_arrival_note(port, "Connection on arrival failed. Connect manually to try again.")
+        except Exception as error:
+            reason = (PortInUse.message if isinstance(error, PortInUse) else
+                      "Connection on arrival failed. Connect manually to try again.")
+            device_manager.set_arrival_note(port, reason)
             if audit is not None:
                 try:
                     audit.record("device_connect_failed", {"port": port, "on_arrival": True})
@@ -3426,6 +3428,8 @@ def create_app(
             _, already_owned = device_manager.connection_ownership(port, "web")
             device_manager.open_connection(port, baud=serial_baud, owner="web")
             device_manager.set_arrival_note(port, "")
+        except PortInUse:
+            return jsonify({"error": PortInUse.message}), 400
         except Exception:  # noqa: BLE001 — surface a clean 400; the OS/serial error text is logged, not leaked
             log.exception("web connect failed on %s", port)
             return jsonify({"error": f"Could not open a connection on {port}"}), 400

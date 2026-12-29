@@ -225,6 +225,7 @@ WorkspaceRoutes.registerExtension("firmware", "wire-jobs", (root, initial) => {
     const message = CCFirmwareEnd("cyd-detect", data, "monitor").text;
     let report = "Panel identification is inconclusive.";
     if (data.busy === true || message.startsWith("Port busy.")) report = "Port busy. Detection did not start.";
+    else if (message.startsWith("Another program holds the port.")) report = "Another program holds the port.";
     else if (data.success === false || message.startsWith("Detection failed.")) report = "Detection failed.";
     else if (data.status === "cyd" && variant) report = "Panel identified. " + variant + ".";
     else if (data.status === "not_cyd") report = "Probe reported no CYD display.";

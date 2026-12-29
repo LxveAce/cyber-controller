@@ -5,12 +5,12 @@ from __future__ import annotations
 import sys
 
 from src.config import settings as app_settings
-from src.core.action_resolver import FailedWrite, failed_write
 from src.core import safety
+from src.core.action_resolver import FailedWrite, failed_write
 from src.core.command_secrets import without_secrets
 from src.core.device_manager import FLIPPER_LINE_LOW, Origin, PortGated
 from src.core.redaction import Known, redact
-from src.core.serial_handler import WithheldLine
+from src.core.serial_handler import PortInUse, WithheldLine
 
 
 def run(device_manager, flash_engine) -> int:
@@ -92,6 +92,9 @@ def run(device_manager, flash_engine) -> int:
                 try:
                     baud = int(app_settings.load_settings().get("serial", {}).get("default_baud", 115200))
                     opened = device_manager.open_connection(port, baud=baud, owner="terminal")
+                except PortInUse:
+                    print(PortInUse.message, file=sys.stderr)
+                    continue
                 except Exception:
                     print("Could not open that port.", file=sys.stderr)
                     continue

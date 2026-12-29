@@ -162,12 +162,16 @@ def _read_report(port: str, secs: float = 6.0) -> str:
     """Reset the board and read its serial output until two report blocks land or the timeout."""
     import serial
 
+    from src.core.serial_handler import open_exclusively
+
     try:
         tool_process.check_port()
     except tool_process.PortChanged as error:
         # The probe may already have been written before this read.
         raise RuntimeError("Board changed before the panel report") from error
-    sp = serial.Serial(port, 115200, timeout=0.3)
+    sp = serial.Serial(baudrate=115200, timeout=0.3)
+    sp.port = port
+    open_exclusively(sp)
     try:
         sp.reset_input_buffer()
         try:  # pulse reset so setup() re-runs and reprints even if we connected late

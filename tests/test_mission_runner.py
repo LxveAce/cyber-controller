@@ -9,7 +9,7 @@ from dataclasses import asdict
 import pytest
 
 from src.core import safety
-from src.core.device_manager import SendRefused
+from src.core.device_manager import ConnectionBinding, SendRefused
 from src.core.mission_planner import MissionContext, plan_mission
 from src.core.mission_runner import (
     MissionRefused,
@@ -302,12 +302,11 @@ class _FakeDM:
         self._conns = conns
         self.origins: list = []
 
-    def get_connection(self, port: str):
-        return self._conns.get(port)
-
-    def send_text(self, port: str, command: str, *, origin) -> None:
+    def send_text(self, port: str, command: str, *, origin, bound: ConnectionBinding) -> bool:
+        assert bound.conn is self._conns[port]
         self.origins.append(origin)
-        self._conns[port].write(command)
+        bound.conn.write(command)
+        return True
 
 
 def test_device_manager_sender_sends_a_step_of_the_mission_a_person_ran():
@@ -315,28 +314,31 @@ def test_device_manager_sender_sends_a_step_of_the_mission_a_person_ran():
 
     conn = _FakeConn()
     manager = _FakeDM({"COM3": conn})
-    send = device_manager_sender(manager)
+    send = device_manager_sender(manager, {"COM3": ConnectionBinding(conn, None, 0)})
     send("COM3", "scan")
     assert conn.writes == ["scan"]
     assert manager.origins == [Origin.STEP]
 
 
 def test_device_manager_sender_refuses_a_port_without_connection():
-    send = device_manager_sender(_FakeDM({}))
+    send = device_manager_sender(_FakeDM({}), {})
     with pytest.raises(SendRefused) as refused:
         send("COM3", "scan")
-    assert str(refused.value) == "No open connection to COM3. Nothing was sent."
+    assert str(refused.value) == (
+        "No connection to COM3 was opened and checked for this mission. Nothing was sent.")
 
 
 def test_a_step_to_a_port_without_connection_failed_and_sent_nothing():
     manager = _FakeDM({})
     mission = _mission(MissionStep("COM3", "scan"), MissionStep("COM3", "list"))
 
-    run = MissionRunner(device_manager_sender(manager), classify=lambda _c: "",
+    run = MissionRunner(device_manager_sender(manager, {}), classify=lambda _c: "",
                         sleep=lambda _s: None).run(plan_mission(mission))
 
     assert [r.status for r in run.results] == [StepStatus.FAILED, StepStatus.NOT_RUN]
-    assert run.results[0].detail == "SendRefused: No open connection to COM3. Nothing was sent."
+    assert run.results[0].detail == (
+        "SendRefused: No connection to COM3 was opened and checked for this mission. "
+        "Nothing was sent.")
     assert manager.origins == []
 
 

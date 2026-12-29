@@ -31,10 +31,14 @@ from src.core import backup as flash_backups
 from src.core import firmware_files, flash_backends, flash_core, flash_engine, safety
 from src.core.backends import sd_backend
 from src.core.cyd_detect import VARIANT_LABELS
+from src.core.serial_handler import PortInUse
 from src.ui.web.gate_api import asked_here, refusals, sent
 
 #: Destructive requests need explicit confirmation.
 CONFIRM = "confirm"
+PANEL_PORT_HELD = (
+    "Another program holds the port. Firmware state is unknown. Check the board before retrying."
+)
 
 
 @dataclass(frozen=True)
@@ -327,6 +331,10 @@ def register(app, *, engine, emit: Callable[[str, dict], None], requires_auth, r
             except flash_engine._PortBusy:
                 emit("cyd_progress", {**which, "done": True, "status": "unknown",
                                       "message": "Port busy. Detection did not start."})
+                return
+            except PortInUse:
+                emit("cyd_progress", {**which, "done": True, "status": "unknown",
+                                      "message": PANEL_PORT_HELD})
                 return
             except Exception:
                 emit("cyd_progress", {**which, "done": True, "status": "unknown",

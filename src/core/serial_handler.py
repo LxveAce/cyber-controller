@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import codecs
 import dis
+import errno
 import functools
 import logging
 import math
@@ -45,6 +46,21 @@ class WithheldLine:
 # remain finite while later callers churn the connection behind that observer.
 _MAX_PENDING_STATE_NOTIFICATIONS = 64
 _NO_WRITE_RESULT = object()
+
+
+class PortInUse(serial.SerialException):
+    message = "Another program holds the port. Close it there and try again."
+
+
+def open_exclusively(handle: serial.Serial) -> None:
+    # POSIX locks are advisory. Both the connection and the panel reader must request one.
+    handle.exclusive = True
+    try:
+        handle.open()
+    except serial.SerialException as error:
+        if error.errno in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EBUSY):
+            raise PortInUse(error.errno, PortInUse.message) from error
+        raise
 
 
 class ConnectionState(Enum):
@@ -1087,7 +1103,7 @@ class SerialConnection:
             dtr = self.dtr
             candidate_serial.dtr = dtr
             candidate_serial.rts = False
-            candidate_serial.open()
+            open_exclusively(candidate_serial)
             # Keep the opened candidate local until the lifecycle still owns CONNECTING. A
             # concurrent disconnect may cancel a blocked OS open; publishing only here prevents
             # the resumed open from becoming an unreachable exclusive COM handle.

@@ -170,7 +170,10 @@ def test_a_mission_step_to_a_flipper_says_whether_its_line_was_low(bench, marked
         bench.dm.set_firmware("COM4", "flipper", forced=True)
     mission = Mission(name="m", devices=["COM4"], steps=[MissionStep("COM4", "device_info")])
 
-    run = run_mission(mission, send=device_manager_sender(bench.dm), sleep=lambda _s: None)
+    bound = bench.dm.bind("COM4")
+    assert bound is not None
+    send = device_manager_sender(bench.dm, {"COM4": bound})
+    run = run_mission(mission, send=send, sleep=lambda _s: None)
 
     assert [(result.status.value, result.detail) for result in run.results] == [
         ("sent", "" if marked else FLIPPER_LINE_LOW.format(port="COM4"))]

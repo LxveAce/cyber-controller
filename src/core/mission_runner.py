@@ -40,6 +40,7 @@ from src.core.mission_planner import (
     PlannedStep,
     plan_mission,
 )
+from src.core.serial_handler import PortInUse
 from src.models.mission import Mission, StepCondition
 from src.protocols import resolve_protocol_name
 
@@ -97,7 +98,6 @@ NOT_KNOWN = "The app cannot tell whether this reached {port}: {error}. Nothing a
 STOPPED_SENDING = ("The mission was stopped while this line was being sent. The app cannot tell "
                    "whether it reached {port}.")
 STOPPED_BEFORE = "The mission was stopped before this step was sent."
-#: What the sender made with bindings says of a port it was given none for.
 NOT_BOUND = "No connection to {port} was opened and checked for this mission. Nothing was sent."
 
 #: What ``--execute`` says of a port of the mission it cannot send to. Nothing goes to any board.
@@ -354,39 +354,21 @@ class MissionRunner:
 
 
 def device_manager_sender(device_manager,
-                          bindings: Mapping[str, ConnectionBinding] | None = None) -> BoardSender:
-    """Build a :class:`BoardSender` that writes over the device manager's open serial
-    connections and waits there for a board's answer (``DeviceManager.wait_for_answer``): a gate
-    that answers a line with its prompt then gets no second one.
+                          bindings: Mapping[str, ConnectionBinding]) -> BoardSender:
+    """Send and wait only on the connections checked for this mission.
 
-    Raises ``SendRefused`` for a port with no open connection, before anything is written, so the
-    runner records it as a failed step rather than silently dropping the command. A command that
-    went while the board's command line was not open gives ``device_manager.FLIPPER_LINE_LOW``.
-
-    With *bindings*, the connection each port was opened and checked on, a line goes, and its
-    answer is waited for, only on that connection. A port with none is refused.
+    A port without a binding raises ``SendRefused`` before any write. Waiting for the reply
+    lets a board's gate prompt stop the next line.
     """
-    no_connection = "No open connection to {port}. Nothing was sent."
-
     def _bound(port: str) -> ConnectionBinding:
-        if bindings is None:
-            bound = device_manager.bind(port)
-            if bound is None:
-                raise SendRefused(no_connection.format(port=port))
-            return bound
-        if port not in bindings:
+        bound = bindings.get(port)
+        if bound is None:
             raise SendRefused(NOT_BOUND.format(port=port))
-        return bindings[port]
+        return bound
 
     def _send(port: str, command: str) -> str:
         # A mission runs because a person started it: each line is a step of their run.
-        if bindings is None:
-            if device_manager.get_connection(port) is None:
-                raise SendRefused(no_connection.format(port=port))
-            went = device_manager.send_text(port, command, origin=Origin.STEP)
-        else:
-            went = device_manager.send_text(port, command, origin=Origin.STEP,
-                                            bound=_bound(port))
+        went = device_manager.send_text(port, command, origin=Origin.STEP, bound=_bound(port))
         return "" if went else FLIPPER_LINE_LOW.format(port=port)
 
     def _wait(port: str) -> None:
@@ -494,6 +476,8 @@ def _open_ports(dm: DeviceManager, ports: list[str], baud: int,
         begun.append(port)
         try:
             dm.open_connection(port, baud)
+        except PortInUse:
+            why = f"{port} could not be opened. {PortInUse.message}"
         except Exception as error:  # noqa: BLE001 - the system's reason is told as it is
             why = NOT_OPENED.format(port=port, error=str(error).rstrip("."))
         else:
@@ -532,9 +516,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--execute", action="store_true",
                         help="Open the port of each step that will run, at the saved serial "
                              "baud, and send. Nothing is sent unless every one of them opens and "
-                             "shows no Dead Man's Switch prompt. Close the port in the app first. "
-                             "On Linux and macOS this command cannot tell whether another "
-                             "program, a flash among them, is using the port.")
+                             "shows no Dead Man's Switch prompt. Close the port in the app first.")
     args = parser.parse_args(argv)
 
     with open(args.mission_file, encoding="utf-8") as fh:

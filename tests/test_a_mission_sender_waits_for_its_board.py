@@ -38,9 +38,6 @@ class DelayedGate:
     def listen(self, _port):
         return PortState.UNKNOWN
 
-    def get_connection(self, port):
-        return object()
-
     def bind(self, port):
         return f"bound {port}"
 
@@ -48,7 +45,7 @@ class DelayedGate:
         self.calls.append(("wait", bound))
         self.gated = True
 
-    def send_text(self, port, command, *, origin, bound=None):
+    def send_text(self, port, command, *, origin, bound):
         self.calls.append(("send", port, bound))
         if self.gated:
             raise PortGated(port)
@@ -64,9 +61,9 @@ def _gated_second(run: mr.MissionRun) -> None:
     assert run.results[1].detail.startswith("PortGated: PORT1 is waiting at its Dead Man's Switch")
 
 
-@pytest.mark.parametrize("bindings", [{"PORT1": "bound PORT1"}, None], ids=["bound", "unbound"])
-def test_run_mission_through_the_sender_waits_for_the_board_s_answer(bindings):
+def test_run_mission_through_the_sender_waits_for_the_board_s_answer():
     dm = DelayedGate()
+    bindings = {"PORT1": dm.bind("PORT1")}
 
     run = mr.run_mission(TWO_LINES, send=mr.device_manager_sender(dm, bindings),
                          classify=lambda _c: "", sleep=lambda _s: None)

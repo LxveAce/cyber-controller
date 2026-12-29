@@ -118,7 +118,7 @@ def test_broadcast_literals_are_public_only_as_whole_sentences():
             "Panel identified.", "Probe reported no CYD display.",
             "Panel identification is inconclusive. Choose the panel manually.",
             "Port busy. Detection did not start.",
-            "Another program holds the port. The firmware state is unknown. "
+            "Another program holds the port. Firmware state is unknown. "
             "Check the board before retrying.",
             "Detection failed. The firmware state is unknown; check the board before retrying.",
         ]),

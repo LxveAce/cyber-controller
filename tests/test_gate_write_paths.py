@@ -89,8 +89,10 @@ def identify(ws, **_):  # noqa: F811
 
 
 def a_mission_step(ws, **_):  # noqa: F811
+    bound = ws.dm.bind("COM7")
+    assert bound is not None
     with pytest.raises(SendRefused) as refused:
-        device_manager_sender(ws.dm)("COM7", "status")
+        device_manager_sender(ws.dm, {"COM7": bound})("COM7", "status")
     return str(refused.value)
 
 
