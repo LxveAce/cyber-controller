@@ -119,12 +119,13 @@
   overflow-anchor: none;
 }
 
-/* The choice of target shares the first line, so that it takes no height from the output. */
+/* The choice of target shares the first line, so that it takes no height from the output. Each
+   line sets its own least height, and an auto row would hold a wrapped line to it. */
 .dock-pane:not([hidden]):has(> .dock-targets) {
   display: grid;
   grid-template:
-    [targets head] auto [tools] auto [status] auto
-    [output] minmax(var(--ws-raw-line), 1fr) [line] auto / auto minmax(0, 1fr);
+    [targets head] max-content [tools] max-content [status] max-content
+    [output] minmax(var(--ws-raw-line), 1fr) [line] max-content / auto minmax(0, 1fr);
   column-gap: var(--ws-gap-md);
 }
 .dock-targets { grid-area: targets / 1; display: flex; align-items: center; gap: var(--ws-gap-sm); }
@@ -137,8 +138,8 @@
 @media (max-width: 640px) {
   .dock-pane:not([hidden]):has(> .dock-targets) {
     grid-template:
-      [targets] auto [head] auto [tools] auto [status] auto
-      [output] minmax(var(--ws-raw-line), 1fr) [line] auto / minmax(0, 1fr);
+      [targets] max-content [head] max-content [tools] max-content [status] max-content
+      [output] minmax(var(--ws-raw-line), 1fr) [line] max-content / minmax(0, 1fr);
   }
   .dock-target > .dock-line:first-child { grid-area: head / 1; }
 }
