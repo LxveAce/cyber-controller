@@ -7,6 +7,7 @@ WorkspaceRoutes.registerExtension("drive", "wire-drive-live", (root, context) =>
   const requests = context.requests;
   let recording = "";
   let stoppedRecord = "";
+  let said = "";
   let cursor = 0;
   let missed = 0;
   let timer;
@@ -159,7 +160,8 @@ WorkspaceRoutes.registerExtension("drive", "wire-drive-live", (root, context) =>
     const last = recording || stoppedRecord;
     stoppedRecord = "";
     recording = data.record;
-    stop.hidden = !recording || data.auto;
+    stop.hidden = !recording;
+    stop.textContent = data.auto ? "Stop, save and upload" : "Stop and save";
     halt.hidden = !recording || !data.auto;
     inputs.hidden = !!recording;
     inputs.disabled = starting;
@@ -183,6 +185,7 @@ WorkspaceRoutes.registerExtension("drive", "wire-drive-live", (root, context) =>
       return;
     }
     saved.hidden = true;
+    said = "";
     requests["drive.finish"] = {record: recording};
     delete requests["drive.begin"];
     const counts = data.counts;
@@ -198,7 +201,7 @@ WorkspaceRoutes.registerExtension("drive", "wire-drive-live", (root, context) =>
 
   function result({detail}) {
     if (!detail?.kind?.startsWith("drive")) return;
-    notice.textContent = "";
+    notice.textContent = said;
     switch (detail.kind) {
       case "driveCheck": showCheck(detail); break;
       case "driveStatus": showStatus(detail); break;
@@ -213,6 +216,7 @@ WorkspaceRoutes.registerExtension("drive", "wire-drive-live", (root, context) =>
         stoppedRecord = recording;
         recording = "";
         clearSources();
+        notice.textContent = said = detail.said || "";
         status.textContent = "Drive stopped.";
         poll(0);
         break;

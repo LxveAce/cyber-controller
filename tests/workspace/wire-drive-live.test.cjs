@@ -108,6 +108,33 @@ test("Drive checks the board, follows the recorder and opens the saved report", 
   assert.deepEqual(errors, []);
 });
 
+test("with the switch on, Drive names the services and says what an ended drive queued", async t => {
+  const {page, tell, invokes, errors} = await require("./panel-page.cjs").open(t, {
+    path: "/work/capture/drive", server: "tests.workspace.test_wire_drive_live"});
+  assert.equal(await tell("automatic"), true);
+  const stop = page.getByRole("button", {name: "Stop, save and upload", exact: true});
+  const halt = page.getByRole("button", {name: "End drive locally", exact: true});
+  for (const end of [stop, halt]) {
+    await page.reload();
+    await page.getByText(/USB-A is ready/).waitFor();
+    await page.getByRole("button", {name: /^Start drive/}).click();
+    const review = page.locator("dialog[open]");
+    await review.getByText(/sends its finished files to WiGLE and Wardrift/).waitFor();
+    await review.getByText("Confirm", {exact: true}).click();
+    await stop.waitFor();
+    assert.ok(await halt.isVisible());
+    assert.equal(await page.getByRole("button", {name: "Stop and save", exact: true}).count(), 0);
+    await end.click();
+    await page.getByText(/1 saved row/).waitFor();
+    await page.getByText(/USB-A is ready/).waitFor();
+    const said = page.getByText("Queued 1 file for WiGLE and Wardrift.", {exact: true});
+    assert.equal(await said.count(), end === stop ? 1 : 0);
+  }
+  const ended = invokes.filter(entry => ["drive.finish", "drive.halt"].includes(entry.id));
+  assert.deepEqual(ended.map(entry => entry.id), ["drive.finish", "drive.halt"]);
+  assert.deepEqual(errors, []);
+});
+
 test("the drive monitor updates stored counts during confirmation", async t => {
   await require("./workspace-route.cjs").pollDuringReview(t, {
     path: "/work/capture/drive", read: "drive.monitor",

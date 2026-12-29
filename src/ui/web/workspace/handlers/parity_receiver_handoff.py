@@ -11,6 +11,7 @@ from flask import abort, session
 
 from src.core.drive.service import DriveService, StartKept, StartUncertain
 from src.core.lora.session import _turns
+from src.core.uploads.queue import automatic
 
 from .wire_input_state import _state
 
@@ -129,8 +130,6 @@ def bind(services):
             reason = "Open Receivers without a saved file."
         elif active and not active.stopping:
             reason = "End the current drive before requesting another."
-        elif field.load_settings().get("uploads", {}).get("auto_upload"):
-            reason = "Turn off automatic uploads to record locally."
         elif inputs.mesh and not _turns(draft["lora"]):
             reason = "Set a supported mesh country in LoRa first."
         elif inputs.aircraft and prefs["aircraft"].get("source") == "off":
@@ -144,7 +143,8 @@ def bind(services):
                 reason = "Check drive storage, power and source availability."
 
         identity = [draft, prefs["drive"], prefs["gps"], radios if inputs.aircraft else [],
-                    prefs["aircraft"] if inputs.aircraft else {}]
+                    prefs["aircraft"] if inputs.aircraft else {},
+                    automatic(field.load_settings())]
         scope = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
         state = "releasing" if waiting else "running" if active else "ready"
         return dict(kind="receiverDrive", state=state, generation=generation, scope=scope,
@@ -186,6 +186,9 @@ def bind(services):
                              "RTL-SDR, even if it arrives during this drive.")
             if status["state"] == "releasing":
                 notes.append("Replace the waiting choice on this screen. Retry after release.")
+            if automatic(services.field.load_settings()):
+                notes.append("Upload on its own is on. Stopping here keeps the files on this "
+                             "computer.")
             return " ".join(notes)
 
     def start(call):

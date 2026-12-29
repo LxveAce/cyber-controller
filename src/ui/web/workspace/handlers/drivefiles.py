@@ -15,6 +15,7 @@ from src.core.drive.recorder import DriveRecorder
 from src.core.drive.service import StartKept
 from src.core.drive.store import ManifestNotSaved
 from src.core.redaction import Known, redact
+from src.core.uploads.queue import automatic
 from src.ui.web.drive_api import _details
 
 from .. import maplogs, trails
@@ -513,16 +514,16 @@ def _resume_plan(call, request, drive):
             if not row or not row["connected"] or row["gated"] or port not in connected:
                 raise Refused("conflict", "Reconnect all selected boards before resuming.")
             connections.append((port, row["id"], row["firmware"]))
-    automatic = field.load_settings().get("uploads", {}).get("auto_upload") is True
+    uploads_start = automatic(field.load_settings())
     name = _name(session)
     facts = (name, session.state, session.row_policy, [ref.to_json() for ref in session.sources],
-             connections, drive.preferences(), automatic)
+             connections, drive.preferences(), uploads_start)
     revision = sha256(json.dumps(facts, sort_keys=True).encode()).hexdigest()
     subject = Subject("resume", session.id, (("revision", revision),))
     if call.subjects and subject.encode() not in call.subjects:
         raise Refused("stale", CHANGED)
     sources = ", ".join(_clean(f"{ref.family} ({ref.id})") for ref in session.sources)
-    uploads = "Uploads start automatically." if automatic else "Uploads do not start automatically."
+    uploads = "Uploads start automatically." if uploads_start else "Uploads do not start automatically."
     review = (f"Resume {name}? Sources: {sources or 'none'}. Ports: {', '.join(ports) or 'none'}. "
               f"Row policy: {session.row_policy}. {uploads} "
               "An active scan sends probe requests from this computer or scanner nodes.")

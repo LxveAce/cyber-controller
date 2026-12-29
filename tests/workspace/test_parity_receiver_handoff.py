@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from threading import Event, Thread
 from time import time
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -332,6 +332,24 @@ def test_refuse_stale_unreviewed_or_changed_inputs(desk):
     assert d.send(START, req, "unissued").status_code == 403
     assert d.client.post(INVOKE, json={}).status_code == 403
     assert not d.drive.running()
+
+
+def test_the_switch_starts_a_receiver_drive_and_its_stop_keeps_the_files(desk):
+    d = desk
+    req = checked(d, MESH)
+    decision = review(d, req)
+    assert "Upload on its own" not in d.send(START, req).json["consequences"]
+    load = d.field.load_settings
+    d.field.load_settings = lambda: {**load(), "uploads": {"auto_upload": True}}
+    assert d.send(START, req, decision).status_code == 409
+    req = checked(d, MESH)
+    assert ("Upload on its own is on. Stopping here keeps the files on this computer."
+            in d.send(START, req).json["consequences"])
+    uploads = d.field._services["uploads"] = Mock()
+    begun = result(d.send(START, req, review(d, req)))
+    assert d.drive.running()
+    cancel(d, begun)
+    uploads.offer.assert_not_called()
 
 
 @pytest.mark.parametrize(("status", "message"), [

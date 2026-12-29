@@ -127,8 +127,12 @@ def test_review_rejects_changed_inputs_and_foreign_access_without_start(tmp_path
         decision = send(START, one).json["decision"]
         field.load_settings = lambda: {"drive": {"row_policy": "full"}}
         assert send(START, one, decision).status_code == 409
+        field.load_settings = dict
+        one = draft(send, "USB-A")
+        decision = send(START, one).json["decision"]
         field.load_settings = lambda: {"uploads": {"auto_upload": True}}
-        assert not send(CHECK, {"board": "USB-A"}).json["result"]["ok"]
+        assert send(CHECK, {"board": "USB-A"}).json["result"]["ok"]
+        assert send(START, one, decision).status_code == 409
         ingestor.add_event_observer.assert_not_called()
         assert not field.service("drive_store").list()
 

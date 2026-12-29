@@ -8,6 +8,7 @@ from base64 import b64encode
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -33,6 +34,7 @@ READ = "uploadKeys.read"
 SAVE = "uploadKeys.save"
 FORGET = "uploadKeys.forget"
 MOVE = "uploadKeys.move"
+AUTO = "uploadKeys.auto"
 IN_FILE = "Key saved, in the settings file, not encrypted."
 NO_VAULT = IN_FILE + " Set a password or key in Access to lock it."
 SERVICE_LABELS = tuple(zip(SERVICES, ("WiGLE", "WDG Wars", "Wardrift"), strict=True))
@@ -70,7 +72,7 @@ def keys(tmp_path):
 def rows(bench):
     reply = bench.send(READ)
     assert reply.state == "done"
-    assert set(reply.result) == set(SERVICES)
+    assert set(reply.result) == {*SERVICES, "automatic"}
     return [reply.result[name] for name in SERVICES]
 
 
@@ -512,6 +514,96 @@ def test_a_vault_that_opened_during_the_review_makes_it_stale(keys, tmp_path, mo
     reply = bench.client.post(INVOKE, json=data, headers=confirm)
     assert reply.json["refused"] and store.kept("wigle").state == "none"
     access_gate.revoke_current_vault()
+
+
+def switch(bench):
+    return bench.send(READ).result["automatic"]
+
+
+def recording(field, name="Night drive"):
+    session = SimpleNamespace(id="20260101T000000Z-abcd", name=name)
+    field._services["drive"] = SimpleNamespace(
+        _active=SimpleNamespace(recorder=SimpleNamespace(session=session)) if name else None,
+        cancel_all=lambda: None, running=lambda: bool(name))
+
+
+def test_the_switch_says_where_ended_drives_go(keys):
+    bench, field, _ = keys
+    recording(field, "")
+    choice = switch(bench)
+    assert (choice["now"], choice["off"]) == ("Off.", None)
+    assert choice["means"] == "Files are sent only when you queue them."
+    words = bench.send(choice["on"], confirm=False).review
+    assert "No service has a usable key now, so nothing is sent until you save one." in words
+    assert "is recording" not in words
+    for service in ("wigle", "wardrift"):
+        assert bench.send(SAVE, service=service, key="abcd").state == "done"
+    recording(field)
+    choice = switch(bench)
+    words = bench.send(choice["on"], confirm=False).review
+    for said in (
+            "Upload on its own. When you end a drive with Stop, save and upload, its finished "
+            "files go to WiGLE and Wardrift, without asking again. A key saved later adds its "
+            "service.",
+            "These files hold the places you surveyed and what was heard there.",
+            "This app cannot take an upload back.",
+            "Imported recordings are never sent on their own. STOP ALL and End drive locally keep "
+            "the files here.",
+            "Drive Night drive (20260101T000000Z-abcd) is recording and will upload when you end "
+            "it that way."):
+        assert said in words
+    assert settings.load_settings()["uploads"]["auto_upload"] is False
+    assert bench.send(choice["on"]).result == "Saved."
+    assert settings.load_settings()["uploads"]["auto_upload"] is True
+    choice = switch(bench)
+    assert choice["now"] == "On, for WiGLE and Wardrift." and choice["on"] is None
+    assert bench.client.get("/api/uploads/state").json["mode"] == "auto"
+    words = bench.send(SAVE, confirm=False, service="wdgwars", key="abcd").review
+    assert "Upload on its own is on: finished drives will go to WDG Wars." in words
+    off = bench.send(choice["off"])
+    assert "Files already queued still go out; STOP ALL holds them." in off.review
+    assert settings.load_settings()["uploads"]["auto_upload"] is False
+    assert bench.send(AUTO, choice="off").code == "conflict"
+
+
+@pytest.mark.parametrize("change", ["key", "drive", "switch", "nothing"])
+def test_a_switch_reviewed_before_a_change_is_stale(keys, change):
+    bench, field, headers = keys
+    recording(field, "")
+    data = event(bench, AUTO, choice="on")
+    confirm = review(bench, headers, data)
+    if change == "key":
+        assert bench.client.post("/api/uploads/keys", headers=headers,
+                                 json=dict(service="wigle", key="abcd")).status_code == 200
+    elif change == "drive":
+        recording(field)
+    elif change == "switch":
+        settings.patch_settings({"uploads": {"auto_upload": True}})
+    before = settings.load_settings()["uploads"]
+    reply = bench.client.post(INVOKE, json=data, headers=confirm)
+    if change == "nothing":
+        assert reply.status_code == 200
+    else:
+        assert reply.json["refused"] and settings.load_settings()["uploads"] == before
+
+
+def test_the_switch_is_for_the_operator_at_this_computer(keys, monkeypatch):
+    bench, field, headers = keys
+    data = event(bench, AUTO, choice="on")
+    monkeypatch.setattr(gate_api, "allows_operator", lambda vault: False)
+    assert bench.client.post(INVOKE, json=data, headers=headers).status_code == 403
+    assert settings.load_settings()["uploads"]["auto_upload"] is False
+
+
+def test_a_switch_that_cannot_be_read_offers_both_choices(keys):
+    bench, field, _ = keys
+    recording(field, "")
+    settings.patch_settings({"uploads": {"auto_upload": "yes"}})
+    choice = switch(bench)
+    assert choice["now"] == "Unknown. Treated as off until you choose."
+    assert choice["on"] and choice["off"]
+    assert bench.send(choice["off"]).state == "done"
+    assert switch(bench)["now"] == "Off."
 
 
 def test_save_does_not_start_a_pass_but_a_running_pass_sees_the_key(keys, tmp_path):

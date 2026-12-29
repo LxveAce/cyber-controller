@@ -22,8 +22,6 @@ def _inputs(field, drive, board):
     issues = [redact(reason, Known()).text for reason in check["reasons"]]
     if not feed or board not in feed.connected() or not field.device_manager.stop_selection(board):
         issues.append("Connect a board with an observation feed.")
-    if field.load_settings().get("uploads", {}).get("auto_upload") is True:
-        issues.append("Turn off automatic uploads to record locally.")
 
     def availability(source):
         if source is None:

@@ -19,6 +19,7 @@ from src.core.alerts.quiet_hours import audio_muted
 from src.core.alerts.recon import _DEFAULT_CATEGORIES, _RECON_CATEGORIES, LIVE, Plan
 from src.core.drive.recorder import DriveRecorder
 from src.core.hostradio import wifi_inventory
+from src.core.uploads.queue import automatic
 from src.protocols.dragon_detector import NAME as DETECTOR
 from src.ui.web import gate_api
 
@@ -264,7 +265,7 @@ def _names_only(call, inputs=()):
 # The start.
 
 
-def _check_drive(state, settings, save):
+def _check_drive(state, save):
     record = state["session"]["id"] if state["active"] else ""
     if not record:
         return ""
@@ -274,8 +275,6 @@ def _check_drive(state, settings, save):
     if state["state"] == "stopping" or any(ref["family"] != "board"
                                            for ref in state["session"]["sources"]):
         raise Refused("conflict", "Finish this drive in Drive. Only passive board drives can switch here.")
-    if settings.get("uploads", {}).get("auto_upload"):
-        raise Refused("conflict", "Turn off automatic uploads before switching.")
     return record
 
 
@@ -310,7 +309,7 @@ def _chosen(call, request):
     if request.scanners and not nodes:
         raise Refused("missing", NO_NODE, field="scanners")
     settings = field.load_settings()
-    record = _check_drive(drive.state(), settings, request.save_drive)
+    record = _check_drive(drive.state(), request.save_drive)
     if ports:
         _check_feed(feed, record)
 
@@ -324,8 +323,11 @@ def _chosen(call, request):
                 scan=scan if nodes else None, minutes=request.minutes, full_log=request.full_log)
     chosen = _Chosen(plan, record)
     if record:
-        chosen.subjects.append(Subject("drive", record))
+        uploads = automatic(settings)
+        chosen.subjects.append(Subject("drive", record, (("uploads", "on" if uploads else "off"),)))
         chosen.says.append(f"Save and stop drive {record} first.")
+        if uploads:
+            chosen.says.append("Its files stay on this computer and are not uploaded on their own.")
     if request.wifi:
         chosen.says.append("Wi-Fi, this computer: sends scan requests.")
     if request.bluetooth:

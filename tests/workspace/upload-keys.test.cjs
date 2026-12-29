@@ -76,7 +76,7 @@ test("save and replace one upload key at a time", {timeout: 120000}, async t => 
   await panel.waitFor();
   assert.equal(await key.getAttribute("type"), "password");
   assert.equal(await key.getAttribute("autocomplete"), "off");
-  assert.deepEqual(await panel.locator("h3").allTextContents(), labels);
+  assert.deepEqual(await panel.locator("h3").allTextContents(), [...labels, "Upload on its own"]);
   assert.equal(await panel.locator("input[type=password]").count(), 1);
   await button(page, "Save a WiGLE key").tap();
   assert.ok(await key.evaluate(node => document.activeElement === node));
@@ -227,6 +227,35 @@ test("move an old key into locked storage, then replace it there", {timeout: 900
   assert.equal(await tell("trace"), false);
   clean(await panel.innerHTML(), "Upload keys");
   clean(invokes.map(entry => entry.reply), "Move the saved");
+  assert.deepEqual(errors, []);
+});
+
+test("let ended drives upload on their own, and stop it again", {timeout: 90000}, async t => {
+  const {page, errors, invokes} = await open(t, {path, server, hasTouch: true});
+  const panel = section(page);
+  await page.setViewportSize({width: 390, height: 844});
+  await panel.getByText("Off.", {exact: true}).waitFor();
+  await box(page).fill(fresh);
+  await button(page, "Save a Wardrift key").tap();
+  await choose(page, "Confirm");
+  await button(page, "Forget the Wardrift key").waitFor();
+  const on = button(page, "Upload ended drives on its own");
+  for (const action of ["Cancel", "Confirm"]) {
+    await on.tap();
+    await dialog(page).waitFor();
+    const words = await dialog(page).innerText();
+    assert.match(words, /its finished files go to Wardrift, without asking again/);
+    assert.match(words, /This app cannot take an upload back/);
+    await choose(page, action);
+    await dialog(page).waitFor({state: "hidden"});
+  }
+  await panel.getByText("On, for Wardrift.", {exact: true}).waitFor();
+  assert.equal(await on.count(), 0);
+  await button(page, "Stop uploading on its own").tap();
+  await choose(page, "Confirm");
+  await panel.getByText("Off.", {exact: true}).waitFor();
+  const confirmed = invokes.filter(item => item.id === "uploadKeys.auto" && item.decision);
+  assert.deepEqual(confirmed.map(item => item.request), [{choice: "on"}, {choice: "off"}]);
   assert.deepEqual(errors, []);
 });
 

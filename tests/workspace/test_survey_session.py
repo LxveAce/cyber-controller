@@ -373,8 +373,10 @@ def test_conflict_checkpoint_failure_and_confirmed_switch(desk):
     assert desk.drive.running() and not desk.engine.running()
     desk.prefs["uploads"] = {"auto_upload": True}
     reply = desk.ask(START, form(**SWITCH), decision)
-    assert reply.json["error"] == "Turn off automatic uploads before switching."
-    desk.prefs["uploads"]["auto_upload"] = False
+    assert reply.json["error"] == "Decision expired or changed." and not desk.engine.running()
+    words, _ = desk.review(**SWITCH)
+    assert (f"Save and stop drive {record} first.\nIts files stay on this computer and are not "
+            "uploaded on their own.") in words
     with saving_fails():
         failed = desk.bench.send(START, **form(**SWITCH))
     assert failed.reason == "Drive save failed. Recording continues. Check local storage."

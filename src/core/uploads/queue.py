@@ -48,10 +48,22 @@ _COUNTED = {
     PENDING: "waiting", RETRY: "waiting", AUTH: "waiting",
 }
 STOPPED_WHILE_QUEUED = "STOP ALL came while this was being queued. Queue it again to send it"
-_SHARING_NOTES = (
+SHARING_NOTES = (
     "These files hold the places you surveyed and what was heard there.",
     "A service keeps what it receives. This app cannot take an upload back.",
 )
+NO_KEY = "No service has a usable key"
+
+
+def automatic(view) -> bool:
+    """Whether a person let ended drives upload on their own. Only a plain yes counts."""
+    section = view.get("uploads") if isinstance(view, Mapping) else None
+    return isinstance(section, Mapping) and section.get("auto_upload") is True
+
+
+def listed(labels) -> str:
+    *first, last = labels
+    return f"{', '.join(first)} and {last}" if first else last
 
 
 @dataclass(frozen=True)
@@ -225,7 +237,7 @@ class UploadQueue:
             return {
                 "error": "confirm_required", "level": "shares-data", "queued": 0,
                 "reasons": [f"{len(files)} files would be sent to {labels}"],
-                "notes": list(_SHARING_NOTES),
+                "notes": list(SHARING_NOTES),
             }
         answer = self._queue(files, chosen, asked_at)
         known = [name for name in chosen if name in self._providers]
@@ -242,17 +254,39 @@ class UploadQueue:
         for. When STOP ALL came since, nothing is queued. Without it, the offer is admitted now."""
         if asked_at is None:
             asked_at = self.admit()
-        section = (self._settings() or {}).get("uploads")
-        automatic = isinstance(section, dict) and section.get("auto_upload") is True
-        if imported or not automatic:
-            return {"queued": 0, "skipped": [], "mode": "auto" if automatic else "manual"}
+        on = automatic(self._settings())
+        if imported or not on:
+            return {"queued": 0, "skipped": [], "mode": "auto" if on else "manual"}
         files = [upload_file(item) for item in files]
         ready = [name for name in self._providers if self._describe(name)["configured"]]
         answer = self._queue(files, ready, asked_at, automatic=True)
         self._note("uploads_auto_queue", files=len(files), services=ready, queued=answer["queued"])
         if answer["queued"]:
             self._wake(asked_at)
-        return {**answer, "mode": "auto"}
+        return {**answer, "mode": "auto", "said": self._said(files, ready, answer)}
+
+    def _said(self, files: list[UploadFile], ready: list[str], answer: dict) -> str:
+        """What an automatic offer did, in words for the person who ended the drive."""
+        if answer.get("stopped"):
+            return "STOP ALL came first. Nothing was queued."
+        if not ready:
+            return f"{NO_KEY}. Nothing was queued."
+        refused = {(row["file"], row["service"]) for row in answer["skipped"]}
+        went = [(file.name, name) for file in files for name in ready
+                if (file.name, name) not in refused]
+        labels = {name: self._describe(name)["label"] for name in ready}
+        if not went:
+            return f"No new file for {listed(labels.values())}. Nothing was queued."
+        count = len({file for file, _ in went})
+        services = listed(label for name, label in labels.items()
+                          if any(name == taker for _, taker in went))
+        return f"Queued {count} file{'' if count == 1 else 's'} for {services}."
+
+    def ready(self) -> list[str]:
+        """The labels of the services that an ended drive would go to now. Contacts nobody and
+        takes no lock of this queue."""
+        described = map(self._describe, self._providers)
+        return [about["label"] for about in described if about["configured"]]
 
     def retry(self, file_key=None, *, asked_at: int | None = None) -> dict:
         """Retry refusals and temporary failures only for the bytes originally queued."""
@@ -326,8 +360,6 @@ class UploadQueue:
             blocked = set(self._blocked)
             tests = {name: dict(result) for name, (_, result) in self._tests.items()}
             failures = self._failures
-        section = (self._settings() or {}).get("uploads")
-        automatic = isinstance(section, dict) and section.get("auto_upload") is True
         services = {}
         for name in self._providers:
             if name in blocked:
@@ -348,7 +380,7 @@ class UploadQueue:
             }
         waiting = self._waiting_files(entries)
         return {
-            "available": True, "mode": "auto" if automatic else "manual", "running": running,
+            "available": True, "mode": "auto" if automatic(self._settings()) else "manual", "running": running,
             "current": current, "waiting": len(waiting), "waiting_files": waiting,
             "failures": failures, "services": services,
         }

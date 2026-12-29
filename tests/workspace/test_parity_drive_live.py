@@ -180,9 +180,12 @@ def test_all_failures_before_acquisition(workspace):
     replay.health.update(disk_free_bytes=1000, battery_percent=4)
     replay.field.device_manager.get_device("USB-A").connected = False
     replay.boards.start("busy", {})
+    load = replay.field.load_settings
+    replay.field.load_settings = lambda: {**load(), "uploads": {"auto_upload": True}}
     try:
         assert not send("drive.preflight", {"board": "USB-A"}).json["result"]["ok"]
         failures = " ".join(recent(send, "")["issues"])
+        assert "uploads" not in failures
         for reason in ("32 MiB", "Battery", "already running", "Connect"):
             assert reason in failures
         assert replay.boards.status()["session_id"] == "busy"

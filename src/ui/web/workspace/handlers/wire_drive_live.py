@@ -8,6 +8,7 @@ from flask import abort, session
 from src.core.drive import report
 from src.core.drive.service import StartKept, StartUncertain
 from src.core.redaction import Known, redact
+from src.core.uploads import queue
 from src.ui.web import gate_api
 
 
@@ -28,7 +29,11 @@ def bind(services):
         return recorder
 
     def automatic():
-        return services.field.load_settings().get("uploads", {}).get("auto_upload") is True
+        return queue.automatic(services.field.load_settings())
+
+    def takers():
+        uploads = services.field.service("uploads")
+        return uploads.ready() if uploads is not None else []
 
     def preflight(call):
         field = services.field
@@ -44,13 +49,12 @@ def bind(services):
             return dict(reply, reason="Connect a board with an observation feed first.")
         if recorder.state()["active"]:
             return dict(reply, reason="A drive is already running.")
-        if automatic():
-            return dict(reply, reason="Turn off automatic uploads to record locally.")
         check = recorder.preflight(_draft(board))
         if not check["ok"]:
             return dict(reply, reason=redact(check["reason"], Known()).text)
         prefs = check["preferences"]
-        identity = [board, choice.generation, choice.firmware, prefs["drive"], prefs["gps"]]
+        identity = [board, choice.generation, choice.firmware, prefs["drive"], prefs["gps"],
+                    takers() if automatic() else None]
         digest = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
         return dict(reply, ok=True, check=digest, reason="", free=check["disk_free_bytes"],
                     policy=prefs["drive"].get("row_policy", "representative"))
@@ -62,6 +66,17 @@ def bind(services):
         if not call.request["board"] or call.request["check"] != result["check"]:
             abort(409, "Drive inputs changed. Check the board again.")
         return ("drive:boards:" + result["check"],)
+
+    def review(call):
+        if not automatic():
+            return "The recording stays on this computer until you upload it."
+        ready = takers()
+        kept = "End drive locally and STOP ALL keep them here."
+        if not ready:
+            return (f"Upload on its own is on. {queue.NO_KEY} now, so nothing is sent until you "
+                    f"save one. Then Stop, save and upload sends this drive's finished files. {kept}")
+        return ("Upload on its own is on. Ending this drive with Stop, save and upload sends its "
+                f"finished files to {queue.listed(ready)}. {kept}")
 
     def begin(call):
         field = services.field
@@ -112,13 +127,15 @@ def bind(services):
         record = call.request["record"]
         if record not in call.document.objects:
             abort(409, "Choose the running drive.")
-        if automatic():
-            abort(409, "Automatic uploads are on. Use End drive locally to keep the files here.")
+        recorder = drive()
         try:
-            saved = drive().stop(record, keep=True)
+            saved = recorder.stop(record, keep=True)
         except ValueError:
             abort(409, "No matching drive is running.")
-        return dict(kind="driveEnded", record=saved.id, state=saved.state)
+        # The offer's answer stays with the drive that ended until the next one starts.
+        offered = recorder._uploads
+        said = offered.result.get("said", "") if offered and offered.session_id == saved.id else ""
+        return dict(kind="driveEnded", record=saved.id, state=saved.state, said=said)
 
     def halt(call):
         drive().cancel_all()
@@ -134,6 +151,7 @@ def bind(services):
                     **{k: result[k] for k in keys if k in result})
 
     begin.subjects = subjects
+    begin.review = review
     begin.classify = lambda call: ({"TX", "WRITES"}, set())
     finish.classify = lambda call: ({"STOP"}, set())
     for read in preflight, monitor, summary:

@@ -6,12 +6,13 @@ from typing import Annotated
 
 from src.config import settings
 from src.core.storage import paths
-from src.core.uploads import keys
+from src.core.uploads import keys, queue
 from src.core.uploads.keys import LABELS, SERVICES
 
 from ..kit.commands import (
     ADMIN,
     ERASES,
+    SHARES,
     WRITES,
     Key,
     Offer,
@@ -22,6 +23,7 @@ from ..kit.commands import (
     Subject,
     Uncertain,
 )
+from .drivefiles import _name
 
 panel = Panel("preferences", "upload-keys", "Upload keys")
 MENU = ("Tools", "Settings", "Upload keys")
@@ -42,6 +44,12 @@ GOES = {
     "open": "It goes into the app's encrypted storage. No password or key guards it now.",
     "file": "It goes into the settings file, not encrypted.",
 }
+AUTO = {
+    "on": "A drive you end with Stop, save and upload sends its finished files, without asking "
+          "again.",
+    "off": "Files are sent only when you queue them.",
+}
+NOT_WRITTEN = "Only until the app closes. The settings file cannot be written."
 COPY = "A copy is still in the settings file, which could not be written."
 SET_ASIDE = " A damaged settings file the app once set aside may still hold a key."
 
@@ -68,6 +76,19 @@ class Move:
 
 
 @dataclass(frozen=True)
+class Switch:
+    choice: Annotated[Key, re.compile("on|off"), Shown(hidden=True)]
+
+
+@dataclass(frozen=True)
+class Choice:
+    now: str
+    means: str
+    on: Offer | None
+    off: Offer | None
+
+
+@dataclass(frozen=True)
 class KeyStatus:
     now: Annotated[str, Shown(label="")]
     save: Offer | None = None
@@ -80,6 +101,7 @@ class UploadKeys:
     wigle: Annotated[KeyStatus, Shown(label=LABELS["wigle"])]
     wdgwars: Annotated[KeyStatus, Shown(label=LABELS["wdgwars"])]
     wardrift: Annotated[KeyStatus, Shown(label=LABELS["wardrift"])]
+    automatic: Annotated[Choice, Shown(label="Upload on its own")]
 
 
 # Older editors also write these keys. Compare under the store's lock and only
@@ -121,9 +143,11 @@ def _subject(request):
         if found.state == "none" or (act == "move" and not _movable(found)):
             raise Refused("conflict", f"There is no {LABELS[service]} key"
                           f"{' to move' if act == 'move' else ''}. Nothing was changed.")
-    facts = (("act", act), ("state", found.state), ("place", place),
-             ("revision", str(revision)))
-    return Subject("upload-key", service, facts)
+    facts = [("act", act), ("state", found.state), ("place", place),
+             ("revision", str(revision))]
+    if isinstance(request, Save):
+        facts.append(("automatic", _switch()[0]))
+    return Subject("upload-key", service, tuple(facts))
 
 
 def _subjects(call, request):
@@ -159,9 +183,11 @@ def _review(call, request):
                 f"{label}.{aside}")
     first = (f"Save this {label} key on this computer." if act == "save" else
              f"Replace the saved {label} key. The app keeps no copy of the old one.")
+    automatic = (f" Upload on its own is on: finished drives will go to {label}."
+                 if facts["automatic"] == "on" else "")
     return (f"{first} {GOES[facts['place']]} It is not tested now. Files already waiting for a "
             f"valid {label} key can go out with it, at the next upload or at once if one is "
-            "running.")
+            f"running.{automatic}")
 
 
 def _change(call, request: Save | Forget | Move) -> str:
@@ -182,9 +208,9 @@ def _change(call, request: Save | Forget | Move) -> str:
         _observe(service)
         if found.also_in_file:
             return f"Saved. {COPY}"
-        if found.place in ("locked", "open") or settings.last_change_written():
+        if keys.home() != "file" or settings.last_change_written():
             return "Saved."
-        return "Only until the app closes. The settings file cannot be written."
+        return NOT_WRITTEN
 
 
 @panel.action("uploadKeys.save", WRITES, ADMIN, label="Save key", menu=MENU, fixed=True,
@@ -203,6 +229,109 @@ def forget(call, request: Forget) -> str:
               context=("document",), subjects=_subjects, review=_review)
 def move(call, request: Move) -> str:
     return _change(call, request)
+
+
+def _switch() -> tuple[str, bool]:
+    """The switch as the queue takes it, and whether the file's own choice is unknown."""
+    reading = settings.read_settings()
+    outcome = settings.recovery_outcome()
+    unknown = (not reading.rejected.isdisjoint(("uploads", "uploads.auto_upload"))
+               or (outcome is not None and outcome["state"] == "run_only"
+                   and "uploads.auto_upload" not in reading.saved))
+    return "on" if queue.automatic(reading.values) else "off", unknown
+
+
+def _takers(call) -> list[str]:
+    uploads = call.services.field.service("uploads")
+    return uploads.ready() if uploads is not None else []
+
+
+def _recording(call) -> tuple[str, str]:
+    drive = call.services.field.service("drive")
+    # drive.state() digests every waiting file, and only the name is needed.
+    active = drive._active if drive is not None else None
+    if active is None:
+        return "", ""
+    session = active.recorder.session
+    return session.id, _name(session)
+
+
+def _auto_subject(call, request):
+    takers, (record, _) = _takers(call), _recording(call)
+    with settings._WRITE_LOCK:
+        now, unknown = _switch()
+    if now == request.choice and not unknown:
+        raise Refused("conflict", "This is already set. Nothing was changed.")
+    return Subject("upload-auto", "switch", (
+        ("wanted", request.choice), ("now", "unknown" if unknown else now),
+        ("services", ", ".join(takers)), ("drive", record)))
+
+
+def _auto_subjects(call, request):
+    return (_auto_subject(call, request),)
+
+
+def _auto_review(call, request):
+    if request.choice == "off":
+        return ("Stop uploading on its own. Files already queued still go out; STOP ALL holds "
+                "them.")
+    takers, (_, name) = _takers(call), _recording(call)
+    lines = ["Upload on its own."]
+    if takers:
+        lines[0] += (" When you end a drive with Stop, save and upload, its finished files go to "
+                     f"{queue.listed(takers)}, without asking again. A key saved later adds its "
+                     "service.")
+    else:
+        lines[0] += (f" {queue.NO_KEY} now, so nothing is sent until you save one. A key saved "
+                     "later adds its service, and drives you end with Stop, save and upload go "
+                     "there without asking again.")
+    lines += queue.SHARING_NOTES
+    lines.append("Imported recordings are never sent on their own. STOP ALL and End drive locally "
+                 "keep the files here.")
+    if name:
+        lines.append(f"Drive {name} is recording and will upload when you end it that way.")
+    return "\n".join(lines)
+
+
+@panel.action("uploadKeys.auto", WRITES, SHARES, ADMIN, label="Upload on its own", menu=MENU,
+              context=("document",), subjects=_auto_subjects, review=_auto_review)
+def auto(call, request: Switch) -> str:
+    if _auto_subject(call, request).encode() not in call.subjects:
+        raise Refused("stale", "The keys, the switch or the drive changed. Nothing was changed "
+                      "here.")
+    with settings._WRITE_LOCK:
+        before = _switch()
+        try:
+            settings.patch_settings({"uploads": {"auto_upload": request.choice == "on"}})
+            written = settings.last_change_written()
+        except Exception:
+            try:
+                unchanged = _switch() == before
+            except Exception:
+                raise Uncertain() from None
+            if unchanged:
+                raise Refused("unavailable", "The settings file could not be written. "
+                              "The earlier choice holds.") from None
+            raise Uncertain() from None
+    return "Saved." if written else NOT_WRITTEN
+
+
+def _automatic(takers: list[str]) -> Choice:
+    state, unknown = _switch()
+    if unknown:
+        now = f"Unknown. Treated as {state} until you choose."
+    elif state == "off":
+        now = "Off."
+    else:
+        now = f"On, for {queue.listed(takers)}." if takers else f"On. {queue.NO_KEY}."
+
+    def offer(wanted):
+        if state == wanted and not unknown:
+            return None
+        return auto.offer(choice=wanted, label=(
+            "Upload ended drives on its own" if wanted == "on" else "Stop uploading on its own"))
+
+    return Choice(now, AUTO[state], offer("on"), offer("off"))
 
 
 def _status(service: str) -> KeyStatus:
@@ -235,5 +364,9 @@ def _status(service: str) -> KeyStatus:
 @panel.query("uploadKeys.read", label="Reload", menu=MENU, load="open",
              roles=("operator",), context=("document",))
 def read(call, request: Empty) -> UploadKeys:
+    # The services are built under a lock of their own that asks for the settings, so they are
+    # asked for before the settings lock is taken.
+    takers = _takers(call)
     with settings._WRITE_LOCK:
-        return UploadKeys(**{service: _status(service) for service in SERVICES})
+        return UploadKeys(**{service: _status(service) for service in SERVICES},
+                          automatic=_automatic(takers))

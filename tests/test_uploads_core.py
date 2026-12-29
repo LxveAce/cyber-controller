@@ -298,6 +298,36 @@ def test_finished_files_queue_themselves_only_in_auto_mode_and_never_from_an_imp
     assert auto.wait_idle(5) and [url for _, url, _, _ in service.asked] == [W.PROVIDERS["wigle"].url]
 
 
+@pytest.mark.parametrize("view, on", [
+    ({"uploads": {"auto_upload": True}}, True), ({"uploads": {"auto_upload": 1}}, False),
+    ({"uploads": {"auto_upload": "on"}}, False), ({"uploads": {}}, False),
+    ({"uploads": ["bad"]}, False), ({}, False), (None, False),
+])
+def test_uploading_on_its_own_needs_a_plain_yes(view, on):
+    assert Q.automatic(view) is on
+
+
+def test_an_automatic_offer_says_what_it_did(tmp_path):
+    service = Service((200, {"success": True}), (200, {"ok": True}))
+    queue = queue_for(tmp_path, service, load=settings(auto_upload=True))
+    assert queue.ready() == ["WiGLE", "WDG Wars"] and service.asked == []
+    path = survey(tmp_path)
+    assert queue.offer([path])["said"] == "Queued 1 file for WiGLE and WDG Wars."
+    assert queue.wait_idle(5)
+    assert queue.offer([path])["said"] == "No new file for WiGLE and WDG Wars. Nothing was queued."
+    second = survey(tmp_path, "second.wigle.csv", CSV + b"\n")
+    third = survey(tmp_path, "third.wigle.csv", OTHER_CSV + b"\n")
+    before = queue.admit()
+    assert queue.offer([second, third])["said"] == "Queued 2 files for WiGLE and WDG Wars."
+    queue.cancel_all()
+    assert queue.offer([third], asked_at=before)["said"] == (
+        "STOP ALL came first. Nothing was queued.")
+    settings(wigle_token="", wdgwars_token="")
+    assert queue.ready() == []
+    assert queue.offer([third])["said"] == "No service has a usable key. Nothing was queued."
+    assert "said" not in queue.offer([third], imported=True)
+
+
 def test_build_keeps_the_ledger_in_the_uploads_folder(tmp_path, monkeypatch):
     monkeypatch.setenv("CC_UPLOADS_DIR", str(tmp_path / "uploads"))
 
