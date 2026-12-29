@@ -1,0 +1,9 @@
+{
+  "src/core/drive/folder_import.py": {
+    "FolderImporter._discard": {
+      "reason": "NEVER_FINISHED",
+      "counts": {"rmtree": 1},
+      "why": "The importer checks the staging directory and its child against their original identities before removing only this attempt's temporary survey."
+    }
+  }
+}

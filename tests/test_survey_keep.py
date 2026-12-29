@@ -165,7 +165,7 @@ def last_part_removed(tmp_path):
 
 
 def selector(folder):
-    return part_of(replace(folder, manifest=projected(folder)))
+    return part_of(folder, manifest=projected(folder))
 
 
 def staged_folder(main, store, folder):
