@@ -12,4 +12,5 @@ DECLARED = (
     "survey_session", "recon_history",
     "board_gate",
     "finder",
+    "local_guide",
 )

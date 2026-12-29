@@ -309,6 +309,8 @@ def _assemble_command(onedir: bool, *, available=_module_available,
         cmd.extend(["--add-data", f"{assets_dir}{sep}assets"])
 
     # In-app Help documents resolved through resource_path.
+    licence = _ROOT / "LICENSE"
+    cmd.extend(["--add-data", f"{licence}{sep}."])
     howto = _ROOT / "docs" / "HOWTO.md"
     if howto.is_file():
         cmd.extend(["--add-data", f"{howto}{sep}docs"])

@@ -476,6 +476,7 @@ def test_build_hands_the_assembled_command_to_pyinstaller(build_script, monkeypa
 def test_workspace_assets_keep_their_package_paths(build_script, monkeypatch, system):
     cmd = assemble(build_script, monkeypatch, system)
     sep = ";" if system == "Windows" else ":"
+    assert f"{ROOT / 'LICENSE'}{sep}." in values_after(cmd, "--add-data")
     found = [item.rsplit(sep, 1) for item in values_after(cmd, "--add-data")
              if "src/ui/web/workspace" in item.replace(chr(92), "/")]
     expected = [[str(path), path.parent.relative_to(ROOT).as_posix()]

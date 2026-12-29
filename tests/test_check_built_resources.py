@@ -220,7 +220,7 @@ def test_every_call_in_the_real_source_can_be_read():
     for known in [("src", "config", "profiles"), ("src", "ui", "web", "templates"),
                   ("src", "ui", "web", "static"), ("src", "core", "default_macros"),
                   ("src", "config", "os_catalog.json"), ("src", "config", "oui_table.tsv.gz"),
-                  ("docs", "HOWTO.md")]:
+                  ("docs", "HOWTO.md"), ("LICENSE",)]:
         assert known in asked, known
     absent = [parts for parts in asked if not ROOT.joinpath(*parts).exists()]
     assert absent in ([], [("deadmans-switch",)]), \
