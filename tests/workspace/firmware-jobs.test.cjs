@@ -313,6 +313,11 @@ test('offline shell reviews, keyboard, interrupted progress and overflow', async
         assert.ok(['/api/erase', '/api/board/cyd', '/api/backup'].includes(url), url);
         assert.equal(body.board, 'board on USB A', url);
         if (url === '/api/backup') assert.equal(body.label, 'Before update');
+        // A board with a job takes no other start.
+        if (url === '/api/erase') {
+          assert.ok(await button(/^Detect CYD panel/).isDisabled());
+          await send({ port: 'USB A', work: 'job-' + (await calls()).length, ...erased });
+        }
       }
       await page.evaluate(() => change({ role: 'viewer' }));
       assert.match(await pane.innerText(), /Access denied/);
