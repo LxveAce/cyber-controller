@@ -3,6 +3,7 @@
 import argparse
 import sys
 from collections.abc import Sequence
+from fnmatch import fnmatch
 from pathlib import Path
 
 
@@ -12,8 +13,8 @@ def hosted_files(root: Path) -> list[str]:
     for path in tests.rglob("*.py"):
         if not path.is_file():
             continue
-        has_prefix = path.name.startswith("test_")
-        if not has_prefix and not path.name.endswith("_test.py"):
+        has_prefix = fnmatch(path.name, "test_*.py")
+        if not has_prefix and not fnmatch(path.name, "*_test.py"):
             continue
         if path.parent == tests and has_prefix:
             if "qapp" in path.read_text(encoding="utf-8", errors="ignore"):
