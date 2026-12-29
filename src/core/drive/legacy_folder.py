@@ -6,7 +6,6 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from hashlib import file_digest, sha256
-from itertools import islice
 from pathlib import Path
 from stat import S_ISDIR, S_ISREG
 from weakref import finalize
@@ -258,8 +257,8 @@ def _page(physical: tuple[str | None, ...], cursor: int, limit: int,
 def _after(folder: OldFolder, name: str, cursor: int):
     cached = _cache_for(folder).streams.get(name)
     texts = cached if cached is not None else (line.text for line in file_lines(folder, name))
-    for text in islice(texts, cursor, None):
-        if text is not None:
+    for number, text in enumerate(texts, 1):
+        if number > cursor and text is not None:
             yield json.loads(text)
 
 
