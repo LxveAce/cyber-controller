@@ -36,6 +36,7 @@ from src.ui.web.door import (
     Undeclared,
     WebApp,
 )
+from src.ui.web.field_wiring import admitted_on_arrival
 from src.ui.web.sockets import Sockets
 from tests.support.web_app import added
 from tests.test_desktop_runtime_lifecycle import environment
@@ -334,8 +335,38 @@ def test_the_hooks_and_replacements_are_exact(ordinary):
     assert counts == {row[:3]: row.most for row in HOOKS}
     assert len(counts) == len(HOOKS)
     app.url_value_preprocessors["other"].append(app.url_value_preprocessors[None][0])
-    with pytest.raises(Undeclared, match="url_value_preprocessors.*admit.*most=19"):
+    with pytest.raises(Undeclared, match="url_value_preprocessors.*admit.*most=2"):
         app.end_setup(sockets)
+
+
+def test_one_hook_serves_every_arrival(pair):
+    app, sockets = pair
+    seen = []
+
+    @app.route("/tides/<int:day>")
+    @app.public("the tide is public")
+    def tide(day, *, moon, wind=None):
+        seen.append((day, moon, wind))
+        return "low"
+
+    @app.route("/sea")
+    @app.public("the sea is public")
+    def sea(*, moon="none"):
+        seen.append(moon)
+        return "calm"
+
+    admitted_on_arrival(app, "tide", "moon", lambda: "full")
+    admitted_on_arrival(app, "tide", "wind", lambda: "north")
+    assert len(app.url_value_preprocessors[None]) == 1
+    app.end_setup(sockets)
+    client = app.test_client()
+    assert client.get("/tides/3").data == b"low" and client.get("/sea").data == b"calm"
+    assert client.get("/nowhere").status_code == 404
+    assert seen == [(3, "full", "north"), "none"]
+    with pytest.raises(SetupOver, match="admitted_on_arrival.*create_app in src/ui/web/app.py"):
+        admitted_on_arrival(app, "sea", "moon", lambda: "new")
+    client.get("/sea")
+    assert seen[-1] == "none"
 
 
 def test_the_examples_run_with_their_declared_access():

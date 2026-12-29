@@ -103,7 +103,7 @@ HOOKS: tuple[Hook, ...] = (
     Hook("teardown_appcontext_funcs", "src.ui.web.activity_api", "_SessionObserver.context_ended"),
     Hook("teardown_request_funcs", "src.ui.web.app", "create_app.<locals>._leave_runtime_request"),
     Hook("template_context_processors", "src.ui.web.app", "create_app.<locals>._inject_csrf"),
-    Hook("url_value_preprocessors", "src.ui.web.field_wiring", "admitted_on_arrival.<locals>.admit", 18),
+    Hook("url_value_preprocessors", "src.ui.web.field_wiring", "admitted_on_arrival.<locals>.admit"),
 )
 IN_PLACE: Mapping[str, str] = {
     "name": "", "jinja_env": "", "logger": "",

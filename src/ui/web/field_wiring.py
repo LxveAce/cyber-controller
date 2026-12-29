@@ -264,10 +264,16 @@ def admitted_on_arrival(app, endpoint: str, name: str, take: Callable[[], object
 
     *take* runs for anyone who asks, signed in or not. It only reads a count: it builds no
     service, waits for none, writes nothing and does not raise."""
-    @app.url_value_preprocessor
-    def admit(matched, values):
-        if matched == endpoint:
-            values[name] = take()
+    app._check_setup_finished("admitted_on_arrival")
+    arrivals = app.extensions.get("cc_arrivals")
+    if arrivals is None:
+        arrivals = app.extensions["cc_arrivals"] = {}
+
+        @app.url_value_preprocessor
+        def admit(matched, values):
+            for given, ask in arrivals.get(matched, ()):
+                values[given] = ask()
+    arrivals.setdefault(endpoint, []).append((name, take))
 
 
 def admit_upload(app, ctx=None):
