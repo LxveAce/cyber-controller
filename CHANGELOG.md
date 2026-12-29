@@ -259,6 +259,8 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - Listen restores gain, volume and squelch together, steps the selected preset, keeps newer edits and lets you undo changes before saving.
 - Recon's records no longer keep a password typed as `user:password@host`, or that of a proxy whose user name is a mail address. An imported Nmap command is cut short where an unquoted password may begin.
 - A flash or restore that fails before esptool begins to write now says nothing was written, instead of asking you to check the board.
+- When another action holds a board's port, the STOP ALL result says the board may still be transmitting and no longer promises that the stop will be sent.
+- Undo puts a quarantined log back in its place among the logs still there, also after an earlier log was deleted in Library.
 
 ### Removed
 
