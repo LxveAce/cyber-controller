@@ -1193,15 +1193,21 @@ def test_a_question_inside_another_is_an_error_and_not_a_wait(
     store, other = opener(tmp_path / "drive"), opener(tmp_path / "other")
     id = make(store).id
     before = dump(store.folder)
+    def again(door):
+        with door():
+            pass
+
     reads = (lambda: store.session(id), store.sessions, lambda: store.revision(id),
-             lambda: list(store.lines(id, TRACK)), lambda: receipt_ids(store))
-    writes = (lambda: store.rename(id, "Pier"), lambda: store.append(id, TRACK, [fix(1.0)]))
+             lambda: list(store.lines(id, TRACK)), lambda: receipt_ids(store), store.close)
+    writes = (lambda: store.rename(id, "Pier"), lambda: store.append(id, TRACK, [fix(1.0)]),
+              lambda: again(store._write), lambda: again(store._transaction), store.close)
     with ThreadPoolExecutor(1) as another:
-        for outer, inner in ((store._read, reads), (store._moment, reads), (store._write, writes)):
+        for outer, inner in ((store._read, reads), (store._moment, reads), (store._write, writes),
+                             (store._transaction, writes)):
             for ask_it in inner:
                 with pytest.raises(RuntimeError, match="this thread is already"):
                     with outer() as db:
-                        if outer == store._write:
+                        if inner is writes:
                             db.execute("UPDATE session SET revision = 9")
                         ask_it()
                 assert dump(store.folder) == before
@@ -1211,6 +1217,18 @@ def test_a_question_inside_another_is_an_error_and_not_a_wait(
                 assert other.sessions() == []
             assert store.session(id).id == id
     assert store.rename(id, "Pier").name == "Pier"
+
+    folder = rewritten(tmp_path, observations=b'{"seq":1}\n')
+    staged = adopt(store, other, projected(folder), stamps(folder))
+    before = dump(other.folder)
+    with pytest.raises(RuntimeError, match="this thread is already"):
+        keep_lines(staged, OBSERVATIONS, file_lines(folder, "observations"),
+                   part_of=lambda line: other.close())
+    assert dump(other.folder) == before
+    keep_lines(staged, OBSERVATIONS, file_lines(folder, "observations"), part_of=lambda line: None)
+    store.close()
+    with pytest.raises(OSError):
+        store.session(id)
 
 
 def test_no_statement_here_can_replace_a_kept_row():

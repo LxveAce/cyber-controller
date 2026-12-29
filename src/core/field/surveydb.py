@@ -755,12 +755,16 @@ class Survey:
         self._mine.reader = reader
         return reader
 
+    def _refuse_inside(self, *doings: str) -> None:
+        """A thread that reads inside its own read, writes inside its own write, or closes the
+        store inside either would wait for itself for ever."""
+        for doing in doings:
+            if getattr(self._mine, doing, False):
+                raise RuntimeError(f"this thread is already {doing} the store")
+
     @contextmanager
     def _once(self, doing: str) -> Iterator[None]:
-        """A thread that reads inside its own read, or writes inside its own write, would wait
-        for itself for ever. It has the connection in hand to ask."""
-        if getattr(self._mine, doing, False):
-            raise RuntimeError(f"this thread is already {doing} the store")
+        self._refuse_inside(doing)
         setattr(self._mine, doing, True)
         try:
             yield
@@ -794,31 +798,33 @@ class Survey:
 
     @contextmanager
     def _transaction(self) -> Iterator[sqlite3.Connection]:
-        with self._writing:
-            if self._closed:
-                raise OSError(_SAY["missing_folder"])
-            if self._writer is None:
-                self._writer, _ = self._open_writer("rw")
-            connection = self._writer
-            try:
-                connection.execute("BEGIN IMMEDIATE")
-                yield connection
-                connection.execute("COMMIT")
-            except BaseException:
-                # Closing takes the change back even where the drive is gone and ROLLBACK would
-                # fail, and the next write starts on a connection of its own.
-                self._writer = None
-                connection.close()
-                raise
+        with self._once("writing"):
+            with self._writing:
+                if self._closed:
+                    raise OSError(_SAY["missing_folder"])
+                if self._writer is None:
+                    self._writer, _ = self._open_writer("rw")
+                connection = self._writer
+                try:
+                    connection.execute("BEGIN IMMEDIATE")
+                    yield connection
+                    connection.execute("COMMIT")
+                except BaseException:
+                    # Closing takes the change back even where the drive is gone and ROLLBACK would
+                    # fail, and the next write starts on a connection of its own.
+                    self._writer = None
+                    connection.close()
+                    raise
 
     @contextmanager
     def _write(self) -> Iterator[sqlite3.Connection]:
         if self.opened.read_only:
             raise SurveyReadOnly(self.opened.read_only)
-        with self._once("writing"), _as_os_error(), self._transaction() as connection:
+        with _as_os_error(), self._transaction() as connection:
             yield connection
 
     def close(self) -> None:
+        self._refuse_inside("reading", "writing")
         with self._reading:
             self._closed = True
             readers = list(self._readers)
