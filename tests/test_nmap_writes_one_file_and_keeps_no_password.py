@@ -506,6 +506,8 @@ def test_no_record_of_a_made_up_command_holds_a_secret_and_one_with_none_is_kept
             assert not any(mark in record for mark in MARKS), (secret_words, record)
         plain = made_up(rng, secrets=False)
         assert recorded(tuple(plain)) == shlex.join(["nmap", *plain])
+        # After an address with a port, a word with an @ may be the rest of a password.
+        plain.sort(key=lambda word: "@" not in word)
         assert recorded_line(nmap_line(["nmap", *plain])) == nmap_line(["nmap", *plain])
 
 

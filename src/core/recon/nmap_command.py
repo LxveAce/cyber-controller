@@ -341,11 +341,19 @@ def recorded_line(line: str) -> str:
 
     Where a word of the line ends is only as good as the file's quoting, and a file need not
     be Nmap's: a value with a blank that was not quoted runs on into the words after it. So
-    nothing after a secret is kept, and a value of -b goes also when it holds no password."""
+    nothing after a secret is kept, and a value of -b goes also when it holds no password.
+    So does what follows <scheme>://<name>: when only a later word holds an @, since a blank
+    may have cut a password in two."""
     found = list(_LINE_WORD.finditer(line))
     words = [_LINE_QUOTING.sub(lambda quoting: quoting.group(1) or "", match.group())
              for match in found]
-    for match, word, cuts in zip(found, words, _masks(words, whole_bounce=True)):
+    last_at = max((index for index, word in enumerate(words) if "@" in word), default=-1)
+    for index, (match, word, cuts) in enumerate(
+            zip(found, words, _masks(words, whole_bounce=True))):
+        if not cuts and index < last_at and "@" not in word:
+            address = _ADDRESS.search(word)
+            colon = word.find(":", address.end()) if address else -1
+            cuts = (_Cut(colon + 1, len(word)),) if colon >= 0 else ()
         if cuts:
             return line[:match.start()] + _masked((word[:cuts[0].start], ""))
     return line

@@ -475,6 +475,21 @@ def test_a_printed_line_with_no_taken_value_is_as_before(tmp_path):
      "nmap --proxies http://a.invalid:3128 -sV host.invalid"),
     ("nmap -vb relay.invalid host.invalid", "nmap -vb relay.invalid host.invalid"),
     (f"nmap -sV user:{SECRET}@host.invalid -p 80", "nmap -sV user:[removed]"),
+    # The blanks cut the password up, and only a later word holds the @ that ends it.
+    (f"nmap --proxies http://u:{SECRET[:4]} {SECRET[4:8]} {SECRET[8:]}@a.invalid:8 host.invalid",
+     "nmap --proxies http://u:[removed]"),
+    (f"nmap --proxies=http://a.invalid,socks4://u:{SECRET[:6]} {SECRET[6:]}@b.invalid -sV",
+     "nmap --proxies=http://a.invalid,socks4:[removed]"),
+    (f"nmap --script-args http://u:{SECRET} user@host.invalid", "nmap --script-args [removed]"),
+    # Whether 8080 is a port or begins a password cannot be told, so it goes.
+    ("nmap --proxies http://proxy.invalid:8080 user@host.invalid",
+     "nmap --proxies http://proxy.invalid:[removed]"),
+    ("nmap --proxies http://proxy.invalid:8080 host.invalid",
+     "nmap --proxies http://proxy.invalid:8080 host.invalid"),
+    ("nmap user@host.invalid --proxies http://proxy.invalid:8080",
+     "nmap user@host.invalid --proxies http://proxy.invalid:8080"),
+    ("nmap --proxies http://proxy.invalid user@host.invalid",
+     "nmap --proxies http://proxy.invalid user@host.invalid"),
 ])
 def test_an_imported_command_is_kept_only_up_to_its_first_secret(line, kept):
     assert parse_nmap_xml(nmap_file(line)).command == kept
@@ -488,6 +503,16 @@ def test_an_imported_command_is_kept_only_up_to_its_first_secret(line, kept):
 ])
 def test_an_imported_scan_shows_no_password_outside_its_own_file(rig, line):
     data = nmap_file(line)
+
+    records, scan_id = imported_records(rig, data)
+
+    assert not {name: text for name, text in records.items() if exposed(text)}
+    assert raw_export(rig, scan_id) == data
+
+
+def test_hostile_unquoted_address_password_is_not_kept(rig):
+    data = nmap_file(f"nmap --proxies http://u:{SECRET[:6]} {SECRET[6:]}@proxy.invalid:8080 "
+                     "host.invalid")
 
     records, scan_id = imported_records(rig, data)
 
@@ -639,7 +664,9 @@ def a_hostile_line(rng: random.Random, secret: str) -> str:
     return rng.choice([f"nmap -sV --script-args pass={secret[:cut]} {secret[cut:]} -p 80 "
                        "host.invalid",
                        f"nmap -b user:{secret[:cut]} {secret[cut:]}@relay.invalid host.invalid",
-                       f"nmap -Fbuser:{secret[:cut]} {secret[cut:]}@relay.invalid host.invalid"])
+                       f"nmap -Fbuser:{secret[:cut]} {secret[cut:]}@relay.invalid host.invalid",
+                       f"nmap --proxies http://u:{secret[:cut]} {secret[cut:]}@proxy.invalid:8080 "
+                       "host.invalid"])
 
 
 def leaks(records: dict, secrets: list[str]) -> dict:
