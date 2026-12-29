@@ -18,12 +18,13 @@ import sys
 import time
 from pathlib import Path
 
+from scripts import gen_frozen_resource_manifest as resources
+
 _ROOT = Path(__file__).resolve().parent
 _ENTRY = _ROOT / "src" / "app.py"
 _ICON = _ROOT / "assets" / "icon.ico"
 _LOGO = _ROOT / "assets" / "cc-logo.png"
 _NAME = "CyberController"
-_PACK_PLATFORM = {"Windows": "windows", "Linux": "linux", "Darwin": "macos"}
 # Local builds can skip missing packages. A Windows release needs the web UI and both pywebview
 # and pythonnet for the desktop window.
 _WINDOWS_RUNTIME = ("webview", "pythonnet", "flask", "flask_socketio", "engineio", "socketio",
@@ -89,13 +90,17 @@ def _tool_pack_files(tools_dir: Path, system: str) -> list[Path]:
 
     A pack holds programs for one system and is dead weight in a build for another.
     """
+    target = resources.TOOL_PLATFORMS.get(system)
+    if target is None:
+        return []
     files: list[Path] = []
     for manifest in sorted(tools_dir.glob("*.manifest.json")):
         described = json.loads(manifest.read_text(encoding="utf-8"))
-        if described.get("platform") != _PACK_PLATFORM.get(system):
+        payload = resources.native_pack(described, target)
+        if payload is None:
             continue
         files.append(manifest)
-        pack = tools_dir / f"{described.get('name', '')}.pack"
+        pack = tools_dir / payload
         if pack.is_file():
             files.append(pack)
     return files

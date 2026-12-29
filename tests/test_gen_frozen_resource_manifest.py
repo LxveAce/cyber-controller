@@ -11,6 +11,9 @@ from pathlib import Path
 
 import pytest
 
+import build
+from scripts import gen_frozen_resource_manifest as G
+
 
 def _load(name):
     here = Path(__file__).resolve().parent
@@ -22,8 +25,6 @@ def _load(name):
             return mod
     raise FileNotFoundError(f"{name}.py not found under scripts/ or beside the test")
 
-
-G = _load("gen_frozen_resource_manifest")
 
 _ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
         "GIT_COMMITTER_EMAIL": "t@t", "GIT_CONFIG_GLOBAL": os.devnull,
@@ -128,6 +129,10 @@ def test_archive_requires_only_the_native_tool_pairs(tmp_path, monkeypatch, syst
     monkeypatch.setattr(platform, "system", lambda: system)
     rc, manifest = _run(repo, commit, tmp_path)
     assert rc == 0
+    bundled = build._tool_pack_files(repo / G.TOOL_DIR, system)
+    required = {r["path"] for r in manifest["resources"]
+                if r["required"] and r["path"].startswith(G.TOOL_DIR + "/")}
+    assert {p.relative_to(repo).as_posix() for p in bundled} == required == native
     expected = {p for p in files if not p.startswith("src/config/tools/")} | native
     for i, missing in enumerate([None, *sorted(native), "src/config/maps/shared.manifest.json"]):
         archive = tmp_path / f"bundle-{i}.pkg"
@@ -136,6 +141,38 @@ def test_archive_requires_only_the_native_tool_pairs(tmp_path, monkeypatch, syst
         result = checker.verify(archive, checker._load_manifest(tmp_path / "m.json"))
         assert result["errors"] == ([f"missing required resource: {missing}"] if missing else [])
     assert manifest["target_platform"] == target
+
+
+def test_both_inventories_follow_the_shared_pack_choice(tmp_path, monkeypatch):
+    files = dict(REQUIRED_RESOURCES)
+    for name in ("first", "second"):
+        files[f"{G.TOOL_DIR}/{name}.manifest.json"] = json.dumps(
+            {"name": name, "platform": "linux"}).encode()
+        files[f"{G.TOOL_DIR}/{name}.pack"] = b"fixture"
+    repo, commit = _repo(tmp_path, files)
+    monkeypatch.setattr(platform, "system", lambda: "Linux")
+
+    def choose(manifest, target):
+        assert target == "linux"
+        return "second.pack" if manifest["name"] == "first" else None
+
+    monkeypatch.setattr(G, "native_pack", choose)
+    bundled = build._tool_pack_files(repo / G.TOOL_DIR, "Linux")
+    inventory = G.build(repo, commit, None)
+    required = {Path(r["path"]).name for r in inventory["resources"]
+                if r["required"] and r["path"].startswith(G.TOOL_DIR + "/")}
+    assert [p.name for p in bundled] == ["first.manifest.json", "second.pack"]
+    assert required == {"first.manifest.json", "second.pack"}
+
+
+@pytest.mark.parametrize("name", [None, "", "a/b", "a\\b", 1])
+def test_native_name_must_be_a_basename(tmp_path, monkeypatch, name, capsys):
+    monkeypatch.setattr(platform, "system", lambda: "Linux")
+    path = "src/config/tools/sample.manifest.json"
+    data = json.dumps({"name": name, "platform": "linux"}).encode()
+    repo, commit = _repo(tmp_path, {**REQUIRED_RESOURCES, path: data})
+    assert _run(repo, commit, tmp_path) == (2, None)
+    assert "invalid tool name" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("platform_name", [None, "unknown"])
@@ -151,6 +188,7 @@ def test_native_manifest_needs_a_committed_payload(tmp_path, monkeypatch):
     path = "src/config/tools/sample.manifest.json"
     data = b'{"name": "sample", "platform": "linux"}'
     repo, commit = _repo(tmp_path, {**SEED, path: data})
+    assert build._tool_pack_files(repo / G.TOOL_DIR, "Linux") == [repo / path]
     assert _run(repo, commit, tmp_path) == (2, None)
 
 

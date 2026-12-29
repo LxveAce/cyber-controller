@@ -54,6 +54,15 @@ OPAQUE_SUFFIXES = (".pack",)
 _HEX40 = re.compile(r"^[0-9a-f]{40}$")
 
 
+def native_pack(manifest: dict, target: str) -> str | None:
+    if manifest.get("platform") != target:
+        return None
+    name = manifest.get("name")
+    if not isinstance(name, str) or not name or "/" in name or "\\" in name:
+        raise ValueError("invalid tool name")
+    return f"{name}.pack"
+
+
 class GitError(Exception):
     """A git command failed; carries the captured stderr for a finite diagnostic."""
 
@@ -114,12 +123,13 @@ def build(source_root: Path, commit: str, tree: str | None) -> dict:
             tool = json.loads(git_bytes)
             if not isinstance(tool, dict) or tool.get("platform") not in TOOL_PLATFORMS.values():
                 raise ValueError(f"missing or unknown tool platform: {rel}")
-            required = tool["platform"] == target
+            try:
+                payload = native_pack(tool, target)
+            except ValueError as error:
+                raise ValueError(f"{error}: {rel}") from error
+            required = payload is not None
             if required:
-                name = tool.get("name")
-                if not isinstance(name, str) or not name or "/" in name or "\\" in name:
-                    raise ValueError(f"invalid tool name: {rel}")
-                native_packs.add(f"{TOOL_DIR}/{name}.pack")
+                native_packs.add(f"{TOOL_DIR}/{payload}")
         rows.append({"path": rel, "sha256": hashlib.sha256(git_bytes).hexdigest(),
                      "size": len(git_bytes), "required": required, "opaque": opaque,
                      "conditional": False})
