@@ -283,6 +283,8 @@ test("CYD progress belongs to the reviewed job even without a final report", asy
     [{status: "not_cyd"}, /no CYD display/],
     [{status: "unknown"}, /inconclusive/],
     [{status: "unknown", message: "Port busy. Detection did not start."}, /Port busy/],
+    [{status: "unknown", message: "Another program holds the port. The firmware state is unknown. " +
+      "Check the board before retrying."}, /Another program holds the port/],
     [{status: "unknown", message: "Detection failed. The firmware state is unknown; check the board before retrying."}, /Detection failed/],
     [{status: "cyd", variant: "private-variant"}, /inconclusive/]
   ];

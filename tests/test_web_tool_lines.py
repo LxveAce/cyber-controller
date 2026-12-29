@@ -1,14 +1,16 @@
 """What the same job tells a signed-in page here and one on another computer."""
 
+import errno
 import json
 from pathlib import Path
 from unittest.mock import Mock, call
 
 import pytest
+import serial
 
 from src.core.backends import sd_backend
 from src.core.cross_comm import EventBus, TargetPool
-from src.core.cyd_detect import CydResult
+from src.core.cyd_detect import CydResult, _read_report
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import (
     BackupOutcome,
@@ -164,6 +166,19 @@ def test_panel(pages):
     pages[1].detect_cyd = detect
     check_pages(pages, "/api/board/cyd", {"port": PORT, "confirm": True}, "cyd_progress",
                 ["Detecting panel…", "Probe reported no CYD display."])
+
+
+def test_panel_report_lock_conflict_keeps_the_firmware_warning(pages, monkeypatch):
+    def refuse(handle):
+        raise serial.SerialException(errno.EAGAIN, PRIVATE)
+
+    monkeypatch.setattr(serial.Serial, "open", refuse)
+    pages[1].detect_cyd = lambda port, **options: _read_report(port)
+    warning = ("Another program holds the port. The firmware state is unknown. "
+               "Check the board before retrying.")
+    events = check_pages(pages, "/api/board/cyd", {"port": PORT, "confirm": True},
+                         "cyd_progress", [warning])
+    assert events[-1][1]["status"] == "unknown"
 
 
 def test_card(pages, monkeypatch):

@@ -5,6 +5,7 @@ waits fixture controls timing without listing or opening real ports.
 from __future__ import annotations
 
 import copy
+import errno
 import json
 from types import SimpleNamespace
 
@@ -17,6 +18,7 @@ from src.core import device_manager
 from src.core.deadman_auth import GateWatch
 from src.core.device_manager import GATE_SETTLE_SECONDS, STEPS_WAIT
 from src.core.mission_runner import main
+from src.models.device import Device
 from tests import test_target_action_run as rig
 from tests.held_clock import HeldClock
 from tests.support.sim_devices import plug
@@ -156,6 +158,22 @@ def test_a_port_that_cannot_be_opened_stops_every_line(tmp_path, capsys, boards,
     assert not conns["COM3"].is_connected
 
 
+def test_a_lock_conflict_stops_the_mission_and_names_the_port(tmp_path, capsys, monkeypatch):
+    def refuse(handle):
+        raise serial.SerialException(errno.EAGAIN, "private detail")
+
+    monkeypatch.setattr(device_manager.DeviceManager, "scan_ports",
+                        lambda self: [Device(port="SIM7")])
+    monkeypatch.setattr(serial.Serial, "open", refuse)
+
+    code = main([mission(tmp_path, ("SIM7", "status")), "--execute"])
+
+    assert code == 1
+    assert capsys.readouterr().out.splitlines() == [
+        "SIM7 could not be opened. Another program holds the port. Close it there and try again.",
+        NOTHING_SENT]
+
+
 def test_a_board_at_its_gate_gets_no_line_and_neither_does_any_other(tmp_path, capsys, boards,
                                                                     waits):
     gate = Gate("hunter2", max_attempts=5, attempts_before=3)
@@ -264,11 +282,10 @@ def test_the_help_says_what_execute_opens_and_when_it_sends(capsys):
         main(["--help"])
 
     assert ended.value.code == 0
-    assert ("--execute Open the port of each step that will run, at the saved serial baud, and "
-            "send. Nothing is sent unless every one of them opens and shows no Dead Man's Switch "
-            "prompt. Close the port in the app first. On Linux and macOS this command cannot tell "
-            "whether another program, a flash among them, is using the port.") in " ".join(
-        capsys.readouterr().out.split())
+    assert " ".join(capsys.readouterr().out.split()).endswith(
+        "--execute Open the port of each step that will run, at the saved serial baud, and "
+        "send. Nothing is sent unless every one of them opens and shows no Dead Man's Switch "
+        "prompt. Close the port in the app first.")
 
 
 @pytest.mark.parametrize("arm", [[], ["--arm", "COM3"]], ids=["unarmed", "armed"])

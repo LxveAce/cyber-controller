@@ -161,19 +161,9 @@ def test_the_wait_on_a_port_with_no_checked_connection_is_refused_the_same_way()
     assert dm.calls == []
 
 
-def test_the_wait_of_a_sender_with_no_bindings_on_a_port_with_no_connection_is_refused():
-    class NoConnection(DelayedGate):
-        def bind(self, _port):
-            return None
-
-    dm = NoConnection()
-    send = mr.device_manager_sender(dm)
-
-    refused = _refusal(send.wait_for_answer, "PORT1")
-
-    assert type(refused) is SendRefused
-    assert str(refused) == "No open connection to PORT1. Nothing was sent."
-    assert dm.calls == []
+def test_a_sender_cannot_be_built_without_the_missions_bindings():
+    with pytest.raises(TypeError, match="bindings"):
+        mr.device_manager_sender(DelayedGate())
 
 
 def test_a_step_to_a_port_with_no_checked_connection_failed_and_names_no_port():

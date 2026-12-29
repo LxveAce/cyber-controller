@@ -3,7 +3,11 @@ is empty. The page must offer Connect before commands can reach it. All serial c
 are fake."""
 from __future__ import annotations
 
+import errno
+from unittest.mock import Mock
+
 import pytest
+import serial
 
 pytest.importorskip("flask")
 
@@ -11,6 +15,7 @@ from src.core.cross_comm import EventBus, TargetPool
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
 from src.models.device import Device
+from src.ui import terminal
 from src.ui.web.app import create_app
 
 
@@ -102,3 +107,39 @@ def test_connect_unknown_port_rejected(monkeypatch):
     resp = _post(_client(dm), "/api/connect", {"port": "COM9"})
     assert resp.status_code == 400
     assert "Unknown/unregistered port" in resp.get_json()["error"]
+
+
+@pytest.fixture
+def held_port(monkeypatch):
+    dm = DeviceManager()
+    dm.add_device(Device(port="SIM7"))
+    monkeypatch.setattr(dm, "scan_ports", dm.list_devices)
+
+    def refuse(handle):
+        raise serial.SerialException(errno.EAGAIN, "private detail")
+
+    monkeypatch.setattr(serial.Serial, "open", refuse)
+    return dm
+
+
+def test_connect_reports_a_lock_conflict_without_exposing_system_details(held_port):
+    response = _post(_client(held_port), "/api/connect", {"port": "SIM7"})
+
+    assert response.status_code == 400
+    message = response.get_json()["error"]
+    assert "Another program holds the port" in message
+    assert "private detail" not in message
+    assert held_port.get_connection("SIM7") is None
+
+
+def test_arrival_note_explains_a_lock_conflict(held_port, monkeypatch):
+    monkeypatch.setattr("src.core.device_manager.connect_on_arrival_enabled", lambda: True)
+    _client(held_port)
+    held_port._fire_arrived(held_port.get_device("SIM7"))
+    assert "Another program holds the port" in held_port.arrival_note("SIM7")
+
+
+def test_terminal_explains_a_lock_conflict(held_port, monkeypatch, capsys):
+    monkeypatch.setattr("builtins.input", Mock(side_effect=["/connect SIM7", "/quit"]))
+    assert terminal.run(held_port, FlashEngine()) == 0
+    assert "Another program holds the port" in capsys.readouterr().err
