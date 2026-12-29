@@ -55,6 +55,11 @@ SHARING_NOTES = (
 NO_KEY = "No service has a usable key"
 
 
+#: The admission for a drive that ends without uploading. No queue takes it, so the drive is
+#: saved and nothing is queued.
+NOT_SENT = object(), 0
+
+
 def automatic(view) -> bool:
     """Whether a person let ended drives upload on their own. Only a plain yes counts."""
     section = view.get("uploads") if isinstance(view, Mapping) else None

@@ -11,9 +11,6 @@ from src.core.redaction import Known, redact
 from src.core.uploads import queue
 from src.ui.web import gate_api
 
-#: An admission that no queue takes: the drive ends and is saved, and nothing is queued.
-NOT_SENT = object(), 0
-
 
 def _draft(board):
     return {"sources": ["boards"], "boards": {"ports": [board]}}
@@ -136,7 +133,7 @@ def bind(services):
         # that comes between the two reads still changes the count the queue checks.
         count = uploads.admit() if uploads is not None else 0
         wanted = call.request["auto"] and call.access.role == "operator"
-        admission = (uploads, count) if wanted and not call.stopped() else NOT_SENT
+        admission = (uploads, count) if wanted and not call.stopped() else queue.NOT_SENT
         try:
             saved = recorder.stop(record, keep=True, upload_admission=admission)
         except ValueError:

@@ -1,5 +1,6 @@
 """Drive recording, session library and downloads."""
 
+import logging
 import re
 from functools import wraps
 from io import BytesIO
@@ -17,6 +18,7 @@ from src.core.drive.service import StartKept, StartUncertain, saved_boards
 from src.core.field import drive_sources
 from src.core.field.codec import Page, boolean, choice, identifier, integer, text
 from src.core.lora.files import write_mesh_files
+from src.core.uploads.queue import NOT_SENT
 
 from . import gate_api
 from .field_wiring import admit_upload
@@ -287,6 +289,16 @@ def register(app, ctx):
                 return {"error": "Resume this drive with its selected boards at this computer."}, 403
             return service("drive").resume(id).to_json()
 
+    def may_upload():
+        """Whether an operator at this computer asks. Any signed-in caller may end a drive, so a
+        no, or a gate that cannot be read, only keeps the files here."""
+        try:
+            return (ctx.local_only and gate_api.made_here(ctx.behind_proxy)
+                    and gate_api.allows_operator(ctx.vault))
+        except Exception:  # noqa: BLE001 - the drive has to end all the same
+            logging.getLogger(__name__).exception("Could not read who ends the drive")
+            return False
+
     @app.route("/api/drive/sessions/<id>/stop", methods=["POST"])
     @admit_upload(app, ctx)
     @ctx.requires_auth
@@ -298,6 +310,8 @@ def register(app, ctx):
         confirm = boolean(data.get("confirm_discard", False))
         if not keep and not confirm:
             return {"error": "Confirm discard before stopping without saving."}, 400
+        if not may_upload():
+            upload_admission = NOT_SENT
         with session_lifecycle_lock:
             saved = service("drive").stop(id, keep=keep, confirm_discard=confirm,
                                           upload_admission=upload_admission)

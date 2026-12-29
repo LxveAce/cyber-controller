@@ -18,7 +18,7 @@ from src.core.field.mesh import MeshPeer
 from src.core.field.observation import Observation
 from src.core.uploads.ledger import Ledger
 from src.core.uploads.queue import UploadQueue
-from src.ui.web import drive_api
+from src.ui.web import drive_api, gate_api
 
 
 @pytest.fixture
@@ -110,6 +110,39 @@ def test_record_live_resume_and_browse(uploads, drive):
     assert client.get("/api/drive/state").json["uploads"]["mode"] == uploads.state()["mode"] == "manual"
     assert client.delete(url, json={"confirm": True}).status_code == 200
     services["drive_store"].delete.assert_called_once_with(saved["id"], confirm=True)
+
+
+def _unreadable(vault):
+    raise OSError("gate read failed")
+
+
+@pytest.mark.parametrize("on, local, gate, sent", [
+    (True, True, lambda vault: True, True),
+    (False, True, lambda vault: True, False),
+    (True, False, lambda vault: True, False),
+    (True, True, lambda vault: False, False),
+    (True, True, _unreadable, False),
+], ids=["an operator", "the switch is off", "open to the network", "gate locked",
+        "gate not readable"])
+def test_a_stop_always_ends_the_drive_and_only_an_operators_uploads(
+        drive, tmp_path, monkeypatch, on, local, gate, sent):
+    client, ctx, services = drive
+    ctx.local_only, ctx.vault = local, lambda: None
+    ctx.load_settings()["uploads"] = {"auto_upload": on}
+    monkeypatch.setattr(gate_api, "allows_operator", gate)
+    provider = Mock(spec=["describe", "eligible", "send"])
+    provider.describe.return_value = {"label": "WiGLE", "configured": True}
+    provider.eligible.return_value = {"eligible": True, "reason": ""}
+    provider.send.return_value = {"ok": False, "state": "rejected", "detail": ""}
+    queue = services["uploads"] = UploadQueue(
+        Ledger(tmp_path / "ledger.json"), ctx.load_settings, None, {"wigle": provider})
+    try:
+        reply = client.post(_record(client, ctx.hub) + "/stop", json={"keep": True})
+        assert reply.status_code == 200 and reply.json["state"] == "stopped"
+        assert queue.wait_idle(10) and not services["drive"].state()["active"]
+        assert provider.send.called is sent
+    finally:
+        queue.close()
 
 
 def test_download_session_and_companions(drive):
