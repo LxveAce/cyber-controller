@@ -263,7 +263,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - Recon's records no longer keep a password typed as `user:password@host`, or that of a proxy whose user name is a mail address. An imported Nmap command is cut short where an unquoted password may begin.
 - When esptool ends a flash or restore with an error before it starts to erase or write, the result now says nothing was written instead of asking you to check the board.
 - When another action holds a board's port, the STOP ALL result says the board may still be transmitting and no longer promises that the stop will be sent.
-- Undo puts a quarantined log back in its place among the logs still there, also after an earlier log was deleted in Library. A log quarantined by an earlier development build can come back too late in the list after such a deletion.
+- Undo puts a quarantined log back in its place among the logs still there, also after an earlier log was deleted in Library. A log quarantined by an earlier development build, and any log quarantined after it, can come back too late in the list after such a deletion.
 
 ### Removed
 
