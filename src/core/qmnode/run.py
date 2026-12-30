@@ -28,6 +28,9 @@ class ScannerRun:
         self._session_id = None
         self._request = {}
         self._plans = {}
+        # The registry keeps the version a board accepted in an earlier run. A new run that used
+        # it again would take that board for planned, and send it nothing.
+        self._spent = 0
         self._states = {}
         self._running = False
         self._stopped = None
@@ -105,7 +108,8 @@ class ScannerRun:
         """The plans a start with *request* would send now. Takes no lock: a round holds it
         while a board is silent."""
         return planner.plan(self._ready(request), request.get("country", "US"),
-                            request.get("bands"), request.get("ble", False), {})
+                            request.get("bands"), request.get("ble", False), {},
+                            after=self._spent)
 
     def _reconcile(self):
         with self._lock:
@@ -115,7 +119,8 @@ class ScannerRun:
             try:
                 plans = planner.plan(ready, self._request.get("country", "US"),
                                      self._request.get("bands"),
-                                     self._request.get("ble", False), self._plans)
+                                     self._request.get("ble", False), self._plans,
+                                     after=self._spent)
             except (TypeError, ValueError):
                 return
             for node_id, plan in plans.items():
@@ -132,6 +137,7 @@ class ScannerRun:
                         health["plan_state"].startswith("rejected:")):
                     continue
                 self._plans[node_id] = plan
+                self._spent = max(self._spent, plan.version)
                 args = (plan.version, plan.country, f"{plan.mask24:04X}",
                         f"{plan.mask5:X}", plan.active_min_ms, plan.active_max_ms,
                         plan.passive_ms, int(plan.ble))

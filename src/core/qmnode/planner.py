@@ -209,8 +209,10 @@ def _allocate(radios, low, high):
     return _greedy(wifi, low, high, extra)
 
 
-def plan(nodes: list[dict], country, bands, ble, previous: dict) -> dict[str, NodePlan]:
-    """Plan a ready fleet. Bands are '2.4' and '5', or None for both."""
+def plan(nodes: list[dict], country, bands, ble, previous: dict, *,
+         after: int = 0) -> dict[str, NodePlan]:
+    """Plan a ready fleet. Bands are '2.4' and '5', or None for both. A new plan's version is
+    above *after* and above every version in *previous*."""
     code = _country(country)
     low, high = channels_for(code)
     if bands is not None:
@@ -220,8 +222,8 @@ def plan(nodes: list[dict], country, bands, ble, previous: dict) -> dict[str, No
             high = []
     radios = _active(nodes, ble)
     shares = _allocate(radios, low, high)
-    used = {p.version for p in previous.values()}
-    version = max(used, default=0) % 0xffffffff + 1
+    used = {after, *(p.version for p in previous.values())}
+    version = max(used) % 0xffffffff + 1
     while version in used:
         version += 1
     plans = {}

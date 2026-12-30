@@ -103,3 +103,12 @@ def test_every_country_offered_plans_under_its_own_name():
     assert "UK" not in codes
     for code in codes:
         assert plan([node("a", "wifi24")], code, ["2.4"], False, {})["a"].country == code
+
+
+def test_a_new_plan_is_numbered_above_the_ones_already_sent():
+    fleet = [node("a", "wifi24")]
+    assert plan(fleet, "US", None, False, {})["a"].version == 1
+    sent = plan(fleet, "US", None, False, {}, after=7)
+    assert sent["a"].version == 8
+    assert plan(fleet, "US", None, False, sent, after=8) == sent
+    assert plan(fleet, "GB", None, False, sent, after=8)["a"].version == 9

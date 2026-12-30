@@ -1,6 +1,9 @@
 import threading
 import time
+from dataclasses import replace
 from types import SimpleNamespace
+
+import pytest
 
 from src.core.device_manager import Origin, SendRefused
 from src.core.qmnode import wire
@@ -211,7 +214,9 @@ def test_a_preview_is_what_the_next_round_sends():
         ident: args[:3] for ident, args in sent.items()}
     assert {ident: run.channels(ident) for ident in plans} == {
         ident: plan.channels for ident, plan in plans.items()}
-    assert run.preview(request) == plans
+    # A start made now would be a new one, so its plans are numbered above this run's.
+    assert run.preview(request) == {
+        ident: replace(plan, version=plan.version + 1) for ident, plan in plans.items()}
     run.stop()
 
 
@@ -224,3 +229,29 @@ def test_a_preview_does_not_wait_for_a_round():
         reader.start()
         reader.join(1)
         assert [list(plans) for plans in got] == [[ident]]
+
+
+@pytest.mark.parametrize("first, second, answer, left", [
+    ("US", "US", Ticket(), "accepted"),
+    ("US", "GB", Ticket(), "accepted"),
+    ("US", "US", Ticket("waiting"), "sent"),
+    ("US", "US", Ticket("err", "country"), "rejected:country"),
+], ids=["same plan", "another country", "no answer", "refused"])
+def test_a_start_after_a_stop_sends_the_plan_again(first, second, answer, left):
+    ident = "001122334455"
+    links = Links({(ident, "PLAN"): answer})
+    registry = real_registry(ident)
+    run = ScannerRun(links, registry, None)
+    run.start(None, {"country": first})
+    assert registry.snapshot()[0].health.plan_state == left
+    run.stop()
+    old = links.calls[0][2]
+    links.calls.clear()
+    links.answers.clear()
+    said = run.start(None, {"country": second})
+    run._reconcile()
+    assert [command for _, command, _, _ in links.calls] == ["PLAN", "START"]
+    new = links.calls[0][2]
+    assert new[0] > old[0] and new[1] == second
+    assert said["nodes"][ident]["run_state"] == "run"
+    run.stop()
