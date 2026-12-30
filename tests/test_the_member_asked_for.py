@@ -100,6 +100,18 @@ def test_an_optional_file_that_is_there_twice_is_not_skipped(monkeypatch):
     assert not [line for line in lines if "skipping" in line]
 
 
+def test_an_ending_alone_does_not_prove_a_unique_basename(monkeypatch):
+    serve_archive(monkeypatch, "fw.zip", {"board/app.hex": b"APP", "other/APP.HEX": b"OTHER"})
+    args = (RELEASE + "fw.zip", flash_core.cache_dir(), "fw.zip", ".hex", lambda line: None)
+    path = flash_core.download_and_extract(*args, by_ending=True)
+    with flash_core.only_what_is_kept() as taken:
+        with pytest.raises(downloads.Refused, match="2 files named app.hex"):
+            flash_core.download_and_extract(*args, by_ending=True)
+        with pytest.raises(downloads.Refused, match="2 files named app.hex"):
+            taken_out("fw.zip", "app.hex")
+    assert not taken and Path(path).read_bytes() == b"APP"
+
+
 def test_a_folder_of_the_archive_is_not_a_file(monkeypatch):
     serve_archive(monkeypatch, "fw.zip", {"firmware/": b"", "firmware/app.bin": b"APP"})
     with pytest.raises(flash_core.NotInTheArchive, match="has no member named 'firmware/'"):

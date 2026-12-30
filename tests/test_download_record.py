@@ -109,7 +109,8 @@ def test_a_record_is_kept_to_the_account(monkeypatch):
 
 
 def test_the_record_of_a_member_names_the_archive_it_was_taken_out_of(monkeypatch):
-    archive = archive_of({"app.bin": b"APP" * 100, "bootloader.bin": b"BOOT"})
+    member = "board  A%20/app.bin"
+    archive = archive_of({member: b"APP" * 100, "bootloader.bin": b"BOOT"})
     serve(monkeypatch, {ARCHIVE: archive})
     listed = {"size": len(archive), "digest": "sha256:" + sha256(archive), "updated_at": UPDATED}
 
@@ -123,7 +124,7 @@ def test_the_record_of_a_member_names_the_archive_it_was_taken_out_of(monkeypatc
         "LilyGo T3S3")
     assert downloads.record_of(path)._replace(fetched="") == downloads.Record(
         ARCHIVE, sha256(b"APP" * 100), 300, "", chip="esp32s3", label="LilyGo T3S3",
-        archive=sha256(archive))
+        archive=sha256(archive), unique_member=member)
 
 
 def test_what_a_record_says_stays_in_its_line(monkeypatch):

@@ -219,7 +219,7 @@ def obtain(ref: FileRef, *, purpose: Purpose, into: str, network: bool, said: do
         return Refused("The plan names an archive but no file inside it.", "not the file")
 
     # Online, fits() would take the sibling's archive hash for the ZIP's own parent.
-    # Offline, kept_for() needs it to select the member without opening the ZIP.
+    # Offline, kept_for() checks it against the member's record.
     facts = said._replace(size=ref.size, digest=ref.digest,
                           pin="" if ref.member else ref.expect.sha256 or "",
                           archive="" if network else said.archive)
@@ -292,6 +292,8 @@ def _copy(ref: FileRef, address: downloads.Address, into: str, network: bool,
                 except flash_core.NotInTheArchive:
                     return Refused(f"The archive {archive} does not contain {wanted}.",
                                    "not the file")
+                except flash_core.UnverifiedMember as exc:
+                    return Refused(str(exc), "not the file")
                 except (BadZipFile, EOFError, RuntimeError, zlib.error, lzma.LZMAError):
                     return Refused("The firmware archive could not be read.", "not fetched")
             else:

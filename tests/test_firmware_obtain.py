@@ -19,7 +19,7 @@ from src.core.firmware import fetch
 from src.core.firmware.outcome import Refused
 from src.core.firmware.plan import Expect, FileRef
 from src.core.firmware.schema import Sha256
-from tests.github_stand_in import serve
+from tests.github_stand_in import Answer, serve
 
 
 def sha(body):
@@ -482,6 +482,83 @@ def test_member_needs_a_valid_recorded_archive_even_without_a_listing(
     monkeypatch.setattr(downloads, "record_of", lambda path: record)
     refused(obtain(work, replace(member, digest=""), network=False), "not the file")
     assert github.asked == [ZIP] and not list(work.iterdir())
+
+
+@pytest.mark.parametrize("requested", ["other/app.uf2", "Board/app.uf2"])
+@pytest.mark.parametrize("legacy", [False, True])
+def test_offline_reuse_checks_the_folder_even_with_both_pins(
+        member, work, tmp_path, github, requested, legacy):
+    if legacy:
+        keep_without_member_name(member, github.files[ZIP])
+    else:
+        assert obtain(tmp_path, member).sha256 == sha(BODY)
+        Path(downloads.folder(), "fw.zip").rename(tmp_path / "elsewhere.zip")
+    flash_core._downloaded_paths.clear()
+    github.asked.clear()
+    before = stored()
+    lines = []
+    wrong = replace(member, member=requested, else_from=(OTHER,))
+    refused(obtain(work, wrong, network=False, on_line=lines.append), "not the file")
+    assert not list(work.iterdir()) and not lines
+    assert stored() == before and not github.asked
+
+
+def keep_without_member_name(member, body):
+    folder = Path(downloads.folder())
+    saved = downloads.keep(lambda: Answer(body), str(folder / "fw.zip"), ZIP,
+                           downloads.Said(), downloads.MOST_ARCHIVE_BYTES, lambda line: None)
+    downloads.keep(lambda: Answer(BODY), str(folder / member.name), ZIP,
+                   downloads.Said(archive=saved.sha256), downloads.MOST_MEMBER_BYTES,
+                   lambda line: None)
+
+
+def test_a_replacement_zip_cannot_prove_the_folder_of_a_kept_member(member, work, github):
+    keep_without_member_name(member, github.files[ZIP])
+    with zipfile.ZipFile(Path(downloads.folder(), "fw.zip"), "w") as archive:
+        archive.writestr("other/app.uf2", BODY)
+    wrong = replace(member, member="other/app.uf2", size=None, digest="")
+    refused(obtain(work, wrong, network=False), "changed")
+    assert not github.asked and not list(work.iterdir())
+
+
+def test_offline_reuse_of_an_old_record_needs_the_zip(member, work, tmp_path, github):
+    keep_without_member_name(member, github.files[ZIP])
+    Path(downloads.folder(), "fw.zip").rename(tmp_path / "elsewhere.zip")
+    refused(obtain(work, member, network=False), "not kept")
+    assert not github.asked and not list(work.iterdir())
+
+
+@pytest.mark.parametrize("second", ["other/app.uf2", "board/App.uf2"])
+def test_offline_reuse_refuses_an_ambiguous_member_kept_by_an_older_version(
+        member, work, github, second):
+    data = BytesIO()
+    with zipfile.ZipFile(data, "w") as archive:
+        archive.writestr(member.member, BODY)
+        archive.writestr(second, BOOT)
+    body = data.getvalue()
+    keep_without_member_name(member, body)
+    ref = replace(member, member="app.uf2", size=len(body), digest="sha256:" + sha(body))
+    result = obtain(work, ref, network=False)
+    refused(result, "not fetched")
+    assert "2 files named app.uf2" in result.reason
+    assert not github.asked and not list(work.iterdir())
+
+
+@pytest.mark.parametrize("requested", ["app.uf2", "board/app.uf2"])
+def test_offline_reuse_of_a_proven_member_needs_no_zip(member, work, tmp_path, github, requested):
+    first = obtain(tmp_path, member)
+    Path(downloads.folder(), "fw.zip").rename(tmp_path / "elsewhere.zip")
+    flash_core._downloaded_paths.clear()
+    result = obtain(work, replace(member, member=requested), network=False)
+    assert result.from_kept and result.archive == first.archive
+    assert Path(result.path).read_bytes() == BODY and github.asked == [ZIP]
+
+
+def test_offline_reuse_of_an_old_record_checks_the_original_zip(member, work, github):
+    keep_without_member_name(member, github.files[ZIP])
+    result = obtain(work, member, network=False)
+    assert result.from_kept and result.archive == sha(github.files[ZIP])
+    assert Path(result.path).read_bytes() == BODY and not github.asked
 
 
 def test_missing_member_names_only_the_archive_and_requested_file(member, work, github):

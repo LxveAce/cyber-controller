@@ -1166,18 +1166,19 @@ def _is_still(dest: str, url: str, said: downloads.Said) -> bool:
             and _sha256_file(dest) == record.sha256)
 
 
-def _the_kept(dest: str, url: str, said: downloads.Said, name: str, taken: list,
-              on_line: Line) -> str:
-    """What a download gives for the kept file at *dest* where nothing is fetched: the file
-    whose record fits what is asked for (``downloads.kept_for``) and says when it was kept, as
-    ``_handed`` gives it. Its SHA-256 is held against its record on what is handed. *name* is
-    what the person knows the file as. The caller holds the lock of *dest*."""
+def _kept_record(dest: str, url: str, said: downloads.Said, name: str) -> downloads.Record:
+    """Find a matching record under the lock of *dest*, before making a private copy."""
     record = downloads.record_of(dest)
     if not os.path.isfile(dest):
         record = None
     if (record is None or downloads.kept_on(record) is None
             or not downloads.kept_for(record, url, said)):
         raise downloads.NotKept(name)
+    return record
+
+
+def _the_kept(dest: str, record: downloads.Record, name: str, taken: list, on_line: Line) -> str:
+    """Check the bytes handed to the caller while it still holds the lock of *dest*."""
     path = _handed(dest)
     with _on_this_computer(name):
         changed = _sha256_file(path) != record.sha256
@@ -1220,7 +1221,8 @@ def download_to(url: str, cache_dir: str, name: str, on_line: Line) -> str:
     with _path_lock(dest):
         taken = _ONLY_KEPT.get()
         if taken is not None:
-            return _the_kept(dest, url, downloads.said_at(url), safe, taken, on_line)
+            record = _kept_record(dest, url, downloads.said_at(url), safe)
+            return _the_kept(dest, record, safe, taken, on_line)
         _have(url, dest, downloads.MOST_FILE_BYTES, on_line)
         return _handed(dest)
 
@@ -1248,6 +1250,10 @@ def delete_download(name: str, *, guard: Optional[Callable[[], None]] = None) ->
 
 class NotInTheArchive(ValueError):
     """An archive holds no member of the name asked for (``download_and_extract``)."""
+
+
+class UnverifiedMember(downloads.Refused):
+    """The kept copy cannot be identified as the requested archive member."""
 
 
 def _member_name(archive: str, member: str) -> str:
@@ -1282,6 +1288,10 @@ def _the_member_ending_in(zip_path: str, archive: str, ending: str) -> str:
     return found[0]
 
 
+def _names_member(requested: str, name: str) -> bool:
+    return requested in (name, os.path.basename(name))
+
+
 def _the_member_named(zip_path: str, archive: str, member: str) -> str:
     """The one member of the archive at *zip_path* that *member* names, as the archive writes it.
     A name with no folder finds its file in any folder, and a name with one only that file. Two
@@ -1298,11 +1308,34 @@ def _the_member_named(zip_path: str, archive: str, member: str) -> str:
     if len(alike) > 1:
         raise downloads.Refused(f"Nothing was written. {archive} holds {len(alike)} files named "
                                 f"{want}, and the app takes one.")
-    found = [name for name in alike if member in (name, os.path.basename(name))]
+    found = [name for name in alike if _names_member(member, name)]
     if not found:
         raise NotInTheArchive(f"zip {archive!r} has no member named {member!r} "
                               f"(has: {', '.join(names[:8])})")
     return found[0]
+
+
+def _check_kept_member(record: downloads.Record, zip_path: str, member: str,
+                       by_ending: bool) -> None:
+    """Older records need the original ZIP to prove the name and its uniqueness."""
+    archive = os.path.basename(zip_path)
+    want = os.path.basename(member)
+    if not valid_sha256(record.archive):
+        raise UnverifiedMember(f"The copy of {want} has no record of its archive.")
+    if record.unique_member and not by_ending:
+        if not _names_member(member, record.unique_member):
+            raise UnverifiedMember(f"The copy of {want} came from a different path in {archive}.")
+        return
+    if not os.path.isfile(zip_path):
+        raise downloads.NotKept(archive)
+    with _on_this_computer(downloads.shown(archive)):
+        if _sha256_file(zip_path) != record.archive:
+            raise downloads.NotKept(archive, changed=True)
+        try:
+            _the_member_named(zip_path, archive, member)
+        except NotInTheArchive as exc:
+            raise UnverifiedMember(
+                f"The archive {archive} has no {want} at the requested path.") from exc
 
 
 @downloads.retry_busy_replaces
@@ -1312,7 +1345,8 @@ def download_and_extract(url: str, cache_dir: str, asset_name: str, member: str,
     Check both archive and output names with ``_safe_cache_name``. The member is kept under
     the last part of its name, so a nested entry cannot escape the cache. *member* names one
     file of the archive (``_the_member_named``). With *by_ending*, require one member with the
-    given suffix and keep its own name.
+    given suffix and keep its own name. Offline, require proof of the unique name from
+    the member's record or its original archive.
     """
     import zipfile
 
@@ -1335,8 +1369,9 @@ def download_and_extract(url: str, cache_dir: str, asset_name: str, member: str,
             # boards' images, so the archive is kept and is not fetched again for each board or
             # member.
             _have(url, zip_path, downloads.MOST_ARCHIVE_BYTES, on_line)
-            # The record of a kept member names its archive and not its folder, so the member is
-            # looked for in the archive before a kept one is used again.
+        elif by_ending and not os.path.isfile(zip_path):
+            raise downloads.NotKept(safe_zip)
+        if taken is None or by_ending:
             pick = _the_member_ending_in if by_ending else _the_member_named
             with _on_this_computer(downloads.shown(safe_zip)):
                 member = pick(zip_path, asset_name, member)
@@ -1344,11 +1379,9 @@ def download_and_extract(url: str, cache_dir: str, asset_name: str, member: str,
         out_path = os.path.join(cache_dir, _member_name(safe_zip, member))
         held.enter_context(_path_lock(out_path))
         if taken is not None:
-            # Only the member is asked for: it is kept with a record of its own, and an
-            # archive that holds the builds of many boards names one build in its record.
-            # A member named by its ending has its name in the archive, which is not read
-            # here, so no copy of it is found.
-            return _the_kept(out_path, url, of_the_build, want, taken, on_line)
+            record = _kept_record(out_path, url, of_the_build, want)
+            _check_kept_member(record, zip_path, member, by_ending)
+            return _the_kept(out_path, record, want, taken, on_line)
         # A cached member belongs to a particular archive, chip and build. Replacing the archive
         # invalidates that member.
         archive = downloads.record_of(zip_path)
@@ -1366,7 +1399,8 @@ def download_and_extract(url: str, cache_dir: str, asset_name: str, member: str,
                 listed = z.getinfo(member)
                 kept = downloads.keep(lambda: z.open(listed), out_path, url,
                                       of_member._replace(size=listed.file_size),
-                                      downloads.MOST_MEMBER_BYTES, on_line)
+                                      downloads.MOST_MEMBER_BYTES, on_line,
+                                      unique_member="" if by_ending else member)
             on_line(f"[extract] {downloads.shown(want)} ({kept.size} bytes) -> {out_name}")
         _downloaded_paths[out_path] = url
         return _handed(out_path)

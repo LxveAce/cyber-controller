@@ -32,6 +32,7 @@ import socket
 import threading
 import time
 from typing import Callable, Deque, List, NamedTuple, Optional, Protocol, Tuple
+from urllib.parse import quote, unquote
 
 from src.core import kept_files
 
@@ -171,6 +172,8 @@ class Record(NamedTuple):
     firmware: str = ""
     release: str = ""
     build: str = ""
+    #: Full ZIP name, only when extraction proved the last part unique ignoring case.
+    unique_member: str = ""
 
 
 class Address(str):
@@ -305,8 +308,11 @@ def _as_written(path: str) -> str:
 def _write_record(path: str, record: Record) -> None:
     """Write *record* beside the download at *path*, as lines of ``key=value``, for the
     person's account only. What it says of a thing stays in that thing's line."""
+    # Whitespace in a ZIP name is significant, including repeated spaces.
+    fields = record._asdict()
+    fields["unique_member"] = quote(record.unique_member)
     lines = [f"{key}={' '.join(str(value).split())}"
-             for key, value in record._asdict().items() if value != ""]
+             for key, value in fields.items() if value != ""]
     with open(path + _RECORD, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
     kept_files.secure_file(path + _RECORD)
@@ -336,6 +342,8 @@ def _read_record(path: str) -> Optional[Record]:
     try:
         with open(path + _RECORD, encoding="utf-8") as f:
             noted = dict(line.rstrip("\r\n").split("=", 1) for line in f if "=" in line)
+        if "unique_member" in noted:
+            noted["unique_member"] = unquote(noted["unique_member"], errors="strict")
         return Record(noted["address"], noted["sha256"], int(noted["size"]), noted["fetched"],
                       *(noted.get(key, "") for key in Record._fields[4:]))
     except (OSError, KeyError, ValueError):
@@ -778,7 +786,8 @@ def whole(source: Callable, name: str, most: int) -> bytes:
 
 
 def keep(source: Callable, path: str, address: str, said: Said, most: int,
-         on_line: Callable[[str], None], *, image_root: str | None = None) -> Record:
+         on_line: Callable[[str], None], *, image_root: str | None = None,
+         unique_member: str = "") -> Record:
     """Write what *source* opens to *path* as it arrives, and give the record of it.
 
     *source* opens what is read: an answer of the network, or a member of an archive. It is
@@ -846,7 +855,7 @@ def keep(source: Callable, path: str, address: str, said: Said, most: int,
             raise Refused(_over_the_whole(name))
         record = Record(str(address), sha256, size, time.strftime("%Y%m%d_%H%M%S"),
                         said.digest, said.updated_at, said.chip, said.label, said.archive,
-                        said.firmware, said.release, said.build)
+                        said.firmware, said.release, said.build, unique_member)
         if recorded:
             _on_disk(name, _write_record, arriving, record)
         _check_stop()
