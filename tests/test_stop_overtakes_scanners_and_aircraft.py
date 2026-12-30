@@ -32,6 +32,7 @@ from tests.test_stop_all_app_work import settle
 from tests.test_stop_before_the_body import INTENT, WAIT, Sender, soon
 from tests.test_web_locked_gate import gate, wrong, ws  # noqa: F401
 from tests.test_web_target_actions import _creds, safety_settings  # noqa: F401
+from tests.workspace import test_wire_capture as packets
 from tests.workspace.bench import INVOKE, Bench
 from tests.workspace.scanner_shell import told
 from tests.workspace.test_scanner_nodes import (  # noqa: F401
@@ -376,6 +377,41 @@ def test_a_command_that_waits_for_its_port_when_stop_all_comes_reads_unsent(boar
     refused(answer, OVERTAKEN)
     assert (ticket.state, ticket.detail) == ("unsent", OVERTAKEN)
     assert sent(boards, "PAIR") == [] and link.NOT_ANSWERED not in answer.get_data(as_text=True)
+
+
+# A session with a partner's hub.
+
+@way("partner session")
+def partner_session(request):
+    boards = request.getfixturevalue("rig")
+    hub = boards.field.service("qm_hub")
+    yield Door(boards.client, "partner session",
+               lambda: pressed(page(boards), "partners.start", mode="Biscuit", label="East"),
+               hub.running, lambda: (hub._partners.mode, hub._partners.label), "qm_hub",
+               lambda: pressed(page(boards), "partners.stop", reviewed=False), sender=Known)
+
+
+def asked_while(lock, field):
+    """Whether STOP ALL told the field services while another thread holds *lock*."""
+    with lock:
+        asking = threading.Thread(target=field.ask_to_stop)
+        asking.start()
+        asking.join(5)
+        told_at_once = not asking.is_alive()
+    asking.join(WAIT)
+    settle(field)
+    return told_at_once
+
+
+def test_stop_all_does_not_wait_for_the_hub_to_save(rig):  # noqa: F811
+    hub = rig.field.service("qm_hub")
+
+    assert asked_while(hub._lock, rig.field)
+
+
+def test_stop_all_does_not_wait_for_the_capture_to_look_up_an_account():
+    with packets.capture() as (_, _, service, field):
+        assert asked_while(service.lock, field)
 
 
 # Every door above.

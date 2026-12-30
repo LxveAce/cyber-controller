@@ -7,7 +7,7 @@ import secrets
 import time
 from threading import RLock
 
-from src.core import safety
+from src.core import safety, stop_gate
 from src.core.device_manager import Origin
 from src.core.field.node import HubMember
 from src.core.node_provision import VaultLockedError
@@ -328,11 +328,14 @@ class Hub:
         with self._lock:
             return (f"partner-session:{self._partners.revision}",)
 
-    def start_partners(self, mode, label, subjects):
+    def start_partners(self, mode, label, subjects, *, stopped: Admission | None = None):
         with self._lock:
             if subjects != self.partner_subjects():
                 raise ValueError("Partner session changed. Refresh and review it again.")
-            self._partners.start(mode, label)
+            with stop_gate.beginning(stopped) as late:
+                if late:
+                    raise ValueError(safety.STOPPED_FIRST.format("partner session"))
+                self._partners.start(mode, label)
             return self.partner_status()
 
     def stop_partners(self):
@@ -340,9 +343,9 @@ class Hub:
             self.cancel_all()
             return self.partner_status()
 
-    def running(self):
-        with self._lock:
-            return self._partners.active
+    def running(self) -> bool:
+        """Whether work is running now, for what STOP ALL says. Takes no lock."""
+        return self._partners.active
 
     def cancel_all(self):
         with self._lock:

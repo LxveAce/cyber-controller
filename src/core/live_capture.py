@@ -617,9 +617,10 @@ class Captures:
             run.stop.set()
         return run.status()
 
-    def running(self):
-        with self.lock:
-            return self.latest is not None and self.latest.thread.is_alive()
+    def running(self) -> bool:
+        """Whether work is running now, for what STOP ALL says. Takes no lock."""
+        run = self.latest
+        return run is not None and run.thread.is_alive()
 
     def cancel_all(self):
         with self.lock:

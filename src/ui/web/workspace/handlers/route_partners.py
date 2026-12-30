@@ -26,7 +26,8 @@ def bind(services):
 
     def start(call):
         try:
-            return hub().start_partners(**call.request, subjects=call.subjects)
+            return hub().start_partners(**call.request, subjects=call.subjects,
+                                        stopped=call.stopped)
         except ValueError as error:
             abort(409, str(error))
 
