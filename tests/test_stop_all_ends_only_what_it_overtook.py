@@ -218,3 +218,26 @@ def test_a_decoder_started_after_the_press_is_not_stopped(pressed):
     assert pressed.ran.get(timeout=WAIT) == program
     pressed.arrive()
     assert pressed.client.get(f"{path}/{begun.json['id']}").json["state"] == "starting"
+
+
+def test_a_second_press_tells_the_owner_while_its_first_stop_is_still_at_work(desk, monkeypatch):
+    owner, ctx = desk
+    looked, go, told, cancel_one = Event(), Event(), [], FieldContext._cancel_one
+
+    def slow(name, cancel):
+        cancel_one(name, cancel)
+        told.append(name)
+        looked.set()
+        assert go.wait(2 * WAIT)
+
+    monkeypatch.setattr(FieldContext, "_cancel_one", staticmethod(slow))
+    try:
+        ctx.ask_to_stop()
+        assert looked.wait(WAIT)
+        claim = owner.claim(STICK.id, "between", stopped=ctx.admit())
+        ctx.ask_to_stop()
+        assert claim.cancel.wait(WAIT)
+    finally:
+        go.set()
+    settle(ctx)
+    assert told == ["receiver_owner"] * 2

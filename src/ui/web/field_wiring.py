@@ -189,10 +189,12 @@ class FieldContext:
         caller nor another service waits on that. A stop that fails is logged and the others
         go on. Nothing here takes the context's lock, which a service being built holds.
 
-        A service whose stop from an earlier STOP ALL is still at work is told again only when
-        it says work is running: work started since then, or work that earlier stop did not
-        end, would otherwise go on while the receipt named it. One that says nothing runs is
-        left to that earlier stop and not named.
+        A service with ``cancel_overtaken`` is told at every press: its stop from an earlier
+        STOP ALL may have looked at its work before this press was counted. Any other whose
+        earlier stop is still at work is told again only when it says work is running: work
+        started since then, or work that earlier stop did not end, would otherwise go on while
+        the receipt named it. One that says nothing runs is left to that earlier stop and not
+        named.
 
         A service is named when its ``running()`` said so before it was told. One without
         ``running()`` is told all the same and not named."""
@@ -224,7 +226,7 @@ class FieldContext:
                     except Exception:
                         log.exception("The upload queue could not record the stop immediately")
                         told = False
-                elif earlier and not busy:
+                elif earlier and not busy and overtaken is None:
                     continue
                 thread = threading.Thread(target=self._cancel_one, args=(name, cancel),
                                           name=f"stop-{name}", daemon=True)
