@@ -19,7 +19,6 @@ from tests.support import win_rights
 
 @pytest.fixture
 def lock_path(tmp_path, monkeypatch):
-    # Making the folder owner-only starts a program each time.
     monkeypatch.setattr(win_acl, "_run_icacls", lambda path, grant_spec: True)
     return tmp_path / "audit-trail.jsonl.lock"
 
@@ -171,17 +170,44 @@ def is_taken_at_the_second_try(lock, lock_path):
         assert held is not False
 
 
-def is_repaired(lock_path, saved):
-    """Full control for this account and the system and nothing else, on the folder, for what is
-    made in it, and on the lock file that was there before."""
+def is_repaired(lock_path, saved, *children):
+    """Only the top folder is protected. Its files and subfolders inherit the two grants."""
+    folder = lock_path.parent
     accounts = (win_acl._current_user_sid(), "S-1-5-18")
-    for path, flags in ((lock_path.parent, "OICI"), (lock_path, "ID")):
+    for path in (folder, lock_path, *children):
+        flags = "OICI" if path.is_dir() else ""
+        if path != folder:
+            flags += "ID"
         rules = win_rights.access_list(path, saved)
         entries = re.findall(r"\(([^;]*);([^;]*);([^;]*);[^;]*;[^;]*;([^;)]*)", rules)
         assert sorted((*entry, win_rights.full_sid(who)) for *entry, who in entries) == sorted(
             ("A", flags, "FA", who) for who in accounts), rules
         # Not protected, the folder would take on what the one above it allows.
-        assert ("D:P" in rules) == (path == lock_path.parent), rules
+        assert ("D:P" in rules) == (path == folder), rules
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="NTFS permissions are Windows-only")
+@pytest.mark.parametrize("lock", [advisory_lock, required_lock])
+@pytest.mark.parametrize("everyone", [False, True], ids=["startup", "everyone-read"])
+def test_the_first_lock_repairs_files_without_auto_inheritance(tmp_path, lock, everyone):
+    folder = tmp_path / "data"
+    folder.mkdir(mode=0o700)
+    if everyone:
+        win_rights.allow_everyone_to_read(folder)
+    instance = folder / ".instance.lock"
+    sub = folder / "sub"
+    sub.mkdir()
+    deep = sub / "deep.json"
+    deep.touch()
+    saved = tmp_path / "rules.txt"
+    path = folder / "audit.lock"
+    with instance.open("a+b"):
+        if everyone:
+            before = win_rights.access_list(instance, saved)
+            assert "D:AI" not in before and "S-1-1-0" in win_rights.allowed(before)
+        with lock(path) as held:
+            assert held is not False
+        is_repaired(path, saved, instance, sub, deep)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="NTFS permissions are Windows-only")

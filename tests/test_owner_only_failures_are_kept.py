@@ -2,9 +2,8 @@
 list a status read can show, with the reason. A caller cannot read the result as a plain yes."""
 from __future__ import annotations
 
-import subprocess
+import ctypes
 import sys
-from types import SimpleNamespace
 
 import pytest
 
@@ -33,20 +32,25 @@ def test_a_gate_file_left_on_its_inherited_permissions_is_listed(gate, monkeypat
 
 
 @windows_only
-def test_what_icacls_said_goes_to_the_log_and_a_fixed_reason_is_kept(tmp_path, monkeypatch,
-                                                                    caplog):
+def test_a_windows_refusal_is_logged_and_listed_until_the_next_repair(tmp_path, monkeypatch,
+                                                                     caplog):
     monkeypatch.setattr(win_acl, "_unprotected", {})
-    target = tmp_path / "secret.json"
-    target.write_text("{}", encoding="utf-8")
-    said = f"{target}: Access is denied."
-    monkeypatch.setattr(win_acl.subprocess, "run", lambda *a, **k: SimpleNamespace(
-        returncode=5, stderr=said, stdout=""))
+    folder = tmp_path / "private"
+    folder.mkdir(mode=0o700)
+    load = ctypes.WinDLL
+    advapi = load("advapi32", use_last_error=True)
+    advapi.SetNamedSecurityInfoW = lambda *_args: 5
+    with monkeypatch.context() as change:
+        change.setattr(ctypes, "WinDLL", lambda name, **kw: (
+            advapi if name == "advapi32" else load(name, **kw)))
+        made = win_acl.secure_dir(folder)
 
-    made = win_acl.owner_only(target)
-
-    assert made.failed and made.reason == "icacls refused to change the permissions"
-    assert win_acl.unprotected() == {str(target): "icacls refused to change the permissions"}
-    assert said in caplog.text
+    assert made.failed and not made.applied
+    assert made.reason == "the explicit ACL could not be replaced"
+    assert win_acl.unprotected() == {str(folder): made.reason}
+    assert str(ctypes.WinError(5)) in caplog.text
+    assert win_acl.secure_dir(folder).applied
+    assert win_acl.unprotected() == {}
 
 
 @windows_only
@@ -95,14 +99,14 @@ def test_off_windows_nothing_is_listed(tmp_path, monkeypatch):
 
 
 @windows_only
-def test_icacls_that_cannot_start_is_a_listed_failure(tmp_path, monkeypatch):
+def test_a_failed_repair_does_not_guess_which_rights_remain(tmp_path, monkeypatch, caplog):
     monkeypatch.setattr(win_acl, "_unprotected", {})
-    target = tmp_path / "a file"
-    target.write_text("x", encoding="utf-8")
+    folder = tmp_path / "private"
+    folder.mkdir(mode=0o700)
+    monkeypatch.setattr(win_acl, "_token_user_sid_ctypes", lambda: None)
 
-    def cannot(*_a, **_k):
-        raise subprocess.TimeoutExpired("icacls", 15)
-    monkeypatch.setattr(win_acl.subprocess, "run", cannot)
+    made = win_acl.secure_dir(folder)
 
-    assert win_acl.owner_only(target).failed
-    assert str(target) in win_acl.unprotected()
+    assert made.failed and str(folder) in win_acl.unprotected()
+    assert made.reason in caplog.text
+    assert "is left on its inherited ACL" not in caplog.text

@@ -133,52 +133,27 @@ def test_current_user_sid_is_env_spoof_proof(monkeypatch):
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="NTFS ACLs are Windows-only")
-def test_icacls_grants_by_sid_not_env_name(tmp_path, monkeypatch):
-    """icacls needs the literal SID with a leading asterisk. A spoofed name must never
-    become a principal.
-    """
-    f = tmp_path / "secret.key"
-    f.write_bytes(b"x" * 32)
-
-    captured = {}
-
-    class _Proc:
-        returncode = 0
-        stderr = ""
-
-    monkeypatch.setattr(win_acl.subprocess, "run",
-                        lambda cmd, **kw: (captured.__setitem__("cmd", cmd), _Proc())[1])
+def test_the_grants_use_the_account_sid_despite_a_spoofed_name(tmp_path, monkeypatch):
+    folder = tmp_path / "private"
+    account = win_acl._current_user_sid()
     for var in ("USERNAME", "USER", "LOGNAME"):
         monkeypatch.setenv(var, "attacker")
 
-    assert win_acl.owner_only(f).applied is True
-    joined = " ".join(captured["cmd"])
-    assert "*S-1-" in joined
-    assert "attacker:" not in joined
+    assert win_acl.secure_dir(folder).applied
+    rules = win_rights.access_list(folder, tmp_path / "rules.txt")
+    assert win_rights.allowed(rules) == {account, "S-1-5-18"}
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="icacls is a Windows program")
-def test_icacls_is_started_from_the_system_folder(tmp_path, monkeypatch):
-    """A program called icacls earlier on the search path, or in the folder the app was started
-    from, must not be what is handed the path of a secret file."""
-    f = tmp_path / "secret.key"
-    f.write_bytes(b"x" * 32)
-    captured = {}
+@pytest.mark.skipif(sys.platform != "win32", reason="NTFS ACLs are Windows-only")
+def test_securing_a_folder_never_hands_its_path_to_an_external_program(tmp_path, monkeypatch):
+    def unexpected(*args, **kwargs):
+        pytest.fail("setting permissions started a program")
 
-    class _Proc:
-        returncode = 0
-        stderr = ""
-
-    monkeypatch.setattr(win_acl.subprocess, "run",
-                        lambda cmd, **kw: (captured.__setitem__("cmd", cmd), _Proc())[1])
+    monkeypatch.setattr(subprocess, "Popen", unexpected)
     monkeypatch.setenv("PATH", str(tmp_path))
     monkeypatch.chdir(tmp_path)
 
-    assert win_acl.owner_only(f).applied is True
-    program = Path(captured["cmd"][0])
-    assert program.is_absolute() and program.is_file()
-    assert program.name.lower() == "icacls.exe"
-    assert program.parent.name.lower() in ("system32", "syswow64")
+    assert win_acl.secure_dir(tmp_path / "private").applied
 
 
 def test_audit_trail_persists_and_reloads_verified():

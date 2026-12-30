@@ -121,6 +121,22 @@ def full_sid(account: str) -> str:
         kernel.LocalFree(sid)
 
 
+def allow_everyone_to_read(folder: Path) -> None:
+    """Set the folder's grants before it has children. icacls would set auto-inheritance."""
+    advapi, kernel = _libraries()
+    convert = advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW
+    convert.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p),
+                        ctypes.POINTER(wintypes.DWORD)]
+    advapi.SetFileSecurityW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, ctypes.c_void_p]
+    descriptor = ctypes.c_void_p()
+    rules = f"D:P(A;OICI;FA;;;{win_acl._current_user_sid()})(A;OICI;FR;;;WD)"
+    _done(convert(rules, 1, ctypes.byref(descriptor), None))
+    try:
+        _done(advapi.SetFileSecurityW(str(folder), 0x80000004, descriptor))
+    finally:
+        kernel.LocalFree(descriptor)
+
+
 def access_list(path: Path, saved: Path) -> str:
     """The access list of *path* as Windows writes it out. *saved* is a scratch file."""
     subprocess.run([win_acl._icacls_program(), str(path), "/save", str(saved)], check=True,
