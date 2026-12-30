@@ -46,7 +46,7 @@ test("picking table rows", async t => {
     await page.keyboard.press("Space");
     assert.ok(await mark(page, 4999).isChecked());
     assert.equal(await row(page, 4999).getAttribute("aria-selected"), "false");
-    assert.equal(await row(page, 0).count(), 0);
+    await row(page, 0).waitFor({state: "detached"});
     assert.equal(await copyButton(page).innerText(), "Copy picked (2)");
     assert.deepEqual(await copy(page), [true, "Item 0\t0 ms\nItem 4999\t-4999 ms"]);
     await page.locator("th button").nth(1).click();
