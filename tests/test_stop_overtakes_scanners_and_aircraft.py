@@ -35,9 +35,11 @@ from tests.test_stop_all_app_work import settle
 from tests.test_stop_before_the_body import INTENT, WAIT, Sender, soon
 from tests.test_web_locked_gate import gate, wrong, ws  # noqa: F401
 from tests.test_web_target_actions import _creds, safety_settings  # noqa: F401
+from tests.workspace import bench, finder_rig
 from tests.workspace import test_wire_capture as packets
 from tests.workspace import test_wire_fleet as fleet_rig
 from tests.workspace.bench import INVOKE, Bench
+from tests.workspace.finder_rig import TAG
 from tests.workspace.scanner_shell import told
 from tests.workspace.test_flight_source import document, drive, offline
 from tests.workspace.test_parity_aircraft_captures import seed
@@ -665,6 +667,58 @@ def test_a_survey_and_a_page_can_ask_for_the_board_feed_together():
             asking.join(3 * WAIT)
             assert not survey.is_alive() and not asking.is_alive()
         assert answers[0].status_code == 409 and d.source.status()["session_id"] == "survey"
+
+
+# A hunt.
+
+@contextmanager
+def hunting():
+    with (finder_rig.simulated_radio(), finder_rig.nothing_opens(),
+          bench.workspace_app() as app):
+        services = app.extensions["cc_field"]
+        finder_rig.seat(services)
+        yield bench.signed_in(app, "evidence"), services._services["finder"]
+
+
+@way("hunt")
+def hunt(request):
+    with hunting() as (desk, finder):
+        yield Door(desk.client, "hunt", older("/api/alerts/finder", action="start", key=TAG),
+                   finder.running, lambda: finder.key, "finder",
+                   older("/api/alerts/finder", action="stop"))
+
+
+@way("hunt, page")
+def hunt_page(request):
+    with hunting() as (desk, finder):
+        yield Door(desk.client, "hunt",
+                   lambda: pressed(desk, "finder.start", reviewed=False, kind="Bluetooth",
+                                   address=TAG),
+                   finder.running, lambda: finder.key, "finder",
+                   lambda: pressed(desk, "finder.stop", reviewed=False))
+
+
+def test_a_press_while_the_hunt_waits_for_its_lock_holds_it():
+    with hunting() as (desk, finder):
+        send = Known(desk.client.application, desk.client)
+        lock = finder._lock
+
+        class Pressed:
+            def __enter__(self):
+                if not send.answers:
+                    send._stop_all()
+                lock.acquire()
+
+            def __exit__(self, *_):
+                lock.release()
+
+        path, fields, headers = pressed(desk, "finder.start", reviewed=False, kind="Bluetooth",
+                                        address=TAG)
+        with patch.object(finder, "_lock", Pressed()):
+            answer = desk.client.post(path, json=fields, headers=headers | send.headers)
+
+        refused(answer, safety.STOPPED_FIRST.format("hunt"))
+        assert not finder.running()
 
 
 # Every door above.

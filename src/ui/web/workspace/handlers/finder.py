@@ -8,8 +8,8 @@ from datetime import datetime, timezone
 from functools import lru_cache
 from typing import Annotated, Literal
 
-from src.core import oui, safety
-from src.core.alerts.finder import WORDS, Following, Marker, Radio
+from src.core import oui
+from src.core.alerts.finder import WORDS, Following, Marker, Radio, StoppedFirst
 from src.core.redaction import Known, redact
 
 from ..kit.commands import (
@@ -235,10 +235,10 @@ def start(call, request: Choice) -> Empty:
     with call.services.field.starting() as ready:
         if not ready:
             raise Refused("unavailable", "The application is closing.")
-        if call.stopped():
-            raise Refused("conflict", safety.STOPPED_FIRST.format("hunt"))
         try:
-            engine.begin(radio)
+            engine.begin(radio, stopped=call.stopped)
+        except StoppedFirst as error:
+            raise Refused("conflict", str(error)) from None
         except Following as other:
             raise Refused("conflict", f"Finder is following {other.radio.address}. Stop it first.") from None
     return Empty()

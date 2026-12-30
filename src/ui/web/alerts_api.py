@@ -16,9 +16,10 @@ from src.config.settings_schema import rejected_in
 from src.core import install
 from src.core.alerts.categories import load_categories
 from src.core.alerts.evidence_log import CSV_HEAD, export_line
+from src.core.alerts.finder import StoppedFirst
 from src.core.field import files
 from src.core.field.alert import Alert
-from src.ui.web import gate_api, incident_workspace_api
+from src.ui.web import field_wiring, gate_api, incident_workspace_api
 
 MAX_WAV = 2 * 1024 * 1024
 PERSONAL_LISTS = {"watch": ("My alerts", 8, 32), "skip": ("Silenced", 32, 64)}
@@ -429,10 +430,12 @@ def register(app, ctx):
             data["history"] = history[:limit]
         return data
 
+    field_wiring.admitted_on_arrival(app, "alerts_finder_command", "stopped", ctx.admit)
+
     @app.route("/api/alerts/finder", methods=["POST"])
     @ctx.requires_auth
     @ctx.requires_csrf
-    def alerts_finder_command():
+    def alerts_finder_command(*, stopped=field_wiring.not_admitted):
         data = _body()
         action = data.get("action")
         if action != "stop" and (refused := gate_api.refusal()):
@@ -445,7 +448,10 @@ def register(app, ctx):
             with ctx.starting() as ready:
                 if not ready:
                     _fail("Workspace is closing.", 503)
-                return finder.start(key)
+                try:
+                    return finder.start(key, stopped=stopped)
+                except StoppedFirst as error:
+                    _fail(str(error), 409)
         if action == "stop":
             finder.stop()
             if gate_api.shut() is not None:

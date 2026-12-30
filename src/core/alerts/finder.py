@@ -12,10 +12,12 @@ from threading import RLock
 from time import time
 from typing import Literal
 
+from src.core import safety, stop_gate
 from src.core.ble_beacon import Calibration, calibration
 from src.core.field.codec import epoch, latitude, longitude, mac, number
 from src.core.field.files import BoundedTable, LiveRing
 from src.core.geo.place_measure import LineMeasurement, measure
+from src.core.stop_order import Admission
 
 WORDS = ("VERY COLD", "COLD", "WARM", "WARMER", "HOT", "VERY HOT", "HOLY MOLY!")
 MARGINS = (40, 32, 24, 16, 8, 0)
@@ -149,6 +151,13 @@ class Following(Exception):
         self.radio = radio
 
 
+class StoppedFirst(Exception):
+    """STOP ALL came before the hunt could begin."""
+
+    def __init__(self):
+        super().__init__(safety.STOPPED_FIRST.format("hunt"))
+
+
 class _Lately:
     """Counts what came in the last *span* seconds."""
 
@@ -252,20 +261,27 @@ class Finder:
         self._pending_count = 0
         self._measured_from = self.history.since(0).next_cursor
 
-    def start(self, key):
+    def start(self, key, *, stopped: Admission | None = None):
+        """Follow the address *key*. *stopped* is the place of the request that asked: a STOP
+        ALL since then raises StoppedFirst."""
         if not isinstance(key, str) or not key.strip() or len(key) > 160:
             raise ValueError("a device key is required")
-        with self._lock:
+        with self._lock, stop_gate.beginning(stopped) as late:
+            if late:
+                raise StoppedFirst
             self._reset(Radio("", "", key.strip().upper()), time())
             return self.read(0)
 
-    def begin(self, radio: Radio) -> Look:
+    def begin(self, radio: Radio, *, stopped: Admission | None = None) -> Look:
         """Follow *radio*, or go on when it is the one followed. Raises ValueError for one no
-        report could be of, and Following while another is followed."""
+        report could be of, StoppedFirst as :meth:`start` does, and Following while another is
+        followed."""
         if radio.kind not in ("wifi", "bluetooth") or radio.kind == "wifi" and radio.address_type:
             raise ValueError("a Wi-Fi or Bluetooth device is required")
         radio = replace(radio, address=mac(radio.address))
-        with self._lock:
+        with self._lock, stop_gate.beginning(stopped) as late:
+            if late:
+                raise StoppedFirst
             now = time()
             if self.radio is not None:
                 if not self.radio.fits(radio):
