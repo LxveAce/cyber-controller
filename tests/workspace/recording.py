@@ -1,5 +1,6 @@
 """Synchronize recording tests with the WAV writer and the receiver."""
 
+from contextlib import contextmanager
 from unittest.mock import patch
 
 from src.core.sdr import audio, recordings
@@ -12,23 +13,47 @@ def save_wait(*, held=False):
     return patch.object(recordings, "SAVE_WAIT", _LIVE_WAIT if held else 30)
 
 
-class _JustNow(float):
-    """A time that is always no age at all, so the receiver's own limit still judges it."""
+class ReceiverClock:
+    """Time as the receiver's audio tells it. It passes while a stream waits for its first block.
+    After that only the blocks sent move it, so a slow computer cannot make them look old."""
 
-    def __rsub__(self, now):
-        return 0.0
+    def __init__(self, source):
+        self.time = source.time
+        self._source = source.monotonic
+        self._behind = 0.0
+        self._held = None
+
+    def monotonic(self):
+        held = self._held
+        return self._source() - self._behind if held is None else held
+
+    def step(self, seconds):
+        self._held = self.monotonic() + seconds
+
+    def resume(self):
+        self._behind = self._source() - self.monotonic()
+        self._held = None
 
 
+@contextmanager
 def unbroken_audio():
-    """A scripted receiver sends only the blocks its test feeds. The time since the last one
-    measures how busy the computer is, so it must not count as a receiver that went silent."""
-    process = audio._Stream.process
+    """Real blocks cannot fill the pauses of a test, because the tests count every frame. The clock
+    waits for the next block instead, and the app still stamps and judges the audio itself."""
+    clock = ReceiverClock(audio.time)
+    opened, process = audio._Stream.__init__, audio._Stream.process
 
-    def receive(stream, *args):
-        process(stream, *args)
-        stream.last_audio = _JustNow(stream.last_audio)
+    def open_stream(stream, *args):
+        clock.resume()
+        opened(stream, *args)
 
-    return patch.object(audio._Stream, "process", receive)
+    def receive(stream, data, *args):
+        clock.step(len(data) / 2 / audio.RATE)
+        process(stream, data, *args)
+
+    with (patch.object(audio, "time", clock),
+          patch.object(audio._Stream, "__init__", open_stream),
+          patch.object(audio._Stream, "process", receive)):
+        yield clock
 
 
 def wait_for_writer(writer):

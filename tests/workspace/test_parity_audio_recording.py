@@ -54,7 +54,7 @@ def desktop(folder, *, held=False):
     stream = Stream()
     with (
         save_wait(held=held),
-        unbroken_audio(),
+        unbroken_audio() as clock,
         patch.object(install, "sdr_dir", return_value=folder),
         patch.object(discovery, "list_receivers", return_value=[RTL]),
         patch.object(calibration, "applied_ppm", return_value=0),
