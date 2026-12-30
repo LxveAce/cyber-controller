@@ -43,7 +43,7 @@ async function chooseReport(page) {
   }
 }
 
-test("one local report per action, raw evidence first, changed, missing and stale boards", async t => {
+async function diagnostics(t) {
   const browser = await chromium.launch({channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
   t.after(() => browser.close());
@@ -70,7 +70,11 @@ test("one local report per action, raw evidence first, changed, missing and stal
     }
     await route.fulfill(response);
   });
+  return {page, send, posts, errors};
+}
 
+test("one local report per action, raw evidence first, changed, missing and stale boards", async t => {
+  const {page, send, posts, errors} = await diagnostics(t);
   const time = await send({time: true});
   await page.goto(origin + path);
   const read = page.getByRole("button", {name: action, exact: true});
@@ -136,5 +140,94 @@ test("one local report per action, raw evidence first, changed, missing and stal
   });
   assert.equal(await read.count(), 0);
   assert.equal(posts.length, 4);
+  assert.deepEqual(errors, []);
+});
+
+test("blank builds show feed readers and refresh their counts once per preview", async t => {
+  const {page, send, posts, errors} = await diagnostics(t);
+  await page.goto(origin + path);
+  const read = page.getByRole("button", {name: action, exact: true});
+  const feed = page.getByRole("region", {name: "Feed readers"});
+  const fleet = page.getByRole("region", {name: "Fleet comparison"});
+  const report = page.getByRole("region", {name: "Local report"});
+  const raw = page.locator("#work-raw");
+  const expected = page.getByRole("textbox", {name: "Expected builds"});
+
+  async function preview(number) {
+    await read.focus();
+    if (number === 1) await chooseReport(page);
+    else await read.press("Enter");
+    await fleet.getByText("Enter expected builds to compare reports.", {exact: true}).waitFor();
+    assert.equal(posts.length, number);
+    const {event, result} = posts.at(-1);
+    assert.deepEqual(event.request, {expected: "", observed: ""});
+    assert.deepEqual(result.fleet.boards, []);
+    assert.deepEqual(JSON.parse(await raw.textContent()), result);
+    assert.equal(await report.locator("pre").textContent(), result.report.text);
+    assert.equal(await feed.count(), 1);
+    assert.ok(await feed.isVisible());
+    return result.feed;
+  }
+
+  assert.equal(await preview(1), null);
+  assert.deepEqual(await feed.locator("p").allTextContents(), [
+    "Feed unavailable. The app could not read its feed counts."
+  ]);
+  await send({readers: []});
+  assert.deepEqual((await preview(2)).handlers, []);
+  assert.deepEqual(await feed.locator("p").allTextContents(), [
+    "No feed readers. A reader is listed while the work that reads the feed runs."
+  ]);
+  const inline = {name: "inline", queue: 0, at_close: null, raw: false, waiting: 0,
+    waiting_bytes: 0, dropped: 0, raw_dropped: 0, late: 3, lost: 0, calls: 2, failed: 0,
+    in_flight: 0, slowest_ms: 4};
+  const mailbox = {...inline, name: "road", queue: 8, at_close: "drop", raw: true, waiting: 7,
+    waiting_bytes: 12345, dropped: 6, raw_dropped: 5, lost: 4, calls: 21, failed: 2,
+    in_flight: 1, slowest_ms: 12.36};
+  const held = {...inline, name: "<b>held</b>", queue: 1, at_close: "drain", late: 0,
+    calls: 1, in_flight: 1, slowest_ms: 0};
+  const readers = [mailbox, inline, held];
+  await send({readers});
+  assert.deepEqual(await preview(3), {mailbox_bytes: 8388608, handlers: readers});
+  assert.equal(await feed.locator("p.ws-secondary").textContent(),
+    "Counts are since each reader started listening. A reader that was closed stays " +
+    "listed until its last call returns. Preview again to refresh.");
+  assert.deepEqual(await feed.locator("dl dt").allTextContents(), readers.map(row => row.name));
+  assert.equal(await feed.locator("b").count(), 0);
+  const descriptions = feed.locator("dl dd");
+  const warning = "Lost records or failed calls";
+  const lines = [
+    [warning, "Mailbox · 7 of 8 records · 12345 of 8388608 bytes counted · drops at close",
+      "Calls · 21 started · 1 running · 2 failed · slowest 12.4 ms",
+      "Records let go for want of room · 6", "Records for a closed session · 3",
+      "Records never handed over at close · 4", "Lines left out, record still handed over · 5"],
+    ["Inline, no mailbox", "Calls · 2 started · 0 running · 0 failed · slowest 4 ms",
+      "Records let go for want of room · 0", "Records for a closed session · 3",
+      "Records never handed over at close · 0", "Lines left out, record still handed over · 0"],
+    ["Mailbox · 0 of 1 records · 0 of 8388608 bytes counted · drains at close",
+      "Calls · 1 started · 1 running · 0 failed · none finished yet",
+      "Records let go for want of room · 0", "Records for a closed session · 0",
+      "Records never handed over at close · 0", "Lines left out, record still handed over · 0"]
+  ];
+  assert.deepEqual(await descriptions.allTextContents(), lines.map(row => row.join("\n")));
+  assert.deepEqual(await feed.locator("dd.ws-warning").allTextContents(), [lines[0].join("\n")]);
+
+  await expected.fill("A");
+  assert.equal(await feed.count(), 0);
+  assert.equal(await raw.textContent(), "");
+  await expected.fill("");
+  const changed = ["dropped", "lost", "raw_dropped", "failed"].map(key => ({
+    ...mailbox, dropped: 0, lost: 0, raw_dropped: 0, failed: 0, [key]: 1
+  }));
+  await send({readers: changed});
+  assert.deepEqual((await preview(4)).handlers, changed);
+  assert.equal(await feed.locator("dd.ws-warning").count(), 4);
+  const refreshed = await descriptions.allTextContents();
+  assert.ok(refreshed.every(text => text.startsWith(warning + "\n")));
+  assert.match(refreshed[0], /Records let go for want of room · 1\n/);
+  assert.match(refreshed[1], /Records never handed over at close · 1\n/);
+  assert.match(refreshed[2], /Lines left out, record still handed over · 1$/);
+  assert.match(refreshed[3], /1 failed · slowest 12.4 ms/);
+  assert.deepEqual(await send({counts: true}), [4, 4]);
   assert.deepEqual(errors, []);
 });

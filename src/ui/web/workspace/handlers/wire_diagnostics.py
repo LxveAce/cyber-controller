@@ -3,8 +3,9 @@
 import re
 from datetime import datetime, timedelta
 
-from flask import abort, request
+from flask import abort, current_app, request
 
+from src.core.observe.feed import EventFeed
 from src.core.toolkit import fleet_drift
 
 from ..kit.web_context import Service
@@ -72,6 +73,25 @@ def _board(row):
                 unknown_fields=row.unknown_fields)
 
 
+def _feed():
+    hub = current_app.config.get("cc_hub")
+    if hub is None:
+        return None
+    try:
+        states = hub.feed.handlers()
+    except Exception:
+        return None
+    handlers = [dict(
+        name=state.name, queue=state.queue,
+        at_close=state.at_close.value if state.at_close is not None else None,
+        raw=state.raw, waiting=state.waiting, waiting_bytes=state.waiting_bytes,
+        dropped=state.dropped, raw_dropped=state.raw_dropped, late=state.late, lost=state.lost,
+        calls=state.calls, failed=state.failed, in_flight=state.in_flight,
+        slowest_ms=state.slowest_ms,
+    ) for state in states]
+    return dict(mailbox_bytes=EventFeed.MAILBOX_BYTES, handlers=handlers)
+
+
 def bind(services):
     def classify(call):
         # A summary describes the inventory at the revision the reader selected.
@@ -90,7 +110,9 @@ def bind(services):
         )
         if services.document(call.user, "diagnostics", {}) != call.document:
             abort(409, description=_CHANGED)
+        feed = _feed()
         return dict(report=report,
+                    feed=feed,
                     fleet=dict(boards=[_board(row) for row in rows]))
 
     summary.classify = classify

@@ -90,6 +90,43 @@ WorkspaceRoutes.registerExtension("diagnostics", "wire-diagnostics", (root, cont
     return lines.join("\n") || "No differences";
   }
 
+  function showFeed(feed) {
+    const section = pane("Feed readers");
+    if (feed === null) {
+      add(section, "p", "Feed unavailable. The app could not read its feed counts.");
+      return;
+    }
+    if (!feed.handlers.length) {
+      add(section, "p", "No feed readers. A reader is listed while the work that reads the feed runs.");
+      return;
+    }
+    add(section, "p", "Counts are since each reader started listening. A reader that was closed " +
+      "stays listed until its last call returns. Preview again to refresh.", "ws-secondary");
+    const readers = add(section, "dl");
+    for (const row of feed.handlers) {
+      const warning = row.dropped > 0 || row.lost > 0 || row.raw_dropped > 0 || row.failed > 0;
+      const lines = [];
+      if (warning) lines.push("Lost records or failed calls");
+      if (row.queue === 0) {
+        lines.push("Inline, no mailbox");
+      } else {
+        lines.push("Mailbox · " + row.waiting + " of " + row.queue + " records · " +
+          row.waiting_bytes + " of " + feed.mailbox_bytes + " bytes counted · " +
+          (row.at_close === "drain" ? "drains at close" : "drops at close"));
+      }
+      const slowest = row.calls === row.in_flight ? "none finished yet" :
+        "slowest " + Math.round(row.slowest_ms * 10) / 10 + " ms";
+      lines.push("Calls · " + row.calls + " started · " + row.in_flight + " running · " +
+        row.failed + " failed · " + slowest);
+      lines.push("Records let go for want of room · " + row.dropped);
+      lines.push("Records for a closed session · " + row.late);
+      lines.push("Records never handed over at close · " + row.lost);
+      lines.push("Lines left out, record still handed over · " + row.raw_dropped);
+      add(readers, "dt", row.name);
+      add(readers, "dd", lines.join("\n"), warning ? "ws-warning" : "");
+    }
+  }
+
   function show({detail}) {
     clear();
     if (!detail?.report || !detail.fleet) return;
@@ -99,6 +136,7 @@ WorkspaceRoutes.registerExtension("diagnostics", "wire-diagnostics", (root, cont
     const fleet = pane("Fleet comparison");
     const rows = detail.fleet.boards;
     status.textContent = "Report ready · " + detail.report.size + " bytes";
+    showFeed(detail.feed);
     if (!rows.length) {
       add(fleet, "p", "Enter expected builds to compare reports.");
       return;

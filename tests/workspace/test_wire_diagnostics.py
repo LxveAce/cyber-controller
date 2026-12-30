@@ -2,20 +2,40 @@
 
 import json
 import sys
+import threading
 from contextlib import ExitStack, contextmanager, redirect_stderr
 from datetime import UTC, datetime, timedelta
 from io import StringIO
 from types import SimpleNamespace
+from typing import Annotated
 from unittest.mock import patch
 
 from src.core import diagnostics, redaction
+from src.core.observe.feed import AtClose, EventFeed, HandlerState, Heard, Link
 from src.core.toolkit import fleet_drift
+from src.protocols.events import BoardSaid, Length, record
+from src.ui.web.workspace.kit import providers
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
 
 PAGE = "/work/reports/diagnostics"
 COMMAND = "diagnostics.summary"
 PRIVATE = "private-example"
 PLAN = f"{PRIVATE} relay 2.0 1.1\nB relay 2.0 -"
+READER_FIELDS = (
+    "name queue at_close raw waiting waiting_bytes dropped raw_dropped late lost "
+    "calls failed in_flight slowest_ms"
+).split()
+
+
+@record
+class Status(BoardSaid):
+    word: Annotated[str, Length(0, 32)]
+
+
+def publish(feed, seq, session=1, line="private-line"):
+    heard = Heard(session=session, seq=seq, port="private-port", firmware="demo",
+                  link=Link.WIRED, at=float(seq), wall=1000.0 + seq)
+    feed.publish(Status(word="private-event"), heard, line)
 
 
 @contextmanager
@@ -140,7 +160,143 @@ def test_refusals_do_not_compute_or_echo():
         assert not desk.reports and not desk.comparisons
 
 
+@contextmanager
+def feed_desktop():
+    with desktop() as desk:
+        feed = EventFeed()
+        desk.app.config["cc_hub"] = SimpleNamespace(feed=feed)
+        feed.open(1)
+        try:
+            yield desk, feed
+        finally:
+            assert feed.shutdown(0).wait(10)
+
+
+def preview_feed(desk, call):
+    response = desk.client.post(INVOKE, json=call, headers=desk.headers)
+    assert check_evidence(desk, response) == []
+    for marker in (b"private-event", b"private-line", b"private-port", b"private-exception",
+                   b"PrivateFeedError"):
+        assert marker not in response.data
+    return response.json["result"]["feed"]
+
+
+def check_readers(desk, call, feed):
+    before = feed.handlers()
+    with patch.object(feed, "handlers", wraps=feed.handlers) as read:
+        result = preview_feed(desk, call)
+        read.assert_called_once_with()
+    assert feed.handlers() == before
+    expected = []
+    for state in before:
+        row = {key: getattr(state, key) for key in READER_FIELDS}
+        row["at_close"] = state.at_close.value if state.at_close else None
+        expected.append(row)
+    assert result == {"mailbox_bytes": 8_388_608, "handlers": expected}
+    return result["handlers"]
+
+
+def test_feed_counts_keep_duplicate_names_and_separate_lines_from_records():
+    def fail(event, heard):
+        raise RuntimeError("private-exception")
+
+    with feed_desktop() as (desk, feed):
+        call = event(desk)
+        feed.on(fail, Status, name="same")
+        publish(feed, 1, session=2)
+        lines = []
+        feed.on(lambda event, heard, line: lines.append(line), name="same", queue=2,
+                at_close=AtClose.DROP, raw=True)
+        publish(feed, 1, line="private-line" + "x" * EventFeed.MAILBOX_BYTES)
+        assert feed.idle(10) and lines == [None]
+        inline, mailbox = check_readers(desk, call, feed)
+        assert inline["queue"] == 0 and inline["at_close"] is None
+        assert inline["late"] == inline["failed"] == inline["calls"] == 1
+        assert isinstance(inline["slowest_ms"], float)
+        assert mailbox["at_close"] == "drop" and mailbox["raw"] is True
+        assert mailbox["raw_dropped"] == mailbox["calls"] == 1
+        assert mailbox["dropped"] == mailbox["lost"] == mailbox["failed"] == 0
+
+
+def test_feed_keeps_a_closed_reader_until_its_call_returns():
+    entered, release = threading.Event(), threading.Event()
+
+    def hold(event, heard, line):
+        entered.set()
+        release.wait()
+
+    with feed_desktop() as (desk, feed):
+        call = event(desk)
+        reader = feed.on(hold, name="held", queue=1, at_close=AtClose.DRAIN, raw=True)
+        try:
+            publish(feed, 1)
+            assert entered.wait(10)
+            publish(feed, 2)
+            publish(feed, 3)
+            waiting, = check_readers(desk, call, feed)
+            assert waiting["waiting"] == waiting["dropped"] == 1
+            assert waiting["in_flight"] == waiting["calls"] == 1
+            assert waiting["waiting_bytes"] > 0 and waiting["lost"] == 0
+            assert check_readers(desk, call, feed) == [waiting]
+            closing = reader.close(0)
+            closed, = check_readers(desk, call, feed)
+            assert closed["lost"] == closed["in_flight"] == 1
+            assert closed["waiting"] == closed["waiting_bytes"] == 0
+        finally:
+            release.set()
+        assert closing.wait(10)
+        assert check_readers(desk, call, feed) == []
+
+
+def test_feed_read_follows_access_and_final_document_check():
+    with (
+        patch.object(providers.FieldDocuments, "read_role", return_value="operator") as role,
+        feed_desktop() as (desk, feed),
+        patch.object(feed, "handlers", wraps=feed.handlers) as read,
+    ):
+        call = event(desk)
+        assert desk.client.post(INVOKE, json=call).status_code == 403
+        role.return_value = "guest"
+        assert desk.client.post(INVOKE, json=call, headers=desk.headers).status_code == 403
+        role.return_value = "operator"
+        stale = call | {"revision": call["revision"] + 1}
+        assert desk.client.post(INVOKE, json=stale, headers=desk.headers).status_code == 409
+        read.assert_not_called()
+        assert preview_feed(desk, call)["handlers"] == []
+        read.assert_called_once_with()
+
+        def change_inventory(*args, **kwargs):
+            desk.manager.get_device("USB-A").connected = False
+            return ()
+
+        with patch.object(fleet_drift, "compare_fleet", change_inventory):
+            assert desk.client.post(INVOKE, json=call, headers=desk.headers).status_code == 409
+        read.assert_called_once_with()
+
+
+def test_feed_unavailable_preserves_the_report_without_disclosing_the_error(caplog):
+    class PrivateFeedError(Exception):
+        pass
+
+    with desktop() as desk:
+        call = event(desk)
+        assert preview_feed(desk, call) is None
+        feed = EventFeed()
+        desk.app.config["cc_hub"] = SimpleNamespace(feed=feed)
+        with patch.object(feed, "handlers", side_effect=PrivateFeedError("private-exception")):
+            assert preview_feed(desk, call) is None
+        assert "PrivateFeedError" not in caplog.text and "private-exception" not in caplog.text
+
+
 def browser(desk, message):
+    if "readers" in message:
+        rows = []
+        for row in message["readers"]:
+            if row["at_close"]:
+                row["at_close"] = AtClose(row["at_close"])
+            rows.append(HandlerState(**row))
+        desk.app.config["cc_hub"] = SimpleNamespace(feed=SimpleNamespace(handlers=lambda: rows))
+        return True
     if "counts" in message:
         return [len(desk.reports), len(desk.comparisons)]
     if "change" in message:
