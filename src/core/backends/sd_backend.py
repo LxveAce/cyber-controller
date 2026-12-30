@@ -34,11 +34,13 @@ from pathlib import Path
 from subprocess import TimeoutExpired
 from typing import Callable, Dict, List, Mapping, Optional, Tuple
 
-from src.core import downloads, kept_files, local_paths
+from src.core import admission, downloads, kept_files, local_paths
 from src.core import host_platform as platform
 from src.core.firmware import drive_images, fetch
-from src.core.firmware.outcome import Refused
+from src.core.firmware.backend import Commit
+from src.core.firmware.outcome import Performed, Refused
 from src.core.storage import paths
+from src.core.tool_process import StaleMark
 
 log = logging.getLogger(__name__)
 Line = Callable[[str], None]
@@ -582,6 +584,18 @@ class Reached(IntEnum):
     FLUSHED = 5
 
 
+_NO_BYTES = "Nothing was written. The image holds no bytes."
+_NOT_LOCKED = ("A volume on the drive could not be locked and unmounted. The drive was not "
+               "opened.")
+_NO_RIGHTS = ("The drive could not be opened for writing. Raw access to a drive needs the app to "
+              "run as Administrator.")
+_UNMOUNTED = "The drive's volumes were unmounted and the drive was not opened."
+_PARTWAY = "The write to the drive failed partway. The drive holds part of the image."
+_NOT_FLUSHED = "The system did not confirm that the last of the image is on the drive."
+_IMAGE_CHANGED = ("The image changed after it was checked. The drive holds bytes that were not "
+                  "checked. Write it again.")
+
+
 def _open_device(path: str) -> int:
     """Open the raw device *path* for reading and writing and return its descriptor."""
     flags = os.O_RDWR | getattr(os, "O_BINARY", 0)
@@ -619,6 +633,12 @@ def _device_size(fd: int, path: str) -> int:
     return size
 
 
+def _whole_sectors(piece: bytes) -> bytes:
+    """*piece* with zeros after it up to a whole sector of 512 bytes, the least that a raw drive
+    takes on Windows and macOS. Only the last piece of an image can need them."""
+    return piece + bytes(-len(piece) % 512)
+
+
 def _write_direct(img_path: str, device: str, on_line: Line, *,
                   target: DriveTarget, reached: Callable[[Reached], None],
                   on_progress: Optional[Callable[[float], None]] = None,
@@ -646,6 +666,8 @@ def _write_direct(img_path: str, device: str, on_line: Line, *,
             for chunk in iter(lambda: image.read(4 * _CHUNK), b""):
                 if wrote:
                     wrote(chunk)
+                if platform.system() == "Darwin":
+                    chunk = _whole_sectors(chunk)
                 if fh.write(chunk) != len(chunk):
                     raise OSError("short raw write; drive is incomplete")
                 written += len(chunk)
@@ -818,10 +840,7 @@ def _write_windows_after_volume_locks(img_path: str, device: str, on_line: Line,
                     break
                 if wrote:
                     wrote(data)
-                # pad last chunk to sector alignment (512 bytes)
-                remainder = len(data) % 512
-                if remainder:
-                    data += b"\x00" * (512 - remainder)
+                data = _whole_sectors(data)
                 buf = ctypes.create_string_buffer(data)
                 ok = kernel32.WriteFile(
                     handle, buf, len(data), ctypes.byref(written_dword), None,
@@ -876,6 +895,29 @@ def _write_windows(img_path: str, device: str, on_line: Line,
                                                  reached=reached, wrote=wrote)
 
 
+def _checked_card(img_path: str, target: DriveTarget, on_line: Line) -> Dict:
+    """List the drives again and return the card *target* names, or raise when it is no longer
+    that drive, may not be written or does not take the image. Nothing on it is touched."""
+    if not os.path.isfile(img_path):
+        raise FileNotFoundError(f"image not found: {img_path}")
+    reason = raw_write_permission_reason()
+    if reason:
+        raise PermissionError(reason)
+
+    card = _validate_write_target(target, detect_sd_cards(on_line))
+    on_line(f"[sd] target confirmed: {card['name']} ({card['device']})")
+
+    # Check capacity before opening the device. A partial write would destroy the start of the
+    # card.
+    img_size = os.path.getsize(img_path)
+    if card.get("size") and img_size > card["size"]:
+        raise ValueError(
+            f"refusing to write: image is {img_size} bytes but target card {card['name']} is only "
+            f"{card['size']} bytes — it will not fit. Use a larger card or a smaller image."
+        )
+    return card
+
+
 def write_image(img_path: str, target: DriveTarget, on_line: Line,
                 on_progress: Optional[Callable[[float], None]] = None, *,
                 confirmed: bool = False,
@@ -895,23 +937,7 @@ def write_image(img_path: str, target: DriveTarget, on_line: Line,
                         f"not {type(target).__name__}")
     if not confirmed:
         raise ValueError("write_image requires confirmed=True — data on the target will be destroyed")
-    if not os.path.isfile(img_path):
-        raise FileNotFoundError(f"image not found: {img_path}")
-    reason = raw_write_permission_reason()
-    if reason:
-        raise PermissionError(reason)
-
-    card = _validate_write_target(target, detect_sd_cards(on_line))
-    on_line(f"[sd] target confirmed: {card['name']} ({card['device']})")
-
-    # Check capacity before opening the device. A partial write would destroy the start of the
-    # card.
-    img_size = os.path.getsize(img_path)
-    if card.get("size") and img_size > card["size"]:
-        raise ValueError(
-            f"refusing to write: image is {img_size} bytes but target card {card['name']} is only "
-            f"{card['size']} bytes — it will not fit. Use a larger card or a smaller image."
-        )
+    card = _checked_card(img_path, target, on_line)
     if before_open is not None:
         before_open()
 
@@ -931,6 +957,71 @@ def write_image(img_path: str, target: DriveTarget, on_line: Line,
                             reached=reached)
     on_line(f"[error] unsupported platform for SD write: {system}")
     return 1
+
+
+def write_drive(admitted: admission.Admitted, target: DriveTarget, on_line: Line,
+                on_progress: Optional[Callable[[float], None]] = None) -> Performed:
+    """Write the one image of the pass *admitted* to the drive *target* names, and say how far
+    that got. The drive goes through the checks of :func:`write_image`. The bytes sent to it are
+    hashed on their way, so an image that changed after its check is a failed write.
+
+    Raises:
+        TypeError: *target* is no ``DriveTarget``.
+        NotAdmitted: *admitted* is no pass for a write to this drive now.
+        ValueError: the pass names no image, or more than one.
+    """
+    if not isinstance(target, DriveTarget):
+        raise TypeError("write_drive takes the DriveTarget the drive picker returned, "
+                        f"not {type(target).__name__}")
+    entry = admission.enter(admitted, admission.Door.DRIVE, target.identity)
+    if len(entry.files) != 1:
+        raise ValueError(f"a drive takes one image, and the pass names {len(entry.files)}")
+    image, = entry.files.values()
+    digest = hashlib.sha256()
+    at = 0
+
+    def reached(step: int) -> None:
+        nonlocal at
+        if step == Reached.WRITING:
+            # Work that has ended stops here, with the drive open and nothing written.
+            entry.mark._spend()
+        at = step
+
+    def ended(message: str, *, ok: bool = False) -> Performed:
+        return Performed(ok, Commit.BEGUN if at >= Reached.WRITING else Commit.NOT_BEGUN,
+                         opened=at >= Reached.HANDLE, message=message)
+
+    try:
+        if os.path.isfile(image.path) and not os.path.getsize(image.path):
+            return ended(_NO_BYTES)
+        card = _checked_card(image.path, target, on_line)
+        reached(Reached.CHECKED)
+        system = platform.system()
+        if system == "Windows":
+            code = _write_windows(image.path, target.device, on_line, on_progress,
+                                  volume_paths=card.get("volume_paths") or [],
+                                  expected_disk_id=target.disk_id, reached=reached,
+                                  wrote=digest.update)
+        elif system in ("Linux", "Darwin"):
+            code = _write_posix(image.path, target.device, on_line, on_progress, target=target,
+                                reached=reached, wrote=digest.update)
+        else:
+            return ended(f"unsupported platform for SD write: {system}")
+    except (OSError, ValueError, StaleMark) as exc:
+        if at == Reached.UNMOUNTED:
+            return ended(f"{str(exc).rstrip('.')}. {_UNMOUNTED}")
+        return ended(str(exc))
+    if at == Reached.CHECKED:
+        return ended(_NOT_LOCKED)
+    if at == Reached.UNMOUNTED:
+        return ended(f"{_NO_RIGHTS} {_UNMOUNTED}")
+    if code:
+        return ended(_PARTWAY)
+    if at != Reached.FLUSHED:
+        return ended(_NOT_FLUSHED)
+    if digest.hexdigest() != image.sha256:
+        return ended(_IMAGE_CHANGED)
+    return ended("", ok=True)
 
 
 def sha256_file(path: str, on_line: Line,
