@@ -242,6 +242,9 @@ test('offline shell, keyboard review, identity changes and readback', async t =>
       assert.match(await root.innerText(), /Uncertain write/);
       assert.doesNotMatch(await root.innerText(), /Readback verified/);
       await tab('SD card images').click();
+      const profile = select('Image profile').locator('option[value="pwnagotchi"]');
+      assert.match(await profile.textContent(), /Pwnagotchi.*lab-only/);
+      assert.ok(await profile.isEnabled());
       await select('Image profile').selectOption('pwnagotchi');
       await btn('Find images').click();
       await select('Image release').selectOption('0');

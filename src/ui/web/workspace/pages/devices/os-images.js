@@ -190,7 +190,7 @@
       const count = catalog.length === 1 ? '1 image' : catalog.length + ' images';
       add(left, 'h2', sd ? 'SD card images' : 'Operating system · ' + count);
       const image = field(left, sd ? 'Image profile' : 'Operating system', sd
-        ? [['', 'Choose profile'], ['pwnagotchi', 'Pwnagotchi'], ['raspyjack', 'RaspyJack']]
+        ? [['', 'Choose profile'], ['pwnagotchi', 'Pwnagotchi · lab-only'], ['raspyjack', 'RaspyJack']]
         : catalog.length ? catalog.map(entry => [entry.id, entry.name + ' · ' + entry.category])
           : [['', 'Catalog unavailable. Rescan to retry.']]);
       const description = add(left, 'p', '', 'ws-secondary');
