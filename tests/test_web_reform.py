@@ -679,6 +679,22 @@ def test_rules_list_and_remove():
     assert rm.get_json()["status"] == "removed"
 
 
+def test_a_rule_added_twice_is_one_rule_through_a_toggle():
+    c, _ = _rules_client()
+    for command in ("scanall", "scanap"):
+        assert c.post("/api/rules", json={"name": "r", "command_template": command,
+                                          "device_port": "COM4"}, headers=_HDR).status_code == 201
+
+    def listed():
+        return [(rule["name"], rule["command_template"], rule["enabled"])
+                for rule in c.get("/api/rules").get_json()]
+
+    assert listed() == [("r", "scanap", True)]
+    assert c.post("/api/rules/toggle", json={"name": "r", "enabled": False},
+                  headers=_HDR).status_code == 200
+    assert listed() == [("r", "scanap", False)]
+
+
 def test_rules_require_csrf():
     c = _client(DeviceManager())
     assert c.post("/api/rules").status_code == 403

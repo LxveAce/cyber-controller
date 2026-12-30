@@ -148,3 +148,24 @@ def test_pool_add_publishes_update_outside_lock_no_deadlock() -> None:
     pool.add(_ap("AA:BB:CC:DD:EE:FF", ssid="Net", channel=6, rssi=-40))
     pool.add(_ap("AA:BB:CC:DD:EE:FF", ssid="Net", channel=6, rssi=-41))
     assert snapshots == [1]
+
+
+def test_a_rule_added_under_a_name_that_is_there_takes_its_place() -> None:
+    from src.core.cross_comm import AutoRouter, RoutingRule
+
+    bus, sent = cross_comm.EventBus(), []
+    router = AutoRouter(bus, lambda port, command: sent.append(command))
+    first = RoutingRule("r", device_port="COMX", command_template="scanall", cooldown=3600)
+    other = RoutingRule("other", device_port="COMX", command_template="stopscan", cooldown=3600)
+    second = RoutingRule("r", device_port="COMX", command_template="scanap", cooldown=3600)
+    seen = {"target_type": "ap", "mac": "AA:BB:CC:DD:EE:FF", "ssid": "x", "rssi": -30, "channel": 1}
+    router.add_rule(first)
+    router.add_rule(other)
+    bus.publish("target.added", seen)
+    assert sent == ["scanall", "stopscan"]
+
+    router.add_rule(second)
+
+    assert router.list_rules() == [other, second]
+    bus.publish("target.added", seen)
+    assert sent == ["scanall", "stopscan", "scanap"]

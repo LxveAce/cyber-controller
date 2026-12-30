@@ -395,8 +395,12 @@ class AutoRouter:
         return self._subscriptions.in_callback()
 
     def add_rule(self, rule: RoutingRule) -> None:
+        """Add *rule*. A rule already there under its name goes, with its cooldowns."""
         with self._lock:
-            self._rules.append(rule)
+            # Rules are turned off and removed by name, so two of one name would go together.
+            self._rules = [*(r for r in self._rules if r.name != rule.name), rule]
+            self._cooldowns = {k: t for k, t in self._cooldowns.items() if k[0] != rule.name}
+            self._refused = {k: t for k, t in self._refused.items() if k[0] != rule.name}
         log.info("AutoRouter: added rule %r", rule.name)
 
     def remove_rule(self, name: str) -> bool:
