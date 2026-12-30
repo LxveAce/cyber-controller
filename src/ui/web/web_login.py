@@ -41,7 +41,7 @@ class WebLogin:
         self._live = live
         self._revoke = revoke
         self._audit = audit
-        self._counted = counted
+        self._audit_counted = counted
         self._lock = Lock()
 
     def facts(self) -> Facts:
@@ -62,14 +62,15 @@ class WebLogin:
             except LockNotHeld:
                 return Outcome("not_counted")
             if count["locked"]:
-                self._counted("web_password_refused", why="locked", remaining=count["remaining_secs"])
+                self._audit_counted("web_password_refused", why="locked",
+                                    remaining=count["remaining_secs"])
                 return Outcome("locked", remaining_secs=count["remaining_secs"])
             if not typed:
                 return Outcome("missing")
             creds = self._creds
             user = session.get("user")
             if not creds.verify(creds.username, current):
-                self._counted("web_password_refused", user=user, why="wrong")
+                self._audit_counted("web_password_refused", user=user, why="wrong")
                 return Outcome("wrong")
             web_lockout.record_success(ip)
             if not reset and len(new) < web_auth.MIN_PASSWORD_LEN:
