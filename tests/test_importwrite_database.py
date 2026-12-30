@@ -15,6 +15,7 @@ from src.integrations.quartermaster import importer
 from src.integrations.quartermaster.importer import Importer, ReviewRequired
 from src.ui.web.workspace.handlers import parity_radio_log_files as radio
 from tests import test_importparts as parts
+from tests.test_folder_out import link_to
 from tests.test_importparts import FIRST, LARGE, NOW, NOWHERE, SECOND, csv, opened, original
 from tests.test_importwrite import pair
 from tests.test_qm_import import STAMP, STEM
@@ -70,6 +71,18 @@ def test_same_reviewed_files_and_records_in_both_homes(front, tmp_path):
             old.read_file(before.id, "parts", part.filename)
         with pytest.raises(FilesNotHere):
             front.read_file(saved.id, "parts", part.filename)
+
+
+def test_database_import_refuses_a_linked_sessions_directory(front, tmp_path):
+    target = tmp_path / "elsewhere"
+    target.mkdir()
+    link_to(front.folders.root / "sessions", target)
+    with pytest.raises(ValueError, match="unexpected link in session storage"):
+        with import_writer.begin(front, Home.DATABASE, "Trip", ()):
+            pytest.fail("The import followed a link.")
+    assert list(target.iterdir()) == []
+    assert ask(front.database.folder, "SELECT id FROM session") == []
+    assert ask(front.database.folder, "SELECT open, files_left FROM removal") == [(0, "[]")]
 
 
 def test_empty_file_still_has_a_complete_part(front):

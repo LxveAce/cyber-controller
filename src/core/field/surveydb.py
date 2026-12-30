@@ -1050,7 +1050,8 @@ class Survey:
         with _as_os_error():
             with self._transaction() as connection:
                 found = connection.execute(
-                    "SELECT id, origin FROM session WHERE (origin <> 'import' AND state IN (?, ?, ?))"
+                    "SELECT id, origin FROM session"
+                    " WHERE (origin <> 'import' AND state IN (?, ?, ?))"
                     " OR (origin = 'import' AND state = 'waiting')"
                     " ORDER BY n", _RECORDING).fetchall()
             for id, origin in found:
@@ -1062,6 +1063,12 @@ class Survey:
                             self._close_one(connection, id)
                 except ValueError:
                     log.warning("Drive %s could not be read. It was left as it is.", id)
+                    continue
+                except sqlite3.Error:
+                    if origin != "import":
+                        raise
+                    log.warning("Unfinished import %s could not be removed. It was left as it is.",
+                                id, exc_info=True)
                     continue
                 if origin == "import":
                     removed += 1

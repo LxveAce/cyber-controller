@@ -4,10 +4,13 @@ from dataclasses import replace
 
 import pytest
 
+from src.core.drive import front
+from src.core.drive.store import SessionStore
 from src.core.field.streams import ALERTS
 from src.core.field.survey_rows import Batch
 from src.core.field.surveydb import SurveyReadOnly
 from tests import test_importparts as parts
+from tests.test_drive_front import context
 from tests.test_importparts import (
     FIRST,
     NOW,
@@ -109,6 +112,34 @@ def test_only_the_next_owner_gives_up_waiting_imports(survey, recording, caplog)
             f"Drive {damaged} could not be read. It was left as it is.",
             "Imports that had not finished were removed: 1. Import their files again.",
         ]
+
+
+def test_failed_import_cleanup_keeps_finished_drives_visible(journal, survey, monkeypatch, caplog):
+    saved = make(survey, state="stopped")
+    survey.append(saved.id, ALERTS, [alert()])
+    key, _ = partial_import(survey)
+    waiting = survey.session(key)
+    other = importing(survey)
+    folders = SessionStore(survey.folder)
+    assert front.Front(folders, survey, "").sessions() == [saved]
+    with closing(raw(survey.folder)) as db:
+        db.execute("CREATE TRIGGER refuse_events BEFORE DELETE ON event"
+                   " BEGIN SELECT RAISE(ABORT, 'cannot remove events'); END")
+    with pytest.raises(OSError, match="cannot remove events"):
+        survey.drop_import(key)
+    survey.close()
+
+    monkeypatch.setattr(front.install, "drive_dir", lambda: survey.folder)
+    caplog.clear()
+    with closing(front.build(context(folders))) as view:
+        assert view.sessions() == [saved]
+        assert not view.unavailable and view.database.check(saved.id) == ()
+        assert view.session(key) == waiting
+        assert view.database.opened.interrupted == ()
+        assert ask(survey.folder, "SELECT session, open FROM removal") == [(other, 0)]
+    assert any(key in record.getMessage() and record.exc_info for record in caplog.records)
+    assert caplog.messages[-1] == (
+        "Imports that had not finished were removed: 1. Import their files again.")
 
 
 @pytest.mark.parametrize("state", ["stopped", "incomplete", "discarded"])
