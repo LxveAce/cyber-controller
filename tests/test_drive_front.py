@@ -14,7 +14,7 @@ from src.core import install
 from src.core.drive import exports
 from src.core.drive import front as fronts
 from src.core.drive.folder_import import FolderImporter
-from src.core.drive.front import Front, Home, Kept
+from src.core.drive.front import Front, Home, KeptRow
 from src.core.drive.recorder import recover
 from src.core.drive.store import SessionStore
 from src.core.field import streams
@@ -395,7 +395,7 @@ def recorder_parts(front, id):
 def read_part(ask, id, part):
     def answer():
         found = ask(id, OBSERVATIONS, part=part)
-        return [one if isinstance(one, Kept) else (one, None) for one in found], found.damaged
+        return [one if isinstance(one, KeptRow) else (one, None) for one in found], found.damaged
     return told(answer)
 
 

@@ -47,7 +47,7 @@ class Home(enum.Enum):
 
 
 @dataclass(frozen=True, slots=True)
-class Kept[R: Record]:
+class KeptRow[R: Record]:
     """A row its record's reader accepts, with its number in the stream and all that is stored."""
 
     ord: int
@@ -55,7 +55,7 @@ class Kept[R: Record]:
     record: R
 
 
-class Read[R: Record](Iterator[Kept[R]]):
+class Read[R: Record](Iterator[KeptRow[R]]):
     """The accepted rows among the lines. ``damaged`` counts the other lines passed so far, and
     ``next_cursor`` is the number to read on from."""
 
@@ -68,7 +68,7 @@ class Read[R: Record](Iterator[Kept[R]]):
         self._last = last
         self._end = end or (lambda at: at)
 
-    def __next__(self) -> Kept[R]:
+    def __next__(self) -> KeptRow[R]:
         while self.next_cursor != self._last:
             line = next(self._lines, None)
             number, row = line or (self._end(self.next_cursor), None)
@@ -80,7 +80,7 @@ class Read[R: Record](Iterator[Kept[R]]):
             if line is None:
                 break
             if row is not None and (record := self._record(row)) is not None:
-                return Kept(number, row, record)
+                return KeptRow(number, row, record)
             self.damaged += 1
         raise StopIteration
 
