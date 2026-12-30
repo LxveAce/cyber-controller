@@ -227,7 +227,7 @@ class BW16Protocol(BaseProtocol):
         acknowledgements, a :class:`TaggedLine` for a line behind another tag, and a
         :class:`TextLine` for any other non-empty line (boot / SDK noise, unknown
         output). A blank line returns ``None``, and so does a line past 65,536 characters
-        that is no scan-list entry. That one still ends a run or makes it doubtful.
+        that is no scan-list entry. That one ends a run or makes it doubtful, and opens none.
 
         A whole line ``[SCAN] Results:`` begins a run, and the next tag line or a restart of
         the list (:meth:`reset_scan_index`) ends it. A run whose head is not the first since a
@@ -264,6 +264,10 @@ class BW16Protocol(BaseProtocol):
         m = _RE_BRACKET_TAG.match(line)
         if m:
             self._run = None
+            # Before the head is looked for: a run that a cut line opened would hold rows with
+            # no doubt on them.
+            if len(whole) > _LINE:
+                return self._too_long(whole)
             if line == _HEAD:
                 self._runs += 1
                 self._run = _Run(self._runs)
@@ -273,8 +277,6 @@ class BW16Protocol(BaseProtocol):
                 elif not self._head_expected:
                     self._run.doubt("outside")
                 self._head_expected = False
-            if len(whole) > _LINE:
-                return self._too_long(whole)
             tag = m.group("tag").upper()
             msg = m.group("msg").strip() or None
             if tag == "ERROR":

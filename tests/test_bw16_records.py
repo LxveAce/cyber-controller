@@ -107,6 +107,19 @@ def test_a_tag_line_past_the_bound_still_ends_the_scan_list():
     assert parser.parse_line("7: Late (CH 1, RSSI -40)").data["run"] is None
 
 
+def test_a_scan_head_past_the_bound_opens_no_run_so_its_rows_are_doubtful():
+    parser = bw16.BW16Protocol()
+    parser.note_command("AT+SCAN")
+    assert parser.parse_line("[SCAN] Results:".ljust(65_537)) is None
+    row = parser.parse_line("0: Home (CH 1, RSSI -42)")
+    assert row.data["run"] is None
+    assert [doubt["reason"] for doubt in row.data["doubt"]] == ["outside"]
+    # The list may be that head's still, so a head after its rows is not known for the board's.
+    parser.parse_line("[SCAN] Results:")
+    row = parser.parse_line("0: Home (CH 1, RSSI -42)")
+    assert [doubt["reason"] for doubt in row.data["doubt"]] == ["still_listing"]
+
+
 def test_a_cut_row_past_the_bound_still_marks_the_rows_listed_before_it():
     connection, pool, parser = FakeConnection(), TargetPool(EventBus()), bw16.BW16Protocol()
     ingestor = TargetIngestor(pool)
