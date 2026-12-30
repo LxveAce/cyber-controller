@@ -3,11 +3,16 @@
 from dataclasses import dataclass
 from threading import Event, Lock
 
+from src.core import safety
 from src.core.field.codec import identifier
 
 
 class Busy(RuntimeError):
     pass
+
+
+class Overtaken(Busy):
+    """STOP ALL came before the receiver was claimed. Nothing was started."""
 
 
 @dataclass(frozen=True, eq=False)
@@ -23,13 +28,19 @@ class ReceiverOwner:
         self._claims: dict[str, set[Claim]] = {}
         self._closed = False
 
-    def claim(self, receiver_id: str, job_id: str, *, share=False) -> Claim:
-        """Only the owning job may share a receiver with another of its workers."""
+    def claim(self, receiver_id: str, job_id: str, *, share=False, stopped=None,
+              what="receiver") -> Claim:
+        """Only the owning job may share a receiver with another of its workers. *stopped* says
+        whether STOP ALL came since the request, and *what* names the work to a person."""
         identifier(receiver_id)
         identifier(job_id)
         with self._lock:
             if self._closed:
                 raise Busy("Receiver access is closed.")
+            # No gate is needed. STOP ALL counts its press first and takes this lock second, so
+            # cancel_all finds a claim that was let in here, or this ask finds the press.
+            if stopped is not None and stopped():
+                raise Overtaken(safety.STOPPED_FIRST.format(what))
             claims = self._claims.setdefault(receiver_id, set())
             current = next(iter(claims), None)
             if current and (not share or current.job_id != job_id or current.cancel.is_set()):
