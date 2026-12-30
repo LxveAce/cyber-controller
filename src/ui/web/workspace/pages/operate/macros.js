@@ -55,6 +55,7 @@
     let state = initial;
     let firmwares = [];
     let draft = blank();
+    // What the file holds, or null while that is not known.
     let saved = text(draft);
     // The saved macro the draft came from, or null for one that was never saved.
     let origin = null;
@@ -249,7 +250,7 @@
       draft = structuredClone(macro);
       origin = entry && {entry, revision, name: draft.name};
       // What came from a file or a recording is lost if it is left, so it counts as unsaved.
-      saved = next && !entry ? "" : text(draft);
+      saved = next && !entry ? null : text(draft);
       notes.replaceChildren();
       for (const note of words) add(notes, "p", note, "ws-warning");
       say("");
@@ -291,6 +292,10 @@
       }
       const from = draft;
       const before = text(draft);
+      const known = saved;
+      // From here the file may change, so nothing typed is known to match it. Only a refusal, or
+      // the stored copy read back, says what it holds.
+      saved = null;
       sending = true;
       enable();
       say("");
@@ -302,6 +307,10 @@
       // The editor may hold another draft by now. That one has nothing to do with this reply.
       const mine = draft === from;
       if (outcome?.state === "refused") {
+        if (mine) {
+          saved = known;
+          tell();
+        }
         say((mine ? "Not saved. " : "“" + macro.name + "” was not saved. ") + (outcome.reason || ""), true);
         return;
       }

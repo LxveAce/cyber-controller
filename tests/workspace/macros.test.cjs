@@ -261,3 +261,65 @@ test("after a save the editor holds what was stored", async t => {
   await editor.getByText("Opened: Example · Unsaved changes").waitFor();
   assert.deepEqual(view.errors, []);
 });
+
+test("a value put back while its save is out still counts as unsaved", async t => {
+  const view = await open(t, {server: "tests.workspace.macros_shell", path: "/work/operate/macros", hasTouch: true});
+  const {page} = view;
+  const editor = page.getByRole("region", {name: "Editor", exact: true});
+  const description = editor.getByLabel("Description");
+  const status = editor.getByRole("status");
+  const dialog = page.locator("dialog[open]");
+  const press = name => editor.getByRole("button", {name, exact: true}).tap();
+  const ask = editor.getByRole("group", {name: "Unsaved changes"});
+  const asks = async () => {
+    await press("New macro");
+    await ask.waitFor();
+    await press("Keep editing");
+  };
+  const reopen = async () => {
+    await page.getByRole("row", {name: /AP scan/}).getByRole("button", {name: "Open", exact: true}).tap();
+    if (await ask.isVisible()) await press("Discard changes");
+    await editor.getByText("Opened: AP scan", {exact: true}).waitFor();
+  };
+  const cancel = () => dialog.getByRole("button", {name: "Cancel", exact: true}).tap();
+  const confirm = () => dialog.getByRole("button", {name: "Confirm", exact: true}).tap();
+
+  // A save that was not sent changed nothing, so the old value is still the saved one.
+  await reopen();
+  await description.fill("Committed");
+  await press("Save");
+  await cancel();
+  await status.filter({hasText: "Not saved."}).waitFor();
+  await description.fill("");
+  await editor.getByText("Opened: AP scan", {exact: true}).waitFor();
+
+  // The reply is on its way, and then the stored copy cannot be read.
+  await description.fill("Committed");
+  await press("Save");
+  const save = view.hold(event => event.id === "macros.save" && event.status === 200);
+  await confirm();
+  await save.arrived;
+  await description.fill("");
+  await asks();
+  const unread = route => route.request().postDataJSON().id === "macros.open" ? route.abort() : route.fallback();
+  await page.route("**/api/work/invoke", unread);
+  save.release();
+  await status.filter({hasText: "“AP scan” is saved."}).waitFor();
+  assert.equal((await view.tell({})).ap_scan.description, "Committed");
+  await asks();
+  await page.unroute("**/api/work/invoke", unread);
+
+  // The reply never comes, so the save may have been made.
+  await page.getByRole("row", {name: /AP scan/}).getByRole("button", {name: "Open", exact: true}).tap();
+  await press("Discard changes");
+  await editor.getByText("Opened: AP scan", {exact: true}).waitFor();
+  await description.fill("Again");
+  await press("Save");
+  await dialog.waitFor();
+  await page.route("**/api/work/invoke", route => route.abort(), {times: 1});
+  await confirm();
+  await status.filter({hasText: "It is not known whether"}).waitFor();
+  await description.fill("Committed");
+  await asks();
+  assert.deepEqual(view.errors, []);
+});
