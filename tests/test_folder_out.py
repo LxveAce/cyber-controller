@@ -24,20 +24,28 @@ from src.core.drive.store import SessionStore
 from src.core.field import files, streams
 from src.core.field.lines import Line
 from src.core.field.source import FileKind
-from src.core.field.survey_keep import KeepError, admit_from, receipt
+from src.core.field.survey_keep import KeepError, PartNote, admit_from, receipt
 from src.core.field.survey_rows import Batch, PartWrite
 from src.core.field.surveydb import open_survey
 from tests import drive_folders as drives
 from tests.test_field_scaffold import assert_owner_only
-from tests.test_survey_keep import NOW, PAGED, agreed, projected, staged_folder
+from tests.test_survey_keep import NOW, PAGED, agreed, bytes_of, projected, staged_folder
 from tests.test_surveydb_write import ap, database, fix, make, plane, raw
+
+
+def damaged_without_part(tmp_path):
+    path = drives.damaged_middle(tmp_path)
+    (path / "part-00001.jsonl").rename(tmp_path / "missing.jsonl")
+    return path
+
 
 UNCHANGED = {
     drives.clean_representative: 6, drives.clean_full: 6, drives.crash_after_part_file: 6,
     drives.crash_after_snapshots: 6, drives.crash_after_appends: 6, drives.crash_after_manifest: 6,
     drives.damaged_middle: 6, drives.part_removed: 6, drives.missing_track: 5,
-    drives.journal_not_json: 6, drives.missing_part_file: 6,
+    drives.journal_not_json: 6, drives.missing_part_file: 6, damaged_without_part: 6,
 }
+SHORT_DRIVES = {drives.damaged_middle, damaged_without_part}
 RECOVERED = (
     drives.crash_after_journal, drives.torn_partial, drives.journal_conflict,
     drives.board_totals, drives.torn_whole,
@@ -53,17 +61,23 @@ def survey(tmp_path):
         yield store
 
 
-def admit(survey, path, *, damaged=False):
+def admit(survey, path, *, damaged=False, expected_notes=()):
     scratch = survey.folder / "staging"
     scratch.mkdir()
     with closing(open_survey(scratch, app_version="2.1.0")) as staging:
         folder = read_folder(path)
         staged = staged_folder(survey, staging, folder)
-        if damaged:
+        notes = ()
+        if damaged or expected_notes:
             result = parts.check(Comparison(folder, projected(folder), staged))
-            assert [(d.file, d.line) for d in result.differences] == [("part-1", 2)]
+            if damaged:
+                assert [(d.file, d.line) for d in result.differences] == [("part-1", 2)]
+            else:
+                assert result.differences == ()
+                assert result.notes == expected_notes
+                notes = result.notes
         # Seven comparisons are still pending, so only this test agreement can admit a drive.
-        return admit_from(survey, agreed(staged))
+        return admit_from(survey, agreed(staged, notes))
 
 
 def snapshot(path):
@@ -120,35 +134,45 @@ def written(tmp_path, survey, id, original=None):
     return old, folder
 
 
-def check_readers(survey, old, folder, *, damaged=False):
+def part_bytes(survey, old, id, part):
+    kept = bytes_of(survey.lines(id, streams.OBSERVATIONS, part=part.index))
+    if not kept and part.state != "complete":
+        assert not (old.folder(id) / part.filename).exists()
+        return None
+    data = old.read_file(id, "parts", part.filename)
+    assert data == kept
+    return data
+
+
+def check_readers(survey, old, folder):
+    """Check both readers and return the complete parts named by the survey."""
     id = folder.manifest.id
     for name in PAGED:
         pages(survey, folder, name)
     assert list(file_lines(folder, "evidence")) == list(survey.lines(id, streams.EVIDENCE))
+    differences = survey.check(id)
+    short = set()
     for part in folder.manifest.parts:
-        path = folder.path / part.filename
         if part.kind != FileKind.CC_JSON:
-            assert not path.exists()
+            assert not (folder.path / part.filename).exists()
+            continue
+        data = part_bytes(survey, old, id, part)
+        if data is None:
             continue
         rows = list(survey.rows(id, streams.OBSERVATIONS, part=part.index))
-        if damaged and part.index == 1:
-            # Forced admission cannot put the lost second observation back into the part.
+        assert [json.loads(line) for line in data.splitlines()] == rows
+        if part.state != "complete":
+            continue
+        if any(d.startswith(f"part {part.index}: ") for d in differences):
+            short.add(part.index)
             assert len(rows) == 1 and part.rows == 2
-            data = path.read_bytes()
-            assert [json.loads(data)] == rows
-            line, = survey.lines(id, streams.OBSERVATIONS, part=part.index)
-            assert data == line.text.encode() + b"\n"
             assert len(data) < part.bytes and sha256(data).hexdigest() != part.sha256
-            with pytest.raises(ValueError, match="Incomplete drive part"):
+            with pytest.raises(ValueError, match=r"^Incomplete drive part\.$"):
                 old.part_rows(id, part)
-        elif part.state == "complete":
-            data = path.read_bytes()
+        else:
             assert (len(data), sha256(data).hexdigest()) == (part.bytes, part.sha256)
             assert old.part_rows(id, part) == rows
-        else:
-            assert path.exists() == bool(rows)
-            if rows:
-                assert [json.loads(line) for line in path.read_bytes().splitlines()] == rows
+    return short
 
 
 def test_a_written_folder_opens_in_the_older_reader(tmp_path, survey):
@@ -164,18 +188,22 @@ def test_a_written_folder_opens_in_the_older_reader(tmp_path, survey):
     assert folder.manifest == saved
     assert len(list(survey.lines(drive.id, streams.TRACK))) == 4101
     assert_owner_only(folder.path / "evidence.jsonl")
-    check_readers(survey, old, folder)
+    assert check_readers(survey, old, folder) == set()
 
 
 @pytest.mark.parametrize("fixture", UNCHANGED)
 def test_unchanged_row_files_match_their_receipts(tmp_path, survey, fixture):
     path = fixture(tmp_path / "old")
     damaged = fixture is drives.damaged_middle
-    drive = admit(survey, path, damaged=damaged)
+    notes = ()
+    if fixture is damaged_without_part:
+        notes = (PartNote("missing_mismatch", 1), PartNote("short", 1))
+    drive = admit(survey, path, damaged=damaged, expected_notes=notes)
+    assert receipt(survey, drive.id).notes == notes
     old, folder = written(tmp_path, survey, drive.id, path)
     stamps = {f.name: f for f in receipt(survey, drive.id).files if f.name in ROW_NAMES}
     found = {f.name: f for f in folder.files if f.name in ROW_NAMES}
-    assert len(UNCHANGED) == 11 and sum(UNCHANGED.values()) == 65
+    assert len(UNCHANGED) == 12 and sum(UNCHANGED.values()) == 71
     assert len(stamps) == UNCHANGED[fixture]
     assert found.keys() == stamps.keys()
     for name, stamp in stamps.items():
@@ -183,7 +211,8 @@ def test_unchanged_row_files_match_their_receipts(tmp_path, survey, fixture):
         file = found[name]
         assert (file.size, file.sha256, file.lines, file.damaged, file.torn) == (
             stamp.size, stamp.sha256, stamp.lines, stamp.damaged, stamp.torn)
-    check_readers(survey, old, folder, damaged=damaged)
+    assert len(SHORT_DRIVES & UNCHANGED.keys()) == 2
+    assert check_readers(survey, old, folder) == ({1} if fixture in SHORT_DRIVES else set())
 
 
 @pytest.mark.parametrize("fixture", RECOVERED)
@@ -207,7 +236,7 @@ def test_interrupted_rows_match_recovery_except_the_duplicate(tmp_path, survey, 
             lines[2] = b"!" + lines[2]
             expected = b"".join(lines)
         assert (folder.path / name).read_bytes() == expected
-    check_readers(survey, old, folder)
+    assert check_readers(survey, old, folder) == set()
 
 
 @pytest.mark.parametrize(("fixture", "reason"), [
@@ -238,7 +267,7 @@ def test_wigle_metadata_survives_without_side_files(tmp_path, survey):
     admit(survey, path)
     old, folder = written(tmp_path, survey, drive.id, path)
     assert folder.manifest.parts == parts
-    check_readers(survey, old, folder)
+    assert check_readers(survey, old, folder) == set()
 
 
 def test_appends_keep_a_torn_tail_and_an_empty_file(tmp_path, survey):
@@ -253,7 +282,7 @@ def test_appends_keep_a_torn_tail_and_an_empty_file(tmp_path, survey):
     evidence = folder.path / "evidence.jsonl"
     assert evidence.read_bytes() == data
     assert_owner_only(evidence)
-    check_readers(survey, old, folder)
+    assert check_readers(survey, old, folder) == set()
 
 
 def test_dropped_key_leaves_a_gap_only_in_the_database(tmp_path, survey):
@@ -270,8 +299,10 @@ def test_held_part_leaves_a_gap_only_in_the_database(tmp_path, survey):
         PartWrite(n, rows=[ap(n), ap(n)], created_at=n, closes="complete") for n in (1, 2, 3)]))
     with closing(raw(survey.folder)) as db:
         db.execute("UPDATE part SET held = idx = 2")
-    _, folder = written(tmp_path, survey, id)
-    assert (folder.path / "part-00002.jsonl").read_bytes() == b""
+    old, folder = written(tmp_path, survey, id)
+    assert survey.check(id) == ()
+    data = {part.index: part_bytes(survey, old, id, part) for part in folder.manifest.parts}
+    assert data[2] == b""
     pages(survey, folder, "observations", gap=(4, 6))
 
 
@@ -310,6 +341,7 @@ def original(tmp_path, survey):
     ("file", ValueError, "the folder to write into has to be empty"),
     ("inside", ValueError, "a drive is not written into the app's own storage"),
     ("nested", ValueError, "a drive is not written into another drive's folder"),
+    ("nested_link", ValueError, "a drive is not written into another drive's folder"),
 ])
 def test_refused_before_writing(tmp_path, survey, original, case, error, message):
     target = tmp_path / "target"
@@ -328,6 +360,13 @@ def test_refused_before_writing(tmp_path, survey, original, case, error, message
         target = survey.folder / "sessions" / "copy"
     if case == "nested":
         target = original / "more" / "copies"
+    if case == "nested_link":
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        link = original / "link"
+        link_to(link, outside)
+        target = link / "copy"
+        assert target.resolve() == outside / "copy"
     before = source(survey, original.name, original)
     contents = snapshot(target)
     with pytest.raises(error) as caught:
@@ -335,6 +374,26 @@ def test_refused_before_writing(tmp_path, survey, original, case, error, message
     assert str(caught.value) == message
     assert snapshot(target) == contents
     assert source(survey, original.name, original) == before
+
+
+def test_recording_resumes_before_the_first_revision_read(tmp_path, survey, original):
+    target = tmp_path / "target"
+    session = survey.session
+    resumed = []
+
+    def resume_after_read(id):
+        drive = session(id)
+        if drive.state == "stopped":
+            survey.flush(Batch(id, None, state="running"))
+            resumed.append(source(survey, id, original))
+        return drive
+
+    with patch.object(survey, "session", resume_after_read), pytest.raises(
+            ValueError, match="^finish recording before writing this drive as a folder$"):
+        write_folder(survey, original.name, target)
+    assert not target.exists()
+    assert session(original.name).state == "running"
+    assert resumed == [source(survey, original.name, original)]
 
 
 @pytest.mark.parametrize("name", [
