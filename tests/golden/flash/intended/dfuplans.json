@@ -1,0 +1,76 @@
+[
+  {
+    "case": "flipper_momentum/chip not read/app/no build named/erase first/460800 baud/qFlipper-cli",
+    "field": "starts",
+    "old": [
+      {
+        "program": [
+          "<qFlipper-cli>"
+        ],
+        "args": [
+          "-d",
+          "1",
+          "firmware",
+          "<firmware>"
+        ],
+        "touches": "board write"
+      }
+    ],
+    "new": [],
+    "reason": "The old command writes without the requested erase. A preview must refuse that job."
+  },
+  {
+    "case": "flipper_momentum/chip not read/app/no build named/erase first/460800 baud/qFlipper-cli",
+    "field": "files",
+    "old": [
+      {
+        "place": "",
+        "role": "firmware",
+        "name": "firmware.dfu",
+        "source": "https://github.com/Next-Flip/Momentum-Firmware/releases/download/sample/momentum-update.tgz",
+        "pin": ""
+      }
+    ],
+    "new": [],
+    "reason": "A refused erase needs no firmware file."
+  },
+  {
+    "case": "flipper_momentum/chip not read/app/no build named/erase first/460800 baud/qFlipper-cli",
+    "field": "refused",
+    "old": null,
+    "new": {
+      "message": "Nothing was written. qFlipper erases nothing first. Leave the erase out.",
+      "choose_from": [],
+      "try_mode": ""
+    },
+    "reason": "The preview tells the person to leave out the erase before asking for a write."
+  },
+  {
+    "case": "flipper_momentum/no matching package",
+    "field": "refused.message",
+    "old": "Nothing was written. The latest release of this firmware has no build for STM32WB55.",
+    "new": "Nothing was written. The latest release of this firmware has no build.",
+    "reason": "No board was named or read to supply a chip."
+  },
+  {
+    "case": "flipper_roguemaster/chip not read/full/no build named/qFlipper-cli",
+    "field": "refused.message",
+    "old": "Nothing was written yet. This firmware has 2 builds for STM32WB55. Choose the one for your board and press Flash again.",
+    "new": "Nothing was written yet. This firmware has 2 builds. Choose the one for your board and press Flash again.",
+    "reason": "No board was named or read to supply a chip."
+  },
+  {
+    "case": "flipper_roguemaster/chip not read/full/upd/qFlipper-cli",
+    "field": "refused.message",
+    "old": "Nothing was written. upd is not a build in the latest release of this firmware. Choose one of its builds and press Flash again.",
+    "new": "Nothing was written. upd is not in the latest release of this firmware. Choose one of its builds and press Flash again.",
+    "reason": "A missing build gets the same wording for every backend."
+  },
+  {
+    "case": "selected-dfu/chip not read/full/no build named/dfu-util",
+    "field": "refused.message",
+    "old": "Nothing was written yet. This firmware has 3 builds for USB. Choose the one for your board and press Flash again.",
+    "new": "Nothing was written yet. This firmware has 2 builds. Choose the one for your board and press Flash again.",
+    "reason": "Only the two offered builds count. No board was named or read to supply a chip."
+  }
+]

@@ -64,7 +64,7 @@ def test_a_record_holds_every_field_of_todays_but_the_programs_it_is_looked_up_b
 
 def test_the_records_whose_program_nothing_finds_yet_are_known():
     assert {name for name, record in RECORDS.items() if record.find is None} == {
-        "qflipper", "adb", "rtl8720"}
+        "adb", "rtl8720"}
 
 
 def test_a_backend_that_brings_all_it_needs_says_so():
@@ -180,7 +180,8 @@ def test_nothing_that_a_later_step_fills_is_filled():
 
     for name, record in RECORDS.items():
         assert {field: getattr(record, field) for field in later} == {
-            field: getattr(fresh, field) for field in later}, name
+            field: backend.by_exit_code if field == "ended" and name in {"qflipper", "dfu"}
+            else getattr(fresh, field) for field in later}, name
     assert [getattr(fresh, field) for field in later] == [
         frozenset(), None, None, None, None, {}, None, None]
 

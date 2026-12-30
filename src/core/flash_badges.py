@@ -12,6 +12,7 @@ from typing import Any, Callable, Mapping
 
 from src.core import flash_backends, flash_inventory, profile_loader, qflipper_tool
 from src.core.backends import adb_backend, rtl8720_backend
+from src.core.firmware.backends.adb import OWN_FLOW
 from src.core.firmware.backends.drive import NO_FLASHABLE_IMAGE, NO_IMAGE, SD_CARD
 from src.core.flash_backends import BACKENDS, Backend
 from src.core.flash_engine import FirmwareProfile, write_mode
@@ -31,7 +32,6 @@ NO_QFLIPPER_CLI = ("Needs qFlipper-cli, which was not found on this computer. Th
                    "with a window is here, and it can install the package by hand.")
 YOUR_FILE = ("Needs a firmware file from this computer. It is flashed as a file of your own, not "
              "from this list.")
-OWN_FLOW = "Not flashed from this list. Use the Orbic / rayhunter card on the Dashboard."
 SOURCE_ONLY = "The project publishes source code only, so there is no firmware file to flash."
 UNREADABLE = "The app's own file for this firmware cannot be read, so it cannot be flashed."
 UNKNOWN_TOOL = ("The app does not know the tool this firmware is flashed with, so it cannot flash "
