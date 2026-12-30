@@ -241,6 +241,24 @@ test("a refusal gives its word, its field and its sentence, whatever else arrive
   }
 });
 
+test("only a 403 with a complete board change question can ask for confirmation", () => {
+  const changes = ["update", "reset", "join", "restart"].map((change, i) => ({ n: i + 1, change }));
+  const body = { needs_confirm: true, label: "Consequences", changes, error: "Check first." };
+  const plain = { message: body.error, missing: null, gated: false };
+  assert.deepEqual(editor.parseRunRefusal(body, 403), { ...plain, label: body.label, changes });
+  for (const status of [400, 409, 500, undefined]) {
+    assert.deepEqual(editor.parseRunRefusal(body, status), plain);
+  }
+  for (const wrong of [
+    { needs_confirm: 1 }, { needs_confirm: "true" }, { label: "" }, { label: "  " }, { label: 1 },
+    { changes: null }, { changes: [] }, { changes: {} }, { changes: [null] },
+    { changes: [changes[0], { n: 2, change: "unknown" }] },
+    ...[0, -1, 1.5, "2", true].map(n => ({ changes: [{ n, change: "reset" }] })),
+  ]) {
+    assert.deepEqual(editor.parseRunRefusal({ ...body, ...wrong }, 403), plain);
+  }
+});
+
 // Messages
 
 test("the form says what it is editing", () => {

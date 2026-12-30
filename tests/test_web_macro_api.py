@@ -15,7 +15,7 @@ pytest.importorskip("flask")
 
 from src.core import macro_recorder as recorder_module
 from src.core.macro_recorder import MacroRecorder, ReplyReader
-from src.security import access_gate, secure_store
+from src.security import access_gate, secure_store, web_lockout
 from tests import test_web_send_gate as send_gate
 from tests.test_fix_audit3_macro import CHECK_MET_WORDS
 from tests.test_macro_catalog import FakeVault, macro
@@ -86,6 +86,7 @@ ROUTES = [
     ("get", "/api/macros"), ("get", "/api/macros/plain:ap_scan"), ("post", "/api/macros"),
     ("put", "/api/macros/plain:ap_scan"), ("delete", "/api/macros/plain:ap_scan"),
     ("post", "/api/macros/record/start"), ("post", "/api/macros/record/stop"),
+    ("post", "/api/macros/run"),
 ]
 
 
@@ -487,6 +488,138 @@ def twins(folder):
     for stem, command in (("first", "scanall"), ("second", "stopscan")):
         (folder / f"{stem}.json").write_text(
             json.dumps(macro(name="Same name", commands=(command,))), encoding="utf-8")
+
+
+@pytest.mark.parametrize("key", ["name", "id"])
+@pytest.mark.parametrize("command,kind", [
+    ("settings -r", "reset"), ("update -s", "update"), ("reboot", "restart"),
+])
+def test_saved_changes_ask_like_typed_lines(web, recorder, key, command, kind):
+    entry = create(web, macro(commands=(command,)))
+    typed = send(web, command)
+    assert typed.status_code == 403 and typed.json["change"] == kind
+    reply = web.post("/api/macros/run", {key: entry[key], "port": "COM7"})
+    assert reply.status_code == 403
+    assert reply.json["changes"] == [{"n": 1, "change": kind}]
+    assert not web.conns["COM7"].wire and not recorder.runs()
+    assert "macro_run" not in web.audit.actions()
+
+
+@pytest.mark.parametrize("consent", [False, True])
+def test_play_asks_once_before_even_the_safe_prefix(
+        web, recorder, monkeypatch, caplog, consent):
+    from tests.test_macro_progress_shows_no_password import finished_on_its_own_thread
+
+    finished_on_its_own_thread(monkeypatch)
+    conn = web.conns["COM7"]
+    conn._reply = ["ready to continue"]
+    progress = events(web, monkeypatch, "macro_progress")
+    done = events(web, monkeypatch, "macro_done")
+    body = macro(commands=("help", "{{CMD}}", "join -a 0 -p {{PASSWORD}}", "reboot"))
+    body["steps"][0]["expected_response"] = "ready to continue"
+    entry = create(web, body)
+    run = {"id": entry["id"], "port": "COM7", "consent": consent,
+           "variables": {"CMD": "settings -r", "PASSWORD": "sample-value"}}
+    reply = web.post("/api/macros/run", run)
+    assert reply.status_code == 403
+    assert reply.json == {
+        "error": "Confirm the changes to the board.", "needs_confirm": True, "danger": "",
+        "changes": [{"n": 2, "change": "reset"}, {"n": 3, "change": "join"},
+                    {"n": 4, "change": "restart"}],
+        "label": "Step 2. This line resets the board's saved settings.\n"
+                 "Step 3. This line joins the board to a network.\n"
+                 "Step 4. This line restarts the board. What it was doing ends.",
+    }
+    assert not conn.wire and not listeners(conn) and not recorder.runs()
+    assert not progress and not done and "macro_run" not in web.audit.actions()
+    assert "sample-value" not in repr((web.audit.records, caplog.text))
+
+    assert web.post("/api/macros/stop", {}).status_code == 200
+    started = web.post("/api/macros/run", dict(run, confirm=True, changes=reply.json["changes"]))
+    assert started.status_code == 202 and started.json["offensive"] is False
+    assert conn.wire == ["help\n", "settings -r\n", "join -a 0 -p sample-value\n", "reboot\n"]
+    assert len(done) == 1 and done[0]["success"]
+    assert len(recorder.runs()) == web.audit.actions().count("macro_run") == 1
+
+
+def test_only_literal_approval_and_the_exact_changes_count(web):
+    entry = create(web, macro(commands=("reboot",)))
+    run = {"id": entry["id"], "port": "COM7", "consent": True}
+    changes = [{"n": 1, "change": "restart"}]
+    for confirm in (None, False, 1, "true"):
+        reply = web.post("/api/macros/run", dict(run, confirm=confirm, changes=changes))
+        assert reply.status_code == 403 and reply.json["changes"] == changes
+    wrong_numbers = [[{"n": n, "change": "restart"}] for n in (True, 1.0, "1", 2)]
+    for wrong in (None, {}, [], changes * 2, [{"n": 1, "change": "join"}], *wrong_numbers):
+        reply = web.post("/api/macros/run", dict(run, confirm=True, changes=wrong))
+        assert reply.status_code == 403 and reply.json["changes"] == changes
+    assert not web.conns["COM7"].wire
+
+
+def test_play_checks_the_current_file_even_with_warnings_off(web, settings):
+    entry = create(web, macro(commands=("reboot",)))
+    run = {"id": entry["id"], "port": "COM7"}
+    asked = web.post("/api/macros/run", run)
+    assert asked.status_code == 403
+    changed = macro(commands=("help", "settings -r"))
+    assert put(web, entry["id"], changed, entry["revision"]).status_code == 200
+    settings(confirm=False)
+    reply = web.post("/api/macros/run", dict(run, confirm=True, changes=asked.json["changes"]))
+    assert reply.status_code == 403 and reply.json["changes"] == [{"n": 2, "change": "reset"}]
+    assert not web.conns["COM7"].wire
+
+
+@pytest.mark.parametrize("firmware,relayed", [("", ""), ("lxvenode", "ghost-esp")])
+def test_play_rechecks_the_board_even_if_the_line_no_longer_changes_it(
+        web, firmware, relayed):
+    entry = create(web, macro(commands=("connect lab",)))
+    web.dm.set_firmware("COM7", firmware)
+    web.dm.get_device("COM7").relayed_firmware = relayed
+    run = {"id": entry["id"], "port": "COM7"}
+    asked = web.post("/api/macros/run", run)
+    assert asked.status_code == 403 and asked.json["changes"] == [{"n": 1, "change": "join"}]
+    web.dm.set_firmware("COM7", "marauder", forced=True)
+    reply = web.post("/api/macros/run", dict(run, confirm=True, changes=asked.json["changes"]))
+    assert reply.status_code == 403 and reply.json["changes"] == [] and reply.json["label"] == ""
+    assert not web.conns["COM7"].wire
+
+
+def test_a_transmission_asks_first_and_only_a_separate_change_asks_again(web):
+    entry = create(web, macro(commands=("join -s", "reboot")))
+    run = {"id": entry["id"], "port": "COM7"}
+    tx = web.post("/api/macros/run", run)
+    assert tx.status_code == 403 and tx.json["danger"] == "lab-only"
+    assert "changes" not in tx.json
+    change = web.post("/api/macros/run", dict(run, consent=True))
+    assert change.status_code == 403 and change.json["danger"] == "lab-only"
+    assert change.json["changes"] == [{"n": 2, "change": "restart"}]
+    assert not web.conns["COM7"].wire
+
+
+def test_a_stop_during_confirmation_prevents_the_start(web, recorder, monkeypatch):
+    entry = create(web, macro(commands=("reboot",)))
+    run = {"id": entry["id"], "port": "COM7"}
+    asked = web.post("/api/macros/run", run)
+    assert asked.status_code == 403
+    resolve = recorder_module.resolve_macro
+
+    def stop_while_resolving(*args):
+        recorder.stop_playback()
+        return resolve(*args)
+
+    monkeypatch.setattr(recorder_module, "resolve_macro", stop_while_resolving)
+    reply = web.post("/api/macros/run", dict(run, confirm=True, changes=asked.json["changes"]))
+    assert reply.status_code == 409 and reply.json["error"] == recorder_module.STOPPED_BEFORE_START
+    assert not web.conns["COM7"].wire and not recorder.runs()
+
+
+def test_a_locked_out_client_cannot_confirm_play(web, monkeypatch):
+    entry = create(web, macro(commands=("reboot",)))
+    monkeypatch.setattr(web_lockout, "status",
+                        lambda ip: {"locked": True, "remaining_secs": 30})
+    reply = web.app.test_client().post("/api/macros/run", headers=HDR, json={
+        "id": entry["id"], "port": "COM7", "confirm": True})
+    assert reply.status_code == 429 and not web.conns["COM7"].wire
 
 
 def test_run_by_id_runs_that_file_when_another_macro_has_the_same_name(

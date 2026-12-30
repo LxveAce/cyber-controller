@@ -4819,6 +4819,25 @@ def create_app(
                 danger, " ; ".join(step.command for step in resolved.steps),
                 "This macro transmits. Check “authorized use” to run it.")), 403
 
+        def _macro_changes(port: str, resolved: Macro) -> tuple[tuple[int, str], ...]:
+            # The typed label includes the filled command, which can contain private values.
+            return tuple(
+                (n, change) for n, step in enumerate(resolved.steps, 1)
+                if (change := _command_reading(port, step.command, asks=False).get("change"))
+            )
+
+        consequences = _macro_changes(port, resolved)
+        changes = [{"n": n, "change": kind} for n, kind in consequences]
+        # JSON true and 1.0 compare equal to step 1 in Python.
+        mismatch = "changes" in data and (
+            data["changes"] != changes or any(type(row["n"]) is not int for row in data["changes"])
+        )
+        if mismatch or (changes and data.get("confirm") is not True
+                        and safety.asking(app_settings.load_settings())):
+            label = "\n".join(f"Step {n}. {safety.CHANGE_WORDS[kind]}" for n, kind in consequences)
+            return jsonify({"error": "Confirm the changes to the board.", "needs_confirm": True,
+                            "danger": danger, "changes": changes, "label": label}), 403
+
         def _progress(idx: int, total: int, msg: str) -> None:
             socketio.emit(
                 "macro_progress", {"macro": name, "step": idx, "total": total, "message": msg}

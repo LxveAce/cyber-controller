@@ -210,12 +210,20 @@
     return { error: str(body.error), field: str(body.field), message: str(body.message) };
   }
   /* A refusal from the run route, where "error" is the sentence itself. */
-  function parseRunRefusal(data) {
+  function parseRunRefusal(data, status) {
     const body = data && typeof data === "object" && !Array.isArray(data) ? data : {};
     const missing = Array.isArray(body.missing) && body.missing.length &&
       body.missing.every(name => typeof name === "string" && name) ? body.missing.slice() : null;
-    return { message: typeof body.error === "string" ? body.error : "", missing,
+    const refusal = { message: typeof body.error === "string" ? body.error : "", missing,
       gated: body.gated === true };
+    if (status === 403 && body.needs_confirm === true &&
+        typeof body.label === "string" && body.label.trim() &&
+        Array.isArray(body.changes) && body.changes.length &&
+        body.changes.every(item => item && Number.isSafeInteger(item.n) && item.n >= 1 &&
+          ["update", "reset", "join", "restart"].includes(item.change))) {
+      return { ...refusal, changes: body.changes, label: body.label };
+    }
+    return refusal;
   }
 
   // Form labels distinguish unsaved imports and recordings from stored macros.
@@ -515,6 +523,7 @@
         onNo: () => say("Not run: " + quoted(entry.name) + " needs a value for " +
           names.join(", ") + ".", true) });
     }
+    const starting = new Set();
     function run(entry, values, chosenSpeed) {
       const port = parts.device.value;
       if (!port) { say("Select a connected device first.", true); return; }
@@ -522,18 +531,41 @@
       const given = values || {};
       const needed = entry.variables.filter(name => !String(given[name] || "").trim());
       if (needed.length) { askValues(entry, needed, given, filled => run(entry, filled, speed)); return; }
+      postRun(entry, { id: entry.id, port, variables: given,
+        consent: !!parts.consent.checked, ...(speed === 1 ? {} : { speed }) });
+    }
+    function postRun(entry, body) {
+      const { port, speed = 1 } = body;
+      if (starting.has(port)) return;
+      starting.add(port);
       say("Starting " + quoted(entry.name) + "…");
-      call("POST", "/api/macros/run", { id: entry.id, port, variables: given,
-        consent: !!parts.consent.checked, ...(speed === 1 ? {} : { speed }) }).then(reply => {
-        if (reply.ok) {
+      call("POST", "/api/macros/run", body).then(reply => {
+        starting.delete(port);
+        if (reply.status === 202 && reply.data && reply.data.status === "started") {
           say("Started " + quoted(entry.name) + " on " + port +
             (speed === 1 ? "." : " at " + speed + "x playback speed."));
           return;
         }
-        if (reply.status === 0) { say("Not run: the request did not complete.", true); return; }
-        const refusal = parseRunRefusal(reply.data);
-        if (refusal.missing) {
-          askValues(entry, refusal.missing, given, filled => run(entry, filled, speed));
+        if (reply.status < 400 || reply.status >= 500) {
+          say("The macro may have started. Check the board before playing it again.", true);
+          return;
+        }
+        if (body.confirm && reply.status === 403) {
+          say("The macro or the board changed since it was reviewed. Nothing was sent. Play it again.", true);
+          return;
+        }
+        const refusal = parseRunRefusal(reply.data, reply.status);
+        if (refusal.changes) {
+          say(refusal.message);
+          ask({ title: "Run " + quoted(entry.name) + "?",
+            lines: ["On " + port + " at " + speed + "x playback speed.", ...refusal.label.split("\n")],
+            action: "Run macro", danger: true,
+            onYes: () => postRun(entry, { ...body, confirm: true, changes: refusal.changes }),
+            onNo: () => say("Canceled. Nothing was sent.") });
+          return;
+        }
+        if (!body.confirm && refusal.missing) {
+          askValues(entry, refusal.missing, body.variables, filled => run(entry, filled, speed));
           return;
         }
         say(refusal.message || "The macro did not start (" + reply.status + ").", true);

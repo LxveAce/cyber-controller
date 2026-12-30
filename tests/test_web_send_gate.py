@@ -1318,15 +1318,33 @@ def test_a_line_that_is_dangerous_and_changes_the_board_has_one_question(rig):
     assert conn.wire == ["join -s\n"]
 
 
-def test_a_restart_no_person_typed_to_one_board_is_not_asked_about(rig, tmp_path, monkeypatch):
+@pytest.mark.parametrize("confirm,suppress,accepted,asks", SWITCHES)
+def test_a_saved_restart_asks_as_the_safety_switches_say(
+        rig, tmp_path, monkeypatch, settings, confirm, suppress, accepted, asks):
+    from tests.test_macro_progress_shows_no_password import finished_on_its_own_thread
+
+    finished_on_its_own_thread(monkeypatch)
     conn = rig.open()
-    _recorder, done = _macros(rig, tmp_path, monkeypatch, _steps("reboot"))
-    assert rig.post("/api/macros/run", {"name": "Recorded", "port": "COM7"}).status_code == 202
-    assert _finished(done)[0]["success"]
+    recorder, done = _macros(rig, tmp_path, monkeypatch, _steps("reboot"))
+    settings(confirm=confirm, suppress=suppress, acknowledged=accepted)
+    run = {"name": "Recorded", "port": "COM7"}
+    reply = rig.post("/api/macros/run", run)
+    if asks:
+        assert reply.status_code == 403
+        assert reply.json["changes"] == [{"n": 1, "change": "restart"}]
+        assert not conn.wire and not done and not recorder.runs()
+        reply = rig.post("/api/macros/run", {**run, "confirm": True})
+    assert reply.status_code == 202 and reply.json["offensive"] is False
+    assert done[0]["success"]
     assert conn.wire == ["reboot\n"]
+
+
+def test_a_broadcast_restart_is_not_asked_about(rig):
+    conn = rig.open()
+    rig.start()
     reply = rig.post("/api/broadcast", {"command": "reboot", "ports": ["COM7"]})
     assert reply.status_code == 200, reply.get_json()
-    assert conn.wire == ["reboot\n"] * 2
+    assert conn.wire == ["reboot\n"]
 
 
 def test_a_survey_step_is_not_asked_about(rig):
@@ -1553,7 +1571,8 @@ def test_playback_stops_when_the_board_drops_to_its_gate_prompt(rig, tmp_path, m
     _recorder, done = _macros(rig, tmp_path, monkeypatch, _steps("reboot", "scanall"))
     conn._reply = [PROMPT_LINE]
 
-    assert rig.post("/api/macros/run", {"name": "Recorded", "port": "COM7"}).status_code == 202
+    run = {"name": "Recorded", "port": "COM7", "confirm": True}
+    assert rig.post("/api/macros/run", run).status_code == 202
     result = _finished(done)[0]
     assert result["success"] is False and "Dead Man's Switch" in result["message"]
     assert conn.wire == ["reboot\n"]

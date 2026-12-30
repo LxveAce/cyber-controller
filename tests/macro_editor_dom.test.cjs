@@ -169,6 +169,80 @@ test("the device list follows the connected devices and keeps the selection", ()
 // Playback
 
 const STARTED = [202, { status: "started" }];
+const QUESTION = [403, { needs_confirm: true, error: "Confirm the changes to the board.",
+  danger: "", changes: [{ n: 2, change: "join" }, { n: 3, change: "restart" }],
+  label: "Step 2. This line joins the board to a network.\nStep 3. This line restarts the board." }];
+
+test("the question shows only the consequences and confirms the original request once", async () => {
+  const name = "<b>Setup</b>";
+  const r = rig({ list: [entry({ name, variables: ["VALUE"], steps: 3 })], consent: true });
+  const replies = [QUESTION, STARTED];
+  r.server.routes["POST /api/macros/run"] = () => replies.shift();
+  await r.load();
+  byId(r.root, "macro-playback-speed").value = "2";
+  await r.press("Play", r.row(name));
+  byId(r.dialog(), "macro-value-0").value = "private input";
+  await r.press("Run", r.dialog());
+  const box = r.dialog();
+  assert.equal(r.doc.activeElement, button(box, "Cancel"));
+  assert.match(box.textContent, /<b>Setup<\/b>/);
+  assert.equal(tagged(box, "b").length, 0);
+  assert.match(box.textContent, /COM7.*2x/);
+  assert.doesNotMatch(box.textContent, /private input/);
+  assert.deepEqual(byId(box, "macro-dialog-text").children.slice(-2).map(row => row.textContent),
+    QUESTION[1].label.split("\n"));
+  r.parts.device.value = "COM8";
+  r.parts.consent.checked = false;
+  byId(r.root, "macro-playback-speed").value = "4";
+  const yes = button(box, "Run macro");
+  yes.click();
+  yes.click();
+  await r.settle();
+  const original = { id: "plain:ap_scan", port: "COM7", variables: { VALUE: "private input" },
+    speed: 2, consent: true };
+  assert.deepEqual(r.sent("POST", "/api/macros/run").map(call => call.body),
+    [original, { ...original, confirm: true, changes: QUESTION[1].changes }]);
+  assert.match(r.status(), /^Started .*COM7.*2x/);
+});
+
+test("Cancel and Escape send no confirmation and restore focus to Play", async () => {
+  const r = rig();
+  r.server.routes["POST /api/macros/run"] = () => QUESTION;
+  await r.load();
+  const play = button(r.row("AP scan"), "Play");
+  for (const escape of [false, true]) {
+    play.focus();
+    play.click();
+    play.click();
+    await r.settle();
+    if (escape) r.dialog().fire("cancel");
+    else await r.press("Cancel", r.dialog());
+    assert.equal(r.dialog(), undefined);
+    assert.equal(r.doc.activeElement, play);
+    assert.match(r.status(), /Nothing was sent/);
+  }
+  assert.deepEqual(r.sent("POST", "/api/macros/run").map(call => call.body.confirm),
+    [undefined, undefined]);
+});
+
+test("a second refusal or an uncertain answer ends the attempt", async () => {
+  for (const next of [QUESTION, [400, { missing: ["MORE"] }], [409, { gated: true }],
+    "offline", [202, null], [502, {}]]) {
+    const r = rig();
+    r.server.routes["POST /api/macros/run"] = () => QUESTION;
+    await r.load();
+    await r.press("Play", r.row("AP scan"));
+    r.server.routes["POST /api/macros/run"] = next === "offline" ? next : () => next;
+    await r.press("Run macro", r.dialog());
+    assert.equal(r.sent("POST", "/api/macros/run").length, 2);
+    assert.equal(r.dialog(), undefined);
+    assert.equal(r.failed(), true);
+    if (next === QUESTION) assert.equal(r.status(),
+      "The macro or the board changed since it was reviewed. Nothing was sent. Play it again.");
+    else if (next[0] === 409) assert.equal(r.gated.length, 1);
+    else if (next[0] !== 400) assert.match(r.status(), /may have started/);
+  }
+});
 
 test("a macro without placeholders starts on the first request, by its id", async () => {
   const r = rig({ consent: true });
@@ -296,7 +370,8 @@ test("a run request that does not complete is reported", async () => {
   r.server.routes["POST /api/macros/run"] = "offline";
   await r.load();
   await r.press("Play", r.row("AP scan"));
-  assert.equal(r.status(), "Not run: the request did not complete.");
+  assert.match(r.status(), /may have started/);
+  assert.equal(r.sent("POST", "/api/macros/run").length, 1);
   assert.equal(r.failed(), true);
 });
 
