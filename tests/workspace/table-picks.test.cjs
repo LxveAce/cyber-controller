@@ -219,8 +219,13 @@ test("picking table rows", async t => {
     assert.doesNotMatch(await notice.innerText(), /Copied/);
     await page.evaluate(() => fail(Error("Unavailable")));
     assert.match(await notice.innerText(), /Ctrl\+C/);
+    await page.evaluate(() => draw([item(0)]));
+    assert.match(await notice.innerText(), /Ctrl\+C/);
     await copyButton(page).click();
+    assert.doesNotMatch(await notice.innerText(), /Ctrl\+C/);
     await page.evaluate(() => finish());
+    assert.match(await notice.innerText(), /Copied 1 row\./);
+    await page.evaluate(() => draw([item(0)]));
     assert.match(await notice.innerText(), /Copied 1 row\./);
     await copyButton(page).click();
     assert.equal(await notice.evaluate(el => {

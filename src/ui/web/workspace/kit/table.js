@@ -113,6 +113,7 @@
     status.setAttribute("role", "status");
     const feedback = add(notices, "span");
     feedback.setAttribute("aria-live", "polite");
+    const waitForRead = "Wait for the read to finish, then press again.";
     const empty = add(box, "p", "", "ws-empty"), port = add(box, "div", null, "ct-scroll");
     const grid = add(port, "table");
     grid.setAttribute("role", "grid");
@@ -126,16 +127,20 @@
     const state = () => !sort && !filter.value.trim() ? null :
       {sort: sort?.name ?? null, down: !!sort?.down, find: filter.value};
     const tell = (words, tone) => {
-      feedback.textContent = "";
       mirror.textContent = "";
       message.className = tone ? "ws-" + tone : "";
       status.textContent = words;
     };
     const actions = columns.filter(field => field.of.type === "offer");
     const bound = bind?.({box, body, fields, actions, path, message, tell, activity});
+    function endRead() {
+      grid.removeAttribute("aria-busy");
+      if (feedback.textContent === waitForRead) feedback.textContent = "";
+    }
     function output(kind) {
+      feedback.textContent = "";
       if (grid.hasAttribute("aria-busy")) {
-        feedback.textContent = "Wait for the read to finish, then press again.";
+        feedback.textContent = waitForRead;
         return;
       }
       if (filter.getAttribute("aria-invalid") === "true") {
@@ -225,7 +230,6 @@
       const text = output("copy");
       if (text == null) return;
       const size = picked.size;
-      feedback.textContent = "";
       try {
         await win.navigator.clipboard.writeText(text);
         if (data) copied(size);
@@ -542,7 +546,8 @@
       updateCopy();
       csv.disabled = !ordered.length || !firstField;
       const partial = data.rows.length < found ? " of " + number.format(found) : "";
-      csv.textContent = "CSV (" + number.format(ordered.length) + partial + " rows)";
+      const suffix = !partial && ordered.length === 1 ? " row)" : " rows)";
+      csv.textContent = "CSV (" + number.format(ordered.length) + partial + suffix;
       const reach = (data.failed || (!ask && state())) && data.rows.length < found ? data.rows.length : null;
       total.textContent = count({...data, found, shown: ordered.length, reach}) + (changed ? " · order held" : "");
       grid.setAttribute("aria-rowcount", displayed.length + 1);
@@ -601,12 +606,13 @@
     }
     function apply(typing) {
       win.clearTimeout(pending);
+      feedback.textContent = "";
       const mine = ++request;
       const length = [...filter.value].length;
       const problem = length > 200 ? "Use at most 200 characters. This has " + length + "." : "";
       filter.setAttribute("aria-invalid", String(!!problem));
       tell(problem, problem && "warning");
-      if (problem) { grid.removeAttribute("aria-busy"); return; }
+      if (problem) { endRead(); return; }
       change?.(state());
       widths = [];
       measure();
@@ -616,7 +622,7 @@
         const read = async () => {
           const outcome = await ask(state());
           if (!data || mine !== request || outcome?.state === "done" || !grid.hasAttribute("aria-busy")) return;
-          grid.removeAttribute("aria-busy");
+          endRead();
           data.failed = true;
           tell(outcome?.state === "refused" ? "Refused. " + outcome.reason : outcome?.state === "unknown"
             ? "Read outcome unknown. Try again." : "Read interrupted. Try again.", "warning");
@@ -700,12 +706,11 @@
     return {state, tell, live: bound?.live, update(next) {
       const changed = data && data.part !== next.part;
       const top = data ? port.scrollTop / height : 0;
-      feedback.textContent = "";
       if (data?.failed) tell("");
       data = {...next, found: next.found ?? next.rows.length};
       fit(next.rows);
       bound?.live(next.rows, next.rows.length < (next.all ?? next.found));
-      grid.removeAttribute("aria-busy");
+      endRead();
       measure();
       arrange({changed, reply: true, offset: top * height});
     }, destroy() {

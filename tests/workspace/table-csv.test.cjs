@@ -42,8 +42,37 @@ test("CSV of a result table", async t => {
     await page.evaluate(() => { rows[0].name = '=雪, "a"\nb'; draw(); });
     const expected = Array.from({length: 60}, (_, i) => i ? "Item " + i + "," + -i : '"\'=雪, ""a""\nb",0');
     await download(page, ["Name,Value (ms)", ...expected].join("\r\n"));
-    assert.match(await page.locator(".cc-table").textContent(), /1 view column/);
+    const notice = page.locator(".ct-status");
+    assert.match(await notice.innerText(), /1 view column/);
+    await page.evaluate(() => draw());
+    assert.match(await notice.innerText(), /1 view column/);
     assert.deepEqual(await page.evaluate(() => sent), []);
+  });
+
+  await check("held order skips a gone row in the downloaded bytes", async page => {
+    await page.evaluate(() => { rows.length = 3; draw(3); });
+    await page.locator("tbody tr").nth(1).hover();
+    await page.evaluate(() => { window.rows = [rows[2], {...rows[0], name: "Fresh"}]; draw(2); });
+    assert.equal(await page.locator(".ct-gone td").first().textContent(), "Item 1");
+    assert.equal(await csv(page).innerText(), "CSV (2 rows)");
+    await download(page, "Name,Value (ms)\r\nFresh,0\r\nItem 2,-2");
+    assert.deepEqual(await page.evaluate(() => sent), []);
+  });
+
+  await check("one row uses a singular label", async page => {
+    await page.evaluate(() => { rows.length = 1; draw(1); });
+    assert.equal(await csv(page).innerText(), "CSV (1 row)");
+    await page.evaluate(() => draw(230));
+    assert.equal(await csv(page).innerText(), "CSV (1 of 230 rows)");
+  });
+
+  await check("a new reply clears the instruction to wait for a read", async page => {
+    await page.getByRole("searchbox").fill("Item");
+    await csv(page).click();
+    const notice = page.locator(".ct-status");
+    assert.match(await notice.innerText(), /Wait for the read/);
+    await page.evaluate(() => draw());
+    assert.doesNotMatch(await notice.innerText(), /Wait for the read/);
   });
 
   await check("refused search keeps the local matches, warning and previous counts", async page => {
@@ -55,6 +84,7 @@ test("CSV of a result table", async t => {
     const box = page.locator(".cc-table");
     assert.match(await box.textContent(), /Wait for the read to finish, then press again\./);
     await page.clock.runFor(301);
+    assert.doesNotMatch(await box.textContent(), /Wait for the read/);
     assert.match(await box.textContent(), /Showing 15 of 230.*reach the 60 rows held/);
     assert.equal(await csv(page).innerText(), "CSV (15 of 230 rows)");
     await page.locator("th button").nth(1).click();
