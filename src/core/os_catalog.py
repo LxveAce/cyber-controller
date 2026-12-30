@@ -28,6 +28,7 @@ import requests
 from src.core import flash_core, kept_files, tool_process
 from src.core import tails as _tails
 from src.core.backends import sd_backend as sd
+from src.core.firmware import fetch
 from src.core.resources import resource_path
 
 log = logging.getLogger(__name__)
@@ -37,21 +38,8 @@ Progress = Optional[Callable[[float], None]]
 _CATALOG_PARTS = ("src", "config", "os_catalog.json")
 
 # Only these hosts may serve OS metadata and images.
-_OS_HOSTS = frozenset((
-    "tails.net", "download.tails.net", "tails.boum.org", "dl.amnesia.boum.org",
-    "cdimage.kali.org", "kali.download",
-    "archlinux.org", "www.archlinux.org", "geo.mirror.pkgbuild.com",
-    "deb.parrot.sh",
-))
-_OS_HOST_SUFFIXES = (".tails.net", ".boum.org", ".kali.org", ".archlinux.org",
-                     ".mirror.pkgbuild.com", ".parrot.sh")
-
-
 def _host_allowed(host: Optional[str]) -> bool:
-    if not host:
-        return False
-    h = host.lower().split("@")[-1].split(":")[0]
-    return h in _OS_HOSTS or any(h.endswith(s) for s in _OS_HOST_SUFFIXES)
+    return fetch.allowed(host, purpose=fetch.Purpose.OS)
 
 
 def _require_os_url(url: str) -> str:

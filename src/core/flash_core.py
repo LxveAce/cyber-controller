@@ -49,28 +49,15 @@ from enum import Enum
 from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 
 from src.core import downloads, kept_files, profile_loader, releases, tool_process
+from src.core.firmware import fetch
 from src.core.tool_process import Command, Touch, WriteMark
 
 _UA = {"User-Agent": "headless-marauder-gui"}
 
 # Require HTTPS and check the GitHub allowlist on every redirect. Asset URLs and API responses
 # could otherwise send requests to internal services or an attacker-controlled host.
-_ALLOWED_HOSTS = frozenset((
-    "api.github.com",
-    "github.com",
-    "raw.githubusercontent.com",
-    "objects.githubusercontent.com",
-))
-_ALLOWED_HOST_SUFFIX = ".githubusercontent.com"   # e.g. objects-origin.githubusercontent.com
-
-
 def _host_allowed(host: Optional[str]) -> bool:
-    """True if `host` is an exact allowlisted GitHub host or a *.githubusercontent.com host."""
-    if not host:
-        return False
-    h = host.lower()
-    h = h.split("@")[-1].split(":")[0]
-    return h in _ALLOWED_HOSTS or h.endswith(_ALLOWED_HOST_SUFFIX)
+    return fetch.allowed(host, purpose=fetch.Purpose.FIRMWARE)
 
 
 def _require_allowed_url(url: str) -> str:

@@ -41,6 +41,7 @@ import requests
 
 from src.core import downloads, flash_core, kept_files, releases, tool_process
 from src.core import host_platform as platform
+from src.core.firmware import fetch
 from src.core.storage import paths
 
 Line = Callable[[str], None]
@@ -85,20 +86,9 @@ def _one_install_at_a_time(refused):
 
     return made
 
-_ALLOWED_HOSTS = frozenset((
-    "api.github.com",
-    "github.com",
-    "raw.githubusercontent.com",
-    "objects.githubusercontent.com",
-))
-_ALLOWED_HOST_SUFFIX = ".githubusercontent.com"
-
 
 def _host_allowed(host: Optional[str]) -> bool:
-    if not host:
-        return False
-    h = host.lower().split("@")[-1].split(":")[0]
-    return h in _ALLOWED_HOSTS or h.endswith(_ALLOWED_HOST_SUFFIX)
+    return fetch.allowed(host, purpose=fetch.Purpose.ORBIC)
 
 
 def _require_allowed_url(url: str) -> str:

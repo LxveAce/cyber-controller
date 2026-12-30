@@ -26,6 +26,7 @@ from typing import Callable, Optional
 import requests
 
 from src.core.backends import sd_backend as sd
+from src.core.firmware import fetch
 
 log = logging.getLogger(__name__)
 Line = Callable[[str], None]
@@ -34,17 +35,12 @@ Line = Callable[[str], None]
 TAILS_SIGNING_KEY_FINGERPRINT = "A490D0F4D311A4153E2BB7CADBB802B258ACD84F"
 
 # Official Tails download hosts (SSRF allowlist for the best-effort metadata/image fetch).
-_TAILS_HOSTS = frozenset(("tails.net", "download.tails.net", "tails.boum.org", "dl.amnesia.boum.org"))
-_TAILS_HOST_SUFFIXES = (".tails.net", ".boum.org")
 # Machine-readable "latest stable" feed used by the Tails installer (signed JSON).
 _LATEST_FEED = "https://tails.net/install/v2/Tails/amd64/stable/latest.json"
 
 
 def _host_allowed(host: Optional[str]) -> bool:
-    if not host:
-        return False
-    h = host.lower().split("@")[-1].split(":")[0]
-    return h in _TAILS_HOSTS or any(h.endswith(s) for s in _TAILS_HOST_SUFFIXES)
+    return fetch.allowed(host, purpose=fetch.Purpose.TAILS)
 
 
 def _require_tails_url(url: str) -> str:

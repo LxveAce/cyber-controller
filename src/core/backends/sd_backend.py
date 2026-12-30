@@ -39,6 +39,7 @@ import requests
 
 from src.core import host_platform as platform
 from src.core import kept_files
+from src.core.firmware import fetch
 from src.core.storage import paths
 
 log = logging.getLogger(__name__)
@@ -50,24 +51,9 @@ _CHUNK = 1 << 20
 # SD card sanity ceiling: refuse to write to anything >= 256 GB
 _MAX_SD_BYTES = 256 * (1 << 30)
 
-_ALLOWED_HOSTS = frozenset((
-    "api.github.com",
-    "github.com",
-    "raw.githubusercontent.com",
-    "objects.githubusercontent.com",
-    "kali.download",
-))
-_ALLOWED_HOST_SUFFIXES = (".githubusercontent.com", ".kali.download")
-
 
 def _host_allowed(host: Optional[str]) -> bool:
-    """True if host is on the allowlist or matches a suffix."""
-    if not host:
-        return False
-    h = host.lower().split("@")[-1].split(":")[0]
-    if h in _ALLOWED_HOSTS:
-        return True
-    return any(h.endswith(s) for s in _ALLOWED_HOST_SUFFIXES)
+    return fetch.allowed(host, purpose=fetch.Purpose.PI)
 
 
 def _require_allowed_url(url: str) -> str:
@@ -138,10 +124,12 @@ _UA = {"User-Agent": "universal-flasher"}
 def _github_release_assets(repo: str) -> Tuple[str, List[Dict]]:
     """GET /repos/{repo}/releases/latest and return (tag, [{name, url, size}, ...])."""
     api_url = f"https://api.github.com/repos/{repo}/releases/latest"
-    _require_allowed_url(api_url)
-    resp = requests.get(api_url, headers=_UA, timeout=30)
-    resp.raise_for_status()
-    data = resp.json()
+    resp = fetch.open_url(api_url, purpose=fetch.Purpose.PI, headers=_UA, timeout=30)
+    try:
+        resp.raise_for_status()
+        data = resp.json()
+    finally:
+        resp.close()
     tag = data.get("tag_name", "latest")
     assets = []
     for a in data.get("assets", []):
