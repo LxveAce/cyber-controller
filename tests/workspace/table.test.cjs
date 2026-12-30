@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const cases = require("./list_cases.json");
-const {order, count} = require("../../src/ui/web/workspace/kit/table.js");
+const {order, count, lines} = require("../../src/ui/web/workspace/kit/table.js");
 
 const choices = ["none", "low", "medium", "high"];
 const radio = {type: "string", choices: ["wifi", "bluetooth"], words: {wifi: "Wi-Fi"}};
@@ -47,6 +47,30 @@ test("a record with a view sorts and filters by the values it shows", () => {
   const fields = [{name: "value", of: {type: "record", shown: {view: "reading"},
     fields: [{name: "code", of: {type: "string"}}]}}];
   assert.deepEqual(order(rows, fields, {sort: {name: "value"}, find: "com"}), [rows[1], rows[0]]);
+});
+
+test("copy and CSV use visible values and keep numbers numeric in CSV", () => {
+  const fields = [
+    ...columns.filter(field => !["rank", "grade"].includes(field.name)),
+    {name: "level", of: {type: "integer", shown: {label: "Level", unit: "dBm"}}},
+    {name: "run", of: {type: "run"}},
+    {name: "link", of: {type: "string", shown: {view: "url"}}},
+    {name: "info", of: {type: "record", fields: columns.filter(field => ["id", "name", "secret"].includes(field.name))}}
+  ];
+  const rows = [{id: "omit", radio: "wifi", radios: ["wifi", "other"], name: '雪, "a"\r\nb\tc', size: 0,
+    on: false, tags: [], secret: "omit", open: "omit", level: -67, run: "omit", link: "omit",
+    info: {id: "omit", name: "nested", secret: "omit"}}, {name: "=value", on: true, size: null, level: 0}];
+  assert.equal(lines(rows, fields, true), 'radio,radios,name,size (ms),on,tags,Level (dBm),info\r\n' +
+    'Wi-Fi,"Wi-Fi, other","雪, ""a""\r\nb\tc",0,No,,-67,nested\r\n' + ",,'=value,missing,Yes,,0,");
+  assert.equal(lines(rows, fields, false), 'Wi-Fi\tWi-Fi, other\t雪, "a" b c\t0 ms\tNo\t\t-67 dBm\tnested\n' +
+    "\t\t'=value\tmissing\tYes\t\t0 dBm\t");
+});
+
+test("spreadsheet prefixes are escaped on displayed text and headings before flattening", () => {
+  const fields = [{name: "word", of: {words: {plus: " +x"}, shown: {label: "\uFEFF@label", empty: "-empty"}}}];
+  const rows = ["plus", "\t=1", "\uFEFF -2", "\r\n@value", "", "0"].map(word => ({word}));
+  assert.equal(lines(rows, fields, true), "'\uFEFF@label\r\n' +x\r\n'\t=1\r\n'\uFEFF -2\r\n\"'\r\n@value\"\r\n'-empty\r\n0");
+  assert.equal(lines(rows, fields, false), "' +x\n' =1\n'\uFEFF -2\n' @value\n'-empty\n0");
 });
 
 test("measuring row actions never widens a pane during resize or tab changes", async t => {

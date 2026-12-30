@@ -3,6 +3,9 @@
 
   const visible = field => field.name !== "id" && !field.of.shown?.hidden;
   const sortable = field => visible(field) && !["offer", "run"].includes(field.of.type);
+  const exportable = field => sortable(field) && !field.of.shown?.view;
+  const numeric = field => ["integer", "number"].includes(field.of.type);
+  const labelOf = field => field.of.shown?.label || field.name;
   const blank = value => value == null || value === "" || (Array.isArray(value) && !value.length);
   function text(value, of) {
     if (typeof value === "boolean") return value ? "Yes" : "No";
@@ -48,6 +51,23 @@
     return pairs.map(pair => pair.row).concat(empty);
   }
 
+  function lines(rows, columns, csv) {
+    const fields = columns.filter(exportable);
+    function encode(value, of) {
+      if (typeof value === "number" && csv) return String(value);
+      let cell = shown(value, of);
+      if (typeof value !== "number" && /^[\s\uFEFF]*[=+@-]/u.test(cell)) cell = "'" + cell;
+      if (!csv) return cell.replace(/[\r\n\t]+/g, " ");
+      return /[",\r\n]/.test(cell) ? '"' + cell.replace(/"/g, '""') + '"' : cell;
+    }
+    const result = rows.map(row => fields.map(({name, of}) => encode(row[name], of)).join(csv ? "," : "\t"));
+    if (csv) result.unshift(fields.map(field => {
+      const unit = numeric(field) && field.of.shown?.unit;
+      return encode(labelOf(field) + (unit ? " (" + unit + ")" : ""), {});
+    }).join(","));
+    return result.join(csv ? "\r\n" : "\n");
+  }
+
   const number = new Intl.NumberFormat("en-US");
   function count({shown, found, all = found, reach}) {
     let result = "Showing " + number.format(shown) + " of " + number.format(found);
@@ -68,6 +88,10 @@
     const box = add(host, "div", null, "cc-table");
     box.dataset.path = path;
     const line = add(box, "div", null, "ct-line");
+    const csv = add(line, "button");
+    csv.type = "button";
+    const firstField = columns.find(exportable);
+    const views = columns.filter(field => sortable(field) && field.of.shown?.view).length;
     const label = add(line, "label");
     const prompt = add(label, "span");
     add(prompt, "span", "Filter ", "ct-prefix");
@@ -75,10 +99,13 @@
     const filter = add(label, "input");
     filter.type = "search";
     const total = add(line, "span");
-    const message = add(box, "div");
+    const notices = add(box, "div", null, "ct-status");
+    const message = add(notices, "span");
     message.dataset.message = "";
     const status = add(message, "span"), mirror = add(message, "span");
     status.setAttribute("role", "status");
+    const feedback = add(notices, "span");
+    feedback.setAttribute("aria-live", "polite");
     const empty = add(box, "p", "", "ws-empty"), port = add(box, "div", null, "ct-scroll");
     const grid = add(port, "table");
     grid.setAttribute("role", "grid");
@@ -92,18 +119,51 @@
     const state = () => !sort && !filter.value.trim() ? null :
       {sort: sort?.name ?? null, down: !!sort?.down, find: filter.value};
     const tell = (words, tone) => {
+      feedback.textContent = "";
       mirror.textContent = "";
       message.className = tone ? "ws-" + tone : "";
       status.textContent = words;
     };
     const actions = columns.filter(field => field.of.type === "offer");
     const bound = bind?.({box, body, fields, actions, path, message, tell, activity});
-    const numeric = field => ["integer", "number"].includes(field.of.type);
+    function output() {
+      if (grid.hasAttribute("aria-busy")) {
+        feedback.textContent = "Wait for the read to finish, then press again.";
+        return;
+      }
+      if (filter.getAttribute("aria-invalid") === "true") {
+        feedback.textContent = "Shorten the filter first.";
+        return;
+      }
+      return lines(displayed.filter(entry => !entry.gone).map(entry => entry.row), fields, true);
+    }
+    function report(words) {
+      if (box.closest("[data-stale]")) words += " These rows are from before the last change.";
+      feedback.textContent = words;
+    }
+    csv.onclick = () => {
+      const text = output();
+      if (text == null) return;
+      const name = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-/, "").slice(0, 60).replace(/-$/, "");
+      const link = doc.createElement("a");
+      link.download = (name || "table") + ".csv";
+      let url;
+      try {
+        url = win.URL.createObjectURL(new win.Blob([text], {type: "text/csv;charset=utf-8"}));
+        link.href = url;
+        link.click();
+        report("Requested " + link.download + "." + (views ? " Omitted " + views + " view column" + (views === 1 ? "." : "s.") : ""));
+      } catch {
+        feedback.textContent = "Could not request the CSV download. Try again.";
+      } finally {
+        if (url) win.setTimeout(() => win.URL.revokeObjectURL(url), 1000);
+      }
+    };
     const layout = fields.map(field => ({field, th: add(head, "th"), col: add(group, "col")}));
     for (const {field, th} of layout) {
       th.scope = "col";
       if (numeric(field)) th.className = "ct-number";
-      th.title = field.of.shown?.label || field.name;
+      th.title = labelOf(field);
       if (!sortable(field)) { th.textContent = th.title; continue; }
       const button = add(th, "button", th.title);
       button.type = "button";
@@ -133,7 +193,7 @@
       });
       const index = layout.findIndex(entry => entry.field === offers[0]);
       const {th, col} = layout[index];
-      th.textContent = th.title = available.map(field => field.of.shown?.label || field.name).join(" · ");
+      th.textContent = th.title = available.map(labelOf).join(" · ");
       if (!available.length && th.parentNode) {
         for (const tr of drawn.values()) { release(tr.cells[index]); tr.deleteCell(index); }
         th.remove(); col.remove();
@@ -328,6 +388,10 @@
       const selected = ordered.find(entry => entry.choice?.current)?.id;
       held = changed || (hold && selected !== current);
       const found = (data.failed ? data.all : null) ?? data.found;
+      csv.hidden = !data.rows.length;
+      csv.disabled = !ordered.length || !firstField;
+      const partial = data.rows.length < found ? " of " + number.format(found) : "";
+      csv.textContent = "CSV (" + number.format(ordered.length) + partial + " rows)";
       const reach = (data.failed || (!ask && state())) && data.rows.length < found ? data.rows.length : null;
       total.textContent = count({...data, found, shown: ordered.length, reach}) + (changed ? " · order held" : "");
       grid.setAttribute("aria-rowcount", displayed.length + 1);
@@ -471,6 +535,7 @@
     observer.observe(label);
     return {state, tell, live: bound?.live, update(next) {
       const changed = data && data.part !== next.part;
+      feedback.textContent = "";
       if (data?.failed) tell("");
       data = {...next, found: next.found ?? next.rows.length};
       fit(next.rows);
@@ -491,7 +556,7 @@
     }};
   }
 
-  const api = Object.freeze({order, count, mount});
+  const api = Object.freeze({order, count, lines, mount});
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.CCTable = api;
 })(globalThis);
