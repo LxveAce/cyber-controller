@@ -166,7 +166,8 @@ WorkspaceRoutes.registerExtension("os-images", "wire-disks", (root, context) => 
         add(catalog, "p", [entry.name, entry.version || "Version unknown", entry.type,
           entry.has_hash ? "Hash available" : "No pinned hash", "Signature " + entry.signature].join(" · "));
       }
-      add(catalog, "p", "SD profiles · " + result.profiles.map(item => item.name).join(", "));
+      const profiles = result.profiles.map(item => item.danger ? item.name + " · " + item.danger : item.name);
+      add(catalog, "p", "SD profiles · " + profiles.join(", "));
       notice.textContent = images.length ? "Choose an image to inspect its partitions." :
         "No local images found. Add a regular image file to the folder and refresh the list.";
       if (previousTarget && !target.value) notice.textContent = "Drive snapshot changed. Choose again.";

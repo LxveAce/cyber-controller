@@ -8,8 +8,7 @@ from dataclasses import asdict
 
 from flask import abort, current_app, session
 
-from src.core import kept_files, local_paths, os_catalog
-from src.core.backends import sd_backend
+from src.core import flash_badges, kept_files, local_paths, os_catalog
 from src.core.storage import paths
 from src.core.toolkit import disk_layout
 from src.ui.web.os_api import _PREPARATION_ERRORS, _image_details
@@ -84,13 +83,15 @@ def _choices(call):
     work = current_app.extensions["cc_os_work"]
     with work._lock:
         ids = [key for key, job in work._jobs.items() if job.owner == session["csrf"]]
+    sd_profiles = {name: path for name, path in current_app.extensions["cc_flash_profiles"].items()
+                   if path.stem in {"pwnagotchi", "raspyjack"}}
     return dict(result,
                 images=[image for _, image in _images(call)],
                 targets=_targets(call), work=ids,
                 catalog=[dict(_image_details(entry), name=entry.name, type=entry.image_type)
                          for entry in os_catalog.load_catalog()],
-                profiles=[dict(id=key, name=name) for key, name in sd_backend.list_pi_profiles()
-                          if key in {"pwnagotchi", "raspyjack"}])
+                profiles=[dict(id=row.id, name=row.name, danger=row.danger)
+                          for row in flash_badges.rows(paths=sd_profiles)])
 
 
 def _inspect(call):
