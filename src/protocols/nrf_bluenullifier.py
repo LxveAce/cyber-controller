@@ -24,7 +24,8 @@ The flash profile lives in ``src/config/profiles/nrf_bluenullifier2.json``.
 
 from __future__ import annotations
 
-from src.protocols.base import BaseProtocol, CommandInfo, ParsedEvent
+from src.protocols.base import BaseProtocol, CommandInfo
+from src.protocols.events import _LINE, Event, LineKind, TextLine
 
 
 class NrfBlueNullifier2Protocol(BaseProtocol):
@@ -37,12 +38,15 @@ class NrfBlueNullifier2Protocol(BaseProtocol):
     def protocol_name(self) -> str:
         return "nrf-bluenullifier2"
 
-    def parse_line(self, line: str) -> ParsedEvent | None:
-        line = line.strip()
-        if not line:
+    def parse_line(self, line: str) -> Event | None:
+        text = line.strip()
+        if not text:
             return None
         # The firmware has no serial output. Treat boot messages as information only.
-        return ParsedEvent(event_type="info", data={"message": line}, raw=line)
+        # The reader may have cut a line past the bound, so the record is given all of it and
+        # refuses it.
+        return TextLine.of("nrf_bluenullifier", text=text if len(line) <= _LINE else str(line),
+                           kind=LineKind.INFO)
 
     def get_commands(self) -> list[CommandInfo]:
         return []
