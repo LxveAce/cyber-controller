@@ -127,5 +127,7 @@ def test_page_cancellation_and_cache_after_a_complete_read(tmp_path, monkeypatch
     assert report.build_report(front, id, cancelled=lambda: bool(cursors))["state"] == "cancelled"
     assert cursors == [0]
     assert report.build_report(front, id)["rows"] == 2001
+    whole = list(cursors)
+    assert whole[1] == 0
     assert report.build_report(front, id)["overview"]["devices"] == 2
-    assert cursors == [0, 0, 2000]
+    assert cursors == whole

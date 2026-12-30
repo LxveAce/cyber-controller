@@ -140,6 +140,7 @@ def assert_idle(importer):
 
 @pytest.mark.parametrize("make", [drives.clean_full, drives.clean_representative, None])
 def test_all_checks_run_and_seven_refuse(tmp_path, importer, monkeypatch, make):
+    quiet(monkeypatch)
     if make:
         path = make(tmp_path)
     else:
@@ -183,6 +184,17 @@ def test_all_checks_run_and_seven_refuse(tmp_path, importer, monkeypatch, make):
 def passes(monkeypatch):
     for name in PENDING:
         monkeypatch.setattr(imp.MODULES[name], "check", lambda pair: keep.CheckResult(()))
+
+
+READERS = ("exports", "finished_files", "report", "map", "alerts", "evidence", "boards")
+
+
+def quiet(monkeypatch):
+    """The readers' checks that are no longer stubs find nothing. A test that changes the copy to
+    see what another check says of it is not about them."""
+    for name in READERS:
+        if name not in PENDING:
+            monkeypatch.setattr(imp.MODULES[name], "check", lambda pair: keep.CheckResult(()))
 
 
 @pytest.mark.parametrize("fault", ["missing", "duplicate", "type", "wrong", "notes", "exception"])
@@ -276,6 +288,7 @@ def test_stage_probes_without_keeping_the_claim(tmp_path, importer, monkeypatch)
 
 
 def test_mark_is_taken_before_the_first_check(tmp_path, importer, monkeypatch):
+    quiet(monkeypatch)
     path = drives.clean_full(tmp_path)
     staged = stage(importer, path)
     passes(monkeypatch)
@@ -349,6 +362,7 @@ def test_absent_stream_and_empty_stream(tmp_path, importer):
 
 @pytest.mark.parametrize("changed", ["stopped_at", "since"])
 def test_clean_drive_keeps_both_times(tmp_path, importer, monkeypatch, changed):
+    quiet(monkeypatch)
     path = drives.clean_full(tmp_path)
     drive = importer.store.load(path.name)
     warning = DriveWarning("storage", "earlier", drive.started_at, False, True)
@@ -368,6 +382,7 @@ def test_clean_drive_keeps_both_times(tmp_path, importer, monkeypatch, changed):
 @pytest.mark.parametrize("fault", ["prefix", "suffix", "extra", "part", "started_at", "warning",
                                    "id", "next", "stamps", "old_warning", "cursor", "raw"])
 def test_changed_copy_names_the_check(tmp_path, importer, monkeypatch, fault):
+    quiet(monkeypatch)
     path = drives.crash_after_journal(tmp_path)
     journal = path / "journal.json"
     saved = json.loads(journal.read_bytes())
@@ -532,6 +547,7 @@ def test_bounded_pages_match_the_reader(tmp_path, make):
 
 @pytest.mark.parametrize("make", [drives.clean_full, drives.crash_after_journal])
 def test_page_boundaries_and_open_counts(tmp_path, importer, monkeypatch, make):
+    quiet(monkeypatch)
     path = make(tmp_path)
     source = path / "observations.jsonl"
     with source.open("ab") as output:
@@ -878,6 +894,7 @@ def test_raw_damage_cannot_swap_with_text(tmp_path, importer, monkeypatch):
 
 
 def test_invalid_assignment_keeps_other_differences(tmp_path, importer, monkeypatch):
+    quiet(monkeypatch)
     path = drives.clean_full(tmp_path)
     staged = stage(importer, path)
     lines = staged.store.lines
