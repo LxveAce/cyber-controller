@@ -358,7 +358,7 @@ GET	/api/work/boards	workspace.boards	signed in		by role	asked in the view: a do
 GET	/api/work/commands	workspace.commands	signed in		by role	asked in the view: a document with a private file or map reference, otherwise words the answer					
 GET	/api/work/describe	workspace.work_describe	signed in		by role	asked in the view: a document with a private file or map reference, otherwise words the answer					
 GET	/api/work/development	workspace.development	signed in		by role						
-POST	/api/work/invoke	workspace.invoke	signed in	header	by role	asked in the view: a command only the local operator has		asked in the view: every command but a stop	scans		
+POST	/api/work/invoke	workspace.invoke	signed in	header	by role	asked in the view: a command only the local operator has		asked in the view: every command but a stop	scans, macros		
 GET	/api/work/maps/assets/<path:name>	workspace.map_asset	signed in		by role						
 POST	/api/work/maps/close	workspace.close_map	signed in	header	by role						
 POST	/api/work/maps/interactive	workspace.interactive	signed in	header	by role	asked in the view: with a live grant, after the limiter and its fields		asked in the view: after its headers			
