@@ -56,14 +56,15 @@ test("the older view opens the requested tab or explains what is missing", async
   const original = await depth.getAttribute("data-depth");
   try {
     await setMode("pro");
-    for (const [key, view, closed] of [
+    for (const [key, view, closed, from = "/"] of [
       ["hunt-targets", "hunt", "#subpanel-hunt-ble"],
       ["xcomm-pool", "device", "#view-hunt"],
-      ["scanners-plan", "scanners", "#subpanel-scanners-boards"],
+      // "/" sends this tab to the workspace's own Survey page.
+      ["scanners-plan", "scanners", "#subpanel-scanners-boards", "/reform?workspace=legacy"],
       ["xcomm-rules", "device", "#subpanel-xcomm-pool"]
     ]) {
       await t.test(key + " opens in Pro", async () => {
-        await page.goto("/#subtab-" + key);
+        await page.goto(from + "#subtab-" + key);
         await page.waitForURL("**/reform?workspace=legacy#*");
         assert.ok(await page.locator("#subpanel-" + key).isVisible(), key + " panel is hidden");
         assert.ok(await page.locator("#view-" + view).isVisible());
