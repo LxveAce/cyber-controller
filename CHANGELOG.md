@@ -8,7 +8,8 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - On Windows, Devices > LoRa can list a USB LoRa radio and listen on it, given PyUSB, the libusb 1.0 library and the WinUSB driver. Setup installs only PyUSB. When a library is missing, the page says which. A radio is shown by name only when Windows gives one that clearly belongs to it.
 - Desktop Library can map a local WiGLE CSV or KML without saving a recording. Review WiGLE exports before saving a copy.
 - Reset settings in Preferences keeps upload keys, scanner boards, receiver corrections, LoRa names and the RuView connection. Check what changes before confirming, including encryption for new macros.
-- Macros opens the existing recorder in Operate. The unavailable Start Macro shortcut is gone.
+- Operate, Macros in the workspace now lists your saved macros, opens one or a file in an editor, and saves, copies or deletes it after a review. Save as new keeps a macro only in the store its review named, or saves nothing and says so. An edit made while a save is under way is not dropped without asking.
+- Record, check, play and stop macros in the workspace. Each step shows its class on the chosen board before anything is sent, and a macro that changes or endangers a board asks first. History keeps the last twenty runs until the app closes, with how each ended and which steps were not sent. The unavailable Start Macro shortcut is gone.
 
 - Name a board backup in Firmware Jobs. Files, Restore and `--list-backups` show the label. The activity log records the SHA-256 of labeled backups on restore and deletion.
 
@@ -85,6 +86,9 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - In Reports > Incidents, open an incident log from this computer, filter it by line, and save the whole report, the matching rows or selected case references.
 - In Scan > Sensing, see the room readings, rejected samples and RuView measurements together, manage profiles, calibration and recordings, and look over local history.
 - In Reports > Diagnostics, the local preview shows each feed reader's mailbox use, dropped records, omitted lines and slowest completed call.
+- From a source checkout, `python -m src.core.firmware.images <folder>` checks the ESP firmware files in a folder offline. It reports damaged images and does not take a missing hash for a wrong one.
+- The app keeps one bounded live table of the access points, clients and Bluetooth devices its boards hear, and which boards heard each. Pages do not show it yet.
+- The flash preview, which no page shows yet, plans a UF2 copy when no board on a port answers. A file that is one board's own names that board. A build whose name says two chips is offered to no board.
 
 ### Changed
 
@@ -284,6 +288,8 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - In local-only mode, operators can use Tools > Settings > Updates > Check now for the same confirmed release check as the Updates page.
 - Flashing checks the exact filename and any folder the build specifies in a release archive. It stops if a required file is missing or a requested filename appears more than once, even with different capitalization.
 - STOP ALL now interrupts a Drive that is still starting, stops its inputs and keeps what it recorded. A pending request to start a Drive or LoRa Listen no longer starts it after STOP ALL. Stop listening responds even while a Drive is starting.
+- STOP ALL now also holds back a scanner run, partner session, aircraft reception or recording, packet capture, passive board input or hunt whose request was still arriving, and says so. Identify, Set light, Make hub, Pair, Admit and Check board are not written after a stop and read as not sent. STOP ALL no longer waits for the scanner hub to save or a packet capture to look up an account.
+- ESP32-DIV: a network or Bluetooth name that looks like a result line or the board's banner no longer changes what is listed, and a very long line no longer stalls the board's output.
 
 ### Removed
 
