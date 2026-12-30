@@ -1356,7 +1356,9 @@ def _check_kept_member(record: downloads.Record, zip_path: str, member: str,
                 "Check the file name and folder in the profile.")
         return
     if not os.path.isfile(zip_path):
-        raise downloads.NotKept(archive)
+        raise UnverifiedMember(
+            f"Nothing was written. The app needs {archive} to verify the saved copy of {want}. "
+            "Flash again when GitHub is available.")
     with _on_this_computer(downloads.shown(archive)):
         if checked_zip is None:
             checked_zip = _sha256_file(zip_path)

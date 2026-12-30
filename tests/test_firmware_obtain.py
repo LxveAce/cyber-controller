@@ -535,7 +535,10 @@ def test_a_replacement_zip_cannot_prove_the_folder_of_a_kept_member(member, work
 def test_offline_reuse_of_an_old_record_needs_the_zip(member, work, tmp_path, github):
     keep_without_member_name(member, github.files[ZIP])
     Path(downloads.folder(), "fw.zip").rename(tmp_path / "elsewhere.zip")
-    refused(obtain(work, member, network=False), "not kept")
+    result = obtain(work, member, network=False)
+    refused(result, "not the file")
+    assert result.reason == ("Nothing was written. The app needs fw.zip to verify the saved "
+                             "copy of app.uf2. Flash again when GitHub is available.")
     assert not github.asked and not list(work.iterdir())
 
 

@@ -603,6 +603,34 @@ def test_an_optional_part_whose_kept_copy_changed_writes_nothing(monkeypatch):
     assert esptool.handed == []
 
 
+@pytest.mark.parametrize("has_zip", [True, False], ids=["original zip", "missing zip"])
+def test_an_optional_file_with_an_old_record_needs_its_archive(monkeypatch, tmp_path, has_zip):
+    rnode_was_flashed_once(monkeypatch)
+    folder = Path(downloads.folder())
+    console = folder / "rnode_firmware_t3s3_console_image.bin"
+    record = downloads.record_of(str(console))
+    downloads._write_record(str(console), record._replace(unique_member=""))
+    if not has_zip:
+        for name in (RNODE_ZIP, RNODE_ZIP + ".meta"):
+            (folder / name).rename(tmp_path / name)
+    a_new_run(monkeypatch)
+    github = serve(monkeypatch, {RNODE_API: OFFLINE})
+    esptool = Esptool(monkeypatch)
+
+    outcome, said = flash_rnode(monkeypatch)
+
+    assert (outcome.ok, outcome.wrote) == (has_zip, has_zip)
+    assert github.asked == [RNODE_API]
+    assert not any("console_image.bin" in line and "skipping" in line for line in said)
+    if has_zip:
+        assert esptool.handed == [written_rnode("1.86")]
+    else:
+        assert not esptool.handed
+        assert outcome.message == (
+            f"Nothing was written. The app needs {RNODE_ZIP} to verify the saved copy of "
+            "console_image.bin. Flash again when GitHub is available.")
+
+
 def test_a_kept_copy_whose_write_failed_does_not_say_it_was_flashed(monkeypatch):
     rnode_was_flashed_once(monkeypatch)
     serve(monkeypatch, {RNODE_API: OFFLINE})
