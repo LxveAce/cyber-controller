@@ -114,7 +114,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - On Linux and macOS, the app now locks a serial port while it uses it, and says so when another program holds the port. A mission sends only on the connections it opened and checked.
 - The full MIT license notices for the bundled Socket.IO client and SecLists wordlists now come with the app.
 - Targets shows Flock camera addresses in capitals. Saved camera addresses keep their spelling.
-- OS page: preparing the same version of an OS image again while the app stays open reuses the copy already downloaded. That copy gets the same signature or checksum check as a new download, and its SHA-256 is compared again before the drive is written. If the check fails, the next try downloads it again. Downloaded images now stay on this computer, and the app has no list or delete for them yet.
+- While the app stays open, the OS page reuses a downloaded image when its version and download address match. It checks the copy just as it would a new download. If a signature or checksum check fails during preparation, the next try downloads the image again. The app checks the image’s SHA-256 again before writing to the drive. Downloaded images stay on this computer, and the app has no way to list or delete them yet.
 
 ### Fixed
 
@@ -283,7 +283,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - A LxveOS arm line carrying a stray answer field no longer raises an error or fills the log.
 - In local-only mode, operators can use Tools > Settings > Updates > Check now for the same confirmed release check as the Updates page.
 - Flashing checks the exact filename and any folder the build specifies in a release archive. It stops if a required file is missing or a requested filename appears more than once, even with different capitalization.
-- STOP ALL now catches a Drive that is still starting: it opens no further input, and what it had recorded is kept. A Drive or LoRa Listen asked for before STOP ALL no longer starts after it. Stop listening answers while a Drive is starting.
+- STOP ALL now interrupts a Drive that is still starting, stops its inputs and keeps what it recorded. A pending request to start a Drive or LoRa Listen no longer starts it after STOP ALL. Stop listening responds even while a Drive is starting.
 
 ### Removed
 
