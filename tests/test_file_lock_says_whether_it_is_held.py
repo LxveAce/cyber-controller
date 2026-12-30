@@ -206,6 +206,25 @@ def test_a_lock_file_that_may_only_be_read_gets_its_folder_repaired(
     is_repaired(only_to_be_read, saved)
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="NTFS permissions are Windows-only")
+@pytest.mark.parametrize("lock", [advisory_lock, required_lock])
+def test_the_first_lock_removes_extra_grants_inherited_by_the_file(
+        tmp_path, only_to_be_read, lock):
+    path = only_to_be_read
+    subprocess.run([
+        win_acl._icacls_program(), str(path.parent),
+        "/grant:r", "*S-1-5-18:(OI)(CI)F",
+        "/grant:r", "*S-1-5-32-544:(OI)(CI)F",
+        "/grant:r", "*S-1-3-4:(OI)(CI)F",
+    ], check=True, capture_output=True)
+    saved = tmp_path / "rules.txt"
+    assert {"S-1-5-32-544", "S-1-3-4"} <= win_rights.allowed(win_rights.access_list(path, saved))
+
+    with lock(path) as held:
+        assert held is not False
+    is_repaired(path, saved)
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="only Windows tells a hold from a permission")
 @pytest.mark.parametrize("lock", [advisory_lock, required_lock])
 def test_a_refusal_to_write_gets_the_folder_repaired_whatever_the_account(
