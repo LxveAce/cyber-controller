@@ -129,19 +129,27 @@ test("a name that is there is marked and nothing is asked", async t => {
   assert.deepEqual(view.errors, []);
 });
 
-test("a viewer reads the rules and can still turn them all off", async t => {
+test("a viewer can turn off one rule or all of them, and nothing else", async t => {
   const {view, page, at} = await ready(t);
-  await fill(at, "names", "scanap");
-  await at.add.click();
-  await at.confirm.click();
-  await at.row("names").waitFor();
+  for (const name of ["names", "others"]) {
+    await fill(at, name, "scanap");
+    await at.add.click();
+    await at.confirm.click();
+    await at.row(name).waitFor();
+  }
   await view.tell("viewer");
   await page.goto(view.origin + config.path);
   await at.row("names").waitFor();
-  assert.equal(await at.table.getByRole("button", {name: /Enable|Disable|Remove/}).count(), 0);
+  assert.equal(await at.table.getByRole("button", {name: /Enable|Remove/}).count(), 0);
+  assert.equal(await at.table.getByRole("button", {name: "Disable", exact: true}).count(), 2);
   assert.equal(await at.add.count(), 0);
   await shot(page, "viewer");
-  await at.button("Turn all off").click();
+  await at.row("names").getByRole("button", {name: "Disable", exact: true}).tap();
+  await at.says("“names” is off.").waitFor();
+  await at.row("names").getByRole("gridcell", {name: "Off", exact: true}).waitFor();
+  assert.equal(await at.table.getByRole("button", {name: "Disable", exact: true}).count(), 1);
+  assert.equal(await at.dialog.count(), 0);
+  await at.button("Turn all off").tap();
   await at.says("1 rule turned off.").waitFor();
   assert.deepEqual(await view.tell("see"), []);
   assert.deepEqual(view.errors, []);

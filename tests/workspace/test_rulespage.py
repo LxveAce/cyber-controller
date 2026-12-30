@@ -1,6 +1,6 @@
 """Operate > Rules lists, adds, enables, disables and removes the auto-routing rules."""
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from unittest.mock import patch
 
 import pytest
@@ -104,12 +104,14 @@ def test_the_list_masks_a_password_and_shows_the_wait(rig):
         assert other.boot["role"] == "viewer"
         (seen,) = other.send("rules.list").result["rules"]
         assert seen["sends"] == row["sends"]
-        assert seen["enable"] is seen["disable"] is seen["remove"] is None
+        assert seen["enable"] is seen["remove"] is None
         for name in ("rules.enable", "rules.remove"):
             assert other.send(name, rule=row["id"]).status == 403
         assert add(other, "scanap", name="s").status == 403
-    (rule,) = router(rig).list_rules()
-    assert rule.enabled
+        (rule,) = router(rig).list_rules()
+        assert rule.enabled
+        assert other.send(seen["disable"]).result == {"says": "“r” is off."}
+        assert not rule.enabled and rows(other)["r"]["disable"] is None
 
 
 def test_a_rule_for_a_port_with_no_board_says_so(rig):
@@ -392,6 +394,16 @@ def test_a_send_that_raised_may_have_gone(rig):
     assert rows(page)["r"]["last"].startswith("May have been sent. 20")
 
 
+def test_last_is_the_newest_of_a_rules_records(rig):
+    page = desk(rig)
+    older_add(rig, "scanap")
+    raised = patch.object(rig.conns["COM7"], "write", side_effect=OSError("raised"))
+    for number, words in enumerate(("Sent. ", "May have been sent. ", "Sent. ")):
+        with raised if words.startswith("May") else nullcontext():
+            rig.see(mac=f"AA:BB:CC:DD:EE:0{number}")
+        assert rows(page)["r"]["last"].startswith(words)
+
+
 def test_with_the_gate_shut_enable_is_refused_and_disable_goes(rig):
     page = desk(rig)
     older_add(rig, "scanap")
@@ -410,8 +422,13 @@ def test_with_the_gate_shut_enable_is_refused_and_disable_goes(rig):
         refused = page.send(listed["s"]["enable"])
         assert (refused.state, refused.reason) == ("refused", shut.says())
     with patch.object(gate_api, "shut", lambda: shut):
+        page = desk(rig)
+        assert page.boot["role"] == "viewer"
         assert page.send(listed["s"]["enable"]).status == 403
-        assert page.send(listed["r"]["disable"]).state == "done"
+        shown = rows(page)
+        assert shown["s"]["enable"] is shown["s"]["disable"] is shown["s"]["remove"] is None
+        assert shown["r"]["enable"] is shown["r"]["remove"] is None
+        assert page.send(shown["r"]["disable"]).result == {"says": "“r” is off."}
     assert not any(rule.enabled for rule in router(rig).list_rules())
 
 

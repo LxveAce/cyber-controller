@@ -229,7 +229,7 @@ def list_rules(call, request: Empty) -> Reply[Listed]:
             f"{_reads(read)}. {HELD}" if state == "Held" else _reads(read),
             _matches(rule), rule.cooldown, last.get(_name(rule), ""),
             enable.offer(rule=key, grade=_grade(read)) if acts and not rule.enabled else None,
-            disable.offer(rule=key) if acts and rule.enabled else None,
+            disable.offer(rule=key) if rule.enabled else None,
             remove.offer(rule=key) if acts else None))
     on = sum(rule.enabled for rule in found)
     return Reply(Listed(f"{_count(len(found))}, {on} on. {NOT_KEPT} {RECORDS}", rows),
