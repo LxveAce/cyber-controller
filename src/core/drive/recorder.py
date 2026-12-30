@@ -14,6 +14,7 @@ from dataclasses import dataclass, field, replace
 from hashlib import sha256
 from itertools import islice
 from threading import Event, Lock, Thread
+from typing import TYPE_CHECKING, Literal
 from uuid import uuid4
 
 from src.core.alerts.evidence_log import EvidenceLog
@@ -21,15 +22,19 @@ from src.core.alerts.notices import tell
 from src.core.field import files, streams
 from src.core.field.aircraft import Aircraft
 from src.core.field.alert import Alert
-from src.core.field.codec import Page, integer
+from src.core.field.codec import Page, Record, integer
 from src.core.field.drive import DrivePart, DriveSession, DriveWarning
 from src.core.field.geo import TrackPoint, freshness, placement_accuracy
 from src.core.field.mesh import MeshPacket, MeshPeer
 from src.core.field.observation import Observation
 from src.core.field.security import keep_label
 from src.core.field.source import FileKind
+from src.core.field.survey_rows import Batch, Choice, Flushed, PartWrite
 
 from .store import SessionStore
+
+if TYPE_CHECKING:
+    from src.core.field.surveydb import Survey
 
 
 class IgnoreList:
@@ -160,6 +165,8 @@ class _Part:
         self.rows = []
         self.size = 0
         self.samples = 0
+        self._rows_given = 0
+        self.given = {}  # what each choice was when it was last given
 
     def add(self, obs) -> bool:
         """Whether the sighting can be a line. One that cannot takes no place here, since every
@@ -198,6 +205,27 @@ class _Part:
         rows.extend(sorted(selected, key=lambda obs: (obs.heard_at, obs.seq)))
         return [dict(obs.to_json(), seq=i) for i, obs in enumerate(rows, offset + 1)]
 
+    def changes(self, closes: Literal["complete"] | None) -> PartWrite:
+        """What the part gained and gave up since the last call."""
+        standing, kept = {}, []
+        for (kind, key), point in self.points.items():
+            # A slot is a role, which a choice keeps when the other one settles.
+            chosen = (point.pending_high, point.pending_low) if self.full else point.selected()
+            for slot, obs in enumerate(chosen):
+                if obs is None:
+                    continue
+                # The original name identifies a Bluetooth sighting without an address or label.
+                name = point.last.name if obs.address or obs.label else obs.name
+                place, now = (f"{kind}:{key}", slot), (obs.seq, name, point.last.auth)
+                standing[place] = now
+                if self.given.get(place) != now:
+                    record = replace(obs, name=name, auth=point.last.auth)
+                    kept.append(Choice(*place, record, None if record == obs else obs))
+        gone = [place for place in self.given if place not in standing]
+        rows = self.rows[self._rows_given:]
+        self._rows_given, self.given = len(self.rows), standing
+        return PartWrite(self.index, rows, kept, gone, closes, created_at=self.created)
+
 
 _WRITE_ERROR = "Cannot save the recording."
 _UNREAD_SUFFIX = " could not be read. The rest are in use."
@@ -218,6 +246,9 @@ _KINDS = {_WRITE_ERROR: "save_failed", _BATTERY_ERROR: "battery_failed",
 _SAFE_MESSAGES = {*_KINDS, _BACKUP, _INCOMPLETE, _FULL, _LOST, _LOW, _INTERRUPTED}
 _SAVED_COUNT = re.compile(r"[0-9]{1,12} (?:saved rows?" + re.escape(_UNREAD_SUFFIX)
                           + r"|extra snapshot (?:row is|rows are)" + re.escape(_EXTRA_SUFFIX) + ")")
+_INTERRUPTED_AFTER = re.compile(
+    r"Recording interrupted\. The last save was at \d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC\."
+    r" Anything heard after that is missing\.", re.ASCII)
 
 
 def _journal_streams() -> tuple[streams.Stream, ...]:
@@ -466,6 +497,45 @@ def _snapshot(limit):
     return files.BoundedTable(limit, lambda row: (row["last_seen"],))
 
 
+class _Changes:
+    """What a bounded table gained and gave up since the database was last sent its rows."""
+
+    def __init__(self, table):
+        self._table = table
+        self._retired = 0
+        self._rows = {}
+        self._gone = []
+        self.stored = set()
+
+    def put(self, key, record):
+        if self._table.get(key) is None:
+            # One that retired and returned goes last, as it does in the table.
+            self._rows.pop(key, None)
+            if key in self.stored:
+                self._gone.append(key)
+        self._rows[key] = record
+
+    def take(self) -> tuple[list, list]:
+        rows, gone = self._rows, self._gone
+        if self._table.retired != self._retired:
+            self._retired = self._table.retired
+            gone += [key for key in self.stored if self._table.get(key) is None]
+            rows = {key: row for key, row in rows.items() if self._table.get(key) is not None}
+        self.stored = self.stored.difference(gone).union(rows)
+        self._rows, self._gone = {}, []
+        return list(rows.values()), gone
+
+
+class _NoEvidence:
+    """Counts alert evidence as not saved, since the database has no place for it yet."""
+
+    saved = errors = dropped = 0
+
+    def append(self, alert: Alert) -> bool:
+        self.dropped += 1
+        return False
+
+
 @dataclass(frozen=True)
 class _Occurrence:
     warning: DriveWarning
@@ -484,7 +554,18 @@ class DriveRecorder:
             return cls._active.get((store, session_id))
 
     def __init__(self, store: SessionStore, session: DriveSession, position, prefs, health,
-                 *, damaged=0, held: bool = False, notices=None):
+                 *, damaged=0, held: bool = False, notices=None, survey: Survey | None = None):
+        if survey is not None:
+            if survey.opened.read_only:
+                raise OSError(survey.opened.read_only)
+            if prefs.get("row_policy", session.row_policy) != session.row_policy:
+                raise ValueError("This drive keeps its row policy.")
+            if type(self) is not DriveRecorder:
+                raise ValueError("This recorder keeps totals that only a drive folder holds.")
+            self.evidence = _NoEvidence()
+        else:
+            self.evidence = EvidenceLog(store.folder(session.id) / f"{streams.EVIDENCE.name}.jsonl")
+        self.survey = survey
         self._notices = notices
         if session.origin == "import" or session.state == "discarded":
             raise ValueError("session cannot be recorded")
@@ -529,8 +610,12 @@ class DriveRecorder:
         self._offset = self._stored
         self._battery_due = False
         self._batch = None
+        self._closed_rows = self._stored
+        self._fault = None
         extra = 0
-        if session.state != "waiting" or session.parts:
+        if survey is not None:
+            damaged += self._restore(session.id)
+        elif session.state != "waiting" or session.parts:
             for entry in _journal_streams():
                 stream = entry.name
                 cursor = 0
@@ -569,7 +654,7 @@ class DriveRecorder:
             text = f"{extra} extra snapshot {rows}{_EXTRA_SUFFIX}"
             self._warn("storage", text, lasting=True)
             warnings = (*warnings, self._warnings[text].warning)
-        if not held and store.kept_snapshots(session.id):
+        if not held and survey is None and store.kept_snapshots(session.id):
             if backup is None:
                 self._warn("storage", _BACKUP, lasting=True)
             else:
@@ -581,8 +666,7 @@ class DriveRecorder:
                                warnings=warnings, counts=counts)
         self._held = held
         if not held:
-            store.save(self.session)
-        self.evidence = EvidenceLog(store.folder(session.id) / f"{streams.EVIDENCE.name}.jsonl")
+            self._begin(held=False)
         with self._active_lock:
             self._active[store, session.id] = self
         try:
@@ -590,6 +674,30 @@ class DriveRecorder:
         except BaseException:
             self._unregister()
             raise
+
+    def _restore(self, id) -> int:
+        """Take up the drive's tables. Gives how many of their rows could not be read."""
+        damaged = 0
+
+        def readable(entry):
+            nonlocal damaged
+            for row in self.survey.rows(id, entry):
+                try:
+                    yield row, entry.record and entry.record.from_json(row)
+                except (ValueError, RecursionError):
+                    damaged += 1
+
+        latest = next(entry for entry in streams.declared()
+                      if isinstance(entry, streams.Table) and entry.of is streams.ALERTS)
+        self._alert_versions.update(
+            (alert.id, (alert.count, alert.last_seen)) for _, alert in readable(latest))
+        self._changes = {name: _Changes(table) for name, table in self._snapshots.items()}
+        for name, entry in streams.snapshots().items():
+            for row, _ in islice(readable(entry), _SNAPSHOT_LIMIT):
+                key = entry.key(row)
+                self._snapshots[name].put(key, row)
+                self._changes[name].stored.add(key)
+        return damaged
 
     def _unregister(self):
         with self._active_lock:
@@ -653,26 +761,28 @@ class DriveRecorder:
             self._last_fix = fix.time_utc
             self._pending[streams.TRACK.name].append(TrackPoint(
                 fix.time_utc, fix.lat, fix.lon, fix.alt_m, fix.speed_mps, fix.accuracy_m
-            ).to_json())
+            ))
 
     def on_aircraft(self, a: Aircraft):
-        with self._lock:
-            if not self._stop.is_set():
-                row = a.to_json()
-                self._snapshots[streams.AIRCRAFT.name].put(streams.AIRCRAFT.key(row), row)
-                self._dirty = True
+        self._put(streams.AIRCRAFT, a)
 
     def on_mesh_node(self, n: MeshPeer):
+        self._put(streams.MESH_NODES, n)
+
+    def _put(self, entry: streams.Table, record):
         with self._lock:
             if not self._stop.is_set():
-                row = n.to_json()
-                self._snapshots[streams.MESH_NODES.name].put(streams.MESH_NODES.key(row), row)
+                row = record.to_json()
+                key = entry.key(row)
+                if self.survey is not None:
+                    self._changes[entry.name].put(key, record)
+                self._snapshots[entry.name].put(key, row)
                 self._dirty = True
 
     def on_mesh_packet(self, p: MeshPacket):
         with self._lock:
             if not self._stop.is_set() and self._room(streams.MESH_PACKETS.name):
-                self._pending[streams.MESH_PACKETS.name].append(p.to_json())
+                self._pending[streams.MESH_PACKETS.name].append(p)
 
     def on_alert(self, alert: Alert):
         self._queue_alert(alert, update_only=False)
@@ -695,7 +805,7 @@ class DriveRecorder:
             rows = self._pending[streams.ALERTS.name]
             if alert.id not in rows and not self._room(streams.ALERTS.name):
                 return False
-            rows[alert.id] = dict(alert.to_json(), session_id=self.session.id)
+            rows[alert.id] = replace(alert, session_id=self.session.id)
             self._alert_versions[alert.id] = (alert.count, alert.last_seen)
             if previous is None:
                 self._counts[streams.ALERTS.name] += 1
@@ -779,7 +889,8 @@ class DriveRecorder:
         if message is None:
             message = warning.text
             # Restored text belongs to the file, even when its code is familiar.
-            if message not in _SAFE_MESSAGES and not _SAVED_COUNT.fullmatch(message):
+            if not (message in _SAFE_MESSAGES or _SAVED_COUNT.fullmatch(message)
+                    or _INTERRUPTED_AFTER.fullmatch(message)):
                 message = "Recording storage warning."
         at = item.notified_at if item.notified_at is not None else warning.since
         tell(self._notices, "warning", item.id, kind, message, first=warning.since, at=at, state=state)
@@ -832,7 +943,9 @@ class DriveRecorder:
         free = reading.get("disk_free_bytes")
         if free is None:
             try:
-                free = shutil.disk_usage(self.store.session_dir(self.session.id)).free
+                folder = (self.store.session_dir(self.session.id) if self.survey is None
+                          else self.survey.folder)
+                free = shutil.disk_usage(folder).free
             except OSError:
                 pass
         battery = reading.get("battery_percent")
@@ -849,13 +962,15 @@ class DriveRecorder:
                 self._resolve(_BATTERY)
                 self._resolve(_BATTERY_ERROR)
 
-    def _prepare(self, state):
+    def _take(self, tables):
+        """Take what is pending, and ``tables`` of that moment. Put each sighting in its part."""
         with self._lock:
+            taken_at = time.time()
             batch = self._pending
             self._pending = _pending_rows()
             self._dirty = False
             counts = self._totals()
-            snapshots = {name: table.rows() for name, table in self._snapshots.items()}
+            tables = tables()
         for name, rows in batch.items():
             if isinstance(rows, dict):
                 batch[name] = list(rows.values())
@@ -881,7 +996,14 @@ class DriveRecorder:
             counts["dropped"] += lost
             with self._lock:
                 self._lose(lost)
+        return batch, parts, counts, tables, taken_at
+
+    def _prepare(self, state):
+        batch, parts, counts, snapshots, _ = self._take(
+            lambda: {name: table.rows() for name, table in self._snapshots.items()})
         batch[streams.OBSERVATIONS.name] = []
+        for name, rows in batch.items():
+            batch[name] = [row.to_json() if isinstance(row, Record) else row for row in rows]
         return batch, parts, counts, snapshots, state
 
     def _save(self, retry=False):
@@ -933,17 +1055,73 @@ class DriveRecorder:
         self._parts = [p for p in manifest if p.state != "active"]
         self._offset = offset
         self._cursors = cursors
+        self._saved(session, counts["rows"], active)
+
+    def _saved(self, session, rows, active):
         with self._lock:
             self.session = session
-            self._counts["rows"] = counts["rows"]
-            self._stored = counts["rows"] - active
-            if self._battery_due:
+            self._counts["rows"] = rows
+            self._stored = rows - active
+            saved = next((w for w in reversed(session.warnings) if w.text == _BATTERY), None)
+            # A save made before the battery ran low and sent after it does not say so.
+            if self._battery_due and saved:
                 self._battery_due = False
                 self._warnings[_BATTERY] = _Occurrence(saved)
                 self._told(self._warnings[_BATTERY], "new")
             for text in (_BATTERY_ERROR, _WRITE_ERROR):
                 if item := self._warnings.pop(text, None):
                     self._told(item, "cleared")
+
+    def _make_batch(self, state) -> Batch:
+        pending, parts, counts, changes, taken_at = self._take(lambda: {
+            entry: self._changes[name].take() for name, entry in streams.snapshots().items()})
+        writes = [part.changes(None if part is self._part else "complete") for part in parts]
+        self._closed_rows += sum(
+            len(part.rows) + len(part.given) for part in parts if part is not self._part)
+        counts["rows"] = self._closed_rows + len(self._part.rows) + len(self._part.given)
+        warnings = [w for w in self.warnings() if w.text not in (_WRITE_ERROR, _BATTERY_ERROR)]
+        if self._battery_due:
+            warnings.append(DriveWarning("source", _BATTERY, time.time(), False, False))
+        return Batch(
+            self.session.id, uuid4().hex, taken_at,
+            parts=[one for one in writes if one.closes or one.rows or one.kept or one.gone],
+            rows={entry: pending[entry.name] for entry in _journal_streams() if not entry.selects},
+            tables={entry: rows for entry, (rows, _) in changes.items()},
+            dropped={entry: gone for entry, (_, gone) in changes.items()},
+            state=state, stopped_at=None if state == "running" else time.time(),
+            counts=counts, warnings=warnings,
+        )
+
+    def _write(self, batch: Batch) -> Flushed:
+        try:
+            return self.survey.flush(batch)
+        except OSError:
+            raise
+        except Exception as exc:
+            # The same batch goes again at every tick, and would say this each time.
+            if self._fault != batch.token:
+                self._fault = batch.token
+                logging.getLogger(__name__).exception(
+                    "Drive %s: the database refused a save.", batch.session)
+            raise OSError("The database refused a save.") from exc
+
+    def _send(self):
+        batch = self._batch
+        flushed = self._write(batch)
+        running = batch.state == "running"
+        self._saved(flushed.session, batch.counts["rows"], len(self._part.given) if running else 0)
+        if not flushed.lost:
+            return
+        with self._lock:
+            self._dirty = True
+            self._lose(flushed.lost)
+            counts = self._totals()
+        if not running:
+            # No later save would bring the count into the stored drive.
+            flushed = self._write(Batch(batch.session, uuid4().hex, counts=counts,
+                                        warnings=self.warnings()))
+            with self._lock:
+                self.session = flushed.session
 
     def _heard(self) -> bool:
         # Position sampling can run before any input has agreed to start.
@@ -952,9 +1130,22 @@ class DriveRecorder:
                 or any(item.warning.lasting for item in self._warnings.values())
                 or any((self.evidence.saved, self.evidence.dropped, self.evidence.errors)))
 
+    def _begin(self, held):
+        """The drive's first save, before anything it heard."""
+        if self.survey is None:
+            (self.store.publish if held else self.store.save)(self.session)
+            return
+        if self._batch is None:
+            self._batch = Batch(self.session.id, uuid4().hex, time.time(), state="running",
+                                counts=self.session.counts, warnings=self.session.warnings)
+        session = self._write(self._batch).session
+        with self._lock:
+            self.session = session
+        self._batch = None
+
     def _publish(self):
         if self._held:
-            self.store.publish(self.session)
+            self._begin(held=True)
             self._held = False
 
     def publish(self) -> None:
@@ -963,6 +1154,10 @@ class DriveRecorder:
                 self._publish()
 
     def _flush(self, state):
+        if self.survey is None:
+            take, save, again = self._prepare, self._save, lambda: self._save(retry=True)
+        else:
+            take, save, again = self._make_batch, self._send, self._send
         try:
             if self._held and state == "running":
                 with self._lock:
@@ -970,10 +1165,10 @@ class DriveRecorder:
                         return
             self._publish()
             if self._batch:
-                self._save(retry=True)
+                again()
                 self._batch = None
-            self._batch = self._prepare(state)
-            self._save()
+            self._batch = take(state)
+            save()
             self._batch = None
         except (OSError, ValueError):
             with self._lock:
@@ -1002,9 +1197,19 @@ class DriveRecorder:
                     self._stop.set()
             if empty:
                 self._unregister()
-                self.store.release(self.session.id)
+                if self.survey is None:
+                    self.store.release(self.session.id)
+                else:
+                    self._discard_empty()
                 return None
         return self.finish(True)
+
+    def _discard_empty(self):
+        now = time.time()
+        try:
+            self._write(Batch(self.session.id, uuid4().hex, now, state="discarded", stopped_at=now))
+        except OSError:
+            logging.getLogger(__name__).warning("Could not discard the empty drive.", exc_info=True)
 
     def finish(self, keep: bool) -> DriveSession:
         with self._writer:
