@@ -4,14 +4,12 @@ import hashlib
 import json
 import re
 from functools import partial
-from threading import Thread
 from unittest.mock import patch
 
 import pytest
 
-from src.config import settings
 from src.core import macro_recorder
-from src.core.macro_catalog import MAX_FILE_BYTES, MacroCatalog
+from src.core.macro_catalog import MAX_FILE_BYTES
 from src.security import secure_store, win_acl
 from src.ui.web import macro_api
 from src.ui.web.workspace.handlers import macros
@@ -275,22 +273,54 @@ def test_a_save_reviewed_as_encrypted_never_becomes_a_plain_file(page, monkeypat
     assert (reply.state, page.names(), saves(page)) == ("refused", [], []), reply
 
 
-def test_the_choice_of_store_cannot_change_while_a_new_macro_is_saved(page, monkeypatch):
-    create = MacroCatalog.create
-    free = []
+@pytest.mark.parametrize("bound", [True, False])
+def test_the_review_names_the_store_the_decision_was_made_for(page, monkeypatch, bound):
+    """The setting flips once the review's subject is chosen, and back once it is answered."""
+    on = [bound]
+    vault = FakeVault()
+    monkeypatch.setattr(secure_store, "enabled", lambda: on[0])
+    monkeypatch.setattr("src.security.access_gate.get_current_vault", lambda: vault)
+    write, post = page.sink.record, page.bench.client.post
 
-    def watched(self, data):
-        def change():
-            free.append(settings._WRITE_LOCK.acquire(blocking=False))
-            if free[0]:
-                settings._WRITE_LOCK.release()
-        other = Thread(target=change)
-        other.start()
-        other.join()
-        return create(self, data)
-    monkeypatch.setattr(MacroCatalog, "create", watched)
-    assert page.send("macros.copy", macro=draft()).state == "done"
-    assert free == [False]
+    def record(action, details):
+        write(action, details)
+        if action == "workspace_review":
+            on[0] = not bound
+
+    def answered(*args, **options):
+        reply = post(*args, **options)
+        if reply.status_code == 428:
+            on[0] = bound
+        return reply
+    monkeypatch.setattr(page.sink, "record", record)
+    monkeypatch.setattr(page.bench.client, "post", answered)
+    reply = page.send("macros.copy", macro=draft())
+    assert reply.state == "done", reply
+    assert ("encrypted" in reply.review) is bound
+    assert reply.result["entry"] == ("secure:ap_scan" if bound else "plain:ap_scan")
+    assert page.names() == ([] if bound else ["ap_scan.json"])
+
+
+def test_the_last_encrypted_file_going_does_not_turn_an_encrypted_save_plain(page, monkeypatch):
+    vault = FakeVault()
+    monkeypatch.setattr("src.security.access_gate.get_current_vault", lambda: vault)
+    monkeypatch.setattr(secure_store, "enabled", lambda: True)
+    page.send("macros.copy", macro=draft("Only"))
+    # With no saved choice, the encrypted files there are decide it.
+    monkeypatch.setattr(secure_store, "enabled", lambda: secure_store.policy() != "off")
+    write = page.sink.record
+
+    def record(action, details):
+        write(action, details)
+        if action == "workspace_started":
+            secure_store.entry_path("macros", "only").unlink()
+    monkeypatch.setattr(page.sink, "record", record)
+    reply = page.send("macros.copy", macro=draft())
+    assert "encrypted" in reply.review
+    assert (reply.state, reply.code) == ("refused", "conflict"), reply
+    assert reply.reason == ("Where new macros are kept has changed. Nothing was saved. "
+                            "Review the save again.")
+    assert page.names() == [] and saves(page) == ["macro_saved"]
 
 
 def test_a_file_comes_into_the_editor_and_is_not_saved(page):

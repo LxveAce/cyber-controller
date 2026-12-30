@@ -24,6 +24,7 @@ from src.core.macro_catalog import (
     MacroLocked,
     MacroNameTaken,
     MacroNotFound,
+    MacroStoreChanged,
     validate,
 )
 from src.core.macro_recorder import Macro, is_offensive_macro
@@ -48,6 +49,10 @@ def refusal(error: Exception) -> tuple[dict[str, Any], int] | None:
         return {"error": "changed_elsewhere",
                 "message": "This macro was changed somewhere else after you opened it. Nothing "
                            "was saved. Reload it, or save yours as a new macro."}, 409
+    if isinstance(error, MacroStoreChanged):
+        return {"error": "store_changed",
+                "message": "Where new macros are kept has changed. Nothing was saved. Review the "
+                           "save again."}, 409
     if isinstance(error, MacroLocked):
         return {"error": "locked", "message": LOCKED}, 423
     if isinstance(error, StorageUnavailable):
@@ -167,7 +172,8 @@ def register(app, *, catalog: MacroCatalog, recorder: Any, requires_auth: Callab
     @requires_csrf
     @answered
     def api_macro_create():
-        entry = catalog.create(json_body().get("macro"))
+        data = json_body()
+        entry = catalog.create(data.get("macro"), data.get("store"))
         audit("macro_saved", user=session.get("user"), macro=entry.id, created=True)
         return jsonify({"entry": entry.to_json()}), 201
 

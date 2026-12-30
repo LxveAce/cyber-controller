@@ -260,6 +260,27 @@ def test_with_encryption_on_and_the_gate_locked_a_save_is_refused_as_locked(
         "encrypting": True, "unlocked": False}
 
 
+@pytest.mark.parametrize("encrypt, store", [(True, "plain"), (False, "secure")])
+def test_a_new_macro_goes_nowhere_when_the_store_is_not_the_one_named(
+        web, folder, tmp_path, monkeypatch, encrypt, store):
+    vault = FakeVault()
+    monkeypatch.setattr(access_gate, "get_current_vault", lambda: vault)
+    monkeypatch.setattr(secure_store, "enabled", lambda: encrypt)
+    response = web.post("/api/macros", {"macro": macro(), "store": store})
+    assert response.status_code == 409
+    assert response.get_json() == {
+        "error": "store_changed",
+        "message": "Where new macros are kept has changed. Nothing was saved. Review the save again."}
+    assert "macro_saved" not in web.audit.actions()
+    assert not (folder / "ap_scan.json").exists()
+    assert not list((tmp_path / "secure").glob("macros/*.enc"))
+
+    kept = "secure" if encrypt else "plain"
+    response = web.post("/api/macros", {"macro": macro(), "store": kept})
+    assert response.status_code == 201 and response.get_json()["entry"]["store"] == kept
+    assert create(web, macro("Second"))["store"] == kept
+
+
 def test_with_encryption_on_and_the_gate_unlocked_a_save_is_an_encrypted_entry(
         web, folder, tmp_path, monkeypatch):
     vault = FakeVault()

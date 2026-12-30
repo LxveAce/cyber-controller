@@ -69,6 +69,10 @@ class MacroChanged(RuntimeError):
     """The macro on disk is not the one the caller read."""
 
 
+class MacroStoreChanged(RuntimeError):
+    """New macros no longer go to the store the caller was shown."""
+
+
 class MacroLocked(RuntimeError):
     """The macro belongs in the encrypted store and the gate is locked."""
 
@@ -384,20 +388,25 @@ class MacroCatalog:
             raise MacroChanged(f"{store}:{stem}")
         return macro
 
-    def create(self, data: object) -> Entry:
+    def create(self, data: object, store: object = None) -> Entry:
+        """Save a new macro where the setting says. *store* is the one the caller was shown: a
+        condition, not a choice, or a request could get round the setting."""
         macro = validate(data)
+        if store not in (None, "plain", "secure"):
+            raise MacroInvalid("store", "This must be plain or secure.")
         stem = _new_stem(macro["name"])
-        store = "plain"
-        if self.encrypting():
-            if not self.unlocked():
-                raise MacroLocked("secure")
-            store = "secure"
-        with self._held(store):
-            if os.path.lexists(self._path(store, stem)):
+        # Read once. A second reading could differ from the one that was checked.
+        picked = "secure" if self.encrypting() else "plain"
+        if store is not None and store != picked:
+            raise MacroStoreChanged(picked)
+        if picked == "secure" and not self.unlocked():
+            raise MacroLocked("secure")
+        with self._held(picked):
+            if os.path.lexists(self._path(picked, stem)):
                 raise MacroNameTaken(macro["name"])
             macro["created_at"] = datetime.now(timezone.utc).isoformat()
-            self._write(store, stem, macro)
-            return self.get(f"{store}:{stem}")[0]
+            self._write(picked, stem, macro)
+            return self.get(f"{picked}:{stem}")[0]
 
     def update(self, entry_id: object, data: object, revision: object) -> Entry:
         """Replace a macro. It stays in its store, and in its file unless the name changed."""

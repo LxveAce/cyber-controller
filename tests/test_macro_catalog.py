@@ -214,6 +214,59 @@ def test_with_encryption_on_a_new_macro_is_an_encrypted_entry_and_no_plain_file(
     assert [step.command for step in loaded.steps] == ["scanall", "stopscan"]
 
 
+@pytest.fixture
+def files(folder, tmp_path):
+    """The names in both folders."""
+    return lambda: sorted(f.name for place in (folder, tmp_path / "secure" / "macros")
+                          for f in place.glob("*") if f.suffix in (".json", ".enc"))
+
+
+@pytest.mark.parametrize("encrypt, store", [(True, "plain"), (False, "secure")])
+def test_a_store_that_is_not_the_one_in_use_is_refused_and_nothing_is_written(
+        catalog, stores, files, encrypt, store):
+    stores(encrypt=encrypt)
+    with pytest.raises(macro_catalog.MacroStoreChanged):
+        catalog.create(macro(), store)
+    assert files() == []
+
+
+@pytest.mark.parametrize("encrypt, store, name", [
+    (True, "secure", "ap_scan.enc"), (False, "plain", "ap_scan.json"),
+    (True, None, "ap_scan.enc"), (False, None, "ap_scan.json")])
+def test_the_store_in_use_is_taken_whether_it_is_named_or_not(
+        catalog, stores, files, encrypt, store, name):
+    stores(encrypt=encrypt)
+    catalog.create(macro(), store)
+    assert files() == [name]
+
+
+def test_encrypted_is_not_plain_once_the_last_encrypted_file_is_gone(
+        catalog, stores, files, monkeypatch):
+    stores(encrypt=True)
+    last = catalog.create(macro())
+    # With no saved choice, the encrypted files there are decide it.
+    monkeypatch.setattr(secure_store, "enabled", lambda: secure_store.policy() != "off")
+    assert catalog.encrypting()
+    catalog.delete(last.id, last.revision)
+    with pytest.raises(macro_catalog.MacroStoreChanged):
+        catalog.create(macro("Second"), "secure")
+    assert files() == []
+
+
+@pytest.mark.parametrize("store", ["", "Plain", "both", 1, True, ["plain"], {}])
+def test_a_store_of_another_name_is_invalid(catalog, files, store):
+    with pytest.raises(MacroInvalid) as refused:
+        catalog.create(macro(), store)
+    assert refused.value.field == "store" and files() == []
+
+
+def test_a_named_store_that_is_locked_is_still_locked(catalog, stores, files):
+    stores(encrypt=True, unlocked=False)
+    with pytest.raises(MacroLocked):
+        catalog.create(macro(), "secure")
+    assert files() == []
+
+
 def test_an_encrypted_macro_is_changed_renamed_and_deleted_in_its_store(
         catalog, stores, tmp_path):
     stores(encrypt=True)
