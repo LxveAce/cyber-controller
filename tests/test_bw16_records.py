@@ -92,6 +92,35 @@ def test_a_row_and_a_doubt_keep_the_dict_that_says_why():
     assert made[3].data["doubt"] == [broken]
 
 
+@pytest.mark.parametrize("line", [case[0] for case in CASES])
+def test_no_answer_past_the_bound_gives_a_record(line):
+    # The reader may have cut it, so what it seems to say is not taken.
+    assert through(line.ljust(65_537), _CappedLine(line + "x" * 65_537)) == ([], [])
+    assert len(through(line.ljust(65_536))[0]) == 1
+
+
+def test_a_tag_line_past_the_bound_still_ends_the_scan_list():
+    parser = bw16.BW16Protocol()
+    parser.note_command("AT+SCAN")
+    parser.parse_line("[SCAN] Results:")
+    assert parser.parse_line("[SCAN] Complete.".ljust(65_537)) is None
+    assert parser.parse_line("7: Late (CH 1, RSSI -40)").data["run"] is None
+
+
+def test_a_cut_row_past_the_bound_still_marks_the_rows_listed_before_it():
+    connection, pool, parser = FakeConnection(), TargetPool(EventBus()), bw16.BW16Protocol()
+    ingestor = TargetIngestor(pool)
+    try:
+        ingestor.attach(connection, parser)
+        parser.note_command("AT+SCAN")
+        for line in ("[SCAN] Results:", "0: Home (CH 1, RSSI -42)", _CappedLine("x" * 65_537)):
+            connection.callbacks[0](line)
+    finally:
+        ingestor.close()
+    (row,) = pool.all()
+    assert [doubt["reason"] for doubt in row.extra["doubt"]] == ["broken"]
+
+
 def test_a_line_longer_than_a_record_holds_gives_nothing_and_a_short_one_its_text():
     made, seen = through(_CappedLine("x" * 65_537), _CappedLine("x" + " " * 65_536),
                          _CappedLine("x" * 80))

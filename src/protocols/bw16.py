@@ -226,7 +226,8 @@ class BW16Protocol(BaseProtocol):
         :class:`Answered` or :class:`TaggedError` for ``OK`` / ``ERROR``
         acknowledgements, a :class:`TaggedLine` for a line behind another tag, and a
         :class:`TextLine` for any other non-empty line (boot / SDK noise, unknown
-        output). A blank line, and one longer than its record holds, return ``None``.
+        output). A blank line returns ``None``, and so does a line past 65,536 characters
+        that is no scan-list entry. That one still ends a run or makes it doubtful.
 
         A whole line ``[SCAN] Results:`` begins a run, and the next tag line or a restart of
         the list (:meth:`reset_scan_index`) ends it. A run whose head is not the first since a
@@ -272,6 +273,8 @@ class BW16Protocol(BaseProtocol):
                 elif not self._head_expected:
                     self._run.doubt("outside")
                 self._head_expected = False
+            if len(whole) > _LINE:
+                return self._too_long(whole)
             tag = m.group("tag").upper()
             msg = m.group("msg").strip() or None
             if tag == "ERROR":
@@ -284,6 +287,9 @@ class BW16Protocol(BaseProtocol):
             return ParsedEvent(event_type="scan_doubt",
                                data={"run": run.number, "doubt": run.said()}, raw=line)
 
+        if len(whole) > _LINE:
+            return self._too_long(whole)
+
         # Bare AT acknowledgement: OK / ERROR.
         m = _RE_STATUS.match(line)
         if m:
@@ -291,10 +297,13 @@ class BW16Protocol(BaseProtocol):
                                message=m.group(2).strip() or None)
 
         # Everything else (RTL8720 boot banner, Ameba SDK noise, unknowns).
-        # The reader may have cut a line past the bound, so the record is given all of it and
-        # refuses it.
-        return TextLine.of("bw16", text=line if len(whole) <= _LINE else str(whole),
-                           kind=LineKind.INFO)
+        return TextLine.of("bw16", text=line, kind=LineKind.INFO)
+
+    @staticmethod
+    def _too_long(line: str) -> TextLine | None:
+        """Take nothing of *line*, which the reader may have cut. The record refuses the whole
+        line, and that is logged."""
+        return TextLine.of("bw16", text=str(line), kind=LineKind.INFO)
 
     @staticmethod
     def _ap_event(m: re.Match[str], line: str) -> ParsedEvent:
