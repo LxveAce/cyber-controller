@@ -103,7 +103,7 @@ def test_parse_line_event_type(name: str, line: str, expected_type: str) -> None
 
     proto = protocols.get_protocol(name)
     event = proto.parse_line(line)
-    if name == "meshtastic":
+    if name in ("bruce", "meshtastic"):
         assert event == TextLine(kind=LineKind.INFO, text=line)
     elif name == NAME:
         assert isinstance(event, ApSeen) and event.name == "Coffee"

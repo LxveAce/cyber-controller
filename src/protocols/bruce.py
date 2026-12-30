@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import re
 import threading
+from typing import Annotated
 
 from src.models.action import PRINTS_USAGE, ActionCategory, TargetAction
 from src.models.target import TargetType
-from src.protocols.base import BaseProtocol, CommandInfo, ParsedEvent
+from src.protocols.base import BaseProtocol, CommandInfo
+from src.protocols.events import _LINE, Event, Length, LineKind, TextLine, record
 
 # The shell echoes commands before running them.
 _RE_COMMAND = re.compile(r"^COMMAND:\s*(.+)$")
@@ -26,6 +28,51 @@ _BANNER = "Bruce v"
 # The board finishes one command before echoing the next. Bound the pending queue even if an
 # echo never arrives. A late echo of a discarded entry has no mark.
 _NOTES_KEPT = 8
+
+_Text = Annotated[str, Length(0, _LINE)]
+
+
+@record
+class PromptShown(Event):
+    """The prompt, alone on its line."""
+
+    OLD = "status"
+    OLD_KEYS = {"prompt": "prompt"}
+    prompt: bool
+
+
+@record
+class CommandEchoed(Event):
+    """A command the board says it took. ``noted`` is True when the app wrote a line of this
+    text, and ``after_prompt`` is True when the line stood behind a prompt. Each is None
+    otherwise."""
+
+    OLD = "command"
+    OLD_KEYS = {"command": "command", "noted": "noted", "after_prompt": "after_prompt"}
+    command: _Text
+    noted: bool | None
+    after_prompt: bool | None
+
+
+@record
+class CommandEnded(Event):
+    """The result the board printed for a command."""
+
+    OLD = "status"
+    OLD_KEYS = {"success": "success", "result": "result", "after_prompt": "after_prompt"}
+    success: bool
+    result: Annotated[str, Length(1, 5)]
+    after_prompt: bool | None
+
+
+@record
+class SaidAfterPrompt(Event):
+    """Any other line that stood behind a prompt."""
+
+    OLD = "info"
+    OLD_KEYS = {"message": "message", "after_prompt": "after_prompt"}
+    message: _Text
+    after_prompt: bool
 
 
 def _without_prompt(line: str) -> tuple[str, bool]:
@@ -77,42 +124,38 @@ class BruceProtocol(BaseProtocol):
                 return True
         return False
 
-    def parse_line(self, line: str) -> ParsedEvent | None:
-        line = line.strip()
-        if not line:
+    def parse_line(self, line: str) -> Event | None:
+        text = line.strip()
+        if not text:
             return None
 
-        if line == "#":
-            return ParsedEvent(event_type="status", data={"prompt": True}, raw=line)
+        if text == "#":
+            return PromptShown.of("bruce", prompt=True)
 
-        body, after_prompt = _without_prompt(line)
-        event = self._read(body, line)
-        if after_prompt:
-            event.data["after_prompt"] = True
-        return event
+        body, had_prompt = _without_prompt(text)
+        after_prompt = True if had_prompt else None
 
-    def _read(self, body: str, raw: str) -> ParsedEvent:
-        """The event of a line with the prompt taken off."""
         # Command echo: "COMMAND: <x>".
         m = _RE_COMMAND.match(body)
         if m:
             command = m.group(1)
-            data = {"command": command}
-            if self._take(command):
-                data["noted"] = True
-            return ParsedEvent(event_type="command", data=data, raw=raw)
+            return CommandEchoed.of("bruce", command=command,
+                                    noted=True if self._take(command) else None,
+                                    after_prompt=after_prompt)
 
         # Pass/fail result line: "[CLI] Result: TRUE" / "[CLI] Result: FALSE".
         m = _RE_CLI_RESULT.fullmatch(body)
         if m:
             result = m.group(1)
-            return ParsedEvent(
-                event_type="status",
-                data={"success": result == "TRUE", "result": result},
-                raw=raw,
-            )
+            return CommandEnded.of("bruce", success=result == "TRUE", result=result,
+                                   after_prompt=after_prompt)
 
-        return ParsedEvent(event_type="info", data={"message": body}, raw=raw)
+        if after_prompt:
+            return SaidAfterPrompt.of("bruce", message=body, after_prompt=True)
+        # The reader may have cut a line past the bound, so the record is given all of it and
+        # refuses it.
+        return TextLine.of("bruce", text=body if len(line) <= _LINE else str(line),
+                           kind=LineKind.INFO)
 
     def get_commands(self) -> list[CommandInfo]:
         """Use verbs registered in pr3y/Bruce src/core/serial_commands/*.cpp. Wi-Fi and

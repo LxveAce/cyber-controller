@@ -240,10 +240,13 @@ def test_the_prompt_takes_off_its_own_two_bytes_and_no_more():
 
 
 def test_the_event_keeps_the_line_as_the_board_printed_it():
-    parser = BruceProtocol()
-    for line in ("# COMMAND: help", "# [CLI] Result: TRUE", "# Bruce v1.17",
-                 "COMMAND: help", "[CLI] Result: FALSE", "Bruce v1.17"):
-        assert parser.parse_line(line).raw == line
+    ingest, board, seen = TargetIngestor(TargetPool(EventBus())), _Board(), []
+    ingest.attach(board, BruceProtocol())
+    ingest.add_event_observer(lambda event, port: seen.append(event.raw))
+    lines = ["# COMMAND: help", "# [CLI] Result: TRUE", "# Bruce v1.17",
+             "COMMAND: help", "[CLI] Result: FALSE", "Bruce v1.17"]
+    board.feed(*lines)
+    assert seen == lines
 
 
 def test_a_note_is_taken_without_the_line_end_it_was_written_with():
@@ -302,13 +305,11 @@ def test_a_noted_echo_is_the_whole_command_event():
     event = parser.parse_line("# COMMAND: help")
     assert event.event_type == "command"
     assert event.data == {"command": "help", "noted": True, "after_prompt": True}
-    assert event.raw == "# COMMAND: help"
 
     parser.note_command("storage list /")
     event = parser.parse_line("COMMAND: storage list /")
     assert event.event_type == "command"
     assert event.data == {"command": "storage list /", "noted": True}
-    assert event.raw == "COMMAND: storage list /"
 
 
 def test_a_result_line_missing_its_tag_or_its_word_is_plain_output():

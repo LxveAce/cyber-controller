@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from src.core.broadcast import BroadcastVerb
 from src.models.target import TargetType
-from src.protocols.base import ParsedEvent
 from src.protocols.bruce import (
     BROADCAST_CAPABILITIES,
     TARGET_ACTIONS,
     BruceProtocol,
 )
+from src.protocols.events import Event
 
 # Bruce has no target discovery channel.
 _TARGET_EVENTS = {
@@ -110,7 +110,7 @@ def test_broadcast_caps_corrected():
 
 def test_cli_result_false_parses_to_non_target_status():
     ev = BruceProtocol().parse_line("[CLI] Result: FALSE")
-    assert isinstance(ev, ParsedEvent)
+    assert isinstance(ev, Event)
     assert ev.event_type not in _TARGET_EVENTS
     assert ev.event_type in {"status", "info"}
     assert ev.data.get("success") is False
@@ -118,14 +118,14 @@ def test_cli_result_false_parses_to_non_target_status():
 
 def test_cli_result_true_parses_to_status():
     ev = BruceProtocol().parse_line("[CLI] Result: TRUE")
-    assert isinstance(ev, ParsedEvent)
+    assert isinstance(ev, Event)
     assert ev.event_type not in _TARGET_EVENTS
     assert ev.data.get("success") is True
 
 
 def test_command_echo_is_non_target():
     ev = BruceProtocol().parse_line("COMMAND: info")
-    assert isinstance(ev, ParsedEvent)
+    assert isinstance(ev, Event)
     assert ev.event_type not in _TARGET_EVENTS
     assert ev.data.get("command") == "info"
 
@@ -134,5 +134,5 @@ def test_fabricated_wifi_tag_no_longer_yields_target():
     ev = BruceProtocol().parse_line(
         "[WIFI] AP: CoffeeShop | BSSID: AA:BB:CC:DD:EE:FF | CH: 1 | RSSI: -50 | AUTH: WPA2"
     )
-    assert isinstance(ev, ParsedEvent)
+    assert isinstance(ev, Event)
     assert ev.event_type not in _TARGET_EVENTS
