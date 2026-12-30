@@ -13,6 +13,7 @@ import pytest
 from src.core.alerts import evidence_log
 from src.core.alerts.drive_watch import DriveWatch
 from src.core.alerts.evidence_log import EvidenceLog
+from src.core.drive import folder_import
 from src.core.drive.checks import alerts as alert_check
 from src.core.drive.checks import evidence as evidence_check
 from src.core.drive.checks import homes
@@ -29,7 +30,7 @@ from tests import drive_folders as drives
 from tests.test_check_homes import paired
 from tests.test_drive_front import both, move, protection, store
 from tests.test_drive_recorder import sighting
-from tests.test_folder_checks import importer
+from tests.test_folder_checks import importer, passes
 from tests.test_folder_import import wigle
 from tests.workspace.test_dispatch import INVOKE
 from tests.workspace.test_wire_drive_live import opened
@@ -227,6 +228,65 @@ def test_a_recorder_and_its_watch_share_one_log(tmp_path, both, monkeypatch):
     assert not (tmp_path / "sessions" / drive.id).exists()
 
 
+@pytest.mark.parametrize("recorded", [False, True])
+def test_a_watch_goes_on_where_the_drive_moved_to(tmp_path, both, monkeypatch, recorded):
+    id = drives.clean_full(tmp_path).name
+    live = None
+    if recorded:
+        monkeypatch.setattr("src.core.drive.recorder.Thread", lambda **_: SimpleNamespace(
+            start=lambda: None))
+        live = DriveRecorder(both.folders, both.folders.load(id), None, {}, None)
+    hub = FieldHub()
+    watch = DriveWatch(hub, lambda: SETTINGS, tmp_path / "alerts", front=both)
+    assert watch.start(id)["ok"]
+    if live:
+        # A watch that is slow to stop outlives the recording it was started for.
+        assert watch._evidence is live.evidence
+        live.finish(True)
+    assert isinstance(move(both, id), DriveSession)
+    hub.publish("observation", replace(sighting(1700000200), session_id=id))
+    watch.stop()
+    status = watch.status()
+    assert (status["evidence_saved"], status["evidence_missed"]) == (1, 0)
+    assert len(list(both.database.lines(id, EVIDENCE))) == 1
+    assert not (tmp_path / "sessions" / id / FILE).exists()
+
+
+def test_a_row_waits_while_its_drive_is_moved(tmp_path, both, monkeypatch):
+    id = drives.clean_full(tmp_path).name
+    log = drive_evidence(both, id)
+    admit, kept = folder_import.admit_from, []
+    writer = Thread(target=lambda: kept.append(log.append(alert(id))))
+
+    def admitted(*args):
+        # The folder has had its last check.
+        writer.start()
+        writer.join(0.5)
+        assert writer.is_alive()
+        return admit(*args)
+
+    monkeypatch.setattr(folder_import, "admit_from", admitted)
+    assert isinstance(move(both, id), DriveSession)
+    writer.join(30)
+    assert kept == [True] and log.saved == 1
+    assert len(list(both.database.lines(id, EVIDENCE))) == 1
+
+
+@pytest.mark.parametrize("attached", ["before", "after"])
+def test_a_full_disk_does_not_hide_that_the_folder_is_not_private(tmp_path, both, monkeypatch,
+                                                                  attached):
+    id = drives.clean_full(tmp_path).name
+    log = drive_evidence(both, id)
+    assert isinstance(move(both, id), DriveSession)
+    if attached == "after":
+        log = drive_evidence(both, id)
+    both.database.opened = replace(both.database.opened, private=False)
+    monkeypatch.setattr(evidence_log.shutil, "disk_usage", lambda _: SimpleNamespace(free=0))
+    assert log.append(alert(id)) is False
+    assert (log.saved, log.dropped, log.errors) == (0, 0, 1)
+    assert "fix its permissions" in log.last_error
+
+
 def revised(tmp_path):
     """Three revisions of one alert around another, and one no alert's reader accepts."""
     path = drives.clean_full(tmp_path)
@@ -296,6 +356,25 @@ def test_the_alert_check_sees_the_table_alone_change(tmp_path, importer):
     found, = alert_check.check(pair).differences
     assert (found.check, found.file, found.expected, found.found) == (
         "alerts", "alerts.jsonl", None, None)
+
+
+def test_an_alert_named_like_a_line_number_is_not_that_line(tmp_path, importer):
+    path = drives.clean_full(tmp_path)
+    (path / "alerts.jsonl").write_bytes(row(path.name, id="2") + b"{}\n")
+    assert alert_check.check(paired(importer, path)).differences == ()
+
+
+def test_a_changed_alert_table_keeps_the_drive_in_its_folder(tmp_path, importer, monkeypatch):
+    passes(monkeypatch)
+    path, _ = revised(tmp_path)
+    pair = paired(importer, path)
+    with pair.staged.store._write() as connection:
+        connection.execute(
+            "DELETE FROM state WHERE stream = (SELECT n FROM stream WHERE name = ?) AND pos = 1",
+            (LATEST.name,))
+    result = importer.compare(pair.staged)
+    assert isinstance(result, folder_import.Refused)
+    assert [one.check for one in result.differences] == ["alerts"]
 
 
 def test_the_alert_check_sees_a_revision_more(tmp_path, importer):

@@ -89,6 +89,7 @@ class _CountedLog:
 
     def _write(self, row: dict) -> bool:
         try:
+            self._ready()
             if free_bytes(self._folder) < 32 * 1024 * 1024:
                 self.dropped += 1
                 return False
@@ -105,6 +106,9 @@ class _CountedLog:
             self.last_error = words or "The log could not be written."
             return False
 
+    def _ready(self) -> None:
+        """Raises where no row could be kept, however much room there is."""
+
     def _keep(self, row: dict, line: str) -> None:
         raise NotImplementedError
 
@@ -117,17 +121,16 @@ class DatabaseEvidence(_CountedLog):
         self._database = database
         self._session = session_id
 
-    def _refuse_unprotected(self) -> None:
+    def _ready(self) -> None:
         if not self._database.opened.private:
             raise EvidenceNotPrivate
 
     def _keep(self, row: dict, line: str) -> None:
-        self._refuse_unprotected()
         if not self._database.append(self._session, EVIDENCE, [row]):
             raise ValueError("The database could not hold the row.")
 
     def lines(self) -> Iterator[Line]:
-        self._refuse_unprotected()
+        self._ready()
         return map(_bounded, self._database.lines(self._session, EVIDENCE))
 
 

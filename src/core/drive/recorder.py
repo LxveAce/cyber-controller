@@ -14,6 +14,7 @@ from copy import copy, deepcopy
 from dataclasses import dataclass, field, replace
 from hashlib import sha256
 from itertools import islice
+from pathlib import Path
 from threading import Event, Lock, Thread
 from typing import TYPE_CHECKING, Literal
 from uuid import uuid4
@@ -291,11 +292,45 @@ def _append_missing(store, session_id, stream, cursor, rows):
     return page.next_cursor + len(missing)
 
 
+class _DriveFile(EvidenceLog):
+    """The evidence file of a drive. With a front to ask, a row follows the drive if it moves."""
+
+    def __init__(self, folder: Path, front: Front | None = None):
+        super().__init__(folder / f"{streams.EVIDENCE.name}.jsonl")
+        self.front = front
+        self._moved: DatabaseEvidence | None = None
+
+    def _write(self, row: dict) -> bool:
+        if self.front is None:
+            return super()._write(row)
+        # A move holds this lock from its last look at the folder until the database has the drive.
+        with self.front.folders.writer_locked():
+            return super()._write(row)
+
+    def _ready(self) -> None:
+        id = self.path.parent.name
+        if self.front is not None and self._moved is None:
+            try:
+                if self.front.home(id) is Home.DATABASE:
+                    self._moved = DatabaseEvidence(self.front.database, id)
+            except FileNotFoundError:
+                # A new recording has no session file until something is heard.
+                pass
+        if self._moved is not None:
+            self._moved._ready()
+
+    def _keep(self, row: dict, line: str) -> None:
+        if self._moved is None:
+            super()._keep(row, line)
+        else:
+            self._moved._keep(row, line)
+
+
 def drive_evidence(front: Front, session_id: str) -> DriveEvidence:
     """Original sightings live with the drive, independent of display checkpoints."""
     if front.home(session_id) is Home.DATABASE:
         return DatabaseEvidence(front.database, session_id)
-    return EvidenceLog(front.folders.session_dir(session_id) / f"{streams.EVIDENCE.name}.jsonl")
+    return _DriveFile(front.folders.session_dir(session_id), front)
 
 
 def latest_alerts(front: Front, session_id: str) -> list[Alert]:
@@ -546,7 +581,7 @@ class DriveRecorder:
                 raise ValueError("This recorder keeps totals that only a drive folder holds.")
             self.evidence = DatabaseEvidence(survey, session.id)
         else:
-            self.evidence = EvidenceLog(store.folder(session.id) / f"{streams.EVIDENCE.name}.jsonl")
+            self.evidence = _DriveFile(store.folder(session.id))
         self.survey = survey
         self._notices = notices
         if session.origin == "import" or session.state == "discarded":

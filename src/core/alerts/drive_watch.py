@@ -186,6 +186,9 @@ class DriveWatch:
                 recorder.count_alerts()
                 self._drive_settings = recorder.prefs
                 self._evidence = recorder.evidence
+                if recorder.survey is None:
+                    # The watch may still be saving after the recording ended and the drive moved.
+                    self._evidence.front = self._front
             elif self._front is not None:
                 self._evidence = drive_evidence(self._front, session_id)
             else:
