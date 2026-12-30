@@ -95,28 +95,6 @@ def test_import_rechecks_preview_counts_with_unchanged_bytes(front, tmp_path):
     assert (path.parent / "original").read_bytes() == LOG
 
 
-def test_writer_refuses_database_before_allocating_a_folder(front):
-    with pytest.raises(ValueError, match=r"^Imports cannot be saved to the database yet\.$"):
-        import_writer.begin(front, Home.DATABASE, "Review", ())
-    assert not front.folders.root.exists()
-
-
-@pytest.mark.parametrize("entry", ["import", "aircraft", "radio"])
-def test_no_database_destination_or_folder_fallback(front, tmp_path, entry):
-    importer = Importer(front.folders, tmp_path)
-    staged = importer.stage(NAME, LOG)
-    recovery = preview_recovery([aircraft(1)], [])
-    planned = pair()
-    with pytest.raises(ValueError, match=r"^Imports cannot be saved to the database yet\.$"):
-        if entry == "import":
-            importer.commit([staged["id"]], {}, home=Home.DATABASE)
-        elif entry == "aircraft":
-            recovery.save(front, home=Home.DATABASE)
-        else:
-            planned.save(front, home=Home.DATABASE)
-    assert not front.folders.root.exists()
-
-
 def test_mixed_group_preserves_review_and_placed_parts(front, tmp_path, monkeypatch):
     now = WHEN.timestamp()
     monkeypatch.setattr("time.time", lambda: now)

@@ -244,11 +244,11 @@ class Recovery:
             originals.append(import_writer.companion(name, kind, item.data, item.rows, note))
         sources = [SourceRef("qm_file", file.sha256[:16], via="recovery") for file in originals]
         front = import_writer.as_front(store)
-        writer = import_writer.begin(front, home, "Recovered aircraft", sources)
-        for file in originals:
-            writer.original(file, self.missing[file.name].data)
-        writer.snapshot(streams.AIRCRAFT, self.planes.values())
-        return writer.finish((), dict(rows=0, aircraft=len(self.planes)))
+        with import_writer.begin(front, home, "Recovered aircraft", sources) as writer:
+            for file in originals:
+                writer.original(file, self.missing[file.name].data)
+            writer.snapshot(streams.AIRCRAFT, self.planes.values())
+            return writer.finish((), dict(rows=0, aircraft=len(self.planes)))
 
 
 def _journal_rows(rows: list, index: int, rejected: list[str]) -> list[Aircraft]:

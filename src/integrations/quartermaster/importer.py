@@ -179,15 +179,16 @@ class Importer:
             if any(row["changed"] for row in selected) and grouping.get("confirm_changed") is not True:
                 raise ReviewRequired("Review and confirm changed files before saving.")
             originals = [SourceFile.from_json(row) for row in selected]
-            writer = import_writer.begin(self.front, home, name, map(qm.source_ref, originals))
-            group = _Group(writer)
-            for row, file in zip(selected, originals, strict=True):
-                data = (read(row["id"]) if reviewed is not None
-                        else _read(self._folder(row["id"]) / "original"))
-                if len(data) != file.bytes or sha256(data).hexdigest() != file.sha256:
-                    raise ReviewRequired("A staged file changed. Preview it again.")
-                group.add(file, data)
-            saved = group.finish()
+            sources = map(qm.source_ref, originals)
+            with import_writer.begin(self.front, home, name, sources) as writer:
+                group = _Group(writer)
+                for row, file in zip(selected, originals, strict=True):
+                    data = (read(row["id"]) if reviewed is not None
+                            else _read(self._folder(row["id"]) / "original"))
+                    if len(data) != file.bytes or sha256(data).hexdigest() != file.sha256:
+                        raise ReviewRequired("A staged file changed. Preview it again.")
+                    group.add(file, data)
+                saved = group.finish()
             if reviewed is not None:
                 return saved
             for row in selected:
@@ -242,6 +243,7 @@ class _Group:
         if parsed != file:
             raise ReviewRequired("The preview changed. Preview the files again.")
         if file.kind == FileKind.WIGLE:
+            self._flush(streams.OBSERVATIONS)
             self.parts.append(DrivePart(len(self.parts) + 1, file.name, file.kind,
                                         self.counts["placed"] - placed, file.bytes, file.sha256,
                                         "complete", file.imported_at))

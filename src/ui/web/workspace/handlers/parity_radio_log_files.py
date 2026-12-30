@@ -154,17 +154,18 @@ class Pair:
 
     def save(self, front: Front, *, home=Home.FOLDER) -> str:
         source = SourceRef("import", self.review["proof"][:16], via="radio")
-        writer = import_writer.begin(front, home, self.family.capitalize() + " radio logs", (source,))
+        name = self.family.capitalize() + " radio logs"
         note = "Radio preview SHA-256 " + self.review["proof"] + "."
-        for suffix, kind in zip(("csv", GZ), KINDS[self.family], strict=True):
-            data = self.files[suffix]
-            file = import_writer.companion(self.base + suffix, kind, data, len(self.rows), note)
-            if file.sha256 != self.review["hashes"][suffix]:
-                raise OSError("The radio file changed after preview.")
-            writer.original(file, data)
-        table = streams.AIRCRAFT if self.family == "aircraft" else streams.MESH_NODES
-        writer.snapshot(table, self.rows)
-        return writer.finish((), {"rows": 0, self.family: len(self.rows)}).id
+        with import_writer.begin(front, home, name, (source,)) as writer:
+            for suffix, kind in zip(("csv", GZ), KINDS[self.family], strict=True):
+                data = self.files[suffix]
+                file = import_writer.companion(self.base + suffix, kind, data, len(self.rows), note)
+                if file.sha256 != self.review["hashes"][suffix]:
+                    raise OSError("The radio file changed after preview.")
+                writer.original(file, data)
+            table = streams.AIRCRAFT if self.family == "aircraft" else streams.MESH_NODES
+            writer.snapshot(table, self.rows)
+            return writer.finish((), {"rows": 0, self.family: len(self.rows)}).id
 
 
 def _plan(stem, family, inputs):
