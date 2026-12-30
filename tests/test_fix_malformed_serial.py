@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import pytest
 
-from src.protocols.base import ParsedEvent
 from src.protocols.events import Event
 from src.protocols.ghost_esp import GhostESPProtocol
 from src.protocols.flipper import FlipperProtocol, Lookalike
