@@ -29,6 +29,33 @@ async function pictures(page, panel) {
   }
 }
 
+test("Check now in the Updates menu reviews and follows the release check", async t => {
+  const {page, tell, invokes, errors} = await open(t, {
+    path: "/work/settings/updates", server: "tests.workspace.test_update_upkeep"
+  });
+  const result = page.locator("[data-result='upkeep.read']");
+  await result.getByText("v9.1.0", {exact: true}).first().waitFor();
+  await page.keyboard.press("F10");
+  for (const name of ["Tools", "Settings", "Updates"]) {
+    await page.getByRole("menuitem", {name, exact: true}).press("Enter");
+  }
+  const item = page.getByRole("menuitem", {name: /^Check now/});
+  assert.ok(await item.isEnabled(), await item.getAttribute("aria-description"));
+  assert.match(await item.innerText(), /SHARES/);
+  await item.press("Enter");
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText(/Ask GitHub for this app's public release list/).waitFor();
+  assert.equal(await tell("count"), 1);
+  await dialog.getByRole("button", {name: "Confirm", exact: true}).click();
+  await result.getByText("Checking releases. You can keep working.", {exact: true}).waitFor();
+  const started = invokes.find(event => event.id === "updates.check" && event.decision);
+  const pair = started.reply.result.run.$run;
+  assert.ok(invokes.some(event => event.id === "upkeep.read" && event.request.operation === pair));
+  assert.equal(await tell("offline"), 2);
+  await result.getByText("GitHub could not be reached.", {exact: true}).first().waitFor();
+  assert.deepEqual(errors, []);
+});
+
 test("review a release check, retry, and notice an offline replacement", {timeout: 120000}, async t => {
   const updates = "/work/settings/updates";
   const view = await open(t, {path: updates, server: "tests.workspace.test_update_upkeep", hasTouch: true});
