@@ -770,6 +770,21 @@ def test_a_scratch_folder_with_a_strangers_file_is_left(tmp_path, importer, name
     assert left.is_dir() if name.endswith("/") else left.read_bytes() == b"keep"
 
 
+def test_a_database_put_into_the_new_survey_folder_is_left(tmp_path, importer):
+    path = drives.clean_full(tmp_path)
+    make = Path.mkdir
+
+    def planted(where, *args, **kwargs):
+        make(where, *args, **kwargs)
+        if where.parent.parent == importer._staging:
+            (where / "survey.db").write_bytes(b"keep")
+
+    with patch.object(Path, "mkdir", planted), pytest.raises(OSError):
+        importer.stage(path.name)
+    child, = importer._staging.iterdir()
+    assert (child / "survey" / "survey.db").read_bytes() == b"keep"
+
+
 @pytest.mark.parametrize("name", ["other", "survey/other"])
 def test_cleanup_leaves_a_file_that_came_later(tmp_path, importer, caplog, name):
     path = drives.clean_full(tmp_path)
