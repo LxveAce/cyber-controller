@@ -227,7 +227,7 @@ class BW16Protocol(BaseProtocol):
         :class:`Answered` or :class:`TaggedError` for ``OK`` / ``ERROR``
         acknowledgements, a :class:`TaggedLine` for a line behind another tag, and a
         :class:`TextLine` for any other non-empty line (boot / SDK noise, unknown
-        output). A blank line returns ``None``, and so does a line past 65,536 characters.
+        output). A whole blank line returns ``None``, and so does a line past 65,536 characters.
         That one ends a run or makes it doubtful, and opens none and is no entry of one. So does
         the end of a line the reader cut, which is otherwise plain text.
 
@@ -242,11 +242,11 @@ class BW16Protocol(BaseProtocol):
         doubtful without being a row gives a ``scan_doubt`` event with ``run`` and ``doubt``.
         """
         whole = line
+        cut = len(whole) > _LINE or isinstance(whole, _CappedLine)
         line = line.strip()
-        if not line:
+        if not line and not cut:
             return None
 
-        cut = len(whole) > _LINE or isinstance(whole, _CappedLine)
         run = self._run
         # Scan-list AP entry (confirmed Vampire format first, then fork fallback).
         for pattern in (_RE_AP_VAMPIRE, _RE_AP_BRACKET):
