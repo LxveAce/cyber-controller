@@ -267,11 +267,10 @@ class _Boards(_Source):
         feed = self.ctx.service("boards")
         if feed is None:
             return _all(self.inputs, "refused", _unavailable(self.ctx, "boards"))
-        with stop_gate.beginning(stopped) as late:
-            if late:
-                return _all(self.inputs, "refused", safety.STOPPED_FIRST.format("board feed"))
-            self.begun = True
-            result = feed.start(self.id, {"ports": list(self.ports)})
+        result = feed.start(self.id, {"ports": list(self.ports)}, stopped=stopped)
+        if result.get("stopped"):
+            return _all(self.inputs, "refused", result["reason"])
+        self.begun = True
         if not result.get("running") or result.get("session_id") != self.id:
             return _all(self.inputs, "refused", result.get("reason") or "Another session owns the board feed.")
         started = result.get("ports") or ()

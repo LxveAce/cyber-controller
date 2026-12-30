@@ -176,7 +176,7 @@ def test_refused_start_keeps_the_last_survey(ctx, recon):
 
 
 def test_a_source_that_raises_does_not_end_the_others(ctx, recon, monkeypatch):
-    def broken(*args):
+    def broken(*args, stopped=None):
         raise OSError("private words")
 
     monkeypatch.setattr(ctx.services["boards"], "start", broken)

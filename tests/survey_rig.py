@@ -137,7 +137,7 @@ class Feed:
         return dict(ok=True, reason="", running=self.session is not None, session_id=self.session,
                     ports=self.ports, settling=False)
 
-    def start(self, session, request):
+    def start(self, session, request, *, stopped=None):
         self.session = session
         return self.status()
 
@@ -239,7 +239,7 @@ def child(folder):
         engine = recon.ReconMode(ctx)
         boards = ctx.services["boards"]
         if point == "start":
-            boards.start = lambda *args: (print("ready", flush=True), Event().wait())
+            boards.start = lambda *args, stopped=None: (print("ready", flush=True), Event().wait())
         if point == "stop":
             boards.stop = lambda: (print("ready", flush=True), Event().wait())
         assert engine.admit(recon.Plan(boards=("COM7",)))["ok"]

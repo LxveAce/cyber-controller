@@ -1041,7 +1041,8 @@ def test_a_locked_gate_shows_no_serial_of_a_board_whose_start_was_refused(desk, 
     desk.plug(port)
     devices = desk.field.device_manager._devices
     devices[port].serial_number = serial.lower()
-    with patch.object(desk.boards, "start", lambda *args: {"reason": f"{port} is not connected."}):
+    with patch.object(desk.boards, "start",
+                      lambda *args, stopped=None: {"reason": f"{port} is not connected."}):
         assert desk.bench.send(START, **form(boards=[port])).state == "refused"
     del devices[port]
     assert port in desk.read()["says"]
