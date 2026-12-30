@@ -5,6 +5,7 @@ import os
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
+from queue import Queue
 from threading import Event, Thread
 from types import SimpleNamespace
 
@@ -56,6 +57,38 @@ def row(session, number=0, **values):
     return json.dumps(dict(alert(session, number).to_json(), **values)).encode() + b"\n"
 
 
+class Watched:
+    """A lock that tells when a thread finds it taken."""
+
+    def __init__(self, lock, told):
+        self._lock, self._told = lock, told
+
+    def __enter__(self):
+        if not self._lock.acquire(blocking=False):
+            self._told.put("waits")
+            self._lock.acquire()
+
+    def __exit__(self, *_):
+        self._lock.release()
+
+
+def telling(told, step):
+    """A thread that does this step and then tells that it is past every lock."""
+    def run():
+        try:
+            step()
+        finally:
+            told.put("past")
+    return Thread(target=run)
+
+
+def ended(watch):
+    watch.stop()
+    # A stop gives up on a worker that is slow to save.
+    watch._worker.join(60)
+    assert not watch._worker.is_alive()
+
+
 def heard(front, root, id, *times):
     """The app's own watch hears these sightings while nothing records."""
     hub = FieldHub()
@@ -63,7 +96,7 @@ def heard(front, root, id, *times):
     assert watch.start(id)["ok"]
     for at in times:
         hub.publish("observation", sighting(at))
-    watch.stop()
+    ended(watch)
     assert not hub.callback_errors
     return watch
 
@@ -221,7 +254,7 @@ def test_a_recorder_and_its_watch_share_one_log(tmp_path, both, monkeypatch):
     assert watch.start(drive.id)["ok"]
     assert watch._evidence is live.evidence
     hub.publish("observation", replace(sighting(1700000200), session_id=drive.id))
-    watch.stop()
+    ended(watch)
     assert (live.evidence.saved, live.evidence.errors, live.evidence.dropped) == (1, 0, 0)
     assert live.finish(True).warnings == ()
     assert len(lines_of(both, drive.id)) == 1
@@ -245,7 +278,7 @@ def test_a_watch_goes_on_where_the_drive_moved_to(tmp_path, both, monkeypatch, r
         live.finish(True)
     assert isinstance(move(both, id), DriveSession)
     hub.publish("observation", replace(sighting(1700000200), session_id=id))
-    watch.stop()
+    ended(watch)
     status = watch.status()
     assert (status["evidence_saved"], status["evidence_missed"]) == (1, 0)
     assert len(list(both.database.lines(id, EVIDENCE))) == 1
@@ -255,14 +288,14 @@ def test_a_watch_goes_on_where_the_drive_moved_to(tmp_path, both, monkeypatch, r
 def test_a_row_waits_while_its_drive_is_moved(tmp_path, both, monkeypatch):
     id = drives.clean_full(tmp_path).name
     log = drive_evidence(both, id)
-    admit, kept = folder_import.admit_from, []
-    writer = Thread(target=lambda: kept.append(log.append(alert(id))))
+    admit, kept, told = folder_import.admit_from, [], Queue()
+    monkeypatch.setattr(both.folders, "_io", Watched(both.folders._io, told))
+    writer = telling(told, lambda: kept.append(log.append(alert(id))))
 
     def admitted(*args):
         # The folder has had its last check.
         writer.start()
-        writer.join(0.5)
-        assert writer.is_alive()
+        assert told.get(timeout=30) == "waits"
         return admit(*args)
 
     monkeypatch.setattr(folder_import, "admit_from", admitted)
@@ -416,26 +449,34 @@ def test_the_watch_writes_beside_a_reader(tmp_path, both, home):
     hub = FieldHub()
     watch = DriveWatch(hub, lambda: SETTINGS, tmp_path / "alerts", front=both)
     assert watch.start(path.name)["ok"]
-    done, seen, faults = Event(), [], []
+    done, begun, some, seen, faults = Event(), Event(), Event(), [], []
 
     def reader():
         try:
-            while not done.is_set():
+            last = False
+            while not last:
+                last = done.is_set()
                 found = lines_of(both, path.name)
                 assert all(line.text is not None for line in found)
                 assert [line.ord for line in found] == list(range(1, len(found) + 1))
                 seen.append(len(found))
+                begun.set()
+                if found:
+                    some.set()
         except BaseException as error:
             faults.append(error)
 
     beside = Thread(target=reader)
     beside.start()
     try:
+        assert begun.wait(30)
         for number in range(200):
+            if number == 100:
+                # The reader has met rows, and more are on their way.
+                assert some.wait(30)
             hub.publish("observation", sighting(1700000200 + number, number))
     finally:
-        watch.stop()
-        watch._worker.join(60)
+        ended(watch)
         done.set()
         beside.join(30)
     assert not beside.is_alive() and not faults, faults
@@ -444,21 +485,21 @@ def test_the_watch_writes_beside_a_reader(tmp_path, both, home):
     lines = lines_of(both, path.name)
     assert [json.loads(line.text)["time_utc"] for line in lines] == [
         1700000200 + number for number in range(200)]
-    assert seen == sorted(seen) and len(seen) > 1
+    assert seen == sorted(seen) and any(0 < count < 200 for count in seen)
+    assert (seen[0], seen[-1]) == (0, 200)
 
 
 @pytest.mark.parametrize("first", ["read", "write"])
 def test_a_file_is_never_read_and_written_at_once(tmp_path, monkeypatch, first):
     log = EvidenceLog(tmp_path / FILE)
     assert log.append(alert("one"))
-    inside, leave, found = Event(), Event(), []
+    inside, leave, found, told = Event(), Event(), [], Queue()
+    monkeypatch.setattr(evidence_log, "_turn", Watched(evidence_log._turn, told))
 
-    def pause(step):
-        def paused(*args):
+    def pause():
+        if not inside.is_set():
             inside.set()
             assert leave.wait(30)
-            return step(*args)
-        return paused
 
     def read():
         found.append(len(list(log.lines())))
@@ -471,21 +512,24 @@ def test_a_file_is_never_read_and_written_at_once(tmp_path, monkeypatch, first):
 
         def held(path, *args, **kwargs):
             stream = ask(path, *args, **kwargs)
-            pause(lambda: None)()
+            pause()
             return stream
 
         monkeypatch.setattr(Path, "open", held)
     else:
-        monkeypatch.setattr(os, "fsync", pause(os.fsync))
-    both_ways = [Thread(target=one) for one in ((read, write) if first == "read" else (write, read))]
-    both_ways[0].start()
-    assert inside.wait(30)
-    both_ways[1].start()
-    both_ways[1].join(0.5)
-    assert both_ways[1].is_alive() and not found
-    leave.set()
-    for one in both_ways:
-        one.join(30)
+        sync = os.fsync
+        monkeypatch.setattr(os, "fsync", lambda number: (pause(), sync(number)))
+    holder, other = (read, write) if first == "read" else (write, read)
+    holder, other = Thread(target=holder), telling(told, other)
+    holder.start()
+    try:
+        assert inside.wait(30)
+        other.start()
+        assert told.get(timeout=30) == "waits" and not found
+    finally:
+        leave.set()
+        holder.join(30)
+    other.join(30)
     assert found == ([1, True] if first == "read" else [True, 2])
     assert log.errors == 0
 
