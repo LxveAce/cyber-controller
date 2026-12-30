@@ -687,7 +687,7 @@ class DriveRecorder:
                 except (ValueError, RecursionError):
                     damaged += 1
 
-        latest, = (one for one in streams.declared() if getattr(one, "of", None) is streams.ALERTS)
+        latest = next(one for one in streams.declared() if getattr(one, "of", None) is streams.ALERTS)
         self._alert_versions.update((one.id, (one.count, one.last_seen)) for _, one in readable(latest))
         self._changes = {name: _Changes(table) for name, table in self._snapshots.items()}
         for name, entry in streams.snapshots().items():

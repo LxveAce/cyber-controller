@@ -989,7 +989,10 @@ def test_a_stream_declared_later_is_saved(survey, monkeypatch):
                    layers=("extra",), layer=lambda row: "extra", label=lambda row: "New")
     gauges = Table("gauges", Reading, key=lambda row: row["name"])
     entries = streams.declared()
-    monkeypatch.setattr(streams, "declared", lambda: (*entries, extra, gauges))
+    latest, = (one for one in entries if isinstance(one, Table) and one.of is ALERTS)
+    others = replace(latest, name="other_alerts", layers=("other_alerts",),
+                     layer=lambda row: "other_alerts")
+    monkeypatch.setattr(streams, "declared", lambda: (*entries, extra, gauges, others))
     streams.check()
     drive = begin(survey)
     live = on_database(survey, drive)
@@ -997,7 +1000,9 @@ def test_a_stream_declared_later_is_saved(survey, monkeypatch):
     with live._lock:
         live._pending["extra"].append(point)
     live._put(gauges, Reading("volts", 5, 1))
+    live.on_alert(an_alert())
     live.checkpoint()
+    assert len(list(survey.rows(drive.id, others))) == 1
     live._put(gauges, Reading("volts", 6, 2))
     saved = live.finish(True)
     assert survey.page(drive.id, extra).rows == [point.to_json()]
