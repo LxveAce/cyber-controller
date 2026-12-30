@@ -12,8 +12,10 @@ from threading import Lock
 from uuid import uuid4
 
 from src.core import install
+from src.core.drive import import_writer
+from src.core.drive.front import Front, Home
 from src.core.drive.store import SessionStore
-from src.core.field import codec, files
+from src.core.field import codec, files, streams
 from src.core.field.aircraft import Aircraft
 from src.core.field.alert import Alert
 from src.core.field.drive import DrivePart, DriveSession
@@ -70,8 +72,9 @@ def inspect_file(name, data, origin, host_label="", *, strict=False):
 
 
 class Importer:
-    def __init__(self, store: SessionStore, root: Path | None = None):
-        self.store = store
+    def __init__(self, store: Front | SessionStore, root: Path | None = None):
+        self.front = import_writer.as_front(store)
+        self.store = self.front.folders
         self.staged = (root or install.qm_import_dir()) / "staged"
 
     def _folder(self, id):
@@ -98,7 +101,7 @@ class Importer:
         return self.preview([id])["files"][0]
 
     def history(self) -> list[DriveSession]:
-        return [session for session in self.store.list() if session.origin == "import"]
+        return [session for session in self.front.sessions() if session.origin == "import"]
 
     def state(self) -> dict:
         history = self.history()
@@ -157,7 +160,7 @@ class Importer:
                 skipped += 1
         return dict(self.preview(staged), skipped=skipped)
 
-    def commit(self, staged_ids, grouping, *, reviewed=None) -> DriveSession:
+    def commit(self, staged_ids, grouping, *, reviewed=None, home=Home.FOLDER) -> DriveSession:
         if not isinstance(grouping, dict):
             raise ValueError("select one group")
         name = codec.identifier(grouping.get("name", "Quartermaster import"))
@@ -175,15 +178,16 @@ class Importer:
                 raise ReviewRequired("Save files with the same name in separate sessions.")
             if any(row["changed"] for row in selected) and grouping.get("confirm_changed") is not True:
                 raise ReviewRequired("Review and confirm changed files before saving.")
-            session = self.store.create("import", name)
-            writer = _SessionWriter(self.store, session)
-            for row in selected:
+            originals = [SourceFile.from_json(row) for row in selected]
+            writer = import_writer.begin(self.front, home, name, map(qm.source_ref, originals))
+            group = _Group(writer)
+            for row, file in zip(selected, originals, strict=True):
                 data = (read(row["id"]) if reviewed is not None
                         else _read(self._folder(row["id"]) / "original"))
-                if sha256(data).hexdigest() != row["sha256"]:
+                if len(data) != file.bytes or sha256(data).hexdigest() != file.sha256:
                     raise ReviewRequired("A staged file changed. Preview it again.")
-                writer.add(SourceFile.from_json(row), data)
-            saved = writer.finish()
+                group.add(file, data)
+            saved = group.finish()
             if reviewed is not None:
                 return saved
             for row in selected:
@@ -193,53 +197,50 @@ class Importer:
             return saved
 
 
-class _SessionWriter:
-    def __init__(self, store, session):
-        self.store = store
-        self.session = session
-        self.files = []
+class _Group:
+    def __init__(self, writer: import_writer.ImportWriter):
+        self.writer = writer
         self.parts = []
         self.planes = {}
         self.nodes = {}
-        self.pending = {"observations": [], "alerts": []}
+        self.pending = {streams.OBSERVATIONS: [], streams.ALERTS: []}
         self.counts = dict(wifi=0, ble=0, bt=0, placed=0, unplaced=0, rows=0, alerts=0)
 
     def _flush(self, stream):
         rows = self.pending[stream]
         if rows:
-            self.store.append(self.session.id, stream, rows)
+            self.writer.append(stream, rows)
             rows.clear()
 
     def _record(self, record):
         if isinstance(record, Aircraft):
-            self.planes[record.icao] = record.to_json()
+            self.planes[record.icao] = record
             return
         if isinstance(record, MeshPeer):
-            self.nodes[record.network, record.node_id] = record.to_json()
+            self.nodes[record.network, record.node_id] = record
             return
         if isinstance(record, Observation):
             self.counts[record.kind] += 1
             self.counts["unplaced" if record.lat is None else "placed"] += 1
             self.counts["rows"] += 1
-            record = replace(record, session_id=self.session.id, seq=self.counts["rows"])
-            stream = "observations"
+            record = replace(record, session_id=self.writer.session.id, seq=self.counts["rows"])
+            stream = streams.OBSERVATIONS
         elif isinstance(record, Alert):
             self.counts["alerts"] += 1
-            record = replace(record, session_id=self.session.id)
-            stream = "alerts"
+            record = replace(record, session_id=self.writer.session.id)
+            stream = streams.ALERTS
         else:
             raise TypeError("unexpected survey record")
-        self.pending[stream].append(record.to_json())
+        self.pending[stream].append(record)
         if len(self.pending[stream]) >= 1024:
             self._flush(stream)
 
     def add(self, file, data):
-        self.store.add_original(self.session.id, file.name, data)
+        self.writer.original(file, data)
         placed = self.counts["placed"]
         parsed = qm.read(file, data, self._record)
         if parsed != file:
             raise ReviewRequired("The preview changed. Preview the files again.")
-        self.files.append(file)
         if file.kind == FileKind.WIGLE:
             self.parts.append(DrivePart(len(self.parts) + 1, file.name, file.kind,
                                         self.counts["placed"] - placed, file.bytes, file.sha256,
@@ -248,11 +249,7 @@ class _SessionWriter:
     def finish(self):
         for stream in self.pending:
             self._flush(stream)
-        self.store.write_snapshot(self.session.id, "aircraft", list(self.planes.values()))
-        self.store.write_snapshot(self.session.id, "mesh_nodes", list(self.nodes.values()))
+        self.writer.snapshot(streams.AIRCRAFT, self.planes.values())
+        self.writer.snapshot(streams.MESH_NODES, self.nodes.values())
         self.counts.update(aircraft=len(self.planes), mesh=len(self.nodes))
-        session = replace(self.session, state="stopped", stopped_at=time.time(), row_policy="full",
-                          sources=tuple(map(qm.source_ref, self.files)), counts=self.counts,
-                          parts=tuple(self.parts), files=tuple(self.files))
-        self.store.save(session)
-        return session
+        return self.writer.finish(self.parts, self.counts)

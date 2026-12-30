@@ -5,17 +5,18 @@ import gzip
 import io
 import json
 import re
-import time
 import zlib
 from base64 import b64decode
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from hashlib import sha256
 from stat import S_ISREG
 
 from flask import abort, g, request
 
 from src.core.aircraft import files as air
-from src.core.field import codec
+from src.core.drive import import_writer, session_files
+from src.core.drive.front import Front, Home
+from src.core.field import codec, streams
 from src.core.field.source import FileKind, SourceRef
 from src.core.kept_files import is_device_name
 from src.core.lora import files as mesh
@@ -151,20 +152,19 @@ class Pair:
     rows: list
     review: dict
 
-    def save(self, store):
-        session = store.create("import", self.family.capitalize() + " radio logs")
-        originals = []
-        for suffix, kind in zip(("csv", GZ), KINDS[self.family], strict=True):
-            saved = store.add_original(session.id, self.base + suffix, self.files[suffix])
-            originals.append(replace(saved, kind=kind, schema=kind.value, rows_ok=len(self.rows),
-                                     notes=("Radio preview SHA-256 " + self.review["proof"] + ".",)))
-        stream = "aircraft" if self.family == "aircraft" else "mesh_nodes"
-        store.write_snapshot(session.id, stream, [row.to_json() for row in self.rows])
+    def save(self, front: Front, *, home=Home.FOLDER) -> str:
         source = SourceRef("import", self.review["proof"][:16], via="radio")
-        store.save(replace(session, files=tuple(originals), sources=(source,), state="stopped",
-                           stopped_at=time.time(), counts={"rows": 0, self.family: len(self.rows)},
-                           row_policy="full"))
-        return session.id
+        writer = import_writer.begin(front, home, self.family.capitalize() + " radio logs", (source,))
+        note = "Radio preview SHA-256 " + self.review["proof"] + "."
+        for suffix, kind in zip(("csv", GZ), KINDS[self.family], strict=True):
+            data = self.files[suffix]
+            file = import_writer.companion(self.base + suffix, kind, data, len(self.rows), note)
+            if file.sha256 != self.review["hashes"][suffix]:
+                raise OSError("The radio file changed after preview.")
+            writer.original(file, data)
+        table = streams.AIRCRAFT if self.family == "aircraft" else streams.MESH_NODES
+        writer.snapshot(table, self.rows)
+        return writer.finish((), {"rows": 0, self.family: len(self.rows)}).id
 
 
 def _plan(stem, family, inputs):
@@ -265,40 +265,38 @@ def _plan(stem, family, inputs):
     return Pair(base, family, files, records, review)
 
 
-def _read_saved(store, session, item):
+def _read_saved(front, session, item):
     match = NAME.fullmatch(item.name)
     if (not match or is_device_name(match[2]) or item.bytes > EXPANDED
             or session.state != "stopped"):
         raise ValueError("Invalid saved file")
-    path = store._saved_file(session, "originals", item.name)
-    info = path.lstat()
-    if not S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size != item.bytes:
+    folder = front.folders.folder(session.id) / "originals"
+    if folder.is_symlink() or folder.is_junction():
+        raise ValueError("Linked storage")
+    info = (folder / item.name).lstat()
+    if not S_ISREG(info.st_mode) or info.st_nlink != 1:
         raise ValueError("Invalid file size or type")
-    with path.open("rb") as stream:
-        data = stream.read(item.bytes + 1)
-    if len(data) != item.bytes or sha256(data).hexdigest() != item.sha256:
-        raise ValueError("Changed file")
-    return data
+    return session_files.open_original(folder, item)
 
 
-def _reopen(store, key):
-    session = store.load(key)
+def _reopen(front, key):
+    session = front.session(key)
     if len(session.files) != 2:
         raise ValueError("Expected one pair")
-    items = [(item.name, _read_saved(store, session, item)) for item in session.files]
+    items = [(item.name, _read_saved(front, session, item)) for item in session.files]
     stem, family, inputs = _stage(items, saved=True)
     if inputs.keys() != {"csv", GZ}:
         raise ValueError("Incomplete pair")
     return _plan(stem, family, inputs)
 
 
-def _existing(store, pair):
-    for session in store.list():
+def _existing(front, pair):
+    for session in front.sessions():
         saved = {item.name: item for item in session.files}
         if all(pair.base + ext in saved for ext in pair.files):
             for ext, data in pair.files.items():
                 item = saved[pair.base + ext]
-                if item.bytes != len(data) or _read_saved(store, session, item) != data:
+                if item.bytes != len(data) or _read_saved(front, session, item) != data:
                     raise ValueError("Saved companions differ")
             return session.id
     return None
@@ -319,22 +317,26 @@ def bind(services):
     def run(call, *, commit=False):
         if request.get_json()["revision"] != call.document.revision:
             abort(409, "Library changed. Reopen the page.")
-        store = services.field.service("drive_store")
-        if store is None:
-            abort(503, "Recording storage is unavailable.")
+        front = services.field.service("survey")
+        if front is None:
+            store = services.field.service("drive_store")
+            if store is None or services.field.service_error("survey"):
+                abort(503, "Recording storage is unavailable.")
+            front = import_writer.as_front(store)
         fields = call.request
         try:
             key = fields.get("recording")
             if not key:
                 pair = _plan(*_stage(json.loads(fields["copies"])))
-            with store._io:
-                if store.root.is_symlink() or store.root.is_junction():
+            with front.folders.writer_locked():
+                root = front.folders.root
+                if root.is_symlink() or root.is_junction():
                     raise ValueError("Linked storage")
                 if key:
-                    pair = _reopen(store, key)
+                    pair = _reopen(front, key)
                     return dict(pair.review, selection=fields["selection"], existing=key)
                 review = pair.review
-                existing = _existing(store, pair)
+                existing = _existing(front, pair)
                 if call.command["id"] == PREVIEW:
                     return dict(review, selection=fields["selection"], existing=existing)
                 if existing or fields["proof"] != review["proof"] or not review["missing"]:
@@ -349,7 +351,7 @@ def bind(services):
                     return (review["proof"],)
                 if call.subjects != (review["proof"],):
                     abort(409, "Review changed. Preview again.")
-                return dict(kind="radioSaved", selection=fields["selection"], session=pair.save(store),
+                return dict(kind="radioSaved", selection=fields["selection"], session=pair.save(front),
                             count=len(pair.rows), hashes=review["hashes"])
         except (ValueError, TypeError, OSError, OverflowError, RecursionError, EOFError,
                 KeyError, csv.Error, zlib.error):

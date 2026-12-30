@@ -7,13 +7,16 @@ import json
 import re
 import time
 import zlib
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
 
-from ..field import codec, files
+from ..drive import import_writer
+from ..drive.front import Front, Home
+from ..drive.store import SessionStore
+from ..field import codec, files, streams
 from ..field.aircraft import Aircraft, AircraftPoint
 from ..field.source import FileKind, SourceRef
 
@@ -231,26 +234,21 @@ class Recovery:
         revision = sha256(json.dumps([self.inputs, outputs, review]).encode()).hexdigest()
         return dict(review, revision=revision)
 
-    def save(self, store):
+    def save(self, store: Front | SessionStore, *, home=Home.FOLDER):
         if self.conflicts or not self.missing:
             raise ValueError("no reviewed companions")
-        session = store.create("import", "Recovered aircraft")
         originals = []
-        sources = []
         for name, item in self.missing.items():
-            saved = store.add_original(session.id, name, item.data)
             kind = FileKind.AIRCRAFT_CSV if name.endswith(".csv") else FileKind.AIRCRAFT_GZ
             note = f"Recovered from aircraft journal with SHA-256 {item.journal_digest}."
-            originals.append(replace(saved, kind=kind, schema=kind.value, rows_ok=item.rows,
-                                     notes=(note,)))
-            sources.append(SourceRef("qm_file", saved.sha256[:16], via="recovery"))
-        snapshot = [plane.to_json() for plane in self.planes.values()]
-        store.write_snapshot(session.id, "aircraft", snapshot)
-        saved = replace(session, files=tuple(originals), sources=tuple(sources), state="stopped",
-                        stopped_at=time.time(), counts=dict(rows=0, aircraft=len(snapshot)),
-                        row_policy="full")
-        store.save(saved)
-        return saved
+            originals.append(import_writer.companion(name, kind, item.data, item.rows, note))
+        sources = [SourceRef("qm_file", file.sha256[:16], via="recovery") for file in originals]
+        front = import_writer.as_front(store)
+        writer = import_writer.begin(front, home, "Recovered aircraft", sources)
+        for file in originals:
+            writer.original(file, self.missing[file.name].data)
+        writer.snapshot(streams.AIRCRAFT, self.planes.values())
+        return writer.finish((), dict(rows=0, aircraft=len(self.planes)))
 
 
 def _journal_rows(rows: list, index: int, rejected: list[str]) -> list[Aircraft]:
@@ -279,6 +277,8 @@ def preview_recovery(staged: list[tuple[str, bytes]], sessions) -> Recovery:
     """Only the staged journal's own stem may supply companion names."""
     plan = Recovery([(name, sha256(data).hexdigest()) for name, data in staged])
     known = {}
+    if isinstance(sessions, Front):
+        sessions = sessions.sessions()
     for session in sessions:
         for source in session.files:
             known.setdefault(source.name.casefold(), set()).add(source.sha256)
