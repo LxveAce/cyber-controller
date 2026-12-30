@@ -1,7 +1,8 @@
 """_equiv_cases.json records the answers of the classes the JSON profiles replaced.
 They were captured once. Regenerating them from the profiles would hide regressions.
 The minigotchi-v3 API address uses the renamed minigotchi-ESP32 repository because
-the class's old address returns 404.
+the class's old address returns 404. Its label is the one the profile has now, since the
+class had none.
 """
 
 from __future__ import annotations

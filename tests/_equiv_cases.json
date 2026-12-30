@@ -1887,7 +1887,7 @@
           ]
         }
       },
-      "danger": "",
+      "danger": "lab-only",
       "id": "minigotchi-v3",
       "image_model": "merged-single-bin",
       "supports_suicide": false,
