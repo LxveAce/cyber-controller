@@ -480,6 +480,8 @@ def create_app(
         from src.core.tail_detect import PersistenceTracker
 
         tail_tracker = PersistenceTracker()
+    app.extensions["cc_tail_tracker"] = tail_tracker
+    app.extensions["cc_auto_router"] = auto_router
 
     # An embedded app can omit the audit trail. Warn if sign-ins and device operations
     # will go unrecorded.
