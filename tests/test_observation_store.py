@@ -228,6 +228,26 @@ def test_a_hidden_network_is_told_from_one_whose_name_no_board_gave():
     assert store.row(Kind.AP, ONE).name == "Lab"
 
 
+@pytest.mark.parametrize("kind", [Kind.AP, Kind.BLE])
+def test_the_start_of_a_name_does_not_replace_a_whole_name_that_is_empty(kind):
+    store, make = ObservationStore(), MAKE[kind]
+    store.take(make(name=""), heard(1))
+    store.take(make(name="The sta", name_incomplete=True), heard(2))
+    row = store.row(kind, ONE)
+    assert (row.name, row.name_incomplete) == ("", False)
+    store.take(make(name="The start and the rest"), heard(3))
+    assert store.row(kind, ONE).name == "The start and the rest"
+
+
+def test_an_empty_name_keeps_its_own_bytes_and_takes_no_others():
+    store = ObservationStore()
+    store.take(ble(name="", name_hex="00"), heard(1))
+    store.take(ble(name="Wat", name_hex="576174", name_incomplete=True), heard(2))
+    store.take(ble(name_hex="50686f6e65"), heard(3))
+    row = store.row(Kind.BLE, ONE)
+    assert (row.name, row.name_hex) == ("", "00")
+
+
 def test_the_bytes_of_a_name_are_never_kept_beside_another_name():
     store = ObservationStore()
     store.take(ble(name="Watch", name_hex="5761746368"), heard(1))

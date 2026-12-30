@@ -168,7 +168,8 @@ def _name(held: str | None, cut: bool, said: str | None, said_cut: bool) -> tupl
     """The name to hold after a sighting, and whether only its start was ever given. The start
     of a name is held as none, since it would read as another name."""
     if said_cut:
-        return (held, False) if held else (None, True)
+        # An empty name is a whole one: the network hides it.
+        return (None, True) if held is None else (held, False)
     if said or (said == "" and held is None and not cut):
         return said, False
     return held, cut
@@ -192,10 +193,10 @@ def _ble(row: BleRow, event: BleSeen) -> dict[str, object]:
     label, label_cut = _name(row.label, row.label_incomplete, event.label or None,
                              event.label_incomplete)
     if event.name_incomplete:
-        name_hex = row.name_hex if name else None
+        name_hex = None if name is None else row.name_hex
     elif name != row.name:
         name_hex = event.name_hex
-    elif event.name or not (name or cut):
+    elif event.name == name and not cut:
         name_hex = event.name_hex or row.name_hex
     else:
         # Bytes that came with no name may be another name's than the one held.
