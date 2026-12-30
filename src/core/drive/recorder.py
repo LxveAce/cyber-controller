@@ -161,7 +161,13 @@ class _Part:
         self.size = 0
         self.samples = 0
 
-    def add(self, obs):
+    def add(self, obs) -> bool:
+        """Whether the sighting can be a line. One that cannot takes no place here, since every
+        later save would fail on it again."""
+        try:
+            size = len(_encode(obs.to_json())) + 1
+        except ValueError:
+            return False
         key = (obs.kind, obs.key)
         if obs.lat is None:
             self.rows.append(obs)
@@ -173,10 +179,11 @@ class _Part:
             self.rows.append(obs)
         else:
             if not self.points[key].accept(obs, self.step, self.seconds, self.meters):
-                return
+                return True
             self.rows.append(obs)
-        self.size += len(_encode(obs.to_json())) + 1
+        self.size += size
         self.samples += 1
+        return True
 
     def ready(self):
         return (self.samples >= self.limit or self.size >= 8 * 1024**2
@@ -493,7 +500,7 @@ class DriveRecorder:
         self._writer = Lock()
         self._stop = Event()
         self._recent = files.LiveRing(2000)
-        self._counts = dict.fromkeys(("wifi", "ble", "bt", "aircraft", "mesh", "alerts",
+        self._counts = dict.fromkeys(("wifi", "ble", "bt", streams.AIRCRAFT.name, "mesh", streams.ALERTS.name,
                                       "rows", "placed", "unplaced", "ignored", "dropped"), 0)
         self._counts.update(session.counts)
         backup = next((w for w in session.warnings if w.text == _BACKUP), None)
@@ -625,9 +632,12 @@ class DriveRecorder:
         self._dirty = True
         if len(self._pending[stream]) < 50_000:
             return True
-        self._counts["dropped"] += 1
-        self._warn("storage", _FULL, lasting=True)
+        self._lose(1)
         return False
+
+    def _lose(self, rows):
+        self._counts["dropped"] += rows
+        self._warn("storage", _FULL, lasting=True)
 
     def _sample_position(self):
         current = getattr(self.position, "current", None)
@@ -688,7 +698,7 @@ class DriveRecorder:
             rows[alert.id] = dict(alert.to_json(), session_id=self.session.id)
             self._alert_versions[alert.id] = (alert.count, alert.last_seen)
             if previous is None:
-                self._counts["alerts"] += 1
+                self._counts[streams.ALERTS.name] += 1
             return True
 
     def count_alerts(self, *, delayed=0, dropped=0, suppressed=0):
@@ -709,9 +719,8 @@ class DriveRecorder:
             if self._stop.is_set():
                 return
             if rows:
-                self._counts["dropped"] += rows
                 self._dirty = True
-                self._warn("storage", _FULL, lasting=True)
+                self._lose(rows)
             if unsettled:
                 self._warn("storage", _INCOMPLETE, lasting=True)
 
@@ -851,8 +860,11 @@ class DriveRecorder:
             if isinstance(rows, dict):
                 batch[name] = list(rows.values())
         parts = []
+        lost = 0
         for obs in batch[streams.OBSERVATIONS.name]:
-            self._part.add(obs)
+            if not self._part.add(obs):
+                lost += 1
+                continue
             if self._part.ready():
                 parts.append(self._part)
                 self._part = _Part(self._part.index + 1, self.session.row_policy, self.prefs)
@@ -865,6 +877,10 @@ class DriveRecorder:
                 self._part.rows.extend(track.settle(now))
                 if track.pending_high or track.pending_low:
                     self._settle_at = min(self._settle_at, track.heard + 120)
+        if lost:
+            counts["dropped"] += lost
+            with self._lock:
+                self._lose(lost)
         batch[streams.OBSERVATIONS.name] = []
         return batch, parts, counts, snapshots, state
 
