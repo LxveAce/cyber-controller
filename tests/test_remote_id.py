@@ -3,7 +3,14 @@ colonelpanichacks/drone-mesh-mapper (remoteid-mesh/src/main.cpp). Nothing transm
 """
 from __future__ import annotations
 
-from src.core.remote_id import RemoteIdDetection, parse_detection_json, parse_mesh_line
+import pytest
+
+from src.core.remote_id import (
+    RemoteIdDetection,
+    detection_from_fields,
+    parse_detection_json,
+    parse_mesh_line,
+)
 
 # A complete detection line exactly as the firmware emits it (spaces after commas, no space after
 # the colon), with both drone and pilot positions broadcast.
@@ -50,6 +57,27 @@ def test_malformed_json_is_rejected():
     assert parse_detection_json('{"mac":"aa:bb", "rssi":}') is None  # invalid JSON
     assert parse_detection_json('{"rssi":-63}') is None              # no mac -> not a detection
     assert parse_detection_json('["mac","aa:bb"]') is None           # a list, not an object
+
+
+def test_overflowing_rssi_rejects_the_detection():
+    assert parse_detection_json('{"mac":"aa:bb:cc:dd:ee:ff", "rssi":1e999}') is None
+
+
+def test_null_basic_id_leaves_the_mac_as_the_label():
+    d = parse_detection_json('{"mac":"aa:bb:cc:dd:ee:ff", "basic_id":null}')
+    assert d is not None
+    assert d.basic_id == ""
+    assert d.label == d.mac
+
+
+def test_nan_latitude_cannot_supply_a_fix():
+    line = '{"mac":"aa:bb:cc:dd:ee:ff", "drone_lat":NaN, "drone_long":12.5}'
+    assert parse_detection_json(line) is None
+
+
+@pytest.mark.parametrize("field", ["drone_lat", "drone_long", "pilot_lat", "pilot_long"])
+def test_nonfinite_coordinates_reject_parsed_reports(field):
+    assert detection_from_fields({"mac": "aa:bb:cc:dd:ee:ff", field: "1e999"}) is None
 
 
 def test_unset_coordinates_report_no_location():

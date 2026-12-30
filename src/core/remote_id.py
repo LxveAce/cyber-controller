@@ -15,6 +15,7 @@ silicon.
 from __future__ import annotations
 
 import json
+import math
 import re
 import struct
 from dataclasses import dataclass
@@ -165,10 +166,11 @@ def detection_from_fields(obj: object) -> RemoteIdDetection | None:
     """Apply the detector's defaults to an already parsed JSON object."""
     if not isinstance(obj, dict) or "mac" not in obj:
         return None
+    basic_id = obj.get("basic_id")
     try:
-        return RemoteIdDetection(
+        report = RemoteIdDetection(
             mac=str(obj["mac"]).lower(),
-            basic_id=str(obj.get("basic_id", "")),
+            basic_id="" if basic_id is None else str(basic_id),
             rssi=int(obj.get("rssi", 0)),
             drone_lat=float(obj.get("drone_lat", 0.0)),
             drone_long=float(obj.get("drone_long", 0.0)),
@@ -176,8 +178,10 @@ def detection_from_fields(obj: object) -> RemoteIdDetection | None:
             pilot_lat=float(obj.get("pilot_lat", 0.0)),
             pilot_long=float(obj.get("pilot_long", 0.0)),
         )
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         return None
+    coordinates = (report.drone_lat, report.drone_long, report.pilot_lat, report.pilot_long)
+    return report if all(map(math.isfinite, coordinates)) else None
 
 
 def _coords_from_maps_url(url: str) -> "tuple[float, float] | None":
