@@ -16,7 +16,7 @@ from src.core.aircraft.files import write_drive_files
 from src.core.drive import exports, report
 from src.core.drive.board_feed import BoardsUnavailable, session_ports
 from src.core.drive.recorder import DriveRecorder, IgnoreList
-from src.core.drive.service import StartKept, StartUncertain, saved_boards
+from src.core.drive.service import StartKept, StartStopped, StartUncertain, saved_boards
 from src.core.field import drive_sources
 from src.core.field.codec import Page, boolean, choice, identifier, integer, text
 from src.core.field.drive import DriveWarning
@@ -24,7 +24,7 @@ from src.core.lora.files import write_mesh_files
 from src.core.uploads.queue import NOT_SENT
 
 from . import gate_api
-from .field_wiring import admit_upload
+from .field_wiring import admit_upload, admitted_on_arrival, not_admitted
 
 _OTHER_HARDWARE = ("position", "host_ble", "deepscan", "receiver_owner", "sdr", "listen")
 _LIMITS = {"part_rows", "rssi_step", "relog_meters", "relog_seconds"}
@@ -45,6 +45,8 @@ def _respond(view):
             return {"error": error.said}, 400
         except StartUncertain as error:
             return {"error": error.said}, 503
+        except StartStopped as error:
+            return {"error": error.said}, 409
         except ValueError:
             return {"error": "Invalid drive request or session data."}, 400
         except (OSError, RuntimeError):
@@ -192,6 +194,8 @@ def _download(store, session_id, fmt, part):
 
 def register(app, ctx):
     session_lifecycle_lock = Lock()
+    for endpoint in ("drive_start", "drive_resume"):
+        admitted_on_arrival(app, endpoint, "stopped", lambda: ctx.admit())
 
     def service(name):
         instance = ctx.service(name)
@@ -267,7 +271,7 @@ def register(app, ctx):
     @ctx.requires_csrf
     @gate_api.refusals
     @_respond
-    def drive_start():
+    def drive_start(*, stopped=not_admitted):
         data = _body({"sources", "name", *drive_sources.names(), *_DRIVE})
         for spec in drive_sources.DRIVE_SOURCES:
             options = data.get(spec.name, {})
@@ -276,21 +280,21 @@ def register(app, ctx):
             if options.keys() - spec.options:
                 gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "Drive devices are selected")
         with session_lifecycle_lock:
-            return service("drive").start(data).to_json()
+            return service("drive").start(data, stopped=stopped).to_json()
 
     @app.route("/api/drive/sessions/<id>/resume", methods=["POST"])
     @ctx.requires_auth
     @ctx.requires_csrf
     @gate_api.refusals
     @_respond
-    def drive_resume(id):
+    def drive_resume(id, *, stopped=not_admitted):
         use_boards = request.args.get("boards") == "1"
         if use_boards:
             gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "Drive devices are selected")
         with session_lifecycle_lock:
             if not use_boards and session_ports(service("drive_store").load(id)):
                 return {"error": "Resume this drive with its selected boards at this computer."}, 403
-            return service("drive").resume(id).to_json()
+            return service("drive").resume(id, stopped=stopped).to_json()
 
     def may_upload():
         """Whether an operator at this computer asks. Any signed-in caller may end a drive, so a

@@ -6,7 +6,7 @@ import json
 from flask import abort, session
 
 from src.core.drive import report
-from src.core.drive.service import StartKept, StartUncertain
+from src.core.drive.service import StartKept, StartStopped, StartUncertain
 from src.core.redaction import Known, redact
 from src.core.uploads import queue
 from src.ui.web import gate_api
@@ -88,8 +88,8 @@ def bind(services):
             if not ready:
                 abort(503, "The app is closing.")
             try:
-                active = drive().start(_draft(board))
-            except StartKept as error:
+                active = drive().start(_draft(board), stopped=call.stopped)
+            except (StartKept, StartStopped) as error:
                 abort(409, error.said)
             except StartUncertain as error:
                 abort(503, error.said)

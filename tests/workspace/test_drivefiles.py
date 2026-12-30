@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import RLock
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 from urllib.parse import quote
 
 import pytest
@@ -64,7 +64,7 @@ def opened(root):
         field = app.extensions["cc_field"]
         drive = SimpleNamespace(_lock=RLock(), _active=None)
 
-        def resume(key):
+        def resume(key, *, stopped):
             running = replace(store.load(key), state="running")
             drive._active = SimpleNamespace(recorder=SimpleNamespace(session=running))
             return running
@@ -455,7 +455,7 @@ def test_resume_once_with_current_choices(saved):
     done = saved.bench.send(entry["resume"])
     assert done.result["state"] == "running" and done.result["recording"] == saved.key
     assert done.result["drive"] == "/work/capture/drive?run=" + saved.key
-    saved.drive.resume.assert_called_once_with(saved.key)
+    saved.drive.resume.assert_called_once_with(saved.key, stopped=ANY)
     assert saved.bench.send(entry["resume"]).reason == "This recording is already running."
     assert saved.bench.send("library.resume", session=saved.other).reason == "Another drive is running."
     saved.drive.resume.assert_called_once()
@@ -506,7 +506,7 @@ def test_resume_rechecks_board_and_settings(saved, change):
             "computer. Stop and save on the older Drive page sends its finished files.") in answer.review
     if change == "none":
         assert answer.state == "done", answer
-        saved.drive.resume.assert_called_once_with(saved.key)
+        saved.drive.resume.assert_called_once_with(saved.key, stopped=ANY)
     else:
         assert answer.state == "refused", answer
         saved.drive.resume.assert_not_called()
@@ -515,7 +515,7 @@ def test_resume_rechecks_board_and_settings(saved, change):
 def test_resume_start_unconfirmed(saved):
     saved.drive.resume.side_effect = OSError
     assert saved.bench.send("library.resume", session=saved.key).state == "unknown"
-    saved.drive.resume.assert_called_once_with(saved.key)
+    saved.drive.resume.assert_called_once_with(saved.key, stopped=ANY)
 
 
 @contextmanager

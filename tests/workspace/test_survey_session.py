@@ -453,22 +453,24 @@ def test_a_stop_all_during_a_save_that_fails_leaves_the_drive_stopped(desk):
 def test_a_stop_all_while_the_drive_resumes_leaves_it_stopped(desk):
     desk.drives()
     desk.hear(1, name="")
-    resume, earlier = desk.drive.resume, Event()
-    # A STOP ALL passes over a service whose earlier stop is at work and that runs nothing yet.
+    begin, earlier = desk.boards.start, Event()
+    # A STOP ALL passes over a service whose earlier stop is at work and that says nothing runs.
     busy = Thread(target=earlier.wait, daemon=True)
     busy.start()
 
-    def pressed(*args, **more):
+    def pressed(*args):
+        begun = begin(*args)
         desk.field._stopping["drive"] = [busy]
-        resumed = resume(*args, **more)
-        with patch.object(desk.drive, "running", lambda: False):
-            desk.field.ask_to_stop()
-        return resumed
+        assert "drive" in desk.field.ask_to_stop()
+        assert desk.drive._starting.wait(10)
+        return begun
 
-    with patch.object(desk.drive, "resume", pressed), saving_fails("stopped"):
+    with (patch.object(desk.boards, "start", pressed), saving_fails("stopped"),
+          patch.object(desk.field.service("alert_watch"), "start") as watch):
         failed = desk.bench.send(START, **form(**SWITCH))
     earlier.set()
     assert failed.reason == "Final save failed. Drive interrupted. Check recovery in Drive."
+    watch.assert_not_called()
     assert not desk.drive.running() and not desk.boards.running() and not desk.engine.running()
 
 

@@ -10,6 +10,7 @@ from src.core.drive.recorder import DriveRecorder
 from src.core.drive.store import SessionStore
 from src.core.field.geo import Fix
 from src.core.field.hub import FieldHub
+from src.core.stop_order import StopOrder
 from src.ui.web import drive_api
 from tests.test_board_road import BoardInput
 
@@ -39,6 +40,7 @@ def field(tmp_path, monkeypatch):
     ctx = SimpleNamespace(
         hub=FieldHub(), ingestor=ingestor, device_manager=manager, health=lambda: {},
         service=services.get, load_settings=lambda: {}, local_only=True, behind_proxy=False,
+        admit=StopOrder().admit,
         requires_auth=lambda view: view, requires_csrf=lambda view: view,
     )
     services["boards"] = board_feed.build(ctx)

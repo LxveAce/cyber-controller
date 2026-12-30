@@ -9,7 +9,7 @@ from weakref import ref
 
 from flask import abort, session
 
-from src.core.drive.service import DriveService, StartKept, StartUncertain
+from src.core.drive.service import DriveService, StartKept, StartStopped, StartUncertain
 from src.core.lora.session import _turns
 from src.core.uploads.queue import automatic
 
@@ -33,7 +33,7 @@ class _Inputs:
             data["aircraft"] = {"source": "rtl_adsb"}
         return data
 
-    def start(self, drive, field, draft):
+    def start(self, drive, field, draft, stopped):
         # Drive normally subscribes to every channel, including unrelated viewers.
         # Limit subscriptions at acquisition, leaving the shared hub untouched.
         channels = {"alert"}
@@ -51,7 +51,7 @@ class _Inputs:
             service=field.service, health=field.health, load_settings=field.load_settings,
             hub=SimpleNamespace(subscribe=subscribe),
         ))
-        scoped.start(draft)
+        scoped.start(draft, stopped=stopped)
         # The application owns stop, checkpoint, recovery and shutdown from here.
         drive._active, drive._uploads = scoped._active, scoped._uploads
 
@@ -209,8 +209,8 @@ def bind(services):
                 if drive.running() or _releasing(field, None, inventory()):
                     abort(409, "Drive ownership changed. Check sources again.")
                 try:
-                    inputs.start(drive, field, draft)
-                except StartKept as error:
+                    inputs.start(drive, field, draft, call.stopped)
+                except (StartKept, StartStopped) as error:
                     abort(409, error.said)
                 except StartUncertain as error:
                     abort(503, error.said)

@@ -555,7 +555,7 @@ def resume(call, request: Selection) -> Resumed:
             raise Refused("unavailable", "The app is closing.")
         _resume_plan(call, request, drive)
         try:
-            session = drive.resume(request.session)
+            session = drive.resume(request.session, stopped=call.stopped)
         except StartKept as error:
             raise Refused("conflict", error.said) from error
         except (RuntimeError, OSError) as error:

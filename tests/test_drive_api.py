@@ -16,6 +16,7 @@ from src.core.field.geo import Fix
 from src.core.field.hub import FieldHub
 from src.core.field.mesh import MeshPeer
 from src.core.field.observation import Observation
+from src.core.stop_order import StopOrder
 from src.core.uploads.ledger import Ledger
 from src.core.uploads.queue import UploadQueue
 from src.ui.web import drive_api, gate_api
@@ -44,6 +45,7 @@ def drive(tmp_path, monkeypatch):
     ctx = SimpleNamespace(
         requires_auth=lambda view: view, requires_csrf=lambda view: view,
         local_only=False, behind_proxy=False, health=lambda: {}, app_version="test",
+        admit=StopOrder().admit,
         load_settings=lambda: settings, patch_settings=patch, hub=FieldHub(), service=services.get,
     )
     services["drive_store"] = store.build(ctx)

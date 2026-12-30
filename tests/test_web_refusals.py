@@ -16,7 +16,7 @@ from contextlib import contextmanager
 from inspect import getclosurevars
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import ANY, MagicMock, Mock, patch
 from uuid import UUID
 
 import pytest
@@ -72,8 +72,8 @@ PEER = Form("network", {}, peer="192.0.2.7")
 LAN = Form("open to network", {"host_shell_loopback": False})
 PLACES = (FORWARDED, BEHIND_A_PROXY, RELAYED, HEADERLESS, PEER, LAN)
 FIELD = {"api_arm_step", "api_broadcast", "api_broadcast_intent", "api_command", "api_macros_run",
-         "api_target_action", "hostradio_sweep", "lora_listen", "lora_send", "recon_start",
-         "workspace.invoke"}
+         "api_target_action", "drive_resume", "drive_start", "hostradio_sweep",
+         "lora_listen", "lora_send", "recon_start", "workspace.invoke"}
 
 
 def _block(name):
@@ -557,7 +557,7 @@ def _conditional(desk, check):
                 else:
                     assert result["status"] in {200, 400, 404, 409, 422}, (_label(row), result)
                 check(row, fault, result)
-        drive.start.assert_called_once_with({})
+        drive.start.assert_called_once_with({}, stopped=ANY)
         desk.field.patch_settings.assert_called_once_with({})
 
 

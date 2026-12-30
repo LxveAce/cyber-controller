@@ -392,10 +392,6 @@ def _save_drive(field, drive, record, stopped):
             drive.resume(record, stopped=stopped)
         except (OSError, RuntimeError, ValueError):
             return INTERRUPTED
-        # STOP ALL passes over a drive that does not run yet while an earlier stop is at work.
-        if stopped():
-            drive.cancel_all()
-            return INTERRUPTED
         return "Final save failed. Drive resumed. Check local storage."
     return ""
 

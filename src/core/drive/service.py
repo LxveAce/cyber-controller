@@ -9,10 +9,10 @@ from contextlib import ExitStack
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from hashlib import sha256
-from threading import RLock
+from threading import Event, RLock
 
 from src.config.settings_schema import rejected_in
-from src.core import safety
+from src.core import safety, stop_gate
 from src.core.aircraft.files import write_drive_files
 from src.core.alerts.notices import tell
 from src.core.field import drive_sources, streams
@@ -63,6 +63,19 @@ class StartKept(ValueError):
 class StartUncertain(RuntimeError):
     said = ("Drive could not start. Recording or input status is uncertain. "
             "Check saved drives and inputs before retrying.")
+
+
+class StartStopped(ValueError):
+    """STOP ALL came before this Drive could start, or while it was starting."""
+
+    def __init__(self, said: str) -> None:
+        super().__init__(said)
+        self.said = said
+
+
+OVERTAKEN = safety.STOPPED_FIRST.format("Drive")
+CUT_SHORT = ("STOP ALL was pressed while this Drive was starting. The inputs it had started were "
+             "stopped.")
 
 
 def saved_boards(store, session):
@@ -393,6 +406,8 @@ class DriveService:
         self._ctx = ctx
         self._lock = RLock()
         self._active: _Drive | None = None
+        #: The stop flag of the start that is setting up, or None.
+        self._starting: Event | None = None
         self._uploads: _DriveUploads | None = None
 
     @staticmethod
@@ -499,11 +514,18 @@ class DriveService:
             "usable": [name for name in names if check["sources"][name]["ok"]],
         }
 
-    def start(self, request) -> DriveSession:
+    def start(self, request, *, stopped=None) -> DriveSession:
         with self._lock:
-            if self._active:
-                return self._active.recorder.session
-            return self._begin(request)
+            with stop_gate.beginning(stopped) as late:
+                if late:
+                    raise StartStopped(OVERTAKEN)
+                if self._active:
+                    return self._active.recorder.session
+                asked = self._starting = Event()
+            try:
+                return self._begin(request, None, asked)
+            finally:
+                self._starting = None
 
     def resume(self, id: str, *, stopped=None) -> DriveSession:
         with self._lock:
@@ -529,9 +551,14 @@ class DriveService:
                     options = spec.resumed(session.sources)
                     if options:
                         request[spec.name] = options
-            if stopped is not None and stopped():
-                raise ValueError(safety.STOPPED_FIRST.format("Drive"))
-            return self._begin(request, session)
+            with stop_gate.beginning(stopped) as late:
+                if late:
+                    raise StartStopped(OVERTAKEN)
+                asked = self._starting = Event()
+            try:
+                return self._begin(request, session, asked)
+            finally:
+                self._starting = None
 
     @staticmethod
     def _sources(names, preferences):
@@ -542,7 +569,7 @@ class DriveService:
             else:
                 yield SourceRef(spec.families[0], name)
 
-    def _begin(self, request, session=None):
+    def _begin(self, request, session=None, asked=None):
         check = self.preflight(request)
         if not check["ok"]:
             raise ValueError(check["reason"])
@@ -584,6 +611,8 @@ class DriveService:
             for channel, handler in recorder.handlers():
                 drive.inputs.callback(self._ctx.hub.subscribe(channel, handler))
             for spec in [*selected, None]:
+                if asked is not None and asked.is_set():
+                    raise StartStopped(CUT_SHORT)
                 if spec is None:
                     name = drive_sources.WATCH
                     source = service(name)
@@ -601,6 +630,8 @@ class DriveService:
                 drive.inputs.callback(_stop_input, name, source, recorder, spec and spec.stop)
                 if spec is not None and spec.started:
                     spec.started(recorder, result)
+            if asked is not None and asked.is_set():
+                raise StartStopped(CUT_SHORT)
             if fresh:
                 recorder.publish()
                 uploads = _DriveUploads(service("uploads"), store, session)
@@ -678,9 +709,15 @@ class DriveService:
 
     def running(self) -> bool:
         """Whether work is running now, for what STOP ALL says. Takes no lock."""
-        return self._active is not None
+        # A start records before it is no longer starting. Asked the other way round, a Drive
+        # that begins to record in between would not be running.
+        return self._starting is not None or self._active is not None
 
     def cancel_all(self) -> None:
+        starting = self._starting
+        if starting is not None:
+            # The start holds the lock until every input was asked. It looks at this between them.
+            starting.set()
         with self._lock:
             if self._active:
                 self._end(True)

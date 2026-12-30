@@ -4,7 +4,7 @@ import sys
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import ANY, Mock
 
 import pytest
 
@@ -77,7 +77,7 @@ def test_source_names_are_not_special_cases():
 def test_resume_matches_saved_requests():
     store = SimpleNamespace()
     drive = service.build(SimpleNamespace(service=lambda name: store))
-    drive._begin = lambda request, session: request
+    drive._begin = lambda request, session, asked: request
     inputs = ("wifi", "ble", "deep_scan")
     for mask in range(1, 32):
         names = [name for i, name in enumerate(NAMES) if mask & (1 << i)]
@@ -120,7 +120,7 @@ def test_resume_looks_up_family_instead_of_device_id():
     store.load.return_value = SimpleNamespace(sources=(SourceRef("host_ble", "adapter"),),
                                               row_policy="full", origin="live", state="stopped")
     drive = service.build(SimpleNamespace(service=lambda name: store))
-    drive._begin = lambda request, session: request
+    drive._begin = lambda request, session, asked: request
     assert drive.resume("session") == dict(sources=["hostradio"], row_policy="full",
                                             hostradio=dict(wifi=False, ble=True, deep_scan=False))
 
@@ -177,7 +177,7 @@ def test_routes_follow_sources(drive, monkeypatch):
     declare(monkeypatch, extra())
     assert client.post(url, json=request).json == {"ok": True}
     assert client.post(url, json=dict(request, extra={"other": True})).status_code == 403
-    start.assert_called_once_with(request)
+    start.assert_called_once_with(request, stopped=ANY)
     assert client.get("/api/drive/hardware").json["extra"] == {"ready": True}
 
 
