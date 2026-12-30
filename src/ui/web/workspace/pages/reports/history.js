@@ -351,7 +351,8 @@
     const page = add(host, 'section', '', 'report-history');
     page.setAttribute('aria-label', 'Reports history');
     const doc = host.ownerDocument;
-    let current, close, closed = false;
+    const workspace = host.closest('#document');
+    let current, close, revise, closed = false;
 
     function build(owner) {
       const tablist = add(page, 'div', '', 'rh-heading');
@@ -359,7 +360,8 @@
       tablist.setAttribute('aria-label', 'History views');
       const names = ['History', 'Stream', 'Activity Log', 'Application Logs'];
       const panels = {}, buttons = {}, pending = new Map();
-      let active, retired = false, preview, attachment, writing = false;
+      const operation = status(page, 'Pending operation', '');
+      let active, retired = false, preview, attachment, writing;
       for (const [index, key] of tabs.entries()) {
         const tab = buttons[key] = button(tablist, names[index], () => select(key));
         const panel = panels[key] = add(page, 'section', '', 'rh-section');
@@ -387,7 +389,27 @@
         const danger = item.confirmation === 'required' && item.dangerClass.join(' · ');
         const control = button(parent, join(item.label, danger), run, danger && 'ws-danger');
         disable(control, reason(key));
+        if (danger) {
+          control.dataset.historyAct = key;
+          if (writing) control.disabled = true;
+        }
         return control;
+      }
+
+      function setWriting(key) {
+        writing = key && { key, sent: false };
+        operation.textContent = key ? 'Waiting for confirmation…' : '';
+        for (const control of page.querySelectorAll('[data-history-act]')) {
+          control.disabled = !!key || !!reason(control.dataset.historyAct);
+        }
+      }
+
+      function sent({detail}) {
+        if (writing && detail === 'history.' + writing.key) {
+          writing.sent = true;
+          const item = owner.registry.commands.find(c => c.id === detail);
+          operation.textContent = 'Sent “' + item.label + '”. Waiting for a result…';
+        }
       }
 
       function select(key) {
@@ -404,32 +426,38 @@
         if (key === 'logs') refreshLogs();
       }
 
+      function clearRaw(result) {
+        if (result && owner.document?.result === result) {
+          owner.document.result = null;
+          doc.getElementById('work-raw')?.replaceChildren();
+        }
+      }
+
       async function attempt(key, data = {}) {
         if (retired) return;
         const blocked = reason(key);
         if (blocked) return { state: 'refused', reason: blocked };
         try {
           const answer = await owner.attempt('history.' + key, data);
-          // The shell also mirrors page replies in Raw. Keep no second copy of a retired preview.
-          if (answer.result && owner.document?.result === answer.result) {
-            owner.document.result = null;
-            doc.getElementById('work-raw')?.replaceChildren();
-          }
+          clearRaw(answer.result);
           return answer;
         } catch { return { state: 'unknown' }; }
       }
 
-      async function read(key, note, show) {
+      async function read(key, note, show, request = attempt(key)) {
         const ticket = {};
         pending.set(key, ticket);
+        note.className = 'ws-secondary';
         note.textContent = 'Loading…';
-        const reply = await attempt(key);
+        const reply = await request;
         if (retired || pending.get(key) !== ticket) return;
+        pending.delete(key);
         const data = reply.state === 'done' && reply.result;
         if (data && data.kept !== false) {
           note.textContent = '';
           if (show(data) !== false) { note.dataset.loaded = 'yes'; return; }
         }
+        note.className = 'ws-warning';
         note.textContent = join(note.dataset.loaded ? 'Stale data.' : 'Unavailable.',
           reply.reason || (data?.kept === false && 'No log is kept.'), 'Try again.');
       }
@@ -490,6 +518,7 @@
 
       function invalidate() {
         pending.delete('check');
+        chain.className = 'ws-secondary';
         chain.textContent = '';
         chain.removeAttribute('data-loaded');
         proof.value = '';
@@ -550,18 +579,20 @@
 
       async function mutate(key, data) {
         if (retired || writing) return;
-        writing = true;
+        setWriting(key);
         const app = key === 'remove', line = app ? removed : change;
         if (!app) data.current = proof.value;
         proof.value = '';
-        line.textContent = 'Waiting for confirmation…';
+        line.textContent = '';
         const reply = await attempt(key, data);
         if (!app) data.current = '';
-        writing = false;
         if (retired) return;
+        const sent = writing.sent;
+        setWriting(null);
         const result = reply.result;
         if (reply.state === 'refused' || reply.state === 'stale') {
-          line.textContent = reply.reason || 'Cancelled. No change requested.';
+          line.textContent = reply.reason ? join(sent ? 'No change made.' : 'No change was sent.', reply.reason) :
+            'Cancelled. No change requested.';
           if (!reply.reason) return;
         } else if (reply.state !== 'done') {
           line.textContent = 'Outcome unknown. Check the refreshed list before trying again.';
@@ -572,11 +603,13 @@
           line.textContent = result.partial ? result.message : join(number(result.removed) + label,
             count(result.lines) && result.lines + ' lines', 'Recording status ' + result.recorded, result.message);
         }
-        if (app) { invalidate(); refreshLogs(); logsButton?.focus(); }
-        else { refreshActivity(); refreshButton?.focus(); }
+        if (app) { invalidate(); refreshLogs(); if (active === 'logs') logsButton?.focus(); }
+        else { refreshActivity(); if (active === 'activity') refreshButton?.focus(); }
       }
 
+      let pageReview, latestExport;
       function retirePreview() {
+        latestExport = null;
         pending.delete('review');
         if (attachment) root.URL.revokeObjectURL(attachment);
         attachment = preview = null;
@@ -586,30 +619,46 @@
         exportStatus.removeAttribute('data-loaded');
       }
 
-      function review() {
+      async function review() {
         retirePreview();
-        read('review', exportStatus, data => {
-          let safe;
-          try { safe = redactedExport(JSON.parse(data.text)); } catch { return false; }
-          if (!safe || !/^[a-f0-9]{64}$/.test(data.digest)) return false;
-          preview = { bytes: new TextEncoder().encode(data.text), digest: data.digest };
-          box.hidden = false;
-          add(box, 'h2', 'Redacted activity log export');
-          const verdict = chainStatus(safe.chain);
-          add(box, 'p', 'Original log · ' + verdict.text, verdict.tone);
-          add(box, 'p', join(safe.records.length + ' records · oldest first', safe.omitted + ' omitted',
-            safe.full && 'Log full', safe.not_written && number(safe.not_written.records) + ' records not written.'));
-          add(box, 'pre', data.text);
-          const controls = add(box, 'div', '', 'rh-line');
-          command(controls, 'download', download);
-          button(controls, 'Cancel export', () => { retirePreview(); reviewButton.focus(); });
-        });
+        const request = pageReview = attempt('review');
+        await read('review', exportStatus, showPreview, request);
+        if (pageReview === request) pageReview = null;
+      }
+
+      async function exported({detail}) {
+        if (detail?.kind !== 'activityExport') return;
+        clearRaw(detail);
+        // The shell mirrors both page and palette reads. Only the latter should switch tabs.
+        const ticket = latestExport = {};
+        if (pageReview && (await pageReview).result === detail) return;
+        if (retired || latestExport !== ticket) return;
+        select('activity');
+        retirePreview();
+        if (showPreview(detail) === false) exportStatus.textContent = 'Export unavailable. Try again.';
+      }
+
+      function showPreview(data) {
+        let safe;
+        try { safe = redactedExport(JSON.parse(data.text)); } catch { return false; }
+        if (!safe || !/^[a-f0-9]{64}$/.test(data.digest)) return false;
+        preview = { bytes: new TextEncoder().encode(data.text), digest: data.digest };
+        box.hidden = false;
+        add(box, 'h2', 'Redacted activity log export');
+        const verdict = chainStatus(safe.chain);
+        add(box, 'p', 'Original log · ' + verdict.text, verdict.tone);
+        add(box, 'p', join(safe.records.length + ' records · oldest first', safe.omitted + ' omitted',
+          safe.full && 'Log full', safe.not_written && number(safe.not_written.records) + ' records not written.'));
+        add(box, 'pre', data.text);
+        const controls = add(box, 'div', '', 'rh-line');
+        command(controls, 'download', download);
+        button(controls, 'Cancel export', () => { retirePreview(); reviewButton.focus(); });
       }
 
       async function download() {
         if (!preview || writing || retired) return;
         const copy = preview;
-        writing = true;
+        setWriting('download');
         const reply = await attempt('download', { digest: copy.digest });
         let message = reply.reason || 'Export cancelled.';
         try {
@@ -629,7 +678,7 @@
           }
           if (reply.state !== 'refused') message = 'Export could not be verified. Review it again.';
         } catch { message = 'Export could not be verified. Review it again.'; }
-        finally { writing = false; }
+        finally { if (!retired) setWriting(null); }
         if (copy !== preview || retired) return;
         retirePreview();
         exportStatus.textContent = message;
@@ -642,10 +691,30 @@
       }
       doc.addEventListener('cancelConfirmation', cancel);
       doc.addEventListener('deviceChanged', cancel);
+      workspace?.addEventListener('workspaceCommandSent', sent);
+      workspace?.addEventListener('result', exported);
+      revise = next => {
+        owner = next;
+        pending.clear();
+        invalidate();
+        if (writing?.key === 'download') exportStatus.textContent = 'The page changed. Review the export again.';
+        sessionNote.textContent = '';
+        sessionSummaryLine.textContent = '';
+        sessionNote.removeAttribute('data-loaded');
+        queueMicrotask(() => {
+          if (retired) return;
+          if (active === 'history') refresh();
+          if (active === 'activity' && !writing) refreshActivity();
+          if (active === 'logs' && writing?.key !== 'remove') refreshLogs();
+        });
+      };
       // The shell finishes installing the new document revision after update returns.
       queueMicrotask(() => { if (!retired) select(firstTab(owner)); });
       return () => {
         retired = true;
+        revise = null;
+        workspace?.removeEventListener('workspaceCommandSent', sent);
+        workspace?.removeEventListener('result', exported);
         doc.removeEventListener('cancelConfirmation', cancel);
         doc.removeEventListener('deviceChanged', cancel);
         if (writing) owner.emit?.('cancelConfirmation');
@@ -660,9 +729,16 @@
     function update(next) {
       if (closed || (current && next.documentId === current.documentId && next.revision < current.revision)) return;
       const merged = { ...current, ...next };
-      if (current && ['documentId', 'revision', 'host', 'role', 'connected'].every(k => current[k] === merged[k]) &&
-          current.registry?.revision === merged.registry?.revision &&
-          JSON.stringify(current.capabilities) === JSON.stringify(merged.capabilities)) return;
+      if (revise && merged.registry && ['documentId', 'host', 'role', 'connected'].every(k => current[k] === merged[k]) &&
+          JSON.stringify(current.capabilities) === JSON.stringify(merged.capabilities) &&
+          current.registry.commands.filter(c => c.id.startsWith('history.')).every(c =>
+            current.registry.reason(c.id, current) === merged.registry.reason(c.id, merged))) {
+        if (current.revision !== merged.revision || current.registry.revision !== merged.registry.revision) {
+          revise(merged);
+        }
+        current = merged;
+        return;
+      }
       close?.();
       current = merged;
       if (!current.registry || current.connected === false || current.registry.reason('history.refresh', current)) {

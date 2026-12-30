@@ -36,6 +36,7 @@ DOCUMENT = ("document",)
 LOCAL = (Need("localOnly", "Turn off remote access first."),
          Need("madeHere", "Use the computer running the app."))
 ACTIVITY = "/api/activity-log"
+PORT = re.compile(r"[\w .:-]{1,128}|/dev/(?:tty|cu\.)[\w.-]{1,120}")
 Digest = Annotated[Key, re.compile("[a-f0-9]{64}"), Limit(high=64)]
 Name = Annotated[Key, re.compile(r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]*"), Limit(high=255)]
 Proof = Annotated[Secret, Limit(low=0)]
@@ -181,7 +182,7 @@ def _record(row, words):
     port = details.get("port")
     repeats = details.get("repeats")
     return Record(_time(row["at"]), action, words.get(action, ""),
-                  port if isinstance(port, str) and re.fullmatch(r"[\w .:-]{1,128}", port) else "",
+                  port if isinstance(port, str) and PORT.fullmatch(port) else "",
                   repeats if _count(repeats) else None)
 
 
@@ -257,6 +258,7 @@ def session(call: Call, request: Empty) -> Session:
 class Preview:
     text: str
     digest: str
+    kind: str = "activityExport"
 
 
 def _redacted(data):

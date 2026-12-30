@@ -124,6 +124,14 @@ def test_records_show_only_display_fields_and_real_outcomes(desk):
     assert answer["records"][0]["name"] == "<b>row</b>" and answer["records"][0]["rssi"] == 0
 
 
+def test_activity_keeps_serial_port_names_without_exposing_other_paths(desk):
+    ports = ["COM7", "/dev/ttyUSB0", "/dev/cu.usbserial-210", "/dev/tty.usbmodem01"]
+    for port in [*ports, "/home/name/file", "/dev/../private", "/dev/ttyUSB0/extra"]:
+        desk.trail.record("board_read", {"port": port})
+    rows = desk.bench.send("history.activity.refresh").result["records"]
+    assert [row["port"] for row in rows[:7]] == ["", "", "", *reversed(ports)]
+
+
 def test_only_the_latest_export_of_this_document_can_be_saved(desk):
     b = desk.bench
     desk.trail.record("backup", {"command": "private", "records": 0})
@@ -184,6 +192,31 @@ def test_stale_changed_current_and_unlisted_files_never_reach_delete(desk):
             assert post(desk, name, fields, token).status_code in (403, 409)
         deleted.assert_not_called()
         removed.assert_not_called()
+
+
+@pytest.mark.parametrize("command", ["delete", "remove"])
+def test_file_changes_after_dispatchers_last_check_before_the_view(desk, command):
+    activity = command == "delete"
+    data = {"file": OLD if activity else APP}
+    if activity:
+        data.update(first=desk.trail.described_files()[0]["first"], current="")
+    path = desk.folder / data["file"]
+    audit = desk.field.audit
+
+    def change_on_start(action, **facts):
+        audit(action, **facts)
+        if action == "workspace_started":
+            with path.open("ab") as stream:
+                stream.write(b"changed\n")
+
+    endpoint = "activity_log_file_delete" if activity else "api_log_delete"
+    view = Mock(side_effect=AssertionError)
+    with (patch.object(desk.field, "audit", change_on_start),
+          patch.dict(desk.app.view_functions, {endpoint: view})):
+        result = desk.bench.send("history." + command, **data)
+    assert path.read_bytes().endswith(b"changed\n")
+    view.assert_not_called()
+    assert result.code == "stale" and "file changed" in result.reason
 
 
 @pytest.mark.parametrize("command", ["delete", "remove"])
@@ -258,7 +291,7 @@ def tell(desk, action):
             events.record("target.added", {"ssid": f"<b>Tree {index}</b>", "rssi": 0})
             desk.bus.publish("action.executed", {"action": f"Read {index}", "status": "sent"})
         with patch.object(trail, "_now", return_value="2026-01-01T12:00:00+00:00"):
-            for port in ("Demo A", "Demo AB"):
+            for port in ("Demo A", "Demo AB", "/dev/ttyUSB0", "/dev/cu.usbmodem01"):
                 trail.record("board_read", {"port": port, "repeats": 0, "command": "private-line"})
             trail.record("backup", {"port": "Demo A"})
         for _ in range(11):
@@ -270,6 +303,10 @@ def tell(desk, action):
     elif action == "rollback":
         desk.hub.events = EventHistory(lambda: 0)
         desk.hub.events.record("target.cleared", {"count": 0})
+    elif action in ("connect", "disconnect"):
+        desk.field.device_manager.get_device("USB-B").connected = action == "connect"
+    elif action == "check failed":
+        trail.verify_integrity = Mock(side_effect=OSError)
     elif action == "broken":
         trail.verify_integrity = lambda: (False, 1)
     elif action == "incomplete":
