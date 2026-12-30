@@ -10,8 +10,8 @@ from src.security import web_auth, web_lockout
 from src.security.file_lock import LockNotHeld
 from src.ui.web import gate_api
 
-State = Literal["changed", "cleared", "not_here", "stale", "not_counted", "locked",
-                "missing", "wrong", "short", "not_saved"]
+State = Literal["changed", "cleared", "not_here", "stale", "invalid_name", "not_counted",
+                "locked", "missing", "wrong", "short", "not_saved"]
 
 
 @dataclass(frozen=True)
@@ -48,6 +48,10 @@ class WebLogin:
         with self._lock:
             return Facts(self._creds.username, self._creds.source, web_auth.has_stored_password())
 
+    @staticmethod
+    def valid_name(name: str) -> bool:
+        return ":" not in name and name.isprintable()
+
     def change(self, current: object, *, new: str = "", username: str = "",
                reset: bool = False, legacy: bool = False) -> Outcome:
         with self._lock:
@@ -55,6 +59,10 @@ class WebLogin:
                 return Outcome("not_here")
             if not self._live():
                 return Outcome("stale")
+            creds = self._creds
+            name = username.strip() or creds.username
+            if not reset and not self.valid_name(name):
+                return Outcome("invalid_name")
             ip = self._client_ip()
             typed = isinstance(current, str) and bool(current)
             try:
@@ -67,7 +75,6 @@ class WebLogin:
                 return Outcome("locked", remaining_secs=count["remaining_secs"])
             if not typed:
                 return Outcome("missing")
-            creds = self._creds
             user = session.get("user")
             if not creds.verify(creds.username, current):
                 self._audit_counted("web_password_refused", user=user, why="wrong")
@@ -75,7 +82,6 @@ class WebLogin:
             web_lockout.record_success(ip)
             if not reset and len(new) < web_auth.MIN_PASSWORD_LEN:
                 return Outcome("short")
-            name = username.strip() or creds.username
             try:
                 if reset:
                     removed, generation = web_auth.clear_and_rotate(creds)

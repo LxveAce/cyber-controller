@@ -94,7 +94,8 @@ def _subjects(call, request):
         if request.new != request.again:
             raise Refused("invalid", "The two passwords are not the same.", field="again")
         typed = request.username or ""
-        if ":" in typed or not typed.isprintable():
+        if not WebLogin.valid_name(typed) or (
+                not typed.strip() and not WebLogin.valid_name(facts.username)):
             raise Refused("invalid", "Use a printable login name without a colon.", field="username")
         name = typed.strip()
         if name and name != facts.username and name in (request.current, request.new):

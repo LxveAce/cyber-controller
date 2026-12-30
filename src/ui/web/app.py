@@ -3701,10 +3701,11 @@ def create_app(
 
         data = _json_body()
         reset = bool(data.get("reset"))
+        username = str(data.get("username") or "")
         try:
             result = web_login.change(
                 data.get("current_password"), new=str(data.get("new_password", "")),
-                username=str(data.get("username") or ""), reset=reset, legacy=True)
+                username=username, reset=reset, legacy=True)
         except SaveError as exc:
             what = "clear the saved password" if reset else "save the password"
             return jsonify({"error": f"could not {what}: {exc}"}), 500
@@ -3714,6 +3715,12 @@ def create_app(
                             + " Nothing was changed."}), 403
         if result.state == "stale":
             return jsonify({"error": "Sign in again. Nothing was changed."}), 409
+        if result.state == "invalid_name":
+            if not username.strip():
+                return jsonify({"error": "The saved login name has a colon and cannot sign in. "
+                                         "Type a new login name. Nothing was changed."}), 400
+            return jsonify({"error": "Use a printable login name without a colon. "
+                                     "Nothing was changed."}), 400
         if result.state == "not_counted":
             return jsonify({"error": web_lockout.NOT_COUNTED + " Nothing was changed."}), 503
         if result.state == "locked":
