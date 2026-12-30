@@ -61,8 +61,6 @@ def begin(front: Front, home: Home, name: str, sources: Iterable[SourceRef]) -> 
     if home is not Home.FOLDER:
         raise ValueError("Imports cannot be saved to the database yet.")
     store = front.folders
-    if store.root.is_symlink() or store.root.is_junction():
-        raise ValueError("Linked storage")
     session = replace(store.hold("import", name), row_policy="full", sources=tuple(sources))
     store.publish(session)
     if front.home(session.id) is not home:

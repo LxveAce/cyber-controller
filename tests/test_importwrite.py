@@ -1,5 +1,6 @@
 import gzip
 import json
+import os
 from dataclasses import replace
 from hashlib import sha256
 from types import SimpleNamespace
@@ -14,13 +15,16 @@ from src.core.field import streams
 from src.core.field.source import FileKind, SourceFile
 from src.core.wardrive_import import read_wigle_file
 from src.integrations.quartermaster.importer import Importer, ReviewRequired
+from src.ui.web.field_wiring import FieldContext
 from src.ui.web.workspace.handlers import parity_radio_log_files as radio
 from tests import test_folder_checks as checks
 from tests.test_qm_import import HEADER, LOG, NAME, STAMP, STEM, WHEN, WIFI
+from tests.workspace import test_parity_radio_log_files as radio_page
 from tests.workspace.test_parity_radio_log_files import aircraft, journal
 
 folder_reader = checks.importer
 protection = checks.protection
+radio_opened = radio_page.opened
 
 
 @pytest.fixture
@@ -30,6 +34,65 @@ def front(tmp_path):
 
 def pair():
     return radio._plan(*radio._stage([journal(1)], saved=True))
+
+
+@pytest.mark.parametrize("entry", ["log", "aircraft"])
+def test_save_through_linked_drive_root(front, tmp_path, entry):
+    target = tmp_path / "storage"
+    target.mkdir()
+    link = front.folders.root
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+    if entry == "log":
+        importer = Importer(front, tmp_path)
+        saved = importer.commit([importer.stage(NAME, LOG)["id"]], {})
+        originals = {NAME: LOG}
+    else:
+        plan = preview_recovery([aircraft(1)], front)
+        saved = plan.save(front)
+        originals = {name: item.data for name, item in plan.missing.items()}
+
+    store = SessionStore(target)
+    assert store.list() == [saved]
+    for name, data in originals.items():
+        assert store.read_file(saved.id, "originals", name) == data
+
+
+def test_folder_import_refuses_id_held_by_database(front, monkeypatch):
+    monkeypatch.setattr("time.time", WHEN.timestamp)
+    database = SimpleNamespace(revision=lambda key: {STAMP: 1}[key])
+    view = Front(front.folders, database, "")
+    with pytest.raises(ValueError, match="recording id is already in use"):
+        import_writer.begin(view, Home.FOLDER, "Review", ())
+    assert front.folders.list() == []
+
+
+def test_radio_preview_refuses_failed_survey_service(radio_opened, monkeypatch):
+    invoke, store = radio_opened
+    monkeypatch.setattr(FieldContext, "service_error",
+                        lambda self, name: "Failed" if name == "survey" else None)
+    reply = invoke(radio.PREVIEW, radio_page.staged(journal(1)))
+    assert reply.status_code == 503
+    assert reply.json["error"] == "Recording storage is unavailable."
+    assert store.list() == []
+
+
+def test_import_rechecks_preview_counts_with_unchanged_bytes(front, tmp_path):
+    importer = Importer(front, tmp_path)
+    key = importer.stage(NAME, LOG)["id"]
+    path = importer.staged / key / "preview.json"
+    preview = json.loads(path.read_bytes())
+    preview["rows_ok"] += 1
+    path.write_text(json.dumps(preview), encoding="utf-8")
+    with pytest.raises(ReviewRequired, match="The preview changed"):
+        importer.commit([key], {})
+    assert front.sessions() == []
+    assert (path.parent / "original").read_bytes() == LOG
 
 
 def test_writer_refuses_database_before_allocating_a_folder(front):
