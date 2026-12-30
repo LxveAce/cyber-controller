@@ -16,7 +16,9 @@ from flask import Flask
 from src.core.uploads import queue as uploads
 from src.ui.web import lora_api
 from src.ui.web.field_wiring import SERVICE_MODULES
+from tests.test_sdr_api import radio  # noqa: F401
 from tests.test_stop_all_app_work import WAIT, context
+from tests.test_stop_all_refuses_a_receiver_start import STARTS, web  # noqa: F401
 
 
 class Held:
@@ -53,23 +55,27 @@ def builder(monkeypatch, name, build):
     monkeypatch.setitem(sys.modules, SERVICE_MODULES[name], SimpleNamespace(build=build))
 
 
-def test_a_built_service_is_found_while_another_is_being_built(monkeypatch, held, pool):
-    built, late = object(), object()
+def test_every_built_service_is_found_while_another_is_being_built(monkeypatch, held, pool):
+    built = {name: object() for name in SERVICE_MODULES if name not in ("aircraft", "uploads")}
+    late = object()
 
     def slow(ctx):
         held()
         return late
 
-    builder(monkeypatch, "lora", lambda ctx: built)
+    for name, instance in built.items():
+        builder(monkeypatch, name, lambda ctx, instance=instance: instance)
     builder(monkeypatch, "aircraft", Mock(side_effect=ValueError("no radio")))
     builder(monkeypatch, "uploads", slow)
     ctx = context()
-    assert ctx.service("lora") is built and ctx.service("aircraft") is None
+    assert {name: ctx.service(name) for name in built} == built
+    assert ctx.service("aircraft") is None
     building = pool.submit(ctx.service, "uploads")
     assert held.entered.wait(WAIT)
 
-    assert pool.submit(ctx.service, "lora").result(WAIT) is built
-    assert pool.submit(ctx.loaded_service, "lora").result(WAIT) is built
+    for name, instance in built.items():
+        assert pool.submit(ctx.service, name).result(WAIT) is instance, name
+        assert pool.submit(ctx.loaded_service, name).result(WAIT) is instance, name
     assert "aircraft" in pool.submit(ctx.service_error, "aircraft").result(WAIT)
     assert pool.submit(ctx.service_error, "lora").result(WAIT) is None
 
@@ -111,6 +117,31 @@ def test_stop_listening_answers_while_the_upload_keys_are_read(monkeypatch, tmp_
     held.go.set()
     assert isinstance(building.result(WAIT), uploads.UploadQueue)
     ctx.close_all()
+
+
+@pytest.mark.parametrize("what,said", [("listening session", {"ok": True, "file": None}),
+                                       ("sensor decoder", {"state": "stopping"})])
+def test_a_receiver_stop_answers_while_the_upload_queue_is_built(
+        web, monkeypatch, held, pool, what, said):  # noqa: F811
+    path, body, program = STARTS[what]
+    job = web.client.post(path, json=body).json["id"]
+    assert web.ran.get(timeout=WAIT) == program
+
+    def slow(ctx):
+        held()
+        return object()
+
+    builder(monkeypatch, "uploads", slow)
+    building = pool.submit(web.ctx.service, "uploads")
+    assert held.entered.wait(WAIT)
+
+    answer = pool.submit(web.client.post, f"{path}/{job}/stop").result(WAIT)
+
+    assert answer.status_code == 200, answer.json
+    assert said.items() <= answer.json.items()
+    assert not building.done()
+    held.go.set()
+    assert building.result(WAIT) is not None
 
 
 class Watched:

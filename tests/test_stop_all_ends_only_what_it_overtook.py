@@ -123,7 +123,8 @@ def joined(session):
     return session.thread.join
 
 
-def test_listening_ends_and_waits_for_the_older_session_only(listening):  # noqa: F811
+def test_listening_ends_and_waits_for_each_session_at_the_press_that_overtook_it(
+        listening):  # noqa: F811
     listen, _, owner = listening
     order = StopOrder()
     older = listen.start(STICK.id, 100_000_000, "wfm", 0, "auto", stopped=order.admit())
@@ -139,7 +140,9 @@ def test_listening_ends_and_waits_for_the_older_session_only(listening):  # noqa
     assert not sessions[older].thread.is_alive() and owner.owner_of(STICK.id) is None
     assert not listen.snapshot(newer).cancelled and owner.owner_of(OTHER) == newer
 
-    listen.cancel_all()
+    order.ask()
+    listen.cancel_overtaken()
+    waits[newer].assert_called_once()
     assert listen.snapshot(newer).cancelled and owner.owner_of(OTHER) is None
 
 
@@ -153,21 +156,34 @@ def test_listening_cancel_all_ends_the_sessions_on_either_side(listening):  # no
     assert all(listen.snapshot(job).cancelled for job in jobs) and not owner.leases()
 
 
-def test_decoders_stop_the_older_job_only_until_all_are_stopped(decoding, monkeypatch):  # noqa: F811
+def decoders(context, monkeypatch):
+    """The decoder service with a job on either side of a press, and the order of presses."""
     monkeypatch.setattr(discovery, "list_receivers",
                         lambda: [replace(STICK, id=key) for key in (STICK.id, OTHER)])
-    decoding.work_dispatch = Mock()
-    sdr, order = service.build(decoding), StopOrder()
+    context.work_dispatch = Mock()
+    sdr, order = service.build(context), StopOrder()
     older = sdr.start("rtl_433", STICK.id, {}, stopped=order.admit()).id
     order.ask()
     newer = sdr.start("rtl_433", OTHER, {}, stopped=order.admit()).id
+    return sdr, order, older, newer
 
+
+def test_decoders_stop_each_job_at_the_press_that_overtook_it(decoding, monkeypatch):  # noqa: F811
+    sdr, order, older, newer = decoders(decoding, monkeypatch)
     sdr.cancel_overtaken()
     assert (sdr.job(older).state, sdr.job(newer).state) == ("stopping", "starting")
     assert not sdr._claims[newer].cancel.is_set()
 
-    sdr.cancel_all()
+    order.ask()
+    sdr.cancel_overtaken()
     assert sdr.job(newer).state == "stopping" and sdr._claims[newer].cancel.is_set()
+
+
+def test_decoders_cancel_all_stops_the_jobs_on_either_side(decoding, monkeypatch):  # noqa: F811
+    sdr, _, *jobs = decoders(decoding, monkeypatch)
+    sdr.cancel_all()
+    assert [sdr.job(job).state for job in jobs] == ["stopping", "stopping"]
+    assert all(sdr._claims[job].cancel.is_set() for job in jobs)
 
 
 @pytest.fixture
@@ -185,7 +201,7 @@ def pressed(web, late):  # noqa: F811
     return web
 
 
-def test_a_session_started_after_the_press_keeps_playing(pressed):
+def test_a_session_started_after_the_press_plays_until_the_next_one(pressed):
     begun = pressed.client.post(LISTEN, json=STARTS["listening session"][1])
     assert begun.status_code == 200, begun.json
     pressed.ran.get(timeout=WAIT)
@@ -193,6 +209,10 @@ def test_a_session_started_after_the_press_keeps_playing(pressed):
     session = pressed.ctx.service("listen").snapshot(begun.json["id"])
     assert not session.cancelled and not session.ended
     assert pressed.owner.owner_of(STICK.id) == begun.json["id"]
+
+    pressed.ctx.ask_to_stop()
+    pressed.arrive()
+    assert pressed.ctx.service("listen").snapshot(begun.json["id"]).ended
 
 
 @pytest.mark.parametrize("path,module,name", [("check", discovery, "check"),
@@ -211,13 +231,18 @@ def test_a_receiver_check_sent_after_the_press_gives_its_report(
     assert answer.json["detail"] == "Stable."
 
 
-def test_a_decoder_started_after_the_press_is_not_stopped(pressed):
+def test_a_decoder_started_after_the_press_runs_until_the_next_one(pressed):
     path, body, program = STARTS["sensor decoder"]
     begun = pressed.client.post(path, json=body)
     assert begun.status_code == 202, begun.json
     assert pressed.ran.get(timeout=WAIT) == program
+    job = f"{path}/{begun.json['id']}"
     pressed.arrive()
-    assert pressed.client.get(f"{path}/{begun.json['id']}").json["state"] == "starting"
+    assert pressed.client.get(job).json["state"] == "starting"
+
+    pressed.ctx.ask_to_stop()
+    pressed.arrive()
+    assert pressed.client.get(job).json["state"] == "stopping"
 
 
 def test_a_second_press_tells_the_owner_while_its_first_stop_is_still_at_work(desk, monkeypatch):
