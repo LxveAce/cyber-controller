@@ -755,10 +755,11 @@ def test_a_drive_that_moves_during_a_map_question_is_counted_once(tmp_path, both
     before = both.area(WORLD)
     ask = fronts.survey_area.area
 
-    def moves_first(*args, **kwargs):
-        if both.home(moving) is Home.FOLDER:
+    def moves_first(survey, *args, **kwargs):
+        # The import asks its own copy the same question, and that is no moment to start another.
+        if survey is both.database and both.home(moving) is Home.FOLDER:
             move(both, moving)
-        return ask(*args, **kwargs)
+        return ask(survey, *args, **kwargs)
 
     with patch.object(fronts.survey_area, "area", moves_first):
         found = both.area(WORLD)

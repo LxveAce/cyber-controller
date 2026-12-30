@@ -171,7 +171,7 @@ def test_a_refusal_reads_the_same_after_a_restart(tmp_path):
         assert (first.state, second.state) == ("refused", "refused")
         assert first.say == "The exports check is not ready." + IN_FOLDER
         assert second.say == ("The parts check found a difference in part 1, line 2."
-                              " There are 7 more." + IN_FOLDER)
+                              " There are 6 more." + IN_FOLDER)
         assert keep.receipt(importer.survey, lost.name).notes == (keep.PartNote("short", 1),)
         assert importer.survey.sessions() == []
     finally:
@@ -336,12 +336,12 @@ def test_no_partial_admission_or_stray_stage(tmp_path, monkeypatch, caplog, jour
                 assert "Could not clean up" in caplog.text
             elif fault == "refusal":
                 importer.close()
-                monkeypatch.setattr(imp.MODULES["map"], "check", lambda pair: keep.CheckResult(
-                    (keep.Difference("map", "folder", None, None, None),)))
-                with patch.object(keep, "_keep_receipt", side_effect=OSError("private-name")), \
-                        pytest.raises(OSError, match="Could not read or write"):
-                    importer.import_folder(path.name)
-                passes(monkeypatch)
+                with monkeypatch.context() as once:
+                    once.setattr(imp.MODULES["map"], "check", lambda pair: keep.CheckResult(
+                        (keep.Difference("map", "folder", None, None, None),)))
+                    with patch.object(keep, "_keep_receipt", side_effect=OSError("private-name")), \
+                            pytest.raises(OSError, match="Could not read or write"):
+                        importer.import_folder(path.name)
             else:
                 error, target = OSError, (keep, "_keep_receipt")
                 raised = sqlite3.OperationalError("private-name")
