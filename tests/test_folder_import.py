@@ -1,8 +1,9 @@
 import copy
+import errno
 import json
 import os
 import sqlite3
-from contextlib import closing
+from contextlib import ExitStack, closing
 from dataclasses import replace
 from hashlib import file_digest
 from pathlib import Path
@@ -416,7 +417,7 @@ def test_folders_retry_cancel_and_order(tmp_path, importer, monkeypatch):
         store.save(replace(store.load(path.name), started_at=float(started)))
     passes(monkeypatch)
     tried, checks = [], []
-    run, adopt = importer.import_folder, imp.adopt
+    run, adopt = importer.stage, imp.adopt
 
     def attempt(name):
         tried.append(name)
@@ -431,7 +432,7 @@ def test_folders_retry_cancel_and_order(tmp_path, importer, monkeypatch):
         checks.append(len(tried))
         return len(tried) == 2
 
-    monkeypatch.setattr(importer, "import_folder", attempt)
+    monkeypatch.setattr(importer, "stage", attempt)
     monkeypatch.setattr(imp, "adopt", full)
     monkeypatch.setattr(imp.DriveRecorder, "active", lambda s, name: name == busy.name or None)
     done = {s.session_id: s for s in importer.import_all(cancelled=cancel)}
@@ -557,3 +558,200 @@ def test_a_listing_reads_no_more_than_it_may(tmp_path, importer, monkeypatch, fa
                                         f"This drive stays in its folder: {reason}.")
         assert importer.import_all() == [found]
     not_moved(importer)
+
+
+def refusing(pair):
+    return keep.CheckResult((keep.Difference("map", "folder", None, None, None),))
+
+
+def busy(attempt, *args):
+    try:
+        attempt(*args)
+    except imp.ImportWaiting as exc:
+        return exc.reason
+    return "ran"
+
+
+def test_an_unfinished_file_import_waits_until_it_ends(tmp_path, importer, monkeypatch):
+    path = wigle(tmp_path)
+    store = importer.store
+    done = store.load(path.name)
+    passes(monkeypatch)
+    for state in ("waiting", "running", "stopping"):
+        store.save(replace(done, state=state))
+        with protect(path):
+            found, = importer.import_all()
+            assert found.state == "waiting" and "importing" in found.say
+            assert importer.folders() == [found]
+            assert busy(importer.import_folder, path.name) == "recording"
+        not_moved(importer)
+    store.save(done)
+    assert [found.state for found in importer.import_all()] == ["admitted"]
+
+
+def test_a_drive_refused_since_the_list_was_made_is_left_alone(tmp_path, importer, monkeypatch):
+    path, moved = drives.clean_full(tmp_path), drives.clean_full(tmp_path)
+    passes(monkeypatch)
+    other = imp.FolderImporter(importer.survey, importer.store)
+
+    def cancelled():
+        if not keep.receipt_ids(importer.survey):
+            other.import_folder(moved.name)
+            with patch.object(imp.MODULES["map"], "check", refusing):
+                other.import_folder(path.name)
+        return False
+
+    with protect(tmp_path / "sessions"), \
+            patch.object(importer, "stage", side_effect=AssertionError("tried again")):
+        done = importer.import_all(cancelled=cancelled)
+    assert [state.state for state in done] == ["refused", "admitted"]
+    assert "map check found" in done[0].say
+    assert done == importer.folders()
+
+
+@pytest.mark.parametrize("phase", ["compare", "admit"])
+@pytest.mark.parametrize("method", ["iterdir", "stat", "open"])
+@pytest.mark.parametrize("often", ["once", "always"])
+def test_a_failed_read_is_no_difference(tmp_path, importer, monkeypatch, phase, method, often):
+    path = drives.clean_full(tmp_path)
+    passes(monkeypatch)
+    with patch.object(imp.MODULES["map"], "check", refusing):
+        importer.import_folder(path.name)
+    before = keep.receipt(importer.survey, path.name)
+    run, check = getattr(importer, phase), untouched.inventory
+    target = path if method == "iterdir" else path / "track.jsonl"
+    original, hits = getattr(Path, method), []
+
+    def fail(file, *args, **kwargs):
+        if file == target and (often == "always" or not hits):
+            hits.append(file)
+            raise OSError(errno.EIO, "private-name")
+        return original(file, *args, **kwargs)
+
+    def checked(*args):
+        with patch.object(Path, method, fail):
+            return check(*args)
+
+    def attempt(handle):
+        with patch.object(untouched, "inventory", checked):
+            return run(handle)
+
+    monkeypatch.setattr(importer, phase, attempt)
+    with protect(path), pytest.raises(OSError, match="Could not read or write"):
+        importer.import_folder(path.name)
+    assert hits
+    not_moved(importer, path.name)
+    assert keep.receipt(importer.survey, path.name) == before
+
+
+def test_a_folder_that_goes_away_is_still_a_difference(tmp_path, importer, monkeypatch):
+    path = drives.clean_full(tmp_path)
+    passes(monkeypatch)
+    proof = verified(importer, path)
+    path.rename(tmp_path / "aside")
+    assert real(importer.admit(proof)) == [("untouched", "folder", None)]
+
+
+def test_a_change_found_by_the_last_check_is_kept_as_the_reason(tmp_path, monkeypatch, journal):
+    path = drives.clean_full(tmp_path)
+    importer = opened(tmp_path)
+    passes(monkeypatch)
+    admit = importer.admit
+
+    def late(proof):
+        (path / "extra.txt").write_bytes(b"late")
+        return admit(proof)
+
+    monkeypatch.setattr(importer, "admit", late)
+    result = importer.import_folder(path.name)
+    importer.survey.close()
+    importer = opened(tmp_path)
+    try:
+        not_moved(importer, path.name)
+        kept = keep.receipt(importer.survey, path.name)
+        assert (kept.state, kept.differences) == ("refused", result.differences)
+        assert importer.folders()[0].say == (
+            "The untouched check found a difference in the folder." + IN_FOLDER)
+    finally:
+        importer.survey.close()
+
+
+def test_one_attempt_lasts_until_its_refusal_is_kept(tmp_path, importer, monkeypatch):
+    path, other = drives.clean_full(tmp_path), drives.clean_full(tmp_path)
+    passes(monkeypatch)
+    monkeypatch.setattr(imp.MODULES["map"], "check", refusing)
+    compare, seen = importer.compare, []
+
+    def overlap():
+        for attempt in (importer.import_folder, importer.stage):
+            seen.append(in_thread(lambda: busy(attempt, other.name)))
+        seen.append(busy(importer.import_folder, other.name))
+
+    def compared(staged):
+        result = compare(staged)
+        if not seen:
+            overlap()
+        return result
+
+    def kept(*args, **kwargs):
+        if len(seen) == 3:
+            overlap()
+        return keep.refuse(*args, **kwargs)
+
+    monkeypatch.setattr(importer, "compare", compared)
+    monkeypatch.setattr(imp, "refuse", kept)
+    assert isinstance(importer.import_folder(path.name), imp.Refused)
+    assert seen == ["busy"] * 6
+    not_moved(importer, path.name)
+    monkeypatch.undo()
+    assert importer.stage(other.name).session == other.name
+
+
+@pytest.mark.parametrize("held", ["claim", "active"])
+def test_a_recording_that_starts_while_comparing_is_not_refused(
+        tmp_path, importer, monkeypatch, held):
+    path = drives.clean_full(tmp_path)
+    compare = importer.compare
+    with ExitStack() as recording:
+        def compared(staged):
+            if held == "claim":
+                recording.enter_context(importer.store.claim(path.name))
+            else:
+                monkeypatch.setattr(imp.DriveRecorder, "active", lambda s, name: in_use(s, path))
+            return compare(staged)
+
+        monkeypatch.setattr(importer, "compare", compared)
+        found, = importer.import_all()
+        assert found.state == "waiting" and "recording" in found.say
+        not_moved(importer)
+
+
+def test_a_scratch_folder_that_cannot_be_listed_is_removed(tmp_path, importer):
+    path = drives.clean_full(tmp_path)
+    staging = importer.survey.folder / "survey" / "staging"
+    original = Path.iterdir
+
+    def fail(where):
+        if where.parent == staging:
+            raise OSError(errno.EIO, "private-name")
+        return original(where)
+
+    with patch.object(Path, "iterdir", fail), pytest.raises(OSError):
+        importer.stage(path.name)
+    not_moved(importer)
+
+
+def test_a_scratch_folder_with_a_strangers_file_is_left(tmp_path, importer):
+    path = drives.clean_full(tmp_path)
+    staging = importer.survey.folder / "survey" / "staging"
+    original = Path.mkdir
+
+    def planted(where, *args, **kwargs):
+        original(where, *args, **kwargs)
+        if where.parent == staging:
+            (where / "other").write_bytes(b"keep")
+
+    with patch.object(Path, "mkdir", planted), pytest.raises(OSError):
+        importer.stage(path.name)
+    child, = staging.iterdir()
+    assert (child / "other").read_bytes() == b"keep"

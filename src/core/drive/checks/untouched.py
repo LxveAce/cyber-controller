@@ -44,7 +44,12 @@ def inventory(path, files):
         no_links(path)
         if len(entries) > len(files) or old._files(path).keys() != entries.keys():
             different.append(Difference("untouched", "folder", None, None, None))
-    except (FileNotFoundError, NotADirectoryError, old.FolderUnreadable):
+    except (FileNotFoundError, NotADirectoryError, old.FolderUnreadable) as exc:
+        failed = exc.__context__
+        if isinstance(failed, OSError) and not isinstance(
+                failed, (FileNotFoundError, NotADirectoryError)):
+            # A folder that could not be listed was not seen to change.
+            raise failed from None
         different.append(Difference("untouched", "folder", None, None, None))
     return tuple(different)
 

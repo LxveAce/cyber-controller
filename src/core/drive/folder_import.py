@@ -10,7 +10,7 @@ from collections.abc import Callable
 from contextlib import ExitStack, contextmanager
 from dataclasses import astuple, dataclass, field, replace
 from pathlib import Path
-from threading import Lock
+from threading import Lock, get_ident
 from typing import Literal
 
 from src.core.field import streams
@@ -63,7 +63,7 @@ MODULES = {
 }
 Waiting = Literal["recording", "space", "busy"]
 _WAITING = {
-    "recording": "This drive is recording. It can move after it stops.",
+    "recording": "This drive is still recording or importing. It can move after that ends.",
     "space": "Not enough room to move this drive.",
     "busy": "Another drive is being moved.",
 }
@@ -149,6 +149,10 @@ def _spelled(path):
         raise old.FolderUnreadable("unexpected spelling of a recording file")
 
 
+def _importing(session):
+    return session.origin == "import" and session.state in ("waiting", "running", "stopping")
+
+
 def _same_files(path, files):
     try:
         untouched.no_links(path)
@@ -198,17 +202,31 @@ class FolderImporter:
         self.store = store
         self._staging = survey.folder.absolute() / "survey" / "staging"
         self._guard = Lock()
-        self._owner = self._scratch = self._pair = self._verified = None
+        self._owner = self._scratch = self._pair = self._verified = self._attempting = None
 
     @contextmanager
     def _exclusive(self):
         if not self._guard.acquire(False):
             raise ImportWaiting("busy")
         try:
+            if self._attempting not in (None, get_ident()):
+                raise ImportWaiting("busy")
             with _plain_errors():
                 yield
         finally:
             self._guard.release()
+
+    @contextmanager
+    def _attempt(self):
+        """Hold the importer from the first step until the outcome is kept."""
+        with self._exclusive():
+            if self._pair or self._attempting:
+                raise ImportWaiting("busy")
+            self._attempting = get_ident()
+        try:
+            yield
+        finally:
+            self._attempting = None
 
     def _has_drive(self, session_id):
         try:
@@ -261,6 +279,7 @@ class FolderImporter:
                              or entry.is_junction() or entry.is_dir())
             return [self._look(name, sessions / name) for name in sorted(names)]
 
+    @_plain_errors()
     def _look(self, name, path):
         def listed(state, say=None, started=0.0):
             return started, FolderState(name, path, state, say or _SAY[state])
@@ -288,6 +307,8 @@ class FolderImporter:
             return listed("unreadable", _why_unreadable(exc.reason))
         if kept:
             return listed("refused", _why_refused(kept.differences))
+        if _importing(session):
+            return listed("waiting", _WAITING["recording"])
         return listed("waiting", started=session.started_at)
 
     def _manifest(self, path):
@@ -311,10 +332,10 @@ class FolderImporter:
         parent = _identity(root)
         child = root / secrets.token_hex(16)
         child.mkdir(mode=0o700)
-        identity = _identity(child)
+        self._owner = child, parent, _identity(child)
         if _identity(root) != parent or any(child.iterdir()):
+            self._owner = None
             raise OSError("invalid scratch folder")
-        self._owner = child, parent, identity
         self._scratch = open_survey(child, app_version=self.store.app_version)
         self._owned_child()
         _writable(self._scratch, True)
@@ -335,6 +356,8 @@ class FolderImporter:
             if self._pair:
                 raise ImportWaiting("busy")
             folder = old.read_folder(self._eligible(session_id))
+            if _importing(folder.manifest):
+                raise ImportWaiting("recording")
             files = tuple(FileStamp(*astuple(item)) for item in folder.files)
             try:
                 self._open(files)
@@ -409,13 +432,19 @@ class FolderImporter:
                 self._discard()
 
     def import_folder(self, session_id: str) -> DriveSession | Refused:
+        with self._attempt():
+            return self._import(session_id)
+
+    def _import(self, session_id):
         result = self.stage(session_id)
         if isinstance(result, Staged):
             result = self.compare(result)
         if isinstance(result, Verified):
             result = self.admit(result)
         if isinstance(result, Refused):
-            with _plain_errors():
+            with self._exclusive(), self._claimed(session_id):
+                if DriveRecorder.active(self.store, session_id) is not None:
+                    raise ImportWaiting("recording")
                 try:
                     refuse(self.survey, session_id, result.files, result.differences,
                            notes=result.notes)
@@ -433,7 +462,13 @@ class FolderImporter:
             if cancelled and cancelled():
                 break
             try:
-                result = self.import_folder(name)
+                with self._attempt():
+                    # The drive may have been tried or have moved since it was listed.
+                    now = self._look(name, states[name].path)[1]
+                    if now.state != "waiting":
+                        states[name] = now
+                        continue
+                    result = self._import(name)
             except old.FolderUnreadable as exc:
                 state, say = "unreadable", _why_unreadable(exc.reason)
             except ImportWaiting as exc:
