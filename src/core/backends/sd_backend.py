@@ -24,7 +24,6 @@ import os
 import re
 import stat
 import subprocess
-import tempfile
 import uuid
 import zipfile
 import zlib
@@ -36,7 +35,7 @@ from typing import Callable, Dict, List, Mapping, Optional, Tuple
 
 from src.core import downloads, kept_files
 from src.core import host_platform as platform
-from src.core.firmware import fetch
+from src.core.firmware import drive_images, fetch
 from src.core.firmware.outcome import Refused
 from src.core.storage import paths
 
@@ -56,23 +55,6 @@ def _host_allowed(host: Optional[str]) -> bool:
 
 def _require_allowed_url(url: str) -> str:
     return fetch.require_url(url, purpose=fetch.Purpose.PI)
-
-
-def _safe_filename(name: str) -> str:
-    """Reject path-traversal in a downloaded file name (mirrors flasher._safe_cache_name)."""
-    if not isinstance(name, str) or name in ("", ".", ".."):
-        raise ValueError(f"refusing unsafe file name: {name!r}")
-    if os.path.basename(name) != name:
-        raise ValueError(f"refusing non-basename file name: {name!r}")
-    if os.path.isabs(name):
-        raise ValueError(f"refusing absolute file name: {name!r}")
-    drive, _ = os.path.splitdrive(name)
-    if drive:
-        raise ValueError(f"refusing file name with drive/UNC prefix: {name!r}")
-    norm = name.replace(chr(92), "/")
-    if ".." in norm.split("/") or "/" in norm:
-        raise ValueError(f"refusing file name with path separator/'..': {name!r}")
-    return name
 
 
 PI_IMAGE_PROFILES: Dict[str, Dict] = {
@@ -1172,7 +1154,7 @@ def flash_sd(profile_id: str, asset: Dict, target: DriveTarget, on_line: Line,
     if not confirmed:
         raise ValueError("flash_sd requires confirmed=True — all data on the target will be destroyed")
 
-    with tempfile.TemporaryDirectory(prefix="cc-sd-", dir=sd_cache_dir(on_line)) as work:
+    with drive_images.work_folder(sd_cache=sd_cache_dir(on_line)) as work:
         on_line(f"[sd] downloading {asset['name']}...")
         result = obtain_image(profile_id, asset, work, on_line, network=True,
                               on_progress=on_progress)

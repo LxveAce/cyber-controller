@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 _locks: dict[str, threading.Lock] = {}
 _guard = threading.Lock()
 _published: dict[str, downloads.Record] = {}
+_SD_WORK_PREFIX = "cc-sd-"
 
 
 def failed_check(*kept: fetch.KeptFile) -> None:
@@ -40,18 +41,23 @@ def failed_check(*kept: fetch.KeptFile) -> None:
 
 
 @contextmanager
-def work_folder() -> Iterator[str]:
-    """Keep the CLI result even if another program still has the image open."""
+def work_folder(*, sd_cache: str | None = None) -> Iterator[str]:
+    """Keep the job result even if another program still has the image open."""
     from src.core.backends import sd_backend as sd
 
-    scratch = tempfile.TemporaryDirectory(prefix="cc-os-", dir=sd.private_cache_dir("os_work"))
+    if sd_cache is None:
+        root, prefix, kind = sd.private_cache_dir("os_work"), "cc-os-", "OS"
+    else:
+        root, prefix, kind = sd_cache, _SD_WORK_PREFIX, "SD"
+    scratch = tempfile.TemporaryDirectory(prefix=prefix, dir=root)
     try:
         yield scratch.name
     finally:
         try:
             scratch.cleanup()
         except OSError:
-            logging.getLogger(__name__).warning("temporary OS image folder could not be removed")
+            logging.getLogger(__name__).warning(
+                "temporary %s image folder could not be removed", kind)
 
 
 def _key(ref: FileRef, purpose: Purpose, address: str, said: downloads.Said) -> str:
@@ -265,7 +271,7 @@ def take(ref: FileRef, *, purpose: Purpose, into: str, network: bool,
             root = sd.private_cache_dir("tails_images", on_line)
         destination = os.path.join(into, name)
         work = os.path.realpath(into)
-        scratch = purpose is Purpose.PI and os.path.basename(work).startswith("cc-sd-")
+        scratch = purpose is Purpose.PI and os.path.basename(work).startswith(_SD_WORK_PREFIX)
         if (os.path.islink(into) or os.path.isjunction(into) or not os.path.isdir(into)
                 or os.path.samefile(into, root)
                 or (not scratch and os.path.samefile(os.path.dirname(work), root))

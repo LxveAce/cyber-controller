@@ -4,9 +4,12 @@ import gzip
 import hashlib
 import json
 import lzma
+import os
+import stat
 import threading
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -22,6 +25,7 @@ from src.core.firmware import drive_images, fetch
 from src.core.firmware.outcome import Refused
 from src.core.firmware.plan import Expect, FileRef
 from src.core.firmware.schema import Sha256
+from src.core.flash_engine import FlashEngine
 
 URL = "https://github.com/org/repo/releases/download/v1/pi.img"
 ASSET = dict(name="pi.img", url=URL, release="v1", updated_at="today")
@@ -83,6 +87,42 @@ def take(job, asset, network=True, profile=PROFILE, line=print, progress=None):
 
 def snapshot(root):
     return {p: p.read_bytes() if p.is_file() else None for p in root.rglob("*")}
+
+
+@pytest.mark.parametrize("loop", [False, True])
+def test_pi_download_follows_at_most_ten_redirects(tmp_path, monkeypatch, loop):
+    replies = [answer(b"") for _ in range(11 if loop else 10)]
+    for reply in replies:
+        reply.status_code = 302
+        reply.headers["Location"] = URL
+    if not loop:
+        replies.append(answer(RAW, len(RAW)))
+    get = Mock(side_effect=replies)
+    monkeypatch.setattr(requests, "get", get)
+    result = take(tmp_path / "job", ASSET)
+    assert get.call_count == 11
+    for reply in replies:
+        reply.close.assert_called_once()
+    if loop:
+        assert isinstance(result, Refused) and result.why == "not allowed"
+    else:
+        assert Path(result.path).read_bytes() == RAW
+
+
+def test_zip_image_must_be_a_regular_file(cache, monkeypatch):
+    link = zipfile.ZipInfo("first.img")
+    link.create_system = 3
+    link.external_attr = (stat.S_IFLNK | 0o777) << 16
+    stream = BytesIO()
+    with zipfile.ZipFile(stream, "w") as archive:
+        archive.writestr(link, b"second.img")
+        archive.writestr("second.img", RAW)
+    body = stream.getvalue()
+    serve(monkeypatch, answer(body, len(body)))
+    monkeypatch.setattr(zipfile.ZipExtFile, "read", forbidden)
+    with pytest.raises(ValueError, match="not a regular file"):
+        sd.flash_sd(PROFILE, dict(ASSET, name="pi.zip"), TARGET, print, confirmed=True)
+    assert not snapshot(cache)
 
 
 @pytest.mark.parametrize("case, suffix, body, size, length", [
@@ -298,6 +338,47 @@ def test_work_copy_lives_through_verification(tmp_path, cache, monkeypatch):
     get.return_value = answer(body, len(body))
     assert take(tmp_path / "fresh", asset).sha256 == sha(RAW)
     assert get.call_count == 2
+
+
+@pytest.mark.parametrize("stop", [False, True], ids=["after-verify", "on-stop"])
+def test_busy_image_preserves_flash_result(cache, monkeypatch, caplog, stop):
+    engine = FlashEngine()
+    serve(monkeypatch, answer(RAW, len(RAW)))
+    lines = []
+
+    def write(path, target, on_line, on_progress, *, confirmed, before_open):
+        if stop:
+            held.enter_context(open(path, "rb"))
+            assert engine.cancel(target.device) == "asked"
+        before_open()
+        assert not stop
+        return 0
+
+    def verify(path, *args):
+        return held.enter_context(open(path, "rb")).read() == RAW
+
+    if os.name != "nt":
+        # POSIX permits unlinking an open file. Simulate the Windows sharing error.
+        def busy(folder):
+            raise PermissionError(folder.name)
+
+        monkeypatch.setattr(TemporaryDirectory, "cleanup", busy)
+    monkeypatch.setattr(sd, "write_image", write)
+    monkeypatch.setattr(sd, "verify_write", verify)
+    with ExitStack() as held:
+        ok = engine.flash_sd_image(PROFILE, ASSET, TARGET.device,
+                                   lambda pct, line: lines.append(line), confirmed=True,
+                                   expected_target={"device": TARGET.device})
+    if stop:
+        assert ok is False
+        assert lines[-1] == "Cancelled. Nothing was written."
+    else:
+        assert ok is True
+        assert "[sd] verification passed" in lines
+        assert lines[-1].endswith("SD card is ready")
+    assert "temporary SD image folder could not be removed" in caplog.text
+    assert str(cache) not in caplog.text
+    assert all(str(cache) not in line and "flash failed" not in line for line in lines)
 
 
 @pytest.mark.parametrize("same", [False, True])

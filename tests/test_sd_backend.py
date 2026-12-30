@@ -38,16 +38,15 @@ def test_require_allowed_url_rejects(url):
 
 
 @pytest.mark.parametrize("name", ["fw.bin", "kali-linux-2024.1-arm64.img.xz"])
-def test_safe_filename_accepts_basename(name):
-    assert sd._safe_filename(name) == name
+def test_download_accepts_basename(name):
+    assert sd.fetch._plain_name(name)
 
 
 @pytest.mark.parametrize("bad", [
     "", ".", "..", "../evil.img", "..\\evil.img", "/abs/evil.img", "a/b", "a\\b", "C:\\x.img",
 ])
-def test_safe_filename_rejects(bad):
-    with pytest.raises(ValueError):
-        sd._safe_filename(bad)
+def test_download_rejects_unsafe_name(bad):
+    assert not sd.fetch._plain_name(bad)
 
 
 def _noline(_l):
