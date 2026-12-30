@@ -282,6 +282,9 @@ class GhostESPProtocol(BaseProtocol):
         # How many notes from the oldest on the board is past: it reads one command after the
         # other, so an echo says it is past every command written before it too.
         self._past = 0
+        # The last command that starts the board's list again whose note was taken back unread.
+        # A write can fail after its bytes went, and the board's echo is then the only sign.
+        self._taken_back = ""
         self._notes_lock = threading.Lock()
         # Bytes of a print of names from the air that may still come; below 0 when none can.
         # Only the bytes that pass make it smaller.
@@ -303,11 +306,6 @@ class GhostESPProtocol(BaseProtocol):
             if len(self._notes) == _NOTES_KEPT and self._past:
                 self._past -= 1
             self._notes = (self._notes + [words])[-_NOTES_KEPT:]
-        if self.restarts_list(command):
-            # The numbers known now are gone once the board reads the command, so a station
-            # printed before the echo is not given one. Its echo starts the new run.
-            with self._list_lock:
-                self._ap_positions.clear()
 
     def forget_command(self, command: str) -> None:
         """Take back a note of *command*: it was not written after all. Its echo may have been
@@ -316,21 +314,27 @@ class GhostESPProtocol(BaseProtocol):
         with self._notes_lock:
             if words in self._notes:
                 self._take_note(words)
+                if self.restarts_list(words):
+                    self._taken_back = words
 
     def _echoed(self, command: str) -> bool:
         """True, and the note taken, when *command* is one the app wrote and has not seen echoed.
         The run rises when the board is now past a command that starts its list again."""
         words = " ".join(command.split())
         with self._notes_lock:
-            if words not in self._notes:
+            noted = words in self._notes
+            if noted:
+                before, at = self._past, self._take_note(words)
+                read = [words, *self._notes[before:at]]
+                self._past = max(self._past, at)
+            elif words and words == self._taken_back:
+                read, self._taken_back = [words], ""
+            else:
                 return False
-            before, at = self._past, self._take_note(words)
-            read = [words, *self._notes[before:at]]
-            self._past = max(self._past, at)
         if any(map(self.restarts_list, read)):
             with self._list_lock:
                 self._start_run()
-        return True
+        return noted
 
     def _take_note(self, words: str) -> int:
         """Take the oldest note of *words* the board is not past, or one it is past when there
@@ -437,9 +441,10 @@ class GhostESPProtocol(BaseProtocol):
         data = dict(held)
         # "Deauth Client" runs `select -a {index}`, so a client carries its access point's place
         # in the list. An access point this scan has not listed leaves it unset and the action is
-        # not offered, instead of selecting whatever sits at a guess.
+        # not offered, instead of selecting whatever sits at a guess. So does a command that starts
+        # the list again until its echo is read; if it was not written, the places still hold.
         place = self._ap_positions.get(data["ap_mac"].upper())
-        if place is not None:
+        if place is not None and not self._restart_unread():
             data["index"] = place
         return ParsedEvent(event_type="client_found", data=data, raw=line)
 

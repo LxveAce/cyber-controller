@@ -369,3 +369,49 @@ def test_the_wait_is_for_the_newest_of_two_such_commands_and_outlives_older_note
     proto.parse_line("ghost> scanap")
     [after] = records(proto, *network(3))
     assert [place(between), place(after)] == [(HOME_MAC, None, None), (HOME_MAC, 3, 3)]
+
+
+def test_a_command_that_was_not_written_leaves_the_stations_their_numbers(route) -> None:
+    station = "AA:BB:CC:DD:EE:F0"
+    route.conn.feed(*network(3), *STATION)
+    take_back = route.ingestor.note_command_writing(route.conn.port, "scanap")
+    route.conn.feed(*STATION)
+    assert numbers(route)[station] is None
+
+    take_back()
+    route.conn.feed(*STATION)
+    assert numbers(route)[station] == 3
+    route.conn.feed(*network(3))
+    assert numbers(route) == {HOME_MAC: 3, station: 3}
+
+
+def test_the_echo_of_a_command_whose_write_failed_after_it_went_starts_a_run() -> None:
+    proto = GhostESPProtocol()
+    records(proto, *network(3))
+    proto.note_command("scanap")
+    proto.forget_command("scanap")
+    assert type(proto.parse_line("ghost> scanap")) is not CommandEchoed
+    [client] = records(proto, *STATION)
+    [again] = records(proto, *network(3))
+    assert "index" not in client.data
+    assert place(again) == (HOME_MAC, 2, 3)
+
+
+def test_the_wait_holds_when_older_notes_the_board_is_past_fall_out() -> None:
+    proto = GhostESPProtocol()
+    for n in range(8):
+        proto.note_command(f"select -a {n}")
+    proto.parse_line("ghost> select -a 7")
+    proto.note_command("scanap")
+    proto.note_command("list -s")
+    assert [place(one) for one in records(proto, *network(3))] == [(HOME_MAC, None, None)]
+
+
+def test_the_wait_holds_when_a_note_the_board_is_past_was_taken_back() -> None:
+    proto = GhostESPProtocol()
+    proto.note_command("list -a")
+    proto.note_command("list -s")
+    proto.parse_line("ghost> list -s")
+    proto.forget_command("list -a")
+    proto.note_command("scanap")
+    assert [place(one) for one in records(proto, *network(3))] == [(HOME_MAC, None, None)]
