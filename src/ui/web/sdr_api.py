@@ -79,11 +79,11 @@ class _Operations:
             raise RuntimeError("Receiver access is unavailable.")
         return owner
 
-    def claim(self, receiver_id, job_id, *, kind="spectrum"):
+    def claim(self, receiver_id, job_id, *, kind="spectrum", stopped=None, what="receiver"):
         with self.ctx.starting() as ready:
             if not ready:
                 raise RuntimeError("The app is closing.")
-            claim = self.owner().claim(receiver_id, job_id)
+            claim = self.owner().claim(receiver_id, job_id, stopped=stopped, what=what)
             with self.lock:
                 self.running[job_id] = (kind, claim)
             return claim
@@ -357,16 +357,18 @@ def register(app, ctx):
         response.headers.set("Content-Disposition", "attachment", filename=f"decoder.{fmt}")
         return response
 
+    admitted_on_arrival(app, "sdr_sweep", "stopped", lambda: ctx.admit())
+
     @app.route("/api/sdr/spectrum", methods=["POST"])
     @ctx.requires_auth
     @ctx.requires_csrf
     @_refusals
-    def sdr_sweep():
+    def sdr_sweep(*, stopped=not_admitted):
         asked_here()
         data = _body("receiver_id", "start_hz", "stop_hz", "bin_hz", "seconds")
         result = spectrum.run_sweep(
             ops, codec.identifier(data.get("receiver_id")), data.get("start_hz"),
-            data.get("stop_hz"), data.get("bin_hz"), data.get("seconds", 8),
+            data.get("stop_hz"), data.get("bin_hz"), data.get("seconds", 8), stopped=stopped,
         )
         ctx.audit("sdr_sweep")
         return result.to_json()

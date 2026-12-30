@@ -11,12 +11,13 @@ from unittest.mock import patch
 
 import pytest
 
-from src.core.sdr import calibration, runner
+from src.core.sdr import calibration, runner, spectrum
 from src.core.sdr import owner as receivers
 from src.ui.web import sdr_listen_api
 from tests.test_sdr_api import STICK, radio  # noqa: F401
 from tests.test_stop_all_app_work import WAIT, context, settle
 from tests.workspace import test_wire_listen_live as listening
+from tests.workspace import test_wire_spectrum_live as sweeps
 
 TONE = struct.pack("<hh", 900, 1100) * 240
 LISTEN = "/api/sdr/listen"
@@ -25,6 +26,8 @@ STARTS = {
     "sensor decoder": ("/api/sdr/jobs", dict(decoder="rtl_433", receiver_id=STICK.id), "rtl_433"),
     "listening session": (LISTEN, dict(receiver_id=STICK.id, freq_hz=100_000_000, mode="wfm",
                                        acknowledged=True), "rtl_fm"),
+    "spectrum sweep": ("/api/sdr/spectrum", dict(receiver_id=STICK.id, start_hz=88_000_000,
+                                                 stop_hz=108_000_000, bin_hz=200_000), "rtl_power"),
 }
 
 
@@ -206,3 +209,16 @@ def test_listen_refuses_a_start_after_stop_all(tmp_path, mode, hz, what):
         assert not desk.audio.running() and not desk.decoder.jobs()
         assert confirmed(desk.send, "listen.start", request).status_code == 200
         assert ready.wait(WAIT)
+
+
+def test_spectrum_refuses_a_sweep_after_stop_all(tmp_path):
+    with patch.object(spectrum.install, "sdr_dir", return_value=tmp_path), sweeps.desktop() as desk:
+        request = sweeps.plan(desk)
+        desk.run.return_value = runner.EndInfo(0, True, False, "", 0)
+        with overtaken(desk.client.application.extensions["cc_field"]):
+            late = confirmed(desk.post, "measure", request)
+        assert (late.status_code, late.json.get("error")) == (409, sentence("spectrum sweep"))
+        desk.run.assert_not_called()
+        assert not desk.owner.leases() and not list(tmp_path.iterdir())
+        assert confirmed(desk.post, "measure", request).status_code == 200
+        desk.run.assert_called_once()

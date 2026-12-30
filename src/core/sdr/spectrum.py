@@ -81,7 +81,7 @@ def _argv(device: Receiver, start: int, stop: int, width: int) -> list[str]:
 
 
 def run_sweep(owner: ReceiverOwner, receiver_id: str, start_hz: int, stop_hz: int,
-              bin_hz: int, seconds: float) -> SpectrumResult:
+              bin_hz: int, seconds: float, *, stopped=None) -> SpectrumResult:
     codec.integer(start_hz, 1)
     codec.integer(stop_hz, start_hz + 1, start_hz + _MAX_SPAN)
     codec.integer(bin_hz, 1, _MAX_STEP)
@@ -98,7 +98,7 @@ def run_sweep(owner: ReceiverOwner, receiver_id: str, start_hz: int, stop_hz: in
             blocks.add(data[offset:offset + _WINDOW])
         pending = data[complete:]
 
-    claim = owner.claim(receiver_id, result_id)
+    claim = owner.claim(receiver_id, result_id, stopped=stopped, what="spectrum sweep")
     try:
         device = calibration.select_receiver(receiver_id)
         argv = _argv(device, start_hz, stop_hz, bin_hz)

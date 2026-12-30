@@ -74,7 +74,7 @@ PLACES = (FORWARDED, BEHIND_A_PROXY, RELAYED, HEADERLESS, PEER, LAN)
 FIELD = {"api_arm_step", "api_broadcast", "api_broadcast_intent", "api_command", "api_macros_run",
          "api_target_action", "drive_resume", "drive_start", "hostradio_sweep",
          "lora_listen", "lora_send", "recon_start", "sdr_listen_start", "sdr_start",
-         "workspace.invoke"}
+         "sdr_sweep", "workspace.invoke"}
 
 
 def _block(name):

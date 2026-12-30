@@ -75,7 +75,8 @@ def _measure(call):
     signed_in = dict(session)
     with current_app.app_context(), current_app.request_context(env):
         session.update(signed_in)
-        response = current_app.make_response(current_app.view_functions["sdr_sweep"]())
+        response = current_app.make_response(
+            current_app.view_functions["sdr_sweep"](stopped=call.stopped))
         return {**_snapshot(_reply(response)), "measured": True}
 
 
