@@ -283,6 +283,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - A LxveOS arm line carrying a stray answer field no longer raises an error or fills the log.
 - In local-only mode, operators can use Tools > Settings > Updates > Check now for the same confirmed release check as the Updates page.
 - Flashing checks the exact filename and any folder the build specifies in a release archive. It stops if a required file is missing or a requested filename appears more than once, even with different capitalization.
+- STOP ALL now catches a Drive that is still starting: it opens no further input, and what it had recorded is kept. A Drive or LoRa Listen asked for before STOP ALL no longer starts after it. Stop listening answers while a Drive is starting.
 
 ### Removed
 
