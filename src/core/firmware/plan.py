@@ -39,7 +39,7 @@ from src.core.firmware.request import (
     TailsImage,
     Target,
 )
-from src.core.firmware.resolvers import Build, Release
+from src.core.firmware.resolvers import Build, Release, stands_in, way
 from src.core.firmware.schema import (
     Board,
     FlashChip,
@@ -271,8 +271,6 @@ _PLANNERS: Mapping[type, str] = MappingProxyType({
     SystemImage: "plan_image",
     TailsImage: "plan_image",
 })
-#: The chip of a listed file that the profile's rules say nothing of.
-_CHIP_UNSAID = "esp32"
 
 
 def resolve(request: Request, known: Known) -> Plan | Refused:
@@ -301,13 +299,20 @@ def resolve(request: Request, known: Known) -> Plan | Refused:
         if job.board and board is None:
             return Refused(f"Nothing was written. {profile.name} has no board named {job.board}. "
                            "Choose one of its boards.", "no board")
+        with_, its_chip = way(profile, job.build)
+        # A named board with another chip is told that the build is not for it.
+        by_build = with_ != profile.flash.with_ and (
+            board is None or board.chip in (None, its_chip))
+        if by_build:
+            chip = its_chip
         if board and board.chip and chip not in ("", board.chip):
             return Refused(
                 f"Nothing was written. {board.name} has an {flash_core.chip_label(board.chip)}, "
                 f"and the board that is connected is an {flash_core.chip_label(chip)}. Choose the "
                 "board that is connected.", "another board", chip=chip)
         chip = chip or (board.chip if board else "") or profile.chip.replace("auto", "")
-        how = profile.how_for(board)
+        how = (How(with_, _module_of(with_).BACKEND.options()) if by_build
+               else profile.how_for(board))
         build = _choose(job.build, chip, profile, known.release, board)
         if isinstance(build, Build) and build.backend not in ("", how.with_):
             how = How(build.backend, _module_of(build.backend).BACKEND.options())
@@ -330,7 +335,7 @@ def resolve(request: Request, known: Known) -> Plan | Refused:
     if isinstance(job, Firmware) and job.pre_backup and record.name != "esptool":
         return Refused("A pre-flash backup needs an esptool serial port. Nothing was written.",
                        "no backup")
-    if read and not read.chip:
+    if read and not read.chip and _asks_the_board(record.name):
         return Refused(_not_read(request.target, read), "not read")
     mode = getattr(how.options, "mode", "")
     if isinstance(job, Firmware):
@@ -457,7 +462,7 @@ def _choose(asked_for: str, chip: str, profile: Profile, release: Release | None
     if release is None or release.not_asked:
         why = release.not_asked if release else "The builds of its release are not known."
         return Refused(f"Nothing was written. {why}", "no release", chip=chip)
-    builds = _with_a_chip(release.builds, profile)
+    builds = release.builds
     if named_board and named_board.takes:
         # A listing can give each of its files the chip of the firmware's first board.
         builds = tuple(replace(build, chip=named_board.chip or build.chip) for build in builds
@@ -476,14 +481,19 @@ def _choose(asked_for: str, chip: str, profile: Profile, release: Release | None
             else "Nothing was written. The latest release of this firmware has no build.",
             "source only" if source_only else "no build", chip=chip)
 
-    by_board = named_board is None and not _asks_the_board(profile)
+    by_board = named_board is None and not _asks_the_board(profile.flash.with_)
 
-    def boards(build: Build) -> tuple[list[str], list[str]]:
-        return _boards_of(build, profile) if by_board else ([], [])
+    def boards(build: Build) -> tuple[list[str], list[str], list[str]]:
+        return _boards_of(build, profile) if by_board else ([], [], [])
 
     def taken_by_none(build: Build) -> Refused:
+        _takes, others, another_way = boards(build)
+        if another_way:
+            return Refused(f"Nothing was written. {build.name} is for "
+                           f"{' or '.join(another_way)}. Choose that board to flash it.",
+                           "no board", chip=chip)
         return Refused(f"Nothing was written. This profile's board rules do not accept "
-                       f"{build.name} for {' or '.join(boards(build)[1])}. Choose a build "
+                       f"{build.name} for {' or '.join(others)}. Choose a build "
                        "accepted by this profile.", "no build", chip=chip)
 
     def choose(words: str, among: tuple[Build, ...]) -> Refused:
@@ -498,7 +508,7 @@ def _choose(asked_for: str, chip: str, profile: Profile, release: Release | None
     board = flash_core.chip_label(chip)
     if not asked_for:
         if len(offered) == 1:
-            takes, others = boards(offered[0])
+            takes, others, _another_way = boards(offered[0])
             if not others:
                 return offered[0]
             return choose(f"Nothing was written. This firmware's one build here is for "
@@ -524,30 +534,29 @@ def _choose(asked_for: str, chip: str, profile: Profile, release: Release | None
                   + " and press Flash again.", here)
 
 
-def _asks_the_board(profile: Profile) -> bool:
-    """Whether the tool of *profile* can ask a board what it is. esptool alone can."""
-    return profile.flash.with_ == "esptool"
+def _asks_the_board(way_of_it: str) -> bool:
+    """Whether the tool of the backend *way_of_it* can ask a board what it is. esptool alone can."""
+    return way_of_it == "esptool"
 
 
-def _boards_of(build: Build, profile: Profile) -> tuple[list[str], list[str]]:
-    """The names of *profile*'s boards of *build*'s chip that take it, and of those that take
-    another file or are flashed another way."""
+def _boards_of(build: Build, profile: Profile) -> tuple[list[str], list[str], list[str]]:
+    """The names of *profile*'s boards of *build*'s chip that take it, of those that take another
+    file or are flashed another way, and of those among the second that are flashed another way
+    and name this very file as theirs."""
     takes: list[str] = []
     others: list[str] = []
+    another_way: list[str] = []
     for board in profile.boards:
-        if board.chip == build.chip:
-            its = (profile.how_for(board).with_ == profile.flash.with_
-                   and (not board.takes or re.fullmatch(board.takes, build.name)))
-            (takes if its else others).append(board.name)
-    return takes, others
-
-
-def _with_a_chip(builds: tuple[Build, ...], profile: Profile) -> tuple[Build, ...]:
-    if not _asks_the_board(profile) or not isinstance(profile.source, GithubRelease):
-        return builds
-    rules = profile.source.chip_map
-    unsaid = rules.default if rules and rules.default else _CHIP_UNSAID
-    return tuple(build if build.chip else replace(build, chip=unsaid) for build in builds)
+        if board.chip != build.chip:
+            continue
+        fits = not board.takes or re.fullmatch(board.takes, build.name) is not None
+        if profile.how_for(board).with_ == profile.flash.with_:
+            (takes if fits else others).append(board.name)
+            continue
+        others.append(board.name)
+        if board.takes and fits:
+            another_way.append(board.name)
+    return takes, others, another_way
 
 
 def _for_chip(builds: tuple[Build, ...], chip: str, images: Images | None) -> tuple[Build, ...]:
@@ -574,8 +583,7 @@ def _named(builds: tuple[Build, ...], asked_for: str) -> tuple[Build, ...]:
     of_chip = tuple(build for build in builds if build.chip.lower() == word)
     if whole or of_chip or word in flash_core.CHIP_IDS:
         return whole or of_chip
-    piece = re.compile(rf"(?:^|[_.-]){re.escape(word)}(?:[_.-]|$)")
-    return tuple(build for build in builds if piece.search(build.name.lower()))
+    return tuple(build for build in builds if stands_in(word, build.name))
 
 
 def _image_named(job: PiImage, release: Release | None) -> Build | Refused:

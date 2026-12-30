@@ -20,9 +20,10 @@ import pytest
 
 from src.core import flash_backends, flash_core, profile_loader
 from src.core.firmware import convert, registry
-from src.core.firmware.backend import NoOptions, options_of
-from src.core.firmware.plan import CopyToVolume, File, Known, Plan, resolve
-from src.core.firmware.request import Confirm, Firmware, OnUf2Volume, ask
+from src.core.firmware.backend import NoOptions, Program, options_of
+from src.core.firmware.outcome import Refused
+from src.core.firmware.plan import BoardRead, CopyToVolume, File, Known, Plan, _choose, resolve
+from src.core.firmware.request import Confirm, Firmware, OnPort, OnUf2Volume, ask
 from src.core.firmware.resolvers import Build, Release, builds, way
 from src.core.firmware.schema import (
     AssetMatch,
@@ -199,6 +200,26 @@ def test_the_name_of_a_board_is_not_found_in_a_longer_one():
     assert way(mesh, "pico") == way(mesh, "meshtastic-PICO-2.7") == ("uf2", "rp2040")
     assert way(mesh, "pico2") == way(mesh, "meshtastic-pico2-2.7") == ("uf2", "rp2350")
     assert way(mesh, "picos") == way(mesh, "") == way(mesh, "heltec-v3") == ("esptool", "")
+
+
+def test_each_build_is_found_by_its_names_under_its_own_way():
+    """One word that named a board of one table and a build of the other would send that build
+    to a drive of another board."""
+    asked = 0
+    for profile in registry.registry().profiles.values():
+        source = profile.source
+        if not isinstance(source, GithubRelease) or not source.chip_uf2_boards:
+            continue
+        archives = [rule.zip_name_template.format(chip=chip, version="2.7")
+                    for rule in (source.chip_zip_boards, source.chip_uf2_boards) if rule
+                    for chip in rule.boards_by_chip]
+        for build in builds(profile, "2.7", [_row(name) for name in archives]).builds:
+            own = (build.backend, build.chip) if build.backend == "uf2" else (
+                profile.flash.with_, "")
+            for word in (build.name, build.board, build.name.upper()):
+                assert way(profile, word) == own, (profile.id, word)
+                asked += 1
+    assert asked == 129
 
 
 def _real(name: str) -> Release:
@@ -416,6 +437,91 @@ def test_the_boot_files_of_an_archive_go_where_its_chip_starts():
             0x8000, 0xE000, rule.console_image.offset]
         assert build.support_members[-1][0] == rule.console_image.member
         assert build.board and build.offset == 0x10000
+
+
+MDK = "Makerdiary nRF52840 MDK USB Dongle"
+BRIDGE = "CatSniffer V3 (RP2040 USB bridge)"
+
+
+@pytest.mark.parametrize("name, file, other, board", [
+    ("whad_butterfly", "butterfly-mdk-fwupgrade.uf2", "butterfly-fwupgrade.zip", MDK),
+    ("catsniffer", "catsniffer-v3.1.0.1.uf2", "sniffer_fw_Catsniffer_v3.x.hex", BRIDGE)])
+def test_the_file_of_a_board_that_is_flashed_another_way_sends_to_that_board(
+        name, file, other, board):
+    """The choice is asked by itself, since the tools of the two firmwares have no plan yet."""
+    profile, both = _shipped(name), _real(name)
+    its = next(build for build in both.builds if build.name == file)
+
+    def told(answer) -> tuple:
+        return answer.reason, answer.why, answer.choose_from
+    for_the_board = (f"Nothing was written. {file} is for {board}. Choose that board to flash it.",
+                     "no board", ())
+    for asked_for in ("", file, "no_such"):
+        assert told(_choose(asked_for, "", profile, Release((its,)), None)) == for_the_board
+    assert told(_choose(file, "", profile, both, None)) == for_the_board
+    unasked = _choose("", "", profile, both, None)
+    taken = unasked if isinstance(unasked, Build) else unasked.choose_from[0]
+    assert taken.name == other and its not in getattr(unasked, "choose_from", ())
+    assert isinstance(unasked, Build) == (name == "catsniffer")
+    assert _choose(other, "", profile, both, None).name == other
+
+
+DRIVES = {"E:\\": "E:\\ (Board-ID: PICO)"}
+
+
+def _mesh(build: str, read: BoardRead | None, board: str = "", target=None):
+    profile = _shipped("meshtastic")
+    names = ("firmware-esp32s3-2.7.zip", "firmware-rp2040-2.7.zip", "firmware-rp2350-2.7.zip")
+    request = ask(Firmware("meshtastic", build, board=board), target or OnUf2Volume(),
+                  work_id="w1", consent=[Confirm.UNPROVEN_TOOL])
+    return resolve(request, Known(
+        registry.registry(), read, builds(profile, "2.7", [_row(name) for name in names]),
+        programs={"esptool": Program(("python", "-m", "esptool"), "bundled", "5.3.0")},
+        volumes=DRIVES))
+
+
+@pytest.mark.parametrize("read", [
+    None, BoardRead("", why=flash_core.NO_ANSWER), BoardRead("esp32s3", 8)],
+    ids=["not asked", "did not answer", "another board on a port"])
+@pytest.mark.parametrize("word", ["pico", "PICO", " meshtastic-pico-2.7 "])
+def test_a_build_for_a_uf2_drive_goes_by_no_read_of_a_board(read, word):
+    plan = _mesh(word.strip(), read)
+    assert isinstance(plan, Plan), plan
+    assert (plan.backend, plan.chip, plan.build.name) == ("uf2", "rp2040", "meshtastic-pico-2.7")
+    assert plan.write == CopyToVolume(File("firmware"), "E:\\") and not plan.reads
+
+
+def test_the_chip_of_a_uf2_board_is_asked_for_as_that_chip():
+    answer = _mesh("rp2350", BoardRead("", why=flash_core.NO_ANSWER))
+    assert (answer.why, answer.chip) == ("choose a build", "rp2350")
+    assert [build.board for build in answer.choose_from] == ["pico2", "pico2w"]
+
+
+def test_a_board_that_did_not_answer_is_told_where_the_tool_asks_it():
+    unread = BoardRead("", why=flash_core.NO_ANSWER)
+    for word in ("heltec-v3", "", "no_such"):
+        answer = _mesh(word, unread, target=OnPort("COM7"))
+        assert answer.why == "not read" and "did not answer" in answer.reason
+
+
+def test_a_named_board_of_another_chip_is_not_sent_to_a_drive():
+    answer = _mesh("pico", None, board="Heltec LoRa V3")
+    assert isinstance(answer, Refused) and answer.chip == "esp32s3"
+    assert "pico is not a build for an ESP32-S3" in answer.reason
+
+
+def test_a_build_whose_name_says_two_chips_is_given_none():
+    listed = [_row("esp32_marauder-s3-c5.bin")]
+    marauder = _shipped("marauder")
+    source = replace(marauder.source, asset_match=AssetMatch())
+    profile = replace(marauder, source=source)
+    release = builds(profile, "v1", listed)
+    assert [build.chip for build in release.builds] == [""]
+    shelf = registry.Registry({profile.id: profile}, (), frozenset())
+    answer = resolve(ask(Firmware("marauder"), OnPort("COM7"), work_id="w1"),
+                     Known(shelf, BoardRead("esp32", 4), release, programs={
+                         "esptool": Program(("python", "-m", "esptool"), "bundled", "5.3.0")}))
+    assert isinstance(answer, Refused) and "no build for an ESP32," in answer.reason
 
 
 class _Opened(AssertionError):

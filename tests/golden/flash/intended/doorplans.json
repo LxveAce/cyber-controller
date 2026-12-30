@@ -3,53 +3,15 @@
     "case": "meshtastic/chip not read/full/meshtastic-pico-missing",
     "field": "refused.message",
     "old": "Nothing was written. meshtastic-pico-missing is not a build in the latest release of this firmware. Choose one of its builds and press Flash again.",
-    "new": "Nothing was written. meshtastic-pico-missing is not in the latest release of this firmware. Choose one of its builds and press Flash again.",
-    "reason": "The plan says this of every firmware in one sentence, and the old path had two for it."
-  },
-  {
-    "case": "meshtastic/chip not read/full/meshtastic-pico-missing",
-    "field": "refused.choose_from",
-    "old": [
-      "meshtastic-pico-1.2.3",
-      "meshtastic-picow-1.2.3",
-      "meshtastic-rak11310-1.2.3"
-    ],
-    "new": [
-      "meshtastic-pico-1.2.3",
-      "meshtastic-picow-1.2.3",
-      "meshtastic-rak11310-1.2.3",
-      "meshtastic-pico2-1.2.3",
-      "meshtastic-pico2w-1.2.3",
-      "meshtastic-rak4631-1.2.3",
-      "meshtastic-t-echo-1.2.3",
-      "meshtastic-nano-g2-ultra-1.2.3",
-      "meshtastic-thinknode_m1-1.2.3",
-      "meshtastic-tracker-t1000-e-1.2.3",
-      "meshtastic-seeed_xiao_nrf52840_kit-1.2.3",
-      "meshtastic-heltec-mesh-node-t114-1.2.3",
-      "meshtastic-wio-tracker-wm1110-1.2.3",
-      "meshtastic-rak2560-1.2.3",
-      "meshtastic-canaryone-1.2.3"
-    ],
-    "reason": "The old path took the chip from the part of the name that it knew. The board was not read and the name is in no build, so the plan offers every build of the release."
+    "new": "Nothing was written. meshtastic-pico-missing is not in the latest release of this firmware. Choose one of its builds for an RP2040 and press Flash again.",
+    "reason": "The plan says this of every firmware in one sentence, and the old path had two for it. The chip is that of the board the name holds."
   },
   {
     "case": "meshtastic/chip not read/full/pico2w",
     "field": "refused.message",
     "old": "Nothing was written. The latest release of this firmware has no build for RP2350.",
-    "new": "Nothing was written. pico2w is not in the latest release of this firmware. Choose one of its builds and press Flash again.",
-    "reason": "The old path took the name for an RP2350's and told of the chip. The plan takes no chip from a name that is in no build, and tells of the name."
-  },
-  {
-    "case": "meshtastic/chip not read/full/pico2w",
-    "field": "refused.choose_from",
-    "old": [],
-    "new": [
-      "meshtastic-pico-1.2.3",
-      "meshtastic-picow-1.2.3",
-      "meshtastic-rak11310-1.2.3"
-    ],
-    "reason": "The old path offered nothing. The release has builds, so the plan lists them."
+    "new": "Nothing was written. This firmware has no build for an RP2350, which is what this board is.",
+    "reason": "The plan has one sentence for a chip with no build. It tells of a board where a word gave the chip, and buildchoice owes the wording."
   },
   {
     "case": "meshtastic/chip not read/full/pico/kept",

@@ -295,7 +295,9 @@ def test_the_file_of_one_of_two_boards_of_a_chip_is_not_written_for_no_board(mon
             "(PCA10059). Name it to flash it.", "choose a build")
         assert [build.name for build in answer.choose_from] == [MDK.others]
     alone = MDK.planned(MDK.file, board="")
-    assert (alone.why, alone.choose_from) == ("no build", ())
+    assert (alone.why, alone.choose_from) == ("no board", ())
+    assert alone.reason == (
+        f"Nothing was written. {MDK.file} is for {MDK.board}. Choose that board to flash it.")
 
 
 @pytest.mark.parametrize("folder, key, one", [

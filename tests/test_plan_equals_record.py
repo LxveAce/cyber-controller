@@ -63,7 +63,7 @@ from src.core.firmware.request import (
     TailsImage,
     ask,
 )
-from src.core.firmware.schema import ChipMap, How, NotFixed
+from src.core.firmware.schema import How, NotFixed
 from tests.golden.flash import cases as rules
 from tests.golden.flash import record
 
@@ -689,19 +689,6 @@ def test_a_boot_file_with_no_place_is_refused():
     answer = resolve(*_marauder(known=_of({"support_files": support})))
     assert "does not say where" in answer.reason and answer.try_mode == "app"
     assert isinstance(resolve(*_marauder(mode="app", known=_of({"support_files": support}))), Plan)
-
-
-@pytest.mark.parametrize("rules_of", [None, ChipMap("fragments", rules=(("s3", "esp32s3"),))])
-def test_a_file_nothing_is_said_of_is_for_an_esp32(rules_of):
-    source = replace(_registry().profiles["marauder"].source, chip_map=rules_of)
-    unsaid = _with(CYD, chip="")
-    spec = {"strategy": "fragments", "rules": [["s3", "esp32s3"]]}
-    assert flash_core._chip_from_spec(spec, CYD.name, None) == "esp32"
-    plan = resolve(*_marauder(release=unsaid, known=_of(source=source)))
-    assert plan.chip == plan.build.chip == "esp32"
-    said = replace(source, chip_map=ChipMap("fragments", default="esp32s2"))
-    answer = resolve(*_marauder(release=unsaid, known=_of(source=said)))
-    assert "is not a build for an ESP32," in answer.reason
 
 
 def test_a_build_of_another_chip_is_not_offered():
