@@ -696,13 +696,16 @@ def test_no_partial_admission_or_stray_stage(tmp_path, monkeypatch, caplog, jour
     sibling.mkdir(parents=True)
     marker = sibling / "keep"
     marker.write_bytes(b"keep")
-    remove = imp.shutil.rmtree
 
-    def owned_only(target, *args, **kwargs):
-        assert target.parent == sibling.parent and target != sibling
-        return remove(target, *args, **kwargs)
+    def owned_only(remove):
+        def call(target, *args, **kwargs):
+            assert target.is_relative_to(sibling.parent) and not target.is_relative_to(sibling)
+            assert target != sibling.parent
+            return remove(target, *args, **kwargs)
+        return call
 
-    monkeypatch.setattr(imp.shutil, "rmtree", owned_only)
+    for name in ("unlink", "rmdir"):
+        monkeypatch.setattr(Path, name, owned_only(getattr(Path, name)))
     try:
         with protect(path, sibling):
             staged = stage(importer, path)
@@ -727,7 +730,7 @@ def test_no_partial_admission_or_stray_stage(tmp_path, monkeypatch, caplog, jour
             assert verified.mark == before
             with pytest.raises(ValueError):
                 importer.compare(staged)
-            with patch.object(imp.shutil, "rmtree", side_effect=OSError("private-name")):
+            with patch.object(Path, "rmdir", side_effect=OSError("private-name")):
                 importer.close()
             assert "clean" in caplog.text.lower() and "private-name" not in caplog.text
             with pytest.raises(OSError):
@@ -767,7 +770,8 @@ def test_cleanup_respects_ownership(tmp_path, importer, monkeypatch, fault):
         directory = child if fault == "identity" else child.parent
         directory.rename(directory.with_name("original"))
         child.mkdir(parents=True)
-    with patch.object(imp.shutil, "rmtree", side_effect=AssertionError("foreign target")):
+    with patch.object(Path, "rmdir", side_effect=AssertionError("foreign target")), \
+            patch.object(Path, "unlink", side_effect=AssertionError("foreign target")):
         importer.close()
     assert child.is_dir()
 
@@ -902,7 +906,8 @@ def test_replaced_scratch_is_neither_read_nor_removed(tmp_path, importer, monkey
     original = Path.is_junction
     monkeypatch.setattr(Path, "is_junction", lambda p: p == target or original(p))
     with patch.object(imp, "mark", side_effect=AssertionError("read foreign store")), \
-            patch.object(imp.shutil, "rmtree", side_effect=AssertionError("foreign target")):
+            patch.object(Path, "unlink", side_effect=AssertionError("foreign target")), \
+            patch.object(Path, "rmdir", side_effect=AssertionError("foreign target")):
         with pytest.raises(OSError):
             importer.compare(staged)
     assert target.exists()

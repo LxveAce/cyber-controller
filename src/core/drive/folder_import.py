@@ -12,6 +12,7 @@ from dataclasses import astuple, dataclass, field, replace
 from pathlib import Path
 from threading import Lock, get_ident
 from typing import Literal
+from weakref import WeakKeyDictionary
 
 from src.core.field import streams
 from src.core.field.drive import DriveSession
@@ -194,6 +195,20 @@ def _plain_errors():
         raise OSError("Could not read or write the drive.") from None
 
 
+class _Turn:
+    """Which attempt has a survey now. Two importers of it could each undo what the other kept."""
+
+    def __init__(self):
+        self.lock = Lock()
+        self.attempt = None
+
+
+_turns = WeakKeyDictionary()
+_turns_lock = Lock()
+# All that an open survey can leave in its folder.
+_SCRATCH = ("survey.db", "survey.db-wal", "survey.db-shm", "survey.db-journal", "owner.lock")
+
+
 class FolderImporter:
     def __init__(self, survey: Survey, store: SessionStore) -> None:
         if _identity(store.root) != _identity(survey.folder):
@@ -201,32 +216,37 @@ class FolderImporter:
         self.survey = survey
         self.store = store
         self._staging = survey.folder.absolute() / "survey" / "staging"
-        self._guard = Lock()
-        self._owner = self._scratch = self._pair = self._verified = self._attempting = None
+        with _turns_lock:
+            self._turn = _turns.setdefault(survey, _Turn())
+        self._clear()
+
+    def _clear(self):
+        self._owner = self._scratch = self._pair = self._verified = None
+        self._made, self._opened = [], False
 
     @contextmanager
     def _exclusive(self):
-        if not self._guard.acquire(False):
+        if not self._turn.lock.acquire(False):
             raise ImportWaiting("busy")
         try:
-            if self._attempting not in (None, get_ident()):
+            if self._turn.attempt not in (None, (self, get_ident())):
                 raise ImportWaiting("busy")
             with _plain_errors():
                 yield
         finally:
-            self._guard.release()
+            self._turn.lock.release()
 
     @contextmanager
     def _attempt(self):
-        """Hold the importer from the first step until the outcome is kept."""
+        """Hold the survey's turn from the first look until the outcome is kept."""
         with self._exclusive():
-            if self._pair or self._attempting:
+            if self._pair or self._turn.attempt:
                 raise ImportWaiting("busy")
-            self._attempting = get_ident()
+            self._turn.attempt = self, get_ident()
         try:
             yield
         finally:
-            self._attempting = None
+            self._turn.attempt = None
 
     def _has_drive(self, session_id):
         try:
@@ -333,9 +353,13 @@ class FolderImporter:
         child = root / secrets.token_hex(16)
         child.mkdir(mode=0o700)
         self._owner = child, parent, _identity(child)
-        if _identity(root) != parent or any(child.iterdir()):
-            self._owner = None
+        self._made.append((child, _identity(child)))
+        inner = child / "survey"
+        inner.mkdir(mode=0o700)
+        self._made.append((inner, _identity(inner)))
+        if _identity(root) != parent or [*child.iterdir()] != [inner] or any(inner.iterdir()):
             raise OSError("invalid scratch folder")
+        self._opened = True
         self._scratch = open_survey(child, app_version=self.store.app_version)
         self._owned_child()
         _writable(self._scratch, True)
@@ -486,11 +510,19 @@ class FolderImporter:
             if self._scratch:
                 self._scratch.close()
             if self._owner:
-                shutil.rmtree(self._owned_child())
+                self._owned_child()
+                if any(_identity(folder) != made for folder, made in self._made):
+                    raise OSError("scratch folder changed")
+                if self._opened:
+                    for name in _SCRATCH:
+                        (self._made[-1][0] / name).unlink(missing_ok=True)
+                # A folder that holds anything else is not empty, and so it stays.
+                for folder, _ in reversed(self._made):
+                    folder.rmdir()
         except (OSError, sqlite3.Error):
             logging.getLogger(__name__).warning("Could not clean up the temporary drive copy.")
         finally:
-            self._owner = self._scratch = self._pair = self._verified = None
+            self._clear()
 
     def close(self) -> None:
         with self._exclusive():

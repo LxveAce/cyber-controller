@@ -331,7 +331,7 @@ def test_no_partial_admission_or_stray_stage(tmp_path, monkeypatch, caplog, jour
                 result = importer.admit(proof)
                 assert real(result) == [("untouched", "folder", None)]
             elif fault == "cleanup":
-                with patch.object(imp.shutil, "rmtree", side_effect=OSError("private-name")):
+                with patch.object(Path, "rmdir", side_effect=OSError("private-name")):
                     assert importer.admit(proof) == main.session(path.name)
                 assert "Could not clean up" in caplog.text
             elif fault == "refusal":
@@ -742,17 +742,86 @@ def test_a_scratch_folder_that_cannot_be_listed_is_removed(tmp_path, importer):
     not_moved(importer)
 
 
-def test_a_scratch_folder_with_a_strangers_file_is_left(tmp_path, importer):
+@pytest.mark.parametrize("name", ["other", "survey/survey.db", "survey/"])
+@pytest.mark.parametrize("listed", [True, False])
+def test_a_scratch_folder_with_a_strangers_file_is_left(tmp_path, importer, name, listed):
     path = drives.clean_full(tmp_path)
     staging = importer.survey.folder / "survey" / "staging"
-    original = Path.mkdir
+    make, listing = Path.mkdir, Path.iterdir
 
     def planted(where, *args, **kwargs):
-        original(where, *args, **kwargs)
+        make(where, *args, **kwargs)
         if where.parent == staging:
-            (where / "other").write_bytes(b"keep")
+            file = where / name
+            make(file if name.endswith("/") else file.parent, exist_ok=True)
+            if not name.endswith("/"):
+                file.write_bytes(b"keep")
 
-    with patch.object(Path, "mkdir", planted), pytest.raises(OSError):
+    def fail(where):
+        if not listed and staging in where.parents:
+            raise OSError(errno.EIO, "private-name")
+        return listing(where)
+
+    with patch.object(Path, "mkdir", planted), patch.object(Path, "iterdir", fail), \
+            pytest.raises(OSError):
         importer.stage(path.name)
     child, = staging.iterdir()
-    assert (child / "other").read_bytes() == b"keep"
+    left = child / name
+    assert left.is_dir() if name.endswith("/") else left.read_bytes() == b"keep"
+
+
+@pytest.mark.parametrize("name", ["other", "survey/other"])
+def test_cleanup_leaves_a_file_that_came_later(tmp_path, importer, caplog, name):
+    path = drives.clean_full(tmp_path)
+    child = stage(importer, path).store.folder
+    (child / name).write_bytes(b"keep")
+    importer.close()
+    assert [p for p in child.rglob("*") if p.is_file()] == [child / name]
+    assert (child / name).read_bytes() == b"keep"
+    assert "Could not clean up" in caplog.text
+
+
+def test_cleanup_leaves_a_folder_put_in_place_of_the_survey(tmp_path, importer, caplog):
+    path = drives.clean_full(tmp_path)
+    staged = stage(importer, path)
+    inner = staged.store.folder / "survey"
+    staged.store.close()
+    inner.rename(inner.with_name("aside"))
+    inner.mkdir()
+    (inner / "survey.db").write_bytes(b"keep")
+    importer.close()
+    assert (inner / "survey.db").read_bytes() == b"keep"
+    assert "Could not clean up" in caplog.text
+
+
+@pytest.mark.parametrize("threaded", [False, True])
+@pytest.mark.parametrize("phase", ["_look", "stage", "compare", "admit"])
+def test_importers_of_one_survey_take_turns(tmp_path, monkeypatch, journal, phase, threaded):
+    path = drives.clean_full(tmp_path)
+    importer = opened(tmp_path)
+    passes(monkeypatch)
+    other = imp.FolderImporter(importer.survey, importer.store)
+    run, seen, calls = getattr(importer, phase), [], []
+
+    def second():
+        with patch.object(imp.MODULES["map"], "check", refusing):
+            return [busy(step, path.name) for step in (other.import_folder, other.stage)]
+
+    def first(*args):
+        calls.append(args)
+        # The first look only makes the list.
+        if phase != "_look" or len(calls) == 2:
+            seen.extend(in_thread(second) if threaded else second())
+        return run(*args)
+
+    monkeypatch.setattr(importer, phase, first)
+    try:
+        with protect(path):
+            assert [found.state for found in importer.import_all()] == ["admitted"]
+        assert seen == ["busy", "busy"]
+        assert keep.receipt(importer.survey, path.name).state == "admitted"
+        monkeypatch.undo()
+        assert [found.state for found in other.import_all()] == ["admitted"]
+        no_scratch(importer)
+    finally:
+        importer.survey.close()

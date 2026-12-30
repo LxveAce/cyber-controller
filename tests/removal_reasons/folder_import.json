@@ -2,8 +2,8 @@
   "src/core/drive/folder_import.py": {
     "FolderImporter._discard": {
       "reason": "NEVER_FINISHED",
-      "counts": {"rmtree": 1},
-      "why": "The importer checks the staging directory and its child against their original identities before removing only this attempt's temporary survey."
+      "counts": {"unlink": 1, "rmdir": 1},
+      "why": "The importer checks its temporary survey's folder against the one it made, removes only the files a survey writes there, and leaves a folder that holds anything else."
     }
   }
 }
