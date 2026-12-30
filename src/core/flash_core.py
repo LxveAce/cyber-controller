@@ -1282,13 +1282,33 @@ def _the_member_ending_in(zip_path: str, archive: str, ending: str) -> str:
     return found[0]
 
 
+def _the_member_named(zip_path: str, archive: str, member: str) -> str:
+    """The one member of the archive at *zip_path* that *member* names, as the archive writes it.
+    A name with no folder finds its file in any folder, and a name with one only that file. Two
+    files of one last part are refused, whichever was asked for: both are kept under one name."""
+    import zipfile
+
+    want = os.path.basename(member)
+    with zipfile.ZipFile(zip_path) as z:
+        names = z.namelist()
+    found = [name for name in names if want and os.path.basename(name) == want]
+    if len(found) > 1:
+        raise downloads.Refused(f"Nothing was written. {archive} holds {len(found)} files named "
+                                f"{want}, and the app takes one.")
+    if not found or member not in (want, found[0]):
+        raise NotInTheArchive(f"zip {archive!r} has no member named {member!r} "
+                              f"(has: {', '.join(names[:8])})")
+    return found[0]
+
+
 @downloads.retry_busy_replaces
 def download_and_extract(url: str, cache_dir: str, asset_name: str, member: str, on_line: Line,
                          by_ending: bool = False) -> str:
     """Return the extracted member's cached path or a private copy (``copies_into``).
-    Check both archive and output names with ``_safe_cache_name``. Match by basename so
-    nested entries cannot select a traversal path or escape the cache. With *by_ending*,
-    require one member with the given suffix and keep its own name.
+    Check both archive and output names with ``_safe_cache_name``. The member is kept under
+    the last part of its name, so a nested entry cannot escape the cache. *member* names one
+    file of the archive (``_the_member_named``). With *by_ending*, require one member with the
+    given suffix and keep its own name.
     """
     import zipfile
 
@@ -1311,8 +1331,11 @@ def download_and_extract(url: str, cache_dir: str, asset_name: str, member: str,
             # boards' images, so the archive is kept and is not fetched again for each board or
             # member.
             _have(url, zip_path, downloads.MOST_ARCHIVE_BYTES, on_line)
-            if by_ending:
-                member = _the_member_ending_in(zip_path, asset_name, member)
+            # The record of a kept member names its archive and not its folder, so the member is
+            # looked for in the archive before a kept one is used again.
+            pick = _the_member_ending_in if by_ending else _the_member_named
+            with _on_this_computer(downloads.shown(safe_zip)):
+                member = pick(zip_path, asset_name, member)
         want = os.path.basename(member)
         out_path = os.path.join(cache_dir, _member_name(safe_zip, member))
         held.enter_context(_path_lock(out_path))
@@ -1334,15 +1357,9 @@ def download_and_extract(url: str, cache_dir: str, asset_name: str, member: str,
                 on_line(f"[cache] reusing {out_name} ({os.path.getsize(out_path)} bytes)")
         if not still:
             with _on_this_computer(downloads.shown(safe_zip)), zipfile.ZipFile(zip_path) as z:
-                target = next((n for n in z.namelist() if os.path.basename(n) == want), None)
-                if target is None:
-                    raise NotInTheArchive(
-                        f"zip {asset_name!r} has no member named {want!r} "
-                        f"(has: {', '.join(z.namelist()[:8])})"
-                    )
                 # A member gives no more than it declares (zipfile), so its declared size is
                 # what is held against the limit, before a byte of it is taken out.
-                listed = z.getinfo(target)
+                listed = z.getinfo(member)
                 kept = downloads.keep(lambda: z.open(listed), out_path, url,
                                       of_member._replace(size=listed.file_size),
                                       downloads.MOST_MEMBER_BYTES, on_line)
