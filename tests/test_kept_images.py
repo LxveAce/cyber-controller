@@ -282,6 +282,33 @@ def test_replacement_after_selection_is_stale(pair, which, tmp_path):
     assert files(pair.parents[1]) == before
 
 
+@pytest.mark.parametrize("change", ["record", "extra", "root"])
+def test_change_before_the_lock(pair, tmp_path, monkeypatch, change):
+    image, = kept.inventory().images
+    find = kept._find
+    before = {}
+
+    def changed(ref):
+        found = find(ref)
+        assert found.image == image
+        if change == "record":
+            meta = record(pair)
+            meta.write_bytes(meta.read_bytes() + b"label=changed\n")
+        elif change == "extra":
+            (pair.parent / "extra").write_bytes(b"keep")
+        else:
+            monkeypatch.setenv(sd.paths.ROOT_VARIABLE, str(tmp_path / "new-data"))
+            monkeypatch.setattr(sd, "_own_home", lambda uid: str(tmp_path))
+        before.update(files(pair.parent))
+        return found
+
+    monkeypatch.setattr(kept, "_find", changed)
+    result = kept.remove(image)
+    assert isinstance(result, Refused) and result.why == "stale"
+    assert files(pair.parent) == before
+    assert str(pair) in drive_images._published
+
+
 @pytest.mark.parametrize("stop, expected", [(1, "failed"), (2, (True, True)), (3, (False, True))])
 def test_deletion_stops_at_first_failure(pair, monkeypatch, stop, expected):
     image, = kept.inventory().images
