@@ -732,11 +732,16 @@ def test_one_job_is_one_row_for_the_person_who_closes_the_app(bench):
 def test_a_job_is_held_with_one_call(bench, backend_port, target, held):
     bench.record = replace(bench.record, name="dfu", port=backend_port, reads_board=frozenset())
     bench.write = tool("-D", File("app"))
+    write, passes = toolrun.run_write, []
+    bench.patch.setattr(toolrun, "run_write", lambda given, port, *args, **how: (
+        passes.append(port), write(given, port, *args, **how))[1])
 
     assert bench.run(target=target).outcome == Written(False)
 
     port, *also = held
     assert bench.did("hold") == [("hold", port, "flash", "w1", *also)]
+    # The pass names what the tool goes by: its port, or itself where it finds the board.
+    assert passes == [held[-1]]
 
 
 @pytest.mark.parametrize("backend_port", ["handed", "freed", "none"])

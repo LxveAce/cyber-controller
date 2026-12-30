@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import ExitStack
+from types import SimpleNamespace
 
 import pytest
 
@@ -172,13 +173,17 @@ def test_the_port_is_let_go_where_the_name_of_the_tool_cannot_be_reserved(engine
 
 
 def test_a_name_is_told_as_it_was_asked_for(engine):
-    with engine._port_guard("com7"):
-        with pytest.raises(engine.Busy) as taken, engine._port_guard(" com7"):
+    with engine._port_guard(PORT):
+        with pytest.raises(engine.Busy) as taken, engine._port_guard("com7"):
             pytest.fail("a taken name was given")
-    assert taken.value.name == " com7"
-    with pytest.raises(engine.Busy) as taken:
-        with engine._port_guard("COM8", also="\0"):
-            pytest.fail("a name that is none was given")
+    assert taken.value.name == "com7"
+    link = engine._arbiter.reserve(PORT)
+    with pytest.raises(engine.Busy) as taken, engine._port_guard("com7"):
+        pytest.fail("a taken name was given")
+    assert taken.value.name == "com7"
+    link.close()
+    with pytest.raises(engine.Busy) as taken, engine._port_guard("COM8", also="\0"):
+        pytest.fail("a name that is none was given")
     assert taken.value.name == "\0" and nothing_is_held(engine)
 
 
@@ -232,6 +237,26 @@ def test_the_close_stops_work_that_does_not_write_and_work_that_comes_in_after(e
         engine._writing()
         engine.cancel_all()
         assert not tool_process.stop_asked()
+
+
+@pytest.mark.parametrize("ask", [
+    lambda engine: engine.cancel_all(),
+    lambda engine: engine.stop_for_close([row["key"] for row in engine.close_work()]),
+], ids=["all work", "the reviewed work"])
+def test_the_one_work_is_asked_to_stop_once(engine, ask):
+    asked = []
+    with both(engine):
+        engine._here.work.stop = SimpleNamespace(set=lambda: asked.append(True))
+        ask(engine)
+    assert asked == [True]
+
+
+def test_a_work_that_is_told_no_names_has_the_one_of_its_port(engine):
+    tree = Tree()
+    tree.is_gone = True
+    engine._busy_ports[PORT] = flash_engine._Work(PORT, "flash", "w1", 0, held=[tree], over=True)
+
+    assert not engine.is_port_busy(PORT) and tree.closed == 1 and nothing_is_held(engine)
 
 
 def test_a_job_that_raises_lets_go_of_both(engine):
