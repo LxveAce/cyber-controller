@@ -274,7 +274,7 @@ def test_stop_all_at_clock_completion_prevents_publication(tmp_path):
             result = measure(*args, **kwargs)
             estimates.append(result["ppm_pending"])
             # The result can arrive before the asynchronous cancellation reaches the claim.
-            with patch.object(owner, "cancel_all"):
+            with patch.object(owner, "cancel_overtaken"):
                 field.ask_to_stop()
             return result
 

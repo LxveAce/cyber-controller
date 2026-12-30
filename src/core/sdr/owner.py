@@ -1,5 +1,6 @@
 """Exclusive receiver use across decoder, listening and radio jobs."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from threading import Event, Lock
 
@@ -26,6 +27,12 @@ class Claim:
     receiver_id: str
     job_id: str
     cancel: Event
+    stopped: Callable[[], bool] | None = None
+
+    def overtaken(self) -> bool:
+        """Whether STOP ALL came since the request this was claimed for. A claim made for no
+        request has no place in that order, so every STOP ALL ends it."""
+        return self.stopped is None or self.stopped()
 
 
 class ReceiverOwner:
@@ -44,13 +51,14 @@ class ReceiverOwner:
             if self._closed:
                 raise Busy("Receiver access is closed.")
             # No gate is needed. STOP ALL counts its press first and takes this lock second, so
-            # cancel_all finds a claim that was let in here, or this ask finds the press.
+            # cancel_overtaken finds a claim that was let in here, or this ask finds the press.
             refuse_overtaken(stopped, what)
             claims = self._claims.setdefault(receiver_id, set())
             current = next(iter(claims), None)
             if current and (not share or current.job_id != job_id or current.cancel.is_set()):
                 raise Busy("The receiver is in use.")
-            claim = Claim(receiver_id, job_id, current.cancel if current else Event())
+            claim = Claim(receiver_id, job_id, current.cancel if current else Event(),
+                          current.stopped if current else stopped)
             claims.add(claim)
             return claim
 
@@ -73,11 +81,20 @@ class ReceiverOwner:
             claims = self._claims.get(receiver_id)
             return next(iter(claims)).job_id if claims else None
 
+    def cancel_overtaken(self) -> None:
+        """End the claims a STOP ALL came after. One asked for since the last press is left."""
+        self._cancel(every=False)
+
     def cancel_all(self) -> None:
+        self._cancel(every=True)
+
+    def _cancel(self, *, every: bool) -> None:
         # A stopping process can still have the device open until its worker releases it.
         with self._lock:
             for claims in self._claims.values():
-                next(iter(claims)).cancel.set()
+                claim = next(iter(claims))
+                if every or claim.overtaken():
+                    claim.cancel.set()
 
     def close(self) -> None:
         with self._lock:

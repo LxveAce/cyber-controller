@@ -181,10 +181,13 @@ class FieldContext:
         names of those told while they said they had work running, or ``None`` when a service
         could not be told.
 
-        Each ``cancel_all`` runs on a thread of its own: some wait for a worker to end, and
-        neither the caller nor another service waits on that. A stop that fails is logged and
-        the others go on. Nothing here takes the context's lock, which a service being built
-        holds.
+        A service that keeps the place of the request its work was asked for has a
+        ``cancel_overtaken``, which leaves work asked for since the last press. It is told by
+        that one, and any other service by ``cancel_all``, which ends what it finds.
+
+        Each stop runs on a thread of its own: some wait for a worker to end, and neither the
+        caller nor another service waits on that. A stop that fails is logged and the others
+        go on. Nothing here takes the context's lock, which a service being built holds.
 
         A service whose stop from an earlier STOP ALL is still at work is told again only when
         it says work is running: work started since then, or work that earlier stop did not
@@ -199,7 +202,8 @@ class FieldContext:
         services = self._services.copy()
         named, told = [], True
         for name, service in services.items():
-            cancel = getattr(service, "cancel_all", None)
+            overtaken = getattr(service, "cancel_overtaken", None)
+            cancel = overtaken or getattr(service, "cancel_all", None)
             if cancel is None:
                 continue
             try:

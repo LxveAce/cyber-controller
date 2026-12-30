@@ -160,10 +160,18 @@ class SdrService:
         """Whether work is running now, for what STOP ALL says. Takes no lock."""
         return bool(self._claims)
 
+    def cancel_overtaken(self) -> None:
+        """Stop the jobs a STOP ALL came after. One asked for since the last press is left."""
+        self._cancel(every=False)
+
     def cancel_all(self) -> None:
+        self._cancel(every=True)
+
+    def _cancel(self, *, every: bool) -> None:
         with self._lock:
-            for job_id in self._claims:
-                self._stop(job_id)
+            for job_id, claim in self._claims.items():
+                if every or claim.overtaken():
+                    self._stop(job_id)
 
     def close(self) -> None:
         with self._lock:

@@ -326,8 +326,8 @@ def session(web):
 
 def deaf(ctx):
     """The services have not heard of the press yet, so the session still runs."""
-    return patch.multiple(ctx.service("listen"), cancel_all=lambda: None), patch.object(
-        ctx.service("receiver_owner"), "cancel_all")
+    return patch.multiple(ctx.service("listen"), cancel_overtaken=lambda: None), patch.object(
+        ctx.service("receiver_owner"), "cancel_overtaken")
 
 
 @pytest.mark.parametrize("told", [True, False])

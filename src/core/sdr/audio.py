@@ -586,12 +586,21 @@ class ListenService:
         """Whether work is running now, for what STOP ALL says. Takes no lock."""
         return bool(self._sessions)
 
-    def cancel_all(self):
+    def cancel_overtaken(self) -> None:
+        """Stop the sessions a STOP ALL came after, as ``cancel_all`` stops every one. One asked
+        for since the last press is neither told nor waited for."""
+        self._cancel(every=False)
+
+    def cancel_all(self) -> None:
         """Tell every session to stop and wait up to ``_STOP_WAIT`` seconds in all for them to
         end. One still reading then keeps its stick until it ends, and is told again by the next
         stop."""
+        self._cancel(every=True)
+
+    def _cancel(self, *, every: bool) -> None:
         with self._lock:
-            sessions = list(self._sessions.values())
+            sessions = [session for session in self._sessions.values()
+                        if every or session.claim.overtaken()]
             for session in sessions:
                 session.claim.cancel.set()
         deadline = time.monotonic() + _STOP_WAIT
