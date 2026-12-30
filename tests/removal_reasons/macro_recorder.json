@@ -1,0 +1,9 @@
+{
+  "src/core/macro_recorder.py": {
+    "MacroRecorder.__init__": {
+      "reason": "WORKING_STATE",
+      "counts": {"maxlen": 1},
+      "why": "How the newest macro runs ended, held in memory until the app closes. The activity log keeps the start of each one played in the web app."
+    }
+  }
+}

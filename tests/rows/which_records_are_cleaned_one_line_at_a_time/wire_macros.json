@@ -1,0 +1,15 @@
+[
+  {
+    "table": "calls",
+    "file": "src/ui/web/workspace/handlers/wire_macros.py",
+    "place": "bind.plan",
+    "call": "lines_without_secrets",
+    "scope": "AS_A_RUN",
+    "why": "the steps of the one macro a person checks, before their values are filled in"
+  },
+  {
+    "table": "IMPORTS",
+    "file": "src/ui/web/workspace/handlers/wire_macros.py",
+    "name": "lines_without_secrets"
+  }
+]
