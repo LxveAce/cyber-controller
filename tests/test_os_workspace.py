@@ -309,7 +309,8 @@ def test_raw_handle_disk_signature_refuses_a_swapped_medium(tmp_path, monkeypatc
     opened = []
     with pytest.raises(ValueError, match="medium"):
         sd._write_direct(str(image), "fake-disk", lambda _line: None,
-                         target=_listed("aabbccdd"), on_open=lambda: opened.append(True))
+                         target=_listed("aabbccdd"),
+                         reached=lambda step: step == sd.Reached.WRITING and opened.append(True))
     assert disk.read_bytes() == header
     assert opened == []
 
@@ -320,7 +321,8 @@ def test_raw_handle_writes_only_after_its_medium_signature_matches(tmp_path, mon
     disk, _header = _raw_disk(tmp_path, monkeypatch, "78563412")
     opened = []
     assert sd._write_direct(str(image), "fake-disk", lambda _line: None,
-                            target=_listed("12345678"), on_open=lambda: opened.append(True)) == 0
+                            target=_listed("12345678"),
+                            reached=lambda step: step == sd.Reached.WRITING and opened.append(True)) == 0
     assert opened == [True]
     assert disk.read_bytes().startswith(b"image bytes")
 
@@ -421,7 +423,8 @@ def test_windows_locks_volume_before_opening_its_disk(tmp_path, monkeypatch):
     monkeypatch.setattr(sd.ctypes, "windll", SimpleNamespace(kernel32=Kernel()), raising=False)
     monkeypatch.setattr(sd, "_configure_kernel32", lambda _kernel: None)
     assert _RAW_WINDOWS(str(image), "fake-disk", lambda _line: None,
-                        volume_paths=[volume], expected_disk_id="") == 1
+                        volume_paths=[volume], expected_disk_id="",
+                        reached=lambda _step: None) == 1
     assert opened == [volume]
 
 
@@ -469,7 +472,8 @@ def test_windows_write_handle_checks_medium_before_first_byte(tmp_path, monkeypa
     opened = []
     with pytest.raises(ValueError, match="medium"):
         _RAW_WINDOWS(str(image), "fake-disk", lambda _line: None,
-                     expected_disk_id="aabbccdd", on_open=lambda: opened.append(True))
+                     expected_disk_id="aabbccdd",
+                     reached=lambda step: step == sd.Reached.WRITING and opened.append(True))
     assert handles == ["fake-disk"]
     assert opened == []
 

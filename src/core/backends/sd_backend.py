@@ -29,6 +29,7 @@ import zipfile
 import zlib
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, fields
+from enum import IntEnum
 from pathlib import Path
 from subprocess import TimeoutExpired
 from typing import Callable, Dict, List, Mapping, Optional, Tuple
@@ -566,6 +567,21 @@ def _validate_write_target(target: DriveTarget, cards: List[Dict]) -> Dict:
     return card
 
 
+class Reached(IntEnum):
+    """How far a write to a drive got, in order. A member is compared by its value."""
+
+    #: Listed again and still the chosen drive, and the image fits. Nothing was touched.
+    CHECKED = 1
+    #: Every volume is unmounted, or locked and dismounted. The drive was not opened.
+    UNMOUNTED = 2
+    #: Opened for writing. Nothing was written.
+    HANDLE = 3
+    #: Its size and identity held on the open handle, and the first write is next.
+    WRITING = 4
+    #: Every byte was written, and the system answered that it is on the drive.
+    FLUSHED = 5
+
+
 def _open_device(path: str) -> int:
     """Open the raw device *path* for reading and writing and return its descriptor."""
     flags = os.O_RDWR | getattr(os, "O_BINARY", 0)
@@ -604,15 +620,17 @@ def _device_size(fd: int, path: str) -> int:
 
 
 def _write_direct(img_path: str, device: str, on_line: Line, *,
-                  target: DriveTarget,
+                  target: DriveTarget, reached: Callable[[Reached], None],
                   on_progress: Optional[Callable[[float], None]] = None,
-                  on_open: Optional[Callable[[], None]] = None) -> int:
+                  wrote: Optional[Callable[[bytes], None]] = None) -> int:
     """Write img to the raw *device* once the open device itself is shown to be *target*:
     a disk device, of the size listed, with the disk id listed. The path alone can name
-    another disk by the time it is opened."""
+    another disk by the time it is opened. *wrote* is given each piece of the image as it was
+    read."""
     image_size = os.path.getsize(img_path)
     fd = _open_device(device)
     with os.fdopen(fd, "r+b", buffering=0) as fh:
+        reached(Reached.HANDLE)
         size = _device_size(fh.fileno(), device)
         if size != target.size:
             raise ValueError(f"{device} holds {size} bytes as opened, but the chosen drive "
@@ -622,11 +640,12 @@ def _write_direct(img_path: str, device: str, on_line: Line, *,
             raise ValueError("app read a different identity for this drive than the one "
                              "confirmed; the medium signature did not match; nothing was written")
         fh.seek(0)
-        if on_open:
-            on_open()
+        reached(Reached.WRITING)
         written = 0
         with open(img_path, "rb") as image:
             for chunk in iter(lambda: image.read(4 * _CHUNK), b""):
+                if wrote:
+                    wrote(chunk)
                 if fh.write(chunk) != len(chunk):
                     raise OSError("short raw write; drive is incomplete")
                 written += len(chunk)
@@ -634,6 +653,7 @@ def _write_direct(img_path: str, device: str, on_line: Line, *,
                     on_progress(min(written / image_size, 1.0))
         fh.flush()
         os.fsync(fh.fileno())
+        reached(Reached.FLUSHED)
     on_line(f"[sd] wrote {written} bytes to {device}")
     return 0
 
@@ -697,15 +717,16 @@ def _unmount_or_refuse(device: str, on_line: Line) -> None:
 
 
 def _write_posix(img_path: str, device: str, on_line: Line,
-                 on_progress: Optional[Callable[[float], None]] = None,
-                 on_open: Optional[Callable[[], None]] = None, *,
-                 target: DriveTarget) -> int:
+                 on_progress: Optional[Callable[[float], None]] = None, *,
+                 target: DriveTarget, reached: Callable[[Reached], None],
+                 wrote: Optional[Callable[[bytes], None]] = None) -> int:
     """Unmount *device* and write img to it on Linux or macOS. Returns exit code."""
     _unmount_or_refuse(device, on_line)
+    reached(Reached.UNMOUNTED)
     # macOS: rdiskN is the raw (unbuffered) device.
     raw_dev = device.replace("/dev/disk", "/dev/rdisk") if platform.system() == "Darwin" else device
     return _write_direct(img_path, raw_dev, on_line, target=target,
-                         on_progress=on_progress, on_open=on_open)
+                         on_progress=on_progress, reached=reached, wrote=wrote)
 
 
 def _configure_kernel32(k) -> None:
@@ -748,9 +769,10 @@ def _windows_disk_id(handle, kernel32, expected_disk_id: Optional[str] = None) -
 
 
 def _write_windows_after_volume_locks(img_path: str, device: str, on_line: Line,
-                                      on_progress: Optional[Callable[[float], None]] = None,
-                                      on_open: Optional[Callable[[], None]] = None, *,
-                                      expected_disk_id: str) -> int:
+                                      on_progress: Optional[Callable[[float], None]] = None, *,
+                                      expected_disk_id: str,
+                                      reached: Callable[[Reached], None],
+                                      wrote: Optional[Callable[[bytes], None]] = None) -> int:
     """Write img to PhysicalDriveN on Windows using ctypes CreateFile + WriteFile."""
     img_size = os.path.getsize(img_path)
     on_line(f"[sd] writing {os.path.basename(img_path)} ({img_size} bytes) to {device}...")
@@ -780,11 +802,11 @@ def _write_windows_after_volume_locks(img_path: str, device: str, on_line: Line,
         return 1
 
     try:
+        reached(Reached.HANDLE)
         if _windows_disk_id(handle, kernel32, expected_disk_id) != expected_disk_id:
             raise ValueError("app read a different identity for this drive than the one "
                              "confirmed; the medium signature did not match; nothing was written")
-        if on_open:
-            on_open()
+        reached(Reached.WRITING)
         written_total = 0
         buf_size = 4 * _CHUNK  # 4 MiB aligned writes
         written_dword = ctypes.c_ulong(0)
@@ -794,6 +816,8 @@ def _write_windows_after_volume_locks(img_path: str, device: str, on_line: Line,
                 data = fin.read(buf_size)
                 if not data:
                     break
+                if wrote:
+                    wrote(data)
                 # pad last chunk to sector alignment (512 bytes)
                 remainder = len(data) % 512
                 if remainder:
@@ -816,7 +840,8 @@ def _write_windows_after_volume_locks(img_path: str, device: str, on_line: Line,
                 if on_progress and img_size > 0:
                     on_progress(min(written_total / img_size, 1.0))
 
-        kernel32.FlushFileBuffers(handle)
+        if kernel32.FlushFileBuffers(handle):
+            reached(Reached.FLUSHED)
         on_line(f"[sd] wrote {written_total} bytes to {device}")
     finally:
         kernel32.CloseHandle(handle)
@@ -826,9 +851,9 @@ def _write_windows_after_volume_locks(img_path: str, device: str, on_line: Line,
 
 def _write_windows(img_path: str, device: str, on_line: Line,
                    on_progress: Optional[Callable[[float], None]] = None,
-                   on_open: Optional[Callable[[], None]] = None,
                    volume_paths: Optional[List[str]] = None, *,
-                   expected_disk_id: str) -> int:
+                   expected_disk_id: str, reached: Callable[[Reached], None],
+                   wrote: Optional[Callable[[bytes], None]] = None) -> int:
     kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
     _configure_kernel32(kernel32)
     invalid = ctypes.c_void_p(-1).value
@@ -845,9 +870,10 @@ def _write_windows(img_path: str, device: str, on_line: Line,
                                                 ctypes.byref(done), None):
                     on_line(f"[error] could not lock and dismount volume {path}")
                     return 1
+        reached(Reached.UNMOUNTED)
         return _write_windows_after_volume_locks(img_path, device, on_line, on_progress,
-                                                 on_open=on_open,
-                                                 expected_disk_id=expected_disk_id)
+                                                 expected_disk_id=expected_disk_id,
+                                                 reached=reached, wrote=wrote)
 
 
 def write_image(img_path: str, target: DriveTarget, on_line: Line,
@@ -889,16 +915,20 @@ def write_image(img_path: str, target: DriveTarget, on_line: Line,
     if before_open is not None:
         before_open()
 
+    def reached(step: Reached) -> None:
+        if step == Reached.WRITING and on_open is not None:
+            on_open()
+
     system = platform.system()
     if system == "Windows":
         # The Windows writer reads the disk id from the open handle; this code has no size
         # call for a handle, so the size is checked only against the second listing.
-        return _write_windows(img_path, target.device, on_line, on_progress, on_open=on_open,
+        return _write_windows(img_path, target.device, on_line, on_progress,
                               volume_paths=card.get("volume_paths") or [],
-                              expected_disk_id=target.disk_id)
+                              expected_disk_id=target.disk_id, reached=reached)
     if system in ("Linux", "Darwin"):
-        return _write_posix(img_path, target.device, on_line, on_progress, on_open=on_open,
-                            target=target)
+        return _write_posix(img_path, target.device, on_line, on_progress, target=target,
+                            reached=reached)
     on_line(f"[error] unsupported platform for SD write: {system}")
     return 1
 

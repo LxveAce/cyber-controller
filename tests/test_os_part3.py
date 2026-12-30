@@ -276,12 +276,13 @@ def test_hybrid_mbr_gpt_uses_the_confirmed_identity_and_names_a_mismatch(tmp_pat
     opened = []
     with pytest.raises(ValueError, match="read a different identity for this drive"):
         _DIRECT_TO_TEMP_FILE(str(image), str(fake_drive), lambda _line: None,
-                             target=listed("cafebabe"), on_open=lambda: opened.append(True))
+                             target=listed("cafebabe"),
+                             reached=lambda step: step == sd.Reached.WRITING and opened.append(True))
     assert opened == [] and fake_drive.read_bytes() == header
 
     assert _DIRECT_TO_TEMP_FILE(str(image), str(fake_drive), lambda _line: None,
                                 target=listed("deadbeef"),
-                                on_open=lambda: opened.append(True)) == 0
+                                reached=lambda step: step == sd.Reached.WRITING and opened.append(True)) == 0
     assert opened == [True]
     assert fake_drive.read_bytes().startswith(b"NEW-IMAGE")
 
