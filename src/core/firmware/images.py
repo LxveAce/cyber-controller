@@ -16,7 +16,7 @@ from src.core import flash_core, kept_files
 from src.core.firmware.fetch import KeptFile
 from src.core.firmware.outcome import Refused
 from src.core.firmware.plan import BoardRead, Expect
-from src.core.firmware.readers import ImageError, dfuse, uf
+from src.core.firmware.readers import ImageError, dfuse, nrfpack, uf
 from src.core.firmware.readers import hex as intel_hex
 
 _MIB = 1024 * 1024
@@ -37,6 +37,7 @@ class _Reader:
 _READERS = {
     ff.INTEL_HEX: _Reader(intel_hex.read, frozenset({ff.UNKNOWN})),
     ff.DFUSE: _Reader(dfuse.read, frozenset({ff.UNKNOWN})),
+    ff.NRF_DFU_PACKAGE: _Reader(nrfpack.read, frozenset({ff.UNKNOWN, ff.ARCHIVE})),
 }
 
 
@@ -194,7 +195,8 @@ def _inspect(path: str, name: str, expect: Expect, takes: frozenset[str],
             if _structure(memoryview(data), layout, found.chip or expect.chip, notes):
                 proved.add("structure")
         except ImageError as exc:
-            return Refused(f"In {name} at 0x{exc.offset:x} the {exc}.", exc.rule)
+            where = f" at 0x{exc.offset:x}" if exc.offset is not None else ""
+            return Refused(f"In {name}{where} the {exc}.", exc.rule)
         except esp.ImageError as exc:
             where = f" at 0x{exc.offset:x}" if exc.rule in ("checksum", "hash") else ""
             return Refused(f"In {name}{where} the {exc}.", exc.rule)
