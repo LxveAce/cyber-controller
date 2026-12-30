@@ -276,16 +276,26 @@ def test_a_board_of_another_way_gets_its_own_file_too(monkeypatch):
     assert "has no file for Nordic nRF52840 Dongle" in MDK.planned(MDK.file, board=dongle).reason
 
 
-@UF2_BOARDS
-def test_with_no_board_named_the_choice_is_as_it_was(monkeypatch, one):
-    _tool(monkeypatch, cc2538, nrfutil)
-    plan = one.planned(one.others, board="")
-    assert (plan.build.name, plan.backend) == (
-        one.others, "cc2538_bsl" if one is BRIDGE else "nrf_dfu")
-    assert one.planned(one.file, board="").build.name == one.file
-    both = one.planned(one.others, one.file, board="")
+def test_with_no_board_named_the_choice_is_as_it_was(monkeypatch):
+    _tool(monkeypatch, cc2538)
+    plan = BRIDGE.planned(BRIDGE.others, board="")
+    assert (plan.build.name, plan.backend) == (BRIDGE.others, "cc2538_bsl")
+    assert BRIDGE.planned(BRIDGE.file, board="").build.name == BRIDGE.file
+    both = BRIDGE.planned(BRIDGE.others, BRIDGE.file, board="")
     assert both.why == "choose a build" and "has 2 builds." in both.reason
-    assert [build.name for build in both.choose_from] == [one.others, one.file]
+    assert [build.name for build in both.choose_from] == [BRIDGE.others, BRIDGE.file]
+
+
+def test_the_file_of_one_of_two_boards_of_a_chip_is_not_written_for_no_board(monkeypatch):
+    _tool(monkeypatch, nrfutil)
+    for names in ((MDK.others,), (MDK.others, MDK.file)):
+        answer = MDK.planned(*names, board="")
+        assert (answer.reason, answer.why) == (
+            "Nothing was written. This firmware's one build here is for Nordic nRF52840 Dongle "
+            "(PCA10059). Name it to flash it.", "choose a build")
+        assert [build.name for build in answer.choose_from] == [MDK.others]
+    alone = MDK.planned(MDK.file, board="")
+    assert (alone.why, alone.choose_from) == ("no build", ())
 
 
 @pytest.mark.parametrize("folder, key, one", [
