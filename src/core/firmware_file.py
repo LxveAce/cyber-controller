@@ -159,7 +159,7 @@ class FirmwareFile(NamedTuple):
     found: str = ""
 
 
-def _chip_number_at(head: bytes, at: int) -> Optional[int]:
+def chip_number_at(head: Union[bytes, memoryview], at: int) -> Optional[int]:
     """The chip's number in the image header that begins *at*, or None when no header of the
     ESP32 family begins there."""
     header = head[at:at + _HEADER_BYTES]
@@ -264,7 +264,7 @@ def read(head: bytes) -> FirmwareFile:
         return FirmwareFile(UNKNOWN, found="a first byte of 0xEA, which begins an image that a "
                                            "bootloader of an ESP8266 loads and the chip itself "
                                            "does not")
-    number = _chip_number_at(head, 0)
+    number = chip_number_at(head, 0)
     if number is not None and len(head) >= _APP_MARK_AT + 4 and (
             struct.unpack_from("<I", head, _APP_MARK_AT)[0] == _APP_MARK):
         chip = CHIP_BY_NUMBER.get(number, "")
@@ -274,7 +274,7 @@ def read(head: bytes) -> FirmwareFile:
     bounds = flash_core._partition_bounds(head)
     if bounds.end is not None or bounds.invalid_table:
         for at in (0x0, 0x1000, 0x2000):
-            found = _chip_number_at(head, at)
+            found = chip_number_at(head, at)
             chip = "" if found is None else CHIP_BY_NUMBER.get(found, "")
             if chip and int(flash_core._bootloader_offset(chip), 16) == at:
                 return FirmwareFile(WHOLE, chip)

@@ -97,6 +97,22 @@ def _walk(view: memoryview, start: int, stop: int, kind: str, notes: list[str]) 
         return None
 
 
+def _bootloader_chip(view: memoryview, chip: str, notes: list[str]) -> str | None:
+    """Read the chip at the planned bootloader offset. Return "" for a missing header
+    and None with a note for an unknown chip number."""
+    if chip not in ff.CHIP_BY_NUMBER.values():
+        return ""
+    start = int(flash_core._bootloader_offset(chip), 16)
+    number = ff.chip_number_at(view, start)
+    if number is None:
+        return ""
+    named = ff.CHIP_BY_NUMBER.get(number)
+    if named is None:
+        notes.append(f"At 0x{start:x} the bootloader names chip number {number}, "
+                     "which this app does not know.")
+    return named
+
+
 def _merged(view: memoryview, chip: str, notes: list[str]) -> bool:
     if chip not in ff.CHIP_BY_NUMBER.values():
         notes.append("The bootloader offset is unknown without a recognized chip.")
@@ -111,8 +127,6 @@ def _merged(view: memoryview, chip: str, notes: list[str]) -> bool:
             return False
         first = (end + 0xFFF) & ~0xFFF
         for at in range(first, 0x10000 + 1, 0x1000):
-            if at == table:
-                continue
             parts = ff.partitions(bytes(view[at:at + size]))
             if parts:
                 break
@@ -205,11 +219,15 @@ def _inspect(path: str, name: str, expect: Expect, takes: frozenset[str],
         layout = kind
 
     notes = []
+    chip: str | None = found.chip
+    if layout == ff.WHOLE and not chip:
+        chip = _bootloader_chip(memoryview(head), expect.chip, notes)
     if data is None:
         notes.append("The file exceeds the size limit for checking its structure.")
     else:
         try:
-            if _structure(memoryview(data), layout, found.chip or expect.chip, notes):
+            complete = _structure(memoryview(data), layout, found.chip or expect.chip, notes)
+            if complete and chip is not None:
                 proved.add("structure")
         except ImageError as exc:
             where = f" at 0x{exc.offset:x}" if exc.offset is not None else ""
@@ -221,7 +239,7 @@ def _inspect(path: str, name: str, expect: Expect, takes: frozenset[str],
         kind = layout
         if refusal := _tool_refusal(name, kind, takes):
             return refusal
-    return _Findings(kind, found.chip, frozenset(proved), tuple(notes))
+    return _Findings(kind, chip or "", frozenset(proved), tuple(notes))
 
 
 def _fit(file: KeptFile, mb: int | None, chip: str = "") -> Refused | None:
