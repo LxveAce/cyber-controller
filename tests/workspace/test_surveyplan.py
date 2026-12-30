@@ -113,6 +113,23 @@ def test_the_preview_is_what_a_confirmed_start_sends(rig):  # noqa: F811
     assert page.send("survey.stop").result["says"] == "No survey was running."
 
 
+def test_a_start_after_a_stop_sends_what_its_own_preview_showed(rig):  # noqa: F811
+    north(rig)
+    page = desk(rig)
+    assert page.send("survey.start", **US).result == {"status": "Survey started. Sweeping: 1."}
+    page.send("survey.stop")
+    rig.written.clear()
+    again = dict(country="JP", bands=["5"], ble=False)
+    plan = rig.field.service("scanners").preview(again)[BOARD]
+    seen = page.send("survey.preview", **again).result
+    assert page.send(seen["start"]).result == {"status": "Survey started. Sweeping: 1."}
+    assert sent(rig, "PLAN", "START") == [
+        command_line("PLAN", "2", "JP", f"{plan.mask24:04X}", f"{plan.mask5:X}", "30", "80", "110", "0"),
+        command_line("START")]
+    assert seen["boards"][0]["channels"] == ", ".join(map(str, plan.channels))
+    assert page.send("survey.state").result["says"] == "Running. 1 of 1 boards sweeping."
+
+
 def test_the_review_names_every_board_and_what_an_active_scan_does(rig):  # noqa: F811
     north(rig)
     page = desk(rig)

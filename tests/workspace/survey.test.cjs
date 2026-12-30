@@ -83,6 +83,12 @@ test("a person plans, reviews, starts and stops a survey", async t => {
   assert.deepEqual(await lines(view), ["PLAN", "START", "STOP"]);
   const stops = view.invokes.filter(sent => sent.id === "survey.stop");
   assert.deepEqual(stops.map(sent => [sent.status, sent.decision]), [[200, null]]);
+
+  await page.waitForFunction(button => !button.disabled, await at.start.elementHandle());
+  await at.start.tap();
+  await at.confirm.tap();
+  await at.says("Running. 1 of 1 boards sweeping.").waitFor();
+  assert.deepEqual(await lines(view), ["PLAN", "START", "STOP", "PLAN", "START"]);
   assert.deepEqual(view.errors, []);
 });
 
