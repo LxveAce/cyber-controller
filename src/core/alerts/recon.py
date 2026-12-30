@@ -578,11 +578,15 @@ class ReconMode:
                     return _no(safety.STOPPED_FIRST.format("survey"))
                 for port, serial in serials:
                     self._serials.setdefault(port, set()).add(serial)
-                survey.worker = threading.Thread(target=self._run, args=(survey,),
-                                                 name="recon-survey", daemon=True)
-                survey.worker.start()
                 self._survey = survey
                 self._refused = None
+            survey.worker = threading.Thread(target=self._run, args=(survey,),
+                                             name="recon-survey", daemon=True)
+            try:
+                survey.worker.start()
+            except RuntimeError:
+                self._survey = survey.previous
+                raise
             return {"ok": True, "reason": "", "id": survey.id}
 
     def settled(self, id: str) -> dict:

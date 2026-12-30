@@ -7,7 +7,7 @@ import pytest
 
 from src.core import stop_gate
 from src.core.alerts.recon import _Boards
-from tests.test_recon_mode import ctx  # noqa: F401
+from tests.test_recon_mode import BOARD, ctx, recon  # noqa: F401
 
 
 class Stall:
@@ -66,3 +66,37 @@ def test_board_feed_is_named_before_it_listens(ctx, stall, monkeypatch):  # noqa
                                 named=True)
     assert [look.state for look in answer.values()] == ["running"]
     assert not ctx.feed.handlers() and not ctx.services["boards"].running()
+
+
+def on_thread_start(monkeypatch, name, action):
+    start = Thread.start
+
+    def intercepted(thread):
+        if thread.name == name:
+            action()
+        return start(thread)
+
+    monkeypatch.setattr(Thread, "start", intercepted)
+
+
+def test_survey_is_named_before_its_worker_starts(ctx, recon, stall, monkeypatch):  # noqa: F811
+    on_thread_start(monkeypatch, "recon-survey", stall.hold)
+    answer = stall.press_during(ctx, recon, lambda: recon.admit(BOARD), named=True)
+    state = recon.state()
+    assert answer["ok"] and answer["id"] == state["id"] != ""
+    assert not recon.running() and (state["why"], state["started"]) == ("stop_all", None)
+
+
+def test_survey_worker_failure_restores_the_previous_survey(recon, monkeypatch):  # noqa: F811
+    def fail():
+        raise RuntimeError("no worker")
+
+    assert recon.start(BOARD)["ok"]
+    recon.stop()
+    previous = recon._survey
+    with monkeypatch.context() as patch:
+        on_thread_start(patch, "recon-survey", fail)
+        with pytest.raises(RuntimeError, match="no worker"):
+            recon.admit(BOARD)
+    assert recon._survey is previous and not recon.running()
+    assert recon.start(BOARD)["ok"]
