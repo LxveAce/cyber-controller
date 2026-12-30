@@ -272,7 +272,7 @@ def test_advancing_windows_expire_names_without_reads(monkeypatch):
     assert tracker.score(BLE, 9) == 0.5
     assert tracker.score(BLE, 11) == 1
     tracker.take(client, _heard(30))
-    assert [c.args for c in prune.call_args_list] == [(9,), (10,), (30,)]
+    assert [c.args for c in prune.call_args_list] == [(9,), (10,), (9,), (30,)]
     assert BLE not in tracker._seen and BLE not in tracker._label
     tracker.take(ble, _heard(31))
     tracker.add_ignore(BLE)
@@ -280,6 +280,60 @@ def test_advancing_windows_expire_names_without_reads(monkeypatch):
     assert BLE not in tracker._seen and BLE not in tracker._label
     with pytest.raises(TypeError):
         tracker.take(TextLine(text="hello", kind=LineKind.INFO), _heard(35))
+
+
+def test_clock_correction_resumes_expiry_without_reads(monkeypatch):
+    tracker = PersistenceTracker(window_seconds=10, num_windows=2)
+    prune = Mock(wraps=tracker.prune)
+    monkeypatch.setattr(tracker, "prune", prune)
+    for i, wall in enumerate((86430, 31, 45, 61)):
+        address = f"02:ab:00:00:00:{i:02x}"
+        tracker.take(typed("ble_found", {"mac": address, "name": f"Tag {i}"}), _heard(wall))
+
+    assert tracker._seen == {"ble:02:ab:00:00:00:00": {8643}, "ble:02:ab:00:00:00:03": {6}}
+    assert tracker._label == {"ble:02:ab:00:00:00:00": "Tag 0", "ble:02:ab:00:00:00:03": "Tag 3"}
+    assert [c.args for c in prune.call_args_list] == [(86430,), (31,), (45,), (61,)]
+
+
+def test_clock_changes_match_pruning_before_each_observation():
+    tracker = PersistenceTracker(window_seconds=10, num_windows=2)
+    expected = PersistenceTracker(window_seconds=10, num_windows=2)
+    walls = (9, 10, 11, 9, 30, 86430, 31, 45, 44, 61, 59, 60, 200, 100, 101, 139, 140, 5, 141)
+    for i, wall in enumerate(walls):
+        address = f"02:ab:00:00:00:{i % 5:02x}"
+        name = f"Tag {i}" if i % 2 else ""
+        tracker.take(typed("ble_found", {"mac": address, "name": name}), _heard(wall))
+        expected.prune(wall)
+        expected.observe("ble:" + address, wall, name)
+        assert tracker._seen == expected._seen
+        assert tracker._label == expected._label
+
+
+def test_one_window_prunes_once(monkeypatch):
+    tracker = PersistenceTracker()
+    prune = Mock(wraps=tracker.prune)
+    monkeypatch.setattr(tracker, "prune", prune)
+    ble = typed("ble_found", {"mac": ADDRESS})
+    for seq in range(500):
+        tracker.take(ble, _heard(seq // 2, seq + 1))
+    prune.assert_called_once_with(0)
+
+
+def test_add_ignore_holds_tracker_lock_during_removal(monkeypatch):
+    tracker = PersistenceTracker()
+    tracker.observe(BLE, 9, "Tag")
+    lock = threading.Lock()
+    monkeypatch.setattr(tracker, "_lock", lock)
+
+    class IgnoreSet(set):
+        def add(self, device):
+            assert lock.locked()
+            super().add(device)
+
+    tracker.ignore = IgnoreSet()
+    tracker.add_ignore(BLE)
+    assert not lock.locked()
+    assert BLE in tracker.ignore and BLE not in tracker._seen and BLE not in tracker._label
 
 
 def test_feed_counts_failed_call_then_delivers_the_next(monkeypatch):

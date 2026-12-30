@@ -75,7 +75,7 @@ class PersistenceTracker:
 
         window = self._bucket(heard.wall)
         with self._lock:
-            if self._latest_window is None or window > self._latest_window:
+            if window != self._latest_window:
                 self.prune(heard.wall)
                 self._latest_window = window
             self.observe(device, heard.wall, label)
