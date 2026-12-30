@@ -235,6 +235,24 @@ def test_no_fallback_for_a_failed_request(work, github):
     assert github.asked == [OTHER] and not list(work.iterdir())
 
 
+def test_connection_error_stops_at_the_first_address(work, github):
+    github.files[URL] = urllib.error.URLError(URL)
+    result = obtain(work, replace(APP, else_from=(OTHER,)))
+    refused(result, "not fetched")
+    assert "connection" in result.reason
+    assert github.asked == [URL] and not stored() and not list(work.iterdir())
+
+
+def test_late_value_error_is_not_an_address_refusal(work, github):
+    def report(line):
+        if github.asked:
+            raise ValueError(URL)
+
+    result = obtain(work, replace(APP, else_from=(OTHER,)), on_line=report)
+    refused(result, "not fetched")
+    assert github.asked == [URL] and not list(work.iterdir())
+
+
 def test_changed_offline_file_stops_before_an_alternate(work, tmp_path, github):
     obtain(tmp_path)
     (Path(downloads.folder()) / APP.name).write_bytes(b"changed")
@@ -262,6 +280,25 @@ def test_stop_after_an_offline_copy_removes_only_that_copy(work, tmp_path):
     with pytest.raises(downloads.Cancelled):
         obtain(work, network=False, on_line=stop)
     assert not list(work.iterdir()) and stored() == before
+
+
+def test_a_stop_survives_a_busy_work_copy(monkeypatch, work, tmp_path):
+    obtain(tmp_path)
+    attempts = []
+
+    def busy(path, **kwargs):
+        attempts.append(path)
+        raise PermissionError("in use")
+
+    def stop(line):
+        raise downloads.Cancelled
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", busy)
+        with pytest.raises(downloads.Cancelled):
+            obtain(work, network=False, on_line=stop)
+    assert attempts == [work / APP.name]
+    assert (work / APP.name).read_bytes() == stored()[APP.name] == BODY
 
 
 def test_failed_copy_leaves_no_partial(monkeypatch, work):
@@ -344,10 +381,21 @@ def test_work_file_cannot_be_replaced(work, github):
     assert other.read_bytes() == b"already taken" and not github.asked
 
 
-def test_work_folder_must_exist_and_must_not_be_a_link(monkeypatch, work, github):
+@pytest.mark.parametrize("check", ["islink", "isjunction"])
+def test_work_folder_must_exist_and_must_not_be_a_link(monkeypatch, work, github, check):
     refused(obtain(work / "missing"), "not fetched")
-    monkeypatch.setattr(os.path, "islink", lambda path: path == str(work))
+    monkeypatch.setattr(os.path, check, lambda path: path == str(work))
     refused(obtain(work), "not fetched")
+    assert not github.asked and not list(work.iterdir())
+
+
+def test_download_store_cannot_be_the_work_folder(github):
+    refused(obtain(downloads.folder()), "not fetched")
+    assert not github.asked and not stored()
+
+
+def test_a_plain_file_cannot_request_an_archive(work, github):
+    refused(obtain(work, said=downloads.Said(archive=sha(BODY))), "not the file")
     assert not github.asked and not list(work.iterdir())
 
 
@@ -379,6 +427,61 @@ def member(github):
 def test_bad_archive_digest_keeps_nothing(member, work):
     refused(obtain(work, replace(member, digest="sha256:" + sha(BODY))), "not fetched")
     assert not stored() and not list(work.iterdir())
+
+
+@pytest.mark.parametrize("compression", [zipfile.ZIP_DEFLATED, zipfile.ZIP_LZMA])
+def test_damaged_stream_in_an_archive_with_a_matching_digest(member, work, github, compression):
+    data = BytesIO()
+    with zipfile.ZipFile(data, "w", compression=compression) as archive:
+        archive.writestr(member.member, BODY)
+    body = bytearray(data.getvalue())
+    name = member.member.encode()
+    start = body.index(name) + len(name)
+    if compression == zipfile.ZIP_LZMA:
+        # Leave the LZMA version and properties intact so the decoder sees the bad stream.
+        start += 4 + int.from_bytes(body[start + 2:start + 4], "little")
+    body[start] = 0xff
+    github.files[ZIP] = bytes(body)
+    ref = replace(member, size=len(body), digest="sha256:" + sha(body), else_from=(OTHER,))
+    refused(obtain(work, ref), "not fetched")
+    assert github.asked == [ZIP] and not list(work.iterdir())
+    assert set(stored()) == {"fw.zip", "fw.zip.meta"}
+
+
+def test_invalid_utf8_in_an_archive_name_is_a_fetch_failure(member, work, github):
+    data = BytesIO()
+    with zipfile.ZipFile(data, "w") as archive:
+        archive.writestr("café.bin", BOOT)
+    body = data.getvalue().replace("é".encode(), b"\xff\xff")
+    github.files[ZIP] = body
+    ref = replace(member, size=len(body), digest="sha256:" + sha(body))
+    refused(obtain(work, ref), "not fetched")
+    assert github.asked == [ZIP] and not list(work.iterdir())
+
+
+@pytest.mark.parametrize("network", [True, False])
+def test_plain_pin_matches_bytes_previously_kept_as_a_member(member, work, tmp_path, github,
+                                                            network):
+    first = obtain(tmp_path, member)
+    before = stored()
+    flash_core._downloaded_paths.clear()
+    plain = replace(APP, name=member.name, expect=member.expect, size=len(BODY))
+    result = obtain(work, plain, network=network)
+    assert isinstance(result, fetch.KeptFile)
+    assert result.sha256 == first.sha256 == sha(BODY)
+    assert Path(result.path).read_bytes() == BODY
+    assert result.from_kept == (not network)
+    assert github.asked == [ZIP] and stored() == before
+
+
+@pytest.mark.parametrize("archive", ["", "x" * 64])
+def test_member_needs_a_valid_recorded_archive_even_without_a_listing(
+        member, work, tmp_path, github, monkeypatch, archive):
+    obtain(tmp_path, member)
+    record = downloads.kept_as(member.name)._replace(archive=archive)
+    monkeypatch.setattr(downloads, "record_of", lambda path: record)
+    refused(obtain(work, replace(member, digest=""), network=False), "not the file")
+    assert github.asked == [ZIP] and not list(work.iterdir())
 
 
 def test_missing_member_names_only_the_archive_and_requested_file(member, work, github):

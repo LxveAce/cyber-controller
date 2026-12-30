@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import hashlib
+import lzma
 import os
+import zlib
 from collections.abc import Callable, Mapping
-from contextlib import ExitStack, nullcontext
+from contextlib import ExitStack, nullcontext, suppress
 from dataclasses import dataclass
 from enum import Enum, auto
 from http.client import HTTPException
@@ -216,7 +218,7 @@ def obtain(ref: FileRef, *, purpose: Purpose, into: str, network: bool, said: do
         except OSError:
             return Refused("The firmware file could not be saved or read.", "not fetched")
         except ValueError:
-            return _NOT_ALLOWED
+            return Refused("The firmware file could not be prepared.", "not fetched")
         if isinstance(result, Refused):
             return result
         path, size, digest, record = result
@@ -230,6 +232,12 @@ def obtain(ref: FileRef, *, purpose: Purpose, into: str, network: bool, said: do
     if network:
         return Refused("The firmware file was not found at its source.", "not fetched")
     return Refused("No matching copy was kept on this computer.", "not kept")
+
+
+def _discard_copy(path: Path) -> None:
+    # A busy file must not turn a cancellation into a disk error.
+    with suppress(OSError):
+        path.unlink()
 
 
 def _copy(ref: FileRef, address: downloads.Address, into: str, network: bool,
@@ -254,7 +262,7 @@ def _copy(ref: FileRef, address: downloads.Address, into: str, network: bool,
 
     # A failed copy or an offline hash failure can leave a file before we get its path.
     with ExitStack() as cleanup:
-        cleanup.callback((Path(into) / name).unlink, missing_ok=True)
+        cleanup.callback(_discard_copy, Path(into) / name)
         offline = nullcontext() if network else flash_core.only_what_is_kept()
         with offline as taken, flash_core.copies_into(into):
             if ref.member:
@@ -264,7 +272,7 @@ def _copy(ref: FileRef, address: downloads.Address, into: str, network: bool,
                 except flash_core.NotInTheArchive:
                     return Refused(f"The archive {archive} does not contain {wanted}.",
                                    "not the file")
-                except (BadZipFile, EOFError, RuntimeError):
+                except (BadZipFile, EOFError, RuntimeError, zlib.error, lzma.LZMAError):
                     return Refused("The firmware archive could not be read.", "not fetched")
             else:
                 path = flash_core.download_to(address, folder, ref.name, on_line)
@@ -284,8 +292,7 @@ def _copy(ref: FileRef, address: downloads.Address, into: str, network: bool,
                     or said.archive and record.archive != said.archive
                     or ref.digest and ref.digest != "sha256:" + record.archive):
                 return Refused("The file is not from the requested archive.", "not the file")
-        elif (record.archive
-              or ref.size is not None and size != ref.size
+        elif (ref.size is not None and size != ref.size
               or ref.digest and ref.digest != "sha256:" + digest):
             return Refused("The file does not match the listed size or SHA-256.", "not the file")
         if not network and said.release and record.release != said.release:
