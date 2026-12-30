@@ -578,19 +578,24 @@ class Reached(IntEnum):
     UNMOUNTED = 2
     #: Opened for writing. Nothing was written.
     HANDLE = 3
-    #: Its size and identity held on the open handle, and the first write is next.
+    #: What was read on the open handle held, the first piece of the image was read, and its
+    #: write is next. An image of no bytes never gets here.
     WRITING = 4
     #: Every byte was written, and the system answered that it is on the drive.
     FLUSHED = 5
 
 
 _NO_BYTES = "Nothing was written. The image holds no bytes."
+_NO_SIZE = ("The size of the drive is not known, so the app cannot tell whether the image fits. "
+            "Nothing was written.")
 _NOT_LOCKED = ("A volume on the drive could not be locked and unmounted. The drive was not "
                "opened.")
 _NO_RIGHTS = ("The drive could not be opened for writing. Raw access to a drive needs the app to "
               "run as Administrator.")
 _UNMOUNTED = "The drive's volumes were unmounted and the drive was not opened."
-_PARTWAY = "The write to the drive failed partway. The drive holds part of the image."
+# A write call that failed does not say how much of its piece the drive took.
+_PARTWAY = ("The write to the drive failed before its end. The drive may hold part of the image. "
+            "Write it again.")
 _NOT_FLUSHED = "The system did not confirm that the last of the image is on the drive."
 _IMAGE_CHANGED = ("The image changed after it was checked. The drive holds bytes that were not "
                   "checked. Write it again.")
@@ -649,8 +654,13 @@ def _write_direct(img_path: str, device: str, on_line: Line, *,
     read."""
     image_size = os.path.getsize(img_path)
     fd = _open_device(device)
-    with os.fdopen(fd, "r+b", buffering=0) as fh:
+    try:
         reached(Reached.HANDLE)
+        stream = os.fdopen(fd, "r+b", buffering=0)
+    except BaseException:
+        os.close(fd)
+        raise
+    with stream as fh:
         size = _device_size(fh.fileno(), device)
         if size != target.size:
             raise ValueError(f"{device} holds {size} bytes as opened, but the chosen drive "
@@ -660,10 +670,11 @@ def _write_direct(img_path: str, device: str, on_line: Line, *,
             raise ValueError("app read a different identity for this drive than the one "
                              "confirmed; the medium signature did not match; nothing was written")
         fh.seek(0)
-        reached(Reached.WRITING)
         written = 0
         with open(img_path, "rb") as image:
             for chunk in iter(lambda: image.read(4 * _CHUNK), b""):
+                if not written:
+                    reached(Reached.WRITING)
                 if wrote:
                     wrote(chunk)
                 if platform.system() == "Darwin":
@@ -675,7 +686,8 @@ def _write_direct(img_path: str, device: str, on_line: Line, *,
                     on_progress(min(written / image_size, 1.0))
         fh.flush()
         os.fsync(fh.fileno())
-        reached(Reached.FLUSHED)
+        if written:
+            reached(Reached.FLUSHED)
     on_line(f"[sd] wrote {written} bytes to {device}")
     return 0
 
@@ -828,7 +840,6 @@ def _write_windows_after_volume_locks(img_path: str, device: str, on_line: Line,
         if _windows_disk_id(handle, kernel32, expected_disk_id) != expected_disk_id:
             raise ValueError("app read a different identity for this drive than the one "
                              "confirmed; the medium signature did not match; nothing was written")
-        reached(Reached.WRITING)
         written_total = 0
         buf_size = 4 * _CHUNK  # 4 MiB aligned writes
         written_dword = ctypes.c_ulong(0)
@@ -838,6 +849,8 @@ def _write_windows_after_volume_locks(img_path: str, device: str, on_line: Line,
                 data = fin.read(buf_size)
                 if not data:
                     break
+                if not written_total:
+                    reached(Reached.WRITING)
                 if wrote:
                     wrote(data)
                 data = _whole_sectors(data)
@@ -859,7 +872,7 @@ def _write_windows_after_volume_locks(img_path: str, device: str, on_line: Line,
                 if on_progress and img_size > 0:
                     on_progress(min(written_total / img_size, 1.0))
 
-        if kernel32.FlushFileBuffers(handle):
+        if kernel32.FlushFileBuffers(handle) and written_total:
             reached(Reached.FLUSHED)
         on_line(f"[sd] wrote {written_total} bytes to {device}")
     finally:
@@ -959,11 +972,34 @@ def write_image(img_path: str, target: DriveTarget, on_line: Line,
     return 1
 
 
+def _require_the_open_drive(target: DriveTarget, on_line: Line) -> None:
+    """Raise unless the drive listed now under the path of *target* is still *target*.
+
+    It is asked while the drive is open. An open drive keeps its path, so the listing is of the
+    drive that is open. Another one that came to that path before the open is found here, which
+    the size and the disk id read on the handle do not always tell."""
+    listed = [c for c in detect_sd_cards(on_line) if c.get("device") == target.device]
+    if len(listed) != 1:
+        raise ValueError(f"{target.device} was not listed again once it was open; "
+                         "nothing was written")
+    now = DriveTarget.from_card(listed[0])
+    # The volumes are unmounted by now, and the listing may not read them. Their labels are left
+    # out for that, and the medium id, which is made of their ids, where they were not read.
+    fields_held = ["identity", "disk_id", "size", "bus", "system", "boot", "fixed"]
+    if now.labels_known:
+        fields_held.append("medium_id")
+    for field in fields_held:
+        if getattr(now, field) != getattr(target, field):
+            raise ValueError(f"the drive that was opened has another {field} than the chosen "
+                             "one; nothing was written")
+
+
 def write_drive(admitted: admission.Admitted, target: DriveTarget, on_line: Line,
                 on_progress: Optional[Callable[[float], None]] = None) -> Performed:
     """Write the one image of the pass *admitted* to the drive *target* names, and say how far
-    that got. The drive goes through the checks of :func:`write_image`. The bytes sent to it are
-    hashed on their way, so an image that changed after its check is a failed write.
+    that got. The drive goes through the checks of :func:`write_image`, and is listed once more
+    when it is open. The bytes sent to it are hashed on their way, so an image that changed after
+    its check is a failed write.
 
     Raises:
         TypeError: *target* is no ``DriveTarget``.
@@ -983,6 +1019,7 @@ def write_drive(admitted: admission.Admitted, target: DriveTarget, on_line: Line
     def reached(step: int) -> None:
         nonlocal at
         if step == Reached.WRITING:
+            _require_the_open_drive(target, on_line)
             # Work that has ended stops here, with the drive open and nothing written.
             entry.mark._spend()
         at = step
@@ -995,6 +1032,8 @@ def write_drive(admitted: admission.Admitted, target: DriveTarget, on_line: Line
         if os.path.isfile(image.path) and not os.path.getsize(image.path):
             return ended(_NO_BYTES)
         card = _checked_card(image.path, target, on_line)
+        if not target.size:
+            return ended(_NO_SIZE)
         reached(Reached.CHECKED)
         system = platform.system()
         if system == "Windows":
@@ -1017,6 +1056,8 @@ def write_drive(admitted: admission.Admitted, target: DriveTarget, on_line: Line
         return ended(f"{_NO_RIGHTS} {_UNMOUNTED}")
     if code:
         return ended(_PARTWAY)
+    if at == Reached.HANDLE:
+        return ended(_NO_BYTES)
     if at != Reached.FLUSHED:
         return ended(_NOT_FLUSHED)
     if digest.hexdigest() != image.sha256:

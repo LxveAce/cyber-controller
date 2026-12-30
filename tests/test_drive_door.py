@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import hashlib
+import os
 from types import SimpleNamespace
 
 import pytest
@@ -22,7 +23,8 @@ SYSTEMS = (LINUX, MACOS, WINDOWS)
 JOBS = {LINUX: "pi-image-linux", MACOS: "pi-image-macos", WINDOWS: "pi-image-windows"}
 
 WHOLE_UNMOUNTED = "The drive's volumes were unmounted and the drive was not opened."
-PARTWAY = "The write to the drive failed partway. The drive holds part of the image."
+PARTWAY = ("The write to the drive failed before its end. The drive may hold part of the image. "
+           "Write it again.")
 
 
 def on(systems, *endings):
@@ -83,6 +85,28 @@ class Rig:
             if ending in LOGGED[job]:
                 return str(LOGGED[job][ending]).replace("RAW-DRIVE", "DRIVE")
         raise KeyError(ending)
+
+    def once_open(self, monkeypatch, act):
+        """Have *act* done when the drive is open and nothing was written to it yet."""
+        if self.drive.system == WINDOWS:
+            read = ctypes.windll.kernel32.ReadFile
+            monkeypatch.setattr(ctypes.windll.kernel32, "ReadFile",
+                                lambda *how: act() or read(*how))
+        else:
+            size = sd._device_size
+            monkeypatch.setattr(sd, "_device_size", lambda *how: act() or size(*how))
+
+    def list_again_as(self, monkeypatch, **changed):
+        """Have every listing but the first show the drive *changed*, or none for ``gone``."""
+        real = sd.detect_sd_cards
+
+        def detect(on_line):
+            cards = real(on_line)
+            if self.listed == 1:
+                return cards
+            return [] if "gone" in changed else [{**card, **changed} for card in cards]
+
+        monkeypatch.setattr(sd, "detect_sd_cards", detect)
 
     def mark_is_spent(self) -> bool:
         self.running = True
@@ -262,6 +286,85 @@ def test_a_drive_refused_once_it_was_open_is_said_to_have_been_opened(rig, syste
     ended = one.write()
     assert (ended.ok, ended.began, ended.opened) == (False, Commit.NOT_BEGUN, True)
     assert one.words(ended.message) == one.words_of_today(ending)
+    one.assert_untouched()
+
+
+@pytest.mark.parametrize("changed", [
+    {"identity": "another reader"}, {"size": 4 << 20}, {"disk_id": "87654321"}, {"bus": "SD"},
+    {"system": True}, {"boot": True}, {"fixed": True},
+    {"medium_id": "another card", "labels_known": True},
+    {"gone": True},
+], ids=lambda changed: next(iter(changed)))
+@pytest.mark.parametrize("system", SYSTEMS)
+def test_a_drive_that_is_another_one_once_it_is_open_is_not_written(
+        rig, monkeypatch, system, changed):
+    one = rig(system)
+    one.list_again_as(monkeypatch, **changed)
+    ended = one.write()
+    assert (ended.ok, ended.began, ended.opened) == (False, Commit.NOT_BEGUN, True)
+    assert ended.message.endswith("nothing was written")
+    one.assert_untouched()
+
+
+@pytest.mark.parametrize("system", SYSTEMS)
+def test_what_the_unmount_takes_from_the_listing_does_not_stop_a_write(rig, monkeypatch, system):
+    one = rig(system)
+    card, = sd.detect_sd_cards(one.lines.append)
+    card.update(labels=["DATA"], labels_known=True, medium_id="a card")
+    one.drive.target = sd.DriveTarget.from_card(card)
+    one.listed = 0
+    one.list_again_as(monkeypatch, labels=[], labels_known=False, medium_id="")
+    assert one.write() == Performed(True, Commit.BEGUN, opened=True)
+
+
+@pytest.mark.parametrize("system", SYSTEMS)
+def test_a_drive_whose_size_is_not_known_is_left_as_it_was(rig, system):
+    one = rig(system)
+    card, = sd.detect_sd_cards(one.lines.append)
+    card["size"] = 0
+    one.drive.target = sd.DriveTarget.from_card(card)
+    ended = one.write()
+    assert (ended.ok, ended.began, ended.opened) == (False, Commit.NOT_BEGUN, False)
+    assert ended.message == ("The size of the drive is not known, so the app cannot tell whether "
+                             "the image fits. Nothing was written.")
+    assert one.asked == []
+    one.assert_untouched()
+
+
+@pytest.mark.parametrize("system", SYSTEMS)
+def test_an_image_that_goes_away_once_the_drive_is_open_began_no_write(rig, monkeypatch, system):
+    one = rig(system)
+    one.once_open(monkeypatch, lambda: one.drive.image.unlink(missing_ok=True))
+    ended = one.write()
+    assert (ended.ok, ended.began, ended.opened) == (False, Commit.NOT_BEGUN, True)
+    assert "No such file" in ended.message
+    one.assert_untouched()
+
+
+@pytest.mark.parametrize("system", SYSTEMS)
+def test_an_image_emptied_once_the_drive_is_open_began_no_write(rig, monkeypatch, system):
+    one = rig(system)
+    one.once_open(monkeypatch, lambda: one.drive.image.write_bytes(b""))
+    assert one.write() == Performed(False, Commit.NOT_BEGUN, opened=True,
+                                    message="Nothing was written. The image holds no bytes.")
+    one.assert_untouched()
+
+
+@pytest.mark.parametrize("system", [LINUX, MACOS])
+def test_a_drive_whose_open_descriptor_gives_no_stream_was_opened_and_is_closed(
+        rig, monkeypatch, system):
+    one = rig(system)
+
+    def no_stream(*_how, **_more):
+        raise OSError(5, "No stream")
+
+    monkeypatch.setattr(sd.os, "fdopen", no_stream)
+    ended = one.write()
+    fd, one.drive.fd = one.drive.fd, None
+    with pytest.raises(OSError):
+        os.fstat(fd)
+    assert ended == Performed(False, Commit.NOT_BEGUN, opened=True,
+                              message="[Errno 5] No stream")
     one.assert_untouched()
 
 
