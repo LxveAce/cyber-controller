@@ -536,7 +536,10 @@
     }
     function postRun(entry, body) {
       const { port, speed = 1 } = body;
-      if (starting.has(port)) return;
+      if (starting.has(port)) {
+        say("Still waiting for the answer to the last Play on " + port + ". Nothing more was sent.");
+        return;
+      }
       starting.add(port);
       say("Starting " + quoted(entry.name) + "…");
       call("POST", "/api/macros/run", body).then(reply => {
@@ -544,6 +547,11 @@
         if (reply.status === 202 && reply.data && reply.data.status === "started") {
           say("Started " + quoted(entry.name) + " on " + port +
             (speed === 1 ? "." : " at " + speed + "x playback speed."));
+          return;
+        }
+        const refusal = parseRunRefusal(reply.data, reply.status);
+        if (reply.status === 503 && refusal.message.trim()) {
+          say(refusal.message, true);
           return;
         }
         if (reply.status < 400 || reply.status >= 500) {
@@ -554,7 +562,6 @@
           say("The macro or the board changed since it was reviewed. Nothing was sent. Play it again.", true);
           return;
         }
-        const refusal = parseRunRefusal(reply.data, reply.status);
         if (refusal.changes) {
           say(refusal.message);
           ask({ title: "Run " + quoted(entry.name) + "?",

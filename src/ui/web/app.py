@@ -4814,7 +4814,9 @@ def create_app(
         if device is not None and firmware != device.firmware:
             danger = safety.worst_of(danger, macro_danger(resolved, device.firmware, relayed))
         offensive = bool(danger)
-        if _needs_confirm(danger) and not _confirmed(data):
+        # With a list of changes, confirm answers only the board-change question.
+        allowed = data.get("consent") is True if "changes" in data else _confirmed(data)
+        if _needs_confirm(danger) and not allowed:
             return jsonify(_confirm_body(
                 danger, " ; ".join(step.command for step in resolved.steps),
                 "This macro transmits. Check “authorized use” to run it.")), 403

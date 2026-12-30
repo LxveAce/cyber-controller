@@ -45,6 +45,7 @@ function rig({ list = [entry()], skipped = [], store = { encrypting: false, unlo
     calls.push(call);
     const route = server.routes[call.method + " " + path.split("?")[0]];
     if (route === "offline") return Promise.reject(new Error("offline"));
+    if (route === "pending") return new Promise(() => {});
     const [status, data] = route ? route(call) : [404, { error: "not_found", message: "That macro no longer exists." }];
     return Promise.resolve({ ok: status >= 200 && status < 300, status,
       json: () => data === undefined ? Promise.reject(new Error("no body")) : Promise.resolve(data) });
@@ -227,7 +228,8 @@ test("Cancel and Escape send no confirmation and restore focus to Play", async (
 
 test("a second refusal or an uncertain answer ends the attempt", async () => {
   for (const next of [QUESTION, [400, { missing: ["MORE"] }], [409, { gated: true }],
-    "offline", [202, null], [502, {}]]) {
+    "offline", [202, null], [500, { error: "internal error starting playback" }],
+    [502, {}], [503, { error: " " }]]) {
     const r = rig();
     r.server.routes["POST /api/macros/run"] = () => QUESTION;
     await r.load();
@@ -242,6 +244,28 @@ test("a second refusal or an uncertain answer ends the attempt", async () => {
     else if (next[0] === 409) assert.equal(r.gated.length, 1);
     else if (next[0] !== 400) assert.match(r.status(), /may have started/);
   }
+});
+
+test("Play shows the server's refusal when the app is closing", async () => {
+  const r = rig();
+  const error = "Cyber Controller is closing, so this was not started.";
+  r.server.routes["POST /api/macros/run"] = () => [503, { error }];
+  await r.load();
+  await r.press("Play", r.row("AP scan"));
+  assert.equal(r.status(), error);
+  assert.equal(r.failed(), true);
+  assert.equal(r.sent("POST", "/api/macros/run").length, 1);
+});
+
+test("a second Play on the same board explains the wait without sending again", async () => {
+  const r = rig();
+  r.server.routes["POST /api/macros/run"] = "pending";
+  await r.load();
+  await r.press("Play", r.row("AP scan"));
+  await r.press("Play", r.row("AP scan"));
+  assert.equal(r.sent("POST", "/api/macros/run").length, 1);
+  assert.equal(r.status(), "Still waiting for the answer to the last Play on COM7. Nothing more was sent.");
+  assert.equal(r.failed(), false);
 });
 
 test("a macro without placeholders starts on the first request, by its id", async () => {

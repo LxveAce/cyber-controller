@@ -584,7 +584,28 @@ def test_play_rechecks_the_board_even_if_the_line_no_longer_changes_it(
     assert not web.conns["COM7"].wire
 
 
-def test_a_transmission_asks_first_and_only_a_separate_change_asks_again(web):
+def test_confirming_a_restart_does_not_allow_a_transmission_added_later(web, recorder):
+    entry = create(web, macro(commands=("reboot", "help")))
+    run = {"id": entry["id"], "port": "COM7", "consent": False}
+    asked = web.post("/api/macros/run", run)
+    assert asked.status_code == 403 and asked.json["danger"] == ""
+    assert asked.json["changes"] == [{"n": 1, "change": "restart"}]
+
+    changed = macro(commands=("reboot", "attack -t deauth"))
+    assert put(web, entry["id"], changed, entry["revision"]).status_code == 200
+    plain = web.post("/api/macros/run", run)
+    assert plain.status_code == 403 and plain.json["danger"] == "lab-only"
+    assert "changes" not in plain.json
+    reply = web.post("/api/macros/run", dict(run, confirm=True, changes=asked.json["changes"]))
+    assert reply.status_code == 403 and reply.data == plain.data
+    assert not web.conns["COM7"].wire and not recorder.runs()
+    assert "macro_run" not in web.audit.actions()
+
+
+def test_a_transmission_asks_first_and_only_a_separate_change_asks_again(web, monkeypatch):
+    from tests.test_macro_progress_shows_no_password import finished_on_its_own_thread
+
+    finished_on_its_own_thread(monkeypatch)
     entry = create(web, macro(commands=("join -s", "reboot")))
     run = {"id": entry["id"], "port": "COM7"}
     tx = web.post("/api/macros/run", run)
@@ -593,7 +614,25 @@ def test_a_transmission_asks_first_and_only_a_separate_change_asks_again(web):
     change = web.post("/api/macros/run", dict(run, consent=True))
     assert change.status_code == 403 and change.json["danger"] == "lab-only"
     assert change.json["changes"] == [{"n": 2, "change": "restart"}]
+    confirmed = dict(run, confirm=True, changes=change.json["changes"])
+    for body in (confirmed, dict(confirmed, consent=1), dict(confirmed, consent="true")):
+        reply = web.post("/api/macros/run", body)
+        assert reply.status_code == 403 and reply.data == tx.data
     assert not web.conns["COM7"].wire
+    started = web.post("/api/macros/run", dict(confirmed, consent=True))
+    assert started.status_code == 202 and started.json["offensive"] is True
+    assert web.conns["COM7"].wire == ["join -s\n", "reboot\n"]
+
+
+def test_direct_confirmation_still_covers_a_mixed_run(web, monkeypatch):
+    from tests.test_macro_progress_shows_no_password import finished_on_its_own_thread
+
+    finished_on_its_own_thread(monkeypatch)
+    entry = create(web, macro(commands=("join -s", "reboot")))
+    run = {"id": entry["id"], "port": "COM7", "confirm": True}
+    reply = web.post("/api/macros/run", run)
+    assert reply.status_code == 202 and reply.json["offensive"] is True
+    assert web.conns["COM7"].wire == ["join -s\n", "reboot\n"]
 
 
 def test_a_stop_during_confirmation_prevents_the_start(web, recorder, monkeypatch):
