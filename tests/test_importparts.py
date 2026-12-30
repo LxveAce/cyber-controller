@@ -276,9 +276,9 @@ def test_what_does_not_follow_is_refused(survey):
     id = importing(survey, first, track, second)
     rows = of(id, some)
 
-    def no(name, chunk, offset, *, drive=id, kind=ValueError, token="t"):
+    def no(name, chunk, offset, *, drive=id, kind=ValueError, token="t", match=None):
         refused(survey, kind, lambda: survey.import_part(
-            drive, name, chunk, offset=offset, token=token))
+            drive, name, chunk, offset=offset, token=token), match)
 
     no("other.csv", rows, 0)
     no(track.name, [], 0)
@@ -288,7 +288,7 @@ def test_what_does_not_follow_is_refused(survey):
     no(first.name, rows, True)
     no(first.name, [], 0)
     no(first.name, [*rows, *rows], 0)
-    no(first.name, rows * 2000, 0)
+    no(first.name, rows * 2000, 0, match="at most 4096 rows")
     no(first.name, some, 0)
     no(first.name, of("20200101-000000", some), 0)
     no(first.name, [row.to_json() for row in rows], 0, kind=TypeError)
