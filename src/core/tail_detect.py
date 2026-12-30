@@ -1,19 +1,16 @@
-"""Flag devices that keep reappearing over time and, with GPS, across locations. This is CC's
-own take on the method from ArgeliusLabs' **Chasing-Your-Tail-NG** (MIT) — time-window
-persistence scoring over probe-request / BLE / client detections, with an ignore list for
-your own devices. The algorithm here is a clean reimplementation of that documented approach
-(rolling fixed-size time windows; a device present across many windows scores high),
-attributed to ArgeliusLabs/Chasing-Your-Tail-NG.
+"""Score repeated sightings of BLE devices and Wi-Fi client stations.
 
-Awareness-first + read-only: this only OBSERVES and SCORES. It flags "a device keeps
-reappearing"; it never acts on that device — no attack, no transmit. safety.py is untouched.
+The live feed supplies BleSeen and ClientSeen records with their receipt times.
+Each device counts once per time window. This is a clean reimplementation of
+the persistence scoring method from ArgeliusLabs/Chasing-Your-Tail-NG (MIT).
+
+A high score shows recurrence only. It cannot confirm a follower. The tracker
+never transmits or takes action against a device.
 """
 from __future__ import annotations
 
 import threading
-import time
 from dataclasses import dataclass
-from typing import Any, Callable
 
 from src.core import oui
 from src.core.metrics import Medium, MetricsModel, Reading, ReadingKind
@@ -47,8 +44,8 @@ def tail_label(hit: TailHit) -> str:
 
 class PersistenceTracker:
     """Score the fraction of the last num_windows fixed window_seconds slots with at least one
-    sighting. A score of 1.0 means every window, 0.0 none. Callers supply timestamps
-    explicitly, using time.time() in the app.
+    sighting. A score of 1.0 means every window, 0.0 none. The feed supplies the
+    receipt time in Unix seconds through Heard.wall.
     """
 
     def __init__(self, window_seconds: int = 300, num_windows: int = 4,
@@ -139,50 +136,6 @@ class PersistenceTracker:
 def listen_for_tails(feed: EventFeed, tracker: PersistenceTracker) -> Listening:
     return feed.on(tracker.take, BleSeen, ClientSeen, name="tail tracker", queue=4096,
                    at_close=AtClose.DROP, raw=False)
-
-
-# Detections that represent a personal / mobile device that could be following you. APs are excluded
-# (a stationary access point isn't a tail); probe requests + BLE + client stations are the signal.
-_TAIL_EVENTS = ("probe_request", "ble_found", "client_found")
-
-
-def _device_key(event_type: str, data: dict) -> str:
-    """A stable per-device key for a tail-relevant detection (its MAC/addr), or "" to skip."""
-    if event_type == "probe_request":
-        return str(data.get("mac") or data.get("client_mac") or "").strip()
-    if event_type == "ble_found":
-        return str(data.get("mac") or data.get("addr") or "").strip()
-    if event_type == "client_found":
-        return str(data.get("client_mac") or data.get("mac") or "").strip()
-    return ""
-
-
-def _device_label(event_type: str, data: dict) -> str:
-    kinds = {"probe_request": "probe", "ble_found": "BLE", "client_found": "client"}
-    kind = kinds.get(event_type, "")
-    name = str(data.get("name") or data.get("ssid") or "").strip()
-    return f"{kind} {name}".strip() if name else kind
-
-
-def attach_tail_detector(ingestor: Any, tracker: PersistenceTracker,
-                         now_fn: "Callable[[], float] | None" = None) -> Callable[[Any, str], None]:
-    """Observe only probe_request, ble_found and client_found via add_event_observer. No routing
-    changes or sends. now_fn defaults to time.time. Return the callback for
-    ingestor.remove_event_observer.
-    """
-    clock = now_fn or time.time
-
-    def _feed(ev: Any, port: str) -> None:
-        et = getattr(ev, "event_type", "") or ""
-        if et not in _TAIL_EVENTS:
-            return
-        d = getattr(ev, "data", {}) or {}
-        key = _device_key(et, d)
-        if key:
-            tracker.observe(key, clock(), label=_device_label(et, d))
-
-    ingestor.add_event_observer(_feed)
-    return _feed
 
 
 def tails_to_alerts(tracker: PersistenceTracker, model: MetricsModel, now: float,
