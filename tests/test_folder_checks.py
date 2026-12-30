@@ -699,7 +699,7 @@ def test_no_partial_admission_or_stray_stage(tmp_path, monkeypatch, caplog, jour
 
     def owned_only(remove):
         def call(target, *args, **kwargs):
-            assert target.is_relative_to(sibling.parent) and not target.is_relative_to(sibling)
+            assert target.is_relative_to(importer._owner[0])
             assert target != sibling.parent
             return remove(target, *args, **kwargs)
         return call

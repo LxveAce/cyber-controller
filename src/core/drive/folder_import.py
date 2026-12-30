@@ -10,7 +10,7 @@ from collections.abc import Callable
 from contextlib import ExitStack, contextmanager
 from dataclasses import astuple, dataclass, field, replace
 from pathlib import Path
-from threading import Lock, get_ident
+from threading import Lock
 from typing import Literal
 from weakref import WeakKeyDictionary
 
@@ -195,14 +195,7 @@ def _plain_errors():
         raise OSError("Could not read or write the drive.") from None
 
 
-class _Turn:
-    """Which attempt has a survey now. Two importers of it could each undo what the other kept."""
-
-    def __init__(self):
-        self.lock = Lock()
-        self.attempt = None
-
-
+# Two importers of a survey could each undo what the other kept, so they share its lock.
 _turns = WeakKeyDictionary()
 _turns_lock = Lock()
 # All that an open survey can leave in its folder.
@@ -217,7 +210,7 @@ class FolderImporter:
         self.store = store
         self._staging = survey.folder.absolute() / "survey" / "staging"
         with _turns_lock:
-            self._turn = _turns.setdefault(survey, _Turn())
+            self._lock = _turns.setdefault(survey, Lock())
         self._clear()
 
     def _clear(self):
@@ -225,28 +218,16 @@ class FolderImporter:
         self._made, self._opened = [], False
 
     @contextmanager
-    def _exclusive(self):
-        if not self._turn.lock.acquire(False):
+    def _turn(self):
+        """Taken once by each public call and held until it returns. What runs inside takes it no
+        more, so a caller that is told the importer is busy can never stop the one at work."""
+        if not self._lock.acquire(False):
             raise ImportWaiting("busy")
         try:
-            if self._turn.attempt not in (None, (self, get_ident())):
-                raise ImportWaiting("busy")
             with _plain_errors():
                 yield
         finally:
-            self._turn.lock.release()
-
-    @contextmanager
-    def _attempt(self):
-        """Hold the survey's turn from the first look until the outcome is kept."""
-        with self._exclusive():
-            if self._pair or self._turn.attempt:
-                raise ImportWaiting("busy")
-            self._turn.attempt = self, get_ident()
-        try:
-            yield
-        finally:
-            self._turn.attempt = None
+            self._lock.release()
 
     def _has_drive(self, session_id):
         try:
@@ -376,105 +357,120 @@ class FolderImporter:
         return child
 
     def stage(self, session_id: str) -> Staged | Refused:
-        with self._exclusive():
-            if self._pair:
-                raise ImportWaiting("busy")
-            folder = old.read_folder(self._eligible(session_id))
-            if _importing(folder.manifest):
-                raise ImportWaiting("recording")
-            files = tuple(FileStamp(*astuple(item)) for item in folder.files)
-            try:
-                self._open(files)
-                projected = old.recovered_manifest(folder, now=time.time())
-                staged = adopt(self.survey, self._scratch, projected, files)
-                present = {stamp.name for stamp in files}
-                for name in old.ROW_FILES:
-                    extra = old.recovered_rows(folder, name)
-                    if extra or name + ".jsonl" in present:
-                        source = streams.stream(name)
-                        select = (old.part_of(folder, manifest=projected)
-                                  if source is streams.OBSERVATIONS else None)
-                        keep_lines(staged, source, old.file_lines(folder, name),
-                                   recovered=extra, part_of=select)
-                self._pair = Comparison(folder, projected, staged)
-                return staged
-            except (KeepError, old.FolderUnreadable) as exc:
-                changed = untouched.inventory(folder.path, files)
-                if changed:
-                    return Refused(session_id, changed, files)
-                if isinstance(exc, KeepError):
-                    return Refused(session_id, (exc.difference,), files)
-                raise
-            finally:
-                if not self._pair:
-                    self._discard()
+        with self._turn():
+            return self._stage(session_id)
 
-    def compare(self, staged: Staged) -> Verified | Refused:
-        with self._exclusive():
-            if not self._pair or self._pair.staged is not staged or self._verified:
-                raise ValueError("expected the current staged drive")
-            try:
-                self._owned_child()
-                untouched.no_links(self._pair.folder.path)
-                old._files(self._pair.folder.path)
-                result = _compare(self._pair)
-                if isinstance(result, Verified):
-                    self._verified = result
-                return result
-            except KeepError as exc:
-                return Refused(staged.session, (exc.difference,), staged.files)
-            except (old.FolderUnreadable, FileNotFoundError):
-                changed = untouched.inventory(self._pair.folder.path, staged.files)
-                if changed:
-                    return Refused(staged.session, changed, staged.files)
-                raise
-            finally:
-                if not self._verified:
-                    self._discard()
-
-    def admit(self, verified: Verified) -> DriveSession | Refused:
-        with self._exclusive():
-            if not self._verified or self._verified is not verified:
-                raise ValueError("expected the current compared drive")
-            staged = verified.staged
-            try:
-                self._owned_child()
-                with self._claimed(staged.session), self.store.writer_locked():
-                    if DriveRecorder.active(self.store, staged.session) is not None:
-                        raise ImportWaiting("recording")
-                    changed = untouched.inventory(self._pair.folder.path, staged.files)
-                    if changed:
-                        return Refused(staged.session, changed, staged.files, verified.notes)
-                    try:
-                        return admit_from(self.survey, verified)
-                    except KeepError as exc:
-                        return Refused(staged.session, (exc.difference,), staged.files,
-                                       verified.notes)
-                    except FileExistsError:
-                        raise old.FolderUnreadable("this drive already exists") from None
-            finally:
+    def _stage(self, session_id):
+        if self._pair:
+            raise ImportWaiting("busy")
+        folder = old.read_folder(self._eligible(session_id))
+        if _importing(folder.manifest):
+            raise ImportWaiting("recording")
+        files = tuple(FileStamp(*astuple(item)) for item in folder.files)
+        try:
+            self._open(files)
+            projected = old.recovered_manifest(folder, now=time.time())
+            staged = adopt(self.survey, self._scratch, projected, files)
+            present = {stamp.name for stamp in files}
+            for name in old.ROW_FILES:
+                extra = old.recovered_rows(folder, name)
+                if extra or name + ".jsonl" in present:
+                    source = streams.stream(name)
+                    select = (old.part_of(folder, manifest=projected)
+                              if source is streams.OBSERVATIONS else None)
+                    keep_lines(staged, source, old.file_lines(folder, name),
+                               recovered=extra, part_of=select)
+            self._pair = Comparison(folder, projected, staged)
+            return staged
+        except (KeepError, old.FolderUnreadable) as exc:
+            changed = untouched.inventory(folder.path, files)
+            if changed:
+                return Refused(session_id, changed, files)
+            if isinstance(exc, KeepError):
+                return Refused(session_id, (exc.difference,), files)
+            raise
+        finally:
+            if not self._pair:
                 self._discard()
 
+    def compare(self, staged: Staged) -> Verified | Refused:
+        with self._turn():
+            return self._compared(staged)
+
+    def _compared(self, staged):
+        if not self._pair or self._pair.staged is not staged or self._verified:
+            raise ValueError("expected the current staged drive")
+        try:
+            self._owned_child()
+            untouched.no_links(self._pair.folder.path)
+            old._files(self._pair.folder.path)
+            result = _compare(self._pair)
+            if isinstance(result, Verified):
+                self._verified = result
+            return result
+        except KeepError as exc:
+            return Refused(staged.session, (exc.difference,), staged.files)
+        except (old.FolderUnreadable, FileNotFoundError):
+            changed = untouched.inventory(self._pair.folder.path, staged.files)
+            if changed:
+                return Refused(staged.session, changed, staged.files)
+            raise
+        finally:
+            if not self._verified:
+                self._discard()
+
+    def admit(self, verified: Verified) -> DriveSession | Refused:
+        with self._turn():
+            return self._admit(verified)
+
+    def _admit(self, verified):
+        if not self._verified or self._verified is not verified:
+            raise ValueError("expected the current compared drive")
+        staged = verified.staged
+        try:
+            self._owned_child()
+            with self._claimed(staged.session), self.store.writer_locked():
+                if DriveRecorder.active(self.store, staged.session) is not None:
+                    raise ImportWaiting("recording")
+                changed = untouched.inventory(self._pair.folder.path, staged.files)
+                if changed:
+                    return Refused(staged.session, changed, staged.files, verified.notes)
+                try:
+                    return admit_from(self.survey, verified)
+                except KeepError as exc:
+                    return Refused(staged.session, (exc.difference,), staged.files,
+                                   verified.notes)
+                except FileExistsError:
+                    raise old.FolderUnreadable("this drive already exists") from None
+        finally:
+            self._discard()
+
     def import_folder(self, session_id: str) -> DriveSession | Refused:
-        with self._attempt():
+        with self._turn():
             return self._import(session_id)
 
     def _import(self, session_id):
-        result = self.stage(session_id)
-        if isinstance(result, Staged):
-            result = self.compare(result)
-        if isinstance(result, Verified):
-            result = self.admit(result)
-        if isinstance(result, Refused):
-            with self._exclusive(), self._claimed(session_id):
-                if DriveRecorder.active(self.store, session_id) is not None:
-                    raise ImportWaiting("recording")
-                try:
-                    refuse(self.survey, session_id, result.files, result.differences,
-                           notes=result.notes)
-                except FileExistsError:
-                    raise old.FolderUnreadable("this drive already exists") from None
-        return result
+        if self._pair:
+            # A stage made by hand is not this attempt's to throw away.
+            raise ImportWaiting("busy")
+        try:
+            result = self._stage(session_id)
+            if isinstance(result, Staged):
+                result = self._compared(result)
+            if isinstance(result, Verified):
+                result = self._admit(result)
+            if isinstance(result, Refused):
+                with self._claimed(session_id):
+                    if DriveRecorder.active(self.store, session_id) is not None:
+                        raise ImportWaiting("recording")
+                    try:
+                        refuse(self.survey, session_id, result.files, result.differences,
+                               notes=result.notes)
+                    except FileExistsError:
+                        raise old.FolderUnreadable("this drive already exists") from None
+            return result
+        finally:
+            self._discard()
 
     def import_all(self, *, cancelled: Callable[[], bool] | None = None) -> list[FolderState]:
         """Try each waiting folder once, oldest first. A refused one is only tried again by name."""
@@ -486,7 +482,7 @@ class FolderImporter:
             if cancelled and cancelled():
                 break
             try:
-                with self._attempt():
+                with self._turn():
                     # The drive may have been tried or have moved since it was listed.
                     now = self._look(name, states[name].path)[1]
                     if now.state != "waiting":
@@ -525,5 +521,5 @@ class FolderImporter:
             self._clear()
 
     def close(self) -> None:
-        with self._exclusive():
+        with self._turn():
             self._discard()

@@ -417,7 +417,7 @@ def test_folders_retry_cancel_and_order(tmp_path, importer, monkeypatch):
         store.save(replace(store.load(path.name), started_at=float(started)))
     passes(monkeypatch)
     tried, checks = [], []
-    run, adopt = importer.stage, imp.adopt
+    run, adopt = importer._stage, imp.adopt
 
     def attempt(name):
         tried.append(name)
@@ -432,7 +432,7 @@ def test_folders_retry_cancel_and_order(tmp_path, importer, monkeypatch):
         checks.append(len(tried))
         return len(tried) == 2
 
-    monkeypatch.setattr(importer, "stage", attempt)
+    monkeypatch.setattr(importer, "_stage", attempt)
     monkeypatch.setattr(imp, "adopt", full)
     monkeypatch.setattr(imp.DriveRecorder, "active", lambda s, name: name == busy.name or None)
     done = {s.session_id: s for s in importer.import_all(cancelled=cancel)}
@@ -602,14 +602,14 @@ def test_a_drive_refused_since_the_list_was_made_is_left_alone(tmp_path, importe
         return False
 
     with protect(tmp_path / "sessions"), \
-            patch.object(importer, "stage", side_effect=AssertionError("tried again")):
+            patch.object(importer, "_stage", side_effect=AssertionError("tried again")):
         done = importer.import_all(cancelled=cancelled)
     assert [state.state for state in done] == ["refused", "admitted"]
     assert "map check found" in done[0].say
     assert done == importer.folders()
 
 
-@pytest.mark.parametrize("phase", ["compare", "admit"])
+@pytest.mark.parametrize("phase", ["_compared", "_admit"])
 @pytest.mark.parametrize("method", ["iterdir", "stat", "open"])
 @pytest.mark.parametrize("often", ["once", "always"])
 def test_a_failed_read_is_no_difference(tmp_path, importer, monkeypatch, phase, method, often):
@@ -656,13 +656,13 @@ def test_a_change_found_by_the_last_check_is_kept_as_the_reason(tmp_path, monkey
     path = drives.clean_full(tmp_path)
     importer = opened(tmp_path)
     passes(monkeypatch)
-    admit = importer.admit
+    admit = importer._admit
 
     def late(proof):
         (path / "extra.txt").write_bytes(b"late")
         return admit(proof)
 
-    monkeypatch.setattr(importer, "admit", late)
+    monkeypatch.setattr(importer, "_admit", late)
     result = importer.import_folder(path.name)
     importer.survey.close()
     importer = opened(tmp_path)
@@ -680,7 +680,7 @@ def test_one_attempt_lasts_until_its_refusal_is_kept(tmp_path, importer, monkeyp
     path, other = drives.clean_full(tmp_path), drives.clean_full(tmp_path)
     passes(monkeypatch)
     monkeypatch.setattr(imp.MODULES["map"], "check", refusing)
-    compare, seen = importer.compare, []
+    compare, seen = importer._compared, []
 
     def overlap():
         for attempt in (importer.import_folder, importer.stage):
@@ -699,7 +699,7 @@ def test_one_attempt_lasts_until_its_refusal_is_kept(tmp_path, importer, monkeyp
         assert busy(importer.stage, other.name) == "busy"
         return keep.refuse(*args, **kwargs)
 
-    monkeypatch.setattr(importer, "compare", compared)
+    monkeypatch.setattr(importer, "_compared", compared)
     monkeypatch.setattr(imp, "refuse", kept)
     assert isinstance(importer.import_folder(path.name), imp.Refused)
     assert seen == ["busy"] * 6
@@ -712,7 +712,7 @@ def test_one_attempt_lasts_until_its_refusal_is_kept(tmp_path, importer, monkeyp
 def test_a_recording_that_starts_while_comparing_is_not_refused(
         tmp_path, importer, monkeypatch, held):
     path = drives.clean_full(tmp_path)
-    compare = importer.compare
+    compare = importer._compared
     with ExitStack() as recording:
         def compared(staged):
             if held == "claim":
@@ -721,7 +721,7 @@ def test_a_recording_that_starts_while_comparing_is_not_refused(
                 monkeypatch.setattr(imp.DriveRecorder, "active", lambda s, name: in_use(s, path))
             return compare(staged)
 
-        monkeypatch.setattr(importer, "compare", compared)
+        monkeypatch.setattr(importer, "_compared", compared)
         found, = importer.import_all()
         assert found.state == "waiting" and "recording" in found.say
         not_moved(importer)
@@ -810,7 +810,7 @@ def test_cleanup_leaves_a_folder_put_in_place_of_the_survey(tmp_path, importer, 
 
 
 @pytest.mark.parametrize("threaded", [False, True])
-@pytest.mark.parametrize("phase", ["_look", "stage", "compare", "admit"])
+@pytest.mark.parametrize("phase", ["_look", "_stage", "_compared", "_admit"])
 def test_importers_of_one_survey_take_turns(tmp_path, monkeypatch, journal, phase, threaded):
     path = drives.clean_full(tmp_path)
     importer = opened(tmp_path)
@@ -837,6 +837,73 @@ def test_importers_of_one_survey_take_turns(tmp_path, monkeypatch, journal, phas
         assert keep.receipt(importer.survey, path.name).state == "admitted"
         monkeypatch.undo()
         assert [found.state for found in other.import_all()] == ["admitted"]
+        no_scratch(importer)
+    finally:
+        importer.survey.close()
+
+
+class Counted:
+    """The survey's lock, counting how often it is taken."""
+
+    def __init__(self, lock):
+        self.lock, self.release, self.taken = lock, lock.release, 0
+
+    def acquire(self, *args):
+        taken = self.lock.acquire(*args)
+        self.taken += taken
+        return taken
+
+
+def test_an_attempt_keeps_its_turn_between_steps(tmp_path, monkeypatch, journal):
+    moved, stays = drives.clean_full(tmp_path), drives.clean_full(tmp_path)
+    importer = opened(tmp_path)
+    passes(monkeypatch)
+    monkeypatch.setattr(imp.MODULES["map"], "check", lambda pair: (
+        refusing(pair) if pair.staged.session == stays.name else keep.CheckResult(())))
+    lock, seen = importer._lock, []
+    importer._lock = Counted(lock)
+
+    def free():
+        taken = lock.acquire(blocking=False)
+        if taken:
+            lock.release()
+        return taken
+
+    def hook(place, name):
+        run = getattr(place, name)
+
+        def asked(*args, **kwargs):
+            seen.append((name, in_thread(free)))
+            return run(*args, **kwargs)
+        monkeypatch.setattr(place, name, asked)
+
+    for name in ("_look", "_stage", "_compared", "_admit"):
+        hook(importer, name)
+    hook(imp, "refuse")
+    try:
+        found = {state.session_id: state.state for state in importer.import_all()}
+        assert found == {moved.name: "admitted", stays.name: "refused"}
+        steps = ("_look", "_stage", "_compared", "_admit", "_look", "_stage", "_compared", "refuse")
+        # The list itself is made without the turn.
+        assert seen == [("_look", True)] * 2 + [(name, False) for name in steps]
+        # Once for each drive, so there is no moment between two steps without it.
+        assert importer._lock.taken == 2 and free()
+    finally:
+        importer.survey.close()
+
+
+@pytest.mark.parametrize("step", ["_compared", "_admit"])
+def test_an_attempt_that_is_stopped_leaves_the_importer_idle(tmp_path, monkeypatch, journal, step):
+    path = drives.clean_full(tmp_path)
+    importer = opened(tmp_path)
+    passes(monkeypatch)
+    try:
+        with protect(path):
+            with patch.object(importer, step, side_effect=RuntimeError("stopped")), \
+                    pytest.raises(RuntimeError):
+                importer.import_folder(path.name)
+            not_moved(importer)
+            assert importer.import_folder(path.name).id == path.name
         no_scratch(importer)
     finally:
         importer.survey.close()
