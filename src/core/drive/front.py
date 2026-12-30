@@ -308,8 +308,11 @@ class Front:
         rows = self.folders.part_rows(id, found)
         if not numbered:
             return enumerate(rows, 1)
+        # The checks are asked through this module, so it cannot import them first.
+        from .checks import same
         lines = list(self._lines_of(session, part))
-        if [row for _, row in lines] != rows:
+        # An import tells false from 0 and 4 from 4.0.
+        if not same([row for _, row in lines], rows):
             raise ValueError(_NOT_ITS_LINES)
         return iter(lines)
 

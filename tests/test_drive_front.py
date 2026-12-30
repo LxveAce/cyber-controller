@@ -82,6 +82,8 @@ FAULTS = {
     "no number": lambda line: [changed(lambda row: dict(row, seq=None))(line)],
     "no such number": lambda line: [changed(lambda row: dict(row, seq="x"))(line)],
     "number zero": lambda line: [changed(lambda row: dict(row, seq=0))(line)],
+    "of another type": lambda line: [changed(
+        lambda row: dict(row, rssi_estimated=int(row["rssi_estimated"])))(line)],
     "gone": lambda line: [],
     "not ended": lambda line: [line[:-1]],
 }
@@ -476,6 +478,10 @@ def rewritten(store, path, change):
     store.save(replace(session, parts=tuple(parts)))
 
 
+def last_with(change):
+    return lambda lines: [*lines[:-1], changed(change)(lines[-1])]
+
+
 def without_numbers(rows):
     return [dict(row, seq=None) for row in rows]
 
@@ -486,9 +492,13 @@ def without_numbers(rows):
     (lambda rows: [dict(row, heard_at=1.0) for row in without_numbers(rows)],
      lambda lines: [b"\xff\n", *lines[:2], b"\xff\n", lines[3]], {}),
     (list, lambda lines: [*lines[:2], b"\xff\n", lines[3]], {1: [1, 2]}),
+    (list, last_with(lambda row: dict(row, seq=4.0)), {1: [1, 2]}),
+    (list, last_with(lambda row: dict(row, rssi_estimated=0)), {1: [1, 2]}),
+    (list, last_with(lambda row: dict(row, source=dict(row["source"], air=0))), {1: [1, 2]}),
     (list, lambda lines: lines[:3], {1: [1, 2]}),
     (list, lambda lines: None, {}),
-], ids=["a repeated row", "equal times", "damaged", "cut short", "no file"])
+], ids=["a repeated row", "equal times", "damaged", "a decimal number", "zero for false",
+        "zero for false inside", "cut short", "no file"])
 def test_a_part_whose_lines_are_lost_has_no_numbers(tmp_path, store, change, damage, whole):
     path = drives.clean_full(tmp_path)
     rewritten(store, path, change)
