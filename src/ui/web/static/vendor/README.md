@@ -9,9 +9,22 @@ internet), and there's no supply-chain surface from a compromised CDN — which 
 - **Upstream:** https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.4/socket.io.min.js
 - **Version:** Socket.IO v4.7.4 (client)
 - **License:** [MIT](socket.io-LICENSE.txt) ([upstream text](https://github.com/socketio/socket.io-client/blob/4.7.4/LICENSE))
+- **Bundled code:** [Dependency licenses and helper notices](socket.io-NOTICES.txt)
 - **Size:** 49732 bytes
 - **sha256:** `ad52fc540680945fe7549c0f1b1126b54029dd7eb25f8ce2b079a6242c807011`
 - **sha384 (SRI):** `sha384-Gr6Lu2Ajx28mzwyVR8CFkULdCU7kMlZ9UthllibdOSo6qAiN+yXNHqtgdTvFXMT4`
 
-Must stay in lockstep with the `python-socketio` server major version. On upgrade, re-download the exact
-version, update this file + the hashes above, and re-verify the web terminal/flash-progress stream.
+The minified file matches `dist/socket.io.min.js` in the npm package `socket.io-client@4.7.4`.
+Its source map identifies the files in the bundle. The six client files and the following
+dependencies match the map's `sourcesContent` byte for byte.
+
+| npm package | Version | Files |
+| --- | --- | ---: |
+| engine.io-client | 6.5.2 | 15 |
+| engine.io-parser | 5.2.1 | 5 |
+| socket.io-parser | 4.2.4 | 3 |
+| @socket.io/component-emitter | 3.1.0 | 1 |
+
+Keep the client and `python-socketio` server major versions compatible. On upgrade, check the
+new bundle against its npm source map, including the helpers under `contrib/`. Update the hashes,
+licenses, and notices here and in `CREDITS.md`. Verify the web terminal and flash progress stream.

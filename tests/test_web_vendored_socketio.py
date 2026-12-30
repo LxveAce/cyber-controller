@@ -36,6 +36,27 @@ def test_vendored_file_present_and_served_same_origin(client):
     assert r.status_code == 200 and b"Socket.IO" in r.data
 
 
+def test_socketio_dependency_notices_ship_with_the_client():
+    vendor = resource_path("src", "ui", "web", "static", "vendor")
+    notices = (vendor / "socket.io-NOTICES.txt").read_text(encoding="utf-8")
+    credits = (_WEB.parents[2] / "CREDITS.md").read_text(encoding="utf-8")
+    assert notices in credits
+    for package in (
+        "engine.io-client 6.5.2",
+        "engine.io-parser 5.2.1",
+        "socket.io-parser 4.2.4",
+        "@socket.io/component-emitter 3.1.0",
+        "base64-arraybuffer",
+        "yeast",
+        "parseqs",
+        "parseuri",
+        "has-cors",
+        "backo2",
+    ):
+        assert package in notices
+    assert notices.count("Permission is hereby granted") == 8
+
+
 def test_csp_has_no_external_script_origin(client):
     r = client.get("/static/vendor/socket.io.min.js")
     csp = r.headers.get("Content-Security-Policy", "")
