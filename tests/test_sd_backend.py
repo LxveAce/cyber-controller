@@ -10,6 +10,24 @@ import pytest
 sd = pytest.importorskip("src.core.backends.sd_backend")
 
 
+def test_cache_lookup_neither_creates_nor_secures_a_folder(data_root, monkeypatch):
+    from pathlib import Path
+
+    def unexpected(*args):
+        pytest.fail("a read tried to change the folder")
+
+    monkeypatch.setattr(sd.kept_files, "secure_dir", unexpected)
+    root = sd.paths.cache_root()
+    folder = root / "sd_images"
+    assert sd.cache_dir_if_there("sd_images") is None
+    assert not folder.exists()
+    folder.mkdir(parents=True, mode=0o700)
+    assert Path(sd.cache_dir_if_there("sd_images")) == folder
+    (root / "tails_images").write_bytes(b"not a folder")
+    with pytest.raises(ValueError):
+        sd.cache_dir_if_there("tails_images")
+
+
 @pytest.mark.parametrize("host", [
     "github.com", "api.github.com", "raw.githubusercontent.com", "kali.download",
     "x.githubusercontent.com", "foo.kali.download", "GitHub.com", "github.com:443",

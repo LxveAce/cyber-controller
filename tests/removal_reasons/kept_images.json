@@ -1,0 +1,9 @@
+{
+  "src/core/firmware/kept_images.py": {
+    "_discard": {
+      "reason": "A_PERSONS_ACT",
+      "counts": {"unlink": 1, "rmdir": 1},
+      "why": "The operator confirmed this single older file or image, its unchanged record and its empty key folder."
+    }
+  }
+}

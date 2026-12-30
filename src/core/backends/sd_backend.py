@@ -33,7 +33,7 @@ from pathlib import Path
 from subprocess import TimeoutExpired
 from typing import Callable, Dict, List, Mapping, Optional, Tuple
 
-from src.core import downloads, kept_files
+from src.core import downloads, kept_files, local_paths
 from src.core import host_platform as platform
 from src.core.firmware import drive_images, fetch
 from src.core.firmware.outcome import Refused
@@ -1062,37 +1062,60 @@ _ANOTHER_FOLDER = (f"set {paths.ROOT_VARIABLE} to a folder where only you and th
                    "in it and in every folder above it, or clear it")
 
 
-def private_cache_dir(name: str, on_line: Optional[Line] = None) -> str:
-    """The folder *name* in the app's own folder for this account, checked to be private and
-    made on first use. *on_line* is told where it is the first time a run uses it.
+def _image_root() -> Path:
+    return paths.cache_root(system=platform.system(), own_home=_own_home)
 
-    Images to be written to a drive are kept here, not in the shared temp folder: on Linux and
-    macOS a drive is written as root, and a folder another account made or can write in would
-    let that account swap the image or plant a link that root then writes through."""
+
+def cache_dir_if_there(name: str) -> str | None:
+    """Check the cache without making a folder, changing rights or announcing its path."""
+    app = _image_root()
+    if not local_paths.is_local_filename(name) or not local_paths.is_local_path(str(app)):
+        raise ValueError("Choose a local folder for the image cache.")
+    d = str(app / name)
     if platform.system() in ("Linux", "Darwin"):
-        euid = os.geteuid()
-        app = str(paths.cache_root(system=platform.system(), euid=euid, own_home=_own_home))
-        d = os.path.join(app, name)
         # Everything that exists is checked before anything is made, so nothing is created or
         # changed inside a folder another account controls. Kept.folder() is not used here
         # because it creates and chmods first.
         fix = ""
-        if euid and paths.chosen_root() is not None:
+        if os.geteuid() and paths.chosen_root() is not None:
             fix = _ANOTHER_FOLDER
             # Who can write in any folder above can put another in the place of the one below it.
             # From the top down, what was checked can no longer be moved.
-            for path in reversed(Path(app).parents):
+            for path in reversed(app.parents):
                 _require_private_dir(str(path), fix=fix, above=True)
         else:
             home = os.path.dirname(app)
             _require_private_dir(home,
                                  fix=f"remove write for group and others: chmod g-w,o-w {home}")
-        missing = [path for path in (app, d) if not _private_if_there(path, fix=fix)]
-        for path in missing:
-            os.mkdir(path, 0o700)
-            _require_private_dir(path, fix=fix)
+        if not _private_if_there(str(app), fix=fix) or not _private_if_there(d, fix=fix):
+            return None
     else:
+        folder = paths.kept(name)
+        if folder != app / name:
+            raise ValueError("The image folder changed.")
+        for path in (*reversed(folder.parents), folder):
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                return None
+            if (not stat.S_ISDIR(info.st_mode)
+                    or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                raise ValueError("The image cache needs a local folder without links.")
+    return d
+
+
+def private_cache_dir(name: str, on_line: Optional[Line] = None) -> str:
+    """Make the private cache on first use and announce its path once per run."""
+    d = cache_dir_if_there(name)
+    if platform.system() not in ("Linux", "Darwin"):
         d = kept_files.Kept(name, "").folder()
+    elif d is None:
+        app = _image_root()
+        d = str(app / name)
+        for path in (str(app), d):
+            if not _private_if_there(path):
+                os.mkdir(path, 0o700)
+                _require_private_dir(path)
     if d not in _CACHES_ANNOUNCED:
         _CACHES_ANNOUNCED.add(d)
         (on_line or log.info)(f"[cache] images are kept in {d} until removed; they used to sit "

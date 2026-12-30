@@ -60,8 +60,8 @@ def work_folder(*, sd_cache: str | None = None) -> Iterator[str]:
                 "temporary %s image folder could not be removed", kind)
 
 
-def _key(ref: FileRef, purpose: Purpose, address: str, said: downloads.Said) -> str:
-    identity = [purpose.name, ref.role, address, said.firmware, said.release, said.build]
+def _key(role: str, purpose: Purpose, address: str, said: downloads.Said | downloads.Record) -> str:
+    identity = [purpose.name, role, address, said.firmware, said.release, said.build]
     encoded = json.dumps(identity, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()[:32]
 
@@ -214,13 +214,18 @@ def _copy(path: str, destination: str, address: str, facts: downloads.Said, netw
 
 
 @contextmanager
-def _locked_folder(folder: str, name: str, network: bool):
+def _locked_folder(folder: str, name: str, network: bool, *, wait: bool = True):
     from src.core import downloads
 
     key = os.path.normcase(os.path.realpath(folder))
     with _guard:
         lock = _locks.setdefault(key, threading.Lock())
-    with lock:
+    if not lock.acquire(blocking=wait):
+        raise BlockingIOError
+    try:
+        if not wait:
+            yield
+            return
         downloads.check_stop()
         exists = os.path.lexists(folder)
         if exists and (os.path.islink(folder) or os.path.isjunction(folder)
@@ -236,6 +241,8 @@ def _locked_folder(folder: str, name: str, network: bool):
                 with suppress(OSError):
                     os.rmdir(folder)
             raise
+    finally:
+        lock.release()
 
 
 def take(ref: FileRef, *, purpose: Purpose, into: str, network: bool,
@@ -278,7 +285,7 @@ def take(ref: FileRef, *, purpose: Purpose, into: str, network: bool,
                 or os.path.lexists(destination)):
             return Refused(f"Choose a separate work folder with room for a new copy of {name}.",
                            "not fetched")
-        folder = os.path.join(root, _key(ref, purpose, address, said))
+        folder = os.path.join(root, _key(ref.role, purpose, address, said))
         path = os.path.join(folder, name)
 
         def source():
