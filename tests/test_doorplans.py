@@ -368,7 +368,7 @@ def test_the_images_of_the_record_go_to_the_drive_they_went_to():
         "drive": 7, "os": 7, "tails": 9}
     assert _counted(JOBS, {case.key: _drive_case(case) for case in cases}, {
         "/other.bin/at drive one": "unsupported archive format",
-        "/nothing kept": "the network is out of reach",
+        "/nothing kept": r"^\[sd\] flash failed: The download failed\. Check the connection\.$",
         "/another drive": "the chosen drive is 'drive one', not 'another drive'",
         "/wrong size": "image changed after verification",
         "/wrong digest": "image changed after verification|does not match the expected checksum",
