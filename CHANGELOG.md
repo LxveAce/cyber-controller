@@ -114,6 +114,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - On Linux and macOS, the app now locks a serial port while it uses it, and says so when another program holds the port. A mission sends only on the connections it opened and checked.
 - The full MIT license notices for the bundled Socket.IO client and SecLists wordlists now come with the app.
 - Targets shows Flock camera addresses in capitals. Saved camera addresses keep their spelling.
+- OS page: preparing the same version of an OS image again while the app stays open reuses the copy already downloaded. That copy gets the same signature or checksum check as a new download, and its SHA-256 is compared again before the drive is written. If the check fails, the next try downloads it again. Downloaded images now stay on this computer, and the app has no list or delete for them yet.
 
 ### Fixed
 
