@@ -122,9 +122,8 @@ class FieldContext:
         return self._order.admit()
 
     def service_error(self, name: str) -> str | None:
-        with self._lock:
-            failure = self._failed.get(name)
-            return failure[1] if failure else None
+        failure = self._failed.get(name)
+        return failure[1] if failure else None
 
     def _report_failure(self, name):
         if has_request_context():
@@ -134,6 +133,11 @@ class FieldContext:
         module = SERVICE_MODULES.get(name)
         if module is None:
             return None
+        # The lock is held for as long as any service is being built. One that runs already must
+        # still be found, or its stop would wait for that build.
+        built = self._services.get(name)
+        if built is not None:
+            return built
         # A builder can request other services. Insert only after it returns so
         # dependencies precede their users in the shutdown order.
         with self._lock:
@@ -162,10 +166,9 @@ class FieldContext:
 
     def loaded_service(self, name: str) -> object | None:
         """Observe activity without starting a service or recovering its files."""
-        with self._lock:
-            if name in self._failed:
-                raise RuntimeError("Service unavailable")
-            return self._services.get(name)
+        if name in self._failed:
+            raise RuntimeError("Service unavailable")
+        return self._services.get(name)
 
     def stop_all(self) -> None:
         self._before_uploads = object()
