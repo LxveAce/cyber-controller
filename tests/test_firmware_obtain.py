@@ -381,10 +381,17 @@ def test_bad_archive_digest_keeps_nothing(member, work):
     assert not stored() and not list(work.iterdir())
 
 
-@pytest.mark.parametrize("fault", ["missing", "limit", "broken"])
+def test_missing_member_names_only_the_archive_and_requested_file(member, work, github):
+    missing = replace(member, member="board/other.bin", name="fw_other.bin", else_from=(OTHER,))
+    result = obtain(work, missing)
+    refused(result, "not the file")
+    assert result.reason == "The archive fw.zip does not contain other.bin."
+    assert github.asked == [ZIP]
+    assert set(stored()) == {"fw.zip", "fw.zip.meta"} and not list(work.iterdir())
+
+
+@pytest.mark.parametrize("fault", ["limit", "broken"])
 def test_failed_extraction_leaves_no_member(monkeypatch, member, work, github, fault):
-    if fault == "missing":
-        member = replace(member, member="other.bin", name="fw_other.bin")
     if fault == "limit":
         monkeypatch.setattr(downloads, "MOST_MEMBER_BYTES", len(BODY) - 1)
     if fault == "broken":
@@ -396,7 +403,11 @@ def test_failed_extraction_leaves_no_member(monkeypatch, member, work, github, f
 
 def test_wrong_member_pin_stays_out_of_work_but_the_extractor_keeps_the_pair(member, work, github):
     wrong = replace(member, expect=Expect("uf2", sha256=sha(github.files[ZIP])))
-    refused(obtain(work, wrong), "not the file")
+    for network in (True, False):
+        result = obtain(work, wrong, network=network)
+        refused(result, "not the file")
+        assert result.reason == "This file is not the one this firmware pins."
+    assert github.asked == [ZIP]
     assert not list(work.iterdir())
     assert set(stored()) == {"fw.zip", "fw.zip.meta", member.name, member.name + ".meta"}
     assert stored()[member.name] == BODY and stored()["fw.zip"] == github.files[ZIP]

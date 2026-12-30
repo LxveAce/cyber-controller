@@ -180,7 +180,7 @@ def obtain(ref: FileRef, *, purpose: Purpose, into: str, network: bool, said: do
     if said.size is not None or said.digest or said.pin:
         raise ValueError("Only the file reference supplies the size, digest and pin.")
 
-    from src.core import downloads, flash_core
+    from src.core import downloads
 
     if not _plain_name(ref.name):
         return Refused("The firmware file needs a plain file name.", "not fetched")
@@ -211,8 +211,6 @@ def obtain(ref: FileRef, *, purpose: Purpose, into: str, network: bool, said: do
             continue
         except downloads.Refused as exc:
             return Refused(str(exc), "not fetched")
-        except flash_core.NotInTheArchive:
-            return Refused("The archive does not contain the requested file.", "not fetched")
         except (URLError, HTTPException, TimeoutError, ConnectionError):
             return Refused("The firmware download failed. Check the connection.", "not fetched")
         except OSError:
@@ -244,7 +242,8 @@ def _copy(ref: FileRef, address: downloads.Address, into: str, network: bool,
     name = ref.name
     if ref.member:
         archive = urlsplit(address).path.rpartition("/")[2]
-        if not _plain_name(archive) or not _plain_name(os.path.basename(ref.member)):
+        wanted = os.path.basename(ref.member)
+        if not _plain_name(archive) or not _plain_name(wanted):
             return Refused("The archive and its file need plain file names.", "not fetched")
         name = flash_core.kept_name({"name": archive, "zip_member": ref.member})
     folder = downloads.folder()
@@ -262,6 +261,9 @@ def _copy(ref: FileRef, address: downloads.Address, into: str, network: bool,
                 try:
                     path = flash_core.download_and_extract(
                         address, folder, archive, ref.member, on_line)
+                except flash_core.NotInTheArchive:
+                    return Refused(f"The archive {archive} does not contain {wanted}.",
+                                   "not the file")
                 except (BadZipFile, EOFError, RuntimeError):
                     return Refused("The firmware archive could not be read.", "not fetched")
             else:
@@ -276,7 +278,7 @@ def _copy(ref: FileRef, address: downloads.Address, into: str, network: bool,
         if record is None or (size, digest) != (record.size, record.sha256):
             return _CHANGED
         if ref.expect.sha256 is not None and ref.expect.sha256 != digest:
-            return Refused("The file does not match the pinned SHA-256.", "not the file")
+            return Refused("This file is not the one this firmware pins.", "not the file")
         if ref.member:
             if (not flash_core.valid_sha256(record.archive)
                     or said.archive and record.archive != said.archive
