@@ -17,12 +17,37 @@ control map captured from the user's own hardware is loaded. No page offers it y
 from __future__ import annotations
 
 import re
+from typing import Annotated
 
-from src.protocols.base import BaseProtocol, CommandInfo, ParsedEvent
+from src.protocols.base import BaseProtocol, CommandInfo
+from src.protocols.events import _LINE, Event, Length, LineKind, TextLine, record
 
 # The closed firmware's tag format is unconfirmed on hardware. Treat bracketed text as status
 # and other lines as information.
 _RE_TAG = re.compile(r"^\[(?P<tag>[A-Za-z0-9_]+)\]\s*(?P<msg>.*)$")
+
+_Text = Annotated[str, Length(0, _LINE)]
+
+
+@record
+class BlueJammerFault(Event):
+    """The board says something failed."""
+
+    OLD = "status"
+    OLD_KEYS = {"tag": "tag", "message": "message", "ok": "ok"}
+    tag: _Text
+    message: _Text | None
+    ok: bool
+
+
+@record
+class BlueJammerSaid(Event):
+    """A line with any other tag."""
+
+    OLD = "info"
+    OLD_KEYS = {"tag": "tag", "message": "message"}
+    tag: _Text
+    message: _Text | None
 
 
 class BlueJammerProtocol(BaseProtocol):
@@ -35,23 +60,21 @@ class BlueJammerProtocol(BaseProtocol):
     def protocol_name(self) -> str:
         return "bluejammer"
 
-    def parse_line(self, line: str) -> ParsedEvent | None:
-        line = line.strip()
-        if not line:
+    def parse_line(self, line: str) -> Event | None:
+        text = line.strip()
+        if not text:
             return None
-        m = _RE_TAG.match(line)
+        m = _RE_TAG.match(text)
         if m:
             tag = m.group("tag").upper()
-            msg = m.group("msg").strip()
-            data: dict[str, object] = {"tag": tag}
-            if msg:
-                data["message"] = msg
-            # An ERROR/FAIL tag is a failed-status event; everything else is info telemetry.
-            etype = "status" if tag in ("ERROR", "FAIL", "FAULT") else "info"
-            if etype == "status":
-                data["ok"] = False
-            return ParsedEvent(event_type=etype, data=data, raw=line)
-        return ParsedEvent(event_type="info", data={"message": line}, raw=line)
+            message = m.group("msg").strip() or None
+            if tag in ("ERROR", "FAIL", "FAULT"):
+                return BlueJammerFault.of("bluejammer", tag=tag, message=message, ok=False)
+            return BlueJammerSaid.of("bluejammer", tag=tag, message=message)
+        # The reader may have cut a line past the bound, so the record is given all of it and
+        # refuses it.
+        return TextLine.of("bluejammer", text=text if len(line) <= _LINE else str(line),
+                           kind=LineKind.INFO)
 
     def get_commands(self) -> list[CommandInfo]:
         # The serial monitor has no command channel. Separate web controls require consent.
