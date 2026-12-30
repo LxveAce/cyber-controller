@@ -320,6 +320,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - STOP ALL now interrupts a Drive that is still starting, stops its inputs and keeps what it recorded. A pending request to start a Drive or LoRa Listen no longer starts it after STOP ALL. Stop listening responds even while a Drive is starting.
 - STOP ALL now also holds back a scanner run, partner session, aircraft reception or recording, packet capture, passive board input or hunt whose request was still arriving, and says so. Identify, Set light, Make hub, Pair, Admit and Check board are not written after a stop and read as not sent. STOP ALL no longer waits for the scanner hub to save or a packet capture to look up an account.
 - ESP32-DIV: a network or Bluetooth name that looks like a result line or the board's banner no longer changes what is listed, and a very long line no longer stalls the board's output.
+- The network list now marks a BW16 scan as doubtful when the reader cuts a line that contains only spaces.
 
 ### Removed
 
