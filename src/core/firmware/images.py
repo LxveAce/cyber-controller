@@ -16,7 +16,7 @@ from src.core import flash_core, kept_files
 from src.core.firmware.fetch import KeptFile
 from src.core.firmware.outcome import Refused
 from src.core.firmware.plan import BoardRead, Expect
-from src.core.firmware.readers import ImageError, uf
+from src.core.firmware.readers import ImageError, dfuse, uf
 from src.core.firmware.readers import hex as intel_hex
 
 _MIB = 1024 * 1024
@@ -36,6 +36,7 @@ class _Reader:
 
 _READERS = {
     ff.INTEL_HEX: _Reader(intel_hex.read, frozenset({ff.UNKNOWN})),
+    ff.DFUSE: _Reader(dfuse.read, frozenset({ff.UNKNOWN})),
 }
 
 
