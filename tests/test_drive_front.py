@@ -40,6 +40,16 @@ CRASHED = (drives.crash_after_part_file, drives.crash_after_snapshots, drives.cr
            drives.torn_whole, drives.board_totals, drives.journal_not_json, drives.journal_conflict)
 REFUSED = (drives.damaged_middle, drives.imported_wigle, drives.crash_after_part_file,
            drives.crash_after_snapshots, drives.journal_not_json)
+UNFINISHED = {2: (ValueError, "Incomplete drive part.", [2])}
+# The parts a folder refuses and the database gives: why, and which of the drive's rows are theirs.
+ONLY_IN_THE_DATABASE = {
+    drives.missing_part_file: {1: (FileNotFoundError, "No such file", [0, 1])},
+    wigle: {1: (ValueError, "Incomplete drive part.", [1]),
+            2: (ValueError, "Incomplete drive part.", [3])},
+    drives.crash_after_journal: UNFINISHED, drives.crash_after_appends: UNFINISHED,
+    drives.crash_after_manifest: UNFINISHED, drives.torn_partial: UNFINISHED,
+    drives.torn_whole: UNFINISHED, drives.board_totals: UNFINISHED,
+}
 
 
 @pytest.fixture(autouse=True)
@@ -159,11 +169,16 @@ def test_a_moved_drive_answers_as_its_folder_did(tmp_path, store, both, make):
     assert result == both.database.session(id)
     assert both.home(id) is Home.DATABASE
     moved = answers(both, id)
-    # Only the database has a part's rows where its own file is missing, unfinished or a WiGLE file.
-    for part in folder["session"].parts:
-        if isinstance(folder["parts"][part.index], tuple):
-            folder["parts"][part.index] = moved["parts"][part.index]
-            assert len(moved["parts"][part.index]) == part.rows
+    differing = ONLY_IN_THE_DATABASE.get(make, {})
+    rows = folder["rows"][SOURCES.index(OBSERVATIONS)]
+    for part, answer in folder["parts"].items():
+        if part in differing:
+            kind, why, places = differing[part]
+            assert answer[0] is kind and why in answer[1]
+            assert moved["parts"][part] == [rows[place] for place in places]
+        else:
+            assert moved["parts"][part] == answer != []
+    del folder["parts"], moved["parts"]
     assert moved == folder
     assert [drive.id for drive in both.sessions()] == [id]
     assert both.catalogue() == (both.sessions(), {})
@@ -293,6 +308,39 @@ def test_a_map_joins_what_the_two_homes_cover(tmp_path, store, both, lat, lon, c
     file.write_text("".join(json.dumps(dict(row, lat=lat, lon=lon)) + "\n" for row in rows))
     assert both.area(WORLD, layers=frozenset({"wifi"})).bounds == covered
     assert both.area(Bounds(0, 0, 1, 1)) == Area((), 0, 0, None)
+
+
+@pytest.mark.parametrize("others", [0, 1])
+def test_a_drive_that_moves_during_a_map_question_is_counted_once(tmp_path, both, others):
+    held, moving = (drives.clean_full(tmp_path).name for _ in range(2))
+    for _ in range(others):
+        drives.clean_full(tmp_path)
+    move(both, held)
+    before = both.area(WORLD)
+    ask = fronts.survey_area.area
+
+    def moves_first(*args, **kwargs):
+        if both.home(moving) is Home.FOLDER:
+            move(both, moving)
+        return ask(*args, **kwargs)
+
+    with patch.object(fronts.survey_area, "area", moves_first):
+        found = both.area(WORLD)
+    assert both.home(moving) is Home.DATABASE
+    assert (found.total, found.bounds) == (before.total, before.bounds)
+    assert sorted(map(repr, found.points)) == sorted(map(repr, before.points))
+
+
+@pytest.mark.parametrize("limit", [1, 2, 3, 5])
+def test_a_map_of_both_homes_keeps_to_its_limit(tmp_path, both, limit):
+    moved, _ = (drives.clean_full(tmp_path).name for _ in range(2))
+    before = both.area(WORLD, limit=limit)
+    move(both, moved)
+    found = both.area(WORLD, limit=limit)
+    assert 1 <= len(found.points) <= limit
+    assert (found.total, found.bounds) == (before.total, before.bounds)
+    assert sum(point.count for point in found.points) == found.total
+    assert found.merged == found.total - len(found.points)
 
 
 @pytest.mark.parametrize("moment", ["after the folders", "before the database"])

@@ -8,7 +8,7 @@ from __future__ import annotations
 import enum
 import logging
 from collections.abc import Hashable, Iterator
-from dataclasses import astuple, dataclass
+from dataclasses import astuple, dataclass, replace
 from itertools import repeat
 from types import SimpleNamespace
 
@@ -53,12 +53,15 @@ class Records[R: Record](Iterator[R]):
         raise StopIteration
 
 
-def _joined(one: Area, other: Area) -> Area:
+def _joined(one: Area, other: Area, limit: int) -> Area:
     found = [area.bounds for area in (one, other) if area.bounds]
     bounds = Bounds(min(b.south for b in found), min(b.west for b in found),
                     max(b.north for b in found), max(b.east for b in found)) if found else None
-    return Area(one.points + other.points, one.total + other.total, one.merged + other.merged,
-                bounds)
+    points, total = one.points + other.points, one.total + other.total
+    if len(points) > limit:
+        # Two homes cannot share a limit of one, so one marker stands for both.
+        points = (replace(points[0], count=total),)
+    return Area(points, total, total - len(points), bounds)
 
 
 @dataclass(frozen=True)
@@ -177,15 +180,22 @@ class Front:
                 return survey_area.area(self.database, box, layers=layers, session=session,
                                         limit=limit)
             return self._folder_area(self.folders, box, layers, session, limit)
-        # The folders to cover are settled first, so a drive that moves meanwhile is not missed.
         drives = self._unmoved(self.folders.list())
-        if self.database is None or not self.database.sessions():
+        if self.database is None:
             return self._folder_area(self._only(drives), box, layers, None, limit)
-        if not drives:
-            return survey_area.area(self.database, box, layers=layers, limit=limit)
-        half = max(1, min(integer(limit, 1), folder_map.MAX_POINTS) // 2)
-        return _joined(survey_area.area(self.database, box, layers=layers, limit=half),
-                       self._folder_area(self._only(drives), box, layers, None, half))
+        limit = min(integer(limit, 1), folder_map.MAX_POINTS)
+        while drives:
+            if not self.database.sessions():
+                return self._folder_area(self._only(drives), box, layers, None, limit)
+            half = max(1, limit // 2)
+            kept = survey_area.area(self.database, box, layers=layers, limit=half)
+            left = self._unmoved(drives)
+            if len(left) == len(drives):
+                return _joined(kept, self._folder_area(self._only(drives), box, layers, None, half),
+                               limit)
+            # The database may have counted a drive that moved just now, so it is asked again.
+            drives = left
+        return survey_area.area(self.database, box, layers=layers, limit=limit)
 
     def _only(self, drives: list[DriveSession]) -> SimpleNamespace:
         """The folders as the map reads them, without the drives the database holds."""
