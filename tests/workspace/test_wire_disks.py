@@ -82,8 +82,9 @@ def opened(tmp_path):
         assert "fixture" not in boot["capabilities"]
         commands = {item["id"]: item for item in registry["commands"]
                     if item["page"] == "os-images"}
-        assert commands.keys() == {LIST, INSPECT, STATUS}
-        for key, command in commands.items():
+        assert commands.keys() == {LIST, INSPECT, STATUS, "os-images.kept", "os-images.delete-kept"}
+        for key in (LIST, INSPECT, STATUS):
+            command = commands[key]
             assert key not in registry["disabled"]
             assert command["dangerClass"] == ["READ"] and command["confirmation"] == "none"
 
@@ -201,7 +202,8 @@ def serve():
         for line in sys.stdin:
             message = json.loads(line)
             path = message["path"]
-            assert path in (PAGE, COMMANDS, INVOKE) or path.startswith("/work/assets/")
+            assert (path in (PAGE, COMMANDS, INVOKE) or path.startswith("/work/assets/")
+                    or path == "/api/work/describe?page=os-images" and message["method"] == "GET")
             response = client.open(**message)
             print(json.dumps(dict(status=response.status_code, contentType=response.content_type,
                                   body=response.get_data(as_text=True))), flush=True)

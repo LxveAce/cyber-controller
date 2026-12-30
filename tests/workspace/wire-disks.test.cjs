@@ -47,13 +47,15 @@ test("the signed-in disk page sends one read per selection and shows the actual 
     await require("./workspace-route.cjs")(page, origin, async route => {
       const request = route.request();
       const url = new URL(request.url());
+      const describe = url.pathname === "/api/work/describe" && url.search === "?page=os-images" &&
+        request.method() === "GET";
       if (url.origin !== origin || !(url.pathname.startsWith("/work/assets/") ||
-          [path, "/api/work/commands", "/api/work/invoke"].includes(url.pathname))) {
+          describe || [path, "/api/work/commands", "/api/work/invoke"].includes(url.pathname))) {
         errors.push(url.pathname);
         return route.abort();
       }
       const headers = request.headers();
-      const reply = await client({path: url.pathname, method: request.method(),
+      const reply = await client({path: describe ? url.pathname + url.search : url.pathname, method: request.method(),
         headers, data: request.postData()});
       if (url.pathname === "/api/work/commands") registry = JSON.parse(reply.body);
       if (request.method() === "POST") {
@@ -64,6 +66,10 @@ test("the signed-in disk page sends one read per selection and shows the actual 
     });
 
     await page.goto(origin + path);
+    await page.getByText("No kept images.", {exact: true}).waitFor();
+    assert.deepEqual(posts.map(post => post.event.id), ["os-images.kept"]);
+    assert.equal(posts[0].status, 200);
+    posts.length = 0;
     const list = page.getByRole("button", {name: "List local images", exact: true});
     const inspect = page.getByRole("button", {name: "Inspect partitions", exact: true});
     const raw = page.locator(".work-results pre");
@@ -171,16 +177,19 @@ test("the signed-in disk page sends one read per selection and shows the actual 
     assert.equal(await page.evaluate(next => workspace.update(next), changed), true);
     assert.equal(await raw.textContent(), "");
     assert.equal(await inspect.isDisabled(), true);
+    const stale = page.waitForResponse(response => response.url().endsWith("/api/work/invoke") &&
+      response.request().postDataJSON().id === "os-images.choices");
     await list.click();
-    await page.getByText(/Refused\. The document changed/).waitFor({state: "attached"});
-    assert.equal(posts.length, 5);
-    assert.equal(posts.at(-1).status, 409);
+    assert.equal((await stale).status(), 409);
+    await page.getByText(/Refused\. The document changed/).first().waitFor({state: "attached"});
+    assert.deepEqual(posts.slice(4).map(post => [post.event.id, post.status]).sort(),
+      [["os-images.choices", 409], ["os-images.kept", 200]]);
     assert.equal(await raw.textContent(), "");
     await page.evaluate(() => workspace.destroy());
     assert.equal(await list.count(), 0);
     await page.keyboard.press("Control+k");
     assert.equal(await page.getByRole("combobox", {name: "Find a page or command"}).count(), 0);
-    assert.equal(posts.length, 5);
+    assert.equal(posts.length, 6);
     assert.deepEqual(errors, []);
     if (proof) await writeFile(proof, screenshot);
   });

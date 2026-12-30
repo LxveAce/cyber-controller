@@ -22,4 +22,5 @@ DECLARED = (
     "macros",
     "rules",
     "survey_plan",
+    "kept_images",
 )
