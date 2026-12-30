@@ -303,8 +303,15 @@ class GhostESPProtocol(BaseProtocol):
         whole line first, take the note, and the board's own echo is then read as any line."""
         words = " ".join(command.split())
         with self._notes_lock:
-            if len(self._notes) == _NOTES_KEPT and self._past:
-                self._past -= 1
+            if len(self._notes) == _NOTES_KEPT:
+                if self._past:
+                    self._past -= 1
+                elif self.restarts_list(self._notes[0]) and not any(
+                        map(self.restarts_list, self._notes[1:])):
+                    # The only sign that the board's list starts again is not let go before its
+                    # echo, or old rows would take their numbers back. The next oldest goes. The
+                    # new command does not stand in for it: its note can still be taken back.
+                    self._notes[0], self._notes[1] = self._notes[1], self._notes[0]
             self._notes = (self._notes + [words])[-_NOTES_KEPT:]
 
     def forget_command(self, command: str) -> None:

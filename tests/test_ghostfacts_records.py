@@ -415,3 +415,29 @@ def test_the_wait_holds_when_a_note_the_board_is_past_was_taken_back() -> None:
     proto.forget_command("list -a")
     proto.note_command("scanap")
     assert [place(one) for one in records(proto, *network(3))] == [(HOME_MAC, None, None)]
+
+
+@pytest.mark.parametrize("more", [7, 8, 30])
+def test_no_number_of_commands_after_it_ends_the_wait_for_such_a_command(more) -> None:
+    proto = GhostESPProtocol()
+    records(proto, *network(0), *network(1, LAB_MAC))
+    proto.note_command("scanap")
+    for n in range(more):
+        proto.note_command(f"select -a {n}")
+    before = records(proto, *network(0), *network(1, LAB_MAC), *STATION)
+    assert type(proto.parse_line("ghost> scanap")) is CommandEchoed
+    after = records(proto, *network(1))
+
+    assert [place(one) for one in before[:2] + after] == [
+        (HOME_MAC, None, None), (LAB_MAC, None, None), (HOME_MAC, 2, 1)]
+    assert "index" not in before[2].data
+
+
+def test_a_second_such_command_that_was_not_written_leaves_the_wait_for_the_first() -> None:
+    proto = GhostESPProtocol()
+    proto.note_command("scanap")
+    for n in range(7):
+        proto.note_command(f"select -a {n}")
+    proto.note_command("stopscan")
+    proto.forget_command("stopscan")
+    assert [place(one) for one in records(proto, *network(3))] == [(HOME_MAC, None, None)]
