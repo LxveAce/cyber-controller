@@ -5,7 +5,7 @@ from time import time
 import pytest
 
 from src.core.field.node import NodePlan
-from src.core.qmnode.planner import channels_for, masks, plan
+from src.core.qmnode.planner import channels_for, countries, masks, plan
 
 
 def node(key, *caps, **settings):
@@ -95,3 +95,11 @@ def test_band_filter_precedes_allocation():
     assert plans["a"].channels == plans["c"].channels == ()
     assert plans["b"].channels == tuple(channels_for("JP")[1])
     assert plans["b"].mask24 == 1
+
+
+def test_every_country_offered_plans_under_its_own_name():
+    codes = countries()
+    assert codes == tuple(sorted(set(codes))) and {"01", "GB", "US"} <= set(codes)
+    assert "UK" not in codes
+    for code in codes:
+        assert plan([node("a", "wifi24")], code, ["2.4"], False, {})["a"].country == code

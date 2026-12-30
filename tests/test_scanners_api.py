@@ -7,6 +7,7 @@ from flask import Flask
 
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.qmnode import hub, registry, wire
+from src.core.qmnode.run import OWNED_ELSEWHERE
 from src.core.stop_order import StopOrder
 from src.ui.web import scanners_api
 
@@ -175,3 +176,11 @@ def test_state_finds_a_registry_loaded_by_another_page(panel):
     for _ in range(2):
         assert panel.client.get(API + "state").json["nodes"][0]["link_state"] == "lost"
     assert panel.ctx.loaded_service.call_count == 2
+
+
+def test_a_run_another_page_owns_says_where_it_is_stopped(panel):
+    panel.run.status.return_value = {"running": True, "session_id": "drive", "nodes": {}}
+    answer = panel.client.post(API + "run", json={"action": "stop"})
+    assert (answer.status_code, answer.json) == (409, {"ok": False, "reason": OWNED_ELSEWHERE})
+    assert "Drive" in OWNED_ELSEWHERE and "Evidence" in OWNED_ELSEWHERE
+    panel.run.stop.assert_not_called()

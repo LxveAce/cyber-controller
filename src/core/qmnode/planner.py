@@ -31,6 +31,11 @@ _COUNTRIES = {
 _ACTIVE_MIN, _ACTIVE_MAX, _PASSIVE = 30, 80, 110
 
 
+def countries() -> tuple[str, ...]:
+    """Every code with channels of its own. Any other code is planned as "01"."""
+    return tuple(sorted(_COUNTRIES))
+
+
 def _country(country):
     code = (country or "US").strip().upper()
     return code if code in _COUNTRIES else "01"

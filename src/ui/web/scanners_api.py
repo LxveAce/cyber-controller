@@ -10,6 +10,7 @@ from src.core.field.codec import Page
 from src.core.field.files import LiveRing
 from src.core.qmnode import controls, planner, wire
 from src.core.qmnode.link import OWNER
+from src.core.qmnode.run import OWNED_ELSEWHERE
 from src.integrations.quartermaster import firmware
 from src.ui.web import field_wiring, gate_api
 
@@ -258,7 +259,7 @@ def register(app, ctx):
             return _unavailable()
         if action == "stop":
             if run.status().get("session_id") is not None:
-                return {"ok": False, "reason": "Stop this survey from Drive."}, 409
+                return {"ok": False, "reason": OWNED_ELSEWHERE}, 409
             return _result(run.stop())
         options = _options(data)
         if options is None:

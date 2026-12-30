@@ -194,3 +194,33 @@ def test_a_stop_all_during_a_plan_sends_no_start_and_no_other_plan():
     assert tried == [(first, "PLAN"), (first, "START")]
     run.stop()
     assert "START" not in [command for _, command, _, _ in links.calls]
+
+
+def test_a_preview_is_what_the_next_round_sends():
+    first, second, hidden = "001122334455", "aabbccddeeff", "0a0b0c0d0e0f"
+    links = Links()
+    links.reach = lambda ident: None if ident == hidden else {"state": "ready"}
+    run = ScannerRun(links, real_registry(first, second, hidden), None)
+    request = {"country": "GB", "bands": ["2.4"], "ble": False}
+    plans = run.preview(request)
+    assert list(plans) == [first, second] and links.calls == [] and not run.running()
+    assert run.preview({**request, "nodes": [second]}).keys() == {second}
+    run.start(None, request)
+    sent = {ident: args for ident, command, args, _ in links.calls if command == "PLAN"}
+    assert {ident: (plan.version, plan.country, f"{plan.mask24:04X}") for ident, plan in plans.items()} == {
+        ident: args[:3] for ident, args in sent.items()}
+    assert {ident: run.channels(ident) for ident in plans} == {
+        ident: plan.channels for ident, plan in plans.items()}
+    assert run.preview(request) == plans
+    run.stop()
+
+
+def test_a_preview_does_not_wait_for_a_round():
+    ident = "001122334455"
+    run = ScannerRun(Links(), Registry([node(ident)]), None)
+    got = []
+    with run._lock:
+        reader = threading.Thread(target=lambda: got.append(run.preview({"country": "US"})))
+        reader.start()
+        reader.join(1)
+        assert [list(plans) for plans in got] == [[ident]]

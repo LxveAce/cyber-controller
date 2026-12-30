@@ -8,9 +8,11 @@ import time
 
 from src.core import safety, stop_gate
 from src.core.device_manager import Origin, SendRefused
+from src.core.field.node import NodePlan
 from src.core.qmnode import planner, wire
 
 STOPPED_STARTING = "Stopped while the boards were being started."
+OWNED_ELSEWHERE = "A Drive recording or an Evidence survey runs these boards. Stop it there."
 
 
 class ScannerRun:
@@ -91,16 +93,25 @@ class ScannerRun:
 
         return self._links.send(node_id, command, *args, origin=Origin.STEP, before_write=ask)
 
+    def _ready(self, request):
+        nodes = [node.to_json() for node in self._registry.snapshot()]
+        chosen = request.get("nodes")
+        if chosen is not None:
+            nodes = [node for node in nodes if node["id"] in chosen]
+        return [node for node in nodes if node["link_state"] == "ready"
+                and self._links.reach(node["id"])]
+
+    def preview(self, request: dict) -> dict[str, NodePlan]:
+        """The plans a start with *request* would send now. Takes no lock: a round holds it
+        while a board is silent."""
+        return planner.plan(self._ready(request), request.get("country", "US"),
+                            request.get("bands"), request.get("ble", False), {})
+
     def _reconcile(self):
         with self._lock:
             if not self._running or self._halt.is_set():
                 return
-            nodes = [node.to_json() for node in self._registry.snapshot()]
-            chosen = self._request.get("nodes")
-            if chosen is not None:
-                nodes = [node for node in nodes if node["id"] in chosen]
-            ready = [node for node in nodes if node["link_state"] == "ready"
-                     and self._links.reach(node["id"])]
+            ready = self._ready(self._request)
             try:
                 plans = planner.plan(ready, self._request.get("country", "US"),
                                      self._request.get("bands"),
