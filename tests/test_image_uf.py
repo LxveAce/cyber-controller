@@ -60,12 +60,60 @@ def test_each_block_needs_all_three_marks(check, start, mark):
     refused(check(data), "magic", start)
 
 
-def test_payload_must_fit_between_header_and_last_mark(check):
-    data = bytearray(uf2_file())
+@pytest.mark.parametrize("flags", [0, 1], ids=["main-flash", "not-main-flash"])
+def test_payload_must_fit_between_header_and_last_mark(check, flags):
+    data = bytearray(uf2_block() + uf2_block(1, flags=flags))
     struct.pack_into("<I", data, 512 + 16, 477)
     refused(check(data), "payload", 512)
     struct.pack_into("<I", data, 512 + 16, 476)
     assert check(data).proved == {"structure"}
+
+
+def picotool_block(flags=0xA000):
+    block = bytearray(uf2_block(flags=flags, field=0xE48BFF57))
+    block[32:288] = b"\xef" * 256
+    if flags & 0x8000:
+        struct.pack_into("<I", block, 288, 0x9957E304)
+    return block
+
+
+@pytest.mark.parametrize("flags", [0x2000, 0xA000], ids=["untagged", "tagged"])
+@pytest.mark.parametrize("prefix,families", [
+    (b"", (0xE48BFF57, FAMILY_ID)),
+    (uf2_file(), (FAMILY_ID, 0xE48BFF57)),
+], ids=["first", "later"])
+def test_picotool_workaround_is_a_complete_run(check, flags, prefix, families):
+    from src.core.firmware.readers import uf
+
+    data = prefix + picotool_block(flags) + uf2_file()
+    result = check(data)
+    assert isinstance(result, images.Checked)
+    assert result.proved == {"structure"}
+    assert sum("picotool" in note for note in result.notes) == 1
+    answer = uf.read(memoryview(data))
+    assert answer.blocks == len(data) // 512
+    assert answer.families == families
+
+
+@pytest.mark.parametrize("data,rule,offset", [
+    (picotool_block() + uf2_block(), "count", 1024),
+    (picotool_block() + uf2_block(1), "count", 512),
+    (picotool_block() + uf2_block() + bytes(512), "magic", 1024),
+    (uf2_block() + picotool_block() + uf2_file(), "count", 512),
+], ids=["short-run", "missing-first", "bad-mark", "mid-run"])
+def test_picotool_workaround_preserves_run_boundaries(check, data, rule, offset):
+    refused(check(data), rule, offset)
+
+
+@pytest.mark.parametrize("offset,value", [
+    (8, 0xA001), (8, 0x8000), (16, 255), (20, 1), (24, 3), (28, FAMILY_ID),
+    (32, 0xEFEFEF00), (284, 0x00EFEFEF), (288, 0x9957E305),
+], ids=["extra-flag", "no-family-flag", "size", "number", "total",
+        "family", "first-byte", "last-byte", "tag"])
+def test_near_match_cannot_restart_a_run(check, offset, value):
+    block = picotool_block()
+    struct.pack_into("<I", block, offset, value)
+    refused(check(block + uf2_file()), "count", 0 if offset == 20 else 512)
 
 
 @pytest.mark.parametrize("data,families", [
