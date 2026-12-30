@@ -11,6 +11,7 @@ import re._constants as _re_constants
 import re._parser as _re_parser
 import threading
 import time
+from collections import deque
 from contextlib import AbstractContextManager, ExitStack
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
@@ -324,11 +325,20 @@ class RunOutcome:
     not_sent: tuple[int, ...]
 
 
+#: How many ended runs a recorder keeps, over every port.
+RUNS_KEPT = 20
+
+
 @dataclass
 class MacroRun:
     """One macro's run on one port."""
     port: str
     playback: Playback
+    name: str
+    #: ``time.time()`` when the run was made.
+    started: float
+    #: How many steps the macro has.
+    total: int
     state: RunState = RunState.PLAYING
     outcome: RunOutcome | None = None
 
@@ -886,9 +896,9 @@ class MacroRecorder:
 
         self._lock = threading.Lock()
         self._recording = False
-        # The run playing on each port, and the last that ended there.
+        # The run playing on each port, and the last that ended, newest first.
         self._runs: dict[str, MacroRun] = {}
-        self._ended: dict[str, MacroRun] = {}
+        self._ended: deque[MacroRun] = deque(maxlen=RUNS_KEPT)
         # Each stop counts up. A playback asked for before a stop does not start after it.
         self._stops = 0
 
@@ -1157,7 +1167,7 @@ class MacroRecorder:
                 return decline("Macro not armed — a transmitting/offensive macro needs arm "
                                "confirmation before playback.")
 
-            run = MacroRun(port, run_stop)
+            run = MacroRun(port, run_stop, resolved.name, time.time(), len(steps))
             with self._lock:
                 if port in self._runs:
                     return decline("Playback already in progress")
@@ -1240,16 +1250,16 @@ class MacroRecorder:
         with self._lock:
             return any(run.playback.stopped.is_set() for run in self._runs.values())
 
-    def run_on(self, port: str) -> MacroRun | None:
-        """The run playing on *port*, or the last one that ended there, or ``None``."""
+    def runs(self) -> list[MacroRun]:
+        """The runs playing now, then the last :data:`RUNS_KEPT` that ended, newest first."""
         with self._lock:
-            return self._runs.get(port) or self._ended.get(port)
+            return [*self._runs.values(), *self._ended]
 
     def _release(self, run: MacroRun) -> None:
         with self._lock:
             if self._runs.get(run.port) is run:
                 del self._runs[run.port]
-            self._ended[run.port] = run
+            self._ended.appendleft(run)
             run.state = RunState.ENDED
 
     def _send_stops(self, run: MacroRun, rest: list[PlayStep],

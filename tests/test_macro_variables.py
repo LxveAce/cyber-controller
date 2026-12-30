@@ -64,7 +64,7 @@ def test_play_reports_whether_playback_started(tmp_path):
 
     assert recorder.play(_macro("attack -t deauth"), send_command=sent.append,
                          async_=False, **NO_BOARD) is False
-    recorder._runs[""] = MacroRun("", Playback(0))
+    recorder._runs[""] = MacroRun("", Playback(0), "Held", 0.0, 1)
     assert recorder.play(_macro("scanall"), send_command=sent.append, async_=False, **NO_BOARD) is False
     assert sent == ["scanall"]
 

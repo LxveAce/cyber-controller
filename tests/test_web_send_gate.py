@@ -1529,7 +1529,7 @@ def test_a_dangerous_macro_runs_without_consent_when_confirmations_are_off(
 def test_a_run_that_is_declined_is_not_reported_as_started(rig, tmp_path, monkeypatch):
     conn = rig.open("COM7", firmware="marauder")
     recorder, done = _macros(rig, tmp_path, monkeypatch, _steps("scanall"))
-    recorder._runs["COM7"] = MacroRun("COM7", Playback(0))
+    recorder._runs["COM7"] = MacroRun("COM7", Playback(0), "Held", 0.0, 1)
 
     response = rig.post("/api/macros/run", {"name": "Recorded", "port": "COM7"})
     assert response.status_code == 409
