@@ -15,8 +15,8 @@ internet), and there's no supply-chain surface from a compromised CDN — which 
 - **sha384 (SRI):** `sha384-Gr6Lu2Ajx28mzwyVR8CFkULdCU7kMlZ9UthllibdOSo6qAiN+yXNHqtgdTvFXMT4`
 
 The minified file matches `dist/socket.io.min.js` in the npm package `socket.io-client@4.7.4`.
-Its source map identifies the files in the bundle. The six client files and the following
-dependencies match the map's `sourcesContent` byte for byte.
+The six client files and the files from these dependencies match the source map's
+`sourcesContent` byte for byte.
 
 | npm package | Version | Files |
 | --- | --- | ---: |
@@ -25,6 +25,10 @@ dependencies match the map's `sourcesContent` byte for byte.
 | socket.io-parser | 4.2.4 | 3 |
 | @socket.io/component-emitter | 3.1.0 | 1 |
 
+The source map omits the Babel helpers that the build inserts. The readable bundle
+(`dist/socket.io.js`) contains functions from `@babel/helpers` 7.22.5.
+
 Keep the client and `python-socketio` server major versions compatible. On upgrade, check the
-new bundle against its npm source map, including the helpers under `contrib/`. Update the hashes,
-licenses, and notices here and in `CREDITS.md`. Verify the web terminal and flash progress stream.
+source map for dependencies and `contrib/` files. Inspect the readable bundle for added helpers.
+Update the licenses and notices here and in `CREDITS.md`, then refresh the hashes here and in
+`tests/test_web_vendored_socketio.py`. Verify the web terminal and flash progress stream.
