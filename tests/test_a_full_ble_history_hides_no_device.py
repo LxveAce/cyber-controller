@@ -4,17 +4,20 @@ must still see everything they would see with history disabled.
 from __future__ import annotations
 
 import functools
+import time
+from types import SimpleNamespace
 
 import pytest
 
 pytest.importorskip("flask")
 
+from src.core import target_ingest
 from src.core.ble_history_policy import decide_ble_history_policy
 from src.core.ble_journal import JournalLimits
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
-from src.core.tail_detect import PersistenceTracker
+from src.core.tail_detect import PersistenceTracker, listen_for_tails
 from src.protocols.base import ParsedEvent
 from src.ui.web import ble_history_runtime
 from src.ui.web.app import create_app
@@ -40,9 +43,6 @@ class Tracker(PersistenceTracker):
     def __init__(self):
         super().__init__(window_seconds=300, num_windows=4)
         self.now = 0.0
-
-    def observe(self, device, ts, label=""):
-        super().observe(device, self.now, label)
 
     def tails(self, now, min_persistence=0.5):
         return super().tails(self.now, min_persistence)
@@ -86,6 +86,7 @@ class Rig:
             self.hub = CrossCommHub(DeviceManager(), defer=True)
             self.hub.initialize(journal=history.sink)
         self.tracker = Tracker()
+        listen_for_tails(self.hub.feed, self.tracker)
         app, _ = create_app(self.hub.dm, FlashEngine(), self.hub.bus, self.hub.pool,
                             tail_tracker=self.tracker, ble_history=history)
         app.config["cc_hub"] = self.hub
@@ -114,16 +115,19 @@ class Rig:
 
 
 @pytest.fixture(params=["full history", "no history"])
-def rig(request):
+def rig(request, monkeypatch):
     history = None
     if request.param == "full history":
         history = BleHistoryRuntime(decide_ble_history_policy({"ble_history": {"mode": "memory"}}))
     made = Rig(history)
+    request.addfinalizer(made.close)
+    clock = SimpleNamespace(time=lambda: made.tracker.now, monotonic=time.monotonic)
+    monkeypatch.setattr(target_ingest, "time", clock)
     for n in range(ROWS):
         made.board.feed(f"old-{n}")
+    assert made.hub.feed.idle(10)
     made.observed.clear()
-    yield made
-    made.close()
+    return made
 
 
 def _history_rows(rig):
@@ -172,6 +176,7 @@ def test_a_device_seen_in_four_windows_is_named_as_a_tail(rig):
     for window in range(4):
         rig.tracker.now = window * 300.0
         rig.board.feed("new")
+        assert rig.hub.feed.idle(10)
 
     tails = rig.get("/api/tails")
     assert [(tail["device"], tail["windows"]) for tail in tails] == [(f"ble:{NEW_MAC}", 4)]

@@ -3,16 +3,18 @@ handshake lookup all depend on the list staying current.
 """
 from __future__ import annotations
 
+import time
+from types import SimpleNamespace
+
 import pytest
 
 pytest.importorskip("flask")
 
-from src.core import cross_comm
-from src.core.cross_comm import TargetPool
+from src.core import cross_comm, target_ingest
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
-from src.core.tail_detect import PersistenceTracker
+from src.core.tail_detect import PersistenceTracker, listen_for_tails
 from src.models.target import Target, TargetType
 from src.protocols.base import ParsedEvent
 from src.protocols.flock_you import FlockYouProtocol
@@ -41,9 +43,6 @@ class Tracker(PersistenceTracker):
     def __init__(self):
         super().__init__(window_seconds=300, num_windows=4)
         self.now = 0.0
-
-    def observe(self, device, ts, label=""):
-        super().observe(device, self.now, label)
 
     def tails(self, now, min_persistence=0.5):
         return super().tails(self.now, min_persistence)
@@ -94,17 +93,30 @@ def _hub_app(fill):
     return hub, _client(app)
 
 
-def test_a_device_that_follows_is_named_with_the_list_full():
-    pool, tracker = TargetPool(), Tracker()
+def test_a_device_that_follows_is_named_with_the_list_full(monkeypatch, request):
+    tracker = Tracker()
+    clock = SimpleNamespace(time=lambda: tracker.now, monotonic=time.monotonic)
+    monkeypatch.setattr(target_ingest, "time", clock)
+    hub = CrossCommHub(DeviceManager())
+    request.addfinalizer(hub.close)
+    listen_for_tails(hub.feed, tracker)
     for n in range(LIMIT):
-        pool.add(_ap(n))
-    app, _ = create_app(DeviceManager(), FlashEngine(), pool.bus, pool, tail_tracker=tracker)
-    follower = Target(mac="02:cc:00:00:00:01", target_type=TargetType.BLE, ssid="Tag")
-
+        hub.pool.add(_ap(n))
+    app, _ = create_app(hub.dm, FlashEngine(), hub.bus, hub.pool, tail_tracker=tracker)
+    request.addfinalizer(app.extensions["cc_finish_close"])
+    request.addfinalizer(app.extensions["cc_begin_close"])
+    board = Board()
+    mac = "02:cc:00:00:00:01"
+    hub.ingestor.attach(board, Says({
+        "new": ParsedEvent(event_type="ble_found", raw="new", data={"mac": mac, "name": "Tag"}),
+    }))
     for window in range(4):
         tracker.now = window * 300.0
-        pool.add(follower)
+        board.feed("new")
+        assert hub.feed.idle(10)
 
+    assert len(hub.pool.all()) == LIMIT
+    assert mac in [target.mac for target in hub.pool.all()]
     tails = _client(app).get("/api/tails").get_json()
     assert [(tail["device"], tail["windows"]) for tail in tails] == [("ble:02:cc:00:00:00:01", 4)]
 

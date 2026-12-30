@@ -1093,27 +1093,9 @@ def create_app(
             resp.headers["Cache-Control"] = "no-store"
         return resp
 
-    def _observe_tail(payload: dict) -> None:
-        # Only BLE devices and client stations count. A stationary access point isn't a follower.
-        try:
-            ttype = str(payload.get("target_type", ""))
-            if ttype in ("ble", "client"):
-                mac = str(payload.get("mac", ""))
-                if mac:
-                    label = payload.get("ssid") or payload.get("vendor") or mac
-                    tail_tracker.observe(f"{ttype}:{mac}", time.time(), label=str(label))
-        except Exception:
-            log.debug("tail observe skipped", exc_info=True)
-
     def _on_target_added(_topic: str, payload: dict) -> None:
         if gate_api.shut() is None:
             socketio.emit("target_discovered", payload)
-        _observe_tail(payload)
-
-    def _on_target_updated(_topic: str, payload: dict) -> None:
-        # Detection needs sightings in at least two of four windows. target.added
-        # only fires once per device.
-        _observe_tail(payload)
 
     def _on_device_connected(device) -> None:
         from src.core.alerts.notices import tell
@@ -1183,8 +1165,6 @@ def create_app(
 
     callbacks.register(lambda cb: event_bus.subscribe("target.added", cb),
                        lambda cb: event_bus.unsubscribe("target.added", cb), _on_target_added)
-    callbacks.register(lambda cb: event_bus.subscribe("target.updated", cb),
-                       lambda cb: event_bus.unsubscribe("target.updated", cb), _on_target_updated)
     callbacks.register(device_manager.on_device_connected,
                        device_manager.remove_device_connected_callback, _on_device_connected)
     callbacks.register(device_manager.on_device_arrived,
@@ -5099,6 +5079,8 @@ def create_app(
     @requires_auth
     def api_tails():
         """List BLE devices and clients meeting this viewer's minimum persistence, strongest first."""
+        from src.core.tail_detect import tail_label
+
         minimum = 0.5
         if "min_persistence" in request.args:
             minimum = request.args.get("min_persistence", type=float)
@@ -5107,14 +5089,14 @@ def create_app(
                 return jsonify({"error": "Supply one min_persistence value from 0 to 1"}), 400
         try:
             hits = tail_tracker.tails(time.time(), min_persistence=minimum)
+            return jsonify([
+                {"device": h.device, "label": tail_label(h), "persistence": round(h.persistence, 2),
+                 "windows": h.windows}
+                for h in hits
+            ])
         except Exception:
             log.exception("tail read failed")
-            hits = []
-        return jsonify([
-            {"device": h.device, "label": h.label, "persistence": round(h.persistence, 2),
-             "windows": h.windows}
-            for h in hits
-        ])
+            return jsonify({"error": "Repeated sightings could not be read."}), 500
 
     @app.route("/api/os/images")
     @requires_auth
@@ -6010,6 +5992,7 @@ def _build_web_runtime(device_manager, flash_engine, event_bus, target_pool, *,
     from src.core.ble_history_policy import decide_ble_history_policy
     from src.core.cross_comm_hub import CrossCommHub
     from src.core.install import captures_dir, config_dir
+    from src.core.tail_detect import PersistenceTracker, listen_for_tails
     from src.core.update_checker import UpdateChecker
     from src.ui.web.ble_history_runtime import BleHistoryRuntime
     from src.ui.web.server_lifecycle import close_preserving_primary
@@ -6043,6 +6026,10 @@ def _build_web_runtime(device_manager, flash_engine, event_bus, target_pool, *,
     try:
         history.start()
         hub.initialize(journal=history.sink)
+        tracker = PersistenceTracker()
+        feed = getattr(hub, "feed", None)
+        if feed is not None:
+            listen_for_tails(feed, tracker)
         owner.checker = UpdateChecker(
             __version__, enabled=app_settings.load_settings()["updates"]["enabled"])
         app, socketio = create_app(
@@ -6055,6 +6042,7 @@ def _build_web_runtime(device_manager, flash_engine, event_bus, target_pool, *,
             availability=UpdateAvailability(owner.checker), ble_history=history,
             analyzer_ingestor=getattr(hub, "ingestor", None),
             observed=getattr(hub, "store", None),
+            tail_tracker=tracker,
         )
         app.config["cc_hub"] = hub
         # The running app's build decides which GUI opens.

@@ -10,11 +10,15 @@ reappearing"; it never acts on that device — no attack, no transmit. safety.py
 """
 from __future__ import annotations
 
+import threading
 import time
 from dataclasses import dataclass
 from typing import Any, Callable
 
+from src.core import oui
 from src.core.metrics import Medium, MetricsModel, Reading, ReadingKind
+from src.core.observe.feed import AtClose, EventFeed, Heard, Listening
+from src.protocols.events import BleSeen, ClientSeen, Mac
 
 
 @dataclass
@@ -28,6 +32,19 @@ class TailHit:
     windows: int
 
 
+def tail_label(hit: TailHit) -> str:
+    """Resolve unnamed sightings only when a viewer asks for them."""
+    if hit.label:
+        return hit.label
+    medium, _, address = hit.device.partition(":")
+    if medium not in ("ble", "client"):
+        return ""
+    mac = Mac.of(address)
+    if mac is None:
+        return ""
+    return oui.lookup_vendor(mac) or mac.lower()
+
+
 class PersistenceTracker:
     """Score the fraction of the last num_windows fixed window_seconds slots with at least one
     sighting. A score of 1.0 means every window, 0.0 none. Callers supply timestamps
@@ -38,6 +55,8 @@ class PersistenceTracker:
                  ignore: "set[str] | None" = None) -> None:
         self.window_seconds = max(1, int(window_seconds))
         self.num_windows = max(1, int(num_windows))
+        self._lock = threading.RLock()
+        self._latest_window: int | None = None
         self.ignore: set[str] = set(ignore or ())
         self._seen: dict[str, set[int]] = {}   # device -> set of bucket indices seen
         self._label: dict[str, str] = {}       # device -> best human label
@@ -45,54 +64,81 @@ class PersistenceTracker:
     def _bucket(self, ts: float) -> int:
         return int(ts // self.window_seconds)
 
+    def take(self, event: BleSeen | ClientSeen, heard: Heard) -> None:
+        """Count the window when the board was heard, even if delivery waited."""
+        label = ""
+        if isinstance(event, BleSeen):
+            device = "ble:" + event.address.lower()
+            if event.name and not event.name_incomplete:
+                label = event.name
+        elif isinstance(event, ClientSeen):
+            device = "client:" + event.address.lower()
+        else:
+            raise TypeError(f"the tail tracker does not take a {type(event).__name__}")
+
+        window = self._bucket(heard.wall)
+        with self._lock:
+            if self._latest_window is None or window > self._latest_window:
+                self.prune(heard.wall)
+                self._latest_window = window
+            self.observe(device, heard.wall, label)
+
     def observe(self, device: str, ts: float, label: str = "") -> None:
         """Record that *device* was seen at *ts*. Ignored devices are dropped. A non-empty *label*
         updates the device's display label."""
-        if not device or device in self.ignore:
-            return
-        self._seen.setdefault(device, set()).add(self._bucket(ts))
-        if label:
-            self._label[device] = label
+        with self._lock:
+            if not device or device in self.ignore:
+                return
+            self._seen.setdefault(device, set()).add(self._bucket(ts))
+            if label:
+                self._label[device] = label
 
     def prune(self, now: float) -> None:
         """Drop observations older than the last ``num_windows`` windows (bounded memory)."""
         oldest = self._bucket(now) - self.num_windows + 1
-        for device in list(self._seen):
-            kept = {b for b in self._seen[device] if b >= oldest}
-            if kept:
-                self._seen[device] = kept
-            else:
-                self._seen.pop(device, None)
-                self._label.pop(device, None)
+        with self._lock:
+            for device in list(self._seen):
+                kept = {b for b in self._seen[device] if b >= oldest}
+                if kept:
+                    self._seen[device] = kept
+                else:
+                    self._seen.pop(device, None)
+                    self._label.pop(device, None)
 
     def score(self, device: str, now: float) -> float:
         """Fraction of the last ``num_windows`` windows *device* was in, at time *now* ([0..1])."""
         cur = self._bucket(now)
         oldest = cur - self.num_windows + 1
-        recent = {b for b in self._seen.get(device, set()) if oldest <= b <= cur}
-        return len(recent) / self.num_windows
+        with self._lock:
+            recent = sum(1 for b in self._seen.get(device, ()) if oldest <= b <= cur)
+            return recent / self.num_windows
 
     def tails(self, now: float, min_persistence: float = 0.5) -> list[TailHit]:
         """Every non-ignored device whose persistence at *now* is >= *min_persistence*, strongest
         first. Prunes stale data first, so a device that stopped following drops off."""
-        self.prune(now)
         hits: list[TailHit] = []
-        cur = self._bucket(now)
-        oldest = cur - self.num_windows + 1
-        for device, buckets in self._seen.items():
-            if device in self.ignore:
-                continue
-            s = self.score(device, now)
-            if s >= min_persistence:
-                recent = sum(1 for b in buckets if oldest <= b <= cur)
-                hits.append(TailHit(device, self._label.get(device, ""), s, recent))
+        with self._lock:
+            self.prune(now)
+            for device in self._seen:
+                if device in self.ignore:
+                    continue
+                score = self.score(device, now)
+                if score >= min_persistence:
+                    windows = round(score * self.num_windows)
+                    hits.append(TailHit(device, self._label.get(device, ""), score, windows))
         return sorted(hits, key=lambda h: (-h.persistence, h.device))
 
     def add_ignore(self, device: str) -> None:
         """Drop your own device and exclude it from future scoring."""
-        self.ignore.add(device)
-        self._seen.pop(device, None)
-        self._label.pop(device, None)
+        with self._lock:
+            self.ignore.add(device)
+            self._seen.pop(device, None)
+            self._label.pop(device, None)
+
+
+def listen_for_tails(feed: EventFeed, tracker: PersistenceTracker) -> Listening:
+    return feed.on(tracker.take, BleSeen, ClientSeen, name="tail tracker", queue=4096,
+                   at_close=AtClose.DROP, raw=False)
 
 
 # Detections that represent a personal / mobile device that could be following you. APs are excluded
