@@ -5,6 +5,7 @@ import logging
 import threading
 import time
 from contextlib import contextmanager
+from json import dumps
 from unittest.mock import patch
 
 import pytest
@@ -15,6 +16,7 @@ from src.ui.web.workspace.handlers import macros, wire_macros
 from src.ui.web.workspace.kit import bindings, routes
 from src.ui.web.workspace.kit.registry import Access
 from tests.test_macro_catalog import macro
+from tests.test_stop_before_the_body import Body
 from tests.test_web_target_actions import _creds, safety_settings  # noqa: F401
 from tests.workspace.bench import Bench
 from tests.workspace.test_dispatch import bootstrap
@@ -271,14 +273,15 @@ def press_elsewhere(play, how):
     return replies[0]
 
 
-def test_a_stop_all_that_comes_before_the_play_is_looked_at_counts(play):
+@pytest.mark.parametrize("how", ["stop-all", "macros.stop"])
+def test_a_stop_that_comes_before_the_play_is_looked_at_counts(play, how):
     chosen = play.put("scanap")
     limited, pressed = play.field.limited, []
 
     def first_look():
         if not pressed:
             pressed.append(None)
-            pressed[0] = press_elsewhere(play, "stop-all")
+            pressed[0] = press_elsewhere(play, how)
         return limited()
 
     with patch.object(play.field, "limited", first_look):
@@ -286,6 +289,36 @@ def test_a_stop_all_that_comes_before_the_play_is_looked_at_counts(play):
     assert pressed[0].status == 200
     assert (reply.state, reply.reason) == ("refused", STOPPED_BEFORE_START)
     assert "scanap\n" not in play.com7.wire
+
+
+def test_a_stop_pressed_while_the_body_of_the_play_arrives_counts(play):
+    chosen = play.put("scanap")
+    post, pressed = play.client.post, []
+
+    def slowly(path, *, json, headers):
+        once.stop()
+        data = dumps(json).encode()
+        body = Body(data, lambda: pressed.append(press_elsewhere(play, "macros.stop")))
+        return post(path, data=data, content_type="application/json", headers=headers,
+                    environ_overrides={"wsgi.input": body})
+
+    once = patch.object(play.client, "post", slowly)
+    once.start()
+    reply = play.ask("macros.play", chosen)
+    assert pressed[0].status == 200
+    assert (reply.status, reply.state, reply.reason) == (409, "refused", STOPPED_BEFORE_START)
+    assert play.com7.wire == []
+    assert play.runs().result["runs"] == []
+
+
+def test_a_play_whose_stop_was_not_counted_on_arrival_is_refused(play):
+    chosen = play.put("scanap")
+    with patch.dict(play.app.extensions, cc_macros=object()):
+        assert play.ask("macros.reading", chosen).state == "done"
+        reply = play.ask("macros.play", chosen)
+    assert (reply.status, reply.state, reply.reason) == (
+        409, "refused", wire_macros.NOT_ADMITTED)
+    assert play.com7.wire == []
 
 
 @pytest.mark.parametrize("how", ["stop-all", "macros.stop"])

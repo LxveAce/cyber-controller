@@ -96,6 +96,9 @@ class Invocation:
     request: dict
     subjects: tuple[str, ...] = ()
     network_stops: int | None = None
+    # The macro recorder's stop for this request, taken as it arrived. None when the app's
+    # recorder plays nothing.
+    playback: object | None = None
     stopped: Stopped = not_admitted
 
     def decision_key(self, revision):
@@ -472,13 +475,19 @@ def register(app, bp, book, services, requires_auth, authorize):
         recon = app.extensions.get("cc_recon")
         return recon.admit() if recon is not None else None
 
+    def playback_admission():
+        """The macro recorder's own stop for a request, which may be the play of a macro."""
+        admit = getattr(app.extensions.get("cc_macros"), "admit", None)
+        return admit() if admit is not None else None
+
     admitted_on_arrival(app, "workspace.invoke", "admission", scan_admission)
+    admitted_on_arrival(app, "workspace.invoke", "playback", playback_admission)
     admitted_on_arrival(app, "workspace.invoke", "stopped", lambda: services.field.admit())
 
     @bp.post("/api/work/invoke")
     @requires_auth
     @csrf
-    def invoke(*, admission, stopped):
+    def invoke(*, admission, playback, stopped):
         if (request.query_string or not request.is_json
                 or not 0 < (request.content_length or 0) <= 65536):
             abort(400)
@@ -511,7 +520,7 @@ def register(app, bp, book, services, requires_auth, authorize):
             return refused(call, message + " Could not verify command inputs or targets.")
         if not isinstance(prepared, Invocation):
             return prepared
-        call = replace(prepared, stopped=stopped)
+        call = replace(prepared, playback=playback, stopped=stopped)
         try:
             result = handler(call)
             withheld = {key for output in call.command["outputs"] for key in output["redact"]}

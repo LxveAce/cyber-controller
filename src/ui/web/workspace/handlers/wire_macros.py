@@ -9,7 +9,7 @@ route's ``confirm``.
 import json
 from dataclasses import dataclass, replace
 
-from flask import abort, current_app, g, make_response
+from flask import abort, current_app, make_response
 
 from src.core.command_secrets import lines_without_secrets
 from src.core.macro_recorder import (
@@ -32,6 +32,7 @@ IDS = {(): "macros.play", ("lab-only",): "macros.playLab", ("illegal-tx",): "mac
 RANK = {(): 0, "change": 1, ("lab-only",): 2, ("illegal-tx",): 3}
 STALE = ("This macro was changed after you checked it. Nothing was sent. Reload the list and "
          "check it again.")
+NOT_ADMITTED = "This macro was not admitted. Nothing was sent."
 MOVED = ("The board on this port was connected again after you checked the macro. Nothing was sent. "
          "Check it again.")
 UNKNOWN = ("The app cannot tell whether the macro started. Open History and look at Runs before "
@@ -77,16 +78,6 @@ def _inputs(text):
 
 
 def bind(services):
-    def recorder():
-        return current_app.extensions["cc_macros"]
-
-    def admitted():
-        """This request's own stop of a macro. Taken the first time the request comes here, since
-        a stop may overtake it while it waits for its review to be checked."""
-        if "macro_playback" not in g:
-            g.macro_playback = recorder().admit()
-        return g.macro_playback
-
     def connection(port):
         hub = current_app.config.get("cc_hub")
         return hub.broadcast.connection(port) if hub is not None else 0
@@ -136,8 +127,10 @@ def bind(services):
                 "steps": found.steps, "send": send, "missing": found.missing}
 
     def play(call):
-        playback = admitted()
-        # A STOP ALL that came before that admission is in the count taken as the request arrived.
+        # Both stops were counted as the request arrived. To count one here instead would miss a
+        # stop that came while the request was read.
+        if call.playback is None:
+            abort(409, description=NOT_ADMITTED)
         if call.stopped():
             abort(409, description=STOPPED_BEFORE_START)
         port = call.request["port"]
@@ -158,7 +151,7 @@ def bind(services):
         if found.level:
             body["confirm"] = True
         response = fixed_view(current_app, "api_macros_run", "/api/macros/run",
-                              body=json.dumps(body).encode(), playback=playback,
+                              body=json.dumps(body).encode(), playback=call.playback,
                               stopped=_AsReviewed(call.stopped, check))
         data = response.get_json(silent=True)
         if isinstance(data, dict):
@@ -172,7 +165,6 @@ def bind(services):
         abort(make_response({"error": UNKNOWN, "interrupted": True}, 503))
 
     def classify(call):
-        admitted()
         level = label(plan(call).level)
         return set(level[:1]), set(level[1:])
 
