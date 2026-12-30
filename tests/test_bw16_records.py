@@ -94,6 +94,22 @@ def test_a_row_and_a_doubt_keep_the_dict_that_says_why():
     assert made[3].data["doubt"] == [broken]
 
 
+@pytest.mark.parametrize("cut", [_CappedLine(" " * 65_537), " " * 65_537, _CappedLine(" ")],
+                         ids=["capped", "too long", "tail"])
+def test_only_a_cut_blank_line_puts_the_open_scan_in_doubt(cut):
+    parser = bw16.BW16Protocol()
+    parser.note_command("AT+SCAN")
+    parser.parse_line("[SCAN] Results:")
+    assert parser.parse_line(" " * 65_536) is None
+    before = parser.parse_line("0: Before (CH 1, RSSI -40)")
+    assert "doubt" not in before.data
+    said = parser.parse_line(cut)
+    assert said.event_type == "scan_doubt"
+    assert said.data == {"run": 1, "doubt": [{"reason": "broken", "numbers": [], "names": []}]}
+    after = parser.parse_line("1: After (CH 1, RSSI -42)")
+    assert (after.data["run"], after.data["doubt"]) == (1, said.data["doubt"])
+
+
 @pytest.mark.parametrize("line", [case[0] for case in CASES])
 def test_no_answer_past_the_bound_gives_a_record(line):
     # The reader may have cut it, so what it seems to say is not taken.
