@@ -45,12 +45,59 @@ payload and adds no RF power. The flash profile lives in
 from __future__ import annotations
 
 import re
+from typing import Annotated
 
-from src.protocols.base import BaseProtocol, CommandInfo, ParsedEvent
+from src.protocols.base import BaseProtocol, CommandInfo
+from src.protocols.events import _LINE, Event, Length, LineKind, TextLine, record
 
 # Bracketed status tags BlueStress emits, e.g. "[SYS] idle", "[BAND] ble-adv 37/38/39",
 # "[TX] carrier live", "[OFF] disarmed", "[ERR] not armed". Tolerant like bluejammer's parser.
 _RE_TAG = re.compile(r"^\[(?P<tag>[A-Za-z0-9_]+)\]\s*(?P<msg>.*)$")
+
+_Text = Annotated[str, Length(0, _LINE)]
+
+
+@record
+class CarrierLive(Event):
+    """The board says its carrier is on the air."""
+
+    OLD = "warning"
+    OLD_KEYS = {"tag": "tag", "message": "message", "live": "live"}
+    tag: _Text
+    message: _Text | None
+    live: bool
+
+
+@record
+class CarrierStopped(Event):
+    """The board says its carrier is off."""
+
+    OLD = "stopped"
+    OLD_KEYS = {"tag": "tag", "message": "message", "live": "live"}
+    tag: _Text
+    message: _Text | None
+    live: bool
+
+
+@record
+class BlueStressFault(Event):
+    """The board says something failed or was refused."""
+
+    OLD = "status"
+    OLD_KEYS = {"tag": "tag", "message": "message", "ok": "ok"}
+    tag: _Text
+    message: _Text | None
+    ok: bool
+
+
+@record
+class BlueStressSaid(Event):
+    """A line with any other tag."""
+
+    OLD = "info"
+    OLD_KEYS = {"tag": "tag", "message": "message"}
+    tag: _Text
+    message: _Text | None
 
 
 class BlueStressProtocol(BaseProtocol):
@@ -65,31 +112,26 @@ class BlueStressProtocol(BaseProtocol):
     def protocol_name(self) -> str:
         return "bluestress"
 
-    def parse_line(self, line: str) -> ParsedEvent | None:
-        line = line.strip()
-        if not line:
+    def parse_line(self, line: str) -> Event | None:
+        text = line.strip()
+        if not text:
             return None
-        m = _RE_TAG.match(line)
+        m = _RE_TAG.match(text)
         if not m:
-            return ParsedEvent(event_type="info", data={"message": line}, raw=line)
+            # The reader may have cut a line past the bound, so the record is given all of it and
+            # refuses it.
+            return TextLine.of("bluestress", text=text if len(line) <= _LINE else str(line),
+                               kind=LineKind.INFO)
         tag = m.group("tag").upper()
-        msg = m.group("msg").strip()
-        data: dict[str, object] = {"tag": tag}
-        if msg:
-            data["message"] = msg
+        message = m.group("msg").strip() or None
         if tag == "TX":
-            # The carrier is live.
-            data["live"] = True
-            return ParsedEvent(event_type="warning", data=data, raw=line)
+            return CarrierLive.of("bluestress", tag=tag, message=message, live=True)
         if tag in ("IDLE", "OFF"):
-            # The carrier has stopped.
-            data["live"] = False
-            return ParsedEvent(event_type="stopped", data=data, raw=line)
+            return CarrierStopped.of("bluestress", tag=tag, message=message, live=False)
         if tag in ("ERR", "FAIL", "FAULT"):
-            data["ok"] = False
-            return ParsedEvent(event_type="status", data=data, raw=line)
+            return BlueStressFault.of("bluestress", tag=tag, message=message, ok=False)
         # [SYS], [BAND], and any other bracketed tag are read-only info telemetry.
-        return ParsedEvent(event_type="info", data=data, raw=line)
+        return BlueStressSaid.of("bluestress", tag=tag, message=message)
 
     def get_commands(self) -> list[CommandInfo]:
         # Names match the firmware dispatcher in src/control/protocol.h. Status is read-only.
