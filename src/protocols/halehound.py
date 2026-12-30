@@ -5,9 +5,8 @@ BLE, SubGHz (CC1101), NFC (PN532), NRF24, and MouseJack modules, plus a
 Guardian rogue-AP detector. It is the broadest of the recovered parsers.
 
 This parser is ported from the universal-flasher-ui DeviceProtocol port, but
-adapted to cyber-controller's BaseProtocol contract: it returns ParsedEvent
-objects (event_type, data, raw) in the same style as ghost_esp.py instead of
-Target objects.
+adapted to cyber-controller's BaseProtocol contract: it returns the records of
+events.py, and three of its own, instead of Target objects.
 
 Reconstructed event-line formats — SPECULATIVE / UNVERIFIED (source-grounded vs
 Wontfallo/CYD-ESP32, the readable mirror of the binary-only JesseCHale/HaleHound-CYD): HaleHound is
@@ -29,10 +28,29 @@ unrecognized line falls through to a generic `info` event. Do not treat these as
 from __future__ import annotations
 
 import re
+from typing import Annotated
 
 from src.models.action import TargetAction
 from src.models.target import TargetType
-from src.protocols.base import BaseProtocol, CommandInfo, ParsedEvent
+from src.protocols.base import BaseProtocol, CommandInfo
+from src.protocols.events import (
+    _LINE,
+    ApSeen,
+    BleSeen,
+    ClientSeen,
+    Event,
+    Length,
+    LineKind,
+    Mac,
+    NfcSeen,
+    Range,
+    SubGhzSeen,
+    TextLine,
+    channel_of,
+    number_of,
+    record,
+    rssi_of,
+)
 
 # Only a marker at the start of a line identifies a record. A network name can contain a second
 # marker and turn a rogue AP alert into an ordinary sighting if matched anywhere else. Exclude
@@ -91,6 +109,45 @@ _RE_GUARDIAN = re.compile(
     r"\s*\|\s*CH:\s*(\d+)\s*\|\s*RSSI:\s*(-?\d+)"
 )
 
+# What a record keeps of a name.
+_NAME = 64
+_Text = Annotated[str, Length(0, _LINE)]
+
+
+@record
+class NrfHeard(Event):
+    """A packet the 2.4 GHz radio read."""
+
+    OLD = "nrf24_found"
+    OLD_KEYS = {"channel": "channel", "addr": "addr", "payload": "payload"}
+    #: This radio's channels start at 0, where a Wi-Fi channel starts at 1.
+    channel: Annotated[int, Range(0, 999_999_999)] | None
+    addr: _Text
+    payload: _Text
+
+
+@record
+class MouseJackFound(Event):
+    """A wireless mouse or keyboard, by its maker and the address of its radio."""
+
+    OLD = "mousejack"
+    OLD_KEYS = {"device": "device", "addr": "addr", "device_type": "device_type"}
+    device: _Text
+    addr: _Text
+    device_type: _Text
+
+
+@record
+class IotFound(Event):
+    """A service on a host of the network the board joined."""
+
+    OLD = "iot_found"
+    OLD_KEYS = {"ip": "ip", "mac": "mac", "service": "service"}
+    ip: _Text
+    #: As the board printed it. No reader takes it for an identity.
+    mac: _Text
+    service: _Text
+
 
 class HaleHoundProtocol(BaseProtocol):
     """Parser and command formatter for HaleHound firmware."""
@@ -106,138 +163,76 @@ class HaleHoundProtocol(BaseProtocol):
     # serial controls the firmware would ignore.
     driver_type = "controlmap"
 
-    def parse_line(self, line: str) -> ParsedEvent | None:
-        line = line.strip()
-        if not line:
+    def parse_line(self, line: str) -> Event | None:
+        text = line.strip()
+        if not text:
             return None
 
-        # WiFi AP
-        m = _RE_WIFI_AP.search(line)
+        m = _RE_WIFI_AP.search(text)
         if m:
-            return ParsedEvent(
-                event_type="ap_found",
-                data={
-                    "ssid": m.group(1).strip(),
-                    "bssid": m.group(2),
-                    "channel": int(m.group(3)),
-                    "rssi": int(m.group(4)),
-                },
-                raw=line,
-            )
+            return self._access_point(m, rogue=False)
 
-        # WiFi Station
-        m = _RE_WIFI_STA.search(line)
+        m = _RE_WIFI_STA.search(text)
         if m:
-            return ParsedEvent(
-                event_type="client_found",
-                data={"mac": m.group(1), "rssi": int(m.group(2))},
-                raw=line,
-            )
+            return ClientSeen.of("halehound", address=Mac.of(m.group(1)), ap=None, channel=None,
+                                 rssi=rssi_of(m.group(2)), run=None, number=None)
 
-        # BLE device
-        m = _RE_BLE.search(line)
+        m = _RE_BLE.search(text)
         if m:
-            return ParsedEvent(
-                event_type="ble_found",
-                data={
-                    "name": m.group(1).strip(),
-                    "mac": m.group(2),
-                    "rssi": int(m.group(3)),
-                },
-                raw=line,
-            )
+            name = m.group(1).strip()
+            return BleSeen.of("halehound", address=Mac.of(m.group(2)), address_type="",
+                              name=name[:_NAME], name_hex=None, name_incomplete=len(name) > _NAME,
+                              label="", rssi=rssi_of(m.group(3)), company=None, appearance=None,
+                              seen_as="")
 
-        # SubGHz with RSSI
-        m = _RE_SUBGHZ.search(line)
+        m = _RE_SUBGHZ.search(text)
         if m:
-            return ParsedEvent(
-                event_type="subghz_found",
-                data={
-                    "frequency": m.group(1).strip(),
-                    "modulation": m.group(2),
-                    "data": m.group(3).strip(),
-                    "rssi": int(m.group(4)),
-                },
-                raw=line,
-            )
+            return self._signal(m, rssi=rssi_of(m.group(4)))
 
-        # SubGHz without RSSI
-        m = _RE_SUBGHZ_NORSSI.search(line)
+        m = _RE_SUBGHZ_NORSSI.search(text)
         if m:
-            return ParsedEvent(
-                event_type="subghz_found",
-                data={
-                    "frequency": m.group(1).strip(),
-                    "modulation": m.group(2),
-                    "data": m.group(3).strip(),
-                },
-                raw=line,
-            )
+            return self._signal(m, rssi=None)
 
-        # NFC tag
-        m = _RE_NFC.search(line)
+        m = _RE_NFC.search(text)
         if m:
-            return ParsedEvent(
-                event_type="nfc_found",
-                data={"uid": m.group(1), "atqa": m.group(2), "sak": m.group(3)},
-                raw=line,
-            )
+            return NfcSeen.of("halehound", uid=m.group(1), tag_type="", atqa=m.group(2),
+                              sak=m.group(3))
 
-        # NRF24 packet
-        m = _RE_NRF24.search(line)
+        m = _RE_NRF24.search(text)
         if m:
-            return ParsedEvent(
-                event_type="nrf24_found",
-                data={
-                    "channel": int(m.group(1)),
-                    "addr": m.group(2),
-                    "payload": m.group(3),
-                },
-                raw=line,
-            )
+            return NrfHeard.of("halehound", channel=number_of(m.group(1)), addr=m.group(2),
+                               payload=m.group(3))
 
-        # MouseJack device
-        m = _RE_MOUSEJACK.search(line)
+        m = _RE_MOUSEJACK.search(text)
         if m:
-            return ParsedEvent(
-                event_type="mousejack",
-                data={
-                    "device": m.group(1).strip(),
-                    "addr": m.group(2),
-                    "device_type": m.group(3),
-                },
-                raw=line,
-            )
+            return MouseJackFound.of("halehound", device=m.group(1).strip(), addr=m.group(2),
+                                     device_type=m.group(3))
 
-        # IoT device
-        m = _RE_IOT.search(line)
+        m = _RE_IOT.search(text)
         if m:
-            return ParsedEvent(
-                event_type="iot_found",
-                data={
-                    "ip": m.group(1),
-                    "mac": m.group(2),
-                    "service": m.group(3),
-                },
-                raw=line,
-            )
+            return IotFound.of("halehound", ip=m.group(1), mac=m.group(2), service=m.group(3))
 
-        # Guardian rogue AP
-        m = _RE_GUARDIAN.search(line)
+        m = _RE_GUARDIAN.search(text)
         if m:
-            return ParsedEvent(
-                event_type="rogue_ap",
-                data={
-                    "ssid": m.group(1).strip(),
-                    "bssid": m.group(2),
-                    "channel": int(m.group(3)),
-                    "rssi": int(m.group(4)),
-                },
-                raw=line,
-            )
+            return self._access_point(m, rogue=True)
 
-        # Unrecognised but non-empty
-        return ParsedEvent(event_type="info", data={"message": line}, raw=line)
+        # The reader may have cut a line past the bound, so the record is given all of it and
+        # refuses it.
+        return TextLine.of("halehound", text=text if len(line) <= _LINE else str(line),
+                           kind=LineKind.INFO)
+
+    @staticmethod
+    def _access_point(m: re.Match[str], *, rogue: bool) -> ApSeen | None:
+        name = m.group(1).strip()
+        return ApSeen.of("halehound", address=Mac.of(m.group(2)), name=name[:_NAME],
+                         name_incomplete=len(name) > _NAME, channel=channel_of(m.group(3)),
+                         rssi=rssi_of(m.group(4)), auth="", band="", rogue=rogue, run=None,
+                         number=None)
+
+    @staticmethod
+    def _signal(m: re.Match[str], *, rssi: int | None) -> SubGhzSeen | None:
+        return SubGhzSeen.of("halehound", frequency=m.group(1).strip(), protocol=m.group(2),
+                             code=m.group(3).strip(), rssi=rssi)
 
     def get_commands(self) -> list[CommandInfo]:
         """Keep the catalog empty unless a serial CLI is confirmed on hardware.

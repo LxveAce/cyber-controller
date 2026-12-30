@@ -44,23 +44,29 @@ def old_route(parser, lines) -> tuple[list[tuple], list[tuple]]:
     return seen, rows
 
 
+# What a record gives the old route for a field the board's line has no word for.
+AP_EMPTY = {"name_incomplete": False, "encryption": "", "band": ""}
+BLE_EMPTY = {"type": "", "name_incomplete": False, "label": "", "label_incomplete": False,
+             "kind": "", "tracker": False}
+
 HALEHOUND = [
     ("[WIFI] SSID: HomeNet | BSSID: aa:bb:cc:dd:ee:01 | CH: 6 | RSSI: -42 | ENC: WPA2",
-     "ap_found", {"ssid": "HomeNet", "bssid": "aa:bb:cc:dd:ee:01", "channel": 6, "rssi": -42}),
+     "ap_found", {"ssid": "HomeNet", "bssid": "AA:BB:CC:DD:EE:01", "channel": 6, "rssi": -42,
+                  **AP_EMPTY}),
     ("[WIFI_STA] MAC: AA:BB:CC:DD:EE:02 | RSSI: -55 | AP_BSSID: 11:22:33:44:55:66",
-     "client_found", {"mac": "AA:BB:CC:DD:EE:02", "rssi": -55}),
+     "client_found", {"client_mac": "AA:BB:CC:DD:EE:02", "rssi": -55}),
     ("[BLE] Name: Watch | ADDR: AA:BB:CC:DD:EE:03 | RSSI: -60 | Type: Random",
-     "ble_found", {"name": "Watch", "mac": "AA:BB:CC:DD:EE:03", "rssi": -60}),
+     "ble_found", {"name": "Watch", "mac": "AA:BB:CC:DD:EE:03", "rssi": -60, **BLE_EMPTY}),
     # No radio reads a signal of -200.
     ("[BLE] Name: Far | ADDR: AA:BB:CC:DD:EE:04 | RSSI: -200 | Type: Random",
-     "ble_found", {"name": "Far", "mac": "AA:BB:CC:DD:EE:04", "rssi": -200}),
+     "ble_found", {"name": "Far", "mac": "AA:BB:CC:DD:EE:04", **BLE_EMPTY}),
     ("[SUBGHZ] Freq: 315.00MHz | Mod: ASK | Data: AA BB CC DD | RSSI: -30",
      "subghz_found", {"frequency": "315.00MHz", "modulation": "ASK", "data": "AA BB CC DD",
                       "rssi": -30}),
     ("[SUBGHZ] Freq: 433.92 MHz | Mod: FSK | Data: 01 02",
      "subghz_found", {"frequency": "433.92 MHz", "modulation": "FSK", "data": "01 02"}),
     ("[NFC] UID: 04:AB:CD:EF:12:34:56 | ATQA: 0044 | SAK: 00 | Type: NTAG215",
-     "nfc_found", {"uid": "04:AB:CD:EF:12:34:56", "atqa": "0044", "sak": "00"}),
+     "nfc_found", {"uid": "04:AB:CD:EF:12:34:56", "nfc_type": "", "atqa": "0044", "sak": "00"}),
     ("[NRF24] Channel: 76 | Addr: AA:BB:CC:DD:EE | Payload: 48656C6C6F",
      "nrf24_found", {"channel": 76, "addr": "AA:BB:CC:DD:EE", "payload": "48656C6C6F"}),
     ("[MOUSEJACK] Device: Logitech | Addr: AA:BB:CC:DD:EE | Type: Mouse",
@@ -68,15 +74,16 @@ HALEHOUND = [
     ("[IOT] IP: 192.168.1.50 | MAC: aa:bb:cc:dd:ee:05 | Service: HTTP | Port: 80",
      "iot_found", {"ip": "192.168.1.50", "mac": "aa:bb:cc:dd:ee:05", "service": "HTTP"}),
     ("[GUARDIAN] ROGUE AP: EvilTwin | BSSID: AA:BB:CC:DD:EE:06 | CH: 11 | RSSI: -30",
-     "rogue_ap", {"ssid": "EvilTwin", "bssid": "AA:BB:CC:DD:EE:06", "channel": 11, "rssi": -30}),
+     "rogue_ap", {"ssid": "EvilTwin", "bssid": "AA:BB:CC:DD:EE:06", "channel": 11, "rssi": -30,
+                  **AP_EMPTY}),
     ("HaleHound booting", "info", {"message": "HaleHound booting"}),
 ]
 
 HALEHOUND_ROWS = [
-    ("ap", "aa:bb:cc:dd:ee:01", "HomeNet", -42, 6, "", {}),
+    ("ap", "AA:BB:CC:DD:EE:01", "HomeNet", -42, 6, "", {}),
     ("client", "AA:BB:CC:DD:EE:02", "", -55, 0, "", {}),
     ("ble", "aa:bb:cc:dd:ee:03", "Watch", -60, 0, "", {}),
-    ("ble", "aa:bb:cc:dd:ee:04", "Far", -200, 0, "", {}),
+    ("ble", "aa:bb:cc:dd:ee:04", "Far", 0, 0, "", {}),
     ("subghz", "315.00MHz:ASK:AA BB CC DD", "ASK", -30, 0, "",
      {"data": "AA BB CC DD", "frequency": "315.00MHz"}),
     ("subghz", "433.92 MHz:FSK:01 02", "FSK", 0, 0, "",

@@ -110,7 +110,7 @@ def test_parse_line_event_type(name: str, line: str, expected_type: str) -> None
         assert event == Lookalike(message=line, looks_like=Format.BT)
     elif name == NAME:
         assert isinstance(event, ApSeen) and event.name == "Coffee"
-    elif name == "ghost-esp":
+    elif name in ("ghost-esp", "halehound"):
         # A record holds no line. The reader of the port hands the line on beside it.
         assert isinstance(event, Event)
     else:
