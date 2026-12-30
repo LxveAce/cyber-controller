@@ -298,6 +298,11 @@ def _raw_disk(tmp_path, monkeypatch, disk_id_hex: str):
     return disk, bytes(header)
 
 
+def _at_first_write(opened):
+    """Note in *opened* that the first write to the drive is next."""
+    return lambda step: step == sd.Reached.WRITING and opened.append(True)
+
+
 def _listed(disk_id: str) -> "sd.DriveTarget":
     return sd.DriveTarget.from_card({"device": "fake-disk", "size": 2048, "disk_id": disk_id})
 
@@ -310,7 +315,7 @@ def test_raw_handle_disk_signature_refuses_a_swapped_medium(tmp_path, monkeypatc
     with pytest.raises(ValueError, match="medium"):
         sd._write_direct(str(image), "fake-disk", lambda _line: None,
                          target=_listed("aabbccdd"),
-                         reached=lambda step: step == sd.Reached.WRITING and opened.append(True))
+                         reached=_at_first_write(opened))
     assert disk.read_bytes() == header
     assert opened == []
 
@@ -322,7 +327,7 @@ def test_raw_handle_writes_only_after_its_medium_signature_matches(tmp_path, mon
     opened = []
     assert sd._write_direct(str(image), "fake-disk", lambda _line: None,
                             target=_listed("12345678"),
-                            reached=lambda step: step == sd.Reached.WRITING and opened.append(True)) == 0
+                            reached=_at_first_write(opened)) == 0
     assert opened == [True]
     assert disk.read_bytes().startswith(b"image bytes")
 
@@ -473,7 +478,7 @@ def test_windows_write_handle_checks_medium_before_first_byte(tmp_path, monkeypa
     with pytest.raises(ValueError, match="medium"):
         _RAW_WINDOWS(str(image), "fake-disk", lambda _line: None,
                      expected_disk_id="aabbccdd",
-                     reached=lambda step: step == sd.Reached.WRITING and opened.append(True))
+                     reached=_at_first_write(opened))
     assert handles == ["fake-disk"]
     assert opened == []
 

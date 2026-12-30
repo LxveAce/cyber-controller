@@ -31,6 +31,11 @@ def no_real_drive(monkeypatch):
     monkeypatch.setattr(sd, "subprocess", SimpleNamespace(run=refuse, Popen=refuse))
 
 
+def _at_first_write(opened):
+    """Note in *opened* that the first write to the drive is next."""
+    return lambda step: step == sd.Reached.WRITING and opened.append(True)
+
+
 def card(**changes):
     facts = {"device": "fake-drive", "name": "Reader", "size": 4096, "bus": "USB",
              "removable": True, "identity": "reader-serial", "medium_id": "copied-image-id",
@@ -277,12 +282,12 @@ def test_hybrid_mbr_gpt_uses_the_confirmed_identity_and_names_a_mismatch(tmp_pat
     with pytest.raises(ValueError, match="read a different identity for this drive"):
         _DIRECT_TO_TEMP_FILE(str(image), str(fake_drive), lambda _line: None,
                              target=listed("cafebabe"),
-                             reached=lambda step: step == sd.Reached.WRITING and opened.append(True))
+                             reached=_at_first_write(opened))
     assert opened == [] and fake_drive.read_bytes() == header
 
     assert _DIRECT_TO_TEMP_FILE(str(image), str(fake_drive), lambda _line: None,
                                 target=listed("deadbeef"),
-                                reached=lambda step: step == sd.Reached.WRITING and opened.append(True)) == 0
+                                reached=_at_first_write(opened)) == 0
     assert opened == [True]
     assert fake_drive.read_bytes().startswith(b"NEW-IMAGE")
 
