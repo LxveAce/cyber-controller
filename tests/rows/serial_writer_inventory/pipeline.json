@@ -1,0 +1,60 @@
+[
+  {
+    "table": "COUNTED",
+    "file": "core/firmware/pipeline.py",
+    "function": "_steps",
+    "receiver": "plan",
+    "writer": "write",
+    "count": 5,
+    "why": "The field of a plan that says what would write the board. It is read here, and nothing is called."
+  },
+  {
+    "table": "ALLOWED",
+    "file": "core/firmware/pipeline.py",
+    "function": "_names_a_path",
+    "receiver": "plan",
+    "writer": "write",
+    "why": "The field of a plan that says what would write the board. It is read here, and nothing is called."
+  },
+  {
+    "table": "TWO_WRITES",
+    "file": "core/firmware/pipeline.py",
+    "function": "_writes",
+    "receiver": "plan",
+    "writer": "write",
+    "why": "The field of a plan that says what would write the board. It is read here, and nothing is called."
+  },
+  {
+    "table": "COUNTED",
+    "file": "core/firmware/pipeline.py",
+    "function": "_filled",
+    "receiver": "plan",
+    "writer": "write",
+    "count": 3,
+    "why": "The field of a plan that says what would write the board. It is read here, and nothing is called."
+  },
+  {
+    "table": "ALLOWED",
+    "file": "core/firmware/pipeline.py",
+    "function": "_unfit",
+    "receiver": "plan",
+    "writer": "write",
+    "why": "The field of a plan that says what would write the board. It is read here, and nothing is called."
+  },
+  {
+    "table": "ALLOWED",
+    "file": "core/firmware/pipeline.py",
+    "function": "_clear",
+    "receiver": "plan",
+    "writer": "write",
+    "why": "The field of a plan that says what would write the board. It is read here, and nothing is called."
+  },
+  {
+    "table": "ALLOWED",
+    "file": "core/firmware/pipeline.py",
+    "function": "_perform",
+    "receiver": "plan",
+    "writer": "write",
+    "why": "The field of a plan that says what would write the board. It is read here, and nothing is called."
+  }
+]

@@ -1,0 +1,18 @@
+{
+  "src/core/firmware/pipeline.py": {
+    "_remove": {
+      "reason": "NEVER_FINISHED",
+      "counts": {
+        "rmtree": 1
+      },
+      "why": "A job removes only the folder it made for its own copies, and leaves the files they were copied from."
+    },
+    "_filled": {
+      "reason": "NOT_DATA",
+      "counts": {
+        "pop(0)": 1
+      },
+      "why": "The next word of a command, taken from a list that was copied from the plan for this look."
+    }
+  }
+}
