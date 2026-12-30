@@ -1,9 +1,10 @@
 {
   "name": "M5Gotchi",
   "id": "m5gotchi",
-  "description": "Pwnagotchi-style passive WiFi handshake collector for M5Stack devices (M5Cardputer and M5Stick-S3, both ESP32-S3). Passive capture only — authorized/lawful testing on networks you own.",
+  "description": "Pwnagotchi-style WiFi handshake collector for M5Stack devices (M5Cardputer and M5Stick-S3, both ESP32-S3). Its Pwnagotchi loop deauthenticates nearby devices by default to force handshakes, without asking for each target — authorized/lawful testing on networks you own.",
   "backend": "esptool",
   "protocol": null,
+  "danger": "lab-only",
   "boards": [
     {
       "name": "M5Cardputer (ESP32-S3)",

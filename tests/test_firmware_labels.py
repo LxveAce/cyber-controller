@@ -18,6 +18,7 @@ from src.ui.web.workspace.handlers import wire_firmware_run
 
 #: What each sends once it is on, with nobody asking.
 ATTACKS_UNASKED = {
+    "m5gotchi": LAB_ONLY,               # deauthentication, on by default in its own loop
     "minigotchi": LAB_ONLY,             # deauthentication
     "nrf_bluenullifier2": ILLEGAL_TX,   # a carrier that jams, from power-up
     "pwnagotchi": LAB_ONLY,             # deauthentication
@@ -35,7 +36,7 @@ NOT_LABELLED = frozenset("""
     airtag_scanner bit_pirate ble_collector bruce catsniffer custom cyt_ng drone_mesh_mapper
     esp32_div esp32_wardriver esp32_wifi_pentest esp8266_deauther esp_at flipper_momentum
     flipper_roguemaster flipper_unleashed flock_you ghost_esp halehound hydra32 kali_arm lxveos
-    m5gotchi m5launcher m5stick_nemo marauder mclite meshcore meshtastic nautilus
+    m5launcher m5stick_nemo marauder mclite meshcore meshtastic nautilus
     nrf802154_sniffer oui_spy porkchop quartermaster_node raspyjack rayhunter rnode rnode_nrf
     rtl8720 sky_spy trex wifi_duck zstack_coordinator
 """.split())
@@ -73,5 +74,5 @@ def test_the_readme_table_shows_the_label_of_each_firmware():
     shown = sorted(cell.split("`")[1] for cell in first if cell.count("`") == 2
                    and cell.split("`")[1] in (LAB_ONLY, ILLEGAL_TX))
     assert shown == sorted(LABELLED.values())
-    for name in ("MinigotchiV3", "Pwnagotchi"):
+    for name in ("M5Gotchi", "MinigotchiV3", "Pwnagotchi"):
         assert f" {name} `{LAB_ONLY}` " in first

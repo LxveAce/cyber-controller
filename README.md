@@ -101,7 +101,7 @@ Flashing with cc2538-bsl, hackrf_spiflash, nRF DFU and dfu-util has yet to be va
 | ESP32 Bit Pirate | Hardware bus tools | XIAO ESP32-S3, Cardputer, T-Embed | esptool |
 | LxveOS | Security panel and serial interface | ESP32, S3 | esptool |
 | HaleHound | Wi-Fi tools | ESP32 Cheap Yellow Display | esptool, source only |
-| M5Gotchi | Wi-Fi monitor | Cardputer, Stick-S3 | esptool |
+| M5Gotchi `lab-only` | Wi-Fi monitor | Cardputer, Stick-S3 | esptool |
 | MinigotchiV3 `lab-only` | Wi-Fi monitor | Dual-core ESP32, S3 | esptool, source only |
 | ESP32 Dual-Band Wardriver | Passive survey logger | ESP32-C5-DevKitC-1 | esptool |
 | ESP32 BLE Collector | Bluetooth LE logging to SD | M5Stack Core2, Fire, Basic, CoreS3, Odroid-GO | esptool, app update only |
