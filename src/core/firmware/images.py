@@ -103,9 +103,26 @@ def _merged(view: memoryview, chip: str, notes: list[str]) -> bool:
         return False
     start = int(flash_core._bootloader_offset(chip), 16)
     table = esp.ESP_PARTITION_TABLE_OFFSET
-    complete = _walk(view, start, table, "bootloader", notes) is not None
+    size = esp.ESP_PARTITION_TABLE_SIZE
+    parts = ff.partitions(bytes(view[table:table + size]))
+    end = _walk(view, start, table if parts else len(view), "bootloader", notes)
+    if not parts:
+        if end is None:
+            return False
+        first = (end + 0xFFF) & ~0xFFF
+        for at in range(first, 0x10000 + 1, 0x1000):
+            if at == table:
+                continue
+            parts = ff.partitions(bytes(view[at:at + size]))
+            if parts:
+                break
+        else:
+            notes.append("No partition table was found from 0x8000 to 0x10000.")
+            return False
+
+    complete = end is not None
     apps = 0
-    for part in ff.partitions(bytes(view[table:table + esp.ESP_PARTITION_TABLE_SIZE])):
+    for part in parts:
         if part.type != 0 or part.offset >= len(view):
             continue
         stop = part.offset + part.size
