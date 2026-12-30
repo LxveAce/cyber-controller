@@ -146,8 +146,9 @@ def test_every_drive_has_one_home(tmp_path, monkeypatch, journal):
             first = keep.receipt(importer.survey, lost.name)
             assert isinstance(importer.import_folder(lost.name), imp.Refused)
             assert keep.receipt(importer.survey, lost.name).differences == first.differences
-            assert importer.import_all() and states(importer)[wrong.name] == "refused"
             monkeypatch.setattr(imp.MODULES["map"], "check", alone)
+            importer.import_all()
+            assert states(importer) == {**expected, busy.name: "admitted"}
             assert importer.import_folder(wrong.name) == importer.survey.session(wrong.name)
             assert states(importer)[wrong.name] == "admitted"
             no_scratch(importer)
@@ -228,6 +229,14 @@ def in_thread(run):
     return found[0]
 
 
+def in_use(store, path):
+    try:
+        with store.claim(path.name):
+            return False
+    except ValueError:
+        return True
+
+
 def test_a_writer_waits_from_the_last_check_to_the_commit(tmp_path, importer, monkeypatch):
     path, other = drives.clean_full(tmp_path), drives.clean_full(tmp_path)
     store, main = importer.store, importer.survey
@@ -244,13 +253,6 @@ def test_a_writer_waits_from_the_last_check_to_the_commit(tmp_path, importer, mo
         store.append(other.name, "track", [{"late": True}])
         seen.append("written")
 
-    def claimed():
-        try:
-            with store.claim(path.name):
-                return False
-        except ValueError:
-            return True
-
     def compared(pair):
         in_thread(lambda: (store.append(other.name, "track", [{"early": True}]), True))
         seen.append("compared")
@@ -263,20 +265,20 @@ def test_a_writer_waits_from_the_last_check_to_the_commit(tmp_path, importer, mo
 
     def checked(*args):
         writer.start()
-        assert not in_thread(free) and claimed()
+        assert not in_thread(free) and in_use(store, path)
         seen.append("checked")
         return inventory(*args)
 
     def admitted(*args):
-        assert not in_thread(free) and claimed()
+        assert not in_thread(free) and in_use(store, path)
         drive = admit(*args)
-        assert not in_thread(free) and claimed()
+        assert not in_thread(free) and in_use(store, path)
         assert main.session(path.name) == drive
         seen.append("admitted")
         return drive
 
     def discarded():
-        assert not claimed()
+        assert not in_use(store, path)
         writer.join(30)
         seen.append("discarded")
         discard()
@@ -288,7 +290,7 @@ def test_a_writer_waits_from_the_last_check_to_the_commit(tmp_path, importer, mo
     assert seen == ["compared", "checked", "admitted", "written", "discarded"]
 
 
-@pytest.mark.parametrize("held", ["claim", "active", "active under the claim"])
+@pytest.mark.parametrize("held", ["claim", "active"])
 def test_a_recording_that_starts_after_the_comparison_waits(tmp_path, importer, monkeypatch, held):
     path = drives.clean_full(tmp_path)
     passes(monkeypatch)
@@ -300,7 +302,8 @@ def test_a_recording_that_starts_after_the_comparison_waits(tmp_path, importer, 
                 with importer.store.claim(path.name):
                     importer.admit(proof)
             else:
-                patched.setattr(imp.DriveRecorder, "active", lambda store, name: True)
+                # A recording can begin until the claim is taken, so it is asked about after.
+                patched.setattr(imp.DriveRecorder, "active", lambda s, name: in_use(s, path))
                 importer.admit(proof)
         assert caught.value.reason == "recording"
     not_moved(importer)
@@ -507,7 +510,8 @@ def test_folders_tell_what_became_of_each(tmp_path, importer, monkeypatch):
         assert "private-name" not in state.say and str(tmp_path) not in state.say
 
     for path in (taken, same, gone, returned, retired):
-        with pytest.raises(old.FolderUnreadable):
+        with patch.object(imp, "adopt", side_effect=AssertionError("copied")), \
+                pytest.raises(old.FolderUnreadable):
             importer.import_folder(path.name)
     assert [keep.receipt(main, id) for id in keep.receipt_ids(main)] == before
     assert ask(tmp_path, "SELECT id, revision FROM session") == changes
