@@ -701,6 +701,27 @@ def test_whoever_asks_first_finds_the_port_free_once_the_tool_is_gone(bench, ask
     assert not engine._arbiter._states
 
 
+def test_who_asks_for_the_port_between_the_two_releases_finds_it_taken(bench):
+    engine, asked = FlashEngine(arbiter=PortArbiter()), []
+    bench.record = replace(bench.record, name="dfu", port="freed", reads_board=frozenset())
+    bench.write = tool("-D", File("app"))
+    guard = engine._port_guard
+
+    @contextmanager
+    def asked_after(port, *args):
+        with guard(port, *args):
+            yield
+        if port != PORT:
+            asked.append(engine.is_port_busy(PORT))
+
+    engine._port_guard = asked_after
+
+    assert bench.run(engine=engine).outcome == Written(False)
+
+    assert asked == [True]
+    assert not engine.close_work() and not engine._arbiter._states
+
+
 def test_a_stop_by_the_named_port_reaches_the_job(bench):
     engine, answers = FlashEngine(arbiter=PortArbiter()), []
     bench.record = replace(bench.record, name="dfu", port="freed", reads_board=frozenset())
@@ -1149,22 +1170,8 @@ SLOTS, APP = FromBoard("slot data place"), FromBoard("app place")
 SLOT_DATA = File("boot data")
 
 
-@pytest.mark.parametrize("argv, left", [
-    ((SLOTS, "--verify", APP, File("app")), (APP, File("app"))),
-    ((SLOTS, "--verify", APP, File("app")), ("--verify", APP, File("app"))),
-    ((SLOTS, SLOT_DATA, "--verify", APP, File("app")), (APP, File("app"))),
-    (("--verify", SLOTS, SLOT_DATA, APP, File("app")), (APP, File("app"))),
-    ((SLOTS, SLOT_DATA, APP, File("app"), "--verify"), (APP, File("app"))),
-    ((APP, File("app"), SLOTS), (APP, File("app"))),
-    ((SLOTS, File("app"), APP, SLOT_DATA), (APP, SLOT_DATA)),
-    ((SLOTS, File("boot data", "--verify="), APP, File("app")), (APP, File("app"))),
-    ((SLOTS, Folder(("boot data",)), APP, File("app")), (APP, File("app"))),
-    ((SLOTS, SLOT_DATA, APP, File("app"), SLOT_DATA), (APP, File("app"))),
-    ((SLOTS, SLOT_DATA, APP, File("app")), (File("app"),)),
-], ids=["in the place of its file", "alone, with no file", "after its file", "before it",
-        "at the end", "with nothing after it", "the app", "an option with its file", "a folder",
-        "its file elsewhere", "the app's place"])
-def test_a_table_with_one_app_takes_nothing_else_out_of_the_write(bench, argv, left):
+def with_one_app(bench, argv, left) -> None:
+    """Have a plan send *argv*, and *left* once the table of a board with one app was read."""
     table = binary_partition_table(8 * MIB, entries=ONE_APP)
     app = FileRef("app", Expect("raw"), "app.bin", URL)
     emptied = FileRef("boot data", Expect("raw"), "slots.bin", f"{FROM}/slots.bin")
@@ -1181,6 +1188,32 @@ def test_a_table_with_one_app_takes_nothing_else_out_of_the_write(bench, argv, l
     bench.plan = plan
     bench.does = lambda argv: (
         Path(argv[-1]).write_bytes(table) and 0 if argv[1] == "table" else 0)
+
+
+def test_the_slot_file_stays_where_another_word_uses_it(bench):
+    with_one_app(bench, (SLOTS, SLOT_DATA, APP, File("app"), SLOT_DATA),
+                 (APP, File("app"), SLOT_DATA))
+
+    assert bench.run().outcome == Written(False)
+
+
+@pytest.mark.parametrize("argv, left", [
+    ((SLOTS, "--verify", APP, File("app")), (APP, File("app"))),
+    ((SLOTS, "--verify", APP, File("app")), ("--verify", APP, File("app"))),
+    ((SLOTS, SLOT_DATA, "--verify", APP, File("app")), (APP, File("app"))),
+    (("--verify", SLOTS, SLOT_DATA, APP, File("app")), (APP, File("app"))),
+    ((SLOTS, SLOT_DATA, APP, File("app"), "--verify"), (APP, File("app"))),
+    ((APP, File("app"), SLOTS), (APP, File("app"))),
+    ((SLOTS, File("app"), APP, SLOT_DATA), (APP, SLOT_DATA)),
+    ((SLOTS, File("boot data", "--verify="), APP, File("app")), (APP, File("app"))),
+    ((SLOTS, Folder(("boot data",)), APP, File("app")), (APP, File("app"))),
+    ((SLOTS, SLOT_DATA, APP, File("app"), SLOT_DATA), (APP, File("app"))),
+    ((SLOTS, SLOT_DATA, APP, File("app")), (File("app"),)),
+], ids=["in the place of its file", "alone, with no file", "after its file", "before it",
+        "at the end", "with nothing after it", "the app", "an option with its file", "a folder",
+        "its file elsewhere", "the app's place"])
+def test_a_table_with_one_app_takes_nothing_else_out_of_the_write(bench, argv, left):
+    with_one_app(bench, argv, left)
 
     refused(bench, bench.run(), "not what was reviewed", "another plan")
 
