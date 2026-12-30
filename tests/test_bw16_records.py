@@ -5,16 +5,18 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import threading
 
 import pytest
 
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.observe.feed import AtClose
-from src.core.serial_handler import _CappedLine
+from src.core.serial_handler import SerialConnection, _CappedLine
 from src.core.target_ingest import TargetIngestor
 from src.protocols import bw16, events
 from src.protocols.base import ParsedEvent
 from src.protocols.events import BoardSaid, Event, LineKind, Sighting, TextLine
+from tests.test_fix_cc_sub_audit import _run, _Scripted
 
 
 class FakeConnection:
@@ -174,3 +176,42 @@ def test_a_scan_head_at_the_end_of_a_cut_line_opens_no_run():
     parser.parse_line(_CappedLine("[SCAN] Results:"))
     row = parser.parse_line("0: Home (CH 1, RSSI -42)")
     assert row.data["run"] is None and row.data["doubt"]
+
+
+ROWS = ["0: Home (CH 1, RSSI -42)", "[0] Home ch:6 -42dBm AA:BB:CC:DD:EE:FF"]
+
+
+@pytest.mark.parametrize("row", ROWS)
+@pytest.mark.parametrize("cut", [_CappedLine, lambda row: row.ljust(65_537)], ids=["end", "too long"])
+def test_no_row_of_a_cut_line_is_taken_for_a_network(row, cut):
+    parser = bw16.BW16Protocol()
+    assert getattr(parser.parse_line(cut(row)), "event_type", "") != "ap_found"
+    parser.note_command("AT+SCAN")
+    parser.parse_line("[SCAN] Results:")
+    parser.parse_line("0: Before (CH 1, RSSI -40)")
+    said = parser.parse_line(cut(row))
+    assert said.event_type == "scan_doubt"
+    assert said.data == {"run": 1, "doubt": [{"reason": "broken", "numbers": [], "names": []}]}
+    # The run goes on, under that doubt.
+    after = parser.parse_line("1: After (CH 1, RSSI -40)")
+    assert (after.data["run"], after.data["doubt"]) == (1, said.data["doubt"])
+
+
+@pytest.mark.parametrize("row", ROWS)
+def test_the_reader_s_end_of_a_long_line_puts_no_network_in_the_list(row):
+    lines, whole = [], threading.Event()
+    conn = SerialConnection("SYNTHETIC_BW16")
+    conn.on_line(lambda line: (lines.append(line), whole.set() if len(lines) == 4 else None))
+    conn._serial = _Scripted([b"[SCAN] Results:\n0: Before (CH 1, RSSI -40)\n", *[b"x" * 1024] * 65,
+                              row.encode() + b"\n"])
+    reader = _run(conn)
+    try:
+        assert whole.wait(5.0)
+    finally:
+        conn._stop_event.set()
+        reader.join(5.0)
+    parser = bw16.BW16Protocol()
+    parser.note_command("AT+SCAN")
+    said = [parser.parse_line(line) for line in lines]
+    assert [getattr(each, "event_type", "") for each in said[1:3]] == ["ap_found", "scan_doubt"]
+    assert said[3] == TextLine(text=row, kind=LineKind.INFO)

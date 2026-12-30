@@ -227,9 +227,9 @@ class BW16Protocol(BaseProtocol):
         :class:`Answered` or :class:`TaggedError` for ``OK`` / ``ERROR``
         acknowledgements, a :class:`TaggedLine` for a line behind another tag, and a
         :class:`TextLine` for any other non-empty line (boot / SDK noise, unknown
-        output). A blank line returns ``None``, and so does a line past 65,536 characters
-        that is no scan-list entry. That one ends a run or makes it doubtful, and opens none.
-        So does the end of a line the reader cut, which is otherwise plain text.
+        output). A blank line returns ``None``, and so does a line past 65,536 characters.
+        That one ends a run or makes it doubtful, and opens none and is no entry of one. So does
+        the end of a line the reader cut, which is otherwise plain text.
 
         A whole line ``[SCAN] Results:`` begins a run, and the next tag line or a restart of
         the list (:meth:`reset_scan_index`) ends it. A run whose head is not the first since a
@@ -251,6 +251,9 @@ class BW16Protocol(BaseProtocol):
         # Scan-list AP entry (confirmed Vampire format first, then fork fallback).
         for pattern in (_RE_AP_VAMPIRE, _RE_AP_BRACKET):
             m = pattern.match(line)
+            # A cut one goes on as a line that is no row, and its scan is in doubt.
+            if m and cut:
+                break
             if m:
                 event = self._ap_event(m, line)
                 if run is None:
@@ -264,7 +267,7 @@ class BW16Protocol(BaseProtocol):
                 return event
 
         # Bracketed status tags: [ERROR] -> failed status; [SCAN]/[SYS]/... -> info.
-        m = _RE_BRACKET_TAG.match(line)
+        m = None if m else _RE_BRACKET_TAG.match(line)
         if m:
             self._run = None
             # Before the head is looked for: a run that a cut line opened would hold rows with
