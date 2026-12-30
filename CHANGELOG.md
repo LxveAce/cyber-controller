@@ -4,6 +4,19 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 ## Unreleased
 
+- Analyze > Followers lists recent sightings with persistence scores; while visible, it requests another read five seconds after each successful read. Set the minimum persistence, and hide your own devices in this tab without changing what other tabs or Tail Detect show. A repeated sighting does not prove that someone is following you.
+- Operate > Rules lists every rule with its masked line, how it reads on its board, wait and last act; you can add, enable under its label, disable, turn all off or remove. A rule added on the older page under a name in use now replaces the old one.
+- Workspace command result tables let you resize columns, copy picked rows and download loaded matches as CSV.
+- Viewers now see web sign-in status, a matching password can be replaced and stale reconnect warnings are cleared. Settings rejects unusable login names without counting an attempt, and RuView rejects non-ASCII tokens without replacing saved settings.
+- Devices and Dashboard now ask before opening a serial port, even with warnings turned off.
+- When WDG Wars returns a job number, the app keeps it if polling is interrupted and warns before another upload of the same file. The job and later answer count as one attempt. The offline Library preview identifies unconfirmed uploads and labels their job numbers correctly.
+- Importing log files, recovering aircraft files and saving radio pairs now check each saved original and the number of saved rows before the recording appears in Library.
+- A delayed discard can no longer delete a drive resumed after STOP ALL.
+- Fixed incorrect Remote ID alerts and numeric overflow; valid positions are kept and IDs that are not text are ignored. Both SD card views mark the Pwnagotchi image lab-only; it can still be chosen. History recognizes Linux Bluetooth and serial device names.
+- nRF DFU checks verify the manifest and its referenced files for missing files and damaged ZIP data before confirming package structure.
+- Firmware checks now reject UF2 files that contain only RP2350-E10 workaround blocks.
+- Fixed a false truncation error when checking whole ESP images with a large bootloader and a partition table above `0x8000`.
+- Added license notices for the code bundled with the offline Socket.IO browser client.
 - Operate > Survey previews, starts and stops scanner-board surveys and names boards whose stop is unconfirmed. Starting another survey after Stop no longer skips boards that accepted the previous plan.
 - Drive and Evidence now skip scanner boards that cannot scan any selected band or Bluetooth LE. Evidence names a skipped board, and does not start when no other input can run.
 - Stopping a scanner run now reaches a board that kept scanning after it refused a later plan or start, and asks again any board that did not confirm the last stop. The older Scanners preview shows the plan the next run sends.
