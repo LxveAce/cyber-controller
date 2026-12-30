@@ -73,6 +73,7 @@ _INTERRUPTED = "Recording interrupted. Some rows may be missing."
 _INTERRUPTED_AFTER = ("Recording interrupted. The last save was at {time}."
                       " Anything heard after that is missing.")
 _NOT_KEPT = "a row of the file cannot be kept"
+_NOT_WHOLE = "a file of this import is not whole"
 _CHUNK = 4096
 _MOST_APPENDED = 4096
 _MOST_ASKED = 50_000
@@ -298,6 +299,11 @@ _REPLACED = ", ".join(f"{name} = excluded.{name}"
                       for name in f"rank, {_PLACED}, body, heard".split(", "))
 
 
+def _file_part(index: int, file: SourceFile, rows: int, state: str) -> DrivePart:
+    return DrivePart(index, file.name, file.kind, rows, file.bytes, file.sha256, state,
+                     file.imported_at)
+
+
 class _Drive:
     """One drive inside a write the caller has open."""
 
@@ -305,6 +311,27 @@ class _Drive:
         self.n = _number_of(connection, id)
         self._connection = connection
         self._streams = dict(connection.execute("SELECT name, n FROM stream"))
+
+    def remove(self, id: str, *, at: float, files_left: Sequence[str] = ()) -> int:
+        connection = self._connection
+        rows, = connection.execute(
+            "SELECT count(*) FROM event WHERE session = ?", (self.n,)).fetchone()
+        removal = connection.execute(
+            "INSERT INTO removal (session, part, kind, rows, at, open, files_left)"
+            " VALUES (?, NULL, 'removed', ?, ?, 1, ?)", (id, rows, at, _json(list(files_left))))
+        # The event trigger needs both the open removal and the session that names it.
+        for table in ("state", "candidate", "event", "damaged_line", "head", "part"):
+            connection.execute(f"DELETE FROM {table} WHERE session = ?", (self.n,))
+        connection.execute("DELETE FROM session WHERE n = ?", (self.n,))
+        connection.execute("UPDATE removal SET open = 0 WHERE id = ?", (removal.lastrowid,))
+        return rows
+
+    def drop_import(self, id: str) -> int:
+        kept = _load(self._connection, id)
+        if (kept.origin, kept.state) != ("import", "waiting"):
+            raise ValueError("only an import that has not finished is given up")
+        files = [f"originals/{file.name}" for file in kept.files]
+        return self.remove(id, at=time.time(), files_left=files)
 
     def _stream(self, entry: Stream | Table) -> int:
         if entry.name not in self._streams:
@@ -450,8 +477,7 @@ class _Drive:
         if index is None:
             raise ValueError("no WiGLE file of that name is attached")
         file = files[index - 1]
-        part = DrivePart(index, file.name, file.kind, 0, file.bytes, file.sha256, "active",
-                         file.imported_at)
+        part = _file_part(index, file, 0, "active")
         kept = [replace(one, rows=0) for one in drive.parts if one.state == "active"]
         if kept != ([part] if offset else []) or not offset and index != drive.next_part:
             raise ValueError("a file's rows follow those of the file before it")
@@ -470,6 +496,17 @@ class _Drive:
             "UPDATE part SET rows = rows + ?, state = ? WHERE session = ? AND idx = ?",
             (sum(is_placed for is_placed, _ in rows),
              "complete" if end == file.rows_ok else "active", self.n, index))
+
+    def require_whole_import(self, id: str) -> None:
+        kept = _load(self._connection, id)
+        if (kept.origin, kept.state, kept.row_policy) != ("import", "waiting", "full"):
+            return
+        files = [file for file in kept.files if file.kind == FileKind.WIGLE]
+        if len(kept.parts) != len(files):
+            raise ValueError(_NOT_WHOLE)
+        for index, (part, file) in enumerate(zip(kept.parts, files, strict=True), 1):
+            if part != _file_part(index, file, part.rows, "complete"):
+                raise ValueError(_NOT_WHOLE)
 
     def close_part(self, index: int, state: str,
                    choices: Sequence[tuple[survey_rows.Choice, ReadyRow]] = ()) -> int:
@@ -1001,22 +1038,38 @@ class Survey:
             return replace(drive, files=files)
         return self._change(id, change)
 
+    def drop_import(self, id: str) -> int:
+        """Give up a waiting import, leaving its original files on disk."""
+        with self._write() as connection:
+            return _Drive(connection, id).drop_import(id)
+
     def _close_interrupted(self) -> tuple[str, ...]:
-        """Close each drive that was still recording when the app that wrote it ended."""
+        """Recover interrupted recordings and give up imports that did not finish."""
         closed = []
+        removed = 0
         with _as_os_error():
             with self._transaction() as connection:
                 found = connection.execute(
-                    "SELECT id FROM session WHERE origin <> 'import' AND state IN (?, ?, ?)"
+                    "SELECT id, origin FROM session WHERE (origin <> 'import' AND state IN (?, ?, ?))"
+                    " OR (origin = 'import' AND state = 'waiting')"
                     " ORDER BY n", _RECORDING).fetchall()
-            for id, in found:
+            for id, origin in found:
                 try:
                     with self._transaction() as connection:
-                        self._close_one(connection, id)
+                        if origin == "import":
+                            _Drive(connection, id).drop_import(id)
+                        else:
+                            self._close_one(connection, id)
                 except ValueError:
                     log.warning("Drive %s could not be read. It was left as it is.", id)
+                    continue
+                if origin == "import":
+                    removed += 1
                 else:
                     closed.append(id)
+        if removed:
+            log.warning("Imports that had not finished were removed: %d. Import their files again.",
+                        removed)
         return tuple(closed)
 
     @staticmethod
@@ -1112,7 +1165,9 @@ class Survey:
             values.update(state=batch.state, stopped_at=batch.stopped_at)
         ended = drive.has_ended() if batch.state is None else batch.state not in _RECORDING
         if ended and set(drive.open_parts().values()) - {FileKind.CC_JSON}:
-            raise ValueError("a file of this import is not whole")
+            raise ValueError(_NOT_WHOLE)
+        if ended and batch.state is not None:
+            drive.require_whole_import(batch.session)
         lost = ready.lost + sum([
             drive.write_part(part, ended and part is ready.parts[-1]) for part in ready.parts])
         lost += sum([drive.settle(stream, rows) for stream, rows in ready.rows])

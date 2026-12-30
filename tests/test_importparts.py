@@ -270,7 +270,8 @@ def test_the_last_chunk_sent_again_changes_nothing(survey):
         (1, 2, "complete"), (2, 0, "complete")]
     survey.close()
     with closing(opened(survey.folder)) as store:
-        assert store.import_part(id, empty.name, [], offset=0, token="c").repeated
+        with pytest.raises(FileNotFoundError):
+            store.import_part(id, empty.name, [], offset=0, token="c")
 
 
 def test_what_does_not_follow_is_refused(survey):
@@ -370,19 +371,16 @@ def test_an_import_is_hidden_until_it_is_finished(tmp_path, journal, survey):
                   [PartWrite(1, rows=[ap()])], [PartWrite(3, created_at=1.0)]):
         refused(survey, ValueError, lambda: survey.flush(Batch(id, None, parts=parts)))
     assert survey.sessions() == []
+    with closing(opened(survey.folder)) as other, pytest.raises(SurveyReadOnly):
+        other.import_part(id, second.name, rows[1:], offset=1, token="b")
     survey.close()
 
     with closing(opened(survey.folder)) as store:
         assert store.sessions() == [] and store.opened.interrupted == ()
-        assert (store.session(id).state, store.session(id).parts[1].state) == ("waiting", "active")
-        assert store.check(id) == ()
-        with closing(opened(survey.folder)) as other, pytest.raises(SurveyReadOnly):
-            other.import_part(id, second.name, rows[1:], offset=1, token="b")
-        store.import_part(id, second.name, rows[1:], offset=1, token="b")
-        assert store.sessions() == []
-        kept = finish(store, id, counts={"rows": 5})
-        assert store.sessions() == [kept]
-        assert store.check(id) == ()
+        with pytest.raises(FileNotFoundError):
+            store.session(id)
+        with pytest.raises(FileNotFoundError):
+            store.import_part(id, second.name, rows[1:], offset=1, token="b")
 
 
 def test_a_recorded_part_is_still_named_and_measured_by_its_lines(survey):
