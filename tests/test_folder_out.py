@@ -30,7 +30,7 @@ from src.core.field.surveydb import open_survey
 from tests import drive_folders as drives
 from tests.test_field_scaffold import assert_owner_only
 from tests.test_survey_keep import NOW, PAGED, agreed, bytes_of, projected, staged_folder
-from tests.test_surveydb_write import ap, database, fix, make, plane, raw
+from tests.test_surveydb_write import a_file, ap, database, fix, make, plane, raw
 
 
 def damaged_without_part(tmp_path):
@@ -403,9 +403,13 @@ def test_recording_resumes_before_the_first_revision_read(tmp_path, survey, orig
 def test_rebuild_refuses_unknown_files(survey, original, name):
     id = make(survey).id
     if name == "part-00002.jsonl":
-        survey.flush(Batch(id, None, state="stopped", parts=[
-            PartWrite(1, created_at=1, closes="complete"),
-            PartWrite(2, created_at=2, kind=FileKind.WIGLE)]))
+        # An imported file may have a name that a recorded part would have.
+        listed = [replace(a_file(one), rows_ok=0) for one in ("walk.csv", name)]
+        id = make(survey, origin="import", state="waiting", row_policy="full", files=listed).id
+        for file in listed:
+            survey.import_part(id, file.name, [], offset=0, token=file.name)
+        survey.flush(Batch(id, None, state="stopped"))
+        assert survey.session(id).parts[1].filename == name
     before = source(survey, original.name, original)
     with patch.object(survey, "lines") as lines, patch.object(
             survey, "session", wraps=survey.session) as session:

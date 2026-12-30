@@ -17,7 +17,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass, fields, replace
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
-from itertools import count, islice
+from itertools import count, groupby, islice
 from pathlib import Path
 from threading import Lock, local
 from typing import Literal
@@ -28,8 +28,9 @@ from src.core.field import streams, survey_rows, survey_schema
 from src.core.field.codec import Page, Record, epoch, integer
 from src.core.field.drive import DrivePart, DriveSession, DriveWarning
 from src.core.field.lines import Line
-from src.core.field.source import SourceFile, SourceRef
-from src.core.field.streams import Row, Stream, Table
+from src.core.field.observation import Observation
+from src.core.field.source import FileKind, SourceFile, SourceRef
+from src.core.field.streams import OBSERVATIONS, Row, Stream, Table
 from src.core.field.survey_rows import Batch, Columns, Flushed, ReadyRow
 from src.security import file_lock, win_acl
 
@@ -71,6 +72,7 @@ _RECORDING = ("waiting", "running", "stopping")
 _INTERRUPTED = "Recording interrupted. Some rows may be missing."
 _INTERRUPTED_AFTER = ("Recording interrupted. The last save was at {time}."
                       " Anything heard after that is missing.")
+_NOT_KEPT = "a row of the file cannot be kept"
 _CHUNK = 4096
 _MOST_APPENDED = 4096
 _MOST_ASKED = 50_000
@@ -374,10 +376,11 @@ class _Drive:
             "DELETE FROM state WHERE session = ? AND stream = ? AND key = ?",
             [(self.n, self._stream(table), key) for key in keys])
 
-    def open_parts(self) -> list[int]:
-        return [index for index, in self._connection.execute(
-            "SELECT idx FROM part WHERE session = ? AND state = 'active' ORDER BY idx",
-            (self.n,))]
+    def open_parts(self) -> dict[int, str]:
+        """The kind of each open part by its index."""
+        return dict(self._connection.execute(
+            "SELECT idx, kind FROM part WHERE session = ? AND state = 'active' ORDER BY idx",
+            (self.n,)))
 
     def write_part(self, ready: survey_rows.ReadyPart, ended: bool) -> int:
         """Write a part of this drive, and close it where the save does or the drive has ended.
@@ -385,6 +388,8 @@ class _Drive:
         part, open = ready.part, self.open_parts()
         if part.index not in open:
             self._open_part(part, open)
+        elif open[part.index] != FileKind.CC_JSON:
+            raise ValueError("an imported file's part takes no recorded rows")
         entry = survey_rows.selecting()
         held = (self.n, self._stream(entry), part.index)
         lost = self.settle(entry, ready.rows, part.index)
@@ -410,19 +415,55 @@ class _Drive:
             " WHERE session = ?1 AND idx = ?3", held)
         return lost + len(ready.choices) - len(choices)
 
-    def _open_part(self, part: survey_rows.PartWrite, open: list[int]) -> None:
+    def _open_part(self, part: survey_rows.PartWrite, open: dict[int, str]) -> None:
         next_part, = self._connection.execute(
             "SELECT next_part FROM session WHERE n = ?", (self.n,)).fetchone()
         if open or part.index != next_part:
             raise ValueError("a part is the open one, or the next once that has closed")
         if part.created_at is None:
             raise ValueError("a new part needs the time it was made")
+        self._add_part(DrivePart(part.index, f"part-{part.index:05d}.jsonl", FileKind.CC_JSON,
+                                 0, 0, None, "active", part.created_at))
+
+    def _add_part(self, part: DrivePart) -> None:
         self._connection.execute(
-            "INSERT INTO part (session, idx, kind, state, created_at, filename, rows, bytes)"
-            " VALUES (?, ?, ?, 'active', ?, ?, 0, 0)",
-            (self.n, part.index, str(part.kind), part.created_at, f"part-{part.index:05d}.jsonl"))
+            "INSERT INTO part (session, idx, filename, kind, rows, bytes, sha256, state,"
+            " created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (self.n, *part.to_json().values()))
         self._connection.execute("UPDATE session SET next_part = ? WHERE n = ?",
                                  (part.index + 1, self.n))
+
+    def import_rows(self, drive: DriveSession, name: str, offset: int,
+                    rows: Sequence[tuple[bool, ReadyRow]]) -> None:
+        """Keep the next rows of an attached WiGLE file. Each comes with whether it is placed, and
+        only a placed one belongs to the file's part."""
+        if (drive.origin, drive.state, drive.row_policy) != ("import", "waiting", "full"):
+            raise ValueError("a file's rows go into a waiting import that keeps every row")
+        files = [file for file in drive.files if file.kind == FileKind.WIGLE]
+        index = next((n for n, file in enumerate(files, 1) if file.name == name), None)
+        if index is None:
+            raise ValueError("no WiGLE file of that name is attached")
+        file = files[index - 1]
+        part = DrivePart(index, file.name, file.kind, 0, file.bytes, file.sha256, "active",
+                         file.imported_at)
+        kept = [replace(one, rows=0) for one in drive.parts if one.state == "active"]
+        if kept != ([part] if offset else []) or not offset and index != drive.next_part:
+            raise ValueError("a file's rows follow those of the file before it")
+        before = sum(file.rows_ok for file in files[:index - 1]) + offset
+        if self._head(self._stream(OBSERVATIONS)) != before:
+            raise ValueError("rows are missing before these, or these are kept already")
+        end = offset + len(rows)
+        if end > file.rows_ok or not rows and file.rows_ok:
+            raise ValueError("the file has another number of rows")
+        if not offset:
+            self._add_part(part)
+        for is_placed, run in groupby(rows, key=lambda row: row[0]):
+            if self.settle(OBSERVATIONS, [row for _, row in run], index if is_placed else None):
+                raise ValueError(_NOT_KEPT)
+        self._connection.execute(
+            "UPDATE part SET rows = rows + ?, state = ? WHERE session = ? AND idx = ?",
+            (sum(is_placed for is_placed, _ in rows),
+             "complete" if end == file.rows_ok else "active", self.n, index))
 
     def close_part(self, index: int, state: str,
                    choices: Sequence[tuple[survey_rows.Choice, ReadyRow]] = ()) -> int:
@@ -606,13 +647,34 @@ def _stream_differences(connection: sqlite3.Connection, session: int, entry: Str
         want = survey_rows.columns_of(entry, row)
         # The recorder names a device that the declaration has no key for.
         yield from _differing(where, want if want.key else want._replace(key=kept[0]), kept)
-    for index, *kept in connection.execute(
-            "SELECT idx, rows, bytes, sha256 FROM part WHERE session = ? AND state <> 'active'"
-            " ORDER BY idx", (session,)):
-        found = _measured(connection, session, stream, index)
-        for name, one, other in zip(("rows", "bytes", "sha256"), found, kept, strict=True):
-            if one != other:
-                yield f"part {index}: {name}"
+    parts = connection.execute(
+        "SELECT idx, kind, filename, rows, bytes, sha256 FROM part"
+        " WHERE session = ? AND state <> 'active' ORDER BY idx", (session,)).fetchall()
+    imported = any(kind != FileKind.CC_JSON for _, kind, *_ in parts)
+    listed = _listed(connection, session) if imported else ()
+    for index, kind, filename, *kept in parts:
+        if kind == FileKind.CC_JSON:
+            found = _measured(connection, session, stream, index)
+            for name, one, other in zip(("rows", "bytes", "sha256"), found, kept, strict=True):
+                if one != other:
+                    yield f"part {index}: {name}"
+            continue
+        rows, size, digest = kept
+        placed, = connection.execute(
+            "SELECT count(*) FROM event WHERE session = ? AND stream = ? AND part = ?",
+            (session, stream, index)).fetchone()
+        if placed != rows:
+            yield f"part {index}: rows"
+        # An old folder's manifest may give a part no digest, which then names no file.
+        if digest is not None and (filename, kind, size, digest) not in listed:
+            yield f"part {index}: original"
+
+
+def _listed(connection: sqlite3.Connection, session: int) -> set[tuple]:
+    """The files the drive lists, as an imported part names its own."""
+    id, = connection.execute("SELECT id FROM session WHERE n = ?", (session,)).fetchone()
+    return {(file.name, file.kind, file.bytes, file.sha256)
+            for file in _load(connection, id).files}
 
 
 def _table_differences(connection: sqlite3.Connection, session: int, table: Table, stream: int,
@@ -974,19 +1036,55 @@ class Survey:
         ready = survey_rows.ready(batch)
         for stream in batch.rows:
             self._refuse_unprotected(stream)
+        return self._once_only(batch.session, batch.token,
+                               lambda drive: self._put(drive, batch, ready))
+
+    def import_part(self, id: str, name: str, rows: Sequence[Observation], *, offset: int,
+                    token: str) -> Flushed:
+        """Keep the next rows of the WiGLE file attached to a waiting import under ``name``, or
+        none of them. ``rows`` are the file's accepted records in their order, the unplaced among
+        them, and ``offset`` is how many went before. The file's part is made with its first rows
+        and is complete with its last. Rows sent again under the last token change nothing, so
+        every call for other rows needs a token of its own.
+
+        Raises ValueError for rows that do not follow, and OSError where the disk refuses.
+        """
+        integer(offset)
+        if token is None:
+            raise ValueError("a token is text")
+        if len(rows) > _MOST_APPENDED:
+            raise ValueError(f"at most {_MOST_APPENDED} rows are imported at once")
+        ready = survey_rows.ready(Batch(id, token, rows={OBSERVATIONS: rows}))
+        if any(row.session_id != id for row in rows):
+            raise ValueError("a row belongs to another drive")
+        if ready.lost:
+            raise ValueError(_NOT_KEPT)
+        (_, lines), = ready.rows
+        made = [(row.lat is not None and row.rssi is not None, line)
+                for row, line in zip(rows, lines, strict=True)]
+
+        def put(drive: _Drive) -> int:
+            drive.import_rows(_load(drive._connection, id), name, offset, made)
+            drive.change(id, last_batch=f"0 {token}")
+            return 0
+
+        return self._once_only(id, token, put)
+
+    def _once_only(self, id: str, token: str | None, put: Callable[[_Drive], int]) -> Flushed:
+        """Make the change in one transaction, unless its token is the last one kept."""
         with self._write() as connection:
-            drive = _Drive(connection, batch.session)
+            drive = _Drive(connection, id)
             last, = connection.execute(
                 "SELECT last_batch FROM session WHERE n = ?", (drive.n,)).fetchone()
             # The count is kept with the token, since a row that failed once may not fail again.
-            before, known, token = (last or "").partition(" ")
-            repeated = known != "" and batch.token == token
-            lost = int(before) if repeated else self._put(drive, batch, ready)
-            session = _load(connection, batch.session)
+            before, known, kept = (last or "").partition(" ")
+            repeated = known != "" and token == kept
+            lost = int(before) if repeated else put(drive)
+            session = _load(connection, id)
             heads = dict(connection.execute(
                 "SELECT s.name, h.last_ord FROM head h JOIN stream s ON s.n = h.stream"
                 " WHERE h.session = ? AND s.shape = 'event'", (drive.n,)))
-        self._tell_lost(batch.session, lost)
+        self._tell_lost(id, lost)
         return Flushed(session, heads, lost, repeated)
 
     @staticmethod
@@ -998,6 +1096,8 @@ class Survey:
         if batch.state is not None:
             values.update(state=batch.state, stopped_at=batch.stopped_at)
         ended = drive.has_ended() if batch.state is None else batch.state not in _RECORDING
+        if ended and set(drive.open_parts().values()) - {FileKind.CC_JSON}:
+            raise ValueError("a file of this import is not whole")
         lost = ready.lost + sum([
             drive.write_part(part, ended and part is ready.parts[-1]) for part in ready.parts])
         lost += sum([drive.settle(stream, rows) for stream, rows in ready.rows])
