@@ -287,7 +287,8 @@ def _copy_review(call, request):
             f"new macro.\nIt is kept {kept}.")
 
 
-@editor.action("macros.copy", WRITES, label="Save as new", menu=FILE, context=CONTEXT,
+# The toolbar's Save presses the first File command whose label starts with Save.
+@editor.action("macros.copy", WRITES, label="Save as new", menu=MENU, context=CONTEXT,
                withheld=("macro",), classify=_writes, subjects=_draft_subjects, review=_copy_review)
 def copy(call, request: SaveNew) -> Kept:
     body = json.dumps({"macro": _wire(request.macro)}).encode()

@@ -148,3 +148,39 @@ test("a file fills the editor and only Save as new keeps it", async t => {
   assert.equal((await view.tell({})).shared, undefined);
   assert.deepEqual(view.errors, []);
 });
+
+test("a save whose reply is lost is not called saved, and Raw holds no step", async t => {
+  const view = await open(t, {server: "tests.workspace.macros_shell", path: "/work/operate/macros", hasTouch: true});
+  const {page} = view;
+  const editor = page.getByRole("region", {name: "Editor", exact: true});
+  const status = editor.getByRole("status");
+  const dialog = page.locator("dialog[open]");
+  await editor.getByLabel("Name").fill("Evening");
+  await editor.getByLabel("Command").fill("join -a 0 -p hunter2");
+  await editor.getByRole("button", {name: "Save as new"}).tap();
+  await dialog.getByText(/Saves “Evening”, 1 step/).waitFor();
+  assert.ok(!(await dialog.textContent()).includes("hunter2"));
+  await dialog.getByRole("button", {name: "Cancel", exact: true}).tap();
+  await status.filter({hasText: "Not saved."}).waitFor();
+  assert.equal((await view.tell({})).evening, undefined);
+
+  await editor.getByRole("button", {name: "Save as new"}).tap();
+  await dialog.waitFor();
+  await page.route("**/api/work/invoke", route => route.abort(), {times: 1});
+  await dialog.getByRole("button", {name: "Confirm", exact: true}).tap();
+  await status.filter({hasText: "It is not known whether “Evening” was saved."}).waitFor();
+  await editor.getByText("Not saved yet · Unsaved changes").waitFor();
+
+  await editor.getByRole("button", {name: "Save as new"}).tap();
+  await dialog.getByRole("button", {name: "Confirm", exact: true}).tap();
+  await status.filter({hasText: "“Evening” is saved."}).waitFor();
+  await editor.getByLabel("Description").fill("Later");
+  await page.getByRole("button", {name: "Raw", exact: true}).tap();
+  assert.ok(!(await page.locator("#document").textContent()).includes("hunter2"));
+  // The toolbar's Save presses the editor's.
+  await page.locator("#tools").getByRole("button", {name: "Save", exact: true}).tap();
+  await dialog.getByRole("button", {name: "Confirm", exact: true}).tap();
+  await editor.getByText("Opened: Evening", {exact: true}).waitFor();
+  assert.equal((await view.tell({})).evening.description, "Later");
+  assert.deepEqual(view.errors, []);
+});
