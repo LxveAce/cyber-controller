@@ -1,0 +1,23 @@
+[
+  {
+    "table": "calls",
+    "file": "src/ui/web/workspace/handlers/rules.py",
+    "place": "list_rules",
+    "call": "without_secrets",
+    "scope": "ONE_LINE_AT_A_TIME",
+    "why": "each row shows the one line of its own rule, and rules are not sent as a run"
+  },
+  {
+    "table": "calls",
+    "file": "src/ui/web/workspace/handlers/rules.py",
+    "place": "_enable_review",
+    "call": "without_secrets",
+    "scope": "ONE_LINE_AT_A_TIME",
+    "why": "the review shows the one line of the rule a person turns on"
+  },
+  {
+    "table": "IMPORTS",
+    "file": "src/ui/web/workspace/handlers/rules.py",
+    "name": "without_secrets"
+  }
+]
