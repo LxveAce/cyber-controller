@@ -772,11 +772,19 @@ class DriveRecorder:
         with self._lock:
             if not self._stop.is_set():
                 row = record.to_json()
+                self._dirty = True
+                # One that cannot be a line would fail every later save, or be counted twice.
+                try:
+                    fits = len(_encode(row)) <= MAX_BODY
+                except (TypeError, ValueError):
+                    fits = False
+                if not fits:
+                    self._lose(1)
+                    return
                 key = entry.key(row)
                 if self.survey is not None:
                     self._changes[entry.name].put(key, deepcopy(record))
                 self._snapshots[entry.name].put(key, row)
-                self._dirty = True
 
     def on_mesh_packet(self, p: MeshPacket):
         with self._lock:

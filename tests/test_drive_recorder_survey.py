@@ -576,6 +576,111 @@ def test_a_drive_says_how_many_long_sightings_it_left_out(tmp_path, policy, ends
         assert store.check(drive.id) == ()
 
 
+def spoil(record, name="\ud800"):
+    """The same aircraft or node, whose line cannot be written."""
+    return replace(record, **{"callsign" if isinstance(record, Aircraft) else "name": name})
+
+
+def test_a_table_row_that_cannot_be_written_costs_itself_alone(home, monkeypatch):
+    live, kept = home("representative")
+    raised, warn = [], live._warn
+
+    def warned(code, text, *args, **options):
+        before = live._warnings.get(text)
+        warn(code, text, *args, **options)
+        if live._warnings[text] is not before:
+            raised.append(text)
+
+    monkeypatch.setattr(live, "_warn", warned)
+    live.on_observation(sighting(100))
+    live.on_aircraft(a_plane(100, "ABC001"))
+    live.on_aircraft(spoil(a_plane(100, "ABC002")))
+    live.checkpoint()
+    live.on_observation(sighting(101, 1))
+    live.on_aircraft(a_plane(101, "ABC003"))
+    saved = live.finish(True)
+    assert raised == [FULL]
+    assert [w.text for w in saved.warnings] == [FULL]
+    counts = saved.counts
+    assert (saved.state, counts["rows"], counts["aircraft"], counts["dropped"]) == (
+        "stopped", 2, 2, 1)
+    stored, rows = kept()
+    assert stored == saved
+    assert [row["heard_at"] for row in rows] == [100, 101]
+    if live.survey is None:
+        planes = [row for _, row in live.store.read_snapshot(saved.id, AIRCRAFT.name).rows]
+    else:
+        planes = list(live.survey.rows(saved.id, AIRCRAFT))
+    assert [row["icao"] for row in planes] == ["ABC001", "ABC003"]
+
+
+@pytest.mark.parametrize("make, table, count, key", [
+    (a_plane, AIRCRAFT, "aircraft", "{:06X}"), (a_peer, MESH_NODES, "mesh", "{:08x}"),
+], ids=["plane", "node"])
+@pytest.mark.parametrize("limit", [1, recorder._SNAPSHOT_LIMIT], ids=["one", "the bound"])
+def test_a_refused_table_row_is_lost_once(
+        tmp_path, monkeypatch, make, table, count, key, limit):
+    monkeypatch.setattr(recorder, "_SNAPSHOT_LIMIT", limit)
+    sent = []
+    with closing(open_survey(tmp_path, app_version="")) as store:
+        drive = begin(store)
+        live = on_database(store, drive)
+        flush = store.flush
+        monkeypatch.setattr(store, "flush", lambda batch: sent.append(
+            len(batch.tables[table])) or flush(batch))
+        live._put(table, spoil(make(100, key.format(limit))))
+        live.checkpoint()
+        assert store.session(drive.id).counts["dropped"] == 1
+        for index in range(limit):
+            live._put(table, make(101, key.format(index)))
+        live.finish(True)
+    with closing(open_survey(tmp_path, app_version="")) as store:
+        counts = store.session(drive.id).counts
+        assert (counts["dropped"], counts[count]) == (1, limit)
+        assert len(list(store.rows(drive.id, table))) == limit
+        assert store.check(drive.id) == ()
+    assert sent == [0, limit]
+
+
+@pytest.mark.parametrize("over", [0, 1])
+def test_a_table_row_over_the_longest_line_takes_no_place(survey, over):
+    live = on_database(survey, begin(survey))
+    plane = a_plane(100)
+    spare = MAX_BODY - len(recorder._encode(plane.to_json()))
+    live.on_aircraft(spoil(plane, "x" * (spare + over)))
+    counts = live.finish(True).counts
+    held = len(list(survey.rows(live.session.id, AIRCRAFT)))
+    assert (held, counts["aircraft"], counts["dropped"]) == (1 - over, 1 - over, over)
+
+
+def test_a_plane_that_comes_again_good_is_held(home):
+    live, _ = home("representative")
+    live.on_aircraft(spoil(a_plane(100)))
+    live.on_aircraft(a_plane(101))
+    counts = live.finish(True).counts
+    assert (counts["aircraft"], counts["dropped"]) == (1, 1)
+
+
+def test_a_plane_refused_under_a_standing_warning_is_stored_by_the_next_tick(survey, clock):
+    drive = begin(survey)
+    live = on_database(survey, drive)
+    live.count_lost(1)
+    live.checkpoint()
+    live.on_aircraft(spoil(a_plane(100)))
+    turns = []
+
+    def turn(seconds):
+        turns.append(survey.session(drive.id).counts["dropped"])
+        clock[0] += 1
+        return len(turns) == 6
+
+    stop = Mock()
+    stop.wait.side_effect = turn
+    stop.is_set.return_value = False
+    recorder._upkeep(lambda: live, stop)
+    assert turns == [1, 1, 1, 1, 2, 2]
+
+
 @pytest.mark.parametrize("refused", [False, True])
 def test_what_a_caller_changes_later_is_not_in_the_save(twin, refused):
     pair = twin()
@@ -973,6 +1078,72 @@ def test_a_loss_only_the_store_finds_is_counted_once(survey, monkeypatch):
         assert [w.text for w in stored.warnings] == [FULL]
         live.on_observation(sighting(101 + index, index))
     assert live.finish(True).counts["dropped"] == 1
+
+
+@pytest.mark.parametrize("ends", ["stopped", "interrupted"])
+@pytest.mark.parametrize("read", [True, False], ids=["acknowledged", "unread"])
+def test_a_loss_after_a_warning_was_read_is_warned_of_again(tmp_path, clock, ends, read):
+    with closing(open_survey(tmp_path, app_version="")) as store:
+        drive = begin(store)
+        live = on_database(store, drive)
+        live.count_lost(1)
+        live.checkpoint()
+        first, = live.warnings()
+        if read:
+            row, = live.warning_snapshot()["warnings"]
+            assert live.acknowledge_warning(row["occurrence"])
+            live.checkpoint()
+            assert store.session(drive.id).warnings[0].acknowledged
+        clock[0] += 4
+        live.on_mesh_packet(replace(a_packet(clock[0]), decoded={"value": "\ud800"}))
+        live.on_mesh_packet(a_packet(clock[0], 2))
+        if ends == "stopped":
+            live.finish(True)
+        else:
+            live.checkpoint()
+        fresh, = live.warnings()
+        assert not fresh.acknowledged and (fresh == first) != read
+    with closing(open_survey(tmp_path, app_version="")) as store:
+        stored = store.session(drive.id)
+        warning, = (one for one in stored.warnings if one.text == FULL)
+        assert not warning.acknowledged and (warning == first) != read
+        assert stored.counts["dropped"] == 2
+        assert len(list(store.rows(drive.id, streams.MESH_PACKETS))) == 1
+
+
+@pytest.mark.parametrize("written", [False, True], ids=["before the save", "after it"])
+def test_a_save_with_losses_whose_answer_is_lost_counts_them_once(
+        tmp_path, clock, monkeypatch, written):
+    with closing(open_survey(tmp_path, app_version="")) as store:
+        drive = begin(store)
+        live = on_database(store, drive)
+        live.on_mesh_packet(replace(a_packet(clock[0]), decoded={"value": "\ud800"}))
+        live.on_observation(replace(sighting(clock[0]), name="x" * LONGEST))
+        live.on_observation(sighting(clock[0], 1))
+        flush, sent = store.flush, []
+
+        def unsure(batch):
+            sent.append(batch)
+            if len(sent) == 1:
+                if written:
+                    flush(batch)
+                raise OSError("interrupted")
+            return flush(batch)
+
+        monkeypatch.setattr(store, "flush", unsure)
+        live.checkpoint()
+        live.on_observation(sighting(clock[0] + 1, 2))
+        live.on_mesh_packet(a_packet(clock[0] + 1, 2))
+        live.finish(True)
+        assert sent[0] is sent[1] and len(sent) == 3
+        assert live.counters()["dropped"] == 2
+    with closing(open_survey(tmp_path, app_version="")) as store:
+        stored = store.session(drive.id)
+        rows = list(store.rows(drive.id, OBSERVATIONS))
+        assert (stored.counts["dropped"], stored.counts["rows"], len(rows)) == (2, 2, 2)
+        assert len(list(store.rows(drive.id, streams.MESH_PACKETS))) == 1
+        assert [w.text for w in stored.warnings].count(FULL) == 1
+        assert store.check(drive.id) == ()
 
 
 def test_the_notice_passes_the_sentence_the_store_wrote(tmp_path):
