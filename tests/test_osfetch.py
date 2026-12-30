@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -17,7 +18,7 @@ import requests
 from src.core import downloads, tails
 from src.core import os_catalog as catalog
 from src.core.backends import sd_backend as sd
-from src.core.firmware import fetch
+from src.core.firmware import drive_images, fetch
 from src.core.firmware.fetch import KeptFile, Purpose
 from src.core.firmware.outcome import Refused
 from src.core.firmware.plan import Expect, FileRef
@@ -105,8 +106,6 @@ def test_missing_offline(tmp_path, purpose):
 ])
 def test_failed_download_leaves_nothing_and_preserves_old_pair(
         tmp_path, monkeypatch, purpose, case):
-    from src.core.firmware import drive_images
-
     monkeypatch.setattr(sd, "_MAX_SD_BYTES", 4)
     monkeypatch.setattr(downloads, "MOST_KEPT_BYTES", 1)
     path = kept(tmp_path, purpose)
@@ -164,8 +163,6 @@ def test_failed_download_leaves_nothing_and_preserves_old_pair(
 
 @pytest.mark.parametrize("purpose", PURPOSES)
 def test_restart_checks_identity_and_bytes_without_network(tmp_path, monkeypatch, purpose):
-    from src.core.firmware import drive_images
-
     answer = response()
     get = serve(monkeypatch, answer)
     path = kept(tmp_path, purpose)
@@ -230,10 +227,57 @@ def test_cache_and_work_folders_stay_separate(tmp_path, monkeypatch, purpose):
     assert old.read_bytes() == b"loose"
 
 
+def test_empty_cache_cannot_be_the_work_folder(tmp_path):
+    root = kept(tmp_path, Purpose.OS).parent.parent
+    assert obtain(root, network=False).why == "not fetched"
+    assert not list(root.iterdir())
+
+
+def test_old_parts_are_cleaned_only_under_the_image_root(tmp_path, monkeypatch):
+    root = kept(tmp_path, Purpose.OS).parent.parent
+    store = tmp_path / "firmware"
+    monkeypatch.setattr(downloads, "folder", lambda: str(store))
+    part = Path("old") / "0123456789abcdef.part"
+    for folder in (root, store):
+        (folder / part).parent.mkdir(parents=True)
+        (folder / part).write_bytes(b"partial")
+        os.utime(folder / part, (1, 1))
+    serve(monkeypatch, response())
+    assert obtain(tmp_path / "job").sha256 == HASH
+    assert not (root / part).exists()
+    assert (store / part).read_bytes() == b"partial"
+
+
+def test_stop_between_copy_pieces_prevents_the_next_read(tmp_path, monkeypatch):
+    serve(monkeypatch, response(b"x" * (1024 * 1024 + 1)))
+    job = tmp_path / "job"
+    job.mkdir()
+    stop = threading.Event()
+    reads = []
+
+    def watch_copy(path, mode):
+        source = open(path, mode)
+        if mode == "rb":
+            read = source.read
+
+            def first_piece(count):
+                piece = read(count)
+                reads.append(len(piece))
+                stop.set()
+                return piece
+
+            source.read = first_piece
+        return source
+
+    monkeypatch.setattr(drive_images, "open", watch_copy, raising=False)
+    with pytest.raises(RuntimeError, match="cancelled"):
+        catalog.prepare_os_image(entry(), str(job), print, online=False, cancelled=stop.is_set)
+    assert reads == [1024 * 1024]
+    assert not list(job.iterdir())
+
+
 @pytest.mark.parametrize("purpose", PURPOSES)
 def test_online_reuse_refresh_and_repair(tmp_path, monkeypatch, purpose):
-    from src.core.firmware import drive_images
-
     get = serve(monkeypatch, response(), response(b"new"), response(b"fix"))
     assert obtain(tmp_path / "first", purpose).sha256 == HASH
     drive_images._published.clear()
@@ -249,6 +293,87 @@ def test_online_reuse_refresh_and_repair(tmp_path, monkeypatch, purpose):
     assert Path(obtain(tmp_path / "repair", purpose).path).read_bytes() == b"fix"
     assert get.call_count == 3 and path.read_bytes() == b"fix"
     assert downloads.record_of(str(path)).sha256 == hashlib.sha256(b"fix").hexdigest()
+
+
+@pytest.mark.parametrize("checksums", [False, True])
+def test_retry_replaces_rejected_downloads_then_reuses_them(tmp_path, monkeypatch, checksums):
+    image = entry()
+    if checksums:
+        image.verify_model = "checksums_sig"
+        image.pinned["checksums_url"] = "https://cdimage.kali.org/SHA256SUMS"
+        wrong = ("0" * 64 + "  disk.img\n").encode()
+        right = f"{HASH}  disk.img\n".encode()
+        get = serve(monkeypatch, response(), response(wrong), response(), response(right))
+        per_attempt = 2
+    else:
+        image.pinned["sha256"] = HASH
+        get = serve(monkeypatch, response(b"bad"), response())
+        per_attempt = 1
+    job = tmp_path / "job"
+    job.mkdir()
+    with pytest.raises(ValueError, match="SHA-256 does not match"):
+        catalog.prepare_os_image(image, str(job), print, online=False)
+    assert get.call_count == per_attempt
+    assert not list(job.iterdir())
+    root = kept(tmp_path, Purpose.OS).parent.parent
+    assert len(list(root.rglob("*.meta"))) == per_attempt
+    for _ in range(2):
+        with TemporaryDirectory(dir=tmp_path) as folder:
+            result = catalog.prepare_os_image(image, folder, print, online=False)
+            assert result.digest == HASH and result.verification == "sha256"
+        assert get.call_count == 2 * per_attempt
+
+
+def test_stop_during_verification_preserves_reuse(tmp_path, monkeypatch):
+    get = serve(monkeypatch, response())
+    image = entry()
+    image.pinned["sha256"] = HASH
+    job = tmp_path / "job"
+    job.mkdir()
+    stop = threading.Event()
+
+    def on_line(line):
+        if "SHA-256 MATCH" in line:
+            stop.set()
+
+    with pytest.raises(RuntimeError, match="cancelled"):
+        catalog.prepare_os_image(image, str(job), on_line, online=False, cancelled=stop.is_set)
+    assert stop.is_set() and not list(job.iterdir())
+    assert catalog.prepare_os_image(image, str(job), print, online=False).digest == HASH
+    assert get.call_count == 1
+
+
+def test_local_refusal_and_disk_errors_do_not_report_bad_downloads(tmp_path, monkeypatch):
+    monkeypatch.setattr(drive_images, "failed_check", forbidden)
+    image = entry()
+    image.pinned["sha256"] = HASH
+    local = tmp_path / "mine.img"
+    local.write_bytes(b"other")
+    with pytest.raises(ValueError, match="SHA-256 does not match"):
+        catalog.prepare_os_image(image, str(tmp_path), print, network=False, local_image=str(local))
+    with pytest.raises(ValueError, match="No matching copy"):
+        catalog.prepare_os_image(image, str(tmp_path), print, network=False)
+    serve(monkeypatch, response())
+    error = OSError("busy")
+    monkeypatch.setattr(catalog, "check_os_image", Mock(side_effect=error))
+    with pytest.raises(OSError) as raised:
+        catalog.prepare_os_image(image, str(tmp_path), print, online=False)
+    assert raised.value is error
+
+
+def test_late_failure_drops_matching_bytes_only(tmp_path, monkeypatch):
+    get = serve(monkeypatch, response(), response(), response(b"new"), response(b"fix"))
+    old = obtain(tmp_path / "old")
+    assert obtain(tmp_path / "other", Purpose.TAILS).sha256 == old.sha256
+    replacement = replace(IMAGE, digest="sha256:" + hashlib.sha256(b"new").hexdigest())
+    new = obtain(tmp_path / "new", ref=replacement)
+    drive_images.failed_check(old)
+    drive_images.failed_check(old)
+    assert obtain(tmp_path / "again").sha256 == new.sha256
+    assert get.call_count == 3
+    assert obtain(tmp_path / "offline", Purpose.TAILS, network=False).sha256 == old.sha256
+    assert obtain(tmp_path / "retry", Purpose.TAILS).sha256 != old.sha256
+    assert get.call_count == 4
 
 
 def test_concurrent_jobs_get_distinct_copies(tmp_path, monkeypatch):
@@ -466,15 +591,15 @@ def test_unknown_feed_facts(tmp_path, monkeypatch, size):
 
 
 @pytest.mark.parametrize("purpose", PURPOSES)
-@pytest.mark.parametrize("proof", ["valid", "bad", "person", "feed", "none"])
-def test_cli_work_folder_and_proofs(tmp_path, monkeypatch, capsys, purpose, proof):
+@pytest.mark.parametrize("proof", ["valid", "bad", "person", "feed", "none", "held"])
+def test_cli_work_folder_and_proofs(tmp_path, monkeypatch, capsys, caplog, purpose, proof):
     disk = dict(device="fake-disk", name="Test", identity="one", size=4096, removable=True,
                 labels_known=True, bus="USB", system=False, boot=False)
     monkeypatch.setattr(sd, "detect_sd_cards", lambda line: [disk])
     monkeypatch.setattr(sd, "raw_write_permission_reason", lambda: "")
     info = dict(url=URL, version="7", size=3)
     if proof != "none":
-        info["sha256"] = HASH if proof in ("feed", "bad") else "0" * 64
+        info["sha256"] = HASH if proof in ("feed", "bad", "held") else "0" * 64
     monkeypatch.setattr(tails, "try_fetch_latest", lambda line: info)
     image = entry()
     image.pinned["sha256"] = HASH if proof == "person" else info.get("sha256")
@@ -493,6 +618,12 @@ def test_cli_work_folder_and_proofs(tmp_path, monkeypatch, capsys, purpose, proo
 
     monkeypatch.setattr(sd, "write_image", lambda path, *a, **k: check(path) or 0)
     monkeypatch.setattr(sd, "verify_write", lambda path, *a: check(path) or True)
+    if proof == "held":
+        def busy(folder):
+            assert len(seen) == 2 and seen[1].parent == Path(folder.name)
+            raise PermissionError("image still open")
+
+        monkeypatch.setattr(TemporaryDirectory, "cleanup", busy)
     args = dict(target=disk["device"], sig="proof.sig", assume_yes=True)
     if purpose == Purpose.OS:
         rc = catalog.run_os_flash_cli("tails", offline=True, **args)
@@ -500,5 +631,8 @@ def test_cli_work_folder_and_proofs(tmp_path, monkeypatch, capsys, purpose, proo
         rc = tails.run_flash_cli(sha256=HASH if proof == "person" else None, **args)
     assert rc == int(proof == "bad")
     assert len(seen) == (0 if proof == "bad" else 2)
-    assert not list((tmp_path / "os_work").iterdir())
+    if proof == "held":
+        assert "temporary OS image folder could not be removed" in caplog.text
+    else:
+        assert not list((tmp_path / "os_work").iterdir())
     assert ("UNVERIFIED" in capsys.readouterr().out) == (proof == "none")

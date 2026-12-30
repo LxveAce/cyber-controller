@@ -20,7 +20,6 @@ import os
 import re
 import subprocess
 import sys
-import tempfile
 from contextlib import ExitStack
 from typing import Callable, Optional
 from urllib.parse import urlsplit
@@ -29,7 +28,7 @@ import requests
 
 from src.core import downloads
 from src.core.backends import sd_backend as sd
-from src.core.firmware import fetch
+from src.core.firmware import drive_images, fetch
 from src.core.firmware.outcome import Refused
 
 log = logging.getLogger(__name__)
@@ -273,8 +272,7 @@ def run_flash_cli(target=None, image=None, sha256=None, sig=None, assume_yes=Fal
                       "--tails-image <path.img> [--tails-sha256 <hex>]", file=sys.stderr)
                 return 1
             try:
-                folder = work.enter_context(tempfile.TemporaryDirectory(
-                    prefix="cc-os-", dir=sd.private_cache_dir("os_work")))
+                folder = work.enter_context(drive_images.work_folder())
                 result = obtain_image(info, folder, on, network=True)
                 if isinstance(result, Refused):
                     raise ValueError(result.reason)

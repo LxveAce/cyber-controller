@@ -18,7 +18,6 @@ import json
 import logging
 import os
 import re
-import tempfile
 import urllib.parse
 from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass
@@ -32,7 +31,7 @@ import requests
 from src.core import downloads, flash_core, tool_process
 from src.core import tails as _tails
 from src.core.backends import sd_backend as sd
-from src.core.firmware import fetch
+from src.core.firmware import drive_images, fetch
 from src.core.firmware.outcome import Refused
 from src.core.resources import resource_path
 
@@ -573,6 +572,7 @@ def prepare_os_image(entry: OSImage, dest_dir: str, on_line: Line, *,
     image_path = local_image
     checksums_path = checksums_sig_path = None
     image = None
+    kept: list[fetch.KeptFile] = []
 
     def obtain(role: str, url: str) -> fetch.KeptFile:
         from src.core.firmware.plan import Expect, FileRef
@@ -593,6 +593,7 @@ def prepare_os_image(entry: OSImage, dest_dir: str, on_line: Line, *,
                               require_length=role == "drive image" and require_complete)
         if isinstance(result, Refused):
             raise ValueError(result.reason)
+        kept.append(result)
         copies.callback(fetch._discard_copy, Path(result.path))
         return result
 
@@ -636,9 +637,14 @@ def prepare_os_image(entry: OSImage, dest_dir: str, on_line: Line, *,
             on_phase("check")
         if cancelled and cancelled():
             raise RuntimeError("OS preparation cancelled before writing")
-        verification = check_os_image(entry, resolved, image_path, on_line, sig_path=sig_path,
-                                      checksums_path=checksums_path,
-                                      checksums_sig_path=checksums_sig_path)
+        try:
+            verification = check_os_image(entry, resolved, image_path, on_line, sig_path=sig_path,
+                                          checksums_path=checksums_path,
+                                          checksums_sig_path=checksums_sig_path)
+        except ValueError:
+            if kept:
+                drive_images.failed_check(*kept)
+            raise
         digest = hashlib.sha256()
         with open(image_path, "rb") as fh:
             for chunk in iter(lambda: fh.read(1 << 20), b""):
@@ -697,8 +703,7 @@ def run_os_flash_cli(image_id: str, target: Optional[str] = None, image: Optiona
 
     with ExitStack() as work:
         try:
-            folder = "" if image else work.enter_context(tempfile.TemporaryDirectory(
-                prefix="cc-os-", dir=sd.private_cache_dir("os_work")))
+            folder = "" if image else work.enter_context(drive_images.work_folder())
             prepared = prepare_os_image(entry, folder, on, local_image=image, sig_path=sig,
                                         online=not offline)
         except (requests.RequestException, ValueError, FileNotFoundError, OSError) as exc:

@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
+import tempfile
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager, suppress
 from http.client import HTTPException
 from pathlib import Path
@@ -26,6 +28,30 @@ if TYPE_CHECKING:
 _locks: dict[str, threading.Lock] = {}
 _guard = threading.Lock()
 _published: dict[str, downloads.Record] = {}
+
+
+def failed_check(*kept: fetch.KeptFile) -> None:
+    """Retry these bytes online without disturbing newer downloads at the same paths."""
+    rejected = {file.sha256 for file in kept}
+    with _guard:
+        for path, record in list(_published.items()):
+            if record.sha256 in rejected:
+                del _published[path]
+
+
+@contextmanager
+def work_folder() -> Iterator[str]:
+    """Keep the CLI result even if another program still has the image open."""
+    from src.core.backends import sd_backend as sd
+
+    scratch = tempfile.TemporaryDirectory(prefix="cc-os-", dir=sd.private_cache_dir("os_work"))
+    try:
+        yield scratch.name
+    finally:
+        try:
+            scratch.cleanup()
+        except OSError:
+            logging.getLogger(__name__).warning("temporary OS image folder could not be removed")
 
 
 def _key(ref: FileRef, purpose: Purpose, address: str, said: downloads.Said) -> str:
@@ -195,7 +221,8 @@ def take(ref: FileRef, *, purpose: Purpose, into: str, network: bool,
                 return Refused(f"The kept file or record for {name} is a link.", "not fetched")
             # Recover an interrupted replacement before deciding whether the pair exists.
             record = downloads.record_of(path)
-            this_run = record is not None and _published.get(path) == record
+            with _guard:
+                this_run = record is not None and _published.get(path) == record
             pair = os.path.isfile(path) and os.path.isfile(path + ".meta")
             if pair and (not network or facts.digest or facts.pin or this_run):
                 result = _copy(path, destination, address, facts, network)
@@ -203,8 +230,9 @@ def take(ref: FileRef, *, purpose: Purpose, into: str, network: bool,
                     return result
             if not network:
                 return Refused(f"No matching copy of {name} was kept on this computer.", "not kept")
-            _published[path] = downloads.keep(source, path, address, facts, most, on_line,
-                                              image_root=root)
+            record = downloads.keep(source, path, address, facts, most, on_line, image_root=root)
+            with _guard:
+                _published[path] = record
             return _copy(path, destination, address, facts, network)
     except _DestinationError:
         return denied
