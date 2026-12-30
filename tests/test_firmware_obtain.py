@@ -1,0 +1,475 @@
+import hashlib
+import os
+import subprocess
+import sys
+import threading
+import urllib.error
+import urllib.request
+import zipfile
+from dataclasses import FrozenInstanceError, replace
+from email.message import Message
+from io import BytesIO
+from pathlib import Path
+from urllib.response import addinfourl
+
+import pytest
+
+from src.core import backup, downloads, firmware_files, flash_core, kept_files
+from src.core.firmware import fetch
+from src.core.firmware.outcome import Refused
+from src.core.firmware.plan import Expect, FileRef
+from src.core.firmware.schema import Sha256
+from tests.github_stand_in import serve
+
+
+def sha(body):
+    return Sha256(hashlib.sha256(body).hexdigest())
+
+
+URL = "https://github.com/example/files/app.uf2"
+OTHER = "https://raw.githubusercontent.com/example/files/app.uf2"
+OFF_LIST = "https://outside.example/file"
+BODY = b"chosen firmware"
+APP = FileRef("app", Expect("uf2"), "app.uf2", URL)
+BUILD = downloads.Said(firmware="personal", release="v3", build="small", chip="rp2040",
+                       label="A small board", updated_at="2026-04-01T00:00:00Z")
+OPENER = flash_core._OPENER
+
+
+@pytest.fixture(autouse=True)
+def github(data_root, monkeypatch):
+    monkeypatch.setattr(flash_core, "_downloaded_paths", {})
+    monkeypatch.setattr(kept_files, "secure_dir", lambda path: None)
+    monkeypatch.setattr(kept_files, "secure_file", lambda path: None)
+    return serve(monkeypatch, {URL: BODY})
+
+
+@pytest.fixture
+def work(tmp_path):
+    path = tmp_path / "work"
+    path.mkdir()
+    return path
+
+
+def obtain(work, ref=APP, *, network=True, said=downloads.Said(), on_line=lambda line: None):
+    return fetch.obtain(ref, purpose=fetch.Purpose.FIRMWARE, into=str(work), network=network,
+                        said=said, on_line=on_line)
+
+
+def refused(result, why):
+    assert isinstance(result, Refused)
+    assert result.why == why and not result.opened
+    assert result.reason and "https:" not in result.reason and "Traceback" not in result.reason
+
+
+def stored():
+    folder = Path(downloads.folder())
+    return {p.name: p.read_bytes() for p in folder.iterdir()}
+
+
+@pytest.mark.parametrize("first", ["src.core.firmware.fetch", "src.core.flash_core"])
+def test_import_in_either_order(first):
+    code = f"""
+import sys, socket
+def forbidden(*args):
+    raise AssertionError("unexpected connection")
+socket.socket.connect = forbidden
+import {first}
+from src.core.firmware import fetch
+from src.core import flash_core
+assert flash_core.fetch.obtain is fetch.obtain
+assert 'src.core.firmware.plan' not in sys.modules
+assert 'src.core.firmware.request' not in sys.modules
+"""
+    subprocess.run([sys.executable, "-B", "-c", code], check=True, timeout=60)
+
+
+def test_only_a_checked_file_can_be_handed_on(work):
+    with pytest.raises(TypeError):
+        fetch.KeptFile("file", APP.name, APP.role, sha(BODY), len(BODY), "", "", False, "")
+    file = obtain(work)
+    assert isinstance(file, fetch.KeptFile) and not hasattr(file, "__dict__")
+    with pytest.raises(TypeError):
+        replace(file, name="other")
+    with pytest.raises(FrozenInstanceError):
+        file.path = "other"
+    with pytest.raises(TypeError):
+        file.__setstate__([])
+
+
+@pytest.mark.parametrize("said", [
+    downloads.Said(size=0), downloads.Said(digest="sha256:" + sha(BODY)),
+    downloads.Said(pin=sha(BODY)),
+])
+def test_only_the_ref_can_say_the_size_digest_and_pin(work, github, said):
+    with pytest.raises(ValueError):
+        obtain(work, said=said)
+    assert not github.asked and not list(work.iterdir())
+
+
+@pytest.mark.parametrize("previous", [False, True])
+@pytest.mark.parametrize("wrong", ["pin", "digest", "short", "large"])
+def test_refused_download_preserves_the_store(monkeypatch, github, work, tmp_path, previous, wrong):
+    if previous:
+        github.files[OTHER] = b"earlier"
+        assert isinstance(obtain(tmp_path, replace(APP, url=OTHER)), fetch.KeptFile)
+    before = stored()
+    assert set(before) == ({APP.name, APP.name + ".meta"} if previous else set())
+    ref = replace(APP, else_from=(OTHER,))
+    if wrong == "pin":
+        ref = replace(ref, expect=Expect("uf2", sha256=sha(b"different")))
+    if wrong == "digest":
+        ref = replace(ref, digest="sha256:" + sha(b"different"))
+    if wrong == "short":
+        ref = replace(ref, size=len(BODY) + 1)
+    if wrong == "large":
+        monkeypatch.setattr(downloads, "MOST_FILE_BYTES", len(BODY) - 1)
+    github.asked.clear()
+    result = obtain(work, ref)
+    refused(result, "not fetched")
+    assert github.asked == [URL]
+    assert stored() == before and not list(work.iterdir())
+
+
+def test_offline_copy_after_restart_uses_the_record(work, tmp_path, github):
+    lines = []
+    first = obtain(tmp_path, said=BUILD, on_line=lines.append)
+    record = downloads.kept_as(APP.name)
+    assert not first.from_kept and lines
+    assert (record.firmware, record.build, record.chip, record.label, record.updated_at) == (
+        BUILD.firmware, BUILD.build, BUILD.chip, BUILD.label, BUILD.updated_at)
+    flash_core._downloaded_paths.clear()
+    github.asked.clear()
+    result = obtain(work, network=False, said=BUILD._replace(release=""))
+    assert github.asked == []
+    assert isinstance(result, fetch.KeptFile) and result.from_kept
+    assert Path(result.path) == work / APP.name
+    assert (result.name, result.role, result.size, result.sha256) == (
+        APP.name, APP.role, len(BODY), sha(BODY))
+    assert Path(result.path).read_bytes() == BODY == stored()[APP.name]
+    assert (result.release, result.kept_on, result.archive) == ("v3", record.fetched, "")
+
+
+@pytest.mark.parametrize(("fault", "why"), [
+    ("bytes", "changed"), ("record", "not kept"), ("build", "not kept"),
+    ("release", "not the file"), ("size", "not the file"), ("digest", "not the file"),
+    ("handoff", "changed"),
+])
+def test_offline_misses_and_changes(tmp_path, work, github, fault, why):
+    obtain(tmp_path, said=BUILD)
+    github.asked.clear()
+    flash_core._downloaded_paths.clear()
+    saved = Path(downloads.folder()) / APP.name
+    ref, said = APP, BUILD
+    if fault == "bytes":
+        saved.write_bytes(b"other")
+    if fault == "record":
+        saved.with_name(saved.name + ".meta").rename(tmp_path / "aside")
+    if fault == "build":
+        said = said._replace(build="large")
+    if fault == "release":
+        said = said._replace(release="v2")
+    if fault == "size":
+        ref = replace(ref, size=0)
+    if fault == "digest":
+        ref = replace(ref, digest="sha256:" + sha(b"another"))
+
+    def during_handoff(line):
+        if fault == "handoff" and line.startswith("[kept]"):
+            (work / APP.name).write_bytes(b"other")
+
+    result = obtain(work, ref, network=False, said=said, on_line=during_handoff)
+    refused(result, why)
+    assert not github.asked and not list(work.iterdir())
+
+
+@pytest.mark.parametrize("change", ["copy", "record", "length", "missing"])
+def test_online_handoff_must_still_match_the_record(monkeypatch, work, change):
+    copy = flash_core.copy_into
+
+    def replace_during_copy(path, folder):
+        handed = copy(path, folder)
+        if change == "copy":
+            Path(handed).write_bytes(b"new bytes")
+        else:
+            record = downloads.record_of(path)
+            after = {"record": record._replace(sha256=sha(b"replacement")),
+                     "length": record._replace(size=0), "missing": None}
+            monkeypatch.setattr(downloads, "record_of", lambda path: after[change])
+        return handed
+
+    monkeypatch.setattr(flash_core, "copy_into", replace_during_copy)
+    refused(obtain(work), "changed")
+    assert not list(work.iterdir())
+
+
+def test_online_digest_hit_needs_no_saved_release_but_must_fit_the_ref(tmp_path, work, github):
+    ref = replace(APP, digest="sha256:" + sha(BODY))
+    obtain(tmp_path, ref)
+    flash_core._downloaded_paths.clear()
+    result = obtain(work, ref, said=BUILD)
+    assert result.release == "" and not result.from_kept
+    for wrong in (replace(ref, size=1),
+                  replace(ref, digest="sha256:" + sha(b"different"),
+                          expect=Expect("uf2", sha256=sha(BODY)))):
+        folder = work / str(wrong.size)
+        folder.mkdir()
+        refused(obtain(folder, wrong), "not the file")
+        assert not list(folder.iterdir())
+    assert github.asked == [URL]
+
+
+def test_only_a_missing_file_tries_the_next_address(work, tmp_path, github):
+    ref = replace(APP, url=OTHER, else_from=(URL, OFF_LIST))
+    assert obtain(tmp_path, ref).sha256 == sha(BODY)
+    assert github.asked == [OTHER, URL]
+    github.asked.clear()
+    flash_core._downloaded_paths.clear()
+    assert obtain(work, ref, network=False).from_kept
+    assert not github.asked
+
+
+def test_no_fallback_for_a_failed_request(work, github):
+    github.files[OTHER] = urllib.error.HTTPError(OTHER, 503, "offline", Message(), None)
+    refused(obtain(work, replace(APP, url=OTHER, else_from=(URL,))), "not fetched")
+    assert github.asked == [OTHER] and not list(work.iterdir())
+
+
+def test_changed_offline_file_stops_before_an_alternate(work, tmp_path, github):
+    obtain(tmp_path)
+    (Path(downloads.folder()) / APP.name).write_bytes(b"changed")
+    github.asked.clear()
+    ref = replace(APP, else_from=(OFF_LIST,))
+    refused(obtain(work, ref, network=False), "changed")
+    assert not github.asked and not list(work.iterdir())
+
+
+def test_stop_propagates(work, github):
+    stop = threading.Event()
+    stop.set()
+    with downloads.for_work(stop), pytest.raises(downloads.Cancelled):
+        obtain(work)
+    assert not github.asked and not stored() and not list(work.iterdir())
+
+
+def test_stop_after_an_offline_copy_removes_only_that_copy(work, tmp_path):
+    obtain(tmp_path)
+    before = stored()
+
+    def stop(line):
+        raise downloads.Cancelled
+
+    with pytest.raises(downloads.Cancelled):
+        obtain(work, network=False, on_line=stop)
+    assert not list(work.iterdir()) and stored() == before
+
+
+def test_failed_copy_leaves_no_partial(monkeypatch, work):
+    def interrupted(path, folder):
+        (Path(folder) / APP.name).write_bytes(b"partial")
+        raise OSError(28, "disk full", path)
+
+    monkeypatch.setattr(flash_core, "copy_into", interrupted)
+    result = obtain(work)
+    refused(result, "not fetched")
+    assert result.reason == downloads.not_copied(APP.name, "disk full")
+    assert not list(work.iterdir()) and stored()[APP.name] == BODY
+
+
+@pytest.mark.parametrize("purpose", [p for p in fetch.Purpose if p != fetch.Purpose.FIRMWARE])
+def test_only_firmware_before_any_lookup(monkeypatch, work, github, purpose):
+    monkeypatch.setattr(downloads, "folder", lambda: pytest.fail("looked in the store"))
+    result = fetch.obtain(APP, purpose=purpose, into=str(work), network=True,
+                          said=BUILD, on_line=lambda line: None)
+    refused(result, "not allowed")
+    assert not github.asked
+
+
+@pytest.mark.parametrize("url", [
+    OFF_LIST, "https://archlinux.org/x", "http://github.com/x", "//outside.example/x",
+    None, "", "  ", r"https://evil.example\@github.com/x", r"//evil.example\@github.com/x",
+    r"https://evil.example\.kali.download/x",
+])
+def test_personal_profile_cannot_choose_another_host(url, work, github):
+    ref = replace(APP, url=url, else_from=(URL,))
+    refused(obtain(work, ref, said=BUILD), "not allowed")
+    assert not github.asked and not list(work.iterdir())
+
+
+def test_each_alternate_is_checked(work, github):
+    ref = replace(APP, url=OTHER, else_from=(OFF_LIST, URL))
+    refused(obtain(work, ref, said=BUILD), "not allowed")
+    assert github.asked == [OTHER]
+
+
+def test_the_prepared_address_is_requested_and_recorded(work, github):
+    prepared = "https://user@github.com:443/release%20notes"
+    github.files[prepared] = BODY
+    result = obtain(work, replace(APP, url="https://user@GitHub.com:443/release notes"))
+    assert result.sha256 == sha(BODY)
+    assert github.asked == [prepared] and downloads.kept_as(APP.name).address == prepared
+
+
+@pytest.mark.parametrize("target", [OFF_LIST, "https://objects.githubusercontent.com/file"])
+def test_redirects_are_checked_by_the_firmware_opener(monkeypatch, work, target):
+    calls = []
+
+    def answer(self, connection, req, **options):
+        address = req.full_url
+        calls.append(address)
+        headers = Message()
+        if address == URL:
+            headers["Location"] = target
+            reply = addinfourl(BytesIO(), headers, address, 302)
+            reply.msg = "Found"
+        else:
+            reply = addinfourl(BytesIO(BODY), headers, address, 200)
+            reply.msg = "OK"
+        return reply
+
+    monkeypatch.setattr(urllib.request.AbstractHTTPHandler, "do_open", answer)
+    monkeypatch.setattr(flash_core, "_OPENER", OPENER)
+    result = obtain(work, said=BUILD)
+    if target == OFF_LIST:
+        refused(result, "not fetched")
+        assert calls == [URL] and not stored() and not list(work.iterdir())
+    else:
+        assert result.sha256 == sha(BODY) and calls == [URL, target]
+
+
+def test_work_file_cannot_be_replaced(work, github):
+    other = work / APP.name
+    other.write_bytes(b"already taken")
+    refused(obtain(work), "not fetched")
+    assert other.read_bytes() == b"already taken" and not github.asked
+
+
+def test_work_folder_must_exist_and_must_not_be_a_link(monkeypatch, work, github):
+    refused(obtain(work / "missing"), "not fetched")
+    monkeypatch.setattr(os.path, "islink", lambda path: path == str(work))
+    refused(obtain(work), "not fetched")
+    assert not github.asked and not list(work.iterdir())
+
+
+@pytest.mark.parametrize("name", ["../outside", r"..\outside", "file:stream", "device.bin"])
+def test_names_are_checked_before_a_lookup(monkeypatch, work, github, name):
+    monkeypatch.setattr(kept_files, "is_device_name", lambda text: text == "device.bin")
+    monkeypatch.setattr(os.path, "lexists", lambda path: pytest.fail("unsafe lookup"))
+    result = obtain(work, replace(APP, name=name))
+    refused(result, "not fetched")
+    assert name not in result.reason and not github.asked
+
+
+ZIP = "https://github.com/example/files/fw.zip"
+BOOT = b"boot bytes"
+
+
+@pytest.fixture
+def member(github):
+    data = BytesIO()
+    with zipfile.ZipFile(data, "w") as archive:
+        archive.writestr("board/app.uf2", BODY)
+        archive.writestr("board/boot.bin", BOOT)
+    body = data.getvalue()
+    github.files[ZIP] = body
+    return FileRef("app", Expect("uf2", sha256=sha(BODY)), "fw_app.uf2", ZIP,
+                   member="board/app.uf2", size=len(body), digest="sha256:" + sha(body))
+
+
+def test_bad_archive_digest_keeps_nothing(member, work):
+    refused(obtain(work, replace(member, digest="sha256:" + sha(BODY))), "not fetched")
+    assert not stored() and not list(work.iterdir())
+
+
+@pytest.mark.parametrize("fault", ["missing", "limit", "broken"])
+def test_failed_extraction_leaves_no_member(monkeypatch, member, work, github, fault):
+    if fault == "missing":
+        member = replace(member, member="other.bin", name="fw_other.bin")
+    if fault == "limit":
+        monkeypatch.setattr(downloads, "MOST_MEMBER_BYTES", len(BODY) - 1)
+    if fault == "broken":
+        github.files[ZIP] = b"not a zip"
+        member = replace(member, digest="", size=None)
+    refused(obtain(work, member), "not fetched")
+    assert set(stored()) == {"fw.zip", "fw.zip.meta"} and not list(work.iterdir())
+
+
+def test_wrong_member_pin_stays_out_of_work_but_the_extractor_keeps_the_pair(member, work, github):
+    wrong = replace(member, expect=Expect("uf2", sha256=sha(github.files[ZIP])))
+    refused(obtain(work, wrong), "not the file")
+    assert not list(work.iterdir())
+    assert set(stored()) == {"fw.zip", "fw.zip.meta", member.name, member.name + ".meta"}
+    assert stored()[member.name] == BODY and stored()["fw.zip"] == github.files[ZIP]
+    assert downloads.kept_as(member.name).sha256 == sha(BODY)
+
+
+def test_a_second_member_cannot_come_from_a_different_archive_online(member, work):
+    wrong = BUILD._replace(archive=sha(b"another archive"))
+    refused(obtain(work, member, said=wrong), "not the file")
+    assert not list(work.iterdir())
+
+
+def test_zip_and_member_pins_and_siblings_across_runs(member, work, tmp_path, github):
+    first = obtain(work, member, said=BUILD)
+    assert first.sha256 == sha(BODY) and first.archive == sha(github.files[ZIP])
+    assert Path(first.path).read_bytes() == BODY
+    sibling = replace(member, name="fw_boot.bin", member="board/boot.bin",
+                      role="boot", expect=Expect("bin", sha256=sha(BOOT)))
+    same = BUILD._replace(archive=first.archive)
+    second = obtain(work, sibling, said=same)
+    assert second.sha256 == sha(BOOT) and second.archive == first.archive
+    assert github.asked == [ZIP]
+    flash_core._downloaded_paths.clear()
+    github.asked.clear()
+    offline = obtain(tmp_path, sibling, network=False, said=same)
+    assert offline.from_kept and offline.archive == first.archive and offline.sha256 == sha(BOOT)
+    wrong = BUILD._replace(archive=sha(b"other archive"))
+    refused(obtain(tmp_path, member, network=False, said=wrong), "not kept")
+    refused(obtain(tmp_path, member, network=False, said=BUILD._replace(release="v1")),
+            "not the file")
+    bad = replace(member, digest="sha256:" + wrong.archive)
+    refused(obtain(tmp_path, bad, network=False, said=BUILD), "not the file")
+    assert not github.asked and not (tmp_path / member.name).exists()
+
+
+@pytest.mark.parametrize("collision", [False, True])
+def test_member_under_an_unexpected_name_does_not_overwrite_work(member, work, collision):
+    actual = work / member.name
+    if collision:
+        actual.write_bytes(b"taken")
+    result = obtain(work, replace(member, name="unexpected.bin"))
+    assert isinstance(result, Refused)
+    assert not (work / "unexpected.bin").exists()
+    if collision:
+        assert actual.read_bytes() == b"taken"
+    else:
+        assert not list(work.iterdir())
+
+
+@pytest.mark.parametrize(("store", "module"), [
+    ("firmware-files", firmware_files), ("backups", backup),
+])
+def test_personal_files_must_still_be_the_reviewed_files(monkeypatch, store, module):
+    path = Path(module.folder()) / "reviewed.bin"
+    body = BODY * 100_000
+    path.write_bytes(body)
+
+    def staged(name=path.name, where=store):
+        return fetch.staged(name, sha(body), store=where, role="restore")
+
+    result = staged()
+    assert isinstance(result, fetch.KeptFile)
+    assert (result.path, result.name, result.role) == (str(path), path.name, "restore")
+    assert result.sha256 == sha(body) and result.size == len(body)
+    assert (result.release, result.kept_on, result.from_kept, result.archive) == ("", "", False, "")
+    refused(staged(where="downloads"), "no file")
+    refused(staged("missing.bin"), "no file")
+    refused(staged("../reviewed.bin"), "no file")
+    refused(staged(r"..\reviewed.bin"), "no file")
+    with monkeypatch.context() as patch:
+        patch.setattr(os.path, "islink", lambda name: name == str(path))
+        refused(staged(), "no file")
+    assert path.read_bytes() == body
+    path.write_bytes(b"new bytes")
+    refused(staged(), "changed")
+    assert path.read_bytes() == b"new bytes"
