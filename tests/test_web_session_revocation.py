@@ -16,8 +16,7 @@ from flask import session  # noqa: E402
 from src.core.cross_comm import EventBus, TargetPool  # noqa: E402
 from src.core.device_manager import DeviceManager  # noqa: E402
 from src.core.flash_engine import FlashEngine  # noqa: E402
-from src.security import web_auth  # noqa: E402
-from src.security import web_lockout  # noqa: E402
+from src.security import web_auth, web_lockout  # noqa: E402
 from src.ui.web import app as webapp  # noqa: E402
 
 PASS = "test-pass-123"
@@ -296,42 +295,23 @@ def test_delayed_sweep_uses_live_generation_not_caller_captured(monkeypatch):
     """Pause A's sweep until B changes the password again and connects. A must check the
     current generation or it will disconnect B's newer socket."""
     app, sio = _make()
-    a_published = threading.Event()
-    b_finished = threading.Event()
+    login = app.extensions["cc_web_login"]
+    sweep = login._revoke
+    deferred = []
 
-    real_apply = web_auth.apply_web_password
-
-    def apply_with_pause(creds, new_pw, username):
-        gen = real_apply(creds, new_pw, username)
-        if new_pw == "first-pass-A":
-            a_published.set()
-            assert b_finished.wait(timeout=10)
-        return gen
-
-    monkeypatch.setattr(web_auth, "apply_web_password", apply_with_pause)
-
+    # The two writes now share a lock. Delay only the first sweep, not its transaction.
     actor_a, csrf_a, _ = _login(app)
-    a_result: dict = {}
+    with monkeypatch.context() as changes:
+        changes.setattr(login, "_revoke", lambda: deferred.append(sweep))
+        assert _change(actor_a, csrf_a, new_pw="first-pass-A").status_code == 200
 
-    def do_a_change():
-        a_result["status"] = _change(actor_a, csrf_a, new_pw="first-pass-A").status_code
-
-    ta = threading.Thread(target=do_a_change)
-    ta.start()
-    assert a_published.wait(timeout=10)
-
-    actor_b = app.test_client()
-    assert actor_b.get("/api/health", headers=_basic("admin", "first-pass-A")).status_code == 200
-    with actor_b.session_transaction() as s:
-        csrf_b = s["csrf"]
+    actor_b, csrf_b, _ = _login(app, pw="first-pass-A")
     assert _change(actor_b, csrf_b, new_pw="second-pass-B",
                    current="first-pass-A").status_code == 200
     bsock = sio.test_client(app, flask_test_client=actor_b, auth={"csrf": csrf_b})
     assert bsock.is_connected()
 
-    b_finished.set()
-    ta.join(timeout=10)
-    assert a_result.get("status") == 200
+    deferred.pop()()
 
     assert bsock.is_connected(), "a delayed earlier sweep must not disconnect a newer generation's socket"
 

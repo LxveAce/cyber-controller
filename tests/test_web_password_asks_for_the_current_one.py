@@ -172,3 +172,17 @@ def test_a_request_not_made_here_is_refused_before_the_password_is_looked_at(rig
 
     assert (answer.status_code, answer.get_json()) == (403, {"error": NOT_HERE})
     assert rig.unchanged() and failures() == 0 and rig.refusals() == []
+
+
+def test_sign_in_ended_while_waiting_for_the_change_is_not_counted(rig, monkeypatch):
+    login = rig.app.extensions["cc_web_login"]
+    change = login.change
+
+    def after_rotation(*args, **kwargs):
+        rig.creds.rotate_generation()
+        return change(*args, **kwargs)
+
+    monkeypatch.setattr(login, "change", after_rotation)
+    answer = rig.change({**CHANGES["set"], "current_password": PASS})
+    assert answer.status_code == 409
+    assert rig.unchanged() and failures() == 0

@@ -3686,84 +3686,57 @@ def create_app(
             "local_only": bool(host_shell_loopback),
         })
 
+    from src.ui.web.web_login import SaveError, WebLogin
+
+    web_login = WebLogin(creds, behind_proxy=bool(trusted_proxy_ips), client_ip=_client_ip,
+                         live=_session_live, revoke=_revoke_other_sessions,
+                         audit=_audit, counted=_audit_counted)
+    app.extensions["cc_web_login"] = web_login
+
     @app.route("/api/web-password", methods=["POST"])
     @requires_auth
     @requires_csrf
     def api_web_password():
-        """Set/change the web login password from the UI (no env vars). The caller is already
-        authenticated, the request must be made at this computer, and it must carry the current
-        password as ``current_password``: a session left open does not change the password by
-        itself. The new password is hashed (scrypt) and saved owner-only, and takes effect
-        immediately + on every future start. Optionally also renames the login user. Sending
-        ``{"reset": true}`` deletes the saved password so CC reverts to CC_WEB_PASS or a one-time
-        password on next start.
+        from src.security import web_auth
 
-        A wrong current password counts as a failed sign-in does, and a locked sign-in refuses
-        the change before the password is looked at. A request not made at this computer is
-        refused before either, so a device on the network cannot reach that count from here."""
-        if not gate_api.made_here(bool(trusted_proxy_ips)):
+        data = _json_body()
+        reset = bool(data.get("reset"))
+        try:
+            result = web_login.change(
+                data.get("current_password"), new=str(data.get("new_password", "")),
+                username=str(data.get("username") or ""), reset=reset, legacy=True)
+        except SaveError as exc:
+            what = "clear the saved password" if reset else "save the password"
+            return jsonify({"error": f"could not {what}: {exc}"}), 500
+        if result.state == "not_here":
             return jsonify({"error": gate_api.only_here("The web login password is changed",
                                                         bool(trusted_proxy_ips))
                             + " Nothing was changed."}), 403
-        from src.security import web_auth
-        data = _json_body()
-        ip = _client_ip()
-        current = data.get("current_password")
-        typed = isinstance(current, str) and bool(current)
-        # A typed password takes its attempt before it is checked, as a sign-in does.
-        try:
-            lockout = web_lockout.take_attempt(ip) if typed else web_lockout.status(ip)
-        except LockNotHeld:
+        if result.state == "stale":
+            return jsonify({"error": "Sign in again. Nothing was changed."}), 409
+        if result.state == "not_counted":
             return jsonify({"error": web_lockout.NOT_COUNTED + " Nothing was changed."}), 503
-        if lockout["locked"]:
-            _audit_counted("web_password_refused", why="locked",
-                           remaining=lockout["remaining_secs"])
+        if result.state == "locked":
             return jsonify({"error": "The web sign-in is locked after too many failed attempts. "
-                                     f"Try again in {lockout['remaining_secs']}s. "
+                                     f"Try again in {result.remaining_secs}s. "
                                      "Nothing was changed."}), 429
-        if not typed:
+        if result.state == "missing":
             return jsonify({"error": "Type the current web login password to change it. "
                                      "Nothing was changed."}), 403
-        if not creds.verify(creds.username, current):
-            _audit_counted("web_password_refused", user=session.get("user"), why="wrong")
+        if result.state == "wrong":
             return jsonify({"error": "That is not the current web login password. "
                                      "Nothing was changed."}), 403
-        web_lockout.record_success(ip)
-        if bool(data.get("reset")):
-            try:
-                # Deletion and rotation share the writer lock. If deletion fails, all current
-                # sessions must remain valid.
-                removed, new_gen = web_auth.clear_and_rotate(creds)
-            except OSError as exc:
-                return jsonify({"error": f"could not clear the saved password: {exc}"}), 500
-            # Keep this tab signed in with the generation returned by the clear. Its socket
-            # is stale too. The tab must reconnect after receiving the updated cookie because
-            # Socket.IO won't retry a server disconnect.
-            session["cred_gen"] = new_gen
-            _revoke_other_sessions()
-            _audit("web_password_reset", user=session.get("user"))
+        if result.state == "short":
+            return jsonify({"error": f"password must be at least {web_auth.MIN_PASSWORD_LEN} characters"}), 400
+        if result.state == "cleared":
+            removed = result.removed
             note = ("Signed out other sessions and open connections; this session stays active. The "
                     "current password stays in effect until you restart, when CC reverts to CC_WEB_PASS "
                     "or a one-time password.") if removed else \
                    ("No saved password was set — nothing to clear. Signed out other sessions and open "
                     "connections; this session stays active.")
             return jsonify({"ok": True, "reset": True, "removed": removed, "note": note})
-        new_pw = str(data.get("new_password", ""))
-        username = str(data.get("username", "") or creds.username).strip() or creds.username
-        if len(new_pw) < web_auth.MIN_PASSWORD_LEN:
-            return jsonify({"error": f"password must be at least {web_auth.MIN_PASSWORD_LEN} characters"}), 400
-        try:
-            # Publish the password and its generation together only after the save succeeds.
-            # A failed write must leave the current login working.
-            new_gen = web_auth.apply_web_password(creds, new_pw, username)
-        except Exception as exc:  # noqa: BLE001 — surface the failure; do not change live credentials
-            return jsonify({"error": f"could not save the password: {exc}"}), 500
-        # Stamp this session with the generation from our write. A concurrent change may
-        # already have superseded it, so the socket sweep checks the live generation.
-        session["cred_gen"] = new_gen
-        _revoke_other_sessions()
-        _audit("web_password_set", user=session.get("user"), new_user=username)
-        return jsonify({"ok": True, "username": username, "source": "saved"})
+        return jsonify({"ok": True, "username": result.username, "source": "saved"})
 
     @app.route("/api/disconnect", methods=["POST"])
     @requires_auth

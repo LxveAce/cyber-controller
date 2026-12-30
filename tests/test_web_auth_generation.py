@@ -193,3 +193,19 @@ def test_concurrent_changes_serialize_without_torn_state(isolated):
     winners = [pw for pw in candidates if creds.verify("admin", pw)]
     assert len(winners) == 1
     assert creds.generation
+
+
+def test_a_reset_cannot_renew_a_session_reviewed_before_a_rename(isolated, monkeypatch):
+    from flask import session
+
+    from tests.test_web_password_asks_for_the_current_one import NEW, PASS, Rig
+
+    monkeypatch.setenv("CC_GATE_CONFIG", str(isolated / "gate.json"))
+    monkeypatch.setenv("CC_WEB_PASS", PASS)
+    rig = Rig(isolated)
+    original = rig.creds.generation
+    assert rig.change(dict(username="other", current_password=PASS, new_password=NEW)).status_code == 200
+    with rig.app.test_request_context("/", environ_base={"REMOTE_ADDR": "127.0.0.1"}):
+        session.update(cred_gen=original, user="admin", csrf="second")
+        assert rig.app.extensions["cc_web_login"].change(NEW, reset=True).state == "stale"
+    assert rig.saved.exists() and rig.creds.verify("other", NEW)
