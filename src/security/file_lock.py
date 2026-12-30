@@ -162,8 +162,9 @@ def _take(lock_path: Path, *, wait: bool = False):
     try:
         fh = _open_locked(lock_path, wait=wait)
     except OSError as exc:
-        if exc.filename is not None:
-            # No lock is there to hold, and the folder's own permissions may be what refused.
+        if exc.filename is not None and not is_in_use(lock_path, exc):
+            # The folder's own permissions may be what refused. A lock file that is only in use
+            # is left alone, as its holder may be writing.
             secure_dir(folder)
         raise
     try:

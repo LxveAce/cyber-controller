@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import os
+import sys
 
 import pytest
 
@@ -114,6 +115,33 @@ def test_a_folder_that_refuses_the_lock_file_is_secured_for_the_next_try(
         with lock(lock_path) as held:
             assert held is False
     assert folders == [lock_path.parent]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows refuses to open a held file")
+@pytest.mark.parametrize("lock", [advisory_lock, required_lock])
+def test_a_lock_file_another_program_has_open_does_not_get_its_folder_secured(
+        lock_path, monkeypatch, lock):
+    """Whoever has it open may be writing under the lock."""
+    import _winapi
+
+    folders = []
+    monkeypatch.setattr(file_lock, "secure_dir", folders.append)
+    monkeypatch.setattr(file_lock, "_REQUIRED_WAIT_SECS", 0)
+    lock_path.touch()
+    share_nothing = 0
+    other = _winapi.CreateFile(str(lock_path), _winapi.GENERIC_READ, share_nothing, 0,
+                               _winapi.OPEN_EXISTING, 0, 0)
+    try:
+        if lock is required_lock:
+            with pytest.raises(file_lock.LockNotHeld):
+                with lock(lock_path):
+                    pass
+        else:
+            with lock(lock_path) as held:
+                assert held is False
+    finally:
+        _winapi.CloseHandle(other)
+    assert folders == []
 
 
 def test_a_lock_that_could_not_secure_its_folder_is_given_back(lock_path, monkeypatch):
