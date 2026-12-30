@@ -4,6 +4,9 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 ## Unreleased
 
+- Evidence now shows drone detector board reports alongside Dragon reports. Surveys include Drone by default. For drives, enable Drone in Notifications.
+- A drive no longer loses its rows when one sighting, such as a network with an unreadable name, cannot be saved. That sighting is counted as missing.
+- One aircraft or mesh node that cannot be written no longer stops a whole drive from being saved; it is left out, counted, and the drive says some rows are missing.
 - When the app sends a GhostESP board `scanap`, `scanall`, `sweep`, `stopscan` or `reboot`, or tries to and fails, the old list numbers come off that board's networks and stations. Deauth AP comes back once the board lists the network again, and Deauth Client once it then lists the station again. A scan started on the board itself does not take the old numbers off.
 - On Windows, Devices > LoRa can list a USB LoRa radio and listen on it, given PyUSB, the libusb 1.0 library and the WinUSB driver. Setup installs only PyUSB. When a library is missing, the page says which. A radio is shown by name only when Windows gives one that clearly belongs to it.
 - Desktop Library can map a local WiGLE CSV or KML without saving a recording. Review WiGLE exports before saving a copy.
