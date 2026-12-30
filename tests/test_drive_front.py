@@ -296,6 +296,24 @@ def test_a_table_counts_what_a_snapshot_counts(tmp_path, store, both, entry, nam
     assert both.home(id) is Home.DATABASE
 
 
+def test_an_empty_row_beside_a_damaged_line_moves_no_number(store):
+    session = store.create("import", "sparse")
+    store.append(session.id, "observations", [{}])
+    with (store.folder(session.id) / "observations.jsonl").open("ab") as file:
+        file.write(b"\xff\n")
+    store.append(session.id, "observations", [imported()])
+    read = Front(store, None, "").kept(session.id, OBSERVATIONS)
+    assert ([(one.ord, one.row) for one in read], read.damaged) == ([(3, imported())], 2)
+
+
+def test_a_readable_table_row_without_a_key_is_damaged(tmp_path, store):
+    id = drives.clean_full(tmp_path).name
+    # Both tables' readers refuse a row that has no key, so only another table could hold one.
+    unkeyed = replace(AIRCRAFT, key=lambda row: None)
+    read = Front(store, None, "").kept(id, unkeyed)
+    assert (list(read), read.damaged, read.next_cursor) == ([], 1, 1)
+
+
 @pytest.mark.parametrize("make", [drives.imported_wigle, wigle])
 def test_a_wigle_part_of_a_folder_is_what_its_export_holds(tmp_path, store, make):
     id = make(tmp_path).name
