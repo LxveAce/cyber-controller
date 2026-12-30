@@ -482,19 +482,20 @@ class HostRadioService:
                         if not isinstance(result, dict) or "listeners" not in result:
                             result = service.status()
                         reserved = _listener_radios(adapters, result)
-                with stop_gate.beginning(stopped) as late:
-                    if not late:
-                        with self._lock:
+                with self._lock:
+                    with stop_gate.beginning(stopped) as late:
+                        if not late:
                             self._options = options
                             self._session_id = session_id
                             self._reserved = reserved
-                            self._sync()
-                            if options["power_guard"] and self._drive_listeners:
-                                now = monotonic()
-                                for load in self._loads.values():
-                                    if (load.headroom(now) or 0) < 0:
-                                        self._shed_listeners(load, self._primary())
-                            reason = self._reason
+                    if not late:
+                        self._sync()
+                        if options["power_guard"] and self._drive_listeners:
+                            now = monotonic()
+                            for load in self._loads.values():
+                                if (load.headroom(now) or 0) < 0:
+                                    self._shed_listeners(load, self._primary())
+                        reason = self._reason
                 if late:
                     return self._overtaken(stopped)
                 if not reason:

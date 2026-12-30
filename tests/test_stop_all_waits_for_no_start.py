@@ -161,3 +161,72 @@ def test_bluetooth_refused_before_the_ask_never_opens(ctx, opened):  # noqa: F81
     bluetooth._thread.join(5)
     assert not bluetooth._thread.is_alive() and not bluetooth.running()
     opened.assert_not_awaited()
+
+
+def test_radio_session_is_named_before_sync(ctx, stall, monkeypatch):  # noqa: F811
+    from src.core.hostradio import service
+
+    radio = ctx.services["hostradio"]
+    sync = radio._sync
+    threads = []
+
+    def worker(**kwargs):
+        thread = Thread(**kwargs)
+        threads.append(thread)
+        return thread
+
+    def slow(*args):
+        if radio._options is not None:
+            stall.hold()
+        return sync(*args)
+
+    monkeypatch.setattr(service, "Thread", worker)
+    monkeypatch.setattr(radio, "_sync", slow)
+    answer = stall.press_during(ctx, radio, lambda: radio.start("survey", {}, stopped=ctx.admit()),
+                                named=True)
+    assert answer["ok"] and not radio.running() and not radio._workers
+    assert threads
+    for thread in threads:
+        thread.join(5)
+        assert not thread.is_alive()
+    assert all(not service._owners.owner_of(service._radio(a)) for a in ctx.radios.adapters)
+
+
+def test_press_passes_a_radio_waiting_for_its_lock(ctx, stall, monkeypatch):  # noqa: F811
+    from contextlib import contextmanager
+
+    from src.core.hostradio import service
+
+    radio = ctx.services["hostradio"]
+    select = service._select
+    lock, acquired = radio._lock, Event()
+
+    @contextmanager
+    def contended():
+        radio._lock = lock
+        stall.entered.set()
+        with lock:
+            yield
+
+    def hold_lock():
+        with lock:
+            acquired.set()
+            assert stall.release.wait(30)
+
+    holder = Thread(target=hold_lock)
+
+    def busy(*args):
+        monkeypatch.setattr(service, "_select", select)
+        holder.start()
+        assert acquired.wait(5)
+        monkeypatch.setattr(radio, "_lock", contended())
+        return select(*args)
+
+    monkeypatch.setattr(service, "_select", busy)
+    answer = stall.press_during(ctx, radio, lambda: radio.start("survey", {}, stopped=ctx.admit()),
+                                named=False)
+    holder.join(5)
+    assert answer == {"ok": False, "reason": (
+        "STOP ALL was pressed before this radio scan could start. "
+        "It was not started and sent nothing.")}
+    assert radio._options is None
