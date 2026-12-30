@@ -388,6 +388,19 @@ def test_a_drive_plan_has_the_image_its_pin_and_the_whole_drive(job):
     assert plan.write == WriteDrive(File("drive image"), DRIVE, job.read_back)
 
 
+@pytest.mark.parametrize("kind", [lambda **given: SystemImage("tails", **given), TailsImage],
+                         ids=["a system image", "Tails"])
+def test_an_image_is_held_to_the_sha256_that_was_asked_for(kind):
+    for pin in (None, SHA):
+        plan = _image(kind(sha256=SHA), file=Build("tails.img", pin=pin))
+        assert plan.files[0].expect.sha256 == SHA
+    for consent in ((), (Confirm.ERASES_DRIVE,)):
+        answer = _image(kind(sha256="b" * 64), consent=consent, file=Build("tails.img", pin=SHA))
+        assert (answer.why, answer.ask) == ("another file", None) and not _work_in(answer)
+        assert answer.reason == (
+            "Nothing was written. The SHA-256 you gave is not the one that tails.img is known by.")
+
+
 @pytest.mark.parametrize("job, facts, reason, why", [
     (PiImage("marauder", "one.img"), {"release": ONE},
      "No SD card image here goes by marauder.", "no firmware"),

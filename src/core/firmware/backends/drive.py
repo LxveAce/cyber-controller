@@ -22,11 +22,15 @@ def plan_flash(asked: Asked) -> Refused:
     return Refused(f"Nothing was written. {SD_CARD}", "sd card")
 
 
-def plan_image(asked: Asked) -> Planned:
+def plan_image(asked: Asked) -> Planned | Refused:
     """The write of one image to the whole drive."""
     build = asked.build
     if build is None:
         return Planned((), None)
-    image = FileRef("drive image", Expect("drive image", sha256=build.pin), build.name, build.url,
-                    size=build.size, digest=build.digest)
+    given = getattr(asked.job, "sha256", None)
+    if given and build.pin and given != build.pin:
+        return Refused("Nothing was written. The SHA-256 you gave is not the one that "
+                       f"{build.name} is known by.", "another file")
+    image = FileRef("drive image", Expect("drive image", sha256=build.pin or given), build.name,
+                    build.url, size=build.size, digest=build.digest)
     return Planned((image,), WriteDrive(File(image.role)))
