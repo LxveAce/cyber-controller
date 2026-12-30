@@ -1285,17 +1285,21 @@ def _the_member_ending_in(zip_path: str, archive: str, ending: str) -> str:
 def _the_member_named(zip_path: str, archive: str, member: str) -> str:
     """The one member of the archive at *zip_path* that *member* names, as the archive writes it.
     A name with no folder finds its file in any folder, and a name with one only that file. Two
-    files of one last part are refused, whichever was asked for: both are kept under one name."""
+    files of one last part are refused, whichever was asked for: both are kept under one name.
+    So are two that differ in the case of letters, on every system: it is the volume of the
+    store that takes them for one file, and no system says whether it does."""
     import zipfile
 
     want = os.path.basename(member)
     with zipfile.ZipFile(zip_path) as z:
         names = z.namelist()
-    found = [name for name in names if want and os.path.basename(name) == want]
-    if len(found) > 1:
-        raise downloads.Refused(f"Nothing was written. {archive} holds {len(found)} files named "
+    alike = [name for name in names
+             if want and os.path.basename(name).casefold() == want.casefold()]
+    if len(alike) > 1:
+        raise downloads.Refused(f"Nothing was written. {archive} holds {len(alike)} files named "
                                 f"{want}, and the app takes one.")
-    if not found or member not in (want, found[0]):
+    found = [name for name in alike if member in (name, os.path.basename(name))]
+    if not found:
         raise NotInTheArchive(f"zip {archive!r} has no member named {member!r} "
                               f"(has: {', '.join(names[:8])})")
     return found[0]

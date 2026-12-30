@@ -64,6 +64,21 @@ def test_the_file_of_another_folder_is_not_handed(monkeypatch):
     assert kept() == []
 
 
+@pytest.mark.parametrize("member", ["Boot.bin", "boot.bin"])
+def test_two_names_that_differ_in_the_case_of_letters_are_refused(monkeypatch, member):
+    serve_archive(monkeypatch, "fw.zip", {"Boot.bin": b"UPPER", "boot.bin": b"LOWER"})
+    with pytest.raises(downloads.Refused, match=f"fw.zip holds 2 files named {member}"):
+        taken_out("fw.zip", member)
+    assert not [name for name in os.listdir(downloads.folder()) if name.startswith("fw_")]
+
+
+def test_a_name_in_other_letters_is_not_the_file_asked_for(monkeypatch):
+    serve_archive(monkeypatch, "fw.zip", {"Boot.bin": b"UPPER"})
+    with pytest.raises(flash_core.NotInTheArchive, match="has no member named 'boot.bin'"):
+        taken_out("fw.zip", "boot.bin")
+    assert kept() == []
+
+
 def test_a_file_kept_before_is_not_handed_for_the_one_of_another_folder(monkeypatch):
     serve_archive(monkeypatch, "fw.zip", {"esp32/bootloader.bin": b"FOR THE ESP32"})
     assert Path(taken_out("fw.zip", "esp32/bootloader.bin")).read_bytes() == b"FOR THE ESP32"
