@@ -161,27 +161,12 @@ def _icacls_program() -> str:
 
 
 def _run_icacls(path: Path, grant_spec: str) -> bool:
-    sid = _current_user_sid()
-    if not sid:
-        # Fail SAFE: never fall back to a spoofable account name. Leave the inherited ACL rather
-        # than risk granting a wrong user.
-        raise AclNotApplied("the current user's SID could not be resolved")
-    cmd = [
-        _icacls_program(), str(path),
-        "/inheritance:r",
-        "/grant:r", f"*{sid}:{grant_spec}",
-        "/grant:r", f"{_SYSTEM_SID}:{grant_spec}",
-    ]
     try:
-        proc = subprocess.run(
-            cmd, capture_output=True, text=True,
-            timeout=_ICACLS_TIMEOUT, creationflags=_NO_WINDOW,
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise AclNotApplied("icacls could not be run", exc) from exc
-    if proc.returncode != 0:
-        raise AclNotApplied("icacls refused to change the permissions",
-                            f"exit {proc.returncode}: {(proc.stderr or '').strip()}")
+        owner_sid = _token_user_sid_ctypes()
+    except OSError as exc:
+        raise AclNotApplied("the current user's SID could not be resolved", exc) from exc
+    if not owner_sid:
+        raise AclNotApplied("the current user's SID could not be resolved")
     try:
         import ctypes
         from ctypes import wintypes
@@ -198,9 +183,6 @@ def _run_icacls(path: Path, grant_spec: str) -> bool:
         kernel32.LocalFree.argtypes = [ctypes.c_void_p]
         kernel32.LocalFree.restype = ctypes.c_void_p
 
-        owner_sid = _token_user_sid_ctypes()
-        if not owner_sid:
-            raise OSError("current token SID could not be resolved")
         flags = "OICI" if grant_spec.startswith("(OI)(CI)") else ""
         descriptor = ctypes.c_void_p()
         sddl = f"D:P(A;{flags};FA;;;{owner_sid})(A;{flags};FA;;;SY)"
@@ -213,6 +195,25 @@ def _run_icacls(path: Path, grant_spec: str) -> bool:
             kernel32.LocalFree(descriptor)
     except OSError as exc:
         raise AclNotApplied("the explicit ACL could not be replaced", exc) from exc
+
+    # SetFileSecurityW does not propagate a folder's ACL. Run icacls last so existing
+    # files inherit the replacement grants without the old ones.
+    cmd = [
+        _icacls_program(), str(path),
+        "/inheritance:r",
+        "/grant:r", f"*{owner_sid}:{grant_spec}",
+        "/grant:r", f"{_SYSTEM_SID}:{grant_spec}",
+    ]
+    try:
+        proc = subprocess.run(
+            cmd, capture_output=True, text=True,
+            timeout=_ICACLS_TIMEOUT, creationflags=_NO_WINDOW,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise AclNotApplied("icacls could not be run", exc) from exc
+    if proc.returncode != 0:
+        raise AclNotApplied("icacls refused to change the permissions",
+                            f"exit {proc.returncode}: {(proc.stderr or '').strip()}")
     return True
 
 
