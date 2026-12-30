@@ -467,6 +467,15 @@ def test_a_receiver_checked_again_after_a_change_is_refused_after_stop_all():
             assert (late.status, late.reason) == (409, sentence("receiver check"))
             assert not desk.devices.called, "The receivers were looked for before the refusal"
             assert bench.send(changes.COMMAND, receiver="").state == "done"
+
+        def press_while_looking():
+            press(desk.client.application.extensions["cc_field"])
+            return desk.devices.return_value
+
+        desk.devices.side_effect = press_while_looking
+        late = bench.send(changes.COMMAND, receiver=first)
+        desk.devices.side_effect = None
+        assert (late.status, late.reason) == (409, sentence("receiver check"))
         assert not desk.capture.called and not desk.owner.leases()
         assert bench.send(changes.COMMAND, receiver=first).state == "done"
         desk.capture.assert_called_once()
@@ -526,6 +535,15 @@ def test_a_press_finds_the_recording_it_came_after(tmp_path, monkeypatch, comman
         attach = held.attach
         # The session asks when its checks begin, and again as it takes the writer.
         pressed = Press(lambda: held.writer is not None, asks=2)
+        beginning = stop_gate.beginning
+
+        @contextmanager
+        def looked_at_once_let_go(stopped):
+            with beginning(stopped) as late:
+                yield late
+            pressed.thread.join(WAIT)
+
+        monkeypatch.setattr(stop_gate, "beginning", looked_at_once_let_go)
         with patch.object(held, "attach",
                           lambda writer, stream, stopped: attach(writer, stream, stopped=pressed)):
             begun = confirmed(desk.send, command, request)
