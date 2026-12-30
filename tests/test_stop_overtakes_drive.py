@@ -12,7 +12,15 @@ from unittest.mock import Mock
 import pytest
 
 from src.core import safety
-from src.core.drive.service import CUT_SHORT, OVERTAKEN, DriveService, StartKept, StartUncertain
+from src.core.drive.recorder import DriveRecorder
+from src.core.drive.service import (
+    CUT_SHORT,
+    OVERTAKEN,
+    DriveService,
+    StartKept,
+    StartStopped,
+    StartUncertain,
+)
 from tests.test_drive_service import field  # noqa: F401
 from tests.test_stop_all_app_work import settle
 from tests.test_stop_before_the_body import Sender
@@ -306,20 +314,85 @@ def test_a_drive_that_was_cut_short_starts_when_it_is_asked_for_again(place):
     assert place.drive.running()
 
 
+def pressed_inside(rig, monkeypatch, owner, name, *, told):
+    """Send the start and press STOP ALL as *owner.name* comes to its end. Unless *told*, the
+    thread that tells the Drive to stop gets there only after the start has answered."""
+    begin, cancel, answered, receipts = getattr(owner, name), rig.drive.cancel_all, Event(), []
+
+    def pressing(*args):
+        said = begin(*args)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            receipts.append(pool.submit(rig.press).result(timeout=WAIT))
+        if told:
+            assert rig.drive._starting.wait(WAIT)
+        return said
+
+    def late():
+        assert answered.wait(WAIT)
+        cancel()
+
+    asks = rig.asks(rig)
+    monkeypatch.setattr(owner, name, pressing)
+    if not told:
+        monkeypatch.setattr(rig.drive, "cancel_all", late)
+    try:
+        answer = rig.post(asks)
+    finally:
+        answered.set()
+    receipt, = receipts
+    return receipt["field_stopped"], answer
+
+
+@pytest.mark.parametrize("told", [True, False], ids=["told", "told late"])
+@named(older_start, drive_page, inventory)
+def test_a_stop_all_while_the_new_recording_is_saved_refuses_the_start(place, told, monkeypatch):
+    stopped, answer = pressed_inside(place, monkeypatch, DriveRecorder, "publish", told=told)
+
+    assert "drive" in stopped
+    assert answer.json.get("error") == StartKept.said
+    assert answer.status_code == (400 if place.asks is older_start else 409)
+    kept, = set(place.folders()) - set(place.before)
+    place.assert_nothing_runs()
+    assert place.store.load(kept).state == "stopped"
+
+
+@named(*EVERY)
+def test_a_start_that_stop_all_overtook_is_refused_before_the_drive_was_told(place, monkeypatch):
+    stopped, answer = pressed_inside(place, monkeypatch, place.watch, "start", told=False)
+
+    # Receivers sets its Drive up apart from the one that STOP ALL asks.
+    assert ("drive" in stopped) is (place.asks is not receiver)
+    assert (answer.status_code, answer.json.get("error")) == (409, CUT_SHORT)
+    assert place.folders() == place.before
+    place.assert_nothing_runs()
+
+
 # The Drive service by itself.
 
+def pressed_after_the_ask(field):  # noqa: F811
+    """A press that lands right after the ask, and is through before the last input starts."""
+    press, watch = Press(field.drive.running), field.services["alert_watch"]
+    begin = watch.start
+    watch.start = lambda *args: press.thread.join(WAIT) or begin(*args)
+    return press
+
+
 def test_a_press_right_after_the_ask_finds_the_drive_it_came_after(field):  # noqa: F811
-    press = Press(field.drive.running)
-    field.drive.start({"sources": ["boards"]}, stopped=press)
+    press = pressed_after_the_ask(field)
+    with pytest.raises(StartStopped, match="while this Drive was starting"):
+        field.drive.start({"sources": ["boards"]}, stopped=press)
     assert press.found_it_begun()
+    assert not field.drive.running()
 
 
 def test_a_press_right_after_the_ask_finds_the_drive_that_resumes(field):  # noqa: F811
     record = field.drive.start({"sources": ["boards"]}).id
     field.drive.stop(record, keep=True)
-    press = Press(field.drive.running)
-    field.drive.resume(record, stopped=press)
+    press = pressed_after_the_ask(field)
+    with pytest.raises(StartStopped, match="while this Drive was starting"):
+        field.drive.resume(record, stopped=press)
     assert press.found_it_begun()
+    assert not field.drive.running()
 
 
 def test_a_drive_that_goes_from_starting_to_recording_as_it_is_asked_is_running(field):  # noqa: F811
