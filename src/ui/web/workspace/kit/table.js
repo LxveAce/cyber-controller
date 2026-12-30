@@ -167,9 +167,13 @@
         if (url) win.setTimeout(() => win.URL.revokeObjectURL(url), 1000);
       }
     };
+    const copyLabel = size => "Copy picked (" + number.format(size) + ")";
     function updateCopy() {
-      copy.hidden = !picked.size;
-      copy.textContent = "Copy picked (" + number.format(picked.size) + ")";
+      // Wrapping the controls between taps can put another row under the pointer.
+      copy.hidden = !picking || !data.rows.length;
+      copy.style.visibility = picked.size ? "" : "hidden";
+      copy.dataset.reserve = copyLabel(data.rows.length);
+      copy.textContent = copyLabel(picked.size);
     }
     function toggle(tr) {
       if (!picked.delete(tr.key)) picked.add(tr.key);
@@ -194,12 +198,19 @@
           tr.focus({preventScroll: true});
           toggle(tr);
         };
-        mark.ondblclick = e => e.stopPropagation();
         tr.cells[fields.indexOf(firstField)].prepend(mark);
       }
       tr.mark.setAttribute("aria-label", "Pick row " + (index + 1));
       tr.mark.checked = picked.has(tr.key);
     }
+    let startedOnMark = false;
+    body.addEventListener("click", event => {
+      if (event.detail === 1) startedOnMark = event.target.matches(".ct-pick");
+    }, true);
+    body.addEventListener("dblclick", event => {
+      if (startedOnMark || event.target.matches(".ct-pick")) event.stopPropagation();
+      startedOnMark = false;
+    }, true);
     pick.onclick = () => {
       picking = !picking;
       pick.setAttribute("aria-pressed", String(picking));

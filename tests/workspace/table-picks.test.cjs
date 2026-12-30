@@ -137,6 +137,67 @@ test("picking table rows", async t => {
       [["open", "0"], ["open", "1"], ["open", "0"], ["stop", "one"]]);
   }, {realClock: true, width: 900});
 
+  for (const [width, density] of [[320, "compact"], [640, "touch"]]) {
+    for (const input of ["mouse", "touch"]) {
+      await check(input + " double press keeps the same checkbox at " + width, async page => {
+        await page.evaluate(density => {
+          host.dataset.density = density;
+          const rows = [item(0), item(1), item(2)];
+          rows[1].open.label = "Open this item ".repeat(24);
+          draw(rows);
+          window.hits = [];
+          host.querySelector("tbody").addEventListener("click", event => {
+            hits.push([event.target.tagName, event.target.closest("tr").dataset.path]);
+          });
+        }, density);
+        await toggle(page).click();
+        assert.equal(await copyButton(page).count(), 0);
+        const rect = await mark(page, 1).boundingBox();
+        const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
+        if (input === "mouse") await page.mouse.dblclick(x, y);
+        else {
+          await page.touchscreen.tap(x, y);
+          await page.touchscreen.tap(x, y);
+        }
+        assert.deepEqual(await page.evaluate(() => ({sent, hits})), {
+          sent: [], hits: [["INPUT", "read.1"], ["INPUT", "read.1"]]
+        });
+        assert.equal(await page.locator("tbody :checked").count(), 0);
+      }, {realClock: true, width, height: 1200});
+    }
+  }
+
+  await check("a double press that starts on a checkbox and ends on text cannot open a row", async page => {
+    await toggle(page).click();
+    const box = mark(page, 1);
+    await box.evaluate(el => {
+      el.addEventListener("click", () => { el.style.pointerEvents = "none"; }, {once: true});
+      host.addEventListener("dblclick", event => { window.lastTarget = event.target.tagName; }, true);
+    });
+    await box.dblclick();
+    assert.equal(await page.evaluate(() => lastTarget), "TD");
+    assert.deepEqual(await page.evaluate(() => sent), []);
+    await row(page, 1).locator("td").first().dblclick({position: {x: 40, y: 10}});
+    assert.deepEqual(await page.evaluate(() => sent), [{id: "open", request: {key: "1"}}]);
+  }, {width: 900});
+
+  await check("short rows stay put on the first and tenth pick", async page => {
+    await page.evaluate(() => draw(Array.from({length: 10}, (_, i) => item(i))));
+    await toggle(page).click();
+    const rect = await mark(page, 1).boundingBox();
+    const point = [rect.x + rect.width / 2, rect.y + rect.height / 2];
+    await page.touchscreen.tap(...point);
+    assert.deepEqual(await mark(page, 1).boundingBox(), rect);
+    await page.touchscreen.tap(...point);
+    assert.equal(await page.locator("tbody :checked").count(), 0);
+    for (let i = 0; i < 9; i++) await mark(page, i).click();
+    const before = await copyButton(page).boundingBox();
+    await mark(page, 9).click();
+    assert.equal(await copyButton(page).innerText(), "Copy picked (10)");
+    assert.deepEqual(await copyButton(page).boundingBox(), before);
+    assert.deepEqual(await page.evaluate(() => sent), []);
+  }, {realClock: true, width: 320});
+
   await check("clipboard promises, text selection and the original single row copy", async page => {
     assert.equal(await toggle(page).count(), 1);
     await toggle(page).click();

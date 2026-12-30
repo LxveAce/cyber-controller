@@ -54,6 +54,12 @@
 }
 #workspace .cc-table .ws-run { display: flex; gap: 6px; }
 #workspace .cc-table .ct-line button { height: auto; min-height: var(--control); padding: 0 8px; }
+#workspace .cc-table .ct-line button[data-reserve]::before {
+  content: attr(data-reserve);
+  display: block;
+  height: 0;
+  visibility: hidden;
+}
 #workspace .cc-table .ws-run > span:first-child {
   min-width: 0;
   overflow: hidden;
