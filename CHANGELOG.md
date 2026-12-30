@@ -80,6 +80,9 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - Identify a CYD display in Firmware > Jobs or follow the link from Files. Detection overwrites the board's firmware. Install working firmware again separately.
 - In Capture > Listen, choose whether to keep the receiver running when you leave. Recording turns this on automatically. Return to finish the same take or stop the receiver, and see when the receiver is free even if the WAV is still saving.
 - In Settings > Help, search the guides, terms, workspace credits and licence without an internet connection. Open About and licence to see the running version and the full licence text.
+- In Reports > History, watch live events, filter past activity, check a log's chain, export a redacted copy and manage logs after a confirmation.
+- In Reports > Incidents, open an incident log from this computer, filter it by line, and save the whole report, the matching rows or selected case references.
+- In Scan > Sensing, see the room readings, rejected samples and RuView measurements together, and manage profiles, calibration, recordings and local history.
 
 ### Changed
 
@@ -272,6 +275,9 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - Resuming a drive after deleting or quarantining one of its parts no longer reuses that part's number, so Undo can still put a quarantined part back. Each new part is checked against its saved file, and only its own observations are offered for upload. Parts removed before this version are not covered.
 - WiGLE and WDG Wars CSV and aircraft uploads now distinguish acceptance from uncertain delivery. Check your uploads before confirming another copy. Redirects are refused. Direct WiGLE uploads leave no receipt. Older builds drop unconfirmed rows and warn of incomplete history.
 - On Ghost ESP boards, `karma stop`, `blespam -s` and `dhcpstarve stop` are sent without a confirmation question. `tplinktest off` is no longer sent after STOP ALL and no longer cancels other lines waiting for that board.
+- A deeply nested line in an incident log counts as one bad line instead of failing the whole file.
+- Pi, OS and Tails downloads check the address that is actually requested, so a redirect cannot pass the host check and connect somewhere else. Pi image listings check each redirect too.
+- A LxveOS arm line with an unexpected answer field no longer raises an error or fills the log, and does not change whether the board shows as armed.
 
 ### Removed
 
