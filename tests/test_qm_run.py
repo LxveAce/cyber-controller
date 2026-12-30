@@ -333,7 +333,7 @@ def test_a_board_that_was_never_sent_a_start_is_idle_after_the_stop():
     stopped = run.stop()
     assert "STOP" not in [call[1] for call in links.calls]
     assert stopped["nodes"][ident]["run_state"] == "idle"
-    assert stopped["confirmed"] == stopped["unconfirmed"] == []
+    assert stopped["confirmed"] == stopped["unstopped"] == []
 
 
 def test_a_board_behind_a_hub_that_took_a_plan_is_never_called_stopped():
@@ -343,7 +343,7 @@ def test_a_board_behind_a_hub_that_took_a_plan_is_never_called_stopped():
     run = ScannerRun(links, Registry([node(ident)]), None)
     run.start(None, {})
     stopped = run.stop()
-    assert stopped["unconfirmed"] == [ident] and stopped["nodes"][ident]["run_state"] == "unsent"
+    assert stopped["unstopped"] == [ident] and stopped["nodes"][ident]["run_state"] == "unsent"
 
 
 def test_a_board_that_refused_its_only_plan_is_sent_no_stop():
@@ -382,3 +382,18 @@ def test_a_board_whose_stop_is_unconfirmed_is_not_called_idle_by_the_next_run():
     links.answers[ident, "PLAN"] = Ticket("err", "busy")
     assert run.start(None, {})["nodes"][ident]["run_state"] == "unanswered"
     run.stop()
+
+
+def test_a_run_says_which_boards_have_not_confirmed_a_stop_since_their_start():
+    ident = "001122334455"
+    links = Links({(ident, "STOP"): Ticket("unanswered")})
+    registry = Registry([node(ident)])
+    run = ScannerRun(links, registry, None)
+    assert run.status()["unstopped"] == []
+    assert run.start(None, {})["unstopped"] == [ident]
+    run.stop()
+    # A board can leave the list and still scan.
+    registry.nodes.clear()
+    assert run.status()["unstopped"] == [ident]
+    links.answers.clear()
+    assert run.stop()["unstopped"] == run.status()["unstopped"] == []

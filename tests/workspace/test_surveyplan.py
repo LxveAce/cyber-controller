@@ -8,6 +8,7 @@ import pytest
 
 from src.core import safety
 from src.core.qmnode import planner, run
+from src.models.device import Device
 from src.ui.web.workspace.handlers import survey_plan
 from tests.test_qm_link import BOARD, CHILD, command_line, identity, marked
 from tests.test_stop_all_app_work import settle
@@ -292,7 +293,9 @@ def test_a_board_that_does_not_answer_stop_is_named(rig):  # noqa: F811
     assert result.state == "done" and result.result == {
         "says": "Survey stopped. No board confirmed.",
         "unconfirmed": ["No answer from North. It may still be scanning. Stop it by USB on Scanner nodes."]}
-    assert page.send("survey.state").result["boards"][0]["state"] == "No answer"
+    state = page.send("survey.state").result
+    assert state["boards"][0]["state"] == "No answer"
+    assert state["says"] == "Idle. No confirmed stop from North. Stop run asks again."
 
 
 def test_a_board_that_refuses_its_plan_says_why(rig):  # noqa: F811
@@ -368,8 +371,40 @@ def test_a_board_that_left_the_list_while_it_scanned_is_told_of(rig):  # noqa: F
     rig.conns["COM7"].disconnect()
     rig.links.pump()
     assert BOARD not in [node.id for node in rig.nodes.snapshot()]
-    assert page.send("survey.stop").result["unconfirmed"] == [
-        f"No answer from {BOARD}. It may still be scanning. Stop it by USB on Scanner nodes."]
+    # Each stop asks it again, and the page keeps its row until it answers.
+    for count in (1, 2):
+        with patch.object(rig.links, "send", wraps=rig.links.send) as asked:
+            assert page.send("survey.stop").result["unconfirmed"] == [
+                f"No answer from {BOARD}. It may still be scanning. Stop it by USB on Scanner nodes."]
+        assert [call.args[:2] for call in asked.call_args_list] == [(BOARD, "STOP")]
+        state = page.send("survey.state").result
+        assert state["says"] == f"Idle. No confirmed stop from {BOARD}. Stop run asks again."
+        assert state["boards"] == [dict(id=BOARD, board=BOARD, route="—", channels="—", plan="—",
+                                        state="No answer")]
+    rig.dm.add_device(Device(port="COM7", vid="303A", pid="1001"))
+    assert rig.links.open_port("COM7", "scanners")["ok"]
+    assert page.send("survey.stop").result == {
+        "says": "Survey stopped. 1 board confirmed.", "unconfirmed": []}
+    assert page.send("survey.state").result["says"] == "Idle."
+
+
+def test_a_later_survey_still_shows_a_board_whose_stop_is_unconfirmed(rig):  # noqa: F811
+    board = north(rig)
+    page = desk(rig)
+    page.send("survey.start", **US)
+    silent_to(board, "STOP")
+    page.send("survey.stop")
+    rig.nodes.save(BOARD, name="North", ble=False, led=None)
+    page.send("survey.start", **BLUETOOTH)
+    state = page.send("survey.state").result
+    assert state["says"] == ("Running. 0 of 0 boards sweeping. "
+                             "No confirmed stop from North. Stop run asks again.")
+    assert state["boards"][0]["state"] == "No answer"
+    page.send("survey.stop")
+    # The page's own stop leaves another's run alone, so it is not offered for the board then.
+    assert rig.field.service("scanners").start("drive", BLUETOOTH)["ok"]
+    assert page.send("survey.state").result["says"] == (
+        f"{run.OWNED_ELSEWHERE} No confirmed stop from North.")
 
 
 def test_a_second_stop_asks_a_silent_board_again(rig):  # noqa: F811

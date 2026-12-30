@@ -154,9 +154,12 @@ def state(call, request: Empty) -> Reply[State]:
     links = _service(call, "qm_links")
     run = _service(call, "scanners")
     said = run.status()
-    boards = []
+    # The boards of an earlier run, or one that left the list, that have not confirmed a stop.
+    left = [key for key in said["unstopped"] if not said["running"] or key not in said["nodes"]]
+    names, boards = {}, []
     for node in _service(call, "node_registry").snapshot():
-        row = said["nodes"].get(node.id)
+        names[node.id] = node.name
+        row = said["nodes"].get(node.id) or ({"run_state": "unanswered"} if node.id in left else None)
         if not node.saved and row is None:
             continue
         health = node.health
@@ -168,14 +171,19 @@ def state(call, request: Empty) -> Reply[State]:
             doing += f". {RADIO_ONLY}"
         boards.append(BoardState(node.id, node.name, _route(links, node.id),
                                  _channels(run.channels(node.id)), words, doing))
-    if not said["running"]:
-        return Reply(State("Idle.", None, boards))
+    boards += [BoardState(key, key, _route(links, key), "—", "—", STATES["unanswered"])
+               for key in left if key not in names]
     owned = said["session_id"] is not None
+    owed = f" No confirmed stop from {', '.join(names.get(key, key) for key in left)}." if left else ""
+    if left and not owned:
+        owed += " Stop run asks again."
+    if not said["running"]:
+        return Reply(State("Idle." + owed, None, boards))
     sweeping = sum(row["run_state"] == "run" for row in said["nodes"].values())
     says = OWNED_ELSEWHERE if owned else (
         f"Running. {sweeping} of {len(said['nodes'])} boards sweeping.")
     end = stop.offer(blocked=OWNED_ELSEWHERE if owned else "") if call.access.role == "operator" else None
-    return Reply(State(says, end, boards), again=2)
+    return Reply(State(says + owed, end, boards), again=2)
 
 
 @plan.query("survey.preview", label="Preview", load="edit", context=DOC,
@@ -241,13 +249,13 @@ def stop(call, request: Empty) -> Stopped:
     if busy == OWNED_ELSEWHERE:
         raise Refused("conflict", busy)
     # A board that did not confirm the last stop is asked again.
-    if not busy and all(row["run_state"] == "idle" for row in run.status()["nodes"].values()):
+    if not busy and not run.status()["unstopped"]:
         return Stopped("No survey was running.", [])
     said = run.stop()
     links = _service(call, "qm_links")
     names = {node.id: node.name for node in _service(call, "node_registry").snapshot()}
     confirmed, unconfirmed = len(said["confirmed"]), []
-    for key in said["unconfirmed"]:
+    for key in said["unstopped"]:
         # A board can leave the list while it scans.
         name = names.get(key, key)
         heard = (f"Stop cannot reach {name} through its hub." if _radio_only(links, key)

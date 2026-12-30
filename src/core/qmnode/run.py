@@ -193,7 +193,7 @@ class ScannerRun:
         self._wake.set()
         with self._lock:
             if not self._running and not self._unstopped:
-                return {"ok": True, "confirmed": [], "unconfirmed": [], **self.status()}
+                return {"ok": True, "confirmed": [], **self.status()}
             self._halt.set()
             self._wake.set()
             worker = self._worker
@@ -219,13 +219,15 @@ class ScannerRun:
             self._running = False
             self._worker = None
             self._session_id = None
-            return {"ok": True, "confirmed": confirmed, "unconfirmed": sorted(self._unstopped),
-                    **self.status()}
+            return {"ok": True, "confirmed": confirmed, **self.status()}
 
     def status(self) -> dict:
+        """`unstopped` names every board that may be scanning, since an earlier run too, and
+        whether or not it is still on the list of boards."""
         with self._lock:
             health = {node.id: node.health for node in self._registry.snapshot()}
             return {"running": self._running, "session_id": self._session_id,
+                    "unstopped": sorted(self._unstopped),
                     "nodes": {key: {"version": health[key].plan_version,
                                     "plan_state": health[key].plan_state, **value}
                               for key, value in self._states.items() if key in health}}

@@ -614,7 +614,7 @@ def test_a_refused_node_that_takes_a_later_plan_runs(ctx, recon):
     reaches(recon, f"node:{OTHER_NODE}", "running")
 
 
-def test_a_node_that_does_not_confirm_is_asked_by_its_health(ctx, recon):
+def test_a_node_that_does_not_confirm_is_asked_again(ctx, recon):
     from tests.test_qm_run import Ticket
     ctx.links.answers[NODE, "STOP"] = Ticket("unanswered")
     ctx.nodes(NODE)
@@ -622,10 +622,13 @@ def test_a_node_that_does_not_confirm_is_asked_by_its_health(ctx, recon):
     reaches(recon, f"node:{NODE}", "running")
     first, = recon.stop()["inputs"]
     assert first["state"] == "unconfirmed"
-    # Its health still reads idle from its HELLO, and its link is there.
+    # Its health still reads idle from its HELLO, which says nothing of this stop.
     second, = recon.stop()["inputs"]
-    assert second["state"] == "released"
-    assert [call[1] for call in ctx.links.calls].count("STOP") == 2
+    assert second["state"] == "unconfirmed"
+    ctx.links.answers.clear()
+    third, = recon.stop()["inputs"]
+    assert third["state"] == "released"
+    assert [call[1] for call in ctx.links.calls].count("STOP") == 3
 
 
 def test_a_second_stop_of_a_survey_leaves_a_later_scan_alone(ctx, recon):
@@ -862,3 +865,62 @@ def test_a_node_that_ran_and_refused_a_later_plan_is_stopped(ctx, recon, answer,
     recon.stop()
     assert ctx.links.calls[-1][:2] == (NODE, "STOP")
     assert held(recon)[f"node:{NODE}"]["state"] == state
+
+
+def leaves(ctx):
+    """The node is taken off the list, and its cable is pulled."""
+    registry = ctx.services["node_registry"]
+    registry.remove(NODE)
+    registry.disconnect("COM1")
+    ctx.links.unplugged.add(NODE)
+    assert NODE not in [node.id for node in registry.snapshot()]
+
+
+@pytest.mark.parametrize("gone", [False, True], ids=["listed", "gone"])
+def test_a_node_that_answered_neither_start_nor_stop_is_never_called_released(ctx, recon, gone):
+    from tests.test_qm_run import Ticket
+    ctx.links.answers.update({(NODE, "START"): Ticket("unanswered"), (NODE, "STOP"): Ticket("unanswered")})
+    ctx.nodes(NODE)
+    assert recon.start(Plan(nodes=(NODE,), scan={"country": "US"}))["ok"]
+    if gone:
+        leaves(ctx)
+    for _ in range(2):
+        row, = recon.stop()["inputs"]
+        assert row["state"] == "unconfirmed"
+    ctx.links.answers.clear()
+    row, = recon.stop()["inputs"]
+    assert row["state"] == "released"
+
+
+def test_a_node_that_another_scan_started_since_is_not_called_released(ctx, recon):
+    from tests.test_qm_run import Ticket
+    ctx.links.answers[NODE, "STOP"] = Ticket("unanswered")
+    ctx.nodes(NODE)
+    recon.start(Plan(nodes=(NODE,), scan={"country": "US"}))
+    reaches(recon, f"node:{NODE}", "running")
+    recon.stop()
+    assert ctx.services["scanners"].start(None, {"country": "US"})["ok"]
+    row, = recon.stop()["inputs"]
+    assert row["state"] == "unconfirmed"
+
+
+def test_a_refused_start_whose_stop_is_not_answered_keeps_its_survey(ctx, recon):
+    from tests.test_qm_run import Ticket
+    ctx.links.answers.update({(NODE, "START"): Ticket("err", "busy"), (NODE, "STOP"): Ticket("unanswered")})
+    ctx.nodes(NODE)
+    said = recon.start(Plan(nodes=(NODE,), scan={"country": "US"}))
+    words = "The node refused its start. The node did not answer the stop."
+    assert (said["ok"], said["reason"]) == (False, words)
+    row = held(recon)[f"node:{NODE}"]
+    assert (row["state"], row["reason"]) == ("unconfirmed", words)
+    ctx.links.answers.clear()
+    row, = recon.stop()["inputs"]
+    assert row["state"] == "released"
+
+
+def test_a_survey_refused_because_another_scan_runs_says_nothing_of_its_boards(ctx, recon):
+    ctx.nodes(NODE)
+    assert ctx.services["scanners"].start(None, {"country": "US"})["ok"]
+    said = recon.start(Plan(nodes=(NODE,), scan={"country": "US"}))
+    assert said["reason"] == "Another scan uses the scanner nodes."
+    assert ctx.services["scanners"].running() and recon.state()["id"] == ""

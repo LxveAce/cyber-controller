@@ -18,6 +18,7 @@ from src.core.field.alert import INPUT_KEYED, Alert
 from src.core.field.files import BoundedTable, LiveRing
 from src.core.field.geo import freshness
 from src.core.hostradio.service import radio_control
+from src.core.qmnode.run import STOPPED_STARTING
 from src.protocols.dragon_detector import NAME as DETECTOR
 from src.protocols.dragon_detector import DragonDetectorProtocol
 from src.protocols.quartermaster_node import NAME as NODE
@@ -345,6 +346,8 @@ class _Nodes(_Source):
         result = run.start(self.id, self.request, stopped=stopped)
         if result.get("ok") is False:
             reason = result.get("reason") or "The scanner nodes did not start."
+            # Any other refusal sent nothing, so there is nothing here to stop.
+            self.begun = reason == STOPPED_STARTING
             if reason == "Already running":
                 reason = "Another scan uses the scanner nodes."
             return _all(self.inputs, "refused", reason)
@@ -388,31 +391,23 @@ class _Nodes(_Source):
 
     def stop(self):
         run = self.ctx.service("scanners")
-        status = run.status()
-        if status.get("session_id") == self.id:
-            status = run.stop()
-        elif status.get("session_id") is not None:
-            return self.again()
-
-        def idle(entry):
-            node = status["nodes"].get(entry.key)
-            # A node that left the registry has no state to read.
-            return node["run_state"] == "idle" if node else entry.since is None
-
-        return {entry: _Look("released") if idle(entry)
-                else _Look("unconfirmed", "The node did not answer the stop.") for entry in self.inputs}
+        if run.status()["session_id"] == self.id:
+            run.stop()
+        return self._released(run)
 
     def again(self):
         run = self.ctx.service("scanners")
         # A run that began since is another's.
         if not run.running():
             run.stop()
-        # The node's own health answers, so one that said it is idle in a later report counts.
-        linked = self._linked()
-        return {entry: _Look("released") if entry.key in linked
-                and linked[entry.key].health.run_state == "idle"
-                else _Look("unconfirmed", "The node has not said that it is idle.")
-                for entry in self.inputs}
+        return self._released(run)
+
+    def _released(self, run):
+        # Only the node's answer to a stop counts. Its health can be older than its start, and a
+        # node that left the registry has none.
+        unstopped = run.status()["unstopped"]
+        return {entry: _Look("unconfirmed", "The node did not answer the stop.")
+                if entry.key in unstopped else _Look("released") for entry in self.inputs}
 
 
 def _all(inputs, state, reason=""):
@@ -755,10 +750,12 @@ class ReconMode:
                 survey.state = "ended"
                 survey.forget_addresses()
                 if (survey.started is None and not survey.halt.is_set()
-                        and all(entry.state == "refused" for entry in survey.inputs)):
+                        and all(entry.state in ("refused", "unconfirmed") for entry in survey.inputs)):
                     self._refused = {"id": survey.id, "at": ended, "inputs": [
                         {"input": entry.name, "reason": entry.reason} for entry in survey.inputs]}
-                    self._survey = survey.previous
+                    # One that is owed a stop stays, so that it can be asked again.
+                    if all(entry.state == "refused" for entry in survey.inputs):
+                        self._survey = survey.previous
                 survey.previous = None
                 self._changed.notify_all()
 
@@ -773,9 +770,11 @@ class ReconMode:
             looks = self._asked(source, source.stop, "unconfirmed", "The stop failed.")
             with self._changed:
                 for entry, look in looks.items():
-                    # A node can refuse a later plan while it runs the one before.
-                    if entry.state != "refused" or entry.since and look.state == "unconfirmed":
+                    if entry.state != "refused":
                         entry.state, entry.reason = look.state, look.reason
+                    elif entry.kind == "node" and look.state == "unconfirmed":
+                        # A node that refused a start or a later plan may still scan.
+                        entry.state, entry.reason = look.state, f"{entry.reason} {look.reason}"
                 self._changed.notify_all()
 
     def _ask_again(self, survey):
