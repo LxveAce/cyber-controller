@@ -336,7 +336,6 @@ def test_preview_only_monitoring_pages_use_their_installed_legacy_view():
         for page in (
             "sensing",
             "followers",
-            "incidents",
         ):
             assert page not in boot["disconnected"]
             assert page in boot["legacyPages"]

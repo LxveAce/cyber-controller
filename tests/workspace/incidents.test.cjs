@@ -1,281 +1,253 @@
-'use strict';
+"use strict";
 
-const test = require('node:test');
-const assert = require('node:assert/strict');
-const path = require('node:path');
-const fs = require('node:fs');
-const workspace = path.resolve(__dirname, '../../src/ui/web/workspace');
-const incidents = require(path.join(workspace, 'pages/reports/incidents.js'));
-const manifest = require(path.join(workspace, 'pages/reports/incidents.json'));
-const routes = require(path.join(workspace, 'kit/routes.json'));
-const { createRouter } = require(path.join(workspace, 'kit/routes.js'));
-const { createRegistry } = require(path.join(workspace, 'kit/registry.js'));
-const snapshot = { version: 1, revision: 'test', commands: manifest.commands, disabled: {} };
-const access = { documentId: 'local', revision: 1, role: 'operator', host: 'browser',
-  context: 'document', capabilities: { fixture: true } };
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const {createHash} = require("node:crypto");
+const {open} = require("./panel-page.cjs");
 
-function sample(count = 5) {
-  return {
-    format: 'cc-incident-report-v1',
-    report_identity: { file_sha256: 'a'.repeat(64), file_bytes: 840 },
-    coverage: { total_lines: count + 3, admitted: count, blank: 1, unsupported: 1, malformed: 1,
-      truncated: false, truncation_reason: null, final_line_without_newline: false },
-    clock_uncertainty: { global_chronology: 'unsupported', ts: 'relative uptime',
-      epoch: 'claimed RTC epoch', peer: 'receipt time' },
-    events: Array.from({ length: count }, (_, i) => ({
-      line: i ? i + 4 : 1, category: i % 2 ? 'PROBE_FLOOD' : 'EVILTWIN',
-      ts: i === 0 ? 0 : 4025 - i, epoch: 1700000000 + i
-    })),
-    malformed: [{ line: 4, reason: 'invalid-json' }],
-    unsupported: [{ line: 2, reason: 'unsupported-type' }]
-  };
+const path = "/work/reports/incidents";
+const server = "tests.workspace.test_incidentspage";
+const digest = data => createHash("sha256").update(data).digest("hex");
+const by = (panel, role, name) => panel.getByRole(role, {name, exact: true});
+const button = (panel, name) => by(panel, "button", name);
+const section = (page, name) => by(page, "heading", name).locator("..");
+const json = value => JSON.stringify(value, null, 2) + "\n";
+
+function log() {
+  const row = {ts: 0, epoch: 0, node: "private", src: "private", type: "EVILTWIN",
+    raw: "<img src=x onerror=alert(1)>"};
+  const lines = [JSON.stringify(row), JSON.stringify({...row, type: "private"}), "", row.raw,
+    JSON.stringify(row)];
+  for (let i = 0; i < 205; i++) {
+    lines.push(JSON.stringify({...row, type: "PROBE_FLOOD", ts: 205 - i, epoch: i}));
+  }
+  return lines.join("\n");
 }
 
-function caseReport() {
-  const sources = ['verified', 'missing', 'changed', 'verified'].map((status, i) => ({
-    citation: String(i + 1).repeat(64), kind: ['inventory', 'map', 'mesh', 'inventory'][i],
-    sha256: 'bcde'[i].repeat(64), status, parser_version: 'sample/1'
+async function choose(panel, label, data) {
+  const file = panel.page().waitForEvent("filechooser");
+  await button(panel, label).press("Enter");
+  await (await file).setFiles({name: "local.json", mimeType: "application/octet-stream",
+    buffer: Buffer.from(data)});
+}
+
+async function download(panel, label, name, expected) {
+  const pending = panel.page().waitForEvent("download");
+  await button(panel, label).press("Enter");
+  const saved = await pending;
+  assert.equal(saved.suggestedFilename(), name);
+  const chunks = [];
+  for await (const chunk of await saved.createReadStream()) chunks.push(chunk);
+  assert.ok(Buffer.concat(chunks).equals(Buffer.from(expected)), name);
+  await panel.getByText("Download requested.", {exact: true}).waitFor();
+}
+
+test("Reports and the Hunt bookmark open the signed-in Incidents page", async t => {
+  const {page, origin, invokes, requests, errors, tell} = await open(t, {path, server});
+  const panel = section(page, "Incident report");
+  await button(panel, "Choose incidents.jsonl").waitFor();
+  assert.equal(page.url(), origin + path);
+  assert.equal(await by(page, "link", "Incidents").getAttribute("href"), path);
+  await page.goto(origin + "/#subtab-hunt-incidents");
+  await page.waitForURL(origin + path);
+  await button(panel, "Choose incidents.jsonl").waitFor();
+  assert.ok(await button(panel, "Download report").isHidden());
+  await choose(panel, "Choose incidents.jsonl", "");
+  await panel.getByText("Choose a nonempty file.").waitFor();
+  assert.ok(!requests.includes("/api/work/stage"));
+  const data = log();
+  await choose(panel, "Choose incidents.jsonl", data);
+  const table = by(panel, "table", "Incident rows");
+  await table.waitFor();
+  const rows = table.getByRole("row").filter({has: page.getByRole("cell")});
+  const cells = i => rows.nth(i).getByRole("cell").allTextContents();
+  assert.equal(await rows.count(), 100);
+  assert.deepEqual(await cells(0), ["1", "admitted", "EVILTWIN", "0", "0", ""]);
+  assert.deepEqual(await cells(1), ["2", "unsupported", "", "", "", "unsupported-type"]);
+  assert.deepEqual(await cells(2), ["4", "malformed", "", "", "", "invalid-json"]);
+  assert.deepEqual(await cells(3), ["5", "admitted", "EVILTWIN", "0", "0", ""]);
+  const text = invokes.at(-1).reply.result.body.text;
+  const {report_identity, coverage, clock_uncertainty, events} = JSON.parse(text);
+  assert.equal(report_identity.file_sha256, digest(data));
+  assert.equal(requests.filter(url => url === "/api/work/stage").length, 1);
+  assert.deepEqual(Object.keys(invokes.at(-1).request), ["file"]);
+  assert.doesNotMatch(await panel.textContent(), /private|<img/);
+  assert.match(await panel.innerText(), /210 lines.*207 admitted.*1 blank.*1 unsupported.*1 malformed/);
+  assert.match(await panel.innerText(), /missing final newline/i);
+  assert.match(await panel.innerText(), /unverified.*global ordering.*unsupported.*authenticity.*unknown/i);
+  const next = button(panel, "Next");
+  const previous = button(panel, "Previous");
+  const save = button(panel, "Save matches");
+  const first = by(panel, "spinbutton", "From line");
+  const last = by(panel, "spinbutton", "Through line");
+  const status = by(panel, "combobox", "Status");
+  const category = by(panel, "combobox", "Category");
+  const search = by(panel, "searchbox", "Search");
+  await next.press("Enter");
+  assert.equal((await cells(0))[0], "102");
+  await next.press("Space");
+  assert.equal(await rows.count(), 9);
+  assert.ok(await next.isDisabled());
+  await previous.press("Enter");
+  assert.equal((await cells(0))[0], "102");
+  await search.fill("  JsON ");
+  assert.equal((await cells(0))[0], "4");
+  await search.fill("");
+  assert.ok(await previous.isDisabled());
+  await category.selectOption("EVILTWIN");
+  await status.selectOption("unsupported");
+  await panel.getByText(/No matches/).waitFor();
+  assert.ok(await save.isDisabled());
+  await status.selectOption("admitted");
+  await category.selectOption("PROBE_FLOOD");
+  await search.fill("x".repeat(257));
+  assert.equal(await search.getAttribute("aria-invalid"), "true");
+  assert.ok(await save.isDisabled());
+  await search.fill("  FlOoD ");
+  await first.fill("9");
+  assert.equal((await cells(0))[0], "9");
+  await last.fill("8");
+  assert.equal(await last.getAttribute("aria-invalid"), "true");
+  assert.ok(await save.isDisabled());
+  await first.fill("");
+  assert.equal(await rows.count(), 3);
+  await last.fill("209");
+  await first.fill("9");
+  await panel.getByText(/201 of 209 rows/).waitFor();
+  await next.press("Enter");
+  await button(panel, "Full preview").press("Enter");
+  assert.equal(await by(panel, "region", "Full report").textContent(), text);
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({width, height: 900});
+    assert.ok(await panel.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
+  }
+  await download(panel, "Download report", "cc-incident-report.json", text);
+  const matches = events.filter(row => row.line >= 9 && row.line <= 209)
+    .map(({line, category, ts, epoch}) => ({line, status: "admitted", category, ts, epoch, reason: null}));
+  await download(panel, "Save matches", "cc-incident-matches.json",
+    json({format: "cc-incident-matches/1", report_identity, coverage, clock_uncertainty,
+      matched: matches.length, rows: matches}));
+  assert.deepEqual(invokes.map(event => event.id), ["incidents.preview"]);
+  assert.ok(!requests.includes("/api/incidents/import"));
+  assert.equal(requests.filter(url => url === "/api/work/stage").length, 1);
+  assert.match(await panel.innerText(), /210 lines.*207 admitted/);
+  await choose(panel, "Replace", "invalid\n".repeat(10001));
+  await panel.getByText(/0 admitted/).waitFor();
+  assert.equal(requests.filter(url => url === "/api/work/stage").length, 2);
+  assert.deepEqual(Object.keys(invokes.at(-1).request), ["file"]);
+  assert.match(invokes.at(-1).request.file, /^[0-9a-f]{64}$/);
+  assert.match(await panel.innerText(), /all-clear/);
+  assert.match(await panel.innerText(), /parsed the first 10000/);
+  assert.equal(await search.inputValue(), "");
+  assert.equal(await first.inputValue(), "");
+  assert.equal(await category.inputValue(), "all");
+  assert.equal(await rows.count(), 100);
+  assert.ok(!(await panel.textContent()).includes(report_identity.file_sha256));
+  const replacement = invokes.at(-1).reply.result.body.text;
+  const {devices} = await tell("join");
+  assert.ok(devices.some(board => board.port === "USB-C"));
+  assert.ok(await page.evaluate(devices => {
+    const [boot] = JSON.parse(document.getElementById("workspace-config").textContent);
+    return workspace.update({documentId: boot.documentId, revision: boot.revision + 1, devices});
+  }, devices));
+  await button(panel, "Choose incidents.jsonl").waitFor();
+  await download(panel, "Download report", "cc-incident-report.json", replacement);
+  await button(panel, "Clear report").press("Enter");
+  assert.equal(await rows.count(), 0);
+  assert.ok(await save.isHidden());
+  assert.ok(!(await panel.textContent()).includes(JSON.parse(replacement).report_identity.file_sha256));
+  assert.deepEqual(errors, []);
+});
+
+test("save selected sources in file order and findings from verified sources only", async t => {
+  const {page, invokes, errors, tell} = await open(t, {path, server});
+  const panel = section(page, "Case references");
+  const sources = ["verified", "missing", "changed", "verified"].map((status, i) => ({
+    citation: String(i + 1).repeat(64), kind: ["inventory", "map", "mesh", "packet"][i],
+    sha256: "bcde"[i].repeat(64), status
   }));
-  return { format: 'cc-case-export/1', sources, findings: sources.map(({ citation }, i) => ({
-    record: String(i + 5).repeat(64), source: citation, kind: 'observation', severity: 'info'
-  })) };
-}
-
-test('Reports route, registry ownership, fixture and role checks', () => {
-  const router = createRouter(routes, { available: [manifest.slug] });
-  const route = router.resolve('/work/reports/incidents');
-  assert.equal(route.stage, 'reports');
-  assert.equal(route.slug, manifest.page);
-  assert.equal(router.resolve('/reform#hunt-incidents').slug, route.slug);
-  assert.equal(manifest.entry, 'CCIncidents.mount');
-  const registry = createRegistry(snapshot, incidents.catalog);
-  for (const item of registry.commands) {
-    assert.equal(registry.reason(item.id, access), null);
-    assert.ok(registry.reason(item.id, { ...access, role: 'guest' }));
-    assert.match(registry.reason(item.id, { ...access, capabilities: {} }), /fixture/i);
-    if (item.confirmation === 'required') assert.deepEqual(item.dangerClass, ['WRITES']);
+  const findings = sources.map(({citation}, i) => ({record: String(i + 5).repeat(64),
+    source: citation, kind: "observation", severity: "info"}));
+  const file = json({format: "cc-case-export/1", synthetic: true, attachments: ["private"],
+    sources: sources.map(row => ({...row, path: "private"})),
+    findings: findings.map(row => ({...row, description: "private"}))});
+  await choose(panel, "Choose case export", file);
+  const save = button(panel, "Save selected references");
+  await save.waitFor();
+  assert.ok(await save.isDisabled());
+  assert.match(await panel.innerText(), /paired by you/i);
+  assert.doesNotMatch(await panel.textContent(), /private|synthetic/);
+  const box = i => by(panel, "checkbox", "Select " + sources[i].citation);
+  for (const i of [2, 0, 1]) {
+    await box(i).press("Space");
+    assert.ok(await box(i).isChecked());
+    assert.ok(await box(i).evaluate(el => el.matches(":focus-visible")));
+    const text = await panel.innerText();
+    assert.ok(text.includes(sources[i].status) && text.includes(sources[i].sha256));
   }
-  const viewer = { ...access, role: 'viewer' };
-  assert.equal(registry.reason('incidents.preview', viewer), null);
-  assert.ok(registry.reason('incidents.export', viewer));
+  assert.match(await panel.innerText(), /3 selected.*1 eligible finding/);
+  for (const value of [sources[0].citation, "f".repeat(64), sources[1].citation]) {
+    await box(1).evaluate((node, value) => {
+      node.value = value;
+      node.dispatchEvent(new Event("change", {bubbles: true}));
+    }, value);
+    assert.equal(await save.isDisabled(), value !== sources[1].citation);
+  }
+  await download(panel, "Save selected references", "cc-incident-artifacts.json",
+    json({sha256: digest(file), sources: sources.slice(0, 3), findings: [findings[0]]}));
+  assert.deepEqual(invokes.map(event => event.id), ["incidents.pair"]);
+  await button(panel, "Clear case").press("Enter");
+  assert.equal(await panel.getByRole("checkbox").count(), 0);
+  assert.ok(!(await panel.textContent()).includes(sources[0].citation));
+  await choose(panel, "Replace", file);
+  await save.waitFor();
+  assert.ok(await save.isDisabled());
+  await choose(panel, "Replace", "{}");
+  await panel.getByText(/Choose a valid cc-case-export/).waitFor();
+  assert.ok(await save.isHidden());
+  await tell("viewer");
+  await page.reload();
+  await page.waitForFunction(() => !!window.workspace);
+  const [boot] = await page.locator("#workspace-config").evaluate(el => JSON.parse(el.textContent));
+  assert.equal(boot.role, "viewer");
+  assert.equal(new URL(page.url()).pathname, path);
+  assert.ok(await button(panel, "Choose case export").isHidden());
+  assert.ok(await button(section(page, "Incident report"), "Choose incidents.jsonl").isHidden());
+  assert.ok(!(await page.locator("#document").textContent()).includes(digest(file)));
+  assert.deepEqual(errors, []);
 });
 
-test('keeps physical order, zero clocks and exact redacted bytes across paging and filters', () => {
-  const text = JSON.stringify(sample(103), null, 2) + '\n';
-  const { rows, report, original } = incidents.parseReport(text);
-  assert.deepEqual(rows.slice(0, 4).map(r => r.line), [1, 2, 4, 5]);
-  assert.equal(rows[0].ts, 0);
-  assert.equal(rows[1].ts, null);
-  assert.equal(incidents.filterRows(rows, 'all', 'all', '  JSON ')[0].line, 4);
-  assert.equal(incidents.filterRows(rows, 'unsupported', 'EVILTWIN', '').length, 0);
-  assert.equal(incidents.filterRows(rows, 'admitted', 'PROBE_FLOOD', 'flood').length, 51);
-  assert.throws(() => incidents.filterRows(rows, 'all', 'all', 'x'.repeat(257)), /256/);
-  assert.equal(report.coverage.total_lines, 106);
-  assert.equal(original, text);
-});
-
-test('rejects invalid projections, duplicate positions and unexpected private fields', () => {
-  for (const mutate of [r => r.format = 'unknown', r => r.events[0].line = 2,
-    r => r.events[0].raw = 'hidden', r => r.coverage.admitted++, r => r.events[0].ts = -1,
-    r => r.report_identity.file_sha256 = 'invalid', r => r.unsupported[0].reason = '<b>',
-    r => r.events[0].category = 'unrecognized']) {
-    const report = sample();
+test("a mismatched or invalid report shows one error and no rows", async t => {
+  const {page, invokes, errors} = await open(t, {path, server});
+  const panel = section(page, "Incident report");
+  const table = by(panel, "table", "Incident rows");
+  await choose(panel, "Choose incidents.jsonl", log());
+  await table.waitFor();
+  const original = invokes.at(-1).reply.result.body;
+  const invalid = [
+    r => r.format = "unknown", r => r.events[0].line = 2, r => r.events[0].raw = "private",
+    r => r.coverage.admitted++, r => r.events[0].ts = -1, r => r.report_identity.file_sha256 = "invalid",
+    r => r.unsupported[0].reason = "<img src=x onerror=alert(1)>", r => r.events[0].category = "unknown"
+  ].map(mutate => {
+    const report = JSON.parse(original.text);
     mutate(report);
-    assert.throws(() => incidents.parseReport(JSON.stringify(report)));
-  }
-});
-
-test('case selection retains expected hashes but omits unavailable evidence and private fields', () => {
-  const report = caseReport();
-  report.sources[0].path = 'private';
-  report.findings[0].description = 'private';
-  const ids = new Set(report.sources.slice(0, 3).map(s => s.citation));
-  const output = incidents.selection(report, ids);
-  assert.deepEqual(output.sources.map(s => s.status), ['verified', 'missing', 'changed']);
-  assert.equal(output.sources[1].sha256, 'c'.repeat(64));
-  assert.deepEqual(output.findings.map(f => f.source), [report.sources[0].citation]);
-  assert.equal(output.synthetic, true);
-  assert.doesNotMatch(JSON.stringify(output), /private/);
-});
-
-test('import sends only bounded bytes and requires the session header', async () => {
-  const file = new Blob(['{}\n']);
-  const controller = new AbortController();
-  let calls = 0;
-  const context = { csrf: () => 'sample', fetch(url, init) {
-    calls++;
-    assert.equal(url, '/api/incidents/import');
-    assert.equal(init.method, 'POST');
-    assert.equal(init.credentials, 'same-origin');
-    assert.equal(init.headers['X-CSRF-Token'], 'sample');
-    assert.equal(init.headers['Content-Type'], 'application/octet-stream');
-    assert.equal(init.body, file);
-    assert.equal(init.signal, controller.signal);
-    return Response.json(sample());
-  } };
-  await assert.rejects(incidents.importFile(context, { size: 2097153 }), /2 MiB/);
-  await assert.rejects(incidents.importFile({ ...context, csrf: () => '' }, file), /session/i);
-  const result = await incidents.importFile(context, file, controller.signal);
-  assert.equal(result.rows.length, 7);
-  assert.equal(calls, 1);
-  const refused = { ...context, fetch: () => Response.json({ error: 'incomplete-body' }, { status: 400 }) };
-  await assert.rejects(incidents.importFile(refused, file), /ended early/);
-});
-
-test('offline shell, keyboard, exports and lifecycle', async t => {
-  const { chromium } = require('playwright-core');
-  const { withOfflinePage } = require('./headless.cjs');
-  const browser = await chromium.launch({ channel: 'chrome', headless: true,
-    args: ['--disable-background-networking', '--host-resolver-rules=MAP * ~NOTFOUND'] });
-  t.after(() => browser.close());
-  const read = file => fs.readFileSync(path.join(workspace, file), 'utf8');
-  const html = read('shell.html').replace('{{ frame | tojson }}', read('kit/frame.json'))
-    .replace('{% if standalone %} data-standalone{% endif %}', ' data-workspace');
-  const viewport = { width: 1440, height: 900 };
-  const text = JSON.stringify(sample(), null, 2) + '\n';
-  const fixture = { documentId: access.documentId, revision: 1, synthetic: true,
-    reportText: text, caseReport: caseReport() };
-  await withOfflinePage(browser, { viewport }, { html, fixtures: {}, mount() {} }, async page => {
-    const parts = ['kit/frame', 'kit/grid', 'kit/dock', 'pages/reports/incidents'];
-    for (const part of ['kit/tokens', ...parts]) await page.addStyleTag({ content: read(part + '.css') });
-    for (const part of ['kit/registry', 'kit/routes', ...parts]) {
-      await page.addScriptTag({ content: read(part + '.js') });
-    }
-    await page.evaluate(async ({ access, routes, snapshot, fixture }) => {
-      const router = WorkspaceRoutes.createRouter(routes, { available: ['incidents'] });
-      const initial = { ...access, fixture, page: 'Incidents', breadcrumb: 'Reports / Incidents',
-        session: 'Offline review', connected: false, devices: [], alerts: [], document: {},
-        registry: CCCommandRegistry.createRegistry(snapshot, CCIncidents.catalog),
-        csrf: () => 'sample', fetch: () => new Promise(resolve => { window.respond = resolve; }) };
-      WorkspaceFrame.mount(document, { initial });
-      CCDock.mount(document.querySelector('#dock'), initial);
-      document.querySelector('.stage').hidden = document.querySelector('#page-name').hidden = true;
-      const nav = document.querySelector('#navigation');
-      for (const stage of routes.stages) {
-        const heading = document.createElement('h3');
-        heading.textContent = stage.label;
-        nav.append(heading);
-        if (stage.id !== 'reports') continue;
-        for (const child of stage.pages) {
-          const link = document.createElement('a');
-          link.textContent = child.label;
-          link.href = '/work/reports/' + child.slug;
-          if (child.slug === 'incidents') link.setAttribute('aria-current', 'page');
-          nav.append(link);
-        }
-      }
-      window.view = await router.mountPage('incidents', CCIncidents, document.querySelector('#document'), initial);
-      window.initial = initial;
-      window.saved = [];
-      HTMLAnchorElement.prototype.click = function () {
-        window.saved.push({ name: this.download, blob: window.blob });
-      };
-      URL.createObjectURL = blob => { window.blob = blob; return 'blob:sample'; };
-    }, { access, routes, snapshot, fixture });
-
-    const panel = page.locator('.incidents');
-    const button = name => panel.getByRole('button', { name, exact: true });
-    const press = key => page.keyboard.press(key);
-    const rows = panel.locator('tbody tr');
-    const overflow = async () => {
-      const bad = await page.evaluate(() => [...document.querySelectorAll(
-        'html,body,main,#document,.incidents,.incidents section,.incidents label,.incidents button,.incidents pre'
-      )].filter(el => el.clientWidth && el.scrollWidth > el.clientWidth + 1).map(el => el.outerHTML.slice(0, 100)));
-      assert.deepEqual(bad, []);
-    };
-    await rows.first().waitFor();
-    assert.equal(await rows.count(), 7);
-    assert.match(await panel.innerText(), /Synthetic fixture/);
-    assert.match(await panel.innerText(), /Missing attachment/);
-    const boxes = panel.getByRole('checkbox');
-    await boxes.first().focus();
-    await press('Space');
-    await press('Tab');
-    await press('Space');
-    assert.equal(await boxes.nth(1).isChecked(), true);
-    assert.equal(await boxes.nth(1).evaluate(el => el.matches(':focus-visible')), true);
-    assert.match(await panel.innerText(), /2 selected · 1 finding\b/);
-    await overflow();
-    const png = await page.screenshot();
-    await panel.getByLabel('Search', { exact: true }).fill('invalid');
-    assert.equal(await rows.count(), 1);
-    await button('Preview full report').click();
-    assert.equal(await panel.locator('pre').textContent(), text);
-    for (const width of [980, 640, 480]) {
-      await page.setViewportSize({ width, height: 720 });
-      await overflow();
-    }
-    await page.setViewportSize(viewport);
-    const save = async label => {
-      const opener = button(label);
-      await opener.click();
-      assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Cancel');
-      await press('Escape');
-      await panel.locator('dialog').waitFor({ state: 'hidden' });
-      assert.ok(await opener.evaluate(el => el === document.activeElement));
-      await press('Enter');
-      await press('Tab');
-      await press('Enter');
-      return page.evaluate(() => window.saved.at(-1).blob.text());
-    };
-    assert.equal(await save('Download report'), text);
-    const result = JSON.parse(await save('Export selected artifacts'));
-    assert.equal(result.sources.length, 2);
-    assert.equal(result.findings.length, 1);
-    assert.equal(await page.evaluate(() => window.saved.length), 2);
-    await button('Export selected artifacts').click();
-    await page.evaluate(() => document.dispatchEvent(new CustomEvent('cancelConfirmation')));
-    assert.equal(await panel.locator('dialog[open]').count(), 0);
-
-    const chooser = panel.getByLabel('Choose incidents.jsonl report', { exact: true });
-    const choose = () => chooser.setInputFiles({ name: 'incidents.jsonl', mimeType: 'application/octet-stream',
-      buffer: Buffer.from('{}\n') });
-    await choose();
-    assert.doesNotMatch(await panel.innerText(), /aaaaaa/);
-    await button('Clear').click();
-    await page.evaluate(text => window.respond(new Response(text)), text);
-    assert.equal(await rows.count(), 0);
-    await choose();
-    await page.evaluate(() => window.respond(new Response('bad')));
-    await panel.getByText(/Malformed report/).waitFor();
-    assert.doesNotMatch(await panel.innerText(), /aaaaaa/);
-    await choose();
-    await page.evaluate(data => window.respond(Response.json(data)), sample(103));
-    await button('Next').click();
-    assert.equal(await rows.count(), 5);
-    await button('Prev').click();
-    assert.equal(await rows.count(), 100);
-    await panel.getByLabel('Status', { exact: true }).selectOption('unsupported');
-    await panel.getByLabel('Category', { exact: true }).selectOption('PROBE_FLOOD');
-    await panel.getByText(/No matches/).waitFor();
-    assert.match(await panel.innerText(), /103 admitted/);
-    await choose();
-    const truncated = sample(0);
-    Object.assign(truncated.coverage, { total_lines: 10000, blank: 9998, truncated: true,
-      truncation_reason: 'file-exceeds-10000-lines; parsed the first 10000' });
-    await page.evaluate(data => window.respond(Response.json(data)), truncated);
-    await panel.getByText(/TRUNCATED/).waitFor();
-    assert.match(await panel.innerText(), /not an all-clear/);
-    await button('Download report').click();
-    await page.evaluate(() => {
-      view.update({ ...initial, revision: 2, role: 'viewer', fixture: { ...initial.fixture, revision: 2 } });
-    });
-    assert.equal(await panel.locator('dialog[open]').count(), 0);
-    assert.equal(await page.evaluate(() => window.saved.length), 2);
-    await boxes.first().check();
-    assert.ok(await button('Export selected artifacts').isDisabled());
-    await page.evaluate(() => {
-      const next = { ...initial, revision: 3, fixture: { ...initial.fixture, revision: 3, synthetic: false } };
-      view.update(next);
-      view.update(initial);
-    });
-    assert.match(await panel.innerText(), /unavailable/i);
-    assert.doesNotMatch(await panel.innerText(), /aaaaaa/);
-    await page.evaluate(() => view.update({ ...initial, revision: 4, denied: true }));
-    assert.match(await panel.innerText(), /denied/i);
-    await page.evaluate(() => view.destroy());
-    assert.equal(await panel.count(), 0);
-    const proof = process.env.INCIDENTS_PROOF;
-    if (proof) fs.writeFileSync(proof, png);
+    const text = json(report);
+    return {text, size: Buffer.byteLength(text), sha256: digest(text)};
   });
+  invalid.push({...original, sha256: "a".repeat(64)}, {...original, size: original.size + 1});
+  for (const body of invalid) {
+    await page.route("**/api/work/invoke", route => {
+      const {id, documentId, revision} = route.request().postDataJSON();
+      const requestId = route.request().headers()["x-workspace-request"];
+      return route.fulfill({json: {id, documentId, revision, requestId, result: {body}}});
+    }, {times: 1});
+    const response = page.waitForResponse("**/api/work/invoke");
+    await choose(panel, "Replace", log());
+    await response;
+    await panel.getByText("Could not verify the incident report. Choose the file again.").waitFor();
+    assert.ok(await table.isHidden());
+    assert.ok(await button(panel, "Download report").isHidden());
+    assert.equal(await panel.locator("img").count(), 0);
+  }
+  assert.deepEqual(errors, []);
 });

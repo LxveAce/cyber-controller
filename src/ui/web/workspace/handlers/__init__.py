@@ -15,4 +15,5 @@ DECLARED = (
     "finder",
     "local_guide",
     "history_records",
+    "incidents",
 )
