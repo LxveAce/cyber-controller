@@ -196,8 +196,11 @@ def _admissions(row, headers, queue):
     if row.admission == "uploads":
         if queue:
             owners.append("uploads")
-    elif row.admission and (row.endpoint != "workspace.invoke" or "X-Workspace-Decision" in headers):
-        owners.append(row.admission)
+    elif row.admission:
+        owners += row.admission.split(", ")
+        # Only a confirmed review can start a scan, but any request may be the play of a macro.
+        if row.endpoint == "workspace.invoke" and "X-Workspace-Decision" not in headers:
+            owners.remove("scans")
     if row.endpoint in FIELD:
         owners.append("field")
     return owners
@@ -903,7 +906,8 @@ def test_refusals(tmp_path, monkeypatch):
         assert {key for key, fault in cases | map_cases if fault == expected} == {
             _label(row) for row in ROUTES if getattr(row, column).startswith("asked in the view")}
     assert FIELD <= BY_NAME.keys()
-    assert Counter(r.admission for r in ROUTES if r.admission) == {"uploads": 5, "scans": 2, "macros": 1}
+    assert Counter(r.admission for r in ROUTES if r.admission) == {
+        "uploads": 5, "scans": 1, "macros": 1, "scans, macros": 1}
     assert Counter(r.token for r in ROUTES if r.token) == {
         "header or body": 180, "header": 21, "header or body, after the place": 1}
 
