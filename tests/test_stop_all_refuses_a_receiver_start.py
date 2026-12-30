@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from src.core import stop_gate
 from src.core.hostradio import deepscan
 from src.core.sdr import calibration, discovery, recordings, runner, spectrum
 from src.core.sdr import owner as receivers
@@ -18,6 +19,7 @@ from src.ui.web import hostradio_api, sdr_listen_api
 from tests.survey_rig import Radios
 from tests.test_sdr_api import STICK, radio  # noqa: F401
 from tests.test_stop_all_app_work import WAIT, context, settle
+from tests.test_stop_gate import Press
 from tests.workspace import test_audio_files as logged_audio
 from tests.workspace import test_parity_audio_recording as session_audio
 from tests.workspace import test_parity_hardware_changes as changes
@@ -291,6 +293,27 @@ def test_deep_scan_is_refused_after_stop_all_and_goes_when_sent_again(host, monk
     assert web.client.post("/api/hostradio/deepscan", json={"action": "stop"}).status_code == 200
 
 
+def test_a_deep_scan_that_waited_for_the_radios_asks_before_it_looks_at_them(host, monkeypatch):
+    web, radios, _ = host
+    looked, control = [], hostradio_api.radio_control
+
+    class Busy:
+        """Another start has the radios until STOP ALL was pressed."""
+
+        def __enter__(self):
+            press(web.ctx)
+            control.acquire()
+
+        def __exit__(self, *error):
+            control.release()
+
+    monkeypatch.setattr(deepscan, "_tshark", lambda ctx: looked.append(1) or ("tshark", ""))
+    monkeypatch.setattr(hostradio_api, "radio_control", Busy())
+    late = web.client.post("/api/hostradio/deepscan", json={"action": "start", "adapter": "auto"})
+    assert (late.status_code, late.json["reason"]) == (409, sentence("deep scan"))
+    assert not looked and not radios.captures
+
+
 @pytest.fixture
 def session(web):
     """A listening session that hears audio, and the address its recording is asked for at."""
@@ -438,9 +461,12 @@ def test_a_receiver_checked_again_after_a_change_is_refused_after_stop_all():
     with changes.desktop() as desk:
         bench = Bench(desk.client, "receivers")
         first = bench.send(changes.COMMAND, receiver="").result["devices"][0]["key"]
+        desk.devices.reset_mock()
         with overtaken(desk.client.application.extensions["cc_field"]):
             late = bench.send(changes.COMMAND, receiver=first)
-        assert (late.status, late.reason) == (409, sentence("receiver check"))
+            assert (late.status, late.reason) == (409, sentence("receiver check"))
+            assert not desk.devices.called, "The receivers were looked for before the refusal"
+            assert bench.send(changes.COMMAND, receiver="").state == "done"
         assert not desk.capture.called and not desk.owner.leases()
         assert bench.send(changes.COMMAND, receiver=first).state == "done"
         desk.capture.assert_called_once()
@@ -487,6 +513,29 @@ def test_listen_refuses_a_recording_after_stop_all(tmp_path, command, rows, fini
         with overtaken(desk.field, told=False):
             ended = desk.send(finish, dict(runId=run, record=row["record"]))
         assert ended.status_code == 200, ended.json
+
+
+@pytest.mark.parametrize("command", [session_audio.BEGIN, logged_audio.BEGIN])
+def test_a_press_finds_the_recording_it_came_after(tmp_path, monkeypatch, command):
+    monkeypatch.setattr(stop_gate, "WAIT_SECONDS", WAIT)
+    with session_audio.desktop(tmp_path) as desk:
+        run, hz = listening.start(desk), 99_500_000
+        request = dict(runId=run, freq_hz=hz) | listening.acknowledged(hz, "wfm")
+        desk.stream.feed(session_audio.PCM)
+        held = desk.stream.session
+        attach = held.attach
+        # The session asks when its checks begin, and again as it takes the writer.
+        pressed = Press(lambda: held.writer is not None, asks=2)
+        with patch.object(held, "attach",
+                          lambda writer, stream, stopped: attach(writer, stream, stopped=pressed)):
+            begun = confirmed(desk.send, command, request)
+        assert begun.status_code == 200, begun.json
+        assert pressed.found_it_begun()
+        writer = held.writer
+        desk.field.ask_to_stop()
+        assert held.claim.cancel.wait(WAIT)
+        desk.stream.end()
+        assert writer.done.wait(WAIT)
 
 
 @pytest.mark.parametrize("command", [session_audio.BEGIN, logged_audio.BEGIN])

@@ -210,15 +210,16 @@ def register(app, ctx):
         name = data.get("adapter", "auto")
         if data.get("action") != "start" or plan not in ("balanced", "flock") or not name:
             return _invalid("Choose start with a plan and adapter, or stop.")
-        # The scan asks again at each listener, but only after its tools looked at the adapters.
-        if stopped():
-            return _result({"ok": False, "reason": safety.STOPPED_FIRST.format("deep scan")})
         wifi = ctx.service("hostradio")
         if wifi is None:
             return unavailable
         with ctx.starting() as ready, radio_control:
             if not ready:
                 return closing
+            # Another start can hold the radios for seconds. The scan asks again at each
+            # listener, but only after its tools looked at the adapters.
+            if stopped():
+                return _result({"ok": False, "reason": safety.STOPPED_FIRST.format("deep scan")})
             adapters = wifi.adapters()
             status = wifi.status()
             busy = set(status.get("selected", ())) | set(status.get("owners", ()))

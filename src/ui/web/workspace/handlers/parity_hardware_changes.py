@@ -5,6 +5,8 @@ from time import time
 
 from flask import abort, current_app
 
+from src.core import safety
+
 from .wire_input_state import _state
 from .wire_spectrum_live import _receiver
 
@@ -47,6 +49,9 @@ def _stable(row):
 
 def _read(call):
     target = call.request["receiver"]
+    # The check asks again when it claims the receiver, but looking for receivers runs tools.
+    if target and call.stopped():
+        abort(409, safety.STOPPED_FIRST.format("receiver check"))
     page = _state("sdr_receivers", "/api/sdr/receivers")
     rows = page["rows"]
     if len(rows) >= 500 or page["dropped"]:

@@ -10,10 +10,11 @@ from dataclasses import dataclass
 from threading import Event, Lock, Thread
 from typing import Literal
 
+from src.core import safety, stop_gate
 from src.core.field import codec, files
 
 from . import calibration, discovery, programs, recordings, runner
-from .owner import refuse_overtaken
+from .owner import Overtaken, refuse_overtaken
 from .recordings import RATE, FileResult
 
 logger = logging.getLogger(__name__)
@@ -239,10 +240,13 @@ class _Session:
         with self.lock:
             if self.ready(stopped=stopped) is not stream:
                 raise ValueError("The listening session changed.")
-            # A press can land during the checks above. After this, it finds a session that records.
-            refuse_overtaken(stopped, "recording")
-            self.writer = writer
             writer.stream = stream
+            # A press lands before this hold and is seen here, or after it and finds a session
+            # that records.
+            with stop_gate.beginning(stopped) as late:
+                if late:
+                    raise Overtaken(safety.STOPPED_FIRST.format("recording"))
+                self.writer = writer
             try:
                 writer.start()
             except BaseException:
