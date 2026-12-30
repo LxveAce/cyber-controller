@@ -202,6 +202,12 @@ def test_only_builds_that_a_board_takes_are_counted_and_offered():
     assert _told(_asked(TWO, *names, build="other.dfu")) == _not_taken("other.dfu", BOTH)
 
 
+def test_a_name_that_fits_only_builds_no_board_takes_is_told_with_the_others():
+    assert _told(_asked(TWO, "first.dfu", "other-x.dfu", "last-x.dfu", build="x")) == (
+        f"{_NOTHING}This profile's board rules do not accept any build that x fits. Choose a "
+        "build accepted by this profile.", "choose a build", ["first.dfu"])
+
+
 @pytest.mark.parametrize("name", ["my-first.dfu", "first.dfu2"])
 def test_a_board_takes_a_file_by_its_whole_name(name):
     assert _told(_asked(TWO, name)) == _not_taken(name, BOTH)

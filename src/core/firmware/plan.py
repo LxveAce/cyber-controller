@@ -546,6 +546,9 @@ def _choose(asked_for: str, chip: str, profile: Profile, release: Release | None
     fits = tuple(build for build in named if build in here)
     if len(fits) == 1 and len({build.chip for build in named}) == 1:
         return fits[0] if fits[0] in offered else taken_by_none(fits[0])
+    if fits and not any(build in offered for build in fits):
+        return choose("Nothing was written. This profile's board rules do not accept any build "
+                      f"that {asked_for} fits. Choose a build accepted by this profile.", offered)
     if fits:
         return choose(f"Nothing was written. {asked_for} fits more than one build of this "
                       "firmware. Choose one.", fits)
