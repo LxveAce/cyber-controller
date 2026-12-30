@@ -282,6 +282,16 @@ def test_a_chip_in_the_name_comes_before_the_rules_of_the_profile(name, chip):
     assert _found(_source(*NICKNAMES, default="esp32c2"), name) == {name: chip}
 
 
+@pytest.mark.parametrize("word, chip", [
+    ("s2", "esp32s2"), ("s3", "esp32s3"), ("s31", "esp32s31"), ("c2", "esp32c2"),
+    ("c3", "esp32c3"), ("c5", "esp32c5"), ("c6", "esp32c6"), ("c61", "esp32c61"),
+    ("h2", "esp32h2"), ("p4", "esp32p4")])
+def test_each_chip_is_known_by_its_word_in_a_name(word, chip):
+    names = [f"x-{word}.bin", f"x_{word.upper()}_y.bin", f"x-esp32-{word}.bin",
+             f"x.esp32{word}.y.bin"]
+    assert _found(_source(("x", "none")), *names) == dict.fromkeys(names, chip)
+
+
 def test_a_file_nothing_is_said_of_is_for_an_esp32():
     name = "esp32_marauder_v1_21_1_20261206_cyd_2432S024_guition.bin"
     spec = {"strategy": "fragments", "rules": [["s3", "esp32s3"]]}
@@ -522,6 +532,31 @@ def test_a_build_whose_name_says_two_chips_is_given_none():
                      Known(shelf, BoardRead("esp32", 4), release, programs={
                          "esptool": Program(("python", "-m", "esptool"), "bundled", "5.3.0")}))
     assert isinstance(answer, Refused) and "no build for an ESP32," in answer.reason
+
+
+@pytest.mark.parametrize("chip", ["esp32", "esp32s3", "esp32c5"])
+@pytest.mark.parametrize("name, rule", [
+    ("marauder", "by_chip"), ("esp32_div", "by_chip_else_all"), ("hydra32", "all")])
+def test_a_build_whose_name_says_two_chips_is_offered_to_no_board(name, rule, chip):
+    shipped = _shipped(name)
+    assert shipped.images.variants_for_chip == rule
+    profile = replace(shipped, source=_source())
+    shelf = registry.Registry({profile.id: profile}, (), frozenset())
+
+    def told(build: str, *names: str):
+        release = builds(profile, "v1", [_row(each) for each in names])
+        # The app alone, which needs no boot files: not every chip here has them.
+        job = Firmware(name, build=build, mode="app")
+        return resolve(ask(job, OnPort("COM7"), work_id="w1"),
+                       Known(shelf, BoardRead(chip, 4), release, programs={
+                           "esptool": Program(("python", "-m", "esptool"), "bundled", "5.3.0")}))
+
+    two, its = "esp32-s3-c5.bin", "a.bin" if chip == "esp32" else f"a-{chip}.bin"
+    for asked_for in ("", two):
+        alone, beside = told(asked_for, two), told(asked_for, two, its)
+        assert isinstance(alone, Refused) and alone.why == "no build", alone
+        assert not isinstance(beside, Plan) or beside.build.name == its
+        assert two not in [build.name for build in getattr(beside, "choose_from", ())]
 
 
 class _Opened(AssertionError):

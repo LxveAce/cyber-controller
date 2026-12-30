@@ -561,7 +561,8 @@ def _boards_of(build: Build, profile: Profile) -> tuple[list[str], list[str], li
 
 def _for_chip(builds: tuple[Build, ...], chip: str, images: Images | None) -> tuple[Build, ...]:
     """The builds that a board with *chip* can be offered. A profile may let any build of its
-    release go with any chip, and still none that is known to be for another."""
+    release go with any chip, and still none that is known to be for another, and none whose
+    name says two chips: that one is for one of them, and nothing tells which."""
     same = tuple(build for build in builds if build.chip == chip)
     rule = images.variants_for_chip if images else "all"
     if not chip:
@@ -569,7 +570,7 @@ def _for_chip(builds: tuple[Build, ...], chip: str, images: Images | None) -> tu
     if rule == "by_chip" or same and rule == "by_chip_else_all":
         return same
     return tuple(build for build in builds
-                 if build.chip == chip or build.chip not in flash_core.CHIP_IDS)
+                 if build.chip == chip or build.chip and build.chip not in flash_core.CHIP_IDS)
 
 
 def _named(builds: tuple[Build, ...], asked_for: str) -> tuple[Build, ...]:
