@@ -444,7 +444,7 @@
                         if (saved) {
                             if (before === edit) edit = 0;
                             resetSelection();
-                            readConfig();
+                            readConfig().then(() => { if (!token.value) restoreToken(); });
                         }
                     });
                 } finally {

@@ -154,9 +154,18 @@ test("Scan opens Sensing, uses the shared recorder and remains usable without na
     await dialog.waitFor({state: "detached"});
     await seen("Cancelled.");
     assert.equal(await token.inputValue(), mask);
+    const saving = view.hold(e => e.id === "sensing.save" && e.decision);
+    await profile.fill("Study");
+    await review("Save");
+    await saving.arrived;
     await profile.fill("Office");
+    saving.release();
+    await seen("Profile · Study");
+    assert.equal(await profile.inputValue(), "Office");
+    assert.equal(await token.inputValue(), mask);
     await review("Save");
     await seen("Profile · Office");
+    assert.equal(invokes.findLast(e => e.id === "sensing.config").reply.result.token_set, true);
     assert.equal(await token.inputValue(), mask);
     await role("combobox", "Saved RuView profiles").selectOption("Studio");
     await button("Use profile · WRITES").click();
