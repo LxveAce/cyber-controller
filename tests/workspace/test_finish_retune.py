@@ -577,7 +577,7 @@ def test_a_silent_receiver_refuses_a_recording_until_audio_returns(tmp_path):
         run = start(desk)
         desk.clock.step(2.875)
         assert desk.audio.status(run)["audioReady"]
-        desk.clock.step(0.25)
+        desk.clock.step(0.125)
         assert not desk.audio.status(run)["audioReady"]
         with pytest.raises(ValueError, match="Wait for receiver audio before recording."):
             desk.audio.record(run, True)
