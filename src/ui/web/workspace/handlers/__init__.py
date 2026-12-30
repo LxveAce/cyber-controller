@@ -17,4 +17,5 @@ DECLARED = (
     "history_records",
     "incidents",
     "sensing",
+    "macros",
 )

@@ -22,7 +22,6 @@ def test_preview_pages_have_a_destination_or_an_explicit_unbuilt_state():
             "recovery": "crack",
             "targets": "hunt",
             "rules": "device",
-            "macros": "operate",
             "missions": None,
         }
         assert boot["legacyPages"] == expected
@@ -35,7 +34,6 @@ def test_production_command_and_table_each_take_precedence_over_a_preview():
     def with_table(app, bp, book, services, *args):
         assert book.owners["console.commands"] == "console"
         assert "console" not in book.fixture_only
-        assert "macros" in book.fixture_only
         assert "missions" in book.fixture_only
         services = replace(services, table_pages=(*services.table_pages, "missions"))
         return register(app, bp, book, services, *args)

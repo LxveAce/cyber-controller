@@ -467,5 +467,33 @@
       }
     },
     "grid": false
+  },
+  {
+    "page": "macros",
+    "delete": [
+      "src/ui/web/workspace/pages/operate/macros.js"
+    ],
+    "removedAliases": [
+      "macros.record",
+      "macros.keep",
+      "macros.discard",
+      "macros.replace",
+      "macros.review",
+      "macros.stop",
+      "macros.read",
+      "macros.tx",
+      "macros.lab",
+      "macros.restricted",
+      "macros.writes",
+      "macros.erases"
+    ],
+    "unbound": [],
+    "exports": [
+      "CCMacros"
+    ],
+    "kinds": [],
+    "slots": [],
+    "ids": {},
+    "grid": false
   }
 ]

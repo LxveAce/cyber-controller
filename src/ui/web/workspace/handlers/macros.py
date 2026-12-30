@@ -1,0 +1,372 @@
+"""Saved macros: the list, opening and importing one, saving and deleting.
+
+Every command asks the route the older page uses. It judges the macro, keeps the file, words the
+refusal and writes the activity record. What this module adds is the review. A step can hold a
+password, so a reply shows steps only when a macro is opened or imported.
+"""
+
+import hashlib
+import json
+import re
+from dataclasses import asdict, dataclass
+from typing import Annotated, Literal
+from urllib.parse import quote
+
+from flask import current_app
+from werkzeug.exceptions import HTTPException
+
+from src.core.macro_catalog import (
+    MAX_COMMAND,
+    MAX_DESCRIPTION,
+    MAX_EXPECTED,
+    MAX_FILE_BYTES,
+    MAX_NAME,
+    MAX_PROTOCOL,
+)
+from src.core.macro_recorder import MAX_DELAY_MS, MAX_STEPS
+from src.ui.web import macro_api
+
+from ..kit import staging
+from ..kit.commands import (
+    ERASES,
+    WRITES,
+    FileRef,
+    Key,
+    Limit,
+    Named,
+    Need,
+    Offer,
+    Paged,
+    Panel,
+    Refused,
+    Shown,
+    Sift,
+    Subject,
+    Text,
+    Uncertain,
+    Words,
+)
+from ..kit.dispatch import fixed_view
+from ..kit.listing import listed
+from ..kit.web_context import STAGED
+
+# The kit draws an offer only for a command of the same panel, and only a panel it draws can take
+# a file or keep its replies out of Raw. So Open and Import are here and not with the editor.
+library = Panel("macros", "library", "Saved macros")
+editor = Panel("macros", "editor", "Editor", drawn="page")
+
+CONTEXT = ("document",)
+MENU = ("Tools", "Operate", "Macros")
+FILE = ("File", "Operate", "Macros")
+EntryKey = Annotated[Key, re.compile(r"(plain|secure):[\w\-]{1,200}"), Shown(hidden=True)]
+RevisionKey = Annotated[Key, re.compile(r"[0-9a-f]{64}"), Shown(hidden=True)]
+# A 503 of these routes is the encrypted store held by another program, before any write.
+REFUSALS = {400: "invalid", 401: "denied", 403: "denied", 404: "missing", 409: "conflict",
+            413: "invalid", 422: "conflict", 423: "conflict", 429: "rate", 503: "unavailable"}
+KEPT = {
+    "plain": "a plain file. Anyone who can read this account's files can read it, passwords included",
+    "secure": "encrypted. It opens only while the access gate is unlocked",
+}
+
+
+@dataclass(frozen=True)
+class Step:
+    command: Annotated[Text, Limit(1, MAX_COMMAND)]
+    delay_ms: Annotated[int, Named("delay_ms"), Limit(0, MAX_DELAY_MS)]
+    expected_response: Annotated[Text | None, Named("expected_response"), Limit(high=MAX_EXPECTED)]
+
+
+@dataclass(frozen=True)
+class Draft:
+    name: Annotated[Text, Limit(1, MAX_NAME)]
+    description: Annotated[Text | None, Limit(high=MAX_DESCRIPTION)]
+    device_protocol: Annotated[Text, Named("device_protocol"), Limit(high=MAX_PROTOCOL)]
+    steps: Annotated[list[Step], Limit(1, MAX_STEPS)]
+
+
+@dataclass(frozen=True)
+class Ask:
+    sift: Sift | None
+
+
+@dataclass(frozen=True)
+class OneMacro:
+    entry: EntryKey
+
+
+@dataclass(frozen=True)
+class OneRevision:
+    entry: EntryKey
+    revision: RevisionKey
+
+
+@dataclass(frozen=True)
+class Import:
+    file: Annotated[FileRef, Limit(high=MAX_FILE_BYTES), Shown(label="Import macro")]
+
+
+@dataclass(frozen=True)
+class Save:
+    entry: EntryKey
+    revision: RevisionKey
+    macro: Draft
+
+
+@dataclass(frozen=True)
+class SaveNew:
+    macro: Draft
+
+
+@dataclass(frozen=True)
+class Saved:
+    id: str
+    name: str
+    steps: int
+    firmware: Annotated[str, Shown(empty="Any")]
+    inputs: Annotated[list[str], Shown(label="Asks for", empty="Nothing")]
+    marks: Annotated[list[str], Shown(empty="None")]
+    store: Annotated[Literal["plain", "secure"], Words({"plain": "Plain file", "secure": "Encrypted"}),
+                     Shown(label="Kept as")]
+    description: Annotated[str, Shown(empty="None")]
+    open: Offer | None
+    delete: Offer | None
+
+
+@dataclass(frozen=True)
+class Firmware:
+    name: str
+    label: str
+
+
+@dataclass(frozen=True)
+class Library:
+    store: Annotated[str, Shown(label="")]
+    recording: Annotated[str | None, Shown(label="Recording", empty="Nothing is being recorded.")]
+    macros: Annotated[Paged[Saved], Shown(label="Saved macros", empty="No macro is saved yet.")]
+    warnings: Annotated[list[str], Shown(label="Macros that need a look", empty="", tone="warning")]
+    skipped: Annotated[list[str], Shown(label="Files left out", empty="", tone="warning")]
+    # The editor offers these. Reading them again for it would be a second list.
+    firmwares: Annotated[list[Firmware], Shown(label="", view="macro-firmwares")]
+
+
+@dataclass(frozen=True)
+class SavedStep:
+    command: str
+    delay_ms: Annotated[int, Named("delay_ms")]
+    expected_response: Annotated[str, Named("expected_response")]
+
+
+@dataclass(frozen=True)
+class Loaded:
+    """A macro for the editor. One that was not saved yet has no entry."""
+    entry: str | None
+    revision: str | None
+    name: str
+    description: str
+    device_protocol: Annotated[str, Named("device_protocol")]
+    steps: list[SavedStep]
+    notes: list[str]
+
+
+@dataclass(frozen=True)
+class Opened:
+    macro: Annotated[Loaded, Shown(label="Editor", view="macro-draft")]
+
+
+@dataclass(frozen=True)
+class Kept:
+    entry: str
+    revision: str
+    # A review shows the request without the fields the reply withholds. This name is the draft's.
+    macro: Annotated[str, Shown(hidden=True)] = ""
+
+
+@dataclass(frozen=True)
+class Gone:
+    entry: Annotated[str, Shown(hidden=True)]
+
+
+def _refused(status: int, data: dict, within: str) -> Refused:
+    words = data.get("message") or data.get("error") or "Refused."
+    field = data.get("field")
+    if field and (at := re.match(r"steps\[(\d+)\]", field)):
+        words = f"Step {int(at[1]) + 1}: {words}"
+    if field:
+        field = within + re.sub(r"\[(\d+)\]", r".\1", field)
+    return Refused(REFUSALS.get(status, "unavailable"), words, field=field)
+
+
+def _ask(endpoint: str, path: str = "", *, body: bytes = b"", reads: bool = False,
+         within: str = "", **given) -> dict:
+    """The reply of one of the macro routes. When it fails and was not a read, what it had done
+    is not known."""
+    try:
+        response = fixed_view(current_app, endpoint, "/api/macros" + quote(path), body=body, **given)
+        status = response.status_code
+        data = {} if status == 204 else response.get_json(silent=True)
+    except HTTPException:
+        raise
+    except Exception:
+        raise Uncertain() from None
+    if not isinstance(data, dict):
+        raise Uncertain()
+    if 200 <= status < 300:
+        return data
+    if reads or status in REFUSALS:
+        raise _refused(status, data, within)
+    raise Uncertain()
+
+
+def _macro(entry: str) -> dict:
+    return _ask("api_macro", f"/{entry}", reads=True, entry_id=entry)
+
+
+def _wire(draft: Draft) -> dict:
+    data = asdict(draft)
+    data["description"] = data["description"] or ""
+    for step in data["steps"]:
+        step["expected_response"] = step["expected_response"] or ""
+    return data
+
+
+def _count(number: int, what: str) -> str:
+    return f"{number} {what}" + ("" if number == 1 else "s")
+
+
+def _loaded(macro: dict, notes: list[str], entry: str | None = None,
+            revision: str | None = None) -> Opened:
+    return Opened(Loaded(entry, revision, macro["name"], macro["description"],
+                         macro["device_protocol"], [SavedStep(**step) for step in macro["steps"]],
+                         notes))
+
+
+def _kept(entry: dict) -> Kept:
+    return Kept(entry["id"], entry["revision"])
+
+
+def _writes(call, request):
+    return {WRITES}, set()
+
+
+def _entry_subjects(call, request):
+    return (Subject("macro", request.entry, (("revision", request.revision),)),)
+
+
+def _save_review(call, request):
+    store = request.entry.split(":")[0]
+    return (f"Replaces the macro you opened with “{request.macro.name.strip()}”, "
+            f"{_count(len(request.macro.steps), 'step')}.\nIt stays {KEPT[store]}.")
+
+
+@editor.action("macros.save", WRITES, label="Save", menu=FILE, context=CONTEXT, withheld=("macro",),
+               classify=_writes, subjects=_entry_subjects, review=_save_review)
+def save(call, request: Save) -> Kept:
+    body = json.dumps({"macro": _wire(request.macro), "revision": request.revision}).encode()
+    return _kept(_ask("api_macro_replace", f"/{request.entry}", body=body, within="macro.",
+                      entry_id=request.entry)["entry"])
+
+
+def _draft_subjects(call, request):
+    text = json.dumps(_wire(request.macro), sort_keys=True).encode()
+    return (Subject("macro-draft", hashlib.sha256(text).hexdigest()),)
+
+
+def _copy_review(call, request):
+    store = _ask("api_macros", reads=True)["store"]
+    if store["encrypting"] and not store["unlocked"]:
+        raise Refused("conflict", macro_api.LOCKED)
+    kept = KEPT["secure"] if store["encrypting"] else "as " + KEPT["plain"]
+    return (f"Saves “{request.macro.name.strip()}”, {_count(len(request.macro.steps), 'step')}, as a "
+            f"new macro.\nIt is kept {kept}.")
+
+
+@editor.action("macros.copy", WRITES, label="Save as new", menu=FILE, context=CONTEXT,
+               withheld=("macro",), classify=_writes, subjects=_draft_subjects, review=_copy_review)
+def copy(call, request: SaveNew) -> Kept:
+    body = json.dumps({"macro": _wire(request.macro)}).encode()
+    return _kept(_ask("api_macro_create", body=body, within="macro.")["entry"])
+
+
+@library.query("macros.import", label="Import macro", menu=FILE, context=CONTEXT, load="edit",
+               roles=("operator",), needs=(Need("local", "Use this computer with remote access off."),))
+def import_file(call, request: Import) -> Opened:
+    owner = staging.Owner(staging.session_id(), call.user, call.document_id, "macros.import", "file",
+                          call.revision)
+    with call.services.get(STAGED).borrow(owner, request.file.key) as item:
+        blob = item.handle.read(MAX_FILE_BYTES + 1)
+    data = _ask("api_macro_import", "/import", body=blob, reads=True)
+    notes = ["This macro came from a file and is not saved yet."]
+    if data["dangerous"]:
+        notes.append("Its steps can transmit or disrupt. Read them before you play it.")
+    return _loaded(data["macro"], notes)
+
+
+@library.query("macros.open", label="Open", menu=MENU, context=CONTEXT, roles=("operator",))
+def open_macro(call, request: OneMacro) -> Opened:
+    data = _macro(request.entry)
+    entry = data["entry"]
+    notes = [entry["warning"]] if "warning" in entry else []
+    return _loaded(data["macro"], notes, entry["id"], entry["revision"])
+
+
+def _delete_review(call, request):
+    entry = _macro(request.entry)["entry"]
+    return (f"Deletes “{entry['name']}”, {_count(entry['steps'], 'step')}. It is kept as "
+            f"{'a plain file' if entry['store'] == 'plain' else 'an encrypted file'}. "
+            "It cannot be brought back.")
+
+
+@library.action("macros.delete", ERASES, label="Delete", menu=FILE, context=CONTEXT,
+                subjects=_entry_subjects, review=_delete_review)
+def delete(call, request: OneRevision) -> Gone:
+    _ask("api_macro_delete", f"/{request.entry}", entry_id=request.entry,
+         body=json.dumps({"revision": request.revision}).encode())
+    return Gone(request.entry)
+
+
+def _marks(entry: dict) -> list[str]:
+    return [word for word, holds in (
+        ("Transmits", entry["dangerous"]), ("Starter", entry["starter"]),
+        ("Holds a secret", "warning" in entry)) if holds]
+
+
+def _recording(status: dict | None) -> str | None:
+    if status is None:
+        return None
+    words = f"{status['port']}, {_count(status['steps'], 'step')} so far."
+    if status["dropped"]:
+        words += f" {_count(status['dropped'], 'line')} {'was' if status['dropped'] == 1 else 'were'} left out."
+    return words
+
+
+def _store(store: dict) -> str:
+    if store["encrypting"] and not store["unlocked"]:
+        return macro_api.LOCKED
+    if store["encrypting"]:
+        return f"A new macro is kept {KEPT['secure']}."
+    return ("New macros are kept as plain files. Anyone who can read this account's files can read "
+            "them, passwords included.")
+
+
+def _squash(firmware: str) -> str:
+    """The app writes one firmware several ways: ghost-esp, ghostesp, ghost_esp."""
+    return re.sub(r"[\s_-]", "", firmware.lower())
+
+
+@library.query("macros.list", label="Reload list", menu=MENU, context=CONTEXT, load="open")
+def list_macros(call, request: Ask) -> Library:
+    data = _ask("api_macros", reads=True)
+    labels = {_squash(item["name"]): item["label"] for item in data["firmwares"]}
+    acts = call.access.role == "operator"
+    rows = [Saved(
+        entry["id"], entry["name"], entry["steps"],
+        labels.get(_squash(entry["device_protocol"]), entry["device_protocol"]), entry["variables"],
+        _marks(entry), entry["store"], entry["description"],
+        open_macro.offer(entry=entry["id"]) if acts else None,
+        delete.offer(entry=entry["id"], revision=entry["revision"]) if acts else None,
+    ) for entry in data["macros"]]
+    return Library(
+        _store(data["store"]), _recording(data["recording"]), listed(rows, request.sift),
+        [f"{entry['name']}: {entry['warning']}" for entry in data["macros"] if "warning" in entry],
+        [f"{item['file']}: {item['reason']}" for item in data["skipped"]],
+        [Firmware(**item) for item in data["firmwares"]])
