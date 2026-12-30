@@ -6,7 +6,7 @@ import time
 from dataclasses import dataclass, field
 from enum import Enum
 
-from src.core.hearing import doubt_of
+from src.core.hearing import Standing, standing_of
 
 
 class BoardType(Enum):
@@ -186,7 +186,7 @@ class Device:
         A missing/blank ``state`` is ignored (leaves the prior state intact), so a malformed line can
         never silently clear a live "armed" indicator. A word that would make the app less careful
         is taken only as the board's answer to the app, as the record of its connection said
-        in the event (``src.core.hearing.doubt_of``). An answer that is not taken is counted,
+        in the event (``src.core.hearing.standing_of``). An answer that is not taken is counted,
         and why is kept."""
         if not isinstance(data, dict):
             return False
@@ -196,11 +196,11 @@ class Device:
         # A name another device chose can carry a whole line of the board's. Such a line costs
         # only care when it makes the app more careful, so only that kind is taken unasked.
         if self._lowers(state):
-            doubt = doubt_of(data)
-            if doubt is None:
+            standing = standing_of(data)
+            if standing is Standing.UNASKED:
                 return False
-            if doubt:
-                self.not_taken = doubt
+            if standing.doubted:
+                self.not_taken = standing.value
                 self.arm_said += 1
                 return False
         self.not_taken = ""
@@ -257,12 +257,13 @@ class Device:
         careful is (:meth:`apply_arm_state`)."""
         stopped = data.get("stopped", ())
         if stopped:
-            doubt = doubt_of(data)
-            if doubt is None:
+            standing = standing_of(data)
+            if standing is Standing.UNASKED:
                 return
-            self.not_taken = doubt
-            if doubt:
+            if standing.doubted:
+                self.not_taken = standing.value
                 return
+            self.not_taken = ""
         self.running_when_ended = tuple(n for n in self.running_when_ended if n not in stopped)
         self.may_be_another = self.may_be_another and bool(self.running_when_ended)
         running = tuple(name for name in self.seen_running if name not in stopped)

@@ -26,12 +26,46 @@ import threading
 import time
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from enum import Enum
 
 # The first lines an ESP32's boot ROM prints as the chip starts, from the line's start: a classic
 # ESP32's `ets Jun  8 2016 00:22:57`, a later chip's `ESP-ROM:esp32s2-rc4-20191025`, and on
 # each `rst:0x1 (POWERON),boot:0x8 (SPI_FAST_FLASH_BOOT)` (arduino-esp32 2.0.11,
 # libraries/WiFi/examples/WPS/README.md:11-13, FTM/FTM_Initiator/README.md:67-69).
 _BOOT_ROM = re.compile(r"ets [A-Z][a-z]{2} [ \d]\d \d{4} |ESP-ROM:esp32|rst:0x[0-9a-f]+ \(")
+
+
+class Standing(Enum):
+    """Whether the app takes a word of a board's that would make it less careful. A word that
+    makes it more careful is taken whatever its standing. The value of a doubted one is the
+    word ``Device.not_taken`` keeps."""
+
+    #: It answers no question of the app's.
+    UNASKED = "unasked"
+    #: It is the board's answer to the app's own question.
+    TAKEN = "taken"
+    #: Something that prints what other devices send may have written it.
+    AIR = "air"
+    #: The board was printing as it was asked.
+    PRINTING = "printing"
+
+    @property
+    def doubted(self) -> bool:
+        """Whether it came as an answer and is not taken. A member added later is a doubt until
+        it is named here."""
+        return self not in (Standing.UNASKED, Standing.TAKEN)
+
+
+def standing_of(data: object) -> Standing:
+    """The standing of an old event, from the fields :meth:`Hearing.doubt` marked its *data*
+    with. A line's own ``key=value`` lands in the same dict and is always text, so an
+    ``answer`` that is no dict is the line's and marks nothing."""
+    answer = data.get("answer") if isinstance(data, Mapping) else None
+    if type(answer) is not dict:
+        return Standing.UNASKED
+    if data.get("air"):
+        return Standing.AIR
+    return Standing.PRINTING if answer.get("printing") else Standing.TAKEN
 
 
 @dataclass(frozen=True)
@@ -314,9 +348,12 @@ class Hearing:
         was not seen to start since; and ``air``, what runs that prints what other devices send
         and that the app's stops had not ended before the question (as the class says, by
         the table's kind), or that started after it.
-        :func:`doubt_of` reads them. The answer to a stop that ends by being written is never
+        :func:`standing_of` reads them. The answer to a stop that ends by being written is never
         doubted: what it ends does not hang on it. A record with no table notes no question,
-        so no line answers one."""
+        so no line answers one.
+
+        This uses up the question, and so does :meth:`standing`: a parser calls one of the two
+        for a line, never both."""
         table = self.table
         with self._lock:
             self._heard_at = now
@@ -347,6 +384,12 @@ class Hearing:
                 self._stopped |= asked.pending
             return fields
 
+    def standing(self, kind: str | None, now: float) -> Standing:
+        """:meth:`doubt` for a parser that builds records: the standing of a line read at *now*
+        that answers a question of *kind*. This uses up the question, and so does
+        :meth:`doubt`: a parser calls one of the two for a line, never both."""
+        return standing_of(self.doubt(kind, now))
+
     def prints_from_air(self) -> tuple[str, ...] | None:
         """What the board itself said it started, on this connection, since the last sign that
         it restarted, that prints what other devices send and was not seen to end since, by
@@ -366,17 +409,3 @@ class Hearing:
         with self._lock:
             named = tuple(name for name in self._running if name in self._shown)
             return named if named or not self._running else None
-
-
-def doubt_of(data: dict) -> str | None:
-    """Why the app does not take the word of an event's *data* that would make it less
-    careful, from the fields :meth:`Hearing.doubt` gave it: None when it answers no question of
-    the app's, and changes nothing; "air" when something that prints what other devices send
-    may have written it; "printing" when the board was printing as it was asked; "" when it is
-    the board's answer, and is taken."""
-    answer = data.get("answer")
-    if answer is None:
-        return None
-    if data.get("air"):
-        return "air"
-    return "printing" if answer.get("printing") else ""

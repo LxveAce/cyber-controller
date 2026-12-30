@@ -12,7 +12,7 @@ from dataclasses import replace
 
 import pytest
 
-from src.core.hearing import Hearing, Hears, Stop, doubt_of
+from src.core.hearing import Hearing, Hears, Standing, Stop, standing_of
 from src.core.target_ingest import TargetIngestor
 from src.protocols import GenericProtocol
 from src.protocols.base import ParsedEvent
@@ -101,35 +101,35 @@ class Session:
         return self
 
     def line(self, line: str):
-        """Why the app would not take the word of *line*: None for no answer, "" when taken."""
+        """Whether the app would take the word of *line*, and why not."""
         self.conn.feed(line)
-        return doubt_of(self.said[-1])
+        return standing_of(self.said[-1])
 
 
 def test_a_row_after_the_board_printed_between_two_questions_is_not_taken():
     board = Session().at(100.0).ask("info -a 0")
-    assert board.at(100.1).line(HOME) == ""
+    assert board.at(100.1).line(HOME) is Standing.TAKEN
     board.at(100.5).ask("list -a")
-    assert board.at(100.6).line(NAME) == "printing"
+    assert board.at(100.6).line(NAME) is Standing.PRINTING
 
 
 def test_the_board_s_answer_to_a_question_on_a_quiet_line_is_taken():
     board = Session().at(100.0).ask("info -a 0")
-    assert board.at(100.1).line(HOME) == ""
+    assert board.at(100.1).line(HOME) is Standing.TAKEN
     board.at(102.0).ask("list -a")
-    assert board.at(102.1).line(HOME) == ""
+    assert board.at(102.1).line(HOME) is Standing.TAKEN
 
 
 def test_a_row_after_the_board_s_answer_to_two_questions_of_one_kind_is_not_taken():
     board = Session().at(100.0).ask("info -a 0").at(100.2).ask("list -a")
-    assert board.at(100.3).line(HOME) is None
-    assert board.at(100.4).line(NAME) is None
+    assert board.at(100.3).line(HOME) is Standing.UNASKED
+    assert board.at(100.4).line(NAME) is Standing.UNASKED
 
 
 def test_the_board_s_answer_to_one_question_of_its_kind_on_a_quiet_line_is_taken():
     board = Session().at(100.0).ask("list -a")
-    assert board.at(100.3).line(HOME) == ""
-    assert board.at(100.4).line(NAME) is None
+    assert board.at(100.3).line(HOME) is Standing.TAKEN
+    assert board.at(100.4).line(NAME) is Standing.UNASKED
 
 
 def test_a_table_whose_stop_ends_the_sniffer_by_its_answer_is_refused():
@@ -144,8 +144,8 @@ def test_the_stop_ends_the_sniffer_as_it_is_written_and_its_answer_ends_nothing_
     board.at(100.0).ask("halt")
     assert board.ingest.prints_from_air("COM8") == ()
     board.at(102.0).ask("info -a 0")
-    assert board.at(102.1).line(HOME) == ""
-    assert board.at(102.2).line(STOPPED) is None, "late, and no question is out"
+    assert board.at(102.1).line(HOME) is Standing.TAKEN
+    assert board.at(102.2).line(STOPPED) is Standing.UNASKED, "late, and no question is out"
 
 
 def test_a_start_the_board_refused_is_not_named_and_still_doubts():
@@ -153,7 +153,7 @@ def test_a_start_the_board_refused_is_not_named_and_still_doubts():
     board.conn.feed("Unknown command")
     assert board.ingest.prints_from_air("COM8") is None
     board.at(100.0).ask("info -a 0")
-    assert board.at(100.1).line(HOME) == "air"
+    assert board.at(100.1).line(HOME) is Standing.AIR
     board.conn.feed("Sniffing")
     assert board.ingest.prints_from_air("COM8") == (SNIFFER,), "the board's own line"
 
@@ -163,5 +163,5 @@ def test_with_the_sniffer_running_unknown_the_first_row_in_the_wait_is_taken_who
     the pending question before the board replies. Timing alone cannot distinguish them.
     """
     board = Session().at(100.0).ask("info -a 0")
-    assert board.at(100.05).line(NAME) == ""
-    assert board.at(100.1).line(HOME) is None
+    assert board.at(100.05).line(NAME) is Standing.TAKEN
+    assert board.at(100.1).line(HOME) is Standing.UNASKED

@@ -10,7 +10,7 @@ from dataclasses import replace
 
 import pytest
 
-from src.core.hearing import Hearing, Hears, Stop, doubt_of
+from src.core.hearing import Hearing, Hears, Standing, Stop, standing_of
 
 BEACON, KEYS, SNIFF, BEFORE = "the beacon", "the keys", "the sniffer", "what ran before"
 TABLE = Hears(
@@ -81,14 +81,15 @@ def doubt(hearing: Hearing, clock: Clock, kind: str = "said", after: float = 0.1
     return hearing.doubt(kind, clock.now + after)
 
 
-@pytest.mark.parametrize("before, why", [(0.2, "printing"), (0.99, "printing"), (1.0, ""),
-                                         (1.1, "")])
+@pytest.mark.parametrize("before, why", [
+    (0.2, Standing.PRINTING), (0.99, Standing.PRINTING), (1.0, Standing.TAKEN),
+    (1.1, Standing.TAKEN)])
 def test_bytes_with_no_line_end_before_a_question_make_its_answer_printing(before, why):
     stamp = Bytes()
     hearing, clock = record(stamp=stamp)
     stamp.at = clock.now - before
     ask(hearing, "ask")
-    assert doubt_of(doubt(hearing, clock)) == why
+    assert standing_of(doubt(hearing, clock)) == why
 
 
 def test_with_no_stamp_a_line_read_counts_as_heard():
@@ -103,11 +104,11 @@ def test_the_later_of_the_stamp_and_the_last_line_read_counts():
     hearing, clock = record(stamp=stamp)
     heard(hearing, clock, clock.now - 0.5)
     ask(hearing, "ask")
-    assert doubt_of(doubt(hearing, clock)) == "printing"
+    assert standing_of(doubt(hearing, clock)) is Standing.PRINTING
     heard(hearing, clock, 98.0)
     stamp.at = clock.now - 0.5
     ask(hearing, "ask")
-    assert doubt_of(doubt(hearing, clock)) == "printing"
+    assert standing_of(doubt(hearing, clock)) is Standing.PRINTING
 
 
 def test_a_line_that_answers_is_heard_in_the_same_step():
@@ -138,10 +139,10 @@ def test_the_connection_s_start_counts_as_heard():
     hearing.seed((), Bytes())
     clock.now += 0.99
     ask(hearing, "ask")
-    assert doubt_of(doubt(hearing, clock)) == "printing"
+    assert standing_of(doubt(hearing, clock)) is Standing.PRINTING
     clock.now += 1.6
     ask(hearing, "ask")
-    assert doubt_of(doubt(hearing, clock)) == ""
+    assert standing_of(doubt(hearing, clock)) is Standing.TAKEN
 
 
 def test_a_line_of_a_kind_nobody_asked_about_changes_nothing():
@@ -374,10 +375,11 @@ def test_questions_that_keep_each_other_in_their_waits_are_printing_while_the_bo
         heard(hearing, clock, clock.now + 0.5)
         clock.now += 1.0
     ask(hearing, "ask")
-    assert doubt_of(doubt(hearing, clock)) == "printing"
+    assert standing_of(doubt(hearing, clock)) is Standing.PRINTING
 
 
-@pytest.mark.parametrize("after, why", [(1.3, "printing"), (1.5, "printing"), (1.6, "")])
+@pytest.mark.parametrize("after, why", [(1.3, Standing.PRINTING), (1.5, Standing.PRINTING),
+                                        (1.6, Standing.TAKEN)])
 def test_a_question_inside_another_s_wait_is_printing_when_the_board_printed_since_it(after,
                                                                                       why):
     hearing, clock = record()
@@ -385,7 +387,7 @@ def test_a_question_inside_another_s_wait_is_printing_when_the_board_printed_sin
     heard(hearing, clock, clock.now + 0.2)
     clock.now += after
     ask(hearing, "count")
-    assert doubt_of(doubt(hearing, clock, "number")) == why, "quiet for over 1 s each time"
+    assert standing_of(doubt(hearing, clock, "number")) == why, "quiet for over 1 s each time"
 
 
 def test_a_line_read_at_the_very_moment_of_a_question_counts_as_printed_since_it():
@@ -411,7 +413,7 @@ def test_a_thing_seen_to_start_that_prints_from_the_air_doubts_every_answer():
     hearing.started(BEACON)
     ask(hearing, "ask")
     fields = doubt(hearing, clock)
-    assert fields == {"answer": {}, "air": [BEACON]} and doubt_of(fields) == "air"
+    assert fields == {"answer": {}, "air": [BEACON]} and standing_of(fields) is Standing.AIR
     assert hearing.prints_from_air() == (BEACON,)
 
 
@@ -482,7 +484,7 @@ def test_an_answer_to_the_stop_that_is_not_taken_ends_nothing():
     hearing, clock = record(AIR, running=(BEACON,))
     heard(hearing, clock, clock.now)
     ask(hearing, "halt")
-    assert doubt_of(doubt(hearing, clock, "halt")) == "printing"
+    assert standing_of(doubt(hearing, clock, "halt")) is Standing.PRINTING
     assert hearing.prints_from_air() is None
 
 
@@ -512,7 +514,7 @@ def test_a_thing_a_written_command_starts_doubts_every_answer_and_is_named_once_
     assert hearing.prints_from_air() is None, "the board may have refused it"
     ask(hearing, "ask")
     fields = doubt(hearing, clock)
-    assert fields == {"answer": {}, "air": [SNIFF]} and doubt_of(fields) == "air"
+    assert fields == {"answer": {}, "air": [SNIFF]} and standing_of(fields) is Standing.AIR
     hearing.started(SNIFF)
     assert hearing.prints_from_air() == (SNIFF,)
 
@@ -557,7 +559,8 @@ def test_a_stop_that_ends_by_being_written_ends_at_once():
     assert hearing.prints_from_air() == ()
     ask(hearing, "ask")
     fields = doubt(hearing, clock)
-    assert fields == {"answer": {"stopped": [SNIFF, BEFORE]}} and doubt_of(fields) == ""
+    assert fields == {"answer": {"stopped": [SNIFF, BEFORE]}}
+    assert standing_of(fields) is Standing.TAKEN
 
 
 def test_the_answer_to_a_stop_that_ends_by_being_written_is_never_doubted():
@@ -779,8 +782,9 @@ class _Held:
     lambda hearing: hearing.started(BEACON),
     lambda hearing: hearing.heard(ROM_LINES[0]),
     lambda hearing: hearing.doubt("said", 100.1),
+    lambda hearing: hearing.standing("said", 100.1),
     lambda hearing: hearing.prints_from_air()],
-    ids=["seed", "note", "forget", "started", "heard", "doubt", "prints_from_air"])
+    ids=["seed", "note", "forget", "started", "heard", "doubt", "standing", "prints_from_air"])
 def test_each_call_waits_for_the_record_s_lock_held_by_another_thread(call):
     hearing, _clock = record()
     moved, done = threading.Event(), []
@@ -806,10 +810,62 @@ def test_each_call_waits_for_the_record_s_lock_held_by_another_thread(call):
 
 
 @pytest.mark.parametrize("data, why", [
-    ({}, None), ({"state": "safe"}, None), ({"answer": None}, None),
-    ({"answer": {}}, ""), ({"answer": {"stopped": [BEACON]}}, ""),
-    ({"answer": {"printing": True}}, "printing"),
-    ({"answer": {}, "air": [BEACON]}, "air"),
-    ({"answer": {"printing": True}, "air": [BEACON]}, "air"), ({"answer": {}, "air": []}, "")])
+    ({}, Standing.UNASKED), ({"state": "safe"}, Standing.UNASKED),
+    ({"answer": None}, Standing.UNASKED),
+    ({"answer": {}}, Standing.TAKEN), ({"answer": {"stopped": [BEACON]}}, Standing.TAKEN),
+    ({"answer": {"printing": True}}, Standing.PRINTING),
+    ({"answer": {}, "air": [BEACON]}, Standing.AIR),
+    ({"answer": {"printing": True}, "air": [BEACON]}, Standing.AIR),
+    ({"answer": {}, "air": []}, Standing.TAKEN)])
 def test_what_the_fields_of_an_event_say(data, why):
-    assert doubt_of(data) == why
+    assert standing_of(data) is why
+
+
+class _OwnDict(dict):
+    pass
+
+
+@pytest.mark.parametrize("data", [
+    None, "answer", ["answer"], 1, {"state": "safe", "answer": "1"}, {"answer": ""},
+    {"answer": 1, "air": [BEACON]}, {"answer": True}, {"answer": ["printing"]},
+    {"answer": _OwnDict()}], ids=repr)
+def test_what_no_record_marked_answers_no_question(data):
+    """A line's own key=value lands beside the record's marks, and is always text."""
+    assert standing_of(data) is Standing.UNASKED
+
+
+def test_each_standing_but_the_unasked_and_the_taken_is_a_doubt():
+    assert {member for member in Standing if not member.doubted} == {
+        Standing.UNASKED, Standing.TAKEN}
+    assert (Standing.AIR.value, Standing.PRINTING.value) == ("air", "printing")
+
+
+def _quiet(hearing, clock):
+    ask(hearing, "ask")
+
+
+def _under_the_beacon(hearing, clock):
+    hearing.started(BEACON)
+    ask(hearing, "ask")
+
+
+def _while_it_prints(hearing, clock):
+    heard(hearing, clock, clock.now - 0.2)
+    ask(hearing, "ask")
+
+
+@pytest.mark.parametrize("before, expected", [
+    (lambda hearing, clock: None, Standing.UNASKED), (_quiet, Standing.TAKEN),
+    (_under_the_beacon, Standing.AIR), (_while_it_prints, Standing.PRINTING)],
+    ids=["unasked", "taken", "air", "printing"])
+def test_the_standing_of_a_line_is_its_member_and_uses_up_its_question(before, expected):
+    hearing, clock = record()
+    before(hearing, clock)
+    assert hearing.standing("said", clock.now + 0.1) is expected
+    assert hearing.standing("said", clock.now + 0.2) is Standing.UNASKED
+
+
+def test_a_record_with_no_table_gives_every_line_the_standing_of_an_unasked_one():
+    hearing, clock = record(None)
+    ask(hearing, "ask")
+    assert hearing.standing("said", clock.now + 0.1) is Standing.UNASKED

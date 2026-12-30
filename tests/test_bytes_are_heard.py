@@ -7,7 +7,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from src.core import serial_handler
-from src.core.hearing import Hearing, Hears, Stop, doubt_of
+from src.core.hearing import Hearing, Hears, Standing, Stop, standing_of
 from src.core.serial_handler import ConnectionState, SerialConnection
 from src.core.target_ingest import TargetIngestor
 
@@ -110,11 +110,11 @@ def test_the_ingestor_hands_the_record_the_stamp_of_its_connection():
     clock.now = 100.0
     conn.heard_at = 99.8
     hearing.note("ask", ["ask"])
-    assert doubt_of(hearing.doubt("said", 100.1)) == "printing"
+    assert standing_of(hearing.doubt("said", 100.1)) is Standing.PRINTING
     clock.now = 110.0
     conn.heard_at = 108.9
     hearing.note("ask", ["ask"])
-    assert doubt_of(hearing.doubt("said", 110.1)) == ""
+    assert standing_of(hearing.doubt("said", 110.1)) is Standing.TAKEN
 
 
 class _Fed(_Conn):
@@ -155,4 +155,4 @@ def test_a_connection_that_gives_no_stamp_counts_every_line_the_ingestor_reads()
     parser.hearing.note("ask", ["ask"])
     clock.now = 10.3
     conn.feed("said")
-    assert doubt_of(parser.said[-1]) == "printing"
+    assert standing_of(parser.said[-1]) is Standing.PRINTING
