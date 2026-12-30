@@ -354,20 +354,31 @@ def part_of(folder: OldFolder, *,
                 yield range(start, start + part.rows), part.index
             start += part.rows
 
-    physical = recorder_parts()
+    ranges = list(recorder_parts())
+    end = ranges[-1][0].stop if ranges else 1
+    physical = iter(ranges)
     current = next(physical, None)
     placed = (p.index for p in parts if p.kind == FileKind.WIGLE for _ in range(p.rows))
     has_wigle = any(p.kind == FileKind.WIGLE for p in parts)
+    last = 0
 
     def select(line: Line) -> int | None:
-        nonlocal current
-        while current and line.ord >= current[0].stop:
+        nonlocal current, last
+        row = None if line.text is None else json.loads(line.text)
+        # A torn line moves the lines after it, but not the numbers of their rows.
+        number = last + 1 if row is None else row.get("seq")
+        if type(number) is not int or not 0 < number < end:
+            number = line.ord
+        elif row is not None:
+            # A row saved again after its torn copy was completed belongs to its part once.
+            number, last = number if number > last else 0, max(number, last)
+        while current and number >= current[0].stop:
             current = next(physical, None)
-        index = current[1] if current and line.ord in current[0] else None
-        if not has_wigle or line.text is None:
+        index = current[1] if current and number in current[0] else None
+        if not has_wigle or row is None:
             return index
         try:
-            obs = Observation.from_json(json.loads(line.text))
+            obs = Observation.from_json(row)
         except ValueError:
             return index
         if obs.lat is None or obs.rssi is None:

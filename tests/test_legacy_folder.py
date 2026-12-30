@@ -288,6 +288,35 @@ def test_mixed_parts_count_placed_rows_even_under_recorder_parts(tmp_path):
     assert select(rows[3]) == 1
 
 
+@pytest.mark.parametrize("make", [drives.torn_partial, drives.torn_whole])
+@pytest.mark.parametrize("recovered", [False, True])
+def test_a_torn_line_does_not_move_later_rows_to_another_part(tmp_path, make, recovered):
+    path = make(tmp_path)
+    if recovered:
+        store, _ = _copy_and_recover(path)
+        path = store.session_dir(path.name)
+    folder = read_folder(path)
+    select = part_of(folder, manifest=recovered_manifest(folder, now=NOW))
+    texts = [line.text for line in file_lines(folder, "observations")]
+    texts += recovered_rows(folder, "observations")
+    lines = [Line(i, text) if text else Line(i, None, b"torn") for i, text in enumerate(texts, 1)]
+    rows = [(json.loads(line.text)["seq"], index) for line in lines
+            if (index := select(line)) and line.text]
+    assert rows == [(1, 1), (2, 1), (3, 2)]
+
+
+def test_rows_after_a_completed_torn_line_stay_in_their_own_parts(tmp_path):
+    path = drives.clean_full(tmp_path)
+    file = path / "observations.jsonl"
+    lines = file.read_bytes().splitlines(keepends=True)
+    lines.insert(1, lines[1][:20] + b"\n")
+    file.write_bytes(b"".join(lines))
+    folder = read_folder(path)
+    select = part_of(folder)
+    rows = [select(line) for line in file_lines(folder, "observations") if line.text]
+    assert rows == [1, 1, 2, 2]
+
+
 @pytest.mark.parametrize("make", [drives.board_totals, drives.clean_full])
 def test_board_totals_match_saved_boards(tmp_path, make):
     path = make(tmp_path)
