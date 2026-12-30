@@ -2,7 +2,7 @@ import time
 from dataclasses import dataclass
 from typing import Annotated, Literal
 
-from src.core.tail_detect import PersistenceTracker, tail_label
+from src.core.tail_detect import PersistenceTracker, TailHit, tail_label
 
 from ..kit.commands import Limit, Paged, Panel
 from ..kit.web_context import Call, Service
@@ -25,6 +25,10 @@ class Observation:
     persistence: float
     windows: int
 
+    @classmethod
+    def from_hit(cls, hit: TailHit) -> "Observation":
+        return cls(hit.device, tail_label(hit), round(hit.persistence, 2), hit.windows)
+
 
 @dataclass(frozen=True)
 class Sightings:
@@ -42,8 +46,7 @@ def read(call: Call, request: Read) -> Sightings:
     tracker = call.services.get(TRACKER)
     hits = tracker.tails(time.time(), min_persistence=request.min_persistence)
     end = request.offset + PAGE_SIZE
-    rows = [Observation(hit.device, tail_label(hit), round(hit.persistence, 2), hit.windows)
-            for hit in hits[request.offset:end]]
+    rows = [Observation.from_hit(hit) for hit in hits[request.offset:end]]
     more = (read.offer(min_persistence=request.min_persistence, offset=end)
             if end < len(hits) else None)
     return Sightings("tailSightings", request.min_persistence, request.offset,
