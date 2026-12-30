@@ -3,7 +3,7 @@
     "_discard_copy": {
       "reason": "NEVER_FINISHED",
       "counts": {"unlink": 1},
-      "why": "A failed or cancelled job removes its own unfinished or rejected work copy."
+      "why": "A failed or cancelled job discards only its private work copy and leaves the saved download in place."
     }
   }
 }
