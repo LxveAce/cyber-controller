@@ -231,8 +231,8 @@ def bind(services):
                     withheld=max(0, len(rows) - MAX_ROWS), unavailable=unavailable,
                     lostLogs=unsaved.dropped)
 
-    def selection(call, session):
-        stream = ready(call, session)
+    def selection(call, session, stopped=None):
+        stream = ready(call, session, stopped)
         try:
             library, history = _folders()
         except (OSError, ValueError):
@@ -247,7 +247,7 @@ def bind(services):
     def begin(call):
         run = call.request["runId"]
         session = session_for(run)
-        stream, history, selected = selection(call, session)
+        stream, history, selected = selection(call, session, call.stopped)
         if selected != call.subjects:
             abort(409, description="Listening changed. Review the recording again.")
         try:

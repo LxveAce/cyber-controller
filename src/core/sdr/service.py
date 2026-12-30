@@ -12,7 +12,7 @@ from src.core.field.sdr import DecoderJob
 
 from . import calibration, discovery, programs, runner
 from .decoders import DECODERS
-from .owner import Busy, Claim, ReceiverOwner
+from .owner import Busy, Claim, ReceiverOwner, refuse_overtaken
 from .store import JobStore
 
 
@@ -39,6 +39,8 @@ class SdrService:
         with self._lock:
             if self._closed:
                 raise RuntimeError("Decoder service is closed.")
+        # Looking for receivers runs their tools. The claim asks again, for a later press.
+        refuse_overtaken(stopped, "sensor decoder")
         receiver = next((r for r in discovery.list_receivers() if r.id == receiver_id), None)
         if receiver is None:
             raise ValueError("Receiver not found.")

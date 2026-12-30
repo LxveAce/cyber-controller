@@ -10,11 +10,10 @@ from dataclasses import dataclass
 from threading import Event, Lock, Thread
 from typing import Literal
 
-from src.core import safety
 from src.core.field import codec, files
 
 from . import calibration, discovery, programs, recordings, runner
-from .owner import Overtaken
+from .owner import refuse_overtaken
 from .recordings import RATE, FileResult
 
 logger = logging.getLogger(__name__)
@@ -227,8 +226,7 @@ class _Session:
     def ready(self, *, stopped=None):
         # Asked before anything else: a session that STOP ALL has already ended would otherwise
         # say only that listening ended.
-        if stopped is not None and stopped():
-            raise Overtaken(safety.STOPPED_FIRST.format("recording"))
+        refuse_overtaken(stopped, "recording")
         self.active()
         self.collect()
         if self.writer or self.reserved:
@@ -241,6 +239,8 @@ class _Session:
         with self.lock:
             if self.ready(stopped=stopped) is not stream:
                 raise ValueError("The listening session changed.")
+            # A press can land during the checks above. After this, it finds a session that records.
+            refuse_overtaken(stopped, "recording")
             self.writer = writer
             writer.stream = stream
             try:

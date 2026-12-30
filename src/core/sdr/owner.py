@@ -15,6 +15,12 @@ class Overtaken(Busy):
     """STOP ALL came before the receiver was claimed. Nothing was started."""
 
 
+def refuse_overtaken(stopped, what: str) -> None:
+    """Raise when *stopped*, a request's place, says STOP ALL came since. None asks nothing."""
+    if stopped is not None and stopped():
+        raise Overtaken(safety.STOPPED_FIRST.format(what))
+
+
 @dataclass(frozen=True, eq=False)
 class Claim:
     receiver_id: str
@@ -39,8 +45,7 @@ class ReceiverOwner:
                 raise Busy("Receiver access is closed.")
             # No gate is needed. STOP ALL counts its press first and takes this lock second, so
             # cancel_all finds a claim that was let in here, or this ask finds the press.
-            if stopped is not None and stopped():
-                raise Overtaken(safety.STOPPED_FIRST.format(what))
+            refuse_overtaken(stopped, what)
             claims = self._claims.setdefault(receiver_id, set())
             current = next(iter(claims), None)
             if current and (not share or current.job_id != job_id or current.cancel.is_set()):

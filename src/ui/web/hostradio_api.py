@@ -6,7 +6,7 @@ from pathlib import Path
 from flask import request
 
 from src.config import settings
-from src.core import tool_process
+from src.core import safety, tool_process
 from src.core.hostradio.ble_host import _MAX_RESTARTS
 from src.core.hostradio.service import radio_control
 from src.core.hostradio.service_status import RadioSession
@@ -210,6 +210,9 @@ def register(app, ctx):
         name = data.get("adapter", "auto")
         if data.get("action") != "start" or plan not in ("balanced", "flock") or not name:
             return _invalid("Choose start with a plan and adapter, or stop.")
+        # The scan asks again at each listener, but only after its tools looked at the adapters.
+        if stopped():
+            return _result({"ok": False, "reason": safety.STOPPED_FIRST.format("deep scan")})
         wifi = ctx.service("hostradio")
         if wifi is None:
             return unavailable

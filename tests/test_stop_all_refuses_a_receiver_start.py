@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from src.core.hostradio import deepscan
 from src.core.sdr import calibration, discovery, recordings, runner, spectrum
 from src.core.sdr import owner as receivers
 from src.ui.web import hostradio_api, sdr_listen_api
@@ -177,6 +178,40 @@ def test_a_radio_page_start_is_refused_after_stop_all_and_goes_when_sent_again(w
     assert web.ran.get(timeout=WAIT) == program
 
 
+def test_a_decoder_start_asks_before_it_looks_for_receivers_and_again_at_the_claim(
+        web, monkeypatch):
+    path, body, _ = STARTS["sensor decoder"]
+    looked = []
+    monkeypatch.setattr(discovery, "list_receivers", lambda: looked.append(1) or [STICK])
+    web.land()
+    assert web.client.post(path, json=body).status_code == 409 and not looked
+
+    def press_while_looking():
+        press(web.ctx)
+        return [STICK]
+
+    monkeypatch.setattr(discovery, "list_receivers", press_while_looking)
+    late = web.client.post(path, json=body)
+    assert (late.status_code, late.json["message"]) == (409, sentence("sensor decoder"))
+    assert web.idle()
+
+
+def by_name(web, path, body):
+    """The answer of the view at *path*, entered by its name without the request's place."""
+    app = web.client.application
+    with app.test_request_context(path, method="POST", json=body, base_url="http://localhost",
+                                  environ_base=web.client.environ_base) as entered:
+        view = app.view_functions[entered.request.endpoint]
+        return app.make_response(view(**entered.request.view_args))
+
+
+@pytest.mark.parametrize("what", STARTS)
+def test_a_start_entered_by_name_without_its_place_is_refused(web, what):
+    path, body, _ = STARTS[what]
+    late = by_name(web, path, body)
+    assert (late.status_code, late.json["message"]) == (409, sentence(what)) and web.idle()
+
+
 @pytest.mark.parametrize("what", ["sensor decoder", "listening session"])
 def test_a_stop_on_a_radio_page_answers_after_stop_all(web, what):
     path, body, _ = STARTS[what]
@@ -218,13 +253,37 @@ def test_host_bluetooth_is_refused_after_stop_all_and_goes_when_sent_again(host)
     assert web.client.post("/api/hostradio/ble", json={"action": "off"}).status_code == 200
 
 
-def test_deep_scan_is_refused_after_stop_all_and_goes_when_sent_again(host):
+def test_a_host_radio_entered_by_name_without_its_place_is_refused(host):
+    web, radios, opened = host
+    for path, body, what in (("ble", {"action": "on"}, "Bluetooth scan"),
+                             ("deepscan", {"action": "start"}, "deep scan")):
+        late = by_name(web, "/api/hostradio/" + path, body)
+        assert (late.status_code, late.json["reason"]) == (409, sentence(what))
+    web.ctx.service("host_ble")._thread.join(WAIT)
+    assert not opened.called and not radios.captures
+
+
+def test_deep_scan_is_refused_after_stop_all_and_goes_when_sent_again(host, monkeypatch):
     web, radios, _ = host
     scan, start = web.ctx.service("deepscan"), {"action": "start", "adapter": "auto"}
-    web.land()
-    late = web.client.post("/api/hostradio/deepscan", json=start)
-    assert (late.status_code, late.json["reason"]) == (409, sentence("deep scan"))
-    assert not scan.running() and not scan.readers() and not radios.captures
+    probes = []
+
+    def privilege(iw, tshark):
+        probes.append(iw)
+        # The view holds the radios here, so their stop ends only after it answered.
+        if len(probes) == 1:
+            web.ctx.ask_to_stop()
+        return ""
+
+    monkeypatch.setattr(deepscan, "_privilege", privilege)
+    for probed in (0, 1):
+        if not probed:
+            web.land()
+        late = web.client.post("/api/hostradio/deepscan", json=start)
+        settle(web.ctx)
+        assert (late.status_code, late.json["reason"]) == (409, sentence("deep scan"))
+        assert len(probes) == probed, "The adapter was looked at before the refusal"
+        assert not scan.running() and not scan.readers() and not radios.captures
 
     again = web.client.post("/api/hostradio/deepscan", json=start)
     assert again.status_code == 200 and scan.running() and radios.captures == 1, again.json
@@ -271,13 +330,22 @@ def test_a_recording_is_refused_after_stop_all(session, told):
     assert (ended.status_code, ended.json) == (200, {"ok": True})
 
 
-def test_a_recording_that_meets_stop_all_at_its_writer_leaves_no_file(session, monkeypatch):
+def test_a_recording_entered_by_name_without_its_place_is_refused(session):
+    session.feed(TONE)
+    late = by_name(session, f"{LISTEN}/{session.job}/record", dict(on=True, acknowledged=True))
+    assert (late.status_code, late.json) == (409, {"message": sentence("recording")})
+    assert session.ctx.service("listen").snapshot(session.job).record is None
+
+
+@pytest.mark.parametrize("told", [True, False])
+def test_a_recording_that_meets_stop_all_at_its_writer_leaves_no_file(session, monkeypatch, told):
     listen, service = session.ctx.service("listen"), session.ctx
     make, made = recordings.Writer, []
 
     def writer(*args):
         made.append(make(*args))
-        with deaf(service)[0], deaf(service)[1]:
+        ignored = deaf(service)
+        with nullcontext() if told else ignored[0], nullcontext() if told else ignored[1]:
             press(service)
         return made[0]
 
@@ -392,8 +460,50 @@ def test_listen_refuses_a_recording_after_stop_all(tmp_path, command, rows, fini
         assert desk.audio.snapshot(run).record is None and desk.stream.session.writer is None
         assert not [path for path in tmp_path.rglob("*") if path.is_file()]
 
+        held, attaching = desk.stream.session, []
+        attach, hears = held.attach, held.audio_ready
+
+        def attached(*args, **kwargs):
+            attaching.append(1)
+            return attach(*args, **kwargs)
+
+        def press_once_the_audio_was_checked():
+            heard = hears()
+            if attaching:
+                press(desk.field)
+            return heard
+
+        desk.stream.feed(session_audio.PCM)
+        listen, owner = deaf(desk.field)
+        with patch.multiple(held, attach=attached, audio_ready=press_once_the_audio_was_checked
+                            ), listen, owner:
+            late = confirmed(desk.send, command, request)
+        assert (late.status_code, late.json.get("error")) == (409, sentence("recording"))
+        assert attaching and held.writer is None
+        assert not [path for path in tmp_path.rglob("*") if path.is_file()]
+
         desk.stream.feed(session_audio.PCM)
         row, = confirmed(desk.send, command, request).json["result"][rows]
         with overtaken(desk.field, told=False):
             ended = desk.send(finish, dict(runId=run, record=row["record"]))
         assert ended.status_code == 200, ended.json
+
+
+@pytest.mark.parametrize("command", [session_audio.BEGIN, logged_audio.BEGIN])
+def test_a_recording_whose_session_stop_all_just_ended_names_stop_all(tmp_path, command):
+    with session_audio.desktop(tmp_path) as desk:
+        run, hz = listening.start(desk), 99_500_000
+        request = dict(runId=run, freq_hz=hz) | listening.acknowledged(hz, "wfm")
+        decision = desk.send(command, request).json["decision"]
+        audit = desk.field.audit
+
+        def ended_as_it_starts(action, *args, **kwargs):
+            if action == "workspace_started":
+                desk.field.ask_to_stop()
+                assert desk.stream.session.claim.cancel.wait(WAIT)
+            return audit(action, *args, **kwargs)
+
+        with patch.object(desk.field, "audit", ended_as_it_starts):
+            late = desk.send(command, request, decision)
+        assert (late.status_code, late.json["error"]) == (409, sentence("recording"))
+        assert desk.stream.session.writer is None

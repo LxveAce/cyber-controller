@@ -172,13 +172,13 @@ def recording_index(services):
     return vars(services.field).setdefault("_recording_index", RecordingIndex())
 
 
-def ready(call, session):
+def ready(call, session, stopped=None):
     with session.lock:
         stream = session.stream
         require_acknowledged(call.request, freq_hz=stream.frequency, mode=session.mode)
         try:
-            session.ready()
-        except ValueError as error:
+            session.ready(stopped=stopped)
+        except (ValueError, Overtaken) as error:
             abort(409, description=str(error))
         if stream.frequency != call.request["freq_hz"]:
             abort(409, description="Session changed or already recording. Refresh audio files.")
@@ -242,8 +242,8 @@ def bind(services):
     def listing(call):
         return report(call.request["runId"])
 
-    def selection(call, session):
-        stream = ready(call, session)
+    def selection(call, session, stopped=None):
+        stream = ready(call, session, stopped)
         try:
             library, _ = _folders()
         except (OSError, ValueError):
@@ -257,7 +257,7 @@ def bind(services):
     def begin(call):
         run = call.request["runId"]
         session = session_for(run)
-        stream, subjects = selection(call, session)
+        stream, subjects = selection(call, session, call.stopped)
         if subjects != call.subjects:
             abort(409, description="The audio session changed. Review again.")
         try:

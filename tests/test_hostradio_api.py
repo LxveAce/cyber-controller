@@ -12,6 +12,7 @@ from src.ui.web import hostradio_api
 @pytest.fixture
 def radios():
     wifi, ble, deep = Mock(), Mock(), Mock()
+    wifi.stopped.return_value = False
     wifi.adapters.return_value = [
         {"interface": "built-in", "external": False},
         {"interface": "usb1", "external": True},
