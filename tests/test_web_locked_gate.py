@@ -608,7 +608,7 @@ def test_every_older_read_that_goes_on_is_one_the_workspace_makes(ws):
     fixed = {rule.partition("<")[0]: endpoint for endpoint, rule in rules.items()}
     left = {address for address in asked if not address.startswith("/api/work/")
             and not isinstance(WHILE_SHUT.get(fixed.get(address)), Shows)}
-    assert left == {"/api/first-run", "/api/incidents/import", "/api/alerts/", "/api/settings"}
+    assert left == {"/api/first-run", "/api/alerts/", "/api/settings"}
 
 
 def test_events_that_go_on_say_why():
