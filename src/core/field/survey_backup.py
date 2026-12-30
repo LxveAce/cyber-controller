@@ -11,6 +11,7 @@ import stat
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
+from threading import Lock
 from typing import TYPE_CHECKING, Literal
 
 from src.security import win_acl
@@ -22,10 +23,15 @@ if TYPE_CHECKING:
 
 _DAY_NS = 86_400_000_000_000
 _NAME = re.compile(r"survey-([0-9]{20})-([0-9]{20})\.db")
+_PART = re.compile(r"[0-9a-f]{32}\.part(?:-journal|-wal|-shm)?")
 _SPACE = "Survey backup skipped. Free space equal to twice the database size is required."
 _CLOCK = "This computer's clock is earlier than the date of the last survey backup."
 _DAMAGED = "An earlier survey backup could not be verified. It was left in place."
 _CLEANUP = "The unfinished survey backup could not be safely removed."
+_KEPT = "An older survey backup holds drives the database no longer has. It was kept."
+
+# The store's owner lock excludes other processes, but two callers could share that lock.
+_lock = Lock()
 
 
 @dataclass(frozen=True)
@@ -77,7 +83,8 @@ def _protect(path: Path, info: os.stat_result, *, directory: bool = False) -> No
 
 class _Folder:
     def __init__(self, root: Path):
-        self.path = root.absolute() / "survey" / "backups"
+        self.path = root.resolve(strict=True) / "survey" / "backups"
+        self.unfinished: list[Path] = []
         self.parents = {p: _identity(p.lstat(), directory=True)
                         for p in reversed(self.path.parents)}
         try:
@@ -109,6 +116,9 @@ class _Folder:
         highest = 0
         known = []
         for path in sorted(self.path.iterdir(), key=lambda p: p.name):
+            if _PART.fullmatch(path.name):
+                self.unfinished.append(path)
+                continue
             match = _NAME.fullmatch(path.name)
             if not match:
                 continue
@@ -122,6 +132,17 @@ class _Folder:
                 known.append(_Copy(path, info, int(match[2])))
         self.check()
         return highest, known
+
+    def clear_unfinished(self, say: list[str]) -> None:
+        for path in self.unfinished:
+            try:
+                info = _identity(path.lstat())
+                self.check()
+                _identity(path.lstat(), expected=info)
+                files.remove_file(path, reason="An interrupted survey backup left this file")
+            except OSError:
+                if _CLEANUP not in say:
+                    say.append(_CLEANUP)
 
 
 def _supported(application_id: int, version: int) -> bool:
@@ -217,20 +238,57 @@ def _verify(part: Path, info: os.stat_result, version: int) -> None:
         os.fsync(file.fileno())
 
 
+def _drive_ids(place: _Folder, copy: _Copy, query: str) -> set[str] | None:
+    try:
+        place.check()
+        _identity(copy.path.lstat(), expected=copy.info)
+        _check_journals(copy.path, standalone=True)
+        with closing(_open(copy.path, "ro&immutable=1")) as db:
+            return {drive for drive, in db.execute(query)}
+    except (OSError, sqlite3.Error):
+        return None
+
+
 def _prune(place: _Folder, known: list[_Copy], say: list[str]) -> None:
-    if len(known) < 3:
+    if len(known) <= 3:
         return
     try:
         # Losing a newer copy during publication must not cost an older one too.
         for copy in reversed(known):
             place.check()
             _read_header(copy.path, copy.info)
-        for copy in known[:-2]:
-            place.check()
-            _identity(copy.path.lstat(), expected=copy.info)
-            files.remove_file(copy.path, reason="Three newer survey backups are available")
     except OSError:
-        say.append("Survey backup made. Some older backups could not be removed safely.")
+        if _DAMAGED not in say:
+            say.append(_DAMAGED)
+        return
+
+    unreadable = None
+    for i, copy in enumerate(known[:-3]):
+        if copy is unreadable:
+            continue
+        following = known[i + 1]
+        listed = _drive_ids(
+            place, copy, "SELECT id FROM session WHERE origin <> 'import' OR state = 'stopped'")
+        accounted = _drive_ids(
+            place, following, "SELECT id FROM session UNION ALL SELECT session FROM removal")
+        if listed is None or accounted is None:
+            if _DAMAGED not in say:
+                say.append(_DAMAGED)
+            if accounted is None:
+                unreadable = following
+            continue
+        if not listed.issubset(accounted):
+            if _KEPT not in say:
+                say.append(_KEPT)
+            continue
+        try:
+            place.check()
+            _identity(following.path.lstat(), expected=following.info)
+            _identity(copy.path.lstat(), expected=copy.info)
+            files.remove_file(copy.path, reason="The next backup accounts for these drives")
+        except OSError:
+            say.append("Survey backup made. Some older backups could not be removed safely.")
+            return
 
 
 def _discard(place: _Folder, part: Path, info: os.stat_result, say: list[str]) -> None:
@@ -245,12 +303,14 @@ def _discard(place: _Folder, part: Path, info: os.stat_result, say: list[str]) -
 
 def at_start(store: Survey, *, now_ns: int) -> Backup:
     """Run once after recovery. The caller keeps rollback writers paused until this returns."""
-    return _backup(store.folder, now_ns, survey_schema.SCHEMA, store.opened)
+    with _lock:
+        return _backup(store.folder, now_ns, survey_schema.SCHEMA, store.opened)
 
 
 def before_schema(folder: Path, *, version: int, now_ns: int) -> Backup:
     """Hold the private store's lock and pause writers through migration. Only made permits it."""
-    return _backup(folder, now_ns, version, None)
+    with _lock:
+        return _backup(folder, now_ns, version, None)
 
 
 def _backup(folder: Path, now: int, version: int, opened: Opened | None) -> Backup:
@@ -272,6 +332,7 @@ def _backup(folder: Path, now: int, version: int, opened: Opened | None) -> Back
     if place is None:
         return Backup("failed", latest, tuple(say))
 
+    place.clear_unfinished(say)
     part_info = None
     failure = "The survey database could not be read or its version did not match."
     try:
@@ -285,6 +346,8 @@ def _backup(folder: Path, now: int, version: int, opened: Opened | None) -> Back
             _require_version(source, version)
             _identity(path.lstat(), expected=original)
             if opened is not None and _empty(source):
+                if latest is not None:
+                    say.append("The survey database is empty. An earlier survey backup exists.")
                 return Backup("empty", latest, tuple(say))
             if latest is not None:
                 if latest > now:
@@ -340,5 +403,6 @@ def _backup(folder: Path, now: int, version: int, opened: Opened | None) -> Back
         if part_info is not None:
             _discard(place, part, part_info, say)
         return Backup("failed", latest, tuple(say))
+    known.append(_Copy(final, published, now))
     _prune(place, known, say)
     return Backup("made", now, tuple(say))

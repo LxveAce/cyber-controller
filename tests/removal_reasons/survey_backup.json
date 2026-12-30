@@ -1,0 +1,9 @@
+{
+  "src/core/field/survey_backup.py": {
+    "_prune": {
+      "reason": "WRITES_ITS_NEW_COPY",
+      "counts": {"prune": 1},
+      "why": "An older copy goes only once the copy made after it accounts for every drive it holds."
+    }
+  }
+}

@@ -2,8 +2,11 @@ import os
 import shutil
 import sqlite3
 import stat
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing
 from dataclasses import replace
+from queue import Queue
+from threading import Barrier, Event
 from types import SimpleNamespace
 
 import pytest
@@ -13,6 +16,7 @@ from src.core.field import survey_backup as backup
 from src.core.field.streams import TRACK
 from src.security import win_acl
 from tests.support import win_rights
+from tests.test_folder_out import link_to
 from tests.test_surveydb_write import database, fix, make, raw, without_wal
 
 NOW = 1_790_000_000_000_000_000
@@ -100,6 +104,38 @@ def snapshot(folder):
     return {p.name: p.read_bytes() for p in copies(folder).iterdir()}
 
 
+def test_link_above_the_drive_folder_is_allowed(folder, tmp_path):
+    drive = folder / "drive"
+    drive.mkdir()
+    alias = tmp_path / "alias"
+    link_to(alias, folder)
+    with closing(surveydb.open_survey(alias / "drive", app_version="2")) as live:
+        make(live)
+        assert backup.at_start(live, now_ns=NOW) == backup.Backup("made", NOW, ())
+        assert force(live.folder) == backup.Backup("made", NOW, ())
+        assert set(snapshot(drive)) == {name(1), name(2)}
+
+
+def test_backup_folder_link_is_refused(store, folder, tmp_path):
+    make(store)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    link_to(copies(folder), outside)
+    result = backup.at_start(store, now_ns=NOW)
+    assert result.state == "failed" and result.say
+    assert not list(outside.iterdir())
+
+
+def test_link_at_survey_is_refused(store, folder, tmp_path):
+    store.close()
+    survey = folder / "survey"
+    moved = tmp_path / "moved"
+    survey.rename(moved)
+    link_to(survey, moved)
+    assert force(folder).state == "failed"
+    assert not (moved / "backups").exists()
+
+
 @pytest.mark.parametrize("insert", [
     "INSERT INTO removal (session, kind, at, open) VALUES ('a', 'removed', 1, 0)",
     "INSERT INTO import_receipt (session, folder, state, imported_at, files)"
@@ -172,6 +208,7 @@ def test_free_space_uses_the_page_count_in_the_log_too(store, folder, monkeypatc
 def test_no_writes_or_acl_changes_when_store_cannot_write_privately(
         store, folder, monkeypatch, reason):
     assert force(folder).state == "made"
+    (copies(folder) / ("a" * 32 + ".part")).write_bytes(b"still busy")
     before = snapshot(folder)
     store.opened = replace(store.opened, read_only="busy" if reason == "read_only" else "",
                            private=reason != "unprotected")
@@ -180,6 +217,79 @@ def test_no_writes_or_acl_changes_when_store_cannot_write_privately(
     result = backup.at_start(store, now_ns=NOW + DAY + 1)
     assert result.state == reason and result.latest_ns == NOW and result.say
     assert snapshot(folder) == before
+
+
+def test_recent_call_clears_only_abandoned_parts_and_journals(store, folder):
+    make(store)
+    assert force(folder).state == "made"
+    place = copies(folder)
+    part = "a" * 32 + ".part"
+    for other in ("unrelated.part", part + "-extra", part.upper(), "0" * 31 + ".part"):
+        (place / other).write_bytes(b"keep")
+    before = snapshot(folder)
+    for n in range(3):
+        (place / f"{n:032x}.part").write_bytes(b"interrupted")
+    (place / ("0" * 32 + ".part-journal")).write_bytes(b"interrupted")
+    assert backup.at_start(store, now_ns=NOW) == backup.Backup("recent", NOW, ())
+    assert snapshot(folder) == before
+
+
+@pytest.mark.parametrize("state", ["empty", "failed", "space"])
+def test_sweep_precedes_source_and_space_checks(store, folder, monkeypatch, state):
+    place = copies(folder)
+    place.mkdir()
+    for suffix in ("-wal", "-shm"):
+        (place / ("ef" * 16 + ".part" + suffix)).touch()
+    if state == "failed":
+        store.close()
+        database(folder).rename(folder / "missing")
+    elif state == "space":
+        make(store)
+        monkeypatch.setattr(shutil, "disk_usage", lambda path: SimpleNamespace(free=0))
+    result = backup.at_start(store, now_ns=NOW)
+    assert result.state == state
+    assert not list(place.iterdir())
+
+
+def test_space_is_measured_after_recovering_an_unfinished_copy(store, folder, monkeypatch):
+    make(store)
+    with closing(raw(folder)) as db:
+        size = db.execute("PRAGMA page_size").fetchone()[0]
+        needed = 2 * size * db.execute("PRAGMA page_count").fetchone()[0]
+    place = copies(folder)
+    place.mkdir()
+    part = place / ("a" * 32 + ".part")
+    part.write_bytes(b"x")
+    monkeypatch.setattr(shutil, "disk_usage", lambda path: SimpleNamespace(
+        free=needed - int(part.exists())))
+    assert backup.at_start(store, now_ns=NOW) == backup.Backup("made", NOW, ())
+    assert set(snapshot(folder)) == {name(1)}
+
+
+def test_failed_cleanup_warns_and_continues_without_following_links(store, folder, monkeypatch):
+    place = copies(folder)
+    place.mkdir()
+    refused = place / ("1" * 32 + ".part")
+    refused.touch()
+    other = folder / "manual"
+    other.write_bytes(b"keep")
+    linked = place / ("2" * 32 + ".part")
+    linked.hardlink_to(other)
+    leftover = place / ("3" * 32 + ".part")
+    leftover.touch()
+    remove = files.remove_file
+
+    def refuse_one(path, *, reason):
+        if path == refused:
+            raise PermissionError
+        assert path == leftover
+        remove(path, reason=reason)
+
+    monkeypatch.setattr(files, "remove_file", refuse_one)
+    result = force(folder)
+    assert result.state == "made" and backup._CLEANUP in result.say
+    assert refused.exists() and not leftover.exists()
+    assert linked.read_bytes() == other.read_bytes() == b"keep"
 
 
 def use_connections(monkeypatch, factory):
@@ -214,6 +324,110 @@ def test_read_stays_on_the_first_snapshot_across_a_commit_between_steps(store, f
     assert store.session(drive.id).name == "later"
     with closing(sqlite3.connect(copies(folder) / name(1))) as db:
         assert db.execute("SELECT name FROM session").fetchall() == [(drive.name,)]
+
+
+def test_schema_backup_waits_for_the_live_part_to_be_published(store, folder, monkeypatch):
+    make(store)
+    copying = Barrier(2, timeout=30)
+    resume = Event()
+    second = Queue()
+    lock = backup._lock
+    copy = backup._copy
+
+    class ObservedLock:
+        def __enter__(self):
+            if not lock.acquire(blocking=False):
+                second.put("waiting")
+                lock.acquire()
+
+        def __exit__(self, *args):
+            lock.release()
+
+    def pause(source, part, info):
+        copying.wait()
+        assert resume.wait(30)
+        assert part.exists()
+        copy(source, part, info)
+
+    monkeypatch.setattr(backup, "_lock", ObservedLock())
+    monkeypatch.setattr(backup, "_copy", pause)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(backup.at_start, store, now_ns=NOW)
+        copying.wait()
+        part, = copies(folder).glob("*.part")
+        monkeypatch.setattr(backup, "_copy", copy)
+        other = pool.submit(force, folder)
+        other.add_done_callback(lambda future: second.put("finished"))
+        try:
+            assert second.get(timeout=30) == "waiting"
+            assert part.exists()
+        finally:
+            resume.set()
+        assert first.result().state == other.result().state == "made"
+    assert set(snapshot(folder)) == {name(1), name(2)}
+
+
+def test_empty_store_after_a_loss_points_to_its_last_copy(store, folder):
+    make(store)
+    assert force(folder).state == "made"
+    store.close()
+    database(folder).rename(folder / "lost")
+    with closing(surveydb.open_survey(folder, app_version="2")) as fresh:
+        assert backup.at_start(fresh, now_ns=NOW) == backup.Backup("empty", NOW, (
+            "The survey database is empty. An earlier survey backup exists.",))
+
+
+@pytest.mark.parametrize("origin,state,keep", [
+    ("live", "running", True), ("import", "stopped", True), ("import", "waiting", False),
+])
+def test_only_the_last_copy_of_listed_drives_survives_a_loss(
+        store, folder, monkeypatch, origin, state, keep):
+    old = make(store, origin=origin, state=state)
+    for _ in range(3):
+        assert force(folder).state == "made"
+    previous = snapshot(folder)
+    store.close()
+    database(folder).rename(folder / "lost")
+    monkeypatch.setattr(surveydb.time, "time", lambda: (NOW + DAY) / 10**9)
+    with closing(surveydb.open_survey(folder, app_version="2")) as fresh:
+        assert make(fresh).id != old.id
+        for i in range(1, 4):
+            result = backup.at_start(fresh, now_ns=NOW + i * (DAY + 1))
+            assert result.state == "made"
+    expected = {name(3 + i, NOW + i * (DAY + 1)) for i in range(1, 4)}
+    if keep:
+        expected.add(name(3))
+        assert result.say == (
+            "An older survey backup holds drives the database no longer has. It was kept.",)
+        assert (copies(folder) / name(3)).read_bytes() == previous[name(3)]
+    else:
+        assert result.say == ()
+    assert set(snapshot(folder)) == expected
+
+
+def test_four_copies_of_a_growing_database_leave_three(store, folder):
+    for i in range(4):
+        make(store, name=f"Drive {i}")
+        assert force(folder) == backup.Backup("made", NOW, ())
+    assert set(snapshot(folder)) == {name(2), name(3), name(4)}
+
+
+@pytest.mark.parametrize("sequence", [1, 2])
+def test_an_unreadable_candidate_or_neighbour_stops_removal(store, folder, sequence):
+    make(store)
+    for _ in range(3):
+        assert force(folder).state == "made"
+    with closing(sqlite3.connect(copies(folder) / name(sequence))) as db:
+        # The journal suffix can take the test's temporary path past the Windows limit.
+        db.execute("PRAGMA journal_mode = MEMORY")
+        db.execute("ALTER TABLE session RENAME TO unavailable")
+    before = snapshot(folder)
+    result = force(folder)
+    assert result.state == "made" and backup._DAMAGED in result.say
+    after = snapshot(folder)
+    assert after.pop(name(4)) and after == before
+    assert force(folder).state == "made"
+    assert (copies(folder) / name(2)).exists() == (sequence == 2)
 
 
 def test_each_copy_checked_once_and_removal_rotates_out(store, folder, monkeypatch):
@@ -416,10 +630,14 @@ def test_scratch_swap_is_reported_and_never_cleaned_up_as_ours(store, folder, mo
         source.write_bytes(b"another file")
         raise PermissionError
 
-    monkeypatch.setattr(files, "promote", swap)
-    result = force(folder)
+    with monkeypatch.context() as patch:
+        patch.setattr(files, "promote", swap)
+        result = force(folder)
     assert result.state == "failed" and len(result.say) >= 2
-    assert next(copies(folder).glob("*.part")).read_bytes() == b"another file"
+    part, = copies(folder).glob("*.part")
+    assert part.read_bytes() == b"another file"
+    assert force(folder).state == "made"
+    assert not part.exists() and part.with_suffix(".elsewhere").exists()
 
 
 def test_link_swap_during_sync_stops_pruning(store, folder, monkeypatch):
@@ -465,9 +683,13 @@ def test_publication_never_replaces_a_competing_file(store, folder, monkeypatch,
     place = copies(folder)
     first = (place / name(1)).read_bytes()
     if stage == "scratch":
-        monkeypatch.setattr(backup.secrets, "token_hex", lambda n: "ab" * n)
         other = place / ("ab" * 16 + ".part")
-        other.write_bytes(b"keep")
+
+        def compete_for_scratch(n):
+            other.write_bytes(b"keep")
+            return "ab" * n
+
+        monkeypatch.setattr(backup.secrets, "token_hex", compete_for_scratch)
     else:
         other = place / name(2)
         promote = files.promote
