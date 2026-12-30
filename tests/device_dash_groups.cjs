@@ -6,8 +6,8 @@ const { scripts } = require("./reform_views.cjs");
 
 const source = scripts().get("views/device-dash.js");
 
-function dashboard() {
-  const document = fakeDocument(), window = {};
+function dashboard({ confirm, postJSON } = {}) {
+  const document = fakeDocument(), window = { confirm }, actions = {};
   const create = document.createElement;
   document.createElement = tag => {
     const node = create(tag);
@@ -25,12 +25,13 @@ function dashboard() {
   const ctx = {
     getJSON: async () => inventory,
     esc: text => String(text).replace(/[&<>"']/g, char => "&#" + char.charCodeAt(0) + ";"),
-    wireBtn() {}, bindTerminal() {}, unbindTerminalEl() {}, invalidateSubscription() {},
+    wireBtn(id, handler) { actions[id] = handler; }, postJSON,
+    bindTerminal() {}, unbindTerminalEl() {}, invalidateSubscription() {},
   };
   vm.runInNewContext(source, { window, document });
   window.CCViews["device-dash"](ctx);
   return {
-    table, document, ctx,
+    table, document, ctx, actions,
     refresh(list) { inventory = list; return ctx.refreshDevices(); },
     rows: () => table.children.map(row => [row.dataset.port ?? null, row.textContent]),
     button: port => tagged(table, "button").find(node => node.dataset.pickerPort === port),

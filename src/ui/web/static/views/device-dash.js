@@ -254,6 +254,8 @@ window.CCViews["device-dash"] = function (ctx) {
   wireBtn("dash-connect", function () {
     if (!selectedPort) { setDevMsg("select a device first", true); return; }
     var port = selectedPort;
+    if (!window.confirm("Connect to " + port + "?\n\nOpening the port can restart the board. " +
+        "An optional probe may count as a password attempt.")) return;
     setDevMsg("connecting " + port + "…");
     postJSON("/api/connect", { port: port })
       .then(function (r) {

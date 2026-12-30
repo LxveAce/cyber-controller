@@ -71,9 +71,12 @@
 
     document.querySelectorAll('.btn-connect').forEach(function (btn) {
         btn.addEventListener('click', function () {
+            const port = btn.getAttribute('data-port');
+            if (!window.confirm('Connect to ' + port + '?\n\nOpening the port can restart the board. ' +
+                'An optional probe may count as a password attempt.')) return;
             btn.disabled = true;
             btn.textContent = 'Connecting...';
-            postConnect('/api/connect', btn.getAttribute('data-port')).then(function (data) {
+            postConnect('/api/connect', port).then(function (data) {
                 if (data && data.error) {
                     btn.disabled = false;
                     btn.textContent = 'Connect';
