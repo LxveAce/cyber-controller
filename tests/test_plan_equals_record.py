@@ -63,17 +63,24 @@ from src.core.firmware.request import (
     TailsImage,
     ask,
 )
+from src.core.firmware.resolvers import builds
 from src.core.firmware.schema import How, NotFixed
 from tests.golden.flash import cases as rules
 from tests.golden.flash import record
 
 FLASH = Path(__file__).parent / "golden" / "flash"
-FOLDERS = {"marauder": FLASH / "marauder", "kept": FLASH / "esptool" / "kept"}
+FOLDERS = {"marauder": FLASH / "marauder", **{
+    name: FLASH / "esptool" / name
+    for name in ("kept", "nested", "madeone", "madetwo", "held", "heldmade")}}
 #: What no case of the record asks for and the plan answers in another way than the old path.
 OF_THEIR_OWN = {"kept": [rules.case_of(
     "airtag_scanner", "airtag-scanner", rules.Board("esp32s3", 8),
     rules.Request(build="Scanner"))]}
 INTENDED = json.loads((FLASH / "intended" / "plan.json").read_text(encoding="utf-8"))
+#: The differences that many cases share. ``old`` and ``new`` are patterns for what ``_told`` gives of
+#: each side, ``cases`` how many there are in each of ``FOLDERS``, and ``owed`` what is still to
+#: be built, where the plan is the one that has to change.
+CLASSES = json.loads((FLASH / "intended" / "resolvers.json").read_text(encoding="utf-8"))
 MARAUDER_C5 = "esp32_marauder_v1_21_1_20261201_dual_mini_c5.bin"
 MARAUDER_CYD = "esp32_marauder_v1_21_1_20261206_cyd_2432S024_guition.bin"
 
@@ -83,14 +90,15 @@ MARAUDER_CYD = "esp32_marauder_v1_21_1_20261206_cyd_2432S024_guition.bin"
 FOUND_OUT_LATER = {
     "what a file holds": (
         "Its SHA-256 differs|was built for an|is empty or cannot be read|is not an app alone"
-        "|does not match the SHA-256", 7, 12),
-    "what is kept on this computer": ("GitHub could not be reached", 2, 10),
+        "|does not match the SHA-256", 7, 12, 12, 13, 10, 53, 32),
+    "what is kept on this computer": ("GitHub could not be reached", 2, 10, 6, 5, 10, 14, 12),
     "what the board's table holds": (
-        "partition table of the board on PORTX could not be read", 1, 0),
-    "how large the app is": ("and the partition .* of the board holds", 1, 0),
+        "partition table of the board on PORTX could not be read", 1, 0, 1, 1, 0, 5, 1),
+    "how large the app is": ("and the partition .* of the board holds", 1, 0, 1, 1, 0, 5, 1),
     "how much flash the image asks for": (
-        "This build needs 4MB of flash and the board has 2MB", 20, 19),
-    "where a file may be fetched from": ("refusing URL to non-allowlisted host", 0, 2),
+        "This build needs 4MB of flash and the board has 2MB", 20, 19, 34, 12, 32, 36, 14),
+    "where a file may be fetched from": (
+        "refusing URL to non-allowlisted host", 0, 2, 0, 0, 0, 0, 0),
 }
 
 
@@ -101,7 +109,8 @@ def _registry() -> registry.Registry:
 
 @cache
 def _cases(folder: str) -> tuple[list, dict, dict]:
-    cases = [case for case in record.cases_of(FOLDERS[folder]) if case.request.job == "flash"]
+    cases = [case for case in record.cases_of(FOLDERS[folder])
+             if case.request.job == "flash" and not case.request.file]
     stored, listings = record.read(FOLDERS[folder])[1], record.listings_of(FOLDERS[folder], cases)
     for case in OF_THEIR_OWN.get(folder, ()):
         cases.append(case)
@@ -110,40 +119,47 @@ def _cases(folder: str) -> tuple[list, dict, dict]:
 
 
 @cache
-def _builds(profile: str, listing: str, folder: str) -> tuple[Build, ...]:
+def _release(profile: str, listing: str, folder: str) -> Release:
     listings = _cases(folder)[2]
     listed = (listings[listing] if listing in listings else record._another_release(
         listings[listing.removesuffix(rules.LATER)]))
-    return tuple(
-        Build(name=found["name"], chip=found["chip"], label=found.get("label", ""),
-              url=found["url"], release=listed.tag, size=found.get("size"),
-              digest=found.get("digest", ""), updated_at=found.get("updated_at", ""),
-              board=(found.get("boot_files") or {}).get("board", ""),
-              older_builds=found.get("older_builds", 0))
-        for found in record._release_of(profile, listed)._resolved())
+    served = record._release_of(profile, listed)
+    address = (served.cfg.get("resolver_params") or {}).get("api_url")
+    rows = json.loads(served.answers[address])["assets"] if listed.files else []
+    return builds(_registry().profiles[profile], listed.tag, rows)
+
+
+def _builds(profile: str, listing: str, folder: str) -> tuple[Build, ...]:
+    return _release(profile, listing, folder).builds
 
 
 def _facts(folder: str, case, variant=rules.STORED):
     """The request of *case* and what is known when its board has been read."""
     asked, board = case.request, case.board
     kept_later = case.computer.network == rules.KEPT_FROM_ANOTHER
-    builds = _builds(case.profile, case.listing + rules.LATER * kept_later, folder)
+    release = _release(case.profile, case.listing + rules.LATER * kept_later, folder)
     place = None
     if board.chip and asked.mode == "app" and board.table != "unreadable":
         place = firmware_file.app_place(
             record._BOARD_TABLES[board.table],
             board.flash_mb * record.MIB if board.flash_mb else None)
+    there, number = record._UF2_DRIVES[asked.uf2_drive]
+    drives = record._DRIVES[case.computer.platform]
+    chosen = None if number is None else drives[number]
     request = ask(
         Firmware(case.profile, asked.build.strip(), mode=asked.mode,
                  erase_first=asked.erase_first, pre_backup=asked.backup_first),
-        OnPort(record.PORT), work_id="w1", baud=asked.baud)
+        OnUf2Volume(chosen) if asked.uf2_drive else OnPort(record.PORT), work_id="w1",
+        baud=asked.baud, consent=[Confirm.UNPROVEN_TOOL])
     start = rules.PACKAGED_ESPTOOL if variant.packaged else rules.ESPTOOL
     return request, Known(
         _registry(),
         board=BoardRead(board.chip, board.flash_mb, "" if board.chip else "no answer",
                         place=place),
-        release=Release(builds),
-        programs={"esptool": Program(start, "bundled", f"{variant.major}.7.0")})
+        release=release,
+        programs={"esptool": Program(start, "bundled", f"{variant.major}.7.0")},
+        volumes={drives[one]: f"{drives[one]} (Model: Stand-in, Board-ID: STAND-IN-{at})"
+                 for at, one in enumerate(there)})
 
 
 def _starts(told: dict) -> list[dict]:
@@ -169,12 +185,16 @@ def _handed(request, known) -> dict:
     if isinstance(answer.write, Refused):
         return {"starts": _starts(told), "files": told["files"], "refused": {
             "message": answer.write.reason, "choose_from": [], "try_mode": answer.write.try_mode}}
-    argv = told["write"]["argv"]
+    if isinstance(answer.write, CopyToVolume):
+        places = [answer.write.volume]
+    else:
+        argv = told["write"]["argv"]
+        places = [argv[argv.index(f"<{file['role']}>") - 1] for file in told["files"]]
     return {
         "starts": _starts(told),
-        "files": [{"place": argv[argv.index(f"<{file['role']}>") - 1], "role": file["role"],
-                   "name": file["name"], "source": file["url"],
-                   "pin": file["expect"]["sha256"] or ""} for file in told["files"]],
+        "files": [{"place": place, "role": file["role"], "name": file["name"],
+                   "source": file["url"], "pin": file["expect"]["sha256"] or ""}
+                  for place, file in zip(places, told["files"], strict=True)],
         "refused": None}
 
 
@@ -220,9 +240,38 @@ def _later(case) -> str:
     return ""
 
 
-def _compared(folder: str, variant) -> tuple[list[tuple], collections.Counter]:
+def _told(old: dict, new: dict, unlike: list[tuple]) -> tuple[list[str], list[str]]:
+    """What each side says where they differ. Where one alone refuses, that is its message, and "a
+    write" or "a plan" for the other. Else it is a line for each field that is not the same, and
+    the message of a refusal also where it is, so that no class takes a refusal it does not name."""
+    if (old["refused"] is None) != (new["refused"] is None):
+        return tuple([side["refused"]["message"] if side["refused"] else goes_on]
+                     for side, goes_on in ((old, "a write"), (new, "a plan")))
+    return tuple(
+        ([each["refused"]["message"]] if each["refused"] else [])
+        + [f"{found[0]}: {found[side]}" for found in unlike if found[0] != "refused.message"]
+        for side, each in ((1, old), (2, new)))
+
+
+def _class_of(told: tuple[list[str], list[str]]) -> dict | None:
+    return next((one for one in CLASSES if all(
+        re.fullmatch(one[side], line) for side, lines in zip(("old", "new"), told)
+        for line in lines)), None)
+
+
+def _known_for_another_chip(names, known: Known) -> bool:
+    chips = {build.name: build.chip for build in known.release.builds}
+    return all(chips[name] in flash_core.CHIP_IDS and chips[name] != known.board.chip
+               for name in names)
+
+
+def _compared(folder: str, variant) -> tuple[collections.Counter, list[str]]:
+    """What each case of *folder* is, counted, and those that are nothing that is meant."""
     cases, stored, _listings = _cases(folder)
-    unlike, later = [], collections.Counter()
+    counts, faults = collections.Counter(), []
+    listed = collections.defaultdict(dict)
+    for one in INTENDED:
+        listed[one["case"]][one["field"]] = one["old"], one["new"]
     for case in cases:
         request, known = _facts(folder, case, variant)
         old = _recorded(rules.as_variant(stored[case.key], variant))
@@ -230,30 +279,66 @@ def _compared(folder: str, variant) -> tuple[list[tuple], collections.Counter]:
         if why and old["refused"] and isinstance(resolve(request, known), Plan):
             said = old["refused"]["message"]
             assert re.search(FOUND_OUT_LATER[why][0], said), f"{case.key}: {said}"
-            later[why] += 1
+            counts[why] += 1
             continue
-        unlike += [(case.key, *found) for found in _unlike(old, _handed(request, known))]
-    return unlike, later
+        new = _handed(request, known)
+        unlike = list(_unlike(old, new))
+        meant = listed.get(case.key)
+        if meant:
+            found = {path: (before, now) for path, before, now in unlike}
+            # The words of the stored variant are those that are written down.
+            same = found == meant if variant == rules.STORED else found.keys() == meant.keys()
+            counts["listed"] += 1
+            if not same:
+                faults.append(f"{case.key}: listed, and it is {found}")
+        elif not unlike:
+            counts["equal"] += 1
+        elif one := _class_of(_told(old, new, unlike)):
+            counts[one["class"]] += 1
+            if old["refused"] and new["refused"]:
+                gone = set(old["refused"]["choose_from"]) - set(new["refused"]["choose_from"])
+                if not _known_for_another_chip(gone, known):
+                    faults.append(f"{case.key}: no longer offers {gone}")
+        else:
+            faults += [f"{case.key}: {path}: {before!r} is now {now!r}"
+                       for path, before, now in unlike]
+    return counts, faults
+
+
+#: How many cases of each folder are what the old path did, field by field, and how many are in
+#: ``intended/plan.json``.
+EQUAL = (525, 362, 407, 273, 522, 880, 393)
+LISTED = (2, 9, 0, 0, 0, 0, 0)
 
 
 @pytest.mark.parametrize("variant", rules.VARIANTS, ids=str)
 @pytest.mark.parametrize("folder", FOLDERS)
 def test_a_plan_is_what_the_old_path_hands_over(folder, variant):
-    unlike, _later_ones = _compared(folder, variant)
-    meant = {(one["case"], one["field"]): (one["old"], one["new"]) for one in INTENDED
-             if one["case"] in _cases(folder)[1]}
-    found = {(key, path): (old, new) for key, path, old, new in unlike}
-    told = [f"{key}: {path}: {old!r} is now {new!r}" for (key, path), (old, new) in found.items()
-            if variant == rules.STORED and meant.get((key, path)) != (old, new)
-            or (key, path) not in meant]
-    assert not told, "\n".join(told[:40])
-    assert not meant.keys() - found.keys(), "an intended difference that is none"
+    counts, faults = _compared(folder, variant)
+    assert not faults, "\n".join(faults[:40])
+    at = list(FOLDERS).index(folder)
+    expected = {"equal": EQUAL[at], "listed": LISTED[at],
+                **{why: held[at] for why, (_words, *held) in FOUND_OUT_LATER.items()},
+                **{one["class"]: one["cases"][at] for one in CLASSES}}
+    assert +counts == +collections.Counter(expected)
+    assert sum(counts.values()) == len(_cases(folder)[0])
 
 
-def test_what_a_plan_cannot_know_is_counted():
-    counts = [_compared(folder, rules.STORED)[1] for folder in FOLDERS]
-    assert {why: tuple(count[why] for count in counts) for why in FOUND_OUT_LATER} == {
-        why: tuple(held) for why, (_words, *held) in FOUND_OUT_LATER.items()}
+def test_the_cases_with_a_file_of_the_person_are_counted():
+    """No plan is made of them here: the job that carries such a file has no plan function."""
+    counts = [sum(case.request.job == "flash" and bool(case.request.file)
+                  for case in record.cases_of(folder)) for folder in FOLDERS.values()]
+    assert dict(zip(FOLDERS, counts)) == {
+        "marauder": 0, "kept": 0, "nested": 0, "madeone": 17, "madetwo": 0, "held": 5,
+        "heldmade": 1}
+
+
+def test_each_class_of_differences_has_cases_and_says_why():
+    assert len({one["class"] for one in CLASSES}) == len(CLASSES)
+    for one in CLASSES:
+        assert set(one) == {"class", "old", "new", "reason", "owed", "cases"}, one["class"]
+        assert one["class"] and one["reason"] and len(one["cases"]) == len(FOLDERS)
+        assert sum(one["cases"]) > 0, one["class"]
 
 
 def test_each_intended_difference_says_why():
@@ -406,7 +491,7 @@ def test_the_record_tells_the_missing_size_before_the_build():
     def told(request, known) -> str:
         answer = resolve(request, known)
         return answer.why if isinstance(answer, Refused) else "planned"
-    in_its_place, asked = collections.Counter(), 0
+    in_its_place, firmwares, asked = collections.Counter(), set(), 0
     for folder in FOLDERS:
         for case in _cases(folder)[0]:
             if not case.board.chip or case.board.flash_mb or case.request.backup_first:
@@ -416,11 +501,15 @@ def test_the_record_tells_the_missing_size_before_the_build():
             unsized = told(request, known)
             sized = told(request, replace(known, board=replace(known.board, flash_mb=4)))
             if unsized != sized:
-                assert (unsized, case.profile, case.request.mode) == (
-                    "no flash size", "marauder", "full"), case.key
+                assert (unsized, case.request.mode) == ("no flash size", "full"), case.key
+                firmwares.add(case.profile)
                 in_its_place[sized] += 1
-    assert asked == 190
-    assert in_its_place == {"choose a build": 14, "too small": 9, "planned": 22}
+    assert asked == 856
+    assert in_its_place == {"choose a build": 36, "too small": 9, "planned": 32,
+                            "no boot files": 16, "no build": 14, "no release": 2}
+    # Each of them is written in files, and none as one whole image.
+    assert all(_registry().profiles[name].images.model == "multi-file-offsets"
+               for name in firmwares)
 
 
 def _digest(**asked) -> str:

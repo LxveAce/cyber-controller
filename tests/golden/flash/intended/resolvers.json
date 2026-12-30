@@ -1,0 +1,162 @@
+[
+  {
+    "class": "the pins are not fixed",
+    "old": "(?s)Nothing was written\\. The profile of .* cannot find its builds: .*|starts: \\[.*read.flash.*\\]",
+    "new": "Nothing was written\\. The firmware is not published as a fixed version yet, so there is nothing to download\\.|starts: \\[\\]",
+    "reason": "The old path told a release that is not pinned yet as a fault of the app. The app has a sentence for it, and nothing is read of the board before it is said.",
+    "owed": "",
+    "cases": [0, 0, 0, 7, 0, 7, 0]
+  },
+  {
+    "class": "the boot files of a pinned release",
+    "old": "(?s).*",
+    "new": "Nothing was written\\. The boot files of this firmware cannot be planned yet\\.|refused\\.try_mode: app|starts: \\[\\]",
+    "reason": "No plan is made of boot files that are fetched by their pins. What the old path said or wrote is held again once there is one.",
+    "owed": "bootfiles",
+    "cases": [0, 0, 0, 0, 0, 76, 19]
+  },
+  {
+    "class": "a flash that is refused reads no backup",
+    "old": "Pre-flash backup did not pass: The size of the flash could not be read, so 4 MB were read\\..*|Nothing was written\\. The profile has no boot files for ESP32\\..*|refused\\.try_mode: |starts: \\[.*read.flash.*\\]",
+    "new": "Nothing was written\\. (The profile has no boot files for ESP32\\..*|The firmware is not published as a fixed version yet.*)|refused\\.try_mode: app|starts: \\[\\]",
+    "reason": "What refuses the flash whatever the board holds is told before anything is read of the board, so nobody waits for a backup of a flash that cannot follow.",
+    "owed": "",
+    "cases": [0, 0, 0, 2, 0, 1, 0]
+  },
+  {
+    "class": "no boot files is told first",
+    "old": "Nothing was written\\. The profile has no boot files for ESP[\\w-]+\\..*|refused\\.choose_from: \\[\\]|refused\\.try_mode: \\w*",
+    "new": "Nothing was written\\. (The board did not say how much flash it has.*|This firmware has no build for an .*|\\S+ is not a build for an .*|\\S+ is not in the latest release .*)|Nothing was written yet\\. This firmware has \\d+ builds .*|refused\\.choose_from: \\[.*\\]|refused\\.try_mode: \\w*",
+    "reason": "The profile has boot files for no chip, and the plan knows that of a build alone. It tells of the size, the build or the choice before it.",
+    "owed": "bootfiles",
+    "cases": [0, 0, 0, 27, 0, 0, 0]
+  },
+  {
+    "class": "a build for another chip is not offered",
+    "old": "Nothing was written\\. (\\S+ was built for an .*|\\S+ is not in the latest release of this firmware\\..*|esp32 fits more than one build.*)|Nothing was written yet\\. This firmware has \\d+ builds for an .*|refused\\.choose_from: \\[.*\\]",
+    "new": "Nothing was written\\. This firmware has no build for an ESP[\\w-]+, which is what this board is\\.|refused\\.choose_from: \\[\\]",
+    "reason": "A build that is known to be for another chip is not offered and not fetched. The old path told of the chip after the fetch, or offered the build.",
+    "owed": "",
+    "cases": [0, 0, 0, 0, 7, 68, 27]
+  },
+  {
+    "class": "the first 4 MB are named",
+    "old": "Pre-flash backup did not pass: The size of the flash could not be read, so 4 MB were read\\..*|starts\\[0\\]\\.args\\[\\d+\\]: <backup>",
+    "new": "Pre-flash backup did not pass: The size of the flash could not be read, so 4 MB were read\\..*|starts\\[0\\]\\.args\\[\\d+\\]: <first 4 MB of the flash>",
+    "reason": "The old path makes the same file. A plan is shown before it is made, so it says that the file holds the first 4 MB and need not be the whole flash.",
+    "owed": "",
+    "cases": [0, 0, 2, 2, 5, 7, 6]
+  },
+  {
+    "class": "the board is read once, before the backup",
+    "old": "Pre-flash backup did not pass: No backup was made\\. The board did not answer.*",
+    "new": "Nothing was written\\. The board did not answer, so its chip is not known\\..*",
+    "reason": "The board is read once, before the backup, so the words are those for a board that could not be read.",
+    "owed": "",
+    "cases": [0, 0, 1, 1, 1, 3, 1]
+  },
+  {
+    "class": "a release of source only",
+    "old": "",
+    "new": "This release has no firmware files, only source\\.",
+    "reason": "The old path gave no words for a release that has its source and no file to flash.",
+    "owed": "",
+    "cases": [0, 0, 0, 0, 0, 6, 6]
+  },
+  {
+    "class": "no file was chosen",
+    "old": "|Nothing was written\\. This firmware has no build for an .*",
+    "new": "Choose a firmware file first\\.",
+    "reason": "The firmware has no release, so the person's own file is what is missing, whatever the board is.",
+    "owed": "",
+    "cases": [0, 0, 0, 8, 0, 0, 0]
+  },
+  {
+    "class": "a whole image has no app alone",
+    "old": "|refused\\.try_mode: ",
+    "new": "Nothing was written\\. This firmware comes as one whole image, so there is no app alone to write\\. Flash it in full\\.|refused\\.try_mode: full",
+    "reason": "What refuses a flash whatever its build is told before the choice of one. The old path gave no words.",
+    "owed": "",
+    "cases": [0, 0, 0, 3, 0, 0, 0]
+  },
+  {
+    "class": "the name of a chip is that chip",
+    "old": "a write|Nothing was written\\. esp32 fits more than one build of this firmware\\. Choose one\\.",
+    "new": "Nothing was written\\. esp32 is not a build for an ESP[\\w-]+, which is what this board is\\..*",
+    "reason": "The name of a chip is that chip and no other. The word also stands in the names of builds for another chip.",
+    "owed": "",
+    "cases": [0, 0, 0, 0, 0, 3, 0]
+  },
+  {
+    "class": "a word that fits one build of the board's chip",
+    "old": "a write",
+    "new": "Nothing was written\\. \\S+ fits more than one build of this firmware\\. Choose one\\.",
+    "reason": "The word also fits builds of another chip. The old path took the one for this board, and the plan asks with that one to choose.",
+    "owed": "buildchoice",
+    "cases": [0, 0, 0, 1, 0, 2, 1]
+  },
+  {
+    "class": "a boot file is kept by the firmware's id",
+    "old": "files\\[\\d\\]\\.name: esp32-div_\\w+\\.bin|files\\[\\d\\]\\.role: whole image|starts\\[\\d\\]\\.args\\[\\d+\\]: <whole image>",
+    "new": "files\\[\\d\\]\\.name: esp32_div_\\w+\\.bin|files\\[\\d\\]\\.role: app|starts\\[\\d\\]\\.args\\[\\d+\\]: <app>",
+    "reason": "The file is the same one, kept under the firmware's id and not its old name. In one case the release also serves a whole image for the app it lists, which the check of the file refuses.",
+    "owed": "bootfiles",
+    "cases": [0, 0, 0, 0, 0, 19, 0]
+  },
+  {
+    "class": "the role of a console image",
+    "old": "files\\[\\d\\]\\.role: (console image|whole image)|starts\\[\\d\\]\\.args\\[\\d+\\]: <(console image|whole image)>",
+    "new": "files\\[\\d\\]\\.role: (console_image\\.bin|app)|starts\\[\\d\\]\\.args\\[\\d+\\]: <(console_image\\.bin|app)>",
+    "reason": "The plan has no word for this file but its name. In one case the release also serves a whole image for the app it lists, which the check of the file refuses.",
+    "owed": "bootfiles",
+    "cases": [0, 0, 21, 0, 0, 0, 0]
+  },
+  {
+    "class": "the other mode where a build brings its boot files",
+    "old": "Nothing was written\\. An app alone cannot be flashed with the whole flash erased first\\..*|refused\\.try_mode: full",
+    "new": "Nothing was written\\. An app alone cannot be flashed with the whole flash erased first\\..*|refused\\.try_mode: ",
+    "reason": "A build that brings its boot files can be flashed in full. The plan is asked without the build first, and does not know it then.",
+    "owed": "bootfiles",
+    "cases": [0, 0, 1, 0, 0, 0, 0]
+  },
+  {
+    "class": "the release's digest is held against its build",
+    "old": "files\\[0\\]\\.pin: ",
+    "new": "files\\[0\\]\\.pin: [0-9a-f]{64}",
+    "reason": "The profile has a digest for this release, and the old path did not look at it.",
+    "owed": "",
+    "cases": [0, 0, 0, 0, 0, 0, 11]
+  },
+  {
+    "class": "a file is left out in any case",
+    "old": "a write|Nothing was written yet\\. This firmware has 2 builds for an ESP8266\\..*",
+    "new": "a plan|Nothing was written\\. malduino_w_ATSAMD21_v1\\.1\\.0\\.bin is not in the latest release .*",
+    "reason": "The profile leaves out the ATSAMD21 file, and the release writes the word in capitals.",
+    "owed": "",
+    "cases": [0, 0, 0, 0, 0, 0, 2]
+  },
+  {
+    "class": "one sentence for a build that is not there",
+    "old": "Nothing was written\\. meshtastic-pico-2\\.4\\.0 is not a build in the latest release of this firmware\\. Choose one of its builds and press Flash again\\.",
+    "new": "Nothing was written\\. meshtastic-pico-2\\.4\\.0 is not in the latest release of this firmware\\. Choose one of its builds for an RP2040 and press Flash again\\.",
+    "reason": "The plan says this of every firmware in one sentence. The choices are the same.",
+    "owed": "",
+    "cases": [0, 0, 1, 0, 0, 0, 0]
+  },
+  {
+    "class": "a word gave the chip and no board was read",
+    "old": "Nothing was written\\. The latest release of this firmware has no build for NRF52840\\.",
+    "new": "Nothing was written\\. This firmware has no build for an NRF52840, which is what this board is\\.",
+    "reason": "The plan has one sentence for a chip with no build, and it tells of a board. The choices are the same.",
+    "owed": "buildchoice",
+    "cases": [0, 0, 1, 0, 0, 0, 0]
+  },
+  {
+    "class": "a kept UF2 file with no network",
+    "old": "Nothing was written\\. GitHub could not be reached\\..*",
+    "new": "a plan",
+    "reason": "The old path refuses a UF2 copy when it is offline, though the file is kept here. The plan names the file all the same. Whether its copy is good is found when it is read.",
+    "owed": "",
+    "cases": [0, 0, 1, 0, 0, 0, 0]
+  }
+]
