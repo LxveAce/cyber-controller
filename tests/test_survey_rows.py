@@ -331,7 +331,6 @@ FAULTS = {
         Choice("", 0, sighting())])])),
     "a key gone that is none": (ValueError, dict(parts=[PartWrite(1, gone=[("", 0)])])),
     "a word for closing": (ValueError, dict(parts=[PartWrite(1, closes="active")])),
-    "a part's kind": (ValueError, dict(parts=[PartWrite(1, kind="paper")])),
     "a part's number": (ValueError, dict(parts=[PartWrite(0)])),
     "a part's time": (ValueError, dict(parts=[PartWrite(1, created_at=-1)])),
     "the batch's time": (ValueError, dict(taken_at=float("nan"))),

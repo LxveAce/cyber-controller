@@ -10,7 +10,6 @@ from typing import Literal, NamedTuple
 from src.core.field import streams
 from src.core.field.codec import Record, epoch, integer, latitude, longitude
 from src.core.field.drive import DriveSession, DriveWarning
-from src.core.field.source import FileKind
 from src.core.field.streams import Stream, Table
 from src.core.map_tiles import lonlat_to_tile_frac
 
@@ -39,7 +38,6 @@ class PartWrite:
     kept: Sequence[Choice] = ()
     gone: Sequence[tuple[str, int]] = ()
     closes: Literal["complete", "incomplete"] | None = None
-    kind: FileKind = FileKind.CC_JSON
     created_at: float | None = None
 
 
@@ -324,7 +322,6 @@ def _dropped_keys(keys: Sequence) -> list[str]:
 
 def _ready_part(stream: Stream, part: PartWrite) -> tuple[ReadyPart, int]:
     integer(part.index, 1)
-    FileKind(part.kind)
     if part.closes not in (None, "complete", "incomplete"):
         raise ValueError("a part closes complete or incomplete")
     if part.created_at is not None:

@@ -584,7 +584,7 @@ def test_a_part_counts_what_it_holds(survey, drive):
     for index in (1, 2):
         rows, choices = [ap(1, 1.0), ap(2, 2.0, name="é")], [pick(3), pick(4, name="longer")]
         survey.flush(Batch(drive.id, None, parts=[
-            PartWrite(index, created_at=5.0, rows=rows, kept=choices, kind=FileKind.CC_JSON)]))
+            PartWrite(index, created_at=5.0, rows=rows, kept=choices)]))
         lines = [json.dumps(row.to_json(), ensure_ascii=False, separators=(",", ":"))
                  for row in (*rows, *(choice.record for choice in choices))]
         numbered = [line.text for line in survey.lines(drive.id, OBSERVATIONS, part=index)]
