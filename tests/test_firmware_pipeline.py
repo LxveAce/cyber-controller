@@ -650,6 +650,13 @@ def test_a_fault_in_the_look_at_the_board_is_not_told_as_a_busy_port(bench):
         bench.run(target=OnPort(PORT, same_board), engine=FlashEngine(arbiter=PortArbiter()))
 
 
+def test_a_path_with_the_sign_of_an_option_in_it_is_a_path(bench, tmp_path):
+    (tmp_path / "a=b").write_bytes(BODY)
+    bench.write = tool("send", str(tmp_path / "a=b"))
+
+    refused(bench, bench.run(), "did not check", "not checked")
+
+
 def test_an_option_is_not_taken_for_a_file_that_is_called_as_its_end(bench, tmp_path):
     (tmp_path / "verify").write_bytes(b"")
     bench.patch.chdir(tmp_path)

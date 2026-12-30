@@ -641,7 +641,7 @@ def _names_a_path(plan: Plan) -> bool:
              for word in step.argv if isinstance(word, str)}
     # As tools take a file in one word: --file=name, -fname and @name.
     parts = {part.removeprefix("@") for word in words
-             for part in (word, word.rpartition("=")[2],
+             for part in (word.rpartition("=")[2],
                           word[2:] if word.startswith("-") and word[1:2] != "-" else word)}
     return any(os.path.isabs(part) or os.path.isfile(part) for part in parts)
 
