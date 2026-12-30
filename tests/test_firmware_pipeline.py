@@ -110,24 +110,22 @@ class Engine:
     class Busy(Exception):
         """As the engine raises it, with or without words."""
 
+        def __init__(self, words: str, name: str) -> None:
+            super().__init__(words)
+            self.name = name
+
     def __init__(self, log: list) -> None:
         self.log, self.stop = log, threading.Event()
         self.taken: str | None = None
         self.left = ""
         self.same_board = lambda: True
-        self._arbiter = PortArbiter()
-        self._here = SimpleNamespace(work=None)
-        self._lock, self._busy_ports = threading.Lock(), {}
 
     @contextmanager
-    def _port_guard(self, port, kind="", work_id="", same_board=None):
-        self.log.append(("hold", port, kind, work_id))
+    def _port_guard(self, port, kind="", work_id="", same_board=None, *, also=""):
+        self.log.append(("hold", port, kind, work_id, *([also] if also else [])))
         if self.taken is not None:
-            raise self.Busy(self.taken)
-        with (ExitStack() as ownership,
-              tool_process.for_work(self.stop, [], check=lambda: self.same_board())):
-            self._here.work = SimpleNamespace(
-                port=port, ownership=ownership, held=[], stop=self.stop)
+            raise self.Busy(self.taken, port)
+        with tool_process.for_work(self.stop, [], check=lambda: self.same_board()):
             try:
                 yield
             finally:
@@ -701,27 +699,6 @@ def test_whoever_asks_first_finds_the_port_free_once_the_tool_is_gone(bench, ask
     assert not engine._arbiter._states
 
 
-def test_who_asks_for_the_port_between_the_two_releases_finds_it_taken(bench):
-    engine, asked = FlashEngine(arbiter=PortArbiter()), []
-    bench.record = replace(bench.record, name="dfu", port="freed", reads_board=frozenset())
-    bench.write = tool("-D", File("app"))
-    guard = engine._port_guard
-
-    @contextmanager
-    def asked_after(port, *args):
-        with guard(port, *args):
-            yield
-        if port != PORT:
-            asked.append(engine.is_port_busy(PORT))
-
-    engine._port_guard = asked_after
-
-    assert bench.run(engine=engine).outcome == Written(False)
-
-    assert asked == [True]
-    assert not engine.close_work() and not engine._arbiter._states
-
-
 def test_a_stop_by_the_named_port_reaches_the_job(bench):
     engine, answers = FlashEngine(arbiter=PortArbiter()), []
     bench.record = replace(bench.record, name="dfu", port="freed", reads_board=frozenset())
@@ -738,23 +715,28 @@ def test_a_stop_by_the_named_port_reaches_the_job(bench):
     assert not engine.close_work() and not engine._arbiter._states
 
 
-def test_a_stop_asked_while_the_second_hold_is_taken_is_not_lost(bench):
-    engine = FlashEngine(arbiter=PortArbiter())
-    engine.cancel_all()
-    bench.record = replace(bench.record, name="dfu", port="none", reads_board=frozenset())
+def test_one_job_is_one_row_for_the_person_who_closes_the_app(bench):
+    engine, rows = FlashEngine(arbiter=PortArbiter()), []
+    bench.record = replace(bench.record, name="dfu", port="freed", reads_board=frozenset())
+    bench.write = tool("-D", File("app"))
+    bench.does = lambda argv: rows.extend(engine.close_work()) or 0
 
-    refused(bench, bench.run(engine=engine), "Cancelled.", "cancelled")
+    assert bench.run(engine=engine).outcome == Written(False)
 
-    engine.let_work_in()
-    guard = engine._port_guard
+    assert [(row["port"], row["id"], row["writing"]) for row in rows] == [(PORT, "w1", True)]
 
-    def stopped_between(port, *args):
-        if port != PORT:
-            assert engine.cancel(PORT) == flash_engine.ASKED
-        return guard(port, *args)
 
-    engine._port_guard = stopped_between
-    refused(bench, bench.run(engine=engine), "Cancelled.", "cancelled")
+@pytest.mark.parametrize("backend_port, target, held", [
+    ("handed", OnPort(PORT), (PORT,)), ("freed", OnPort(PORT), (PORT, "dfu (no port)")),
+    ("none", OnPort(PORT), (PORT, "dfu (no port)")), ("none", FoundByTool(), ("dfu (no port)",))])
+def test_a_job_is_held_with_one_call(bench, backend_port, target, held):
+    bench.record = replace(bench.record, name="dfu", port=backend_port, reads_board=frozenset())
+    bench.write = tool("-D", File("app"))
+
+    assert bench.run(target=target).outcome == Written(False)
+
+    port, *also = held
+    assert bench.did("hold") == [("hold", port, "flash", "w1", *also)]
 
 
 @pytest.mark.parametrize("backend_port", ["handed", "freed", "none"])

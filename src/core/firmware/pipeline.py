@@ -437,59 +437,32 @@ class Held:
 def _hold(request: Request, backend: str, engine: FlashEngine) -> Iterator[Held | Refused]:
     """Hold what *request* goes to, for as long as the block lasts. It opens nothing. A tool that
     finds its board itself is held by its name, whatever the request names: the port says nothing
-    of which board it writes, so two of its jobs may never run at once."""
+    of which board it writes, so two of its jobs may never run at once. The port that was named is
+    held with it, to keep other work off."""
     kind, target = _JOB_KINDS[type(request.job)], request.target
     named = target.port if isinstance(target, OnPort) else ""
-    by_port = named and backends()[backend].port == "handed"
-    port = named if by_port else flash_backends.held_as(backend)
-    on_the_port = None
+    tool = flash_backends.held_as(backend)
+    handed = named and backends()[backend].port == "handed"
     with ExitStack() as at_the_end:
         try:
-            if named and not by_port:
-                # First, and with no look at the board: a hold that is taken is told before
-                # anything is said of the board.
-                at_the_end.enter_context(engine._port_guard(named, kind, request.work_id, None))
-                on_the_port = engine._here.work
             at_the_end.enter_context(engine._port_guard(
-                port, kind, request.work_id, target.same_board if named else None))
-            if named and not by_port:
-                at_the_end.enter_context(_one_work(engine, on_the_port, engine._here.work))
+                named or tool, kind, request.work_id, target.same_board if named else None,
+                also=tool if named and not handed else ""))
         except engine.Busy as taken:
             words = str(taken) or (
-                f"Port {named} is busy with another flash, backup or erase."
-                if by_port or named and on_the_port is None
-                else flash_backends.another_flash(backend))
+                flash_backends.another_flash(backend) if taken.name == tool
+                else f"Port {named} is busy with another flash, backup or erase.")
             answer = _refused(kind, words, "busy")
         except tool_process.TargetChanged as changed:
-            answer = _refused(kind, _another_board(changed, named or port), "another board")
+            answer = _refused(kind, _another_board(changed, named or tool), "another board")
         else:
             answer = object.__new__(Held)
-            answer.port, answer._thread = canonical_port(port), threading.get_ident()
+            answer.port = canonical_port(named if handed else tool)
+            answer._thread = threading.get_ident()
             answer._open, answer._read, answer._at_the_end = True, None, at_the_end
             # The folders are put on the stack later, so they are removed before this.
             at_the_end.callback(setattr, answer, "_open", False)
         yield answer
-
-
-@contextmanager
-def _one_work(engine: FlashEngine, on_the_port, of_the_tool) -> Iterator[None]:
-    """Have the engine find the work *of_the_tool* by the port that was named as well, for as long
-    as either is held. So a stop by the port reaches the work that writes, and whoever asks for the
-    port lets go of it once a tool that was not seen gone is: nobody else asks for the tool."""
-    port = on_the_port.port
-    with engine._lock:
-        # One list, so a tool that was not seen gone keeps both.
-        on_the_port.held = of_the_tool.held
-        of_the_tool.ownership.push(on_the_port.ownership.pop_all())
-        if on_the_port.stop.is_set():
-            of_the_tool.stop.set()
-        engine._busy_ports[port] = of_the_tool
-    try:
-        yield
-    finally:
-        with engine._lock:
-            if not of_the_tool.held:
-                engine._busy_ports[port] = on_the_port
 
 
 def _refused(kind: JobKind, words: str, why: str) -> Refused:

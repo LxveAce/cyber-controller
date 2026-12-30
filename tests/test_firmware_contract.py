@@ -199,6 +199,10 @@ IMPORTS_AN_OLD_WRITER = {
     BACKENDS + "qflipper.py": "src.core.qflipper_tool",
 }
 
+#: What the pipeline names of the engine: its hold, the mark, and three questions. How the engine
+#: keeps its holds is its own, so that one job stays one work whoever asks.
+OF_THE_ENGINE = frozenset({"Busy", "_port_guard", "_writing", "_left_on_the_port", "uf2_drives"})
+
 
 class Difference(NamedTuple):
     """One place where the source and a list of this file do not agree."""
@@ -410,6 +414,32 @@ def app_imports(sources: Mapping[str, str], file: str, *,
     return found
 
 
+def of_the_engine(source: str) -> Counter[Place]:
+    """What a module names of the engine it is handed, by the function and the name. The engine goes
+    on to the functions of the module itself, by the same name. Another way to use it, by which what
+    is named of it would not be seen, counts as ``engine``."""
+    tree = _parsed(source)
+    places = _places(tree)
+    seen: Counter[Place] = Counter()
+
+    def place_of(node: ast.AST) -> str:
+        around = [(inside.lineno, place) for place, inside in places.items()
+                  if inside.lineno <= node.lineno <= inside.end_lineno]
+        return max(around, default=(0, ""))[1]
+
+    passed_on = {argument for node in ast.walk(tree)
+                 if isinstance(node, ast.Call) and _dotted(node.func) in places
+                 for argument in (*node.args, *(each.value for each in node.keywords))}
+    asked = {node.value: node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id == "engine" and node not in passed_on:
+            seen[place_of(node), asked.get(node, "engine")] += 1
+        elif (isinstance(node, ast.arg) and node.annotation is not None
+              and "FlashEngine" in ast.unparse(node.annotation) and node.arg != "engine"):
+            seen[place_of(node), node.arg] += 1
+    return seen
+
+
 def what_is_wrong(sources: Mapping[str, str]) -> list[Difference]:
     """Each difference between *sources* and the lists above."""
     wrong = []
@@ -452,6 +482,10 @@ def what_is_wrong(sources: Mapping[str, str]) -> list[Difference]:
                          imports[module], ADMISSION_IMPORTS[module])
               for module in sorted({*imports, *ADMISSION_IMPORTS})
               if imports[module] != ADMISSION_IMPORTS[module]]
+
+    wrong += [Difference("OF_THE_ENGINE", PIPELINE, (place,), name, count, 0)
+              for (place, name), count in sorted(of_the_engine(sources[PIPELINE]).items())
+              if name not in OF_THE_ENGINE]
 
     for file in sorted(file for file in sources if file.startswith(BACKENDS)):
         # The package lists its own modules, and each of them is held to this.
@@ -647,6 +681,18 @@ FAILS = {
     "a port held in another function of the pipeline": (
         added(PIPELINE, "def go(*asked):\n    return _hold(*asked)\n"),
         [("MAY_NAME", PIPELINE, ("go",), "_hold", 1, 0)]),
+    "the pipeline names the engine's holds": (
+        added(PIPELINE, "def go(engine):\n    return engine._busy_ports\n"),
+        [("OF_THE_ENGINE", PIPELINE, ("go",), "_busy_ports", 1, 0)]),
+    "the pipeline gives the engine another name": (
+        added(PIPELINE, "def go(engine):\n    held = engine\n    return held._busy_ports\n"),
+        [("OF_THE_ENGINE", PIPELINE, ("go",), "engine", 1, 0)]),
+    "the pipeline asks the engine for a name in words": (
+        added(PIPELINE, "def go(engine):\n    return getattr(engine, '_busy_ports')\n"),
+        [("OF_THE_ENGINE", PIPELINE, ("go",), "engine", 1, 0)]),
+    "the pipeline is handed the engine as another name": (
+        added(PIPELINE, "def go(it: FlashEngine):\n    return it._busy_ports\n"),
+        [("OF_THE_ENGINE", PIPELINE, ("go",), "it", 1, 0)]),
     "a backend that imports the runner": (
         added(HACKRF, "from src.core import tool_process\n"),
         [("BACKEND_IMPORTS", HACKRF, ("its imports",), "src.core.tool_process", 1, 0)]),

@@ -63,6 +63,11 @@ class _PortBusy(Exception):
     """Raised internally when a serial port is already mid flash/backup/erase (see the busy-guard).
     Its words, where it has any, say what holds the port instead of work that runs."""
 
+    def __init__(self, words: str = "", name: str = "") -> None:
+        super().__init__(words)
+        #: Which of the names that were asked for is taken, as it was asked for.
+        self.name = name
+
 
 _AnotherBoard = tool_process.PortChanged
 
@@ -1229,10 +1234,11 @@ def _sd_line_progress_adapters(
     return on_line, on_progress
 
 
-@dataclass
+@dataclass(eq=False)
 class _Work:
     """The work that holds a port, and what a cancel needs to know of it."""
 
+    #: The name a person knows the job by: the port that was named, or else its tool's name.
     port: str
     #: What it is: "flash", "board", "backup", "restore", "erase" or "flash-file", or, when
     #: the engine itself names it, "detect" or "sd-image".
@@ -1258,6 +1264,11 @@ class _Work:
     image: tuple[str, str] | None = None
     #: Names this one hold of the port. ``id`` can be empty, and two holds can share it.
     key: str = field(default_factory=lambda: secrets.token_hex(8))
+    #: Every name it is held under, ``port`` first. The engine finds it by each of them.
+    names: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        self.names = self.names or (self.port,)
 
     def check_image(self) -> None:
         if self.image is None:
@@ -1333,7 +1344,7 @@ class FlashEngine:
     def stoppable_jobs(self) -> dict[str, str]:
         """Only jobs with an exact stop target before the write begins."""
         with self._lock:
-            return {port: work.id for port, work in self._busy_ports.items()
+            return {work.port: work.id for work in dict.fromkeys(self._busy_ports.values())
                     if work.id and work.can_stop and not work.over and not work.writing}
 
     def close_work(self) -> tuple[dict, ...]:
@@ -1341,9 +1352,9 @@ class FlashEngine:
         with self._lock:
             for port in tuple(self._busy_ports):
                 self._holder(port)
-            return tuple({"port": port, "kind": work.kind, "id": work.id, "key": work.key,
+            return tuple({"port": work.port, "kind": work.kind, "id": work.id, "key": work.key,
                           "writing": work.writing, "over": work.over}
-                         for port, work in self._busy_ports.items())
+                         for work in dict.fromkeys(self._busy_ports.values()))
 
     def wait_for_close(self, timeout: float) -> None:
         """Wait for board jobs and tools still holding a port, up to the close ceiling."""
@@ -1372,8 +1383,8 @@ class FlashEngine:
 
     def _ports(self, *, over: bool) -> list[str]:
         with self._lock:
-            return sorted(port for port in list(self._busy_ports)
-                          if (work := self._holder(port)) and work.over == over)
+            return sorted(work.port for work in dict.fromkeys(self._busy_ports.values())
+                          if self._holder(work.port) and work.over == over)
 
     def busy_words(self, port: str, running: str) -> str:
         """The words for *port*, which is busy: *running*, the words of whoever asks, for work
@@ -1393,7 +1404,7 @@ class FlashEngine:
     def _holder(self, port: str) -> "_Work | None":
         """The work that holds *port*, with the engine's lock held: work that runs, or work that
         is over and left a tool that the app ended and did not see gone. The port is let go of
-        the first time each such tool is seen gone."""
+        the first time each such tool is seen gone, with every other name the work is held under."""
         if not port:
             return None
         port = canonical_port(port)
@@ -1402,17 +1413,22 @@ class FlashEngine:
             for tree in work.held:
                 tree.close()
             work.ownership.close()
-            del self._busy_ports[port]
+            for name in work.names:
+                del self._busy_ports[name]
             return None
         return work
 
     @contextmanager
     def _port_guard(self, port: str, kind: str = "", work_id: str = "",
-                    same_board: Callable[[], bool] | None = None):
+                    same_board: Callable[[], bool] | None = None, *, also: str = ""):
         """Reserve *port* for this thread's *kind* of work, its route's *work_id* and
         its tools. Raise :class:`_PortBusy` if occupied. Skip falsy ports. Portless
         flashes use the tool name from ``flash_backends.held_as``. If the app ended a
         tool without seeing it exit, keep the reservation after work ends.
+
+        *also* is a second name for the same work: a tool that finds its board itself is held
+        by its own name beside the port that was named. Both are taken in one step or neither
+        is, and the first that is taken is the one the error names.
 
         Check *same_board* under reservation and before each tool opens the port. A lease
         excludes other app work but cannot prevent a device from being unplugged.
@@ -1420,21 +1436,27 @@ class FlashEngine:
         if not port:
             yield
             return
-        try:
-            port = canonical_port(port)
-        except ValueError as error:
-            raise _PortBusy(str(error)) from error
-        work = _Work(port, kind, work_id, time.time())
-        with self._lock:
-            holder = self._holder(port)
-            if holder is not None:
-                raise _PortBusy(_not_gone(port) if holder.over else "")
+        asked: dict[str, str] = {}
+        for name in (port, also) if also else (port,):
             try:
-                lease = self._arbiter.reserve(port, require_unbound=True)
-            except (PortBusy, PortUnavailable) as error:
-                raise _PortBusy(str(error)) from error
-            work.ownership.callback(lease.close)
-            self._busy_ports[port] = work
+                asked.setdefault(canonical_port(name), name)
+            except ValueError as error:
+                raise _PortBusy(str(error), name) from error
+        names = tuple(asked)
+        work = _Work(names[0], kind, work_id, time.time(), names=names)
+        with self._lock:
+            with ExitStack() as leases:
+                for name in names:
+                    holder = self._holder(name)
+                    if holder is not None:
+                        raise _PortBusy(_not_gone(name) if holder.over else "", asked[name])
+                    try:
+                        lease = self._arbiter.reserve(name, require_unbound=True)
+                    except (PortBusy, PortUnavailable) as error:
+                        raise _PortBusy(str(error), asked[name]) from error
+                    leases.callback(lease.close)
+                work.ownership = leases.pop_all()
+            self._busy_ports.update(dict.fromkeys(names, work))
             if self._closing:
                 work.stop.set()
         before = getattr(self._here, "work", None)
@@ -1455,7 +1477,8 @@ class FlashEngine:
                 work.over = True
                 if not work.held:
                     work.ownership.close()
-                    del self._busy_ports[port]
+                    for name in names:
+                        del self._busy_ports[name]
 
     def cancel(self, port: str, work_id: str = "", *, meant: bool = False) -> str:
         """Ask the work on *port* to stop, and say what came of it: ``ASKED``; ``NOT_RUNNING``
@@ -1489,7 +1512,7 @@ class FlashEngine:
         after, by a request that was let in before, is asked to stop as it comes in."""
         with self._lock:
             self._closing = True
-            for work in self._busy_ports.values():
+            for work in dict.fromkeys(self._busy_ports.values()):
                 if not work.writing:
                     work.stop.set()
 
@@ -1498,7 +1521,7 @@ class FlashEngine:
         ``key`` in ``close_work``. Looking and asking are one step: a job that has begun to write
         since the review, or that has taken the port of a reviewed one, is left to finish."""
         with self._lock:
-            asked = [work for work in self._busy_ports.values()
+            asked = [work for work in dict.fromkeys(self._busy_ports.values())
                      if not work.over and work.can_stop
                      and (not work.writing or work.key in reviewed)]
             for work in asked:
