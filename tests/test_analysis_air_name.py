@@ -238,8 +238,8 @@ def test_ghostesp_name_in_a_row_of_the_board_s_is_no_other_record(around, text):
 def test_ghostesp_one_line_bluetooth_record_keeps_its_name_and_its_last_signal(name):
     event = GhostESPProtocol().parse_line(f"BLE Device: aa:bb:cc:dd:ee:ff Name: {name} RSSI: -45")
 
-    assert (event.event_type, event.data) == (
-        "ble_found", {"mac": "aa:bb:cc:dd:ee:ff", "name": name, "rssi": -45})
+    assert (event.event_type, event.data["mac"], event.data["name"], event.data["rssi"]) == (
+        "ble_found", "AA:BB:CC:DD:EE:FF", name, -45)
 
 
 @pytest.mark.parametrize("line", [GHOST_BLE + " x", "x " + GHOST_BLE])

@@ -19,8 +19,9 @@ LINE = "SSID: CoffeeShop | BSSID: AA:BB:CC:DD:EE:FF | CH: 6 | RSSI: -40"
 def test_the_whole_line_gives_an_access_point_with_no_number() -> None:
     ev = GhostESPProtocol().parse_line(LINE)
     assert ev is not None and ev.event_type == "ap_found"
-    assert ev.data == {"ssid": "CoffeeShop", "bssid": "AA:BB:CC:DD:EE:FF", "channel": 6,
-                       "rssi": -40}
+    assert ev.data == {"ssid": "CoffeeShop", "name_incomplete": False,
+                       "bssid": "AA:BB:CC:DD:EE:FF", "channel": 6, "rssi": -40,
+                       "encryption": "", "band": ""}
 
 
 @pytest.mark.parametrize("line", [

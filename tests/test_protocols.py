@@ -7,6 +7,7 @@ import pytest
 protocols = pytest.importorskip("src.protocols")
 
 from src.protocols.base import ParsedEvent  # noqa: E402  (after importorskip)
+from src.protocols.events import Event  # noqa: E402
 from src.protocols.marauder import MarauderProtocol  # noqa: E402
 from src.protocols.ghost_esp import GhostESPProtocol  # noqa: E402
 from src.protocols.bruce import BruceProtocol  # noqa: E402
@@ -106,6 +107,9 @@ def test_parse_line_event_type(name: str, line: str, expected_type: str) -> None
         assert event == TextLine(kind=LineKind.INFO, text=line)
     elif name == NAME:
         assert isinstance(event, ApSeen) and event.name == "Coffee"
+    elif name == "ghost-esp":
+        # A record holds no line. The reader of the port hands the line on beside it.
+        assert isinstance(event, Event)
     else:
         assert isinstance(event, ParsedEvent)
         assert event.raw == line

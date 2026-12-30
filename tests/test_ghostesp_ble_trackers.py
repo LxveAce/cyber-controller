@@ -31,11 +31,9 @@ def test_flipper_scan_emits_one_ble_found_with_kind() -> None:
     assert [e.event_type for e in events] == ["ble_found"]
     d = events[0].data
     assert d["kind"] == "flipper"
-    assert d["flipper_type"] == "White"
     assert d["mac"] == "AA:BB:CC:DD:EE:F0"
     assert d["name"] == "Flipper Zynq"
     assert d["rssi"] == -60
-    assert d["index"] == 0
 
 
 def test_airtag_scan_emits_one_ble_found_with_kind() -> None:
@@ -43,7 +41,6 @@ def test_airtag_scan_emits_one_ble_found_with_kind() -> None:
     assert [e.event_type for e in events] == ["ble_found"]
     d = events[0].data
     assert d["kind"] == "airtag"
-    assert d["total"] == 3
     assert d["mac"] == "AA:BB:CC:DD:EE:F1"
     assert d["rssi"] == -55
     assert "name" not in d  # AirTags advertise no name.
@@ -56,7 +53,7 @@ def test_tracker_intermediate_lines_return_none() -> None:
     assert proto.parse_line("MAC: AA:BB:CC:DD:EE:F0,") is None
     assert proto.parse_line("Name: Zero,") is None
     ev = proto.parse_line("RSSI: -70 dBm")
-    assert ev is not None and ev.event_type == "ble_found" and ev.data["flipper_type"] == "Black"
+    assert ev is not None and ev.event_type == "ble_found" and ev.data["name"] == "Zero"
 
 
 def test_tracker_without_mac_does_not_emit() -> None:
@@ -81,4 +78,4 @@ def test_normal_ble_device_still_parses_and_trackers_dont_shadow_it() -> None:
     proto = GhostESPProtocol()
     ev = proto.parse_line("BLE Device: 11:22:33:44:55:66 Name: Watch RSSI: -48")
     assert ev is not None and ev.event_type == "ble_found"
-    assert ev.data["mac"] == "11:22:33:44:55:66" and "kind" not in ev.data
+    assert ev.data["mac"] == "11:22:33:44:55:66" and ev.data["kind"] == ""

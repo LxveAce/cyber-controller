@@ -4,12 +4,98 @@ from __future__ import annotations
 
 import re
 import threading
+import typing
 from collections.abc import Callable
 from dataclasses import dataclass
 
 from src.models.action import ActionCategory, TargetAction
 from src.models.target import TargetType
 from src.protocols.base import BaseProtocol, CommandInfo, ParsedEvent
+from src.protocols.events import (
+    ApSeen,
+    BleSeen,
+    Event,
+    Length,
+    LineKind,
+    Mac,
+    TextLine,
+    channel_of,
+    number_of,
+    record,
+    rssi_of,
+)
+
+# The name this module's records are built under. Event.of refuses the dash of `protocol_name`.
+_SOURCE = "ghost_esp"
+# The most a record keeps of a name, of a band and of the word for how a network is secured.
+_NAME_KEPT, _BAND_KEPT, _SECURITY_KEPT = 64, 32, 160
+# Text that runs to the line's end. The serial reader cuts a line with no end at the same length.
+_Said = typing.Annotated[str, Length(0, 65536)]
+
+
+@record
+class NamesFromTheAir(Event):
+    """A line that may be a name the board heard, not a line it composed."""
+
+    OLD = "info"
+    OLD_KEYS = {"text": "message", "names_from_the_air": "names_from_the_air"}
+    text: _Said
+    names_from_the_air: bool = True
+
+
+@record
+class CommandEchoed(Event):
+    """A command the app wrote, as the board's console typed it back."""
+
+    OLD = "command_echo"
+    OLD_KEYS = {"command": "command"}
+    command: _Said
+
+
+@record
+class DeauthHeard(Event):
+    """A deauthentication frame the board heard. None is an address that does not read as one:
+    the frame is still worth an alert."""
+
+    OLD = "deauth_detected"
+    OLD_KEYS = {"address": "bssid"}
+    address: Mac | None
+
+
+@record
+class BeaconFlood(Event):
+    """The board's line on a beacon flood."""
+
+    OLD = "beacon_flood"
+
+
+@record
+class PortalSaid(Event):
+    """What the board says its portal did, in its own word."""
+
+    OLD = "evil_portal"
+    OLD_KEYS = {"action": "action"}
+    action: _Said
+
+
+@record
+class PositionFix(Event):
+    """Where the board's receiver says it is, in degrees."""
+
+    OLD = "gps_fix"
+    OLD_KEYS = {"lat": "lat", "lon": "lon"}
+    lat: float
+    lon: float
+
+
+@record
+class CardSaid(Event):
+    """The board's line on its SD card."""
+
+    OLD = "sd_event"
+    OLD_KEYS = {"text": "message"}
+    text: _Said
+
 
 # Stop the SSID at the first pipe. Overlapping whitespace matches can stall the reader when the
 # delimiter is missing. The caller trims the result. This older format supplies no row number.
@@ -69,8 +155,9 @@ class _Field:
 
 @dataclass
 class _Record:
-    """A record the board has begun to print: what it gives, what it holds, the fields to come."""
-    event_type: str
+    """A record the board has begun to print: what builds its row from what it holds and the
+    line that completed it, what it holds, the fields to come."""
+    build: Callable[[dict, str], Event | ParsedEvent | None]
     data: dict
     fields: tuple[_Field, ...]
 
@@ -148,6 +235,31 @@ _NOTES_KEPT = 8   # commands the app wrote whose echo has not been read yet
 # AP positions kept for station lookups. A long scan near rotating BSSIDs must not grow it forever.
 _MAX_AP_POSITIONS = 2048
 
+# Commands whose handler empties or replaces the board's access point list (v2.2.2): `scanap`
+# (ap_scan.c:362-366, with a time wifi_manager.c:4325, live wifi_manager.c:3872-3873), `scanall` and
+# `sweep` (cmd_scan.c:339, 93, both the timed scan), `stopscan` (cmd_wifi.c:65 to
+# wifi_manager.c:2860-2893) and `reboot` (cmd_system.c:145). The board takes a command's name in
+# either case (commandline.c:232).
+_EMPTIES_THE_LIST = frozenset({"scanap", "scanall", "sweep", "stopscan", "reboot"})
+
+
+def _kept(name: str | None) -> dict[str, object]:
+    """The name fields of a sighting: as much of *name* as a record keeps, and if it was cut."""
+    if name is None:
+        return {"name": None, "name_incomplete": False}
+    return {"name": name[:_NAME_KEPT], "name_incomplete": len(name) > _NAME_KEPT}
+
+
+def _whole(text: str, most: int) -> str:
+    """*text*, or empty when it is longer than its field: the start of it would read as another."""
+    return text if len(text) <= most else ""
+
+
+def _device(address: str, name: str | None, rssi: int, seen_as: str = "") -> BleSeen | None:
+    return BleSeen.of(_SOURCE, address=Mac.of(address), address_type="", **_kept(name),
+                      name_hex=None, label="", rssi=rssi_of(rssi), company=None, appearance=None,
+                      seen_as=seen_as)
+
 
 class GhostESPProtocol(BaseProtocol):
     """Parser and command formatter for GhostESP firmware."""
@@ -157,6 +269,11 @@ class GhostESPProtocol(BaseProtocol):
         # Where each listed AP sits in the device's AP list (its own [n]), by upper-cased BSSID.
         # A station is acted on through its AP, so its record needs this.
         self._ap_positions: dict[str, int] = {}
+        # Which run of the board's list its numbers are of now, and the address each number was
+        # given with in that run. The sender's thread starts a run and the reader's thread reads it.
+        self._run = 1
+        self._numbered: dict[int, Mac] = {}
+        self._list_lock = threading.Lock()
         # The record the board has begun to print, taken only line by whole line in its order.
         self._record: _Record | None = None
         # Commands the app is writing or wrote, until their echo is read. The sender's thread adds
@@ -201,15 +318,30 @@ class GhostESPProtocol(BaseProtocol):
 
     def reset_scan_index(self) -> None:
         """Forget where each AP sits in the device's list: the list was cleared (`clearlist -a`) or
-        the device rebooted. Wired from the command sink; a UI-only Clear that never reaches the
-        device must NOT call this."""
-        self._ap_positions.clear()
+        the device rebooted. What it lists next is a new run. Wired from the command sink; a
+        UI-only Clear that never reaches the device must NOT call this."""
+        with self._list_lock:
+            self._ap_positions.clear()
+            self._start_run()
 
-    def _note_ap_position(self, bssid: str, index: int) -> None:
-        self._ap_positions.pop(bssid.upper(), None)
-        self._ap_positions[bssid.upper()] = index
-        if len(self._ap_positions) > _MAX_AP_POSITIONS:
-            del self._ap_positions[next(iter(self._ap_positions))]
+    def _start_run(self) -> None:
+        """Count one more run of the board's list. The caller holds the list's lock."""
+        self._run += 1
+        self._numbered.clear()
+
+    def _note_ap_position(self, address: Mac, number: int) -> int:
+        """Note that the board lists *address* at *number*, and give the run that is in. A number
+        that comes with a second address is of a new list, whether or not its start was seen."""
+        with self._list_lock:
+            if self._numbered.get(number, address) != address:
+                self._start_run()
+            self._numbered[number] = address
+            self._ap_positions.pop(address, None)
+            self._ap_positions[address] = number
+            for kept in (self._ap_positions, self._numbered):
+                if len(kept) > _MAX_AP_POSITIONS:
+                    del kept[next(iter(kept))]
+            return self._run
 
     @property
     def protocol_name(self) -> str:
@@ -232,32 +364,41 @@ class GhostESPProtocol(BaseProtocol):
         self._record = None
         return False
 
-    def _give(self, line: str) -> ParsedEvent | None:
-        """The open record's event, once no needed field is still to come."""
+    def _give(self, line: str) -> Event | ParsedEvent | None:
+        """The open record's row, once no needed field is still to come."""
         record = self._record
         if any(field.needed for field in record.fields):
             return None
-        data = dict(record.data)
-        if record.event_type == "ap_found":
-            self._note_ap_position(data["bssid"], data["index"])
-        elif record.event_type == "client_found":
-            # "Deauth Client" runs `select -a {index}`, so a client carries its access point's
-            # place in the list. An access point this scan has not listed leaves it unset and
-            # the action is not offered, instead of selecting whatever sits at a guess.
-            place = self._ap_positions.get(data["ap_mac"].upper())
-            if place is not None:
-                data["index"] = place
-        else:
-            data["bssid"] = data["ap_mac"]
-        return ParsedEvent(event_type=record.event_type, data=data, raw=line)
+        return record.build(record.data, line)
+
+    def _network(self, held: dict, _line: str) -> ApSeen | None:
+        address, number = Mac.of(held["bssid"]), number_of(held["index"])
+        # The row is given again with each later field, and a list that starts between two of
+        # them does not take this row into its run.
+        if "run" not in held:
+            held["run"] = self._note_ap_position(address, held["index"])
+        return ApSeen.of(_SOURCE, address=address, **_kept(held["ssid"]),
+                         channel=channel_of(held["channel"]), rssi=rssi_of(held["rssi"]),
+                         auth=_whole(held.get("encryption", ""), _SECURITY_KEPT),
+                         band=_whole(held.get("band", ""), _BAND_KEPT),
+                         run=None if number is None else held["run"], number=number)
+
+    def _station(self, held: dict, line: str) -> ParsedEvent:
+        data = dict(held)
+        # "Deauth Client" runs `select -a {index}`, so a client carries its access point's place
+        # in the list. An access point this scan has not listed leaves it unset and the action is
+        # not offered, instead of selecting whatever sits at a guess.
+        place = self._ap_positions.get(data["ap_mac"].upper())
+        if place is not None:
+            data["index"] = place
+        return ParsedEvent(event_type="client_found", data=data, raw=line)
 
     @staticmethod
-    def _from_the_air(line: str) -> ParsedEvent:
-        """A line that may be a name the board heard, not a line it composed."""
-        return ParsedEvent(event_type="info", data={"message": line, "names_from_the_air": True},
-                           raw=line)
+    def _handshake(held: dict, line: str) -> ParsedEvent:
+        return ParsedEvent(event_type="handshake_captured",
+                           data={**held, "bssid": held["ap_mac"]}, raw=line)
 
-    def parse_line(self, line: str) -> ParsedEvent | None:
+    def parse_line(self, line: str) -> Event | ParsedEvent | None:
         line = line.strip()
         if not line:
             return None
@@ -272,81 +413,65 @@ class GhostESPProtocol(BaseProtocol):
             asked = count * _NAME_MOST + (count - 1) * 2 - len(names.group(2)) - 1
             self._names_left = max(self._names_left, asked)
             self._record = None
-            return self._from_the_air(line)
+            return NamesFromTheAir.of(_SOURCE, text=line)
         if self._names_left >= 0:
             self._names_left -= len(rest) + 1
-            return self._from_the_air(line)
+            return NamesFromTheAir.of(_SOURCE, text=line)
         if self._echoed(rest):
             self._record = None
-            return ParsedEvent(event_type="command_echo", data={"command": rest}, raw=line)
+            if rest.split(maxsplit=1)[0].lower() in _EMPTIES_THE_LIST:
+                with self._list_lock:
+                    self._start_run()
+            return CommandEchoed.of(_SOURCE, command=rest)
         line = rest
         if self._record is not None and self._take(line):
             return self._give(line)
 
         m = _RE_AP.fullmatch(line)
         if m:
-            return ParsedEvent(
-                event_type="ap_found",
-                data={
-                    "ssid": m.group(1).strip(),
-                    "bssid": m.group(2),
-                    "channel": int(m.group(3)),
-                    "rssi": int(m.group(4)),
-                },
-                raw=line,
-            )
+            return ApSeen.of(_SOURCE, address=Mac.of(m.group(2)), **_kept(m.group(1).strip()),
+                             channel=channel_of(int(m.group(3))), rssi=rssi_of(int(m.group(4))),
+                             auth="", band="", run=None, number=None)
 
         # Before the older forms below are searched for: they would find their text in the name.
         m = _RE_BLE.fullmatch(line)
         if m:
-            return ParsedEvent(
-                event_type="ble_found",
-                data={
-                    "mac": m.group(1),
-                    "name": m.group(2).strip(),
-                    "rssi": int(m.group(3)),
-                },
-                raw=line,
-            )
+            return _device(m.group(1), m.group(2).strip(), int(m.group(3)))
 
         m = _RE_AP_START.fullmatch(line)
         if m:
-            self._record = _Record("ap_found", {"ssid": m.group(2), "index": int(m.group(1))},
+            self._record = _Record(self._network, {"ssid": m.group(2), "index": int(m.group(1))},
                                    _AP_FIELDS)
             return None
         m = _RE_LISTED_STATION.fullmatch(line)
         if m:
             # The station list has its own numbering. It is not a `select -a` position.
-            self._record = _Record("client_found",
+            self._record = _Record(self._station,
                                    {"client_mac": m.group(2), "station_index": int(m.group(1))},
                                    _LISTED_STATION_FIELDS)
             return None
         if line == _NEW_STATION:
-            self._record = _Record("client_found", {}, _NEW_STATION_FIELDS)
+            self._record = _Record(self._station, {}, _NEW_STATION_FIELDS)
             return None
         if line == _HANDSHAKE_START:
-            self._record = _Record("handshake_captured", {}, _HANDSHAKE_FIELDS)
+            self._record = _Record(self._handshake, {}, _HANDSHAKE_FIELDS)
             return None
 
         # The header identifies the tracker. Continuation lines belong to whichever record is
         # open.
         m = _RE_FLIPPER_START.match(line)
         if m:
-            self._flipper_record = {"kind": "flipper", "index": int(m.group(1)),
-                                    "flipper_type": (m.group(2) or "Unknown").strip().title()}
+            self._flipper_record = {"seen_as": "flipper"}
             return None
         m = _RE_AIRTAG_START.match(line)
         if m:
-            rec = {"kind": "airtag", "index": int(m.group(1))}
-            if m.group(2):
-                rec["total"] = int(m.group(2))
-            self._airtag_record = rec
+            self._airtag_record = {"seen_as": "airtag"}
             return None
         active = self._flipper_record if self._flipper_record is not None else self._airtag_record
         if active is not None:
             m = _RE_TRK_MAC.match(line)
             if m:
-                active["mac"] = m.group(1)
+                active["address"] = m.group(1)
                 return None
             m = _RE_TRK_NAME.match(line)
             if m:
@@ -354,17 +479,17 @@ class GhostESPProtocol(BaseProtocol):
                 return None
             m = _RE_TRK_RSSI.match(line)
             if m:
-                active["rssi"] = int(m.group(1))
                 if self._flipper_record is active:  # clear whichever record just closed
                     self._flipper_record = None
                 else:
                     self._airtag_record = None
-                if active.get("mac"):  # A record without a MAC cannot identify a device.
-                    return ParsedEvent(event_type="ble_found", data=active, raw=line)
-                return None
+                if "address" not in active:  # A record without a MAC cannot identify a device.
+                    return None
+                return _device(active["address"], active.get("name"), int(m.group(1)),
+                               active["seen_as"])
 
         if _RE_NAME_ROW.fullmatch(line):
-            return ParsedEvent(event_type="info", data={"message": line}, raw=line)
+            return TextLine.of(_SOURCE, text=line, kind=LineKind.INFO)
 
         # Probe request
         m = _RE_PROBE.search(line)
@@ -378,24 +503,16 @@ class GhostESPProtocol(BaseProtocol):
         # Deauth detected
         m = _RE_DEAUTH.search(line)
         if m:
-            return ParsedEvent(
-                event_type="deauth_detected",
-                data={"bssid": m.group(1)},
-                raw=line,
-            )
+            return DeauthHeard.of(_SOURCE, address=Mac.of(m.group(1)))
 
         # Beacon flood
         if _RE_BEACON_SPAM.search(line):
-            return ParsedEvent(event_type="beacon_flood", raw=line)
+            return BeaconFlood.of(_SOURCE)
 
         # Evil portal
         m = _RE_EVIL_PORTAL.search(line)
         if m:
-            return ParsedEvent(
-                event_type="evil_portal",
-                data={"action": m.group(1).lower()},
-                raw=line,
-            )
+            return PortalSaid.of(_SOURCE, action=m.group(1).lower())
 
         # Credential capture
         m = _RE_CAPTURE.search(line)
@@ -409,40 +526,24 @@ class GhostESPProtocol(BaseProtocol):
         # GPS data
         m = _RE_GPS.search(line)
         if m:
-            return ParsedEvent(
-                event_type="gps_fix",
-                data={"lat": float(m.group(1)), "lon": float(m.group(2))},
-                raw=line,
-            )
+            return PositionFix.of(_SOURCE, lat=float(m.group(1)), lon=float(m.group(2)))
 
         # SD card
         m = _RE_SD.search(line)
         if m:
-            return ParsedEvent(
-                event_type="sd_event",
-                data={"message": m.group(1).strip()},
-                raw=line,
-            )
+            return CardSaid.of(_SOURCE, text=m.group(1).strip())
 
         # Error
         m = _RE_ERROR.search(line)
         if m:
-            return ParsedEvent(
-                event_type="error",
-                data={"message": m.group(1).strip()},
-                raw=line,
-            )
+            return TextLine.of(_SOURCE, text=m.group(1).strip(), kind=LineKind.ERROR)
 
         # Generic status
         m = _RE_STATUS.search(line)
         if m:
-            return ParsedEvent(
-                event_type="status",
-                data={"message": m.group(1).strip()},
-                raw=line,
-            )
+            return TextLine.of(_SOURCE, text=m.group(1).strip(), kind=LineKind.STATUS)
 
-        return ParsedEvent(event_type="info", data={"message": line}, raw=line)
+        return TextLine.of(_SOURCE, text=line, kind=LineKind.INFO)
 
     def get_commands(self) -> list[CommandInfo]:
         """GhostESP command set.

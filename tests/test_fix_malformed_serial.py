@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from src.protocols.base import ParsedEvent
+from src.protocols.events import Event
 from src.protocols.ghost_esp import GhostESPProtocol
 from src.protocols.flipper import FlipperProtocol
 
@@ -20,7 +21,7 @@ _MALFORMED_GPS = [
 @pytest.mark.parametrize("line", _MALFORMED_GPS)
 def test_malformed_gps_does_not_raise(line: str) -> None:
     ev = GhostESPProtocol().parse_line(line)
-    assert isinstance(ev, ParsedEvent)
+    assert isinstance(ev, Event)
     # A malformed coordinate can be displayed as text but cannot establish a GPS fix.
     assert ev.event_type != "gps_fix"
     assert ev.event_type == "info"
@@ -28,7 +29,7 @@ def test_malformed_gps_does_not_raise(line: str) -> None:
 
 def test_valid_gps_still_parses_to_floats() -> None:
     ev = GhostESPProtocol().parse_line("GPS: Lat=37.7749 Lon=-122.4194")
-    assert isinstance(ev, ParsedEvent)
+    assert isinstance(ev, Event)
     assert ev.event_type == "gps_fix"
     assert ev.data == {"lat": 37.7749, "lon": -122.4194}
 

@@ -58,8 +58,9 @@ def aps(lines, proto=None):
 def test_every_access_point_of_the_real_scan_is_given_with_no_line_after_it() -> None:
     found = aps(board(_REAL_SCAN))
     assert [ev.data["index"] for ev in found] == [0, 1, 2, 3]
-    assert found[0].data == {"ssid": "ESP_1119AD", "bssid": "B4:BF:E9:11:19:AD", "channel": 1,
-                             "rssi": -21, "index": 0}
+    assert found[0].data == {"ssid": "ESP_1119AD", "name_incomplete": False,
+                             "bssid": "B4:BF:E9:11:19:AD", "channel": 1, "rssi": -21,
+                             "encryption": "", "band": "", "run": 1, "index": 0}
     assert found[3].data["ssid"] == "DIRECT-50-HP Smart Tank"
 
 
@@ -69,7 +70,8 @@ def test_an_access_point_is_given_on_its_channel_line() -> None:
     assert [proto.parse_line(line) for line in head] == [None, None, None]
     ev = proto.parse_line(channel)
     assert ev is not None and ev.event_type == "ap_found"
-    assert ev.data == {"ssid": "Net", "bssid": "AA:BB:CC:DD:EE:FF", "channel": 6, "rssi": -30,
+    assert ev.data == {"ssid": "Net", "name_incomplete": False, "bssid": "AA:BB:CC:DD:EE:FF",
+                       "channel": 6, "rssi": -30, "encryption": "", "band": "", "run": 1,
                        "index": 5}
 
 
@@ -94,19 +96,17 @@ def test_the_lines_of_a_c5_are_each_given_with_their_field() -> None:
     found = aps(lines)
     assert len(found) == 5
     assert {ev.data["bssid"] for ev in found} == {"AA:BB:CC:DD:EE:FF"}
-    assert "band" not in found[0].data
+    assert found[0].data["band"] == ""
     assert found[1].data["band"] == "2.4GHz"
     assert found[2].data["encryption"] == "WPA2/WPA3"
-    assert found[3].data["pmf"] == "Required (WPA3)"
-    assert found[4].data == {"ssid": "Net", "bssid": "AA:BB:CC:DD:EE:FF", "channel": 6, "rssi": -30,
-                             "index": 0, "band": "2.4GHz", "encryption": "WPA2/WPA3",
-                             "pmf": "Required (WPA3)", "vendor": "Espressif Inc."}
+    assert found[4].data == {"ssid": "Net", "name_incomplete": False,
+                             "bssid": "AA:BB:CC:DD:EE:FF", "channel": 6, "rssi": -30, "run": 1,
+                             "index": 0, "band": "2.4GHz", "encryption": "WPA2/WPA3"}
 
 
-def test_a_vendor_line_alone_gives_the_same_address_again_with_the_vendor() -> None:
-    found = aps(ap_lines(0) + ["     Vendor: Espressif"])
-    assert [ev.data["bssid"] for ev in found] == ["AA:BB:CC:DD:EE:FF"] * 2
-    assert found[1].data["vendor"] == "Espressif"
+def test_a_vendor_line_alone_gives_the_same_row_again() -> None:
+    first, again = aps(ap_lines(0) + ["     Vendor: Espressif"])
+    assert again.data == first.data
 
 
 def test_the_security_of_a_c5_reaches_the_analyzer_grade() -> None:
@@ -140,7 +140,7 @@ def test_a_trailing_line_more_or_less_than_the_board_prints_is_not_taken(later: 
 
 def test_trailing_fields_out_of_their_order_are_not_taken() -> None:
     found = aps(ap_lines(0) + ["     Vendor: Espressif", "     Security: Open"])
-    assert len(found) == 2 and "encryption" not in found[-1].data
+    assert len(found) == 2 and found[-1].data["encryption"] == ""
 
 
 @pytest.mark.parametrize("drop", [1, 2, 3])

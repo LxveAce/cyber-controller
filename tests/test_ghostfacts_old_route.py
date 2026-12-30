@@ -76,27 +76,31 @@ C5_NETWORK = """\
      PMF: Required (WPA3)
      Vendor: Espressif Inc.
 """
-HOME = {"ssid": "HomeNet", "bssid": "B4:BF:E9:11:19:AD", "rssi": -21, "channel": 6, "index": 3}
+HOME = {"ssid": "HomeNet", "name_incomplete": False, "bssid": "B4:BF:E9:11:19:AD", "rssi": -21,
+        "channel": 6, "encryption": "", "band": "", "run": 1, "index": 3}
 BAND = {**HOME, "band": "2.4GHz"}
 SECURITY = {**BAND, "encryption": "WPA2/WPA3"}
-PMF = {**SECURITY, "pmf": "Required (WPA3)"}
+# What a sighting's dict holds of what the board did not give.
+NOT_GIVEN = {"type": "", "name_incomplete": False, "label": "", "label_incomplete": False,
+             "kind": "", "tracker": False}
 
 
 def test_a_listed_network_is_given_again_with_each_later_field(route) -> None:
     route.conn.feed(*board(C5_NETWORK))
 
     assert route.seen == [("ap_found", data) for data in (
-        HOME, BAND, SECURITY, PMF, {**PMF, "vendor": "Espressif Inc."})]
+        HOME, BAND, SECURITY, SECURITY, SECURITY)]
     assert route.rows() == [{"type": "ap", "mac": "B4:BF:E9:11:19:AD", "ssid": "HomeNet",
                              "rssi": -21, "channel": 6, "encryption": "WPA2/WPA3",
-                             "extra": {"index": 3}}]
+                             "extra": {"index": 3, "run": 1}}]
 
 
 def test_a_network_on_one_line_has_no_number(route) -> None:
     route.conn.feed("SSID: Coffee Shop | BSSID: aa:bb:cc:dd:ee:0f | CH: 11 | RSSI: -40")
 
-    assert route.seen == [("ap_found", {"ssid": "Coffee Shop", "bssid": "aa:bb:cc:dd:ee:0f",
-                                        "channel": 11, "rssi": -40})]
+    assert route.seen == [("ap_found", {"ssid": "Coffee Shop", "name_incomplete": False,
+                                        "bssid": "AA:BB:CC:DD:EE:0F", "channel": 11,
+                                        "rssi": -40, "encryption": "", "band": ""})]
     [row] = route.rows()
     assert (row["mac"].upper(), row["ssid"], row["rssi"], row["channel"], row["encryption"],
             row["extra"]) == ("AA:BB:CC:DD:EE:0F", "Coffee Shop", -40, 11, "", {})
@@ -132,7 +136,8 @@ def test_a_bluetooth_device_on_one_line(route) -> None:
     route.conn.feed("BLE Device: aa:bb:cc:dd:ee:f2 Name: Watch RSSI: -48")
 
     assert route.seen == [
-        ("ble_found", {"mac": "aa:bb:cc:dd:ee:f2", "name": "Watch", "rssi": -48})]
+        ("ble_found", {**NOT_GIVEN, "mac": "AA:BB:CC:DD:EE:F2", "name": "Watch",
+                       "rssi": -48})]
     [row] = route.rows()
     assert (row["type"], row["mac"].upper(), row["ssid"], row["rssi"], row["extra"]) == (
         "ble", "AA:BB:CC:DD:EE:F2", "Watch", -48, {})
@@ -145,9 +150,9 @@ def test_a_flipper_and_an_airtag(route) -> None:
                     "     RSSI: -55 dBm (Near),")
 
     assert route.seen == [
-        ("ble_found", {"kind": "flipper", "index": 0, "flipper_type": "White",
-                       "mac": "AA:BB:CC:DD:EE:F0", "name": "Flipper Zynq", "rssi": -60}),
-        ("ble_found", {"kind": "airtag", "index": 1, "total": 3, "mac": "AA:BB:CC:DD:EE:F1",
+        ("ble_found", {**NOT_GIVEN, "kind": "flipper", "mac": "AA:BB:CC:DD:EE:F0",
+                       "name": "Flipper Zynq", "rssi": -60}),
+        ("ble_found", {**NOT_GIVEN, "kind": "airtag", "mac": "AA:BB:CC:DD:EE:F1",
                        "rssi": -55})]
     assert [(row["type"], row["mac"].upper(), row["ssid"], row["rssi"], row["extra"])
             for row in route.rows()] == [
