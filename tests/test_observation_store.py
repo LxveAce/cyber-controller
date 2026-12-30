@@ -237,6 +237,39 @@ def test_the_bytes_of_a_name_are_never_kept_beside_another_name():
     assert store.row(Kind.BLE, ONE).name_hex is None
 
 
+@pytest.mark.parametrize("unnamed", [None, ""])
+def test_bytes_that_come_with_no_name_are_not_taken_for_the_name_held(unnamed):
+    store = ObservationStore()
+    store.take(ble(name="Watch"), heard(1))
+    store.take(ble(name=unnamed, name_hex="50686f6e65"), heard(2))
+    row = store.row(Kind.BLE, ONE)
+    assert (row.name, row.name_hex) == ("Watch", None)
+
+    store.take(ble(name="Watch", name_hex="5761746368"), heard(3))
+    store.take(ble(name=unnamed, name_hex="50686f6e65"), heard(4))
+    row = store.row(Kind.BLE, ONE)
+    assert (row.name, row.name_hex) == ("Watch", "5761746368")
+
+
+def test_the_bytes_of_a_cut_name_go_with_it():
+    store = ObservationStore()
+    store.take(ble(name="Wat", name_hex="576174", name_incomplete=True), heard(1))
+    row = store.row(Kind.BLE, ONE)
+    assert (row.name, row.name_incomplete, row.name_hex) == (None, True, None)
+    store.take(ble(name_hex="50686f6e65"), heard(2))
+    assert store.row(Kind.BLE, ONE).name_hex is None
+
+
+def test_bytes_no_board_could_read_as_a_name_are_kept_until_a_name_comes():
+    store = ObservationStore()
+    store.take(ble(name_hex="fffe"), heard(1))
+    store.take(ble(), heard(2))
+    row = store.row(Kind.BLE, ONE)
+    assert (row.name, row.name_hex) == (None, "fffe")
+    store.take(ble(name="Wat", name_hex="576174", name_incomplete=True), heard(3))
+    assert store.row(Kind.BLE, ONE).name_hex is None
+
+
 def test_a_security_word_that_says_less_does_not_replace_one_that_says_more():
     store = ObservationStore()
     for seq, word in enumerate(("WPA2", "no such word", ""), start=1):
@@ -256,6 +289,18 @@ def test_a_full_series_keeps_the_newest_samples_and_counts_the_rest(kind):
     assert store.signal(kind, ONE) == Series(
         at=(1004.0, 1005.0, 1006.0), rssi=(-4, -5, -6), port=("PORT_4", "PORT_5", "PORT_6"),
         gone=3)
+
+
+def test_ports_that_come_and_go_do_not_add_up_beside_a_series():
+    store = ObservationStore(Caps(samples=3))
+    for number in range(1, 101):
+        # One port stays among those that pass, so its place must not be given away.
+        port = "STAYS" if number % 2 else f"PORT_{number}"
+        store.take(ap(rssi=-40), heard(number, port=port))
+
+    assert store.signal(Kind.AP, ONE).port == ("PORT_98", "STAYS", "PORT_100")
+    # No reader is told of the list the samples point into, so its length is read where it is.
+    assert len(store._tables[Kind.AP].signal[ONE].ports) <= 4
 
 
 def test_a_client_has_no_series():
@@ -396,6 +441,51 @@ def test_tables_can_be_read_while_sightings_arrive(threads_change_often):
         reads += 1
     writer.join(PATIENCE)
     assert not failed and reads and store.table(Kind.BLE_REPORT).dropped == 5000 - 50
+
+
+def test_every_method_reaches_the_tables_with_the_lock_held():
+    store = ObservationStore()
+
+    class Guarded(dict):
+        def __getitem__(self, kind):
+            assert store._lock.locked(), "a table was reached outside the lock"
+            return super().__getitem__(kind)
+
+    store._tables = Guarded(store._tables)
+    for event in (ap(rssi=-40), client(), ble(rssi=-40), report()):
+        store.take(event, heard())
+    for kind, key in ((Kind.AP, ONE), (Kind.CLIENT, ONE), (Kind.BLE, ONE),
+                      (Kind.BLE_REPORT, ReportId(1, 1))):
+        assert store.table(kind).held == 1
+        assert store.row(kind, key) is not None
+        store.signal(kind, key)
+        assert store.forget(kind, key) == 1
+        assert store.forget(kind) == 0
+    assert not store._lock.locked()
+
+
+def test_a_series_read_while_its_row_is_heard_is_whole(threads_change_often):
+    store, failed, done = ObservationStore(Caps(samples=20)), [], threading.Event()
+
+    def fill():
+        try:
+            for seq in range(20_000):
+                store.take(ap(rssi=-(seq % 100)), heard(seq, port=f"PORT_{seq % 3}"))
+        except BaseException as error:  # noqa: BLE001 - a thread's error is the test's to raise
+            failed.append(error)
+        finally:
+            done.set()
+
+    writer = threading.Thread(target=fill, daemon=True)
+    writer.start()
+    while not done.is_set():
+        series = store.signal(Kind.AP, ONE)
+        seqs = [int(at - 1000) for at in series.at]
+        assert series.rssi == tuple(-(seq % 100) for seq in seqs)
+        assert series.port == tuple(f"PORT_{seq % 3}" for seq in seqs)
+        assert not seqs or series.gone == seqs[0]
+    writer.join(PATIENCE)
+    assert not failed and store.signal(Kind.AP, ONE).gone == 19_980
 
 
 def full_store_bytes(caps: Caps) -> int:

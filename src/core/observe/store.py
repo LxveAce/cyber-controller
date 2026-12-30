@@ -191,12 +191,15 @@ def _ble(row: BleRow, event: BleSeen) -> dict[str, object]:
     name, cut = _name(row.name, row.name_incomplete, event.name, event.name_incomplete)
     label, label_cut = _name(row.label, row.label_incomplete, event.label or None,
                              event.label_incomplete)
-    if name != row.name:
+    if event.name_incomplete:
+        name_hex = row.name_hex if name else None
+    elif name != row.name:
         name_hex = event.name_hex
-    elif name and event.name_incomplete:
-        name_hex = row.name_hex
-    else:
+    elif event.name or not (name or cut):
         name_hex = event.name_hex or row.name_hex
+    else:
+        # Bytes that came with no name may be another name's than the one held.
+        name_hex = row.name_hex
     return dict(name=name, name_incomplete=cut, name_hex=name_hex, label=label,
                 label_incomplete=label_cut, address_type=event.address_type or row.address_type,
                 company=_given(event.company, row.company),
