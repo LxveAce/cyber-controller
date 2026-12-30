@@ -8,11 +8,12 @@ from __future__ import annotations
 import enum
 import json
 import logging
+from collections import defaultdict, deque
 from collections.abc import Callable, Hashable, Iterator
 from dataclasses import astuple, dataclass, replace
 from functools import partial
 from io import BytesIO
-from itertools import dropwhile, islice
+from itertools import dropwhile, islice, pairwise
 from types import SimpleNamespace
 
 from src.core import install
@@ -112,10 +113,46 @@ def _refuse_unread(source: Stream | Table) -> None:
         raise ValueError(f"{source.name} has no record to read its rows as")
 
 
-def _number_in(row: Row, at: int) -> int:
-    """The number a recorder gave the row, or ``at`` for a row without one."""
-    number = row.get("seq")
-    return number if type(number) is int else at
+def _given(row: Row) -> tuple[int | None, float | None]:
+    """The number a recorder gave the row, or else when it was heard."""
+    number, heard = row.get("seq"), row.get("heard_at")
+    if type(number) is int and number > 0:
+        return number, None
+    return None, heard if type(heard) in (int, float) else None
+
+
+def _places(rows: list[Row], start: int, lines: Lines) -> list[int]:
+    """The numbers of the lines that hold a part's rows. By the parts before it, the first row is
+    number ``start``."""
+    waiting = defaultdict(deque)
+    for at, row in enumerate(rows):
+        waiting[_given(row)].append(at)
+    found = {}
+    last = -1
+    for number, row in lines:
+        if len(found) == len(rows):
+            break
+        if row is None:
+            continue
+        given = _given(row)
+        same = waiting.get(given)
+        while same and same[0] <= last:
+            same.popleft()
+        # A row without a number may repeat one of an earlier part, so it is not looked for there.
+        if same and (given[0] or start + same[0] <= number) and rows[same[0]] == row:
+            last = same.popleft()
+            found[last] = number
+    # A row whose own line was damaged has the place its neighbours leave for it.
+    first = rows and _given(rows[0])[0] or start
+    moved = next((number - at for at, number in found.items()), first)
+    places = []
+    for at in range(len(rows)):
+        moved = found.get(at, at + moved) - at
+        places.append(at + moved)
+    if any(one >= other for one, other in pairwise([0, *places])):
+        # Lines are gone and left no place, and a reader that goes on from a number needs one.
+        return list(range(first, first + len(rows)))
+    return places
 
 
 def _joined(one: Area, other: Area, limit: int) -> Area:
@@ -315,21 +352,8 @@ class Front:
 
     def _numbered(self, session: DriveSession, part: DrivePart, rows: list[Row]) -> Lines:
         start = 1 + sum(one.rows for one in session.parts if one.index < part.index)
-        wanted = [(_number_in(row, at), row) for at, row in enumerate(rows, start)]
-        missing = dict(wanted)
-        found = {}
-        for at, row in self._folder_lines(session.id, OBSERVATIONS, 0, None):
-            if not missing:
-                break
-            if row is not None and missing.get(number := _number_in(row, at)) == row:
-                del missing[number]
-                found[number] = at
-        # A torn line moves the lines behind it. A row whose own line was damaged since has the
-        # place its neighbours leave for it.
-        moved = next((at - number for number, at in found.items()), 0)
-        for number, row in wanted:
-            moved = found.get(number, number + moved) - number
-            yield number + moved, row
+        return zip(_places(rows, start, self._folder_lines(session.id, OBSERVATIONS, 0, None)),
+                   rows)
 
     def _wigle_lines(self, session: DriveSession, part: int) -> Lines:
         """An imported file has no rows of its own. The import says which of the drive's are."""
@@ -338,7 +362,8 @@ class Front:
         except FolderUnreadable as error:
             raise OSError(error.reason) from error
         for number, row in self._folder_lines(session.id, OBSERVATIONS, 0, None):
-            if select(Line(number, None if row is None else json.dumps(row))) == part:
+            line = Line(number, None, b"") if row is None else Line(number, json.dumps(row))
+            if select(line) == part:
                 yield number, row
 
     def area(self, box: Bounds, *, layers: frozenset[str] | None = None,
