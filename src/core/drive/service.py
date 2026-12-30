@@ -249,9 +249,8 @@ def _finished_files(front: Front, session, first_index: int, *, on_damage=None):
         stem = _snapshot_stem(session.id, [one.row for one in kept])
         records = [one.record for one in kept]
         # The same snapshot can be offered again after a resume. Its name and bytes must agree.
-        now = max(one.last_seen for one in records)
-        if now >= 2**32:
-            raise ValueError("Snapshot time is outside the gzip timestamp range.")
+        # A receiver's clock can be ahead of the last second gzip can represent.
+        now = min(max(one.last_seen for one in records), 2**32 - 1)
         if table is streams.AIRCRAFT:
             yield from aircraft_files._encode(records, stem, now).items()
         else:
@@ -310,10 +309,10 @@ class _DriveUploads:
                 return
             warning = DriveWarning("storage", message, time.time(), False, True)
             warnings = (*session.warnings, warning)
-            # An offer can outlive the stop request. Never replace a newer manifest.
+            # A late offer can still send the good rows, but its warning belongs to the old save.
             with front.folders.writer_locked():
                 if front.session(session.id) != session:
-                    raise ValueError("The saved drive changed during upload preparation.")
+                    return
                 if front.home(session.id) is Home.DATABASE:
                     session = front.database.flush(Batch(session.id, None, warnings=warnings)).session
                 else:

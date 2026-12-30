@@ -86,9 +86,12 @@ def verified_part(part: DrivePart, data: bytes) -> bytes:
     return data
 
 
-def read_original(folder: Path, file: SourceFile) -> bytes:
+def read_original(folder: Path, file: SourceFile, *, exact: bool = True) -> bytes:
     originals = _child(folder, "originals")
     path = _attachment(originals, file.name)
+    if not exact:
+        # The download asks for the current contents, even after a local edit.
+        return path.read_bytes()
     try:
         if path.lstat().st_nlink != 1:
             raise session_files.SessionFileChanged(file.name)
@@ -495,7 +498,7 @@ class SessionStore:
         item = listed_file(session, group, name)
         folder = self.session_dir(session.id)
         if isinstance(item, SourceFile):
-            return read_original(folder, item)
+            return read_original(folder, item, exact=exact or group == "parts")
         with _attachment(folder, name).open("rb") as stream:
             info = os.fstat(stream.fileno())
             if not S_ISREG(info.st_mode) or info.st_nlink != 1:

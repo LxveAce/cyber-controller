@@ -86,9 +86,8 @@ def _summaries(front):
         revision = front.revision(session.id)
         folder = front.folders.folder(session.id)
         originals = folder / "originals"
-        if originals.is_symlink() or originals.is_junction():
-            raise ValueError("Linked originals folder.")
-        for item in session.files:
+        files = () if originals.is_symlink() or originals.is_junction() else session.files
+        for item in files:
             if (item.kind not in KINDS or is_device_name(item.name)
                     or not local_paths.is_local_filename(item.name)
                     or not item.name.lower().endswith(".json.gz")):
