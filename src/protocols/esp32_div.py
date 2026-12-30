@@ -35,13 +35,16 @@ from src.protocols.events import (
 
 log = logging.getLogger(__name__)
 
+# A name is the only free text in a row and stands before the board's own fields, so a row is
+# known by how its line starts and the last fields in it are the board's. One space ends a name:
+# a pattern that could give back a run of spaces would hold the reader on a long line.
 _RE_AP = re.compile(
-    r"(?:\[WiFi\]\s*)?AP:\s*SSID=(.+?)\s+BSSID=([\da-fA-F:]{17})\s+"
+    r"(?:\[WiFi\]\s*)?AP:\s*SSID=(.+)\sBSSID=([\da-fA-F:]{17})\s+"
     r"CH=(\d+)\s+RSSI=(-?\d+)(?:\s+ENC=(\S+))?",
 )
 
 _RE_AP_ALT = re.compile(
-    r"SSID:\s*(.+?)\s*\|\s*BSSID:\s*([\da-fA-F:]{17})\s*\|\s*"
+    r"SSID:(.+)\|\s*BSSID:\s*([\da-fA-F:]{17})\s*\|\s*"
     r"CH:\s*(\d+)\s*\|\s*RSSI:\s*(-?\d+)(?:\s*\|\s*ENC:\s*(\S+))?",
 )
 
@@ -56,8 +59,8 @@ _RE_STA_ALT = re.compile(
 )
 
 _RE_BLE = re.compile(
-    r"(?:\[BLE\]\s*)?(?:DEV|Device):\s*(?:MAC=)?([\da-fA-F:]{17})\s+"
-    r"(?:Name=)?(.+?)\s+RSSI=(-?\d+)",
+    r"(?:\[BLE\]\s*)?(?:DEV|Device):\s*(?:MAC=)?([\da-fA-F:]{17})\s"
+    r"(?:\s*Name=)?(.+)\sRSSI=(-?\d+)",
 )
 
 _RE_PMKID = re.compile(
@@ -281,28 +284,25 @@ class Esp32DivProtocol(BaseProtocol):
         if not line:
             return None
 
-        # A nearby device can put AP or station text in its BLE name. Parsing that name as a row
-        # would shift every later index. Genuine AP and station rows lack the BLE device marker.
-        ble = _RE_BLE.search(line)
-
-        m = None if ble else (_RE_AP.search(line) or _RE_AP_ALT.search(line))
+        m = _RE_AP.match(line) or _RE_AP_ALT.match(line)
         if m:
             return self._rows.access_point(
                 line, address=Mac.of(m.group(2)), name=m.group(1).strip(), channel=m.group(3),
                 rssi=m.group(4), auth=m.group(5) or "", run=self._ap_run,
                 number=self._assign_ap_index(m.group(2)))
 
-        m = None if ble else (_RE_STA.search(line) or _RE_STA_ALT.search(line))
+        m = _RE_STA.match(line) or _RE_STA_ALT.match(line)
         if m:
             return self._rows.station(
                 address=Mac.of(m.group(1)), ap=m.group(2), rssi=m.group(3), run=self._sta_run,
                 number=self._assign_sta_index(m.group(1)))
 
-        if ble:
-            return self._rows.bluetooth(address=ble.group(1), name=ble.group(2).strip(),
-                                        rssi=ble.group(3))
+        m = _RE_BLE.match(line)
+        if m:
+            return self._rows.bluetooth(address=m.group(1), name=m.group(2).strip(),
+                                        rssi=m.group(3))
 
-        m = _RE_PMKID.search(line)
+        m = _RE_PMKID.match(line)
         if m:
             return ParsedEvent(
                 event_type="pmkid_captured",
@@ -325,16 +325,16 @@ class Esp32DivProtocol(BaseProtocol):
         if _RE_BEACON.search(line):
             return BeaconFlood.of("esp32_div")
 
-        m = _RE_PACKET.search(line)
+        m = _RE_PACKET.match(line)
         if m:
             return Packet.of("esp32_div", info=m.group(1).strip())
 
-        m = _RE_SPECTRUM.search(line)
+        m = _RE_SPECTRUM.match(line)
         if m:
             return Spectrum.of("esp32_div", channel=number_of(m.group(1)),
                                rssi=rssi_of(m.group(2)))
 
-        m = _RE_NRF.search(line)
+        m = _RE_NRF.match(line)
         if m:
             return NrfData.of("esp32_div", message=m.group(1).strip())
 
@@ -346,11 +346,11 @@ class Esp32DivProtocol(BaseProtocol):
         if m:
             return Save.of("esp32_div", message=m.group(1).strip())
 
-        m = _RE_ERROR.search(line)
+        m = _RE_ERROR.match(line)
         if m:
             return self._rows.text(LineKind.ERROR, m.group(1).strip(), line)
 
-        m = _RE_STATUS.search(line) or _RE_WIFI_STATUS.search(line) or _RE_BLE_STATUS.search(line)
+        m = _RE_STATUS.match(line) or _RE_WIFI_STATUS.match(line) or _RE_BLE_STATUS.match(line)
         if m:
             return self._rows.text(LineKind.STATUS, m.group(1).strip(), line)
 
