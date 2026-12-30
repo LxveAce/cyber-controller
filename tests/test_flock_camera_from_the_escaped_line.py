@@ -7,12 +7,16 @@ from __future__ import annotations
 import json
 import re
 
+import pytest
+
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.device_manager import DeviceManager
 from src.core.flock import FlockSession, cameras_geojson_to_csv
 from src.core.target_ingest import TargetIngestor
 from src.protocols.events import AlprSeen, LineKind, Mac, TextLine
 from src.protocols.flock_you import FlockYouProtocol
+from tests.test_feed_tap import listen, settle
+from tests.test_feed_tap import rig as rig
 
 MAC = "aa:bb:cc:11:22:33"
 
@@ -71,7 +75,7 @@ def test_a_detection_is_one_camera_and_its_human_line_is_shown():
     hub.ingestor.attach(board, FlockYouProtocol())
     for line in (human, json_line):
         board.feed(line)
-    assert [(t.target_type.value, t.mac) for t in hub.pool.all()] == [("alpr", MAC.upper())]
+    assert [(t.target_type.value, t.mac) for t in hub.pool.all()] == [("alpr", MAC)]
 
 
 NO_MAC = "A Flock-You line named no MAC address, so the app does not list it as a camera."
@@ -101,7 +105,7 @@ def test_a_name_with_line_ends_puts_one_camera_in_the_pool_under_its_mac():
     hub.ingestor.attach(board, FlockYouProtocol())
     for line in _as_the_reader_cuts(_ssid_hit(FORGED_NAME)):
         board.feed(line)
-    assert [t.mac for t in hub.pool.all()] == [MAC.upper()]
+    assert [t.mac for t in hub.pool.all()] == [MAC]
 
 
 def test_a_value_the_firmware_never_prints_as_a_mac_is_no_camera():
@@ -165,7 +169,32 @@ def test_a_camera_printed_in_both_cases_is_one_camera_on_the_map_and_one_row_in_
 
     assert [(cam.mac, cam.count) for cam in session.cameras.values()] == [(MAC, 2)]
     assert [f["properties"]["mac"] for f in session.to_geojson()["features"]] == [MAC]
-    assert [t.mac for t in hub.pool.all()] == [MAC.upper()]
+    assert [t.mac for t in hub.pool.all()] == [MAC]
+
+
+@pytest.mark.parametrize(("given", "expected"), [
+    (2437, 2437), ("5180", 5180), (2437.6, 2437), (0, None), (None, None), ("2.4GHz", None),
+])
+def test_camera_row_keeps_its_key_and_numeric_frequency_beside_the_feed(rig, given, expected):
+    ingestor, board = rig.wire(FlockYouProtocol())
+    inbox = listen(ingestor.feed, AlprSeen)
+    fields = {} if given is None else {"frequency": given}
+    for mac in (MAC, MAC.upper(), "aA:Bb:cC:11:22:33"):
+        board.feed(json.dumps({"mac_address": mac, **fields}))
+    settle(ingestor.feed)
+
+    (row,) = rig.pool.all()
+    assert (row.rssi, row.channel) == (0, 0)
+    if expected is None:
+        assert "frequency" not in row.extra
+    else:
+        assert type(row.extra["frequency"]) is int and row.extra["frequency"] == expected
+    assert (row.mac, row.key) == (MAC, "alpr:" + MAC)
+    assert len(inbox.records) == 3
+    for event in inbox.records:
+        assert event.address == Mac(MAC.upper())
+        assert event.frequency == ("" if expected is None else str(expected))
+        assert event.rssi is event.channel is None
 
 
 def test_reload_keeps_one_key_and_a_missing_signal_cannot_move_it(tmp_path):
@@ -185,7 +214,7 @@ def test_reload_keeps_one_key_and_a_missing_signal_cannot_move_it(tmp_path):
             line = json.dumps({"mac_address": mac})
             assert not session.observe(line)
             board.feed(line)
-        assert [t.mac for t in hub.pool.all()] == [MAC.upper()]
+        assert [t.mac for t in hub.pool.all()] == [MAC]
     finally:
         hub.close()
     assert list(session.cameras) == [MAC]
@@ -273,7 +302,7 @@ def test_a_device_named_with_32_control_bytes_is_not_listed_and_the_next_one_is(
     hub.ingestor.attach(board, FlockYouProtocol())
     for line in lines:
         board.feed(line)
-    assert [t.mac for t in hub.pool.all()] == [other.upper()]
+    assert [t.mac for t in hub.pool.all()] == [other]
 
 
 def test_the_flock_map_places_one_camera_from_the_same_lines():

@@ -113,7 +113,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - The README lists P4 for Bruce, and C3, P4 and S31 for M5Launcher. Flask is held below version 4. The build and its resource check now choose tool packs by one rule.
 - On Linux and macOS, the app now locks a serial port while it uses it, and says so when another program holds the port. A mission sends only on the connections it opened and checked.
 - The full MIT license notices for the bundled Socket.IO client and SecLists wordlists now come with the app.
-- Targets shows Flock camera addresses in capitals. Saved camera addresses keep their spelling.
+- The Dashboard labels unnamed Flock cameras with uppercase MAC addresses. It omits missing camera readings instead of showing `0 dBm` or `ch 0`, and hides `ch 0` when a scanner node reports an unknown channel.
 - While the app stays open, the OS page reuses a downloaded image when its version and download address match. It checks the copy just as it would a new download. If a signature or checksum check fails during preparation, the next try downloads the image again. The app checks the image’s SHA-256 again before writing to the drive. Downloaded images stay on this computer, and the app has no way to list or delete them yet.
 
 ### Fixed

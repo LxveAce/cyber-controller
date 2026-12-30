@@ -924,7 +924,7 @@ class TargetIngestor:
             # Flock-You identifies cameras by Wi-Fi OUI and probe-request fingerprint. No
             # protocol offers default ALPR actions, though an explicit wildcard rule can still
             # match.
-            mac = str(d.get("mac") or d.get("mac_address") or "").strip()
+            mac = str(d.get("mac") or d.get("mac_address") or "").strip().lower()
             if not mac:
                 return None
             t = Target(
@@ -935,9 +935,15 @@ class TargetIngestor:
                 device_source=port,
                 vendor="Flock Safety (OUI/IE match)",
             )
-            for extra_key in ("oui", "detection_method", "frequency"):
+            for extra_key in ("oui", "detection_method"):
                 if d.get(extra_key):
                     t.extra[extra_key] = d[extra_key]
+            try:
+                frequency = int(d.get("frequency") or 0)
+            except (TypeError, ValueError, OverflowError):
+                frequency = 0
+            if frequency:
+                t.extra["frequency"] = frequency
             return t
 
         return None

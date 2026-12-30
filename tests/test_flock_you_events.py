@@ -176,13 +176,13 @@ def test_ingest_alpr_event_to_target():
     t = TargetIngestor._event_to_target(ev, "COM7")
     assert t is not None
     assert t.target_type is TargetType.ALPR
-    assert t.mac == "AA:BB:CC:11:22:33"
+    assert t.mac == "aa:bb:cc:11:22:33"
     assert t.ssid == "FlockCam"
     assert t.channel == 6
     assert t.device_source == "COM7"
     assert t.extra["oui"] == "AABBCC"
     assert t.extra["detection_method"] == "wifi_wildcard_probe_ie_sig"
-    assert t.key == "alpr:AA:BB:CC:11:22:33"  # dedup key namespaced by type
+    assert t.key == "alpr:aa:bb:cc:11:22:33"  # dedup key namespaced by type
 
 
 def test_ingest_alpr_without_ssid_falls_back_to_method():
@@ -204,8 +204,8 @@ def test_end_to_end_line_to_target():
     proto = FlockYouProtocol()
     ev = proto.parse_line(JSON_LINE)
     t = TargetIngestor._event_to_target(ev, "COM9")
-    assert t is not None and t.target_type is TargetType.ALPR and t.mac == "AA:BB:CC:11:22:33"
-    assert t.extra["frequency"] == "2437"
+    assert t is not None and t.target_type is TargetType.ALPR and t.mac == "aa:bb:cc:11:22:33"
+    assert type(t.extra["frequency"]) is int and t.extra["frequency"] == 2437
 
 
 def test_no_protocol_arms_alpr():
