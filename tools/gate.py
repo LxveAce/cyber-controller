@@ -337,7 +337,8 @@ def execute(args, budget, lanes, profiles, flaky):
         for name in names:
             lane = lanes[name]
             with gate_proc.slots(args.slots, budget, lane.workers, folder.name):
-                print(f"Running {name} ({len(batches[name])} files) in {folder}", flush=True)
+                inputs = f"{len(batches[name])} files" if lane.files else "standalone command"
+                print(f"Running {name} ({inputs}) in {folder}", flush=True)
                 result = run_lane(folder, name, lane, batches[name], flaky, args.scale)
             summary["lanes"][name] = result
             checkpoint()

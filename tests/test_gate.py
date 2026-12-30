@@ -206,7 +206,7 @@ def test_run_drops_caller_options(repo, capsys, monkeypatch):
     invoke(capsys)
 
 
-def test_compile_from_deep_folder(tmp_path, monkeypatch):
+def test_compile_from_deep_folder(tmp_path, monkeypatch, capsys):
     manifest = Path(gate.__file__).resolve().parents[1] / "tests/lanes.toml"
     with manifest.open("rb") as stream:
         cmd = tomllib.load(stream)["lane"]["compile"]["cmd"]
@@ -229,6 +229,7 @@ lanes = ["compile"]
     source = Path("src/example.py")
     source.write_text("x = 1")
     assert gate.main(["run", "--profile", "quick"]) == 0
+    assert "Running compile (standalone command)" in capsys.readouterr().out
     assert not list(deep.rglob("*.pyc"))
     source.write_text("x =")
     assert gate.main(["run", "--profile", "quick"]) == 1
@@ -241,7 +242,7 @@ def test_once_names_failed_tests(repo, capsys):
     Path("tests/test_a.py").write_text("def test_setup(missing_fixture): pass")
     Path("tests/test_b.py").write_text("class TestCase:\n    def test_broken(self): assert False")
     names = ["tests/test_b.py::TestCase::test_broken", "tests/test_a.py::test_setup"]
-    _, lane = invoke(capsys, expected=1, console=names)
+    _, lane = invoke(capsys, expected=1, console=[*names, "Running example (2 files)"])
     assert lane["selected"] == ["tests/test_a.py", "tests/test_b.py"]
     assert {f["test"]: f["file"] for f in lane["failures"]} == {
         test: test.split("::")[0] for test in names

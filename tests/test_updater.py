@@ -5,6 +5,7 @@ suppression setting. All network calls are mocked.
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -215,15 +216,22 @@ def test_offline_suppression_separate_from_version_suppression():
     assert updater.should_prompt(state2, 1) is False
 
 
-def test_latest_releases_wraps_errors_as_offline(monkeypatch):
+@pytest.fixture
+def latest_releases(monkeypatch):
+    """Keep scheduling delays out of mocked response checks."""
+    monkeypatch.setattr(updater, "time", SimpleNamespace(monotonic=lambda: 0.0))
+    return updater.latest_releases
+
+
+def test_latest_releases_wraps_errors_as_offline(monkeypatch, latest_releases):
     """Callers handle fetch failures as UpdaterOffline."""
     from src.core import flash_core
 
     def _explode(*a, **k):
         raise OSError("connection refused")
     monkeypatch.setattr(flash_core._OPENER, "open", _explode)
-    with pytest.raises(updater.UpdaterOffline):
-        updater.latest_releases(timeout=0.01)
+    with pytest.raises(updater.UpdaterOffline, match="connection refused"):
+        latest_releases()
 
 
 def test_releases_api_targets_allowlisted_host():
@@ -273,48 +281,48 @@ def _padded_list(total):
     return body + b" " * (total - len(body))
 
 
-def test_latest_releases_makes_one_bounded_read(monkeypatch):
+def test_latest_releases_makes_one_bounded_read(monkeypatch, latest_releases):
     made = _serve(monkeypatch, json.dumps([_rel("1.0.0")]).encode())
-    assert updater.latest_releases(timeout=0.01)[0]["tag_name"] == "1.0.0"
+    assert latest_releases()[0]["tag_name"] == "1.0.0"
     assert made[0].requested == [updater.MAX_RELEASES_BYTES + 1], "bound plus one, single read"
 
 
-def test_latest_releases_accepts_a_valid_document_exactly_at_the_bound(monkeypatch):
+def test_latest_releases_accepts_a_valid_document_exactly_at_the_bound(monkeypatch, latest_releases):
     _serve(monkeypatch, _padded_list(updater.MAX_RELEASES_BYTES))
-    assert updater.latest_releases(timeout=0.01)[0]["tag_name"] == "1.0.0"
+    assert latest_releases()[0]["tag_name"] == "1.0.0"
 
 
-def test_latest_releases_refuses_one_byte_over_the_bound_as_offline(monkeypatch):
+def test_latest_releases_refuses_one_byte_over_the_bound_as_offline(monkeypatch, latest_releases):
     made = _serve(monkeypatch, _padded_list(updater.MAX_RELEASES_BYTES + 1))
     with pytest.raises(updater.UpdaterOffline, match="exceeds"):
-        updater.latest_releases(timeout=0.01)
+        latest_releases()
     assert made[0].requested == [updater.MAX_RELEASES_BYTES + 1]
 
 
-def test_latest_releases_never_parses_an_oversized_document(monkeypatch):
+def test_latest_releases_never_parses_an_oversized_document(monkeypatch, latest_releases):
     _serve(monkeypatch, b"[" + b" " * (updater.MAX_RELEASES_BYTES + 64))   # would be invalid JSON
     monkeypatch.setattr(updater.json, "loads",
                         lambda *a, **k: pytest.fail("an oversized document must not be parsed"))
     with pytest.raises(updater.UpdaterOffline, match="exceeds"):
-        updater.latest_releases(timeout=0.01)
+        latest_releases()
 
 
 @pytest.mark.parametrize("data", [bytes([0xFF, 0xFE, 0xFD]), b"{not json", b'{"a": 1}', b""],
                          ids=["not-utf8", "malformed", "not-a-list", "empty"])
-def test_latest_releases_refuses_bad_data_as_offline(monkeypatch, data):
+def test_latest_releases_refuses_bad_data_as_offline(monkeypatch, latest_releases, data):
     _serve(monkeypatch, data)
     with pytest.raises(updater.UpdaterOffline):
-        updater.latest_releases(timeout=0.01)
+        latest_releases()
 
 
-def test_latest_releases_wraps_a_read_failure_as_offline(monkeypatch):
+def test_latest_releases_wraps_a_read_failure_as_offline(monkeypatch, latest_releases):
     class _Broken(_FakeResponse):
         def read(self, n=-1):
             raise OSError("connection reset mid-body")
 
     monkeypatch.setattr(flash_core._OPENER, "open", lambda req, timeout=None: _Broken(b""))
     with pytest.raises(updater.UpdaterOffline, match="connection reset") as info:
-        updater.latest_releases(timeout=0.01)
+        latest_releases()
     assert isinstance(info.value.__cause__, OSError)
 
 
