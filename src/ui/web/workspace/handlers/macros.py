@@ -130,7 +130,7 @@ class Saved:
     inputs: Annotated[list[str], Shown(label="Asks for", empty="Nothing")]
     marks: Annotated[list[str], Shown(empty="None")]
     store: Annotated[Literal["plain", "secure"], Words({"plain": "Plain file", "secure": "Encrypted"}),
-                     Shown(label="Kept as")]
+                     Shown(label="Stored as")]
     description: Annotated[str, Shown(empty="None")]
     open: Offer | None
     delete: Offer | None
@@ -178,7 +178,7 @@ class Opened:
 
 
 @dataclass(frozen=True)
-class Kept:
+class Stored:
     entry: str
     revision: str
     # A review shows the request without the fields the reply withholds. This name is the draft's.
@@ -248,8 +248,8 @@ def _loaded(macro: dict, notes: list[str], entry: str | None = None,
                          notes))
 
 
-def _kept(entry: dict) -> Kept:
-    return Kept(entry["id"], entry["revision"])
+def _kept(entry: dict) -> Stored:
+    return Stored(entry["id"], entry["revision"])
 
 
 def _writes(call, request):
@@ -268,7 +268,7 @@ def _save_review(call, request):
 
 @editor.action("macros.save", WRITES, label="Save", menu=FILE, context=CONTEXT, withheld=("macro",),
                classify=_writes, subjects=_entry_subjects, review=_save_review)
-def save(call, request: Save) -> Kept:
+def save(call, request: Save) -> Stored:
     body = json.dumps({"macro": _wire(request.macro), "revision": request.revision}).encode()
     return _kept(_ask("api_macro_replace", f"/{request.entry}", body=body, within="macro.",
                       entry_id=request.entry)["entry"])
@@ -290,7 +290,7 @@ def _copy_review(call, request):
 # The toolbar's Save presses the first File command whose label starts with Save.
 @editor.action("macros.copy", WRITES, label="Save as new", menu=MENU, context=CONTEXT,
                withheld=("macro",), classify=_writes, subjects=_draft_subjects, review=_copy_review)
-def copy(call, request: SaveNew) -> Kept:
+def copy(call, request: SaveNew) -> Stored:
     body = json.dumps({"macro": _wire(request.macro)}).encode()
     return _kept(_ask("api_macro_create", body=body, within="macro.")["entry"])
 
