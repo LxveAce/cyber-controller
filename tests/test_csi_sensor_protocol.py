@@ -8,7 +8,7 @@ import pytest
 pytest.importorskip("src.protocols")
 
 from src.core import sensing
-from src.protocols import PROTOCOL_DISPLAY_NAMES, get_protocol
+from src.protocols import PROTOCOL_DISPLAY_NAMES, csi_sensor, get_protocol
 
 
 def _p():
@@ -31,18 +31,28 @@ def test_is_a_passive_receive_only_sensor():
 
 def test_verdict_line_becomes_a_sensing_verdict_event():
     ev = _p().parse_line("csi presence=1 motion=0.42 conf=0.82")
-    assert ev is not None and ev.event_type == "sensing_verdict"
-    assert ev.data["presence"] is True
-    assert abs(ev.data["motion"] - 0.42) < 1e-6
-    assert abs(ev.data["confidence"] - 0.82) < 1e-6
-    assert ev.data["tier"] == sensing.PROVEN
+    assert ev == csi_sensor.SensingVerdict(presence=True, motion=0.42, confidence=0.82,
+                                           tier=sensing.PROVEN, node_id="")
 
 
 def test_idle_verdict_parses_to_empty_room():
     ev = _p().parse_line("csi presence=0 motion=0.00 conf=0.00")
-    assert ev.event_type == "sensing_verdict"
-    assert ev.data["presence"] is False
-    assert ev.data["motion"] == 0.0 and ev.data["confidence"] == 0.0
+    assert isinstance(ev, csi_sensor.SensingVerdict)
+    assert ev.presence is False
+    assert ev.motion == ev.confidence == 0.0
+
+
+def test_node_id_and_tier_bounds(monkeypatch):
+    parse = _p().parse_line
+    node = "a" * 65536
+    line = "csi presence=1 node=" + node
+    assert parse(line).node_id == node
+    assert parse(line + "a") is None
+    # The decoder only names known tiers, all shorter than the record allows.
+    monkeypatch.setattr(sensing, "PROVEN", "t" * 32)
+    assert parse("csi presence=1").tier == "t" * 32
+    monkeypatch.setattr(sensing, "PROVEN", "t" * 33)
+    assert parse("csi presence=1") is None
 
 
 def test_identify_only_a_real_verdict_line():

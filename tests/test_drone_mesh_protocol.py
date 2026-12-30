@@ -3,10 +3,16 @@ transmits.
 """
 from __future__ import annotations
 
+import json
+
+import pytest
+
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.target_ingest import TargetIngestor
+from src.protocols import drone_mesh
 from src.protocols.base import ParsedEvent
 from src.protocols.drone_mesh import DroneMeshProtocol
+from src.protocols.events import LineKind, TextLine
 
 # A complete USB-Serial detection line as the firmware emits it (both drone + pilot positions).
 _FULL = (
@@ -19,21 +25,17 @@ _HEARTBEAT = '{"heartbeat":"Device is active and running."}'
 
 def test_usb_json_detection_becomes_drone_found():
     ev = DroneMeshProtocol().parse_line(_FULL)
-    assert ev is not None and ev.event_type == "drone_found"
-    d = ev.data
-    assert d["mac"] == "aa:bb:cc:dd:ee:ff"
-    assert d["basic_id"] == "1581F5XYZ0000000ABCD"
-    assert d["rssi"] == -63
-    assert d["drone_lat"] == 37.774929 and d["drone_long"] == -122.419418
-    assert d["drone_altitude"] == 152
-    assert d["pilot_lat"] == 37.775100 and d["pilot_long"] == -122.420000
-    assert d["has_drone_location"] is True and d["has_pilot_location"] is True
-    assert d["label"] == "1581F5XYZ0000000ABCD" and d["source"] == "usb"
+    assert ev == drone_mesh.DroneFound(
+        mac="aa:bb:cc:dd:ee:ff", basic_id="1581F5XYZ0000000ABCD", rssi=-63,
+        drone_lat=37.774929, drone_long=-122.419418, drone_altitude=152,
+        pilot_lat=37.775100, pilot_long=-122.420000,
+        has_drone_location=True, has_pilot_location=True,
+        label="1581F5XYZ0000000ABCD", source=drone_mesh.DroneSource.USB)
 
 
 def test_heartbeat_is_info_not_a_detection():
     ev = DroneMeshProtocol().parse_line(_HEARTBEAT)
-    assert ev is not None and ev.event_type == "info"
+    assert ev == TextLine(kind=LineKind.INFO, text="drone detector heartbeat")
 
 
 def test_non_detection_lines_are_rejected():
@@ -48,14 +50,43 @@ def test_mesh_relay_drone_then_pilot_correlates_on_mac():
     p = DroneMeshProtocol()
     drone = p.parse_line(
         "Drone: aa:bb:cc:dd:ee:ff RSSI:-63 https://maps.google.com/?q=37.774929,-122.419418")
-    assert drone is not None and drone.event_type == "drone_found"
-    assert drone.data["mac"] == "aa:bb:cc:dd:ee:ff" and drone.data["rssi"] == -63
-    assert drone.data["has_drone_location"] is True and drone.data["source"] == "mesh"
-    # The Pilot line carries only the operator fix -> correlated onto the last Drone line's MAC.
+    assert isinstance(drone, drone_mesh.DroneFound)
+    assert drone.source is drone_mesh.DroneSource.MESH
+    assert drone.mac == "aa:bb:cc:dd:ee:ff" and drone.rssi == -63
+    assert drone.has_drone_location and not drone.has_pilot_location
+    assert (drone.drone_lat, drone.drone_long) == (37.774929, -122.419418)
+    assert drone.drone_altitude is drone.pilot_lat is drone.pilot_long is None
     pilot = p.parse_line("Pilot: https://maps.google.com/?q=37.775100,-122.420000")
-    assert pilot is not None and pilot.event_type == "drone_found"
-    assert pilot.data["mac"] == "aa:bb:cc:dd:ee:ff"
-    assert pilot.data["pilot_lat"] == 37.775100 and pilot.data["has_pilot_location"] is True
+    assert isinstance(pilot, drone_mesh.DroneFound)
+    assert pilot.mac == drone.mac and pilot.source is drone.source
+    assert (pilot.pilot_lat, pilot.pilot_long) == (37.775100, -122.420000)
+    assert pilot.has_pilot_location and not pilot.has_drone_location
+    assert pilot.rssi is pilot.drone_lat is pilot.drone_long is pilot.drone_altitude is None
+    assert {"rssi", "drone_lat", "drone_long", "drone_altitude"}.isdisjoint(pilot.data)
+
+
+def test_mesh_without_a_fix_does_not_invent_coordinates():
+    event = DroneMeshProtocol().parse_line("Drone: aa:bb:cc:dd:ee:ff RSSI:-63")
+    assert event.drone_lat is event.drone_long is None
+    assert not event.has_drone_location
+
+
+@pytest.mark.parametrize("field", ["mac", "basic_id"])
+def test_identifier_and_label_length(field):
+    parse = DroneMeshProtocol().parse_line
+    value = "x" * 65536
+    event = parse(json.dumps({"mac": "ab", field: value}))
+    assert getattr(event, field) == event.label == value
+    assert parse(json.dumps({"mac": "ab", field: value + "x"})) is None
+
+
+@pytest.mark.parametrize("field", ["rssi", "drone_altitude"])
+def test_signed_reading_limits(field):
+    parse = DroneMeshProtocol().parse_line
+    for limit in (-(2**31), 2**31 - 1):
+        assert getattr(parse(json.dumps({"mac": "ab", field: limit})), field) == limit
+    for outside in (-(2**31) - 1, 2**31):
+        assert parse(json.dumps({"mac": "ab", field: outside})) is None
 
 
 def test_mesh_pilot_line_with_no_preceding_drone_is_dropped():

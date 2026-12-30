@@ -11,26 +11,41 @@ The decoder follows firmware snprintf formats. Live hardware remains unverified.
 """
 from __future__ import annotations
 
-from src.core.remote_id import RemoteIdDetection, parse_detection_json, parse_mesh_line
-from src.protocols.base import BaseProtocol, CommandInfo, ParsedEvent
+from enum import Enum
+from typing import Annotated
+
+from src.core.remote_id import parse_detection_json, parse_mesh_line
+from src.protocols.base import BaseProtocol, CommandInfo
+from src.protocols.events import Event, Length, LineKind, Range, TextLine, record
+
+_Text = Annotated[str, Length(0, 65536)]
+_Signed = Annotated[int, Range(-(2**31), 2**31 - 1)]
 
 
-def _detection_data(det: RemoteIdDetection, source: str) -> dict:
-    """The ``drone_found`` payload for a fully-decoded USB-Serial detection."""
-    return {
-        "mac": det.mac,
-        "basic_id": det.basic_id,
-        "rssi": det.rssi,
-        "drone_lat": det.drone_lat,
-        "drone_long": det.drone_long,
-        "drone_altitude": det.drone_altitude,
-        "pilot_lat": det.pilot_lat,
-        "pilot_long": det.pilot_long,
-        "has_drone_location": det.has_drone_location,
-        "has_pilot_location": det.has_pilot_location,
-        "label": det.label,
-        "source": source,
-    }
+class DroneSource(Enum):
+    USB = "usb"
+    MESH = "mesh"
+
+
+@record
+class DroneFound(Event):
+    OLD = "drone_found"
+    OLD_KEYS = {key: key for key in (
+        "mac", "basic_id", "rssi", "drone_lat", "drone_long", "drone_altitude",
+        "pilot_lat", "pilot_long", "has_drone_location", "has_pilot_location", "label", "source",
+    )}
+    mac: _Text
+    basic_id: _Text
+    rssi: _Signed | None
+    drone_lat: float | None
+    drone_long: float | None
+    drone_altitude: _Signed | None
+    pilot_lat: float | None
+    pilot_long: float | None
+    has_drone_location: bool
+    has_pilot_location: bool
+    label: _Text
+    source: DroneSource
 
 
 class DroneMeshProtocol(BaseProtocol):
@@ -49,55 +64,40 @@ class DroneMeshProtocol(BaseProtocol):
     def protocol_name(self) -> str:
         return "drone-mesh"
 
-    def parse_line(self, line: str) -> ParsedEvent | None:
-        line = (line or "").strip()
-        if not line:
+    def parse_line(self, line: str) -> Event | None:
+        text = (line or "").strip()
+        if not text:
             return None
-        # 1) Primary: the complete USB-Serial JSON detection line.
-        if line.startswith("{"):
-            det = parse_detection_json(line)
+        if text.startswith("{"):
+            det = parse_detection_json(text)
             if det is not None:
-                return ParsedEvent("drone_found", _detection_data(det, "usb"), line)
-            # A heartbeat keepalive between detections -> surface as info, not a detection.
-            if '"heartbeat"' in line:
-                return ParsedEvent("info", {"message": "drone detector heartbeat"}, line)
+                return DroneFound.of(
+                    "drone_mesh", source=DroneSource.USB, mac=det.mac, basic_id=det.basic_id,
+                    rssi=det.rssi, drone_lat=det.drone_lat, drone_long=det.drone_long,
+                    drone_altitude=det.drone_altitude, pilot_lat=det.pilot_lat,
+                    pilot_long=det.pilot_long, has_drone_location=det.has_drone_location,
+                    has_pilot_location=det.has_pilot_location, label=det.label,
+                )
+            if '"heartbeat"' in text:
+                message = str(line) if len(line) > 65536 else "drone detector heartbeat"
+                return TextLine.of("drone_mesh", kind=LineKind.INFO, text=message)
             return None
-        # 2) Degraded: the Meshtastic-relay text (``Drone:`` / ``Pilot:`` lines).
-        mesh = parse_mesh_line(line)
-        if mesh is not None:
-            return self._mesh_event(mesh, line)
-        return None
 
-    def _mesh_event(self, mesh: dict, raw: str) -> ParsedEvent | None:
-        kind = mesh.get("kind")
-        if kind == "drone":
-            mac = str(mesh.get("mac", ""))
-            self._last_mesh_mac = mac
-            drone_lat = float(mesh.get("drone_lat", 0.0))
-            drone_long = float(mesh.get("drone_long", 0.0))
-            data = {
-                "mac": mac, "basic_id": "", "rssi": int(mesh.get("rssi", 0)),
-                "drone_lat": drone_lat, "drone_long": drone_long, "drone_altitude": 0,
-                "pilot_lat": 0.0, "pilot_long": 0.0,
-                "has_drone_location": drone_lat != 0.0 and drone_long != 0.0,
-                "has_pilot_location": False, "label": mac, "source": "mesh",
-            }
-            return ParsedEvent("drone_found", data, raw)
-        if kind == "pilot":
-            if not self._last_mesh_mac:
-                return None   # A Pilot line needs a preceding Drone identifier.
-            pilot_lat = float(mesh.get("pilot_lat", 0.0))
-            pilot_long = float(mesh.get("pilot_long", 0.0))
-            data = {
-                "mac": self._last_mesh_mac, "basic_id": "", "rssi": 0,
-                "drone_lat": 0.0, "drone_long": 0.0, "drone_altitude": 0,
-                "pilot_lat": pilot_lat, "pilot_long": pilot_long,
-                "has_drone_location": False,
-                "has_pilot_location": pilot_lat != 0.0 and pilot_long != 0.0,
-                "label": self._last_mesh_mac, "source": "mesh",
-            }
-            return ParsedEvent("drone_found", data, raw)
-        return None
+        mesh = parse_mesh_line(text)
+        if mesh is None:
+            return None
+        if mesh["kind"] == "drone":
+            self._last_mesh_mac = mesh["mac"]
+        elif not self._last_mesh_mac:
+            return None
+        return DroneFound.of(
+            "drone_mesh", source=DroneSource.MESH, mac=self._last_mesh_mac,
+            label=self._last_mesh_mac, basic_id="", rssi=mesh.get("rssi"),
+            drone_lat=mesh.get("drone_lat"), drone_long=mesh.get("drone_long"),
+            drone_altitude=None, pilot_lat=mesh.get("pilot_lat"), pilot_long=mesh.get("pilot_long"),
+            has_drone_location=bool(mesh.get("drone_lat") and mesh.get("drone_long")),
+            has_pilot_location=bool(mesh.get("pilot_lat") and mesh.get("pilot_long")),
+        )
 
     def get_commands(self) -> list[CommandInfo]:
         return []

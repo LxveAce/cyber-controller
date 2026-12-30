@@ -12,8 +12,23 @@ hardware validation.
 """
 from __future__ import annotations
 
+from typing import Annotated
+
 from src.core.sensing import parse_verdict
-from src.protocols.base import BaseProtocol, CommandInfo, ParsedEvent
+from src.protocols.base import BaseProtocol, CommandInfo
+from src.protocols.events import Event, Length, record
+
+
+@record
+class SensingVerdict(Event):
+    OLD = "sensing_verdict"
+    OLD_KEYS = {"presence": "presence", "motion": "motion", "confidence": "confidence",
+                "tier": "tier", "node_id": "node_id"}
+    presence: bool
+    motion: float
+    confidence: float
+    tier: Annotated[str, Length(0, 32)]
+    node_id: Annotated[str, Length(0, 65536)]
 
 
 class CsiSensorProtocol(BaseProtocol):
@@ -26,20 +41,13 @@ class CsiSensorProtocol(BaseProtocol):
     def protocol_name(self) -> str:
         return "csi-sensor"
 
-    def parse_line(self, line: str) -> ParsedEvent | None:
+    def parse_line(self, line: str) -> Event | None:
         verdict = parse_verdict(line)
         if verdict is None:
             return None
-        return ParsedEvent(
-            "sensing_verdict",
-            {
-                "presence": verdict.presence,
-                "motion": verdict.motion,
-                "confidence": verdict.confidence,
-                "tier": verdict.tier,
-                "node_id": verdict.node_id,
-            },
-            (line or "").strip(),
+        return SensingVerdict.of(
+            "csi_sensor", presence=verdict.presence, motion=verdict.motion,
+            confidence=verdict.confidence, tier=verdict.tier, node_id=verdict.node_id,
         )
 
     def get_commands(self) -> list[CommandInfo]:

@@ -4,11 +4,13 @@ emitDetectionJSON and macToStr with the reader's CR/LF splitting.
 """
 from __future__ import annotations
 
+import json
 import re
 
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.device_manager import DeviceManager
-from src.core.flock import FlockSession
+from src.core.flock import FlockSession, cameras_geojson_to_csv
+from src.protocols.events import AlprSeen, LineKind, Mac, TextLine
 from src.protocols.flock_you import FlockYouProtocol
 
 MAC = "aa:bb:cc:11:22:33"
@@ -56,19 +58,19 @@ def test_a_detection_is_one_camera_and_its_human_line_is_shown():
     shown = proto.parse_line(human)
     found = proto.parse_line(json_line)
 
-    assert shown.event_type == "info"
-    assert shown.data["message"] == (
+    assert isinstance(shown, TextLine) and shown.kind is LineKind.INFO
+    assert shown.text == (
         'DETECT-SSID type=probe_req mac=aa:bb:cc:11:22:33 ssid="Flock-a1b2c3" '
                 "rssi=-61 ch=6 count=1")
-    assert (found.event_type, found.data["mac"], found.data["ssid"]) == (
-        "alpr_found", MAC, "Flock-a1b2c3")
+    assert isinstance(found, AlprSeen)
+    assert (found.address, found.name) == (Mac(MAC.upper()), "Flock-a1b2c3")
 
     hub = CrossCommHub(DeviceManager())
     board = Board()
     hub.ingestor.attach(board, FlockYouProtocol())
     for line in (human, json_line):
         board.feed(line)
-    assert [(t.target_type.value, t.mac) for t in hub.pool.all()] == [("alpr", MAC)]
+    assert [(t.target_type.value, t.mac) for t in hub.pool.all()] == [("alpr", MAC.upper())]
 
 
 NO_MAC = "A Flock-You line named no MAC address, so the app does not list it as a camera."
@@ -83,12 +85,13 @@ def test_a_name_with_line_ends_writes_no_camera():
 
     assert human[1] == '{"mac_address":"flock"}'
     events = [proto.parse_line(line) for line in human]
-    assert [ev and ev.event_type for ev in events] == ["info", "info", None]
-    assert events[1].data["message"] == NO_MAC
+    assert isinstance(events[0], TextLine) and events[0].kind is LineKind.INFO
+    assert events[1] == TextLine(kind=LineKind.INFO, text=NO_MAC)
+    assert events[2] is None
 
     found = proto.parse_line(json_line)
-    assert (found.event_type, found.data["mac"], found.data["ssid"]) == (
-        "alpr_found", MAC, FORGED_NAME)
+    assert isinstance(found, AlprSeen)
+    assert (found.address, found.name) == (Mac(MAC.upper()), FORGED_NAME)
 
 
 def test_a_name_with_line_ends_puts_one_camera_in_the_pool_under_its_mac():
@@ -97,7 +100,7 @@ def test_a_name_with_line_ends_puts_one_camera_in_the_pool_under_its_mac():
     hub.ingestor.attach(board, FlockYouProtocol())
     for line in _as_the_reader_cuts(_ssid_hit(FORGED_NAME)):
         board.feed(line)
-    assert [t.mac for t in hub.pool.all()] == [MAC]
+    assert [t.mac for t in hub.pool.all()] == [MAC.upper()]
 
 
 def test_a_value_the_firmware_never_prints_as_a_mac_is_no_camera():
@@ -113,7 +116,7 @@ def test_a_value_the_firmware_never_prints_as_a_mac_is_no_camera():
                  '{"event":"detection","mac_address":{"x":1}}',
                  '{"event":"detection","rssi":-61}'):
         ev = proto.parse_line(line)
-        assert (ev.event_type, ev.data, ev.raw) == ("info", {"message": NO_MAC}, line), line
+        assert ev == TextLine(kind=LineKind.INFO, text=NO_MAC), line
 
 
 def test_the_first_field_that_is_there_decides_what_the_mac_is():
@@ -122,9 +125,9 @@ def test_the_first_field_that_is_there_decides_what_the_mac_is():
                  '{"event":"detection","mac_address":"x","bssid":"aa:bb:cc:11:22:33"}',
                  '{"event":"detection","mac":"x","bssid":"aa:bb:cc:11:22:33"}'):
         ev = proto.parse_line(line)
-        assert (ev.event_type, ev.data) == ("info", {"message": NO_MAC}), line
+        assert ev == TextLine(kind=LineKind.INFO, text=NO_MAC), line
     ev = proto.parse_line('{"event":"detection","mac_address":"aa:bb:cc:11:22:33","mac":"x"}')
-    assert (ev.event_type, ev.data["mac"]) == ("alpr_found", "aa:bb:cc:11:22:33")
+    assert isinstance(ev, AlprSeen) and ev.address == Mac(MAC.upper())
 
 
 def test_a_pair_of_one_digit_or_three_is_no_mac_wherever_it_stands():
@@ -135,15 +138,15 @@ def test_a_pair_of_one_digit_or_three_is_no_mac_wherever_it_stands():
             pairs[place] = bad
             line = '{"event":"detection","mac_address":"' + ":".join(pairs) + '"}'
             ev = proto.parse_line(line)
-            assert (ev.event_type, ev.data) == ("info", {"message": NO_MAC}), line
+            assert ev == TextLine(kind=LineKind.INFO, text=NO_MAC), line
 
 
-def test_a_mac_is_kept_in_small_letters_whatever_its_case_in_the_line():
+def test_a_record_uses_the_canonical_mac_whatever_its_case_in_the_line():
     proto = FlockYouProtocol()
     for field in ("mac_address", "mac", "bssid"):
         for mac in ("aa:bb:cc:11:22:33", "AA:BB:CC:11:22:33", "aA:Bb:cC:11:22:33"):
             ev = proto.parse_line(f'{{"event":"detection","{field}":"{mac}"}}')
-            assert (ev.event_type, ev.data["mac"]) == ("alpr_found", "aa:bb:cc:11:22:33")
+            assert isinstance(ev, AlprSeen) and ev.address == Mac(MAC.upper())
 
 
 def test_a_camera_printed_in_both_cases_is_one_camera_on_the_map_and_one_row_in_the_pool():
@@ -161,7 +164,35 @@ def test_a_camera_printed_in_both_cases_is_one_camera_on_the_map_and_one_row_in_
 
     assert [(cam.mac, cam.count) for cam in session.cameras.values()] == [(MAC, 2)]
     assert [f["properties"]["mac"] for f in session.to_geojson()["features"]] == [MAC]
-    assert [t.mac for t in hub.pool.all()] == [MAC]
+    assert [t.mac for t in hub.pool.all()] == [MAC.upper()]
+
+
+def test_reload_keeps_one_key_and_a_missing_signal_cannot_move_it(tmp_path):
+    path = tmp_path / "cameras.geojson"
+    feature = {"geometry": {"coordinates": [11.0, 48.0]},
+               "properties": {"mac": MAC, "count": 3, "rssi": -45, "frequency": 2437}}
+    path.write_text(json.dumps({"features": [feature]}), encoding="utf-8")
+    session = FlockSession.from_checkpoint(path)
+    assert list(session.cameras) == [MAC]
+    session.update_gps("$GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,545.4,M,46.9,M,,*47")
+    assert session.has_fix
+    hub = CrossCommHub(DeviceManager())
+    board = Board()
+    try:
+        hub.ingestor.attach(board, FlockYouProtocol())
+        for mac in (MAC.upper(), MAC):
+            line = json.dumps({"mac_address": mac})
+            assert not session.observe(line)
+            board.feed(line)
+        assert [t.mac for t in hub.pool.all()] == [MAC.upper()]
+    finally:
+        hub.close()
+    assert list(session.cameras) == [MAC]
+    camera = session.cameras[MAC]
+    assert (camera.lat, camera.lon, camera.rssi, camera.count) == (48.0, 11.0, -45, 5)
+    geo = session.to_geojson()
+    assert geo["features"][0]["properties"]["mac"] == MAC
+    assert cameras_geojson_to_csv(geo).splitlines()[1].startswith(MAC + ",")
 
 
 def _ble_hit(name: str, mac: str = MAC) -> tuple[str, str]:
@@ -188,9 +219,9 @@ def test_a_device_name_that_fits_the_firmwares_buffer_stays_in_its_field():
     proto = FlockYouProtocol()
 
     events = [proto.parse_line(line) for line in _as_the_reader_cuts(human + json_line)]
-    found = [ev for ev in events if ev is not None and ev.event_type == "alpr_found"]
+    found = [ev for ev in events if isinstance(ev, AlprSeen)]
 
-    assert [(ev.data["mac"], ev.data["ssid"]) for ev in found] == [(MAC, name)]
+    assert [(ev.address, ev.name) for ev in found] == [(MAC.upper(), name)]
 
 
 def test_a_name_with_a_quote_a_backslash_and_a_letter_beyond_ascii_comes_back_as_it_was():
@@ -199,7 +230,7 @@ def test_a_name_with_a_quote_a_backslash_and_a_letter_beyond_ascii_comes_back_as
 
     found = FlockYouProtocol().parse_line(json_line.strip())
 
-    assert (found.event_type, found.data["ssid"]) == ("alpr_found", name)
+    assert isinstance(found, AlprSeen) and found.name == name
 
 
 def test_a_device_named_with_32_control_bytes_is_not_listed_and_the_next_one_is():
@@ -221,17 +252,17 @@ def test_a_device_named_with_32_control_bytes_is_not_listed_and_the_next_one_is(
     events = [proto.parse_line(line) for line in lines]
 
     joined = next(ev for line, ev in zip(lines, events) if line.startswith('{"event"'))
-    assert joined.event_type == "info"
-    assert joined.data["message"].startswith("DETECT-BLE")
-    found = [ev for ev in events if ev is not None and ev.event_type == "alpr_found"]
-    assert [(ev.data["mac"], ev.data["ssid"]) for ev in found] == [(other, "tag")]
+    assert isinstance(joined, TextLine) and joined.kind is LineKind.INFO
+    assert joined.text.startswith("DETECT-BLE")
+    found = [ev for ev in events if isinstance(ev, AlprSeen)]
+    assert [(ev.address, ev.name) for ev in found] == [(other.upper(), "tag")]
 
     hub = CrossCommHub(DeviceManager())
     board = Board()
     hub.ingestor.attach(board, FlockYouProtocol())
     for line in lines:
         board.feed(line)
-    assert [t.mac for t in hub.pool.all()] == [other]
+    assert [t.mac for t in hub.pool.all()] == [other.upper()]
 
 
 def test_the_flock_map_places_one_camera_from_the_same_lines():

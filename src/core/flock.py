@@ -172,7 +172,7 @@ class FlockSession:
         ev = self._parser.parse_line(line)
         if ev is None or ev.event_type != "alpr_found":
             return False
-        mac = str(ev.data.get("mac") or "").strip()
+        mac = str(ev.data.get("mac") or "").strip().lower()
         if not mac or not self.has_fix:
             return False
         assert self.fix is not None

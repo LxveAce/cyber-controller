@@ -37,7 +37,8 @@ from __future__ import annotations
 import json
 import re
 
-from src.protocols.base import BaseProtocol, CommandInfo, ParsedEvent
+from src.protocols.base import BaseProtocol, CommandInfo
+from src.protocols.events import AlprSeen, Event, LineKind, Mac, TextLine, channel_of, rssi_of
 
 # A MAC as the firmware's macToStr() prints it: six pairs of hex digits, with colons.
 _RE_MAC = re.compile(r"[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}")
@@ -46,18 +47,25 @@ _NO_MAC = "A Flock-You line named no MAC address, so the app does not list it as
 _RE_STATUS = re.compile(r"\[flockyou\]\s*(.*)", re.IGNORECASE)
 
 
-def _to_int(value: object, default: int = 0) -> int:
-    """int() that never raises — tolerant of missing / non-numeric / float / inf fields."""
+def _to_int(value: object) -> int | None:
+    """Keep integer precision and accept a drifted fraction such as -61.5."""
     text = str(value).strip()
     try:
         return int(text)
-    except (TypeError, ValueError):
-        pass
-    try:
-        # Tolerate a drifted float like "-61.5" -> -61. OverflowError guards "inf"/"nan".
-        return int(float(text))
-    except (TypeError, ValueError, OverflowError):
-        return default
+    except ValueError:
+        try:
+            return int(float(text))
+        except (ValueError, OverflowError):
+            return None
+
+
+def _bounded(text: str, limit: int) -> str:
+    return text if len(text) <= limit else ""
+
+
+def _info(line: str, message: str) -> TextLine | None:
+    text = str(line) if len(line) > 65536 else message
+    return TextLine.of("flock_you", text=text, kind=LineKind.INFO)
 
 
 class FlockYouProtocol(BaseProtocol):
@@ -79,31 +87,23 @@ class FlockYouProtocol(BaseProtocol):
     def protocol_name(self) -> str:
         return "flock-you"
 
-    def parse_line(self, line: str) -> ParsedEvent | None:
-        line = (line or "").strip()
-        if not line:
+    def parse_line(self, line: str) -> Event | None:
+        text = (line or "").strip()
+        if not text:
             return None
-
-        # 1) Preferred: the machine JSON detection line. Accept a drifted line that dropped the
-        #    "detection" method but still carries an identifier, so a schema change doesn't blind us.
-        if line.startswith("{") and ("detection" in line or "mac_address" in line):
-            ev = self._parse_json(line)
-            if ev is not None:
-                return ev
-            # JSON was malformed/partial -> fall through to the other shapes rather than drop.
-
-        # 2) Any [flockyou] line, the human DETECT- line among them -> info event, not a target.
-        status = _RE_STATUS.search(line)
+        if text.startswith("{") and ("detection" in text or "mac_address" in text):
+            event = self._parse_json(line)
+            if event is not None:
+                return event
+        status = _RE_STATUS.search(text)
         if status:
-            return ParsedEvent(event_type="info", data={"message": status.group(1).strip()}, raw=line)
-
-        # 3) Unknown line -> noise.
+            return _info(line, status.group(1).strip())
         return None
 
     @staticmethod
-    def _parse_json(line: str) -> ParsedEvent | None:
+    def _parse_json(line: str) -> Event | None:
         try:
-            obj = json.loads(line)
+            obj = json.loads(line.strip())
         except (ValueError, TypeError):
             return None
         if not isinstance(obj, dict):
@@ -116,18 +116,17 @@ class FlockYouProtocol(BaseProtocol):
         # but not one with a MAC in it.
         mac = obj.get("mac_address") or obj.get("mac") or obj.get("bssid")
         if not (isinstance(mac, str) and _RE_MAC.fullmatch(mac)):
-            return ParsedEvent(event_type="info", data={"message": _NO_MAC}, raw=line)
-        # The firmware prints small letters. Another source's capitals are the same camera.
-        data = {
-            "mac": mac.lower(),
-            "ssid": str(obj.get("ssid") or obj.get("device_name") or ""),
-            "rssi": _to_int(obj.get("rssi")),
-            "channel": _to_int(obj.get("channel")),
-            "oui": str(obj.get("oui") or "").strip(),
-            "detection_method": str(obj.get("detection_method") or "").strip(),
-            "frequency": _to_int(obj.get("frequency")),
-        }
-        return ParsedEvent(event_type="alpr_found", data=data, raw=line)
+            return _info(line, _NO_MAC)
+        name = str(obj.get("ssid") or obj.get("device_name") or "")
+        frequency = _to_int(obj.get("frequency"))
+        return AlprSeen.of(
+            "flock_you", address=Mac.of(mac), name=_bounded(name, 64),
+            rssi=rssi_of(_to_int(obj.get("rssi"))),
+            channel=channel_of(_to_int(obj.get("channel"))),
+            oui=_bounded(str(obj.get("oui") or "").strip(), 32),
+            method=_bounded(str(obj.get("detection_method") or "").strip(), 64),
+            frequency="" if frequency is None else _bounded(str(frequency), 32),
+        )
 
     # The detector is passive.
     def get_commands(self) -> list[CommandInfo]:

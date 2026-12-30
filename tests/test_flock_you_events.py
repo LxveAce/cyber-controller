@@ -3,6 +3,8 @@ establishes a detection. Malformed input must never stop the parser.
 """
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from src.core.target_ingest import TargetIngestor
@@ -15,6 +17,7 @@ from src.protocols import (
     list_protocols,
 )
 from src.protocols.base import ParsedEvent
+from src.protocols.events import AlprSeen, LineKind, Mac, TextLine
 from src.protocols.flock_you import FlockYouProtocol
 
 # Real emit shapes (from upstream main.cpp emitDetectionJSON + dualPrintf DETECT lines).
@@ -53,7 +56,6 @@ def test_passive_sensor_is_not_text_cli():
 
 
 def test_profile_binds_the_parser():
-    import json
     from pathlib import Path
 
     cfg = json.loads(
@@ -65,40 +67,60 @@ def test_profile_binds_the_parser():
 
 def test_json_detection_parses_to_alpr_found(proto):
     ev = proto.parse_line(JSON_LINE)
-    assert ev is not None and ev.event_type == "alpr_found"
-    assert ev.data["mac"] == "aa:bb:cc:11:22:33"
-    assert ev.data["ssid"] == "FlockCam"
-    assert ev.data["rssi"] == -61
-    assert ev.data["channel"] == 6
-    assert ev.data["oui"] == "AABBCC"
-    assert ev.data["detection_method"] == "wifi_wildcard_probe_ie_sig"
-    assert ev.data["frequency"] == 2437
+    assert ev == AlprSeen(address=Mac("AA:BB:CC:11:22:33"), name="FlockCam",
+                          rssi=-61, channel=6, oui="AABBCC",
+                          method="wifi_wildcard_probe_ie_sig", frequency="2437")
 
 
 def test_json_with_leading_whitespace(proto):
     ev = proto.parse_line("   " + JSON_LINE + "  ")
-    assert ev is not None and ev.event_type == "alpr_found"
-    assert ev.data["mac"] == "aa:bb:cc:11:22:33"
+    assert isinstance(ev, AlprSeen) and ev.address == "AA:BB:CC:11:22:33"
 
 
 def test_json_missing_optional_fields_degrades_not_raises(proto):
     ev = proto.parse_line('{"event":"detection","mac_address":"11:22:33:44:55:66"}')
-    assert ev is not None and ev.event_type == "alpr_found"
-    assert ev.data["mac"] == "11:22:33:44:55:66"
-    assert ev.data["rssi"] == 0 and ev.data["channel"] == 0
+    assert isinstance(ev, AlprSeen) and ev.address == "11:22:33:44:55:66"
+    assert ev.rssi is ev.channel is None
+    assert ev.frequency == ""
+
+
+@pytest.mark.parametrize(("key", "field", "limit"), [
+    ("ssid", "name", 64), ("device_name", "name", 64), ("detection_method", "method", 64),
+    ("oui", "oui", 32), ("frequency", "frequency", 32),
+])
+def test_optional_text_is_kept_whole_or_unknown(proto, key, field, limit):
+    row = {"mac_address": "11:22:33:44:55:66", key: "9" * limit}
+    assert getattr(proto.parse_line(json.dumps(row)), field) == row[key]
+    row[key] += "9"
+    assert getattr(proto.parse_line(json.dumps(row)), field) == ""
+
+
+@pytest.mark.parametrize(("field", "lo", "hi"), [("rssi", -128, 127), ("channel", 1, 999999999)])
+def test_reading_limits(proto, field, lo, hi):
+    def reading(value):
+        line = json.dumps({"mac_address": "11:22:33:44:55:66", field: value})
+        return getattr(proto.parse_line(line), field)
+
+    assert reading(lo) == lo and reading(hi) == hi
+    for invalid in (lo - 1, hi + 1, "inf", "NaN", "missing", True):
+        assert reading(invalid) is None
+
+
+def test_drifted_decimal_readings_keep_the_integer_part(proto):
+    line = '{"mac_address":"11:22:33:44:55:66","rssi":"-61.9","channel":"6.1","frequency":2437.5}'
+    event = proto.parse_line(line)
+    assert (event.rssi, event.channel, event.frequency) == (-61, 6, "2437")
 
 
 def test_human_ssid_line(proto):
     # Shown, not a detection: the human line prints a name raw, and its JSON line follows.
     ev = proto.parse_line(HUMAN_SSID)
-    assert ev is not None and ev.event_type == "info"
-    assert ev.data["message"] == HUMAN_SSID.removeprefix("[flockyou] ")
+    assert ev == TextLine(kind=LineKind.INFO, text=HUMAN_SSID.removeprefix("[flockyou] "))
 
 
 def test_human_oui_line(proto):
     ev = proto.parse_line(HUMAN_OUI)
-    assert ev is not None and ev.event_type == "info"
-    assert ev.data["message"] == HUMAN_OUI.removeprefix("[flockyou] ")
+    assert ev == TextLine(kind=LineKind.INFO, text=HUMAN_OUI.removeprefix("[flockyou] "))
 
 
 @pytest.mark.parametrize(
@@ -119,8 +141,8 @@ def test_tolerant_never_raises(proto, line):
 
 def test_status_line_is_info_not_target(proto):
     ev = proto.parse_line("[flockyou] booting, SPIFFS ready, hopping 11/6/1")
-    assert ev is not None and ev.event_type == "info"
-    assert "SPIFFS" in ev.data["message"]
+    assert isinstance(ev, TextLine) and ev.kind is LineKind.INFO
+    assert "SPIFFS" in ev.text
 
 
 def test_truncated_json_does_not_become_a_target(proto):
@@ -182,7 +204,8 @@ def test_end_to_end_line_to_target():
     proto = FlockYouProtocol()
     ev = proto.parse_line(JSON_LINE)
     t = TargetIngestor._event_to_target(ev, "COM9")
-    assert t is not None and t.target_type is TargetType.ALPR and t.mac == "aa:bb:cc:11:22:33"
+    assert t is not None and t.target_type is TargetType.ALPR and t.mac == "AA:BB:CC:11:22:33"
+    assert t.extra["frequency"] == "2437"
 
 
 def test_no_protocol_arms_alpr():
@@ -219,4 +242,4 @@ def test_float_rssi_truncates_not_zeroed():
     ev = FlockYouProtocol().parse_line(
         '{"event":"detection","mac_address":"AA:BB:CC:11:22:33","rssi":-61.5,"channel":6}'
     )
-    assert ev is not None and ev.data["rssi"] == -61  # truncated, not defaulted to 0
+    assert isinstance(ev, AlprSeen) and ev.rssi == -61  # truncated, not defaulted to 0

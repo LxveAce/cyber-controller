@@ -1,7 +1,8 @@
 from types import SimpleNamespace
 
-from src.core.alerts.dragon import DragonLink, _CATEGORIES, _grade
+from src.core.alerts.dragon import _CATEGORIES, DragonLink, _grade
 from src.core.device_manager import Origin
+from src.protocols import dragon_detector
 from src.protocols.dragon_detector import DragonDetectorProtocol
 
 
@@ -75,7 +76,7 @@ def test_every_known_title_reaches_detector_gate():
     link = DragonLink(ingestor, manager, hub)
     for title in _CATEGORIES:
         event = ingestor.parser.parse_line(f"ALERT {title}: Detector / -57 dBm / payload marker")
-        assert event is not None
+        assert isinstance(event, dragon_detector.DragonAlert)
         ingestor.observer(event, "COM4")
     assert len(hub.rows) == len(_CATEGORIES)
     assert all(channel == "detector" for channel, _ in hub.rows)
@@ -105,7 +106,9 @@ def test_version_query_once_per_connection():
     link = DragonLink(ingestor, manager, hub)
     manager.opened("COM4", manager.connection)
     manager.changed(manager.device)
-    ingestor.observer(ingestor.parser.parse_line("BADGE_INFO 1.2.3"), "COM4")
+    event = ingestor.parser.parse_line("BADGE_INFO 1.2.3")
+    assert event == dragon_detector.DragonInfo(version="1.2.3")
+    ingestor.observer(event, "COM4")
     assert link.status()["versions"] == {"COM4": "1.2.3"}
     assert len(manager.sent) == 1
     manager.connection = object()
@@ -122,3 +125,20 @@ def test_evidence_grade_uses_recon_clues_conservatively():
     assert _grade("Disconnect burst (deauth)", "unknown") == "medium"
     assert _grade("Dragon fox", "unknown") == "low"
     assert _grade("Flock", "unknown") == "medium"
+
+
+def test_alert_extremes_and_detector_byte_limit():
+    parser = DragonDetectorProtocol()
+    for rssi in (-999, 999):
+        line = f"ALERT Test: {rssi} dBm / clue"
+        assert parser.parse_line(line) == dragon_detector.DragonAlert(
+            title="Test", name="", rssi=rssi, evidence="clue")
+    for rssi in (-1000, 1000):
+        assert parser.parse_line(f"ALERT Test: {rssi} dBm / clue") is None
+
+    for prefix in ("BADGE_INFO ", "ALERT Test: -1 dBm / "):
+        line = (prefix + "é").ljust(511, "x")
+        assert len(line.encode()) == 512
+        assert parser.parse_line(line) is not None
+        assert parser.parse_line(line + "x") is None
+    assert parser.dropped == 2
