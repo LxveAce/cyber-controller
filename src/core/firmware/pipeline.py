@@ -6,6 +6,7 @@ the last event a page gets of it says no more.
 """
 from __future__ import annotations
 
+import glob
 import hashlib
 import logging
 import ntpath
@@ -97,7 +98,7 @@ from src.core.firmware.toolrun import (
     observed_in,
     tells_of_writes,
 )
-from src.core.port_arbitration import PortBusy, PortLease, PortUnavailable, canonical_port
+from src.core.port_arbitration import canonical_port
 from src.core.storage import paths
 from src.security import win_acl
 from src.security.win_acl import Protection
@@ -389,6 +390,8 @@ _RECORD_DIFFERS = ("{name} no longer matches the SHA-256 that was recorded when 
 _CUT_SHORT = ("The size of the flash could not be read, so 4 MB were read. If the board has more, "
               "this backup is cut short.")
 _MIB = 1024 * 1024
+#: The role of the file that empties the data which names the slot to start.
+_SLOT_DATA = "boot data"
 #: What reads a backup is the plan's, and what a backup is named and recorded as is not.
 _BACKUPS = frozenset({"backup", esptool._FIRST_4_MB})
 #: ``flash_engine`` removes a folder of this name from the temporary folder a day after a tool that
@@ -439,17 +442,22 @@ def _hold(request: Request, backend: str, engine: FlashEngine) -> Iterator[Held 
     named = target.port if isinstance(target, OnPort) else ""
     by_port = named and backends()[backend].port == "handed"
     port = named if by_port else flash_backends.held_as(backend)
+    on_the_port = None
     with ExitStack() as at_the_end:
         try:
+            if named and not by_port:
+                # First, and with no look at the board: a hold that is taken is told before
+                # anything is said of the board.
+                at_the_end.enter_context(engine._port_guard(named, kind, request.work_id, None))
+                on_the_port = engine._here.work
             at_the_end.enter_context(engine._port_guard(
                 port, kind, request.work_id, target.same_board if named else None))
             if named and not by_port:
-                # Reserved and not held as work: a stop has to reach the work that has the tool.
-                # It goes with that work, which outlasts this block where a tool was not seen gone.
-                engine._here.work.ownership.callback(_reserved(named, engine).close)
+                at_the_end.enter_context(_one_work(engine, on_the_port, engine._here.work))
         except engine.Busy as taken:
             words = str(taken) or (
-                f"Port {port} is busy with another flash, backup or erase." if by_port
+                f"Port {named} is busy with another flash, backup or erase."
+                if by_port or named and on_the_port is None
                 else flash_backends.another_flash(backend))
             answer = _refused(kind, words, "busy")
         except tool_process.TargetChanged as changed:
@@ -463,12 +471,25 @@ def _hold(request: Request, backend: str, engine: FlashEngine) -> Iterator[Held 
         yield answer
 
 
-def _reserved(port: str, engine: FlashEngine) -> PortLease:
-    """*port* kept from other work, and refused in the words of ``_port_guard``."""
+@contextmanager
+def _one_work(engine: FlashEngine, on_the_port, of_the_tool) -> Iterator[None]:
+    """Have the engine find the work *of_the_tool* by the port that was named as well, for as long
+    as either is held. So a stop by the port reaches the work that writes, and whoever asks for the
+    port lets go of it once a tool that was not seen gone is: nobody else asks for the tool."""
+    port = on_the_port.port
+    with engine._lock:
+        # One list, so a tool that was not seen gone keeps both.
+        on_the_port.held = of_the_tool.held
+        of_the_tool.ownership.push(on_the_port.ownership.pop_all())
+        if on_the_port.stop.is_set():
+            of_the_tool.stop.set()
+        engine._busy_ports[port] = of_the_tool
     try:
-        return engine._arbiter.reserve(port, require_unbound=True)
-    except (PortBusy, PortUnavailable, ValueError) as error:
-        raise engine.Busy(str(error)) from error
+        yield
+    finally:
+        with engine._lock:
+            if not of_the_tool.held:
+                engine._busy_ports[port] = on_the_port
 
 
 def _refused(kind: JobKind, words: str, why: str) -> Refused:
@@ -542,7 +563,7 @@ def _steps(held: Held, request: Request, how: How, registry: Registry, engine: F
         return _refused(kind, _NO_UF2_DOOR, "no way")
     if plan.backend != record.name:
         return _refused(kind, _ANOTHER_WAY, "another way")
-    if _names_a_path(plan):
+    if _names_a_path(plan, known.programs[record.name]):
         return _refused(kind, _A_PATH, "not checked")
     if kind != "backup" and not isinstance(plan.write, Refused) and not _writes(plan):
         return _refused(kind, _NOT_A_WRITE, "not a write")
@@ -634,17 +655,40 @@ def _own_file(job: OwnFile | Restore) -> Build | Refused:
     return Build(job.name, kept["chip"], job.name, pin=job.sha256)
 
 
-def _names_a_path(plan: Plan) -> bool:
-    """Whether a start of *plan* has a file of this computer among its words. A command with
-    the name of a file that lies where the app was started is refused too: nothing tells the two
-    apart."""
-    words = {word for step in (*plan.reads, plan.write) if isinstance(step, RunTool)
-             for word in step.argv if isinstance(word, str)}
-    # As tools take a file in one word: --file=name, -fname and @name.
-    parts = {part.removeprefix("@") for word in words
-             for part in (word.rpartition("=")[2],
-                          word[2:] if word.startswith("-") and word[1:2] != "-" else word)}
-    return any(os.path.isabs(part) or os.path.isfile(part) for part in parts)
+def _names_a_path(plan: Plan, program: Program) -> bool:
+    """Whether a start of *plan* has a file of this computer among its words, or is of another
+    program than the one that was found. A command with the name of a file that lies where the app
+    was started is refused too: nothing tells the two apart."""
+    steps = [step for step in (*plan.reads, plan.write) if isinstance(step, RunTool)]
+    if any(step.program != program for step in steps):
+        return True
+    words = {word.prefix if isinstance(word, File) else word for step in steps
+             for word in step.argv if isinstance(word, str | File)}
+    return any(_is_a_path(part, whole=part == word) for word in words for part in _parts(word))
+
+
+def _parts(word: str) -> Iterator[str]:
+    """Each piece of *word* that a tool could take for the name of a file, *word* itself with them.
+    What sets a value apart differs by the tool and can stand in a name too, so every piece between
+    two such signs is one, the longer ones with the signs in them."""
+    signs = [found.start() for found in re.finditer(r"[^\w./\\~-]", word)]
+    starts = {0, *(at + 1 for at in signs)}
+    if word[:1] in ("-", "/") and word[1:2] != "-":
+        # -fname, and -xfname where x is an option of its own.
+        starts.update(range(2, len(word)))
+    return (word[start:end] for start in sorted(starts) for end in (*signs, len(word))
+            if start < end)
+
+
+def _is_a_path(part: str, *, whole: bool) -> bool:
+    if os.path.isabs(part) or os.path.isfile(part):
+        return True
+    # A folder holds files that nobody checked. A bare word is a command first: folders are called
+    # "firmware" or "flash" where people start the app.
+    if os.path.isdir(part) and (not whole or "/" in part or "\\" in part):
+        return True
+    # Some tools for Windows look up the names that such a pattern stands for themselves.
+    return glob.has_magic(part) and any(map(os.path.exists, glob.iglob(part)))
 
 
 def _writes(plan: Plan) -> bool:
@@ -750,19 +794,26 @@ def _filled(plan: Plan, place: firmware_file.AppPlace | firmware_file.NoPlace) -
     write, or on a board with one app the slot data taken out with its file."""
     if not isinstance(plan.write, RunTool) or not isinstance(place, firmware_file.AppPlace):
         return plan
-    argv, files, words = [], plan.files, iter(plan.write.argv)
-    for word in words:
+    argv, words, one_app = [], list(plan.write.argv), False
+    while words:
+        word = words.pop(0)
         if word == FromBoard("app place"):
             word = hex(place.offset)
         elif word == FromBoard("slot data place"):
-            if place.which_slot is None:
-                gone = next(words, None)
-                files = tuple(ref for ref in files
-                              if not isinstance(gone, File) or ref.role != gone.role)
+            if place.which_slot is not None:
+                word = hex(place.which_slot)
+            elif words[:1] == [File(_SLOT_DATA)]:
+                # Only with its file. Any other word after it was reviewed for itself.
+                del words[0]
+                one_app = True
                 continue
-            word = hex(place.which_slot)
         argv.append(word)
-    return replace(plan, files=files, write=replace(plan.write, argv=tuple(argv)))
+    write = replace(plan.write, argv=tuple(argv))
+    singles, folders = _files_of(write)
+    used = singles.union(*(folder.roles for folder in folders))
+    files = tuple(ref for ref in plan.files
+                  if not one_app or ref.role != _SLOT_DATA or ref.role in used)
+    return replace(plan, files=files, write=write)
 
 
 def _not_read_well(kind: JobKind, end: ToolEnd, record: Backend) -> Refused | None:
