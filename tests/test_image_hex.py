@@ -69,6 +69,7 @@ def test_complete_records(stage, data):
 
 
 @pytest.mark.parametrize("data,rule,offset", [
+    (b"X" + INTEL_HEX[1:], "record", 0),
     (INTEL_HEX[1:], "record", 0),
     (DATA + b":00000001Fz", "record", len(DATA)),
     (DATA + b":00000001FFF", "record", len(DATA)),
@@ -83,7 +84,7 @@ def test_complete_records(stage, data):
     (INTEL_HEX + EOF, "eof", len(INTEL_HEX)),
     (INTEL_HEX + b"\n" + DATA, "eof", len(INTEL_HEX) + 1),
     (INTEL_HEX + b"?", "eof", len(INTEL_HEX)),
-], ids=["colon", "digit", "odd", "short", "count", "oversize", "data-sum", "end-sum",
+], ids=["colon", "missing-colon", "digit", "odd", "short", "count", "oversize", "data-sum", "end-sum",
         "unknown-type", "empty", "missing-end", "two-ends", "after-end", "junk"])
 def test_bad_record(stage, data, rule, offset):
     refused(images.check(stage(data), Expect(ff.INTEL_HEX), takes=frozenset()), rule, offset)
@@ -96,8 +97,9 @@ def test_control_count(stage, kind):
 
 
 @pytest.mark.parametrize("kind,size", [(2, 2), (3, 4), (4, 2), (5, 4)])
-def test_control_address(stage, kind, size):
-    data = DATA + record(kind, 1, bytes(size))
+@pytest.mark.parametrize("address", [1, 0x0100])
+def test_control_address(stage, kind, size, address):
+    data = DATA + record(kind, address, bytes(size))
     refused(images.check(stage(data), Expect(ff.INTEL_HEX), takes=frozenset()), "type", len(DATA))
 
 

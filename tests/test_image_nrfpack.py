@@ -31,8 +31,9 @@ ONE = manifest(application=APP)
 TWO = manifest(application=APP, bootloader=BOOT, softdevice=None, metadata=7)
 
 
-def package(document=ONE, names=FILES, compression=zipfile.ZIP_STORED):
-    buffer = BytesIO()
+def package(document=ONE, names=FILES, compression=zipfile.ZIP_STORED, *, buffer=None):
+    if buffer is None:
+        buffer = BytesIO()
     with zipfile.ZipFile(buffer, "w", compression) as archive:
         if document is not None:
             archive.writestr("manifest.json", document)
@@ -222,6 +223,32 @@ def test_manifest_and_total_limits(check, monkeypatch):
     unchecked(check(data), "expanded")
     monkeypatch.setattr(nrfpack, "MAX_EXPANDED_BYTES", total)
     assert check(data).proved == {"structure"}
+
+
+def test_missing_softdevice_bootloader_files(check):
+    document = manifest(application=APP, softdevice_bootloader=BOOT)
+    assert "boot.bin" in refused(check(package(document)), "member")
+
+
+def test_streamed_zip(check):
+    class Stream(BytesIO):
+        def seek(self, *args):
+            raise OSError("not seekable")
+
+    data = package(buffer=Stream())
+    assert data[6] & 8
+    assert data[14:26] == bytes(12)
+    assert check(data).proved == {"structure"}
+
+
+@pytest.mark.parametrize("flag,word", [(1, "encrypted"), (0x20, "unsupported")],
+                         ids=["encrypted", "patched-data"])
+def test_unsupported_member_flags(check, flag, word):
+    data = bytearray(package())
+    directory = data.index(b"PK\x01\x02")
+    data[6] |= flag
+    data[directory + 8] |= flag
+    unchecked(check(data), word)
 
 
 def test_unsupported_compression(check):

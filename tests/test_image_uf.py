@@ -95,6 +95,12 @@ def test_picotool_workaround_is_a_complete_run(check, flags, prefix, families):
     assert answer.families == families
 
 
+@pytest.mark.parametrize("data", [picotool_block(), picotool_block() + picotool_block(0x2000)],
+                         ids=["single", "multiple"])
+def test_picotool_workarounds_alone_are_incomplete(check, data):
+    refused(check(data), "count", len(data))
+
+
 @pytest.mark.parametrize("data,rule,offset", [
     (picotool_block() + uf2_block(), "count", 1024),
     (picotool_block() + uf2_block(1), "count", 512),

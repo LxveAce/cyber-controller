@@ -68,6 +68,8 @@ def read(view: memoryview) -> Uf2:
                              f"UF2 block total changed from {run_total} to {total}")
         next_number += 1
 
+    if not run_total:
+        raise ImageError("count", len(view), "UF2 file contains only picotool workaround blocks")
     if next_number != run_total:
         raise ImageError("count", len(view),
                          f"UF2 file ends after {next_number} of {run_total} blocks in its last run")

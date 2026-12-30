@@ -5,7 +5,6 @@ import re
 from src.core.firmware.readers import ImageError
 
 _CONTROL_COUNTS = {1: 0, 2: 2, 3: 4, 4: 2, 5: 4}
-_MAX_RECORD = 1 + 2 * (5 + 255)
 
 
 def read(view: memoryview) -> None:
@@ -16,10 +15,6 @@ def read(view: memoryview) -> None:
             raise ImageError("eof", start, "Intel HEX file has content after its end record")
         if view[start] != ord(":") or stop - start < 11:
             raise ImageError("record", start, "Intel HEX record needs a colon and at least five bytes")
-        if stop - start > _MAX_RECORD:
-            if (stop - start) % 2 == 0 or re.search(rb"[^0-9a-fA-F]", view[start + 1:stop]):
-                raise ImageError("record", start, "Intel HEX record needs pairs of hex digits")
-            raise ImageError("length", start, "Intel HEX record exceeds 255 data bytes")
         try:
             record = binascii.unhexlify(view[start + 1:stop])
         except binascii.Error:
