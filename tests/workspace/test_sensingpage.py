@@ -361,6 +361,8 @@ if __name__ == "__main__":
 
     from tests.workspace.panel_shell import respond
 
+    # The page sends its token mask as UTF-8; a console's own encoding would save it as a token.
+    sys.stdin.reconfigure(encoding="utf-8")
     os.environ.update(CC_WEB_USER="test", CC_WEB_PASS="offline-test-only")
     with TemporaryDirectory() as folder, room(Path(folder)) as rig:
         viewer = False
