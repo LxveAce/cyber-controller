@@ -156,8 +156,20 @@ def kept_on(name: str) -> str:
     return f"{when:%Y-%m-%d} at {when:%H:%M}"
 
 
-def test_rnode_is_flashed_from_its_kept_copy_in_a_later_run_and_says_which(monkeypatch):
+def select_rnode_by_ending(monkeypatch):
+    select = FlashEngine._build_for_board
+
+    def by_ending(*args):
+        return {**select(*args), "zip_member": "", "zip_member_ending": "t3s3.bin"}
+
+    monkeypatch.setattr(FlashEngine, "_build_for_board", by_ending)
+
+
+@pytest.mark.parametrize("by_ending", [False, True], ids=["name", "suffix"])
+def test_rnode_is_flashed_from_its_kept_copy_in_a_later_run_and_says_which(monkeypatch, by_ending):
     rnode_was_flashed_once(monkeypatch)
+    if by_ending:
+        select_rnode_by_ending(monkeypatch)
     a_new_run(monkeypatch)
     github = serve(monkeypatch, {RNODE_API: OFFLINE})
     esptool = Esptool(monkeypatch)
@@ -323,6 +335,62 @@ def test_a_kept_copy_whose_bytes_changed_is_not_written(monkeypatch):
         f"Nothing was written. The copy of {RNODE_ZIP} kept on this computer has changed. Its "
         "SHA-256 differs. Delete it, and flash again when GitHub can be asked."))
     assert esptool.handed == []
+
+
+@pytest.mark.parametrize("recorded", [False, True], ids=["damaged on disk", "arrived short"])
+def test_offline_suffix_checks_the_zip_before_opening_it(monkeypatch, recorded):
+    rnode_was_flashed_once(monkeypatch)
+    path = Path(downloads.folder(), RNODE_ZIP)
+    short = path.read_bytes()[:-22]
+    if recorded:
+        downloads.keep(lambda: Answer(short), str(path), rnode_address("1.86"), downloads.Said(),
+                       downloads.MOST_ARCHIVE_BYTES, lambda line: None)
+    else:
+        path.write_bytes(short)
+    serve(monkeypatch, {RNODE_API: OFFLINE})
+    esptool = Esptool(monkeypatch)
+    select_rnode_by_ending(monkeypatch)
+    opened = []
+    original = zipfile.ZipFile
+
+    def track_open(name, *args, **kwargs):
+        opened.append(name)
+        return original(name, *args, **kwargs)
+
+    monkeypatch.setattr(zipfile, "ZipFile", track_open)
+    outcome, said = flash_rnode(monkeypatch)
+
+    assert (outcome.ok, outcome.wrote) == (False, False)
+    assert outcome.message.startswith("Nothing was written.") and RNODE_ZIP in outcome.message
+    assert said[-1] == outcome.message
+    assert bool(opened) == recorded and not esptool.handed
+
+
+@pytest.mark.parametrize("by_ending", [False, True], ids=["older record", "suffix"])
+def test_a_newer_zip_does_not_mean_the_kept_member_changed(monkeypatch, by_ending):
+    rnode_was_flashed_once(monkeypatch)
+    member = Path(downloads.folder(), RNODE_APP)
+    before = member.read_bytes()
+    if by_ending:
+        select_rnode_by_ending(monkeypatch)
+    else:
+        record = downloads.record_of(str(member))
+        downloads._write_record(str(member), record._replace(unique_member=""))
+    newer = archive(**rnode_files("1.87"))
+    downloads.keep(lambda: Answer(newer), os.path.join(downloads.folder(), RNODE_ZIP),
+                   rnode_address("1.87"), downloads.Said(), downloads.MOST_ARCHIVE_BYTES,
+                   lambda line: None)
+    serve(monkeypatch, {RNODE_API: OFFLINE})
+    esptool = Esptool(monkeypatch)
+
+    outcome, said = flash_rnode(monkeypatch)
+
+    assert (outcome.ok, outcome.wrote) == (False, False)
+    assert outcome.message == (
+        f"Nothing was written. The saved {RNODE_ZIP} does not match the archive that supplied "
+        "rnode_firmware_t3s3.bin. Flash again when GitHub is available.")
+    assert said[-1] == outcome.message and not esptool.handed
+    assert member.read_bytes() == before
 
 
 @pytest.mark.parametrize("field, value", [("firmware", "rnode_nrf"), ("build", "other.zip"),

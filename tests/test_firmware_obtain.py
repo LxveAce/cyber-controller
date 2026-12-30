@@ -480,7 +480,10 @@ def test_member_needs_a_valid_recorded_archive_even_without_a_listing(
     obtain(tmp_path, member)
     record = downloads.kept_as(member.name)._replace(archive=archive)
     monkeypatch.setattr(downloads, "record_of", lambda path: record)
-    refused(obtain(work, replace(member, digest=""), network=False), "not the file")
+    result = obtain(work, replace(member, digest=""), network=False)
+    refused(result, "not the file")
+    assert result.reason == ("Nothing was written. The record for app.uf2 does not identify "
+                             "its archive. Flash again when GitHub is available.")
     assert github.asked == [ZIP] and not list(work.iterdir())
 
 
@@ -498,7 +501,12 @@ def test_offline_reuse_checks_the_folder_even_with_both_pins(
     before = stored()
     lines = []
     wrong = replace(member, member=requested, else_from=(OTHER,))
-    refused(obtain(work, wrong, network=False, on_line=lines.append), "not the file")
+    result = obtain(work, wrong, network=False, on_line=lines.append)
+    refused(result, "not the file")
+    reason = ("The archive fw.zip has no app.uf2 at the requested path." if legacy else
+              "The copy of app.uf2 came from a different path in fw.zip.")
+    assert result.reason == (f"Nothing was written. {reason} "
+                             "Check the file name and folder in the profile.")
     assert not list(work.iterdir()) and not lines
     assert stored() == before and not github.asked
 
@@ -517,7 +525,10 @@ def test_a_replacement_zip_cannot_prove_the_folder_of_a_kept_member(member, work
     with zipfile.ZipFile(Path(downloads.folder(), "fw.zip"), "w") as archive:
         archive.writestr("other/app.uf2", BODY)
     wrong = replace(member, member="other/app.uf2", size=None, digest="")
-    refused(obtain(work, wrong, network=False), "changed")
+    result = obtain(work, wrong, network=False)
+    refused(result, "changed")
+    assert result.reason == ("Nothing was written. The saved fw.zip does not match the archive "
+                             "that supplied app.uf2. Flash again when GitHub is available.")
     assert not github.asked and not list(work.iterdir())
 
 

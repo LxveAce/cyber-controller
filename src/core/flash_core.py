@@ -1256,6 +1256,10 @@ class UnverifiedMember(downloads.Refused):
     """The kept copy cannot be identified as the requested archive member."""
 
 
+class ArchiveMismatch(downloads.Refused):
+    """The saved ZIP differs from the one recorded for the download or its member."""
+
+
 def _member_name(archive: str, member: str) -> str:
     """The name the *member* taken out of the archive called *archive* is kept under."""
     return _safe_cache_name(
@@ -1315,27 +1319,57 @@ def _the_member_named(zip_path: str, archive: str, member: str) -> str:
     return found[0]
 
 
+def _kept_member_ending_in(zip_path: str, ending: str) -> tuple[str, str]:
+    """Until the suffix identifies a member, only the ZIP's own record can verify it."""
+    import zipfile
+
+    archive = os.path.basename(zip_path)
+    record = downloads.record_of(zip_path)
+    if record is None or not os.path.isfile(zip_path):
+        raise downloads.NotKept(archive)
+    with _on_this_computer(downloads.shown(archive)):
+        if _sha256_file(zip_path) != record.sha256:
+            raise ArchiveMismatch(
+                f"Nothing was written. The saved {archive} does not match its download record. "
+                "Flash again when GitHub is available.")
+        try:
+            return _the_member_ending_in(zip_path, archive, ending), record.sha256
+        except zipfile.BadZipFile as exc:
+            raise downloads.Refused(
+                f"Nothing was written. The saved {archive} is not a readable ZIP file. "
+                "Check the release and choose a valid archive.") from exc
+
+
 def _check_kept_member(record: downloads.Record, zip_path: str, member: str,
-                       by_ending: bool) -> None:
+                       checked_zip: Optional[str]) -> None:
     """Older records need the original ZIP to prove the name and its uniqueness."""
     archive = os.path.basename(zip_path)
     want = os.path.basename(member)
     if not valid_sha256(record.archive):
-        raise UnverifiedMember(f"The copy of {want} has no record of its archive.")
-    if record.unique_member and not by_ending:
+        raise UnverifiedMember(
+            f"Nothing was written. The record for {want} does not identify its archive. "
+            "Flash again when GitHub is available.")
+    if record.unique_member and checked_zip is None:
         if not _names_member(member, record.unique_member):
-            raise UnverifiedMember(f"The copy of {want} came from a different path in {archive}.")
+            raise UnverifiedMember(
+                f"Nothing was written. The copy of {want} came from a different path in {archive}. "
+                "Check the file name and folder in the profile.")
         return
     if not os.path.isfile(zip_path):
         raise downloads.NotKept(archive)
     with _on_this_computer(downloads.shown(archive)):
-        if _sha256_file(zip_path) != record.archive:
-            raise downloads.NotKept(archive, changed=True)
+        if checked_zip is None:
+            checked_zip = _sha256_file(zip_path)
+        if checked_zip != record.archive:
+            raise ArchiveMismatch(
+                f"Nothing was written. The saved {archive} does not match the archive that "
+                f"supplied {want}. Flash again when GitHub is available.")
         try:
             _the_member_named(zip_path, archive, member)
         except NotInTheArchive as exc:
             raise UnverifiedMember(
-                f"The archive {archive} has no {want} at the requested path.") from exc
+                f"Nothing was written. The archive {archive} has no {want} at the requested path. "
+                "Check the file name and folder in the profile.") from exc
 
 
 @downloads.retry_busy_replaces
@@ -1364,23 +1398,23 @@ def download_and_extract(url: str, cache_dir: str, asset_name: str, member: str,
         of_the_build = downloads.Said(firmware=of_build.firmware, release=of_build.release,
                                       build=of_build.build, archive=of_build.archive)
         taken = _ONLY_KEPT.get()
+        checked_zip = None
         if taken is None:
             # A chip-wide bundle (e.g. Meshtastic's 170 MB firmware-esp32s3-*.zip) holds many
             # boards' images, so the archive is kept and is not fetched again for each board or
             # member.
             _have(url, zip_path, downloads.MOST_ARCHIVE_BYTES, on_line)
-        elif by_ending and not os.path.isfile(zip_path):
-            raise downloads.NotKept(safe_zip)
-        if taken is None or by_ending:
             pick = _the_member_ending_in if by_ending else _the_member_named
             with _on_this_computer(downloads.shown(safe_zip)):
                 member = pick(zip_path, asset_name, member)
+        elif by_ending:
+            member, checked_zip = _kept_member_ending_in(zip_path, member)
         want = os.path.basename(member)
         out_path = os.path.join(cache_dir, _member_name(safe_zip, member))
         held.enter_context(_path_lock(out_path))
         if taken is not None:
             record = _kept_record(out_path, url, of_the_build, want)
-            _check_kept_member(record, zip_path, member, by_ending)
+            _check_kept_member(record, zip_path, member, checked_zip)
             return _the_kept(out_path, record, want, taken, on_line)
         # A cached member belongs to a particular archive, chip and build. Replacing the archive
         # invalidates that member.

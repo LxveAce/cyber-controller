@@ -294,6 +294,8 @@ def _copy(ref: FileRef, address: downloads.Address, into: str, network: bool,
                                    "not the file")
                 except flash_core.UnverifiedMember as exc:
                     return Refused(str(exc), "not the file")
+                except flash_core.ArchiveMismatch as exc:
+                    return Refused(str(exc), "changed")
                 except (BadZipFile, EOFError, RuntimeError, zlib.error, lzma.LZMAError):
                     return Refused("The firmware archive could not be read.", "not fetched")
             else:
