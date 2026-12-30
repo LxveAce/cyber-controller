@@ -452,6 +452,11 @@
     const popup = get("popup");
     const picker = get("device");
     const emergency = get("stop-all");
+    const showPlan = get("show-stop-plan");
+    const plan = get("stop-plan");
+    const planStatus = get("plan-status");
+    const planContent = get("plan-content");
+    let planRead = 0;
     const notices = noticePresenter(doc, {receiptKey: adapters.initial?.receiptKey,
       openAlerts: adapters.openAlerts || (() => emit("openDock", {pane: "alerts"}))});
     const safetyRoot = get("field-safety-root");
@@ -503,6 +508,7 @@
 
     function setStatus(next) {
       if (life.signal.aborted || !online) return false;
+      if (next.operator === false && (status?.operator ?? snapshot.role === "operator")) hidePlan();
       status = next;
       drawActivity();
       const reading = next.safety;
@@ -559,7 +565,10 @@
     function statusFailed(reason, denied = false) {
       if (life.signal.aborted || !online) return;
       if (status) status = {...status, safety: null, alerts: null, operator: !denied && status.operator};
-      if (denied) notices.update(null, null);
+      if (denied) {
+        hidePlan();
+        notices.update(null, null);
+      }
       drawActivity();
       setEvidence({reason});
     }
@@ -748,6 +757,48 @@
       }
     }
 
+    function hidePlan() {
+      planRead++;
+      plan.hidden = true;
+      showPlan.setAttribute("aria-expanded", "false");
+      planStatus.textContent = "";
+      planContent.replaceChildren();
+    }
+
+    async function readPlan() {
+      if (!online || !adapters.fetch) return;
+      const read = ++planRead;
+      plan.scrollTop = 0;
+      planStatus.textContent = "Reading plan…";
+      planContent.replaceChildren();
+      let body;
+      try {
+        const response = await adapters.fetch("/api/broadcast/intents?view=stop_plan", {
+          credentials: "same-origin", cache: "no-store",
+        });
+        if (response.status === 200) body = await response.json();
+      } catch {
+        body = null;
+      }
+      if (read !== planRead) return;
+      const rows = body?.stop_plan;
+      if (!Array.isArray(rows) || !rows.every(row => text(row?.port) && text(row?.words)) ||
+          typeof body.note !== "string") {
+        planStatus.textContent = "The plan could not be read. STOP ALL is not affected.";
+        return;
+      }
+      planStatus.textContent = "";
+      planContent.append(make("time", "Read at " + now().toLocaleTimeString()));
+      if (rows.length) {
+        const boards = make("ul");
+        for (const row of rows) boards.append(make("li", row.words));
+        planContent.append(boards);
+      } else {
+        planContent.append(make("p", "No board is connected."));
+      }
+      planContent.append(make("p", body.note));
+    }
+
     function requestStop() {
       if (dialog.open) closeDialog();
       closeMenu();
@@ -757,6 +808,13 @@
       doc.querySelector("main").scrollTop = 0;
       get("receipts").scrollTop = 0;
       const sent = log.press(list(picked().devices).filter(device => device.port));
+      if (!plan.hidden) {
+        planRead++;
+        plan.scrollTop = 0;
+        planStatus.textContent = planContent.childElementCount
+          ? "This plan was read before the last STOP ALL press."
+          : "The plan was requested before the last STOP ALL press. Refresh the plan.";
+      }
       emit("stopRequested", { press: log.presses[0].number });
       return sent.finally(() => { refreshSafety(); });
     }
@@ -771,6 +829,9 @@
       if (review) closeDialog();
       const initial = snapshot.revision < 0;
       online = next.connected === true;
+      showPlan.hidden = !online || !adapters.fetch;
+      if (!online || next.receiptKey !== snapshot.receiptKey || next.role !== snapshot.role ||
+          next.denied || next.locked) hidePlan();
       if (!online && status) status = {...status, safety: null, alerts: null};
       if (next.role === "viewer") {
         notices.update(null, null);
@@ -1085,6 +1146,21 @@
       get("drawer").setAttribute("aria-expanded", open);
       if (open) get("rail").querySelector("button:enabled").focus();
     });
+    listen(showPlan, "click", () => {
+      if (plan.hidden) {
+        plan.hidden = false;
+        showPlan.setAttribute("aria-expanded", "true");
+        readPlan();
+      }
+      get("hide-plan").focus();
+    });
+    listen(get("refresh-plan"), "click", readPlan);
+    listen(get("hide-plan"), "click", () => {
+      hidePlan();
+      showPlan.focus();
+    });
+    listen(get("sign-out"), "click", hidePlan, true);
+    listen(doc.defaultView, "offline", hidePlan);
     listen(get("history"), "click", () => {
       get("receipts").hidden = false;
       get("history").hidden = true;
@@ -1143,6 +1219,7 @@
     return { update, notices, setDevices, setStatus, statusFailed, refreshSafety, requestStop, confirmWithdrawal, updateOwed: log.updateOwed,
       compose: options => compose(doc, {...options, pressed}, adapters.fetch),
       destroy() {
+        hidePlan();
         notices.destroy();
         life.abort();
         clearTimeout(expiry);

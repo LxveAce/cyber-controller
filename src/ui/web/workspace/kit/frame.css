@@ -215,7 +215,14 @@ body.ws-detached { grid-template-rows: auto auto minmax(0, 1fr) auto; }
   #notice-message { flex-basis: 70%; }
   #field-banner-root { padding: 4px 6px; }
 }
-#receipts { max-height: 40%; overflow: auto; padding: 0 12px 8px; font-size: 13px; }
+#receipts, #stop-plan { max-height: 40%; overflow: auto; padding: 0 12px 8px; font-size: 13px; }
+#stop-plan { overflow-wrap: anywhere; }
+#stop-plan .caption { flex-wrap: wrap; background: var(--header); }
+#plan-title { margin-right: auto; }
+#plan-status, #plan-content li { margin-top: 6px; }
+#plan-content ul { padding-left: 20px; }
+#plan-content p { color: var(--secondary); }
+#stop-plan:not([hidden]):has(+ #receipts:not([hidden])) { max-height: 25%; }
 #receipts .caption { flex-wrap: nowrap; }
 #results-title { flex: none; }
 #receipts .caption, table caption { background: var(--header); }
@@ -348,7 +355,8 @@ dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; }
   display: flex;
   flex-direction: column;
 }
-#workspace #receipts:not([hidden]) + #document { min-height: var(--control); }
+#workspace #receipts:not([hidden]) + #document,
+#workspace #stop-plan:not([hidden]) ~ #document { min-height: var(--control); }
 #workspace #announcements, #workspace #dock { overflow: auto; }
 #workspace #announcements:has(> :not(#notice-announcement):not(:empty)) { min-height: 1lh; max-height: 25%; }
 @media (max-height: 480px) {

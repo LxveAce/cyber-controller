@@ -65,6 +65,7 @@
         <button id="drawer" aria-controls="rail" aria-expanded="false">Navigation</button>
         <div id="tabs"></div>
         <h1 id="breadcrumb">Devices / Inventory</h1>
+        <button id="show-stop-plan" aria-controls="stop-plan" aria-expanded="false" hidden>STOP ALL plan</button>
         <button id="history" hidden>Stop results</button>
       </div>
       <div id="field-safety-root" role="status">
@@ -76,6 +77,15 @@
         <div id="firmware-announcement"></div>
         <span id="notice-announcement"></span>
       </div>
+      <section id="stop-plan" aria-labelledby="plan-title" hidden>
+        <div class="caption">
+          <h2 id="plan-title">STOP ALL plan</h2>
+          <button id="refresh-plan">Refresh plan</button>
+          <button id="hide-plan">Hide plan</button>
+        </div>
+        <div role="status" id="plan-status"></div>
+        <div id="plan-content"></div>
+      </section>
       <section id="receipts" aria-labelledby="results-title" tabindex="0" hidden>
         <div class="caption">
           <h2 id="results-title">STOP ALL</h2>
