@@ -230,3 +230,56 @@ def test_press_passes_a_radio_waiting_for_its_lock(ctx, stall, monkeypatch):  # 
         "STOP ALL was pressed before this radio scan could start. "
         "It was not started and sent nothing.")}
     assert radio._options is None
+
+
+@pytest.mark.parametrize("drive", [False, True])
+def test_listener_is_named_before_its_thread_starts(ctx, stall, monkeypatch, drive):  # noqa: F811
+    from src.core.hostradio import deepscan
+
+    scan = ctx.services["deepscan"]
+
+    def listener(**kwargs):
+        thread = Thread(**kwargs)
+        start = thread.start
+
+        def slow():
+            stall.hold()
+            start()
+
+        thread.start = slow
+        return thread
+
+    monkeypatch.setattr(deepscan, "Thread", listener)
+    stopped = None if drive else ctx.admit()
+    stall.press_during(ctx, scan, lambda: scan.start("balanced", ctx.radios.adapters,
+                                                    stopped=stopped), named=True)
+    assert not scan.running() and not scan.readers()
+
+
+@pytest.mark.parametrize("fail_at", [1, 2])
+def test_listener_failure_stops_earlier_listeners(ctx, monkeypatch, fail_at):  # noqa: F811
+    from src.core.hostradio import deepscan
+    from tests.test_deepscan import adapter
+
+    scan = ctx.services["deepscan"]
+    adapters = [*ctx.radios.adapters, adapter("usb2", phy="phy2")]
+    threads = []
+
+    def fail():
+        raise RuntimeError("no listener")
+
+    def listener(**kwargs):
+        thread = Thread(**kwargs)
+        threads.append(thread)
+        if len(threads) == fail_at:
+            thread.start = fail
+        return thread
+
+    with monkeypatch.context() as patch:
+        patch.setattr(deepscan, "Thread", listener)
+        answer = scan.start("balanced", adapters)
+    assert not answer["ok"] and answer["reason"] == "Could not start a deep scan listener."
+    assert not scan.running() and not scan.readers()
+    assert ctx.radios.captures == fail_at - 1
+    assert all(not thread.is_alive() for thread in threads)
+    assert scan.start("balanced", adapters)["ok"] and scan.running()

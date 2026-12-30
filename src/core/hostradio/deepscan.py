@@ -531,8 +531,13 @@ class DeepScan:
                                        if self._listeners else safety.STOPPED_FIRST.format("deep scan"))
                         break
                     self._listeners.append(worker)
-                    worker.thread = Thread(target=self._run, args=(worker, tshark, iw), daemon=True)
+                worker.thread = Thread(target=self._run, args=(worker, tshark, iw), daemon=True)
+                try:
                     worker.thread.start()
+                except RuntimeError:
+                    self._listeners.pop()
+                    self._error = "Could not start a deep scan listener."
+                    break
             workers = self._listeners
             reason = self._error
         for worker in workers:
