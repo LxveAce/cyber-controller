@@ -7,7 +7,8 @@ import os
 
 import pytest
 
-from src.security.file_lock import advisory_lock, hold, release
+from src.security import file_lock
+from src.security.file_lock import advisory_lock, hold, release, required_lock
 
 
 @pytest.fixture
@@ -75,3 +76,51 @@ def test_a_system_without_file_locks_is_an_os_error(lock_path, monkeypatch):
     monkeypatch.setattr("src.security.file_lock._lock", none)
     with pytest.raises(OSError):
         hold(lock_path)
+
+
+@pytest.mark.parametrize("lock", [advisory_lock, required_lock])
+def test_the_folder_is_only_secured_by_the_one_who_holds_the_lock(lock_path, monkeypatch, lock):
+    """Windows opens every file in a folder to pass its permissions on, which refuses the replace
+    another process is making under the same lock."""
+    lock_was_free = []
+
+    def secured(folder):
+        assert folder == lock_path.parent
+        try:
+            release(hold(lock_path))
+        except OSError:
+            lock_was_free.append(False)
+        else:
+            lock_was_free.append(True)
+
+    monkeypatch.setattr(file_lock, "secure_dir", secured)
+    with lock(lock_path):
+        assert lock_was_free == [False]
+
+
+@pytest.mark.parametrize("lock", [advisory_lock, required_lock])
+def test_a_folder_that_refuses_the_lock_file_is_secured_for_the_next_try(
+        lock_path, monkeypatch, lock):
+    folders = []
+    monkeypatch.setattr(file_lock, "secure_dir", folders.append)
+    monkeypatch.setattr(file_lock, "_REQUIRED_WAIT_SECS", 0)
+    lock_path.mkdir()
+
+    if lock is required_lock:
+        with pytest.raises(file_lock.LockNotHeld):
+            with lock(lock_path):
+                pass
+    else:
+        with lock(lock_path) as held:
+            assert held is False
+    assert folders == [lock_path.parent]
+
+
+def test_a_lock_that_could_not_secure_its_folder_is_given_back(lock_path, monkeypatch):
+    def refuse(_folder):
+        raise OSError("no permissions here")
+
+    monkeypatch.setattr(file_lock, "secure_dir", refuse)
+    with advisory_lock(lock_path) as held:
+        assert held is False
+    release(hold(lock_path))

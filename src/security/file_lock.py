@@ -140,20 +140,38 @@ def _unlock(fh) -> None:
         fh.close()
 
 
-def _open_locked(lock_path: Path):
+def _open_locked(lock_path: Path, *, wait: bool = False):
     fh = open(lock_path, "a+b")
     try:
-        _lock(fh, wait=False)
+        _lock(fh, wait=wait)
     except BaseException:
         fh.close()
         raise
     return fh
 
 
-def _take(lock_path: Path):
-    """The lock file, open and locked now, or OSError."""
-    secure_dir(lock_path.parent)
-    return _open_locked(lock_path)
+def _take(lock_path: Path, *, wait: bool = False):
+    """The lock file, open and locked, in a folder made owner-only, or OSError.
+
+    The folder is secured with the lock held. Windows opens every file in a folder to pass its
+    new permissions on, and refuses to replace a file that is open: a process that secured the
+    folder while it waited made the holder's write fail.
+    """
+    folder = lock_path.parent
+    folder.mkdir(parents=True, exist_ok=True)
+    try:
+        fh = _open_locked(lock_path, wait=wait)
+    except OSError as exc:
+        if exc.filename is not None:
+            # No lock is there to hold, and the folder's own permissions may be what refused.
+            secure_dir(folder)
+        raise
+    try:
+        secure_dir(folder)
+    except BaseException:
+        _unlock(fh)
+        raise
+    return fh
 
 
 def hold(lock_path: Path):
@@ -208,17 +226,11 @@ def advisory_lock(lock_path: Path):
     gives is then False, for a body that must not rewrite a file without the lock; such a body
     takes :func:`required_lock` instead.
     """
+    fh = None
     with contextlib.suppress(Exception):
-        secure_dir(lock_path.parent)
-    fh, held = None, False
+        fh = _take(lock_path, wait=True)
     try:
-        try:
-            fh = open(lock_path, "a+b")
-            _lock(fh, wait=True)
-            held = True
-        except (OSError, ImportError):
-            pass
-        yield held
+        yield fh is not None
     finally:
         if fh is not None:
             _unlock(fh)
