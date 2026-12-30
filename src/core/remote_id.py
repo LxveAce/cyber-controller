@@ -162,26 +162,34 @@ def parse_detection_json(line: str) -> "RemoteIdDetection | None":
     return detection_from_fields(obj)
 
 
+def _reported_position(fields: dict, subject: str) -> tuple[float, float]:
+    lat = float(fields.get(f"{subject}_lat", _UNSET))
+    lon = float(fields.get(f"{subject}_long", _UNSET))
+    if not (math.isfinite(lat) and math.isfinite(lon)):
+        return _UNSET, _UNSET
+    return lat, lon
+
+
 def detection_from_fields(obj: object) -> RemoteIdDetection | None:
     """Apply the detector's defaults to an already parsed JSON object."""
-    if not isinstance(obj, dict) or "mac" not in obj:
+    if not isinstance(obj, dict) or not isinstance(obj.get("mac"), str):
         return None
     basic_id = obj.get("basic_id")
     try:
-        report = RemoteIdDetection(
-            mac=str(obj["mac"]).lower(),
-            basic_id="" if basic_id is None else str(basic_id),
+        drone_lat, drone_long = _reported_position(obj, "drone")
+        pilot_lat, pilot_long = _reported_position(obj, "pilot")
+        return RemoteIdDetection(
+            mac=obj["mac"].lower(),
+            basic_id=basic_id if isinstance(basic_id, str) else "",
             rssi=int(obj.get("rssi", 0)),
-            drone_lat=float(obj.get("drone_lat", 0.0)),
-            drone_long=float(obj.get("drone_long", 0.0)),
+            drone_lat=drone_lat,
+            drone_long=drone_long,
             drone_altitude=int(obj.get("drone_altitude", 0)),
-            pilot_lat=float(obj.get("pilot_lat", 0.0)),
-            pilot_long=float(obj.get("pilot_long", 0.0)),
+            pilot_lat=pilot_lat,
+            pilot_long=pilot_long,
         )
     except (ValueError, TypeError, OverflowError):
         return None
-    coordinates = (report.drone_lat, report.drone_long, report.pilot_lat, report.pilot_long)
-    return report if all(map(math.isfinite, coordinates)) else None
 
 
 def _coords_from_maps_url(url: str) -> "tuple[float, float] | None":
