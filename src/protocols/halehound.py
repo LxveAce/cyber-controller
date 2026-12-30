@@ -167,6 +167,10 @@ class HaleHoundProtocol(BaseProtocol):
         text = line.strip()
         if not text:
             return None
+        if len(line) > _LINE:
+            # The reader may have cut it, so no part of it is taken. The record refuses the
+            # whole line, and that is logged.
+            return TextLine.of("halehound", text=str(line), kind=LineKind.INFO)
 
         m = _RE_WIFI_AP.search(text)
         if m:
@@ -216,10 +220,7 @@ class HaleHoundProtocol(BaseProtocol):
         if m:
             return self._access_point(m, rogue=True)
 
-        # The reader may have cut a line past the bound, so the record is given all of it and
-        # refuses it.
-        return TextLine.of("halehound", text=text if len(line) <= _LINE else str(line),
-                           kind=LineKind.INFO)
+        return TextLine.of("halehound", text=text, kind=LineKind.INFO)
 
     @staticmethod
     def _access_point(m: re.Match[str], *, rogue: bool) -> ApSeen | None:

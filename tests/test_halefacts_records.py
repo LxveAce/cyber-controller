@@ -151,6 +151,14 @@ def test_a_sub_ghz_signal_is_a_row_with_and_without_its_strength(line, signal):
         "315.00MHz:ASK:AA BB", signal, {"data": "AA BB", "frequency": "315.00MHz"})
 
 
+@pytest.mark.parametrize("line", [case[0] for case in CASES], ids=lambda line: line[:24])
+def test_no_kind_of_line_past_the_bound_gives_a_record(line):
+    # The reader may have cut it, so what it seems to say is not taken.
+    made, seen, pool = through(line.ljust(65_537), _CappedLine(line + "x" * 65_537))
+    assert (made, seen, pool.all()) == ([], [], [])
+    assert len(through(line.ljust(65_536))[0]) == 1
+
+
 def test_a_line_longer_than_a_record_holds_gives_nothing_and_a_short_one_its_text():
     made, seen, _pool = through(_CappedLine("x" * 65_537), _CappedLine("x" + " " * 65_536),
                                 _CappedLine("x" * 80))
