@@ -12,6 +12,7 @@ DECLARED = (
     "survey_session", "recon_history",
     "board_gate",
     "app_gate",
+    "websignin",
     "finder",
     "followers",
     "local_guide",

@@ -1,8 +1,7 @@
 (function (root) {
   "use strict";
 
-  // The panels of this page draw everything on it. Its two web sign-in commands still need a
-  // manifest, and a manifest needs this file beside it.
+  // The Access panels render their own fields and results.
   const api = Object.freeze({version: 1, mount: () => ({update() {}, destroy() {}})});
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.CCAccess = api;

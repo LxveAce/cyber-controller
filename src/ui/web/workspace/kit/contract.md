@@ -70,6 +70,11 @@ Optional `privateResults: true` withholds the panel's results from Raw.
 Optional `says` maps command IDs to functions that take a completed result and return the outcome line in place of “Done.” or an empty string to omit it.
 Optional `unknown` maps command IDs to messages to show when the outcome is uncertain.
 
+After a confirmed web login change or reset succeeds, the shell calls
+`live.recoverAfterLogin()`. It reconnects the existing stream once both
+the new cookie and the server disconnect have arrived. The window's
+`webLoginStream` event carries the connection message in `detail`.
+
 A described control sends `CCPanel.resolve`'s request through the kit, which
 takes a read ticket or opens the gate by `CCTickets.laneOf`. A refusal marks
 the field it names. While the panel is mounted it keeps the request of each

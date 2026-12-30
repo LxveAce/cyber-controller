@@ -426,11 +426,21 @@
     let chosen = null;
     let stream = "Stream not started";
     let socket = null;
+    let renewal = null;
     let script = null;
     let reading = 0;
     let closed = false;
     // Numbers each subscription and let-go, so the app takes them in the order they were asked.
     let asks = 0;
+
+    function loginStream(message) {
+      win.dispatchEvent(new win.CustomEvent("webLoginStream", {detail: message}));
+    }
+
+    function reconnect() {
+      renewal = "connecting";
+      socket.connect();
+    }
 
     function keep(port) {
       chosen = boards.some(item => item.port === port) ? port
@@ -600,13 +610,24 @@
       socket.on("connect", () => {
         for (const port of listeners.keys()) join(port);
         said("Stream connected");
+        if (renewal) {
+          renewal = null;
+          loginStream("Live updates reconnected.");
+        }
       });
-      socket.on("disconnect", () => {
+      socket.on("disconnect", reason => {
         for (const follow of follows.values()) clearTimeout(follow.timer);
         follows.clear();
         said("Stream lost. Reconnecting.");
+        if (renewal === "waiting" && reason === "io server disconnect") reconnect();
       });
-      socket.on("connect_error", () => said("Stream refused. Reopen the page to sign in again."));
+      socket.on("connect_error", () => {
+        said("Stream refused. Reopen the page to sign in again.");
+        if (renewal) {
+          renewal = null;
+          loginStream("Live updates could not reconnect. Reopen this page to sign in again.");
+        }
+      });
       socket.on("serial_output", data => deliver("line", data));
       socket.on("serial_notice", data => deliver("notice", data));
       socket.on("device_connected", () => refresh());
@@ -642,6 +663,14 @@
     return {
       state, choose, refresh, subscribe, door: lineDoor(win.document),
       connected: () => !!socket?.connected,
+      recoverAfterLogin() {
+        if (closed) return;
+        if (!socket) return loginStream("Live updates are unavailable. Reopen this page.");
+        // The new cookie arrives with the reply. Socket.IO waits for us on a server disconnect.
+        renewal = "waiting";
+        loginStream("Reconnecting live updates.");
+        if (!socket.connected) reconnect();
+      },
       // The name of this page's connection, which the app resolves for itself.
       socketId: () => socket?.connected ? socket.id : null,
       async hostShell() {
@@ -1745,6 +1774,7 @@
       if (!quiet) render(reply.result, event.id, own);
       const done = {state: "done", result: reply.result};
       if (reply.requestId !== posted) return finish(done, reply, misaddressed());
+      if (event.id === "access.login" || event.id === "access.reset") live.recoverAfterLogin();
       if (quiet && refusalAtStart?.id === event.id && announcedRefusal === refusalAtStart &&
           status.firstChild === refusalAtStart.node) {
         status.textContent = "";

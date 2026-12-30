@@ -1,26 +1,5 @@
 {
   "version": 1,
   "slug": "access",
-  "commands": [
-    {
-      "id": "access.login", "label": "Set password", "page": "access",
-      "menuPath": ["Tools", "Settings", "Access", "Set password"], "shortcut": null,
-      "dangerClass": ["ADMIN","WRITES"], "qualifiers": [],
-      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Use the computer running the app."}],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document", "access"], "handler": "access.login",
-      "requestSchema": {"username":"string"}, "confirmation": "required",
-      "outputs": [{"type":"access","redact":["current","new","password","current_password","new_password","code"]}]
-    },
-    {
-      "id": "access.reset", "label": "Reset", "page": "access",
-      "menuPath": ["Tools", "Settings", "Access", "Reset"], "shortcut": null,
-      "dangerClass": ["ADMIN","ERASES"], "qualifiers": [],
-      "prerequisites": [{"capability":"madeHere","equals":true,"reason":"Use the computer running the app."}],
-      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
-      "context": ["document", "access"], "handler": "access.reset",
-      "requestSchema": {}, "confirmation": "required",
-      "outputs": [{"type":"access","redact":["current","new","password","current_password","new_password","code"]}]
-    }
-  ]
+  "commands": []
 }
