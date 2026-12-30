@@ -19,7 +19,7 @@ from src.core.field import files
 from src.core.sdr import calibration, discovery, programs, recordings, runner
 from src.core.sdr.audio import ListenService
 from src.core.sdr.owner import ReceiverOwner
-from tests.workspace.recording import save_wait, wait_for_writer
+from tests.workspace.recording import save_wait, unbroken_audio, wait_for_writer
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap, factory, sign_in
 from tests.workspace.test_wire_listen_live import HOME, RTL, acknowledged, start
 
@@ -54,6 +54,7 @@ def desktop(folder, *, held=False):
     stream = Stream()
     with (
         save_wait(held=held),
+        unbroken_audio(),
         patch.object(install, "sdr_dir", return_value=folder),
         patch.object(discovery, "list_receivers", return_value=[RTL]),
         patch.object(calibration, "applied_ppm", return_value=0),

@@ -572,6 +572,18 @@ def test_http_timeout_leaves_squelch_and_frequency_alone(tmp_path):
         assert desk.client.post(url, headers=desk.headers, json=data).json["file"] is None
 
 
+def test_a_silent_receiver_refuses_a_recording_until_audio_returns(tmp_path):
+    with desktop(tmp_path) as desk:
+        run = start(desk)
+        desk.stream.session.stream.last_audio = time.monotonic() - 3
+        assert not desk.audio.status(run)["audioReady"]
+        with pytest.raises(ValueError, match="Wait for receiver audio before recording."):
+            desk.audio.record(run, True)
+        assert not (tmp_path / "recordings").exists()
+        desk.stream.feed(PCM)
+        assert desk.audio.record(run, True) == desk.stream.session.writer.record
+
+
 def test_reservation_rechecks_claim_and_exact_record(tmp_path):
     from dataclasses import replace
 
