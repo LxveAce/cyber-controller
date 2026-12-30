@@ -6,7 +6,7 @@ import pytest
 
 from src.core.drive.checks import homes, untouched
 from src.core.drive.checks import pages as page_check
-from src.core.drive.front import FilesNotHere, Front, Home, _places
+from src.core.drive.front import FilesNotHere, Front, Home
 from src.core.drive.store import SessionStore
 from src.core.field import streams
 from src.core.field.drive import DrivePart
@@ -15,6 +15,7 @@ from src.core.field.streams import OBSERVATIONS, TRACK
 from src.core.field.survey_area import Bounds
 from src.core.geo import layers
 from tests import drive_folders as drives
+from tests.test_drive_front import FAULTS, changed
 from tests.test_drive_report import sighting as imported
 from tests.test_folder_checks import importer, protect, protection, stage
 from tests.test_folder_import import wigle
@@ -170,10 +171,6 @@ def mixed(tmp_path, change=lambda row: row):
     return path
 
 
-def changed(change):
-    return lambda line: json.dumps(change(json.loads(line))).encode() + b"\n"
-
-
 def of_part(front, id, part):
     kept = front.kept(id, OBSERVATIONS, part=part)
     records = front.records(id, OBSERVATIONS, part=part)
@@ -192,21 +189,6 @@ def without_number(row):
     return dict(row, seq=None)
 
 
-FAULTS = {
-    "not text": lambda line: [b"\xff\n"],
-    "empty": lambda line: [b"\n"],
-    "cut": lambda line: [line[:len(line) // 2] + b"\n"],
-    "a list": lambda line: [b"[" + line[:-1] + b"]\n"],
-    "one more": lambda line: [b"\xff\n", line],
-    "two more": lambda line: [line[:9] + b"\n", b"{\n", line],
-    "refused": lambda line: [changed(lambda row: dict(row, rssi=1))(line)],
-    "no number": lambda line: [changed(without_number)(line)],
-    "no such number": lambda line: [changed(lambda row: dict(row, seq="x"))(line)],
-    "number zero": lambda line: [changed(lambda row: dict(row, seq=0))(line)],
-    "not ended": lambda line: [line[:-1]],
-}
-
-
 @pytest.mark.parametrize("numbered", [True, False])
 @pytest.mark.parametrize("fault, at", [
     (fault, at) for fault in FAULTS for at in range(6) if fault != "not ended" or at == 5])
@@ -223,12 +205,12 @@ def test_a_bad_line_is_the_same_to_every_reader_of_a_part(
 
     real = Front(importer.store, None, "")
     assert of_part(real, path.name, 3) == of_part(copy, path.name, 3)
-    places = [number + (len(bad) - 1) * (number > at) for number in range(1, 5)]
     for part in (1, 2):
         rows = [json.loads(line) for line in
                 (path / f"part-0000{part}.jsonl").read_bytes().splitlines()]
-        assert of_part(real, path.name, part) == (
-            list(zip(places[part * 2 - 2:part * 2], rows)), 0, rows)
+        assert list(real.rows(path.name, OBSERVATIONS, part=part)) == rows
+        records = real.records(path.name, OBSERVATIONS, part=part)
+        assert ([one.to_json() for one in records], records.damaged) == (rows, 0)
 
 
 @pytest.mark.parametrize("fault, at", [
@@ -245,13 +227,6 @@ def test_a_bad_line_is_the_same_to_every_reader_of_an_imported_file(tmp_path, im
         assert [of_part(front, path.name, part) for part in (1, 2)] == found
 
 
-def test_a_row_that_repeats_an_earlier_one_is_found_where_that_one_is_damaged():
-    one, other = {"heard_at": 1.0, "name": "a"}, {"heard_at": 2.0, "name": "b"}
-    rows = [one, other, one]
-    assert _places(rows, 1, enumerate([None, other, one], 1)) == [1, 2, 3]
-    assert _places(rows, 1, enumerate([one, None, other, one], 1)) == [1, 3, 4]
-
-
 @pytest.mark.parametrize("change", [
     without_number,
     lambda row: dict(row, seq=None, heard_at=1700000000.0, address="02:00:00:00:00:01")])
@@ -260,17 +235,3 @@ def test_rows_without_numbers_stand_where_the_stream_has_them(tmp_path, importer
     for front in (Front(importer.store, None, ""), *homes(paired(importer, path))):
         assert [[one.ord for one in front.kept(path.name, OBSERVATIONS, part=part)]
                 for part in (1, 2, 3)] == [[1, 2], [3, 4], [5, 6]]
-
-
-@pytest.mark.parametrize("numbered", [True, False])
-@pytest.mark.parametrize("gone", [{0}, {1}, {2}, {3}, {0, 1}, {1, 2}, {0, 2, 3}])
-def test_lines_missing_from_the_stream_cost_a_part_no_row(tmp_path, importer, gone, numbered):
-    path = mixed(tmp_path, dict if numbered else without_number)
-    file = path / "observations.jsonl"
-    lines = file.read_bytes().splitlines(keepends=True)
-    file.write_bytes(b"".join(line for at, line in enumerate(lines) if at not in gone))
-    front = Front(importer.store, None, "")
-    for part in (1, 2):
-        kept, damaged, rows = of_part(front, path.name, part)
-        assert ([row for _, row in kept], damaged) == (rows, 0)
-        assert len(rows) == 2

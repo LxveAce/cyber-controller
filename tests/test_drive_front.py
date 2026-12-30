@@ -14,7 +14,7 @@ from src.core import install
 from src.core.drive import exports
 from src.core.drive import front as fronts
 from src.core.drive.folder_import import FolderImporter
-from src.core.drive.front import Front, Home
+from src.core.drive.front import Front, Home, Kept
 from src.core.drive.recorder import recover
 from src.core.drive.store import SessionStore
 from src.core.field import streams
@@ -55,6 +55,35 @@ ONLY_IN_THE_DATABASE = {
     drives.crash_after_journal: UNFINISHED, drives.crash_after_appends: UNFINISHED,
     drives.crash_after_manifest: UNFINISHED, drives.torn_partial: UNFINISHED,
     drives.torn_whole: UNFINISHED, drives.board_totals: UNFINISHED,
+}
+NOT_ITS_LINES = "The drive's main file no longer holds all of this part's rows."
+
+
+def changed(change):
+    def written(line):
+        try:
+            row = json.loads(line)
+        except ValueError:
+            # A line that is damaged already has no value to change.
+            return line
+        return json.dumps(change(row)).encode() + b"\n"
+    return written
+
+
+# What may have become of one line of a file.
+FAULTS = {
+    "not text": lambda line: [b"\xff\n"],
+    "empty": lambda line: [b"\n"],
+    "cut": lambda line: [line[:len(line) // 2] + b"\n"],
+    "a list": lambda line: [b"[" + line[:-1] + b"]\n"],
+    "one more": lambda line: [b"\xff\n", line],
+    "two more": lambda line: [line[:9] + b"\n", b"{\n", line],
+    "refused": lambda line: [changed(lambda row: dict(row, rssi=1))(line)],
+    "no number": lambda line: [changed(lambda row: dict(row, seq=None))(line)],
+    "no such number": lambda line: [changed(lambda row: dict(row, seq="x"))(line)],
+    "number zero": lambda line: [changed(lambda row: dict(row, seq=0))(line)],
+    "gone": lambda line: [],
+    "not ended": lambda line: [line[:-1]],
 }
 
 
@@ -357,55 +386,145 @@ def test_a_recorder_part_keeps_the_numbers_of_its_rows(tmp_path, both):
         assert list(front.kept(id, TRACK, part=1)) == []
 
 
+def recorder_parts(front, id):
+    return [part.index for part in front.session(id).parts if part.kind == FileKind.CC_JSON]
+
+
+def read_part(ask, id, part):
+    def answer():
+        found = ask(id, OBSERVATIONS, part=part)
+        return [one if isinstance(one, Kept) else (one, None) for one in found], found.damaged
+    return told(answer)
+
+
 @pytest.mark.parametrize("make", [*STOPPED, *CRASHED, wigle])
 def test_the_records_of_a_part_are_those_of_its_kept_rows(tmp_path, store, both, make):
     id = make(tmp_path).name
     store.recover_interrupted(recover)
     for front in in_each_home(both, id):
         for part in front.session(id).parts:
-            def read(ask, part=part.index):
-                found = ask(id, OBSERVATIONS, part=part)
-                return [getattr(one, "record", one) for one in found], found.damaged
+            kept = read_part(front.kept, id, part.index)
+            records = read_part(front.records, id, part.index)
+            if kept == (ValueError, NOT_ITS_LINES):
+                assert make is drives.damaged_middle and part.index == 1
+                assert ([one.seq for one, _ in records[0]], records[1]) == ([1, 2], 0)
+            elif isinstance(kept[0], type):
+                assert records == kept
+            else:
+                assert [one for one, _ in records[0]] == [one.record for one in kept[0]]
+                assert records[1] == kept[1]
 
-            assert told(lambda: read(front.records)) == told(lambda: read(front.kept))
+
+@pytest.mark.parametrize("make", [*STOPPED, *CRASHED, wigle])
+def test_a_part_has_the_same_numbers_after_a_move(tmp_path, store, both, make):
+    id = make(tmp_path).name
+    store.recover_interrupted(recover)
+    before, after = [{part.index: read_part(front.kept, id, part.index)
+                      for part in front.session(id).parts}
+                     for front in in_each_home(both, id)] * (2 if make in REFUSED else 1)
+    for part, (kind, why, _) in ONLY_IN_THE_DATABASE.get(make, {}).items():
+        refused = before.pop(part)
+        assert refused[0] is kind and why in refused[1]
+        assert after.pop(part)[0]
+    assert before == after
 
 
-@pytest.mark.parametrize("lines", [
-    "damaged second", "damaged first", "damaged behind a torn one", "cut short", "gone"])
-def test_a_part_keeps_its_rows_and_numbers_where_the_stream_lost_them(tmp_path, store, lines):
-    path = drives.clean_full(tmp_path)
+@pytest.mark.parametrize("fault", FAULTS)
+@pytest.mark.parametrize("make", [*STOPPED, *CRASHED])
+def test_a_number_is_that_of_the_line_that_holds_the_row(tmp_path, store, make, fault):
+    path = make(tmp_path)
+    id = path.name
+    store.recover_interrupted(recover)
+    front = Front(store, None, "")
     file = path / "observations.jsonl"
-    kept = file.read_bytes().splitlines(keepends=True)
-    if lines == "gone":
+    lines = file.read_bytes().splitlines(keepends=True)
+    for at, line in enumerate(lines):
+        if fault == "not ended" and at < len(lines) - 1:
+            continue
+        file.write_bytes(b"".join([*lines[:at], *FAULTS[fault](line), *lines[at + 1:]]))
+        seen = []
+        for part in recorder_parts(front, id):
+            rows = told(lambda part=part: list(front.rows(id, OBSERVATIONS, part=part)))
+            kept = read_part(front.kept, id, part)
+            if isinstance(rows, tuple):
+                assert kept == rows
+                continue
+            if kept == (ValueError, NOT_ITS_LINES):
+                continue
+            found, damaged = kept
+            assert [one.row for one in found] == [
+                row for row in rows if accepted(OBSERVATIONS, row)]
+            assert damaged == len(rows) - len(found)
+            for one in found:
+                assert front.page(id, OBSERVATIONS, one.ord - 1, 1) == Page([one.row], one.ord, 0)
+            seen += [one.ord for one in found]
+        assert seen == sorted(set(seen))
+
+
+def rewritten(store, path, change):
+    """The stream and the part files of ``clean_full`` with the rows ``change`` makes of its."""
+    file = path / "observations.jsonl"
+    lines = [json.dumps(row).encode() + b"\n" for row in change(
+        [json.loads(line) for line in file.read_bytes().splitlines()])]
+    file.write_bytes(b"".join(lines))
+    session = store.load(path.name)
+    parts = []
+    for at, part in enumerate(session.parts):
+        data = b"".join(lines[at * 2:at * 2 + 2])
+        (path / part.filename).write_bytes(data)
+        parts.append(replace(part, bytes=len(data), sha256=sha256(data).hexdigest()))
+    store.save(replace(session, parts=tuple(parts)))
+
+
+def without_numbers(rows):
+    return [dict(row, seq=None) for row in rows]
+
+
+@pytest.mark.parametrize("change, damage, whole", [
+    (lambda rows: without_numbers([rows[0], rows[1], rows[1], rows[3]]),
+     lambda lines: [b"\xff\n", *lines], {}),
+    (lambda rows: [dict(row, heard_at=1.0) for row in without_numbers(rows)],
+     lambda lines: [b"\xff\n", *lines[:2], b"\xff\n", lines[3]], {}),
+    (list, lambda lines: [*lines[:2], b"\xff\n", lines[3]], {1: [1, 2]}),
+    (list, lambda lines: lines[:3], {1: [1, 2]}),
+    (list, lambda lines: None, {}),
+], ids=["a repeated row", "equal times", "damaged", "cut short", "no file"])
+def test_a_part_whose_lines_are_lost_has_no_numbers(tmp_path, store, change, damage, whole):
+    path = drives.clean_full(tmp_path)
+    rewritten(store, path, change)
+    file = path / "observations.jsonl"
+    left = damage(file.read_bytes().splitlines(keepends=True))
+    if left is None:
         file.unlink()
     else:
-        if lines == "cut short":
-            kept = kept[:3]
-        elif lines == "damaged behind a torn one":
-            kept[2:3] = [b"\xff\n"] * 2
-        else:
-            kept[3 if lines == "damaged second" else 2] = b"\xff\n"
-        file.write_bytes(b"".join(kept))
+        file.write_bytes(b"".join(left))
     front = Front(store, None, "")
-    read = front.kept(path.name, OBSERVATIONS, part=2)
-    assert ([(one.ord, one.record.seq) for one in read], read.damaged) == (
-        [(4, 3), (5, 4)] if lines == "damaged behind a torn one" else [(3, 3), (4, 4)], 0)
-    records = front.records(path.name, OBSERVATIONS, part=2)
-    assert ([one.seq for one in records], records.damaged) == ([3, 4], 0)
+    for part in (1, 2):
+        rows = list(front.rows(path.name, OBSERVATIONS, part=part))
+        records, damaged = read_part(front.records, path.name, part)
+        assert [one for one, _ in records] == [Observation.from_json(row) for row in rows]
+        assert (len(rows), damaged) == (2, 0)
+        if part in whole:
+            assert [one.ord for one in front.kept(path.name, OBSERVATIONS, part=part)] == (
+                whole[part])
+        else:
+            # Before the first row, so that no reader has half a part.
+            with pytest.raises(ValueError, match=f"^{NOT_ITS_LINES}$"):
+                front.kept(path.name, OBSERVATIONS, part=part)
+
+
+def test_a_torn_line_moves_the_numbers_behind_it(tmp_path, store):
+    path = drives.clean_full(tmp_path)
+    file = path / "observations.jsonl"
+    lines = file.read_bytes().splitlines(keepends=True)
+    file.write_bytes(b"".join([*lines[:2], b"\xff\n", *lines[2:]]))
+    read = Front(store, None, "").kept(path.name, OBSERVATIONS, part=2)
+    assert ([(one.ord, one.record.seq) for one in read], read.damaged) == ([(4, 3), (5, 4)], 0)
 
 
 def test_a_part_whose_rows_have_no_numbers_is_counted_to(tmp_path, store):
     path = drives.clean_full(tmp_path)
-    session = store.load(path.name)
-    parts = []
-    for name in ("observations.jsonl", *(part.filename for part in session.parts)):
-        rows = [json.loads(line) for line in (path / name).read_bytes().splitlines()]
-        data = b"".join(json.dumps(dict(row, seq=None)).encode() + b"\n" for row in rows)
-        (path / name).write_bytes(data)
-        parts.append((len(data), sha256(data).hexdigest()))
-    store.save(replace(session, parts=tuple(
-        replace(part, bytes=size, sha256=digest)
-        for part, (size, digest) in zip(session.parts, parts[1:]))))
+    rewritten(store, path, without_numbers)
     front = Front(store, None, "")
     assert [[one.ord for one in front.kept(path.name, OBSERVATIONS, part=part)]
             for part in (1, 2)] == [[1, 2], [3, 4]]

@@ -8,18 +8,17 @@ from __future__ import annotations
 import enum
 import json
 import logging
-from collections import defaultdict, deque
 from collections.abc import Callable, Hashable, Iterator
 from dataclasses import astuple, dataclass, replace
 from functools import partial
 from io import BytesIO
-from itertools import dropwhile, islice, pairwise
+from itertools import dropwhile, islice
 from types import SimpleNamespace
 
 from src.core import install
 from src.core.field import survey_area, survey_rows
 from src.core.field.codec import Page, Record, integer
-from src.core.field.drive import DrivePart, DriveSession
+from src.core.field.drive import DriveSession
 from src.core.field.lines import Line
 from src.core.field.source import FileKind
 from src.core.field.streams import OBSERVATIONS, Row, Stream, Table
@@ -33,6 +32,7 @@ from .store import SessionStore, _child, _decode_line, _session_id
 log = logging.getLogger(__name__)
 
 _PAGE = 4096
+_NOT_ITS_LINES = "The drive's main file no longer holds all of this part's rows."
 
 Lines = Iterator[tuple[int, Row | None]]
 
@@ -111,48 +111,6 @@ class Records[R: Record](Iterator[R]):
 def _refuse_unread(source: Stream | Table) -> None:
     if source.record is None:
         raise ValueError(f"{source.name} has no record to read its rows as")
-
-
-def _given(row: Row) -> tuple[int | None, float | None]:
-    """The number a recorder gave the row, or else when it was heard."""
-    number, heard = row.get("seq"), row.get("heard_at")
-    if type(number) is int and number > 0:
-        return number, None
-    return None, heard if type(heard) in (int, float) else None
-
-
-def _places(rows: list[Row], start: int, lines: Lines) -> list[int]:
-    """The numbers of the lines that hold a part's rows. By the parts before it, the first row is
-    number ``start``."""
-    waiting = defaultdict(deque)
-    for at, row in enumerate(rows):
-        waiting[_given(row)].append(at)
-    found = {}
-    last = -1
-    for number, row in lines:
-        if len(found) == len(rows):
-            break
-        if row is None:
-            continue
-        given = _given(row)
-        same = waiting.get(given)
-        while same and same[0] <= last:
-            same.popleft()
-        # A row without a number may repeat one of an earlier part, so it is not looked for there.
-        if same and (given[0] or start + same[0] <= number) and rows[same[0]] == row:
-            last = same.popleft()
-            found[last] = number
-    # A row whose own line was damaged has the place its neighbours leave for it.
-    first = rows and _given(rows[0])[0] or start
-    moved = next((number - at for at, number in found.items()), first)
-    places = []
-    for at in range(len(rows)):
-        moved = found.get(at, at + moved) - at
-        places.append(at + moved)
-    if any(one >= other for one, other in pairwise([0, *places])):
-        # Lines are gone and left no place, and a reader that goes on from a number needs one.
-        return list(range(first, first + len(rows)))
-    return places
 
 
 def _joined(one: Area, other: Area, limit: int) -> Area:
@@ -332,8 +290,8 @@ class Front:
 
     def _folder_part(self, id: str, source: Stream | Table, part: int, *,
                      numbered: bool) -> Lines:
-        """The lines of one part. A recorder's part has a file of its own without the numbers of
-        the stream, so ``numbered`` finds each row there again."""
+        """The lines of one part. A recorder's part has a file of its own, whole where the main file
+        may be damaged. Its rows are ``numbered`` only while the main file holds the same ones."""
         integer(part)
         session = self.folders.load(id)
         found = next((one for one in session.parts if one.index == part), None)
@@ -346,24 +304,24 @@ class Front:
         if found is None or not source.selects:
             return iter(())
         if found.kind == FileKind.WIGLE:
-            return self._wigle_lines(session, part)
+            return self._lines_of(session, part)
         rows = self.folders.part_rows(id, found)
-        return self._numbered(session, found, rows) if numbered else enumerate(rows, 1)
+        if not numbered:
+            return enumerate(rows, 1)
+        lines = list(self._lines_of(session, part))
+        if [row for _, row in lines] != rows:
+            raise ValueError(_NOT_ITS_LINES)
+        return iter(lines)
 
-    def _numbered(self, session: DriveSession, part: DrivePart, rows: list[Row]) -> Lines:
-        start = 1 + sum(one.rows for one in session.parts if one.index < part.index)
-        return zip(_places(rows, start, self._folder_lines(session.id, OBSERVATIONS, 0, None)),
-                   rows)
-
-    def _wigle_lines(self, session: DriveSession, part: int) -> Lines:
-        """An imported file has no rows of its own. The import says which of the drive's are."""
+    def _lines_of(self, session: DriveSession, part: int) -> Lines:
+        """The lines of the main file whose rows an import would give to the part."""
         try:
             select = part_of(read_folder(self.folders.session_dir(session.id)), manifest=session)
         except FolderUnreadable as error:
             raise OSError(error.reason) from error
         for number, row in self._folder_lines(session.id, OBSERVATIONS, 0, None):
             line = Line(number, None, b"") if row is None else Line(number, json.dumps(row))
-            if select(line) == part:
+            if select(line) == part and row is not None:
                 yield number, row
 
     def area(self, box: Bounds, *, layers: frozenset[str] | None = None,
