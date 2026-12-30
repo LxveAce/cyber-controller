@@ -201,7 +201,7 @@ def snapshot_files(front: Front, id: str, fmt: str, *,
     if table is None:
         raise ValueError("unknown snapshot format")
     stem = "quartermaster_" + id
-    kept = front.kept(id, table, limit=20_000)
+    kept = front.kept(id, table)
     rows = list(kept)
     damaged = kept.damaged
 

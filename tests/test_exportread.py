@@ -1,3 +1,4 @@
+import gzip
 import json
 from dataclasses import replace
 from unittest.mock import patch
@@ -16,6 +17,7 @@ from src.ui.web.workspace.handlers import wire_comparison
 from tests import drive_folders as drives
 from tests.test_check_homes import STAGED, paired
 from tests.test_drive_report import saved, sighting
+from tests.test_drive_snapshot_rows import LimitedDate
 from tests.test_folder_checks import importer, protect, protection
 from tests.test_folder_import import wigle
 
@@ -100,6 +102,37 @@ def test_snapshot_members_and_unread_counts(tmp_path, importer, table, fmt):
                                   for ext in ("csv", "json.gz")}
             assert all(isinstance(content, bytes) and content for content in files.values())
         assert export_check.check(pair).differences == ()
+
+
+def test_imported_aircraft_download_keeps_rows_past_the_recorder_limit(tmp_path):
+    front = Front(SessionStore(tmp_path), None, "")
+    key = saved(front.folders)
+    plane = dict(callsign="", category="", first_seen=10, last_seen=10, messages=1,
+                 position_valid=False, source="import")
+    rows = [dict(plane, icao=f"{i:06X}") for i in range(20_001)]
+    front.folders.write_snapshot(key, AIRCRAFT.name, rows)
+
+    files, damaged = exports.snapshot_files(front, key, "aircraft")
+    stem = f"quartermaster_{key}.aircraft"
+    assert damaged == 0
+    assert len(files[stem + ".csv"].splitlines()) - 1 == len(rows)
+    snapshot = json.loads(gzip.decompress(files[stem + ".json.gz"]))
+    assert len(snapshot["aircraft"]) == len(rows)
+
+
+@pytest.mark.parametrize("table, fmt, module", [
+    (AIRCRAFT, "aircraft", "aircraft"), (MESH_NODES, "mesh", "lora"),
+])
+def test_snapshot_counts_a_date_the_system_cannot_write(tmp_path, monkeypatch, table, fmt, module):
+    path = drives.clean_full(tmp_path)
+    front = Front(SessionStore(tmp_path), None, "")
+    monkeypatch.setattr(f"src.core.{module}.files.datetime", LimitedDate)
+    good = json.loads((path / f"{table.name}.jsonl").read_bytes())
+    bad = dict(good, last_seen=170000000000)
+    with patch("time.time", return_value=1700000500):
+        expected, _ = exports.snapshot_files(front, path.name, fmt)
+        front.folders.write_snapshot(path.name, table.name, [bad, good])
+        assert exports.snapshot_files(front, path.name, fmt) == (expected, 1)
 
 
 def test_empty_snapshot_and_all_bad_snapshot_are_distinct(tmp_path):
