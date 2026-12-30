@@ -441,11 +441,12 @@ def _hold(request: Request, backend: str, engine: FlashEngine) -> Iterator[Held 
     port = named if by_port else flash_backends.held_as(backend)
     with ExitStack() as at_the_end:
         try:
-            if named and not by_port:
-                # Reserved and not held as work: a stop has to reach the work that has the tool.
-                at_the_end.callback(_reserved(named, engine).close)
             at_the_end.enter_context(engine._port_guard(
                 port, kind, request.work_id, target.same_board if named else None))
+            if named and not by_port:
+                # Reserved and not held as work: a stop has to reach the work that has the tool.
+                # It goes with that work, which outlasts this block where a tool was not seen gone.
+                engine._here.work.ownership.callback(_reserved(named, engine).close)
         except engine.Busy as taken:
             words = str(taken) or (
                 f"Port {port} is busy with another flash, backup or erase." if by_port

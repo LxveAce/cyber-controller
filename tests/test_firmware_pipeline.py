@@ -8,7 +8,7 @@ import os
 import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -115,13 +115,16 @@ class Engine:
         self.left = ""
         self.same_board = lambda: True
         self._arbiter = PortArbiter()
+        self._here = SimpleNamespace(work=None)
 
     @contextmanager
     def _port_guard(self, port, kind="", work_id="", same_board=None):
         self.log.append(("hold", port, kind, work_id))
         if self.taken is not None:
             raise self.Busy(self.taken)
-        with tool_process.for_work(self.stop, [], check=lambda: self.same_board()):
+        with (ExitStack() as ownership,
+              tool_process.for_work(self.stop, [], check=lambda: self.same_board())):
+            self._here.work = SimpleNamespace(ownership=ownership)
             try:
                 yield
             finally:
@@ -631,6 +634,34 @@ def test_a_port_that_was_named_to_such_a_tool_is_kept_from_other_work(bench):
             pytest.fail("the port was given twice")
 
     one_through_a_tool_that_finds_its_board(bench, "freed", OnPort(PORT), other)
+
+
+@pytest.mark.parametrize("ending", ["ends", "raises"])
+def test_a_named_port_is_kept_while_such_a_tool_was_not_seen_gone(bench, ending):
+    engine, gone = FlashEngine(arbiter=PortArbiter()), []
+    bench.record = replace(bench.record, name="dfu", port="freed", reads_board=frozenset())
+    bench.write = tool("-D", File("app"))
+
+    def does(argv):
+        tool_process._work.held.append(SimpleNamespace(
+            gone=lambda: bool(gone), close=lambda: None))
+        return 0
+
+    bench.does = does
+    if ending == "ends":
+        bench.run(engine=engine)
+    else:
+        bench.patch.setattr(pipeline, "_conclude", lambda *args, **given: 1 / 0)
+        with pytest.raises(ZeroDivisionError):
+            bench.run(engine=engine)
+
+    assert engine._arbiter.is_reserved(PORT)
+    with pytest.raises(engine.Busy), engine._port_guard(PORT, "flash", "w2"):
+        pytest.fail("the port was given while the tool may still write")
+
+    gone.append(True)
+    assert not engine.active_ports() and not engine._arbiter.is_reserved(PORT)
+    assert not engine.close_work()
 
 
 def test_such_a_tool_waits_for_other_work_on_the_port_that_was_named(bench):
