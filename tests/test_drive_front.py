@@ -2,6 +2,7 @@ import json
 import sqlite3
 from contextlib import closing
 from dataclasses import replace
+from hashlib import sha256
 from importlib import import_module
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -356,13 +357,121 @@ def test_a_recorder_part_keeps_the_numbers_of_its_rows(tmp_path, both):
         assert list(front.kept(id, TRACK, part=1)) == []
 
 
-def test_a_part_whose_lines_are_damaged_still_reads_from_its_own_file(tmp_path, store):
-    id = drives.damaged_middle(tmp_path).name
+@pytest.mark.parametrize("make", [*STOPPED, *CRASHED, wigle])
+def test_the_records_of_a_part_are_those_of_its_kept_rows(tmp_path, store, both, make):
+    id = make(tmp_path).name
+    store.recover_interrupted(recover)
+    for front in in_each_home(both, id):
+        for part in front.session(id).parts:
+            def read(ask, part=part.index):
+                found = ask(id, OBSERVATIONS, part=part)
+                return [getattr(one, "record", one) for one in found], found.damaged
+
+            assert told(lambda: read(front.records)) == told(lambda: read(front.kept))
+
+
+@pytest.mark.parametrize("lines", [
+    "damaged second", "damaged first", "damaged behind a torn one", "cut short", "gone"])
+def test_a_part_keeps_its_rows_and_numbers_where_the_stream_lost_them(tmp_path, store, lines):
+    path = drives.clean_full(tmp_path)
+    file = path / "observations.jsonl"
+    kept = file.read_bytes().splitlines(keepends=True)
+    if lines == "gone":
+        file.unlink()
+    else:
+        if lines == "cut short":
+            kept = kept[:3]
+        elif lines == "damaged behind a torn one":
+            kept[2:3] = [b"\xff\n"] * 2
+        else:
+            kept[3 if lines == "damaged second" else 2] = b"\xff\n"
+        file.write_bytes(b"".join(kept))
     front = Front(store, None, "")
-    records = front.records(id, OBSERVATIONS, part=1)
-    assert ([one.seq for one in records], records.damaged) == ([1, 2], 0)
-    with pytest.raises(ValueError, match="Incomplete drive part"):
-        list(front.kept(id, OBSERVATIONS, part=1))
+    read = front.kept(path.name, OBSERVATIONS, part=2)
+    assert ([(one.ord, one.record.seq) for one in read], read.damaged) == (
+        [(4, 3), (5, 4)] if lines == "damaged behind a torn one" else [(3, 3), (4, 4)], 0)
+    records = front.records(path.name, OBSERVATIONS, part=2)
+    assert ([one.seq for one in records], records.damaged) == ([3, 4], 0)
+
+
+def test_a_part_whose_rows_have_no_numbers_is_counted_to(tmp_path, store):
+    path = drives.clean_full(tmp_path)
+    session = store.load(path.name)
+    parts = []
+    for name in ("observations.jsonl", *(part.filename for part in session.parts)):
+        rows = [json.loads(line) for line in (path / name).read_bytes().splitlines()]
+        data = b"".join(json.dumps(dict(row, seq=None)).encode() + b"\n" for row in rows)
+        (path / name).write_bytes(data)
+        parts.append((len(data), sha256(data).hexdigest()))
+    store.save(replace(session, parts=tuple(
+        replace(part, bytes=size, sha256=digest)
+        for part, (size, digest) in zip(session.parts, parts[1:]))))
+    front = Front(store, None, "")
+    assert [[one.ord for one in front.kept(path.name, OBSERVATIONS, part=part)]
+            for part in (1, 2)] == [[1, 2], [3, 4]]
+
+
+@pytest.mark.parametrize("count, places", [(2, []), (6, [5, 6])])
+def test_a_recorder_row_is_in_no_wigle_part(tmp_path, store, both, count, places):
+    id = drives.clean_full(tmp_path).name
+    store.append(id, "observations", [imported(), imported(2)])
+    session = store.load(id)
+    store.save(replace(session, parts=(*session.parts, DrivePart(
+        3, "3.csv", FileKind.WIGLE, count, 0, None, "complete", 1200))))
+    for front in in_each_home(both, id):
+        assert [one.ord for one in front.kept(id, OBSERVATIONS, part=3)] == places
+        assert len(list(front.rows(id, OBSERVATIONS, part=3))) == len(places)
+        assert [one.ord for one in front.kept(id, OBSERVATIONS, part=2)] == [3, 4]
+    assert both.home(id) is Home.DATABASE
+
+
+def same_cursors(front, id, entry):
+    for size in (1, 2, 7):
+        after = 0
+        while True:
+            page = front.page(id, entry, after, size)
+            read = front.kept(id, entry, after)
+            list(read)
+            assert read.next_cursor == front.page(id, entry, after).next_cursor
+            if page.next_cursor == after:
+                break
+            read = front.kept(id, entry, after, page.next_cursor - after)
+            assert [one.row for one in read] == page.rows
+            assert (read.next_cursor, read.damaged) == (page.next_cursor, page.dropped)
+            after = page.next_cursor
+
+
+@pytest.mark.parametrize("held", [1, 2, 3])
+def test_held_rows_leave_the_cursor_where_a_page_does(tmp_path, both, held):
+    id = drives._record(tmp_path, parts=3).name
+    move(both, id)
+    with closing(sqlite3.connect(tmp_path / "survey" / "survey.db")) as database, database:
+        database.execute("UPDATE part SET held = 1 WHERE idx = ?", (held,))
+    same_cursors(both, id, OBSERVATIONS)
+
+
+@pytest.mark.parametrize("dropped", [1, 2, 3])
+def test_a_dropped_table_row_leaves_the_cursor_where_a_page_does(tmp_path, store, both, dropped):
+    id = drives.clean_full(tmp_path).name
+    good, = store.read(id, "aircraft", 0, 5).rows
+    store.write_snapshot(id, "aircraft", [dict(good, icao=f"ABC12{n}") for n in (1, 2, 3)])
+    move(both, id)
+    with closing(sqlite3.connect(tmp_path / "survey" / "survey.db")) as database, database:
+        database.execute("DELETE FROM state WHERE pos = ? AND body IS NOT NULL AND stream ="
+                         " (SELECT n FROM stream WHERE name = 'aircraft')", (dropped,))
+    assert len(list(both.rows(id, AIRCRAFT))) == 2
+    same_cursors(both, id, AIRCRAFT)
+
+
+def test_a_row_saved_during_the_last_read_is_not_passed_over(tmp_path, both):
+    id = drives.clean_full(tmp_path).name
+    move(both, id)
+    read = both.kept(id, TRACK)
+    seen = [next(read) for _ in range(len(list(both.rows(id, TRACK))))]
+    both.database.append(id, TRACK, [seen[-1].record])
+    assert list(read) == []
+    assert read.next_cursor == seen[-1].ord
+    assert [one.ord for one in both.kept(id, TRACK, read.next_cursor)] == [seen[-1].ord + 1]
 
 
 def test_a_window_does_not_end_early_at_rows_that_are_held(tmp_path, both):

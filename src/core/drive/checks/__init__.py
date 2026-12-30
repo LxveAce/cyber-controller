@@ -4,7 +4,7 @@ from itertools import islice
 
 from src.core.drive import legacy_folder as old
 from src.core.drive.front import Front
-from src.core.drive.store import Snapshot
+from src.core.drive.store import SessionStore, Snapshot
 from src.core.field.codec import Page
 from src.core.field.drive import DriveSession
 from src.core.field.lines import Line
@@ -112,6 +112,10 @@ class _Projected(_NoFolders):
             text = (line.raw if line.text is None else line.text.encode()).upper()
             if any(needle.upper() in text for needle in needles):
                 yield line.ord - 1, None if line.text is None else json.loads(line.text)
+
+    def read_file(self, id, group, name):
+        self.session_dir(id)
+        return SessionStore._saved_file(self, self._session, group, name).read_bytes()
 
     def part_rows(self, id, part):
         self.session_dir(id)

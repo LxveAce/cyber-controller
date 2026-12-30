@@ -5,7 +5,7 @@ import pytest
 
 from src.core.drive.checks import homes, untouched
 from src.core.drive.checks import pages as page_check
-from src.core.drive.front import Home
+from src.core.drive.front import FilesNotHere, Home
 from src.core.drive.store import SessionStore
 from src.core.field import streams
 from src.core.field.streams import OBSERVATIONS, TRACK
@@ -121,3 +121,27 @@ def test_the_folder_home_can_find_one_device(tmp_path, importer):
     found = list(folder.folders.lines_with(path.name, "observations", (address.lower().encode(),)))
     assert found == [(1, rows[1])]
     assert json.dumps(rows[1]).count(address) == 1
+
+
+@pytest.mark.parametrize("make", [drives.clean_full, drives.damaged_middle])
+def test_the_folder_home_opens_the_files_the_store_does(tmp_path, importer, make):
+    path = make(tmp_path)
+    store = importer.store
+    source = store.add_original(path.name, "upload.csv", b"one\n")
+    (path / "originals" / "unlisted.csv").write_bytes(b"two\n")
+    store.save(replace(store.load(path.name), files=(source,)))
+    folder, copy = homes(paired(importer, path))
+    for group, name in (("originals", "upload.csv"), ("parts", "part-00001.jsonl")):
+        assert folder.read_file(path.name, group, name) == store.read_file(path.name, group, name)
+        with pytest.raises(FilesNotHere):
+            copy.read_file(path.name, group, name)
+    for group, name in (("originals", "unlisted.csv"), ("exports", "upload.csv")):
+        with pytest.raises(FileNotFoundError, match="^unknown session file$"):
+            folder.read_file(path.name, group, name)
+
+
+def test_a_part_is_numbered_from_the_journal_too(tmp_path, importer):
+    path = drives.crash_after_journal(tmp_path)
+    for front in homes(paired(importer, path)):
+        assert [[one.ord for one in front.kept(path.name, OBSERVATIONS, part=part)]
+                for part in (1, 2)] == [[1, 2], [3]]

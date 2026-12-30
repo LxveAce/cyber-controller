@@ -6,9 +6,11 @@ A drive is in the survey database once it has moved there, and in its own folder
 from __future__ import annotations
 
 import enum
+import json
 import logging
-from collections.abc import Hashable, Iterator
+from collections.abc import Callable, Hashable, Iterator
 from dataclasses import astuple, dataclass, replace
+from functools import partial
 from io import BytesIO
 from itertools import dropwhile, islice
 from types import SimpleNamespace
@@ -16,20 +18,20 @@ from types import SimpleNamespace
 from src.core import install
 from src.core.field import survey_area, survey_rows
 from src.core.field.codec import Page, Record, integer
-from src.core.field.drive import DriveSession
-from src.core.field.observation import Observation
+from src.core.field.drive import DrivePart, DriveSession
+from src.core.field.lines import Line
 from src.core.field.source import FileKind
 from src.core.field.streams import OBSERVATIONS, Row, Stream, Table
 from src.core.field.survey_area import Area, Bounds, Point
 from src.core.field.surveydb import Survey, SurveyUnavailable, open_survey
 from src.core.geo import layers as folder_map
 
+from .legacy_folder import FolderUnreadable, part_of, read_folder
 from .store import SessionStore, _child, _decode_line, _session_id
 
 log = logging.getLogger(__name__)
 
 _PAGE = 4096
-_INCOMPLETE = "Incomplete drive part."
 
 Lines = Iterator[tuple[int, Row | None]]
 
@@ -56,21 +58,26 @@ class Read[R: Record](Iterator[Kept[R]]):
     """The accepted rows among the lines. ``damaged`` counts the other lines passed so far, and
     ``next_cursor`` is the number to read on from."""
 
-    def __init__(self, source: Stream | Table, lines: Lines, after: int, last: int | None):
+    def __init__(self, source: Stream | Table, lines: Lines, after: int, last: int | None,
+                 end: Callable[[int], int] | None = None):
         self.damaged = 0
         self.next_cursor = after
         self._source = source
         self._lines = lines
         self._last = last
+        self._end = end or (lambda at: at)
 
     def __next__(self) -> Kept[R]:
         while self.next_cursor != self._last:
-            number, row = next(self._lines)
+            line = next(self._lines, None)
+            number, row = line or (self._end(self.next_cursor), None)
             if self._last is not None and number > self._last:
                 # Held rows leave a gap, and what lies behind it is for the next window.
                 self.next_cursor = self._last
                 break
             self.next_cursor = number
+            if line is None:
+                break
             if row is not None and (record := self._record(row)) is not None:
                 return Kept(number, row, record)
             self.damaged += 1
@@ -103,6 +110,12 @@ class Records[R: Record](Iterator[R]):
 def _refuse_unread(source: Stream | Table) -> None:
     if source.record is None:
         raise ValueError(f"{source.name} has no record to read its rows as")
+
+
+def _number_in(row: Row, at: int) -> int:
+    """The number a recorder gave the row, or ``at`` for a row without one."""
+    number = row.get("seq")
+    return number if type(number) is int else at
 
 
 def _joined(one: Area, other: Area, limit: int) -> Area:
@@ -204,14 +217,16 @@ class Front:
         integer(after)
         if limit is not None:
             integer(limit, 1)
+        end = None
         if self.home(id) is Home.DATABASE:
             lines = self._database_lines(id, source, after, limit, part)
+            end = partial(self._database_end, id, source)
         elif part is None:
             lines = self._folder_lines(id, source, after, limit)
         else:
             lines = self._folder_part(id, source, part, numbered=True)
         if part is None:
-            return Read(source, lines, after, None if limit is None else after + limit)
+            return Read(source, lines, after, None if limit is None else after + limit, end)
         behind = (line for line in lines if line[0] > after)
         return Read(source, islice(behind, limit), after, None)
 
@@ -238,6 +253,12 @@ class Front:
                 return enumerate(page.rows, after + 1)
         return ((line.ord, None if line.text is None else survey_rows.object_of(line.text))
                 for line in self.database.lines(id, source, part=part) if line.ord > after)
+
+    def _database_end(self, id: str, source: Stream | Table, at: int) -> int:
+        """The last number given, which may be that of a row that is held. A row saved since the
+        lines were read is left for the next question."""
+        page = self.database.page(id, source, at, 1)
+        return at if page.rows or page.dropped else page.next_cursor
 
     def _folder_pages(self, id: str, name: str, cursor: int,
                       size: int) -> Iterator[tuple[int, Page]]:
@@ -290,29 +311,34 @@ class Front:
         if found.kind == FileKind.WIGLE:
             return self._wigle_lines(session, part)
         rows = self.folders.part_rows(id, found)
-        return self._numbered(id, rows) if numbered else enumerate(rows, 1)
+        return self._numbered(session, found, rows) if numbered else enumerate(rows, 1)
 
-    def _numbered(self, id: str, rows: list[Row]) -> Lines:
-        lines = self._folder_lines(id, OBSERVATIONS, 0, None)
-        for row in rows:
-            number = next((number for number, stored in lines if stored == row), None)
-            if number is None:
-                raise ValueError(_INCOMPLETE)
-            yield number, row
+    def _numbered(self, session: DriveSession, part: DrivePart, rows: list[Row]) -> Lines:
+        start = 1 + sum(one.rows for one in session.parts if one.index < part.index)
+        wanted = [(_number_in(row, at), row) for at, row in enumerate(rows, start)]
+        missing = dict(wanted)
+        found = {}
+        for at, row in self._folder_lines(session.id, OBSERVATIONS, 0, None):
+            if not missing:
+                break
+            if row is not None and missing.get(number := _number_in(row, at)) == row:
+                del missing[number]
+                found[number] = at
+        # A torn line moves the lines behind it. A row whose own line was damaged since has the
+        # place its neighbours leave for it.
+        moved = next((at - number for number, at in found.items()), 0)
+        for number, row in wanted:
+            moved = found.get(number, number + moved) - number
+            yield number + moved, row
 
     def _wigle_lines(self, session: DriveSession, part: int) -> Lines:
-        """An imported file has no rows of its own. Its placed rows follow those of the files
-        listed before it, and a row that cannot be read is in none."""
-        owners = (one.index for one in session.parts if one.kind == FileKind.WIGLE
-                  for _ in range(one.rows))
+        """An imported file has no rows of its own. The import says which of the drive's are."""
+        try:
+            select = part_of(read_folder(self.folders.session_dir(session.id)), manifest=session)
+        except FolderUnreadable as error:
+            raise OSError(error.reason) from error
         for number, row in self._folder_lines(session.id, OBSERVATIONS, 0, None):
-            try:
-                seen = Observation.from_json(row) if row is not None else None
-            except ValueError:
-                continue
-            if seen is None or seen.lat is None or seen.rssi is None:
-                continue
-            if next(owners, None) == part:
+            if select(Line(number, None if row is None else json.dumps(row))) == part:
                 yield number, row
 
     def area(self, box: Bounds, *, layers: frozenset[str] | None = None,
