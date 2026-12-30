@@ -97,8 +97,8 @@ ALLOWED = [
      'untouched", path)',
      OWN_FILE),
     ('src/security/win_acl.py',
-     'log.warning("win_acl: %s is left on its inherited ACL, which other local accounts may " '
-     '"be able to read: %s %s", path, reason, detail)',
+     'log.warning("win_acl: could not confirm owner-only permissions for %s. " '
+     '"Other local accounts may still have access. %s %s", path, reason, detail)',
      OWN_FILE),
     ('src/ui/web/app.py',
      'log.error( "Refusing to bind the web remote to %s (non-local). The web UI controls '

@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+import subprocess
 import tempfile
 from types import SimpleNamespace
 
@@ -18,7 +19,6 @@ from src.core.cross_comm import EventBus, TargetPool
 from src.core.target_ingest import TargetIngestor
 from src.models.capture import CaptureRecord
 from src.protocols.base import ParsedEvent
-from src.security import win_acl
 
 
 def _capture(n: int, **fields) -> CaptureRecord:
@@ -565,18 +565,15 @@ def test_the_list_is_the_person_s_from_its_first_byte(tmp_path, monkeypatch, dat
 
 
 def test_a_save_starts_no_program(tmp_path, monkeypatch):
-    started: list = []
-    monkeypatch.setattr(win_acl, "sys", SimpleNamespace(platform="win32"))
-    monkeypatch.setattr(win_acl, "_current_user_sid", lambda: "S-1-5-21-1-2-3-1001")
-    monkeypatch.setattr(win_acl.subprocess, "run", lambda argv, **_kwargs: (
-        started.append(argv), SimpleNamespace(returncode=0, stderr=""))[1])
+    def unexpected(*args, **kwargs):
+        pytest.fail("saving a capture started a program")
+
     store = CaptureStore(persist_path=str(tmp_path / "captures.json"))
-    at_the_start = len(started)
+    monkeypatch.setattr(subprocess, "Popen", unexpected)
 
     for _ in range(100):
         store.add(_capture(1))
 
-    assert len(started) == at_the_start
     assert store.get(_capture(1).key).times_seen == 100
 
 

@@ -7,7 +7,7 @@ accounts. A local user who can read the secret key can forge authenticated sessi
 web remote, so on the Windows-primary deployment this is the ACL that actually matters.
 
 This module replaces the inherited and explicit ACL entries with an owner-only one.
-Directories get ``(OI)(CI)`` so files created inside inherit the restrictive ACL.
+Directories pass the new permissions to existing and new children that inherit from them.
 A failure does not stop the write: a drive with no ACLs must keep working. :func:`owner_only`
 returns a :class:`Protection` that says what happened, and every path it could not protect is kept
 in a list that :func:`unprotected` gives, with the reason, until a later attempt succeeds.
@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import logging
 import os
-import subprocess
 import sys
 import threading
 from dataclasses import dataclass
@@ -25,11 +24,9 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
-# Well-known, locale-independent SID for the LocalSystem account ("SYSTEM" / "SYSTÈME" / …).
-_SYSTEM_SID = "*S-1-5-18"
-_ICACLS_TIMEOUT = 15
-# Avoid a console flash when launched from a GUI build.
-_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+_SE_FILE_OBJECT = 1
+_DACL_SECURITY_INFORMATION = 0x4
+_PROTECTED_DACL_SECURITY_INFORMATION = 0x80000000
 
 _unprotected: dict[str, str] = {}
 _unprotected_lock = threading.Lock()
@@ -120,13 +117,7 @@ def _token_user_sid_ctypes() -> str | None:
 
 
 def _current_user_sid() -> str | None:
-    """The current process token's user SID (e.g. ``S-1-5-21-…``), locale- and env-independent.
-
-    icacls is granted this SID (as ``*<sid>``) rather than a :func:`getpass.getuser` name, which is
-    read from the ``USER``/``LOGNAME``/``USERNAME`` env vars and is therefore spoofable under Git
-    Bash/MSYS — a spoofed name could hand the file to another account or, if unresolvable, make
-    icacls fail and leave the secret on its readable inherited ACL. Mirrors how SYSTEM is already
-    granted by well-known SID."""
+    """Read the account SID from the process token, independent of the environment and locale."""
     try:
         import win32api
         import win32security
@@ -161,6 +152,7 @@ def _icacls_program() -> str:
 
 
 def _run_icacls(path: Path, grant_spec: str) -> bool:
+    """Apply the grants in one Windows call so children can match the folder's old grants."""
     try:
         owner_sid = _token_user_sid_ctypes()
     except OSError as exc:
@@ -177,9 +169,16 @@ def _run_icacls(path: Path, grant_spec: str) -> bool:
         convert.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p),
                             ctypes.POINTER(wintypes.DWORD)]
         convert.restype = wintypes.BOOL
-        set_security = advapi32.SetFileSecurityW
-        set_security.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, ctypes.c_void_p]
-        set_security.restype = wintypes.BOOL
+        get_dacl = advapi32.GetSecurityDescriptorDacl
+        get_dacl.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.BOOL),
+                             ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.BOOL)]
+        get_dacl.restype = wintypes.BOOL
+        set_security = advapi32.SetNamedSecurityInfoW
+        set_security.argtypes = [
+            wintypes.LPWSTR, ctypes.c_int, wintypes.DWORD,
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+        ]
+        set_security.restype = wintypes.DWORD
         kernel32.LocalFree.argtypes = [ctypes.c_void_p]
         kernel32.LocalFree.restype = ctypes.c_void_p
 
@@ -189,31 +188,22 @@ def _run_icacls(path: Path, grant_spec: str) -> bool:
         if not convert(sddl, 1, ctypes.byref(descriptor), None):
             raise ctypes.WinError(ctypes.get_last_error())
         try:
-            if not set_security(str(path), 0x80000004, descriptor):
+            present, defaulted = wintypes.BOOL(), wintypes.BOOL()
+            dacl = ctypes.c_void_p()
+            if not get_dacl(descriptor, ctypes.byref(present), ctypes.byref(dacl),
+                            ctypes.byref(defaulted)):
                 raise ctypes.WinError(ctypes.get_last_error())
+            # A null DACL would give everyone full control.
+            if not present or not dacl:
+                raise OSError("missing access list")
+            info = _DACL_SECURITY_INFORMATION | _PROTECTED_DACL_SECURITY_INFORMATION
+            error = set_security(str(path), _SE_FILE_OBJECT, info, None, None, dacl, None)
+            if error:
+                raise ctypes.WinError(error)
         finally:
             kernel32.LocalFree(descriptor)
     except OSError as exc:
         raise AclNotApplied("the explicit ACL could not be replaced", exc) from exc
-
-    # SetFileSecurityW does not propagate a folder's ACL. Run icacls last so existing
-    # files inherit the replacement grants without the old ones.
-    cmd = [
-        _icacls_program(), str(path),
-        "/inheritance:r",
-        "/grant:r", f"*{owner_sid}:{grant_spec}",
-        "/grant:r", f"{_SYSTEM_SID}:{grant_spec}",
-    ]
-    try:
-        proc = subprocess.run(
-            cmd, capture_output=True, text=True,
-            timeout=_ICACLS_TIMEOUT, creationflags=_NO_WINDOW,
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise AclNotApplied("icacls could not be run", exc) from exc
-    if proc.returncode != 0:
-        raise AclNotApplied("icacls refused to change the permissions",
-                            f"exit {proc.returncode}: {(proc.stderr or '').strip()}")
     return True
 
 
@@ -244,8 +234,8 @@ def owner_only(path: str | Path, *, is_dir: bool = False) -> Protection:
         else:
             _unprotected[key] = reason
     if not applied:
-        log.warning("win_acl: %s is left on its inherited ACL, which other local accounts may "
-                    "be able to read: %s %s", path, reason, detail)
+        log.warning("win_acl: could not confirm owner-only permissions for %s. "
+                    "Other local accounts may still have access. %s %s", path, reason, detail)
         return Protection(key, applied=False, failed=True, reason=reason)
     return Protection(key, applied=True, failed=False)
 
