@@ -7,6 +7,7 @@ from __future__ import annotations
 import pytest
 
 from src.protocols.base import ParsedEvent
+from src.protocols.events import LineKind, TextLine
 from src.protocols.lxvenode import LxveNodeProtocol
 
 
@@ -195,8 +196,13 @@ def test_hostile_long_digit_run_does_not_raise(proto):
     # A 4301-digit version exceeds Python's integer conversion limit. The target parser should
     # receive the line unchanged.
     line = "LXVENODE/" + ("9" * 4301) + " node role=base"
+    assert proto.parse_line(line) == TextLine(kind=LineKind.INFO, text=line)
+
+    fake = _FakeTarget()
+    proto.set_target_protocol(fake)
     ev = proto.parse_line(line)
-    assert ev is None or isinstance(ev, ParsedEvent)
+    assert ev.event_type == "fake_event"
+    assert fake.seen == [line]
 
 
 def test_blank_line_is_none(proto):
