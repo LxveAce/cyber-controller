@@ -314,9 +314,10 @@ def test_one_window_prunes_once(monkeypatch):
     prune = Mock(wraps=tracker.prune)
     monkeypatch.setattr(tracker, "prune", prune)
     ble = typed("ble_found", {"mac": ADDRESS})
+    tracker.take(ble, _heard(86430))
     for seq in range(500):
-        tracker.take(ble, _heard(seq // 2, seq + 1))
-    prune.assert_called_once_with(0)
+        tracker.take(ble, _heard(seq // 2, seq + 2))
+    assert [call.args for call in prune.call_args_list] == [(86430,), (0,)]
 
 
 def test_add_ignore_holds_tracker_lock_during_removal(monkeypatch):
@@ -330,7 +331,14 @@ def test_add_ignore_holds_tracker_lock_during_removal(monkeypatch):
             assert lock.locked()
             super().add(device)
 
+    class TrackedDict(dict):
+        def pop(self, device, *default):
+            assert lock.locked()
+            return super().pop(device, *default)
+
     tracker.ignore = IgnoreSet()
+    tracker._seen = TrackedDict(tracker._seen)
+    tracker._label = TrackedDict(tracker._label)
     tracker.add_ignore(BLE)
     assert not lock.locked()
     assert BLE in tracker.ignore and BLE not in tracker._seen and BLE not in tracker._label
