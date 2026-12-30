@@ -447,6 +447,10 @@ def test_a_pi_image_has_the_label_of_its_firmware_and_is_not_refused_for_it():
     assert (plan.profile, plan.danger) == (PI, "lab-only")
 
 
+def test_the_image_of_a_firmware_that_deauthenticates_by_itself_has_its_label():
+    assert _image(PiImage(PI, "one.img"), release=ONE).danger == "lab-only"
+
+
 class _Opened(AssertionError):
     pass
 

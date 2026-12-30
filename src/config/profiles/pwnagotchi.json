@@ -4,6 +4,7 @@
   "description": "Raspberry Pi WiFi AI that roams and collects WPA/WPA2 handshakes (PMKID + full) using reinforcement learning, performing active deauthentication by default to force them. Flashed as an SD-card .img.",
   "backend": "sd",
   "protocol": null,
+  "danger": "lab-only",
   "boards": [
     {
       "name": "Raspberry Pi Zero 2 W",

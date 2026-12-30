@@ -860,7 +860,8 @@ def _image(name: str, target: str) -> tuple[str, Request]:
 
 def _image_on(drive: str, name: str, packed: str = "") -> Handed:
     return _on(drive, "drive image", name,
-               f"https://github.com/someone/image/releases/download/v1/{name}{packed}")
+               f"https://github.com/someone/image/releases/download/v1/{name}{packed}"
+               )._replace(label="lab-only")
 
 
 #: The profile and the request, the computer, and what is then handed over, or the refusal.

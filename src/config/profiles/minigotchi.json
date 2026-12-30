@@ -1,9 +1,10 @@
 {
   "name": "MinigotchiV3",
   "id": "minigotchi",
-  "description": "Pwnagotchi-style ESP32 firmware — passively rides nearby WiFi to collect handshakes / pwn networks. Requires a DUAL-CORE ESP32 (single-core ESP32 / ESP8266 are NOT supported).",
+  "description": "Pwnagotchi-style ESP32 firmware — rides nearby WiFi to collect handshakes / pwn networks. Requires a DUAL-CORE ESP32 (single-core ESP32 / ESP8266 are NOT supported).",
   "backend": "esptool",
   "protocol": null,
+  "danger": "lab-only",
   "boards": [
     {
       "name": "ESP32 Dual-Core Generic",
