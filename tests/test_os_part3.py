@@ -6,6 +6,7 @@ import hashlib
 import json
 import threading
 import uuid
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -49,31 +50,38 @@ def test_one_erase_question_warns_for_blank_and_same_image_media(medium_id):
     assert "Reader" in question and "bootfs" in question
 
 
-def test_workspace_and_cli_use_the_same_clone_warning(tmp_path, monkeypatch, capsys):
+def test_workspace_and_cli_use_the_same_clone_warning(tmp_path, monkeypatch, capsys, data_root):
+    cwd = tmp_path / "cwd"
+    cwd.mkdir()
+    monkeypatch.chdir(cwd)
     target = card()
     monkeypatch.setattr(sd, "detect_sd_cards", lambda _line: [dict(target)])
 
-    def prepare(entry, folder, _line, **_kwargs):
-        path = Path(folder) / "kali.iso"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(b"image bytes")
-        resolved = os_catalog.Resolved(entry.id, "v1", "https://example.invalid/k.iso",
-                                       "iso", "image_sig")
-        return os_catalog.PreparedImage(entry, resolved, str(path),
-                                        hashlib.sha256(b"image bytes").hexdigest(), 11, "sha256")
-
-    monkeypatch.setattr(os_catalog, "prepare_os_image", prepare)
+    payload = b"image bytes"
+    local = tmp_path / "local.iso"
+    local.write_bytes(payload)
+    resolved = os_catalog.Resolved("kali", "v1", "https://cdimage.kali.org/kali.iso", "iso",
+                                   "image_sig", sha256=hashlib.sha256(payload).hexdigest())
+    monkeypatch.setattr(os_catalog, "resolve", lambda *_a, **_k: resolved)
+    response = os_catalog.requests.Response()
+    response.status_code = 200
+    response.headers["Content-Length"] = str(len(payload))
+    response.raw = BytesIO(payload)
+    monkeypatch.setattr(os_catalog.requests, "get", lambda *_a, **_k: response)
     work = OSWorkService(lambda _event: None, scratch_root=tmp_path)
     selection, = work.choices("owner")
     work_id = work.start("kali", selection["selection"], "owner")
     work.wait(work_id)
     workspace_question = work.status(work_id, "owner")["preview"]["erase_question"]
     assert "made from the same image" in workspace_question
+    work.cancel(work_id, "owner")
 
     monkeypatch.setattr("builtins.input", lambda _prompt: "wrong-drive")
-    assert os_catalog.run_os_flash_cli("kali", target="fake-drive", image="fake.iso") == 2
+    assert os_catalog.run_os_flash_cli("kali", target="fake-drive", image=str(local)) == 2
     cli_question = capsys.readouterr().out
     assert workspace_question in cli_question
+    assert local.read_bytes() == payload
+    assert not list(cwd.iterdir())
 
 
 @pytest.mark.parametrize("command", ["os", "tails"])
