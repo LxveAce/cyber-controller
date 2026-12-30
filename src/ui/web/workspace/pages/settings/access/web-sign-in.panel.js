@@ -25,17 +25,12 @@ CCPanel.view("mobile-guide", (host, api) => {
   const win = host.ownerDocument.defaultView;
   const panel = host.closest("[data-result]").closest("section");
   const show = event => { connection.textContent = event.detail; };
-  const clear = () => {
-    for (const field of panel.querySelectorAll("input[type=password]")) field.value = "";
-  };
   win.addEventListener("webLoginStream", show);
-  win.addEventListener("pagehide", clear);
   return {
     update(value) { guide.textContent = value; },
     destroy() {
-      clear();
+      for (const field of panel.querySelectorAll("input[type=password]")) field.value = "";
       win.removeEventListener("webLoginStream", show);
-      win.removeEventListener("pagehide", clear);
     }
   };
 });

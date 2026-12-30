@@ -26,6 +26,14 @@ function peer() {
       },
       connect() {
         this.retries++;
+        if (this.failOnce) {
+          this.failOnce = false;
+          for (const fn of callbacks.connect_error) fn();
+          return;
+        }
+        this.succeed();
+      },
+      succeed() {
         this.connected = true;
         for (const fn of callbacks.connect) fn();
       }
@@ -127,6 +135,48 @@ for (const width of [390, 1280]) {
   });
 }
 
+test("A failed poll followed by a connection clears the reconnect warning", async t => {
+  const {page, invokes} = await begin(t);
+  await fill(page);
+  const start = await page.evaluate(() => {
+    stream.failOnce = true;
+    stream.drop();
+    return stream.watches;
+  });
+  await save(page).press("Enter");
+  await answer(page, "Confirm", false);
+  await page.waitForFunction(() => stream.retries === 1 && !stream.connected);
+  await page.evaluate(() => stream.succeed());
+  const words = await panel(page).innerText();
+  assert.doesNotMatch(words, /could not reconnect/);
+  assert.match(words, /Live updates reconnected/);
+  assert.equal(await page.evaluate(() => stream.watches), start + 1);
+  assert.equal(invokes.filter(e => e.id === "access.login" && e.decision).length, 1);
+});
+
+test("A network viewer can refresh web sign-in status by key at 390", async t => {
+  const view = await begin(t);
+  const {page} = view;
+  await page.setViewportSize({width: 390, height: 1400});
+  await view.tell("network");
+  await page.reload();
+  const area = panel(page);
+  await area.getByText("Open to the network", {exact: true}).waitFor();
+  const reason = "While the server is open to the network, this page only shows. " +
+    "To change the web login, use the older Settings page at the computer running the app, under Remote Access.";
+  await area.getByText(reason, {exact: true}).waitFor();
+  const reply = page.waitForResponse(r => r.url().endsWith("/api/work/invoke") &&
+    r.request().postDataJSON().id === "access.webStatus");
+  await area.getByRole("button", {name: "Refresh", exact: true}).press("Enter");
+  assert.equal((await reply).status(), 200);
+  assert.equal(await secrets(page).count(), 0);
+  assert.equal(await area.getByRole("button", {name: /Save|Forget/}).count(), 0);
+  assert.deepEqual(view.errors, []);
+  if (process.env.WEB_LOGIN_PROOF) {
+    await area.screenshot({path: process.env.WEB_LOGIN_PROOF + "/access-network-390.png"});
+  }
+});
+
 test("Lost change is never repeated and passwords leave with the operator", async t => {
   const {page, invokes} = await begin(t);
   await fill(page);
@@ -148,8 +198,9 @@ test("Lost change is never repeated and passwords leave with the operator", asyn
 test("Leaving clears an unfinished password", async t => {
   const {page} = await begin(t);
   await fill(page);
-  assert.ok(await secrets(page).evaluateAll(inputs => {
+  assert.deepEqual(await secrets(page).evaluateAll(inputs => {
+    const filled = inputs.filter(el => el.value).length;
     window.dispatchEvent(new Event("pagehide"));
-    return inputs.every(el => !el.value);
-  }));
+    return [filled, inputs.every(el => !el.value && !el.isConnected)];
+  }), [3, true]);
 });

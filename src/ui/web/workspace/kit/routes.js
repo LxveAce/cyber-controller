@@ -624,7 +624,7 @@
       socket.on("connect_error", () => {
         said("Stream refused. Reopen the page to sign in again.");
         if (renewal) {
-          renewal = null;
+          // A later poll can still connect and replace this warning.
           loginStream("Live updates could not reconnect. Reopen this page to sign in again.");
         }
       });

@@ -20,4 +20,9 @@ if __name__ == "__main__":
         with workspace_app(specimen=False) as app:
             client = signed_in(app, "access").client
             for line in sys.stdin:
-                print(json.dumps(respond(client, json.loads(line))), flush=True)
+                request = json.loads(line)
+                if request.get("tell") == "network":
+                    app.extensions["cc_field"].local_only = False
+                    print("true", flush=True)
+                else:
+                    print(json.dumps(respond(client, request)), flush=True)

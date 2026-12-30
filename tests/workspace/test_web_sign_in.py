@@ -6,6 +6,13 @@ from tests.workspace.bench import Bench, signed_in, workspace_app
 PASSWORD = " initial-test-word "
 NEW = " next-test-word "
 FIELDS = dict(current=PASSWORD, username="second", new=NEW, again=NEW)
+NETWORK = ("While the server is open to the network, this page only shows. To change the web login, "
+           "use the older Settings page at the computer running the app, under Remote Access.")
+PROXY = ("While a proxy is trusted, no request counts as made at this computer, so the web login "
+         "cannot be changed from any page. Start the server without the trusted proxy, then "
+         "change it at this computer.")
+HERE = "The web login is changed only at this computer"
+COOLDOWN = "The workspace only shows now, and changes nothing. The Access gate panel says why."
 
 
 @pytest.fixture
@@ -14,7 +21,26 @@ def desk(data_root, tmp_path, monkeypatch):
     monkeypatch.setenv("CC_WEB_PASS", PASSWORD)
     monkeypatch.setenv("CC_WEB_USER", "first")
     with workspace_app(specimen=False) as app:
-        yield app, signed_in(app, "access")
+        page = signed_in(app, "access")
+        original = page.client.open
+
+        def checked(*args, **kwargs):
+            reply = original(*args, **kwargs)
+            wire = reply.get_data(as_text=True) + str(reply.headers)
+            for secret in (PASSWORD, NEW, "old-secret", "new-secret", "wrong proof"):
+                assert secret.strip() not in wire
+            return reply
+
+        monkeypatch.setattr(page.client, "open", checked)
+        yield app, page
+
+
+def browser_page(app):
+    browser = app.test_client()
+    with browser.session_transaction() as cookie:
+        cookie.update(authenticated=True, user="first", csrf="browser",
+                      cred_gen=app.extensions["cc_web_credentials"].generation)
+    return Bench(browser, "access")
 
 
 def test_web_login_opens_and_reviews_without_checking(desk):
@@ -22,8 +48,40 @@ def test_web_login_opens_and_reviews_without_checking(desk):
     reply = page.send("access.webStatus")
     assert reply.state == "done", reply
     assert reply.result["username"] == "first"
+    assert reply.result["login"]["$offer"] == "access.login"
+    assert reply.result["reset"]["$offer"] == "access.reset"
+    assert not any(note.startswith((NETWORK, PROXY, HERE, COOLDOWN)) for note in reply.result["notes"])
     cancelled = page.send(reply.result["login"], confirm=False, **FIELDS)
     assert "staged files" in cancelled.review
+    assert web_lockout.status("127.0.0.1")["failed_attempts"] == 0
+
+
+@pytest.mark.parametrize("username", ["lab:ace", "ace\n", "a\0b", "\ud800"])
+def test_unusable_name_is_refused_before_review(desk, username):
+    _, page = desk
+    reply = page.send("access.login", confirm=False, **(FIELDS | {"username": username}))
+    assert (reply.state, reply.field, reply.review) == ("refused", "username", "")
+    assert web_lockout.status("127.0.0.1")["failed_attempts"] == 0
+
+
+@pytest.mark.parametrize("username", ["", "operator"])
+def test_can_replace_a_password_that_matches_the_existing_name(desk, username):
+    app, page = desk
+    credentials = app.extensions["cc_web_credentials"]
+    credentials.set_password("operator", "operator")
+    with page.client.session_transaction() as cookie:
+        cookie["cred_gen"] = credentials.generation
+    reply = page.send("access.login", current="operator", username=username, new=NEW, again=NEW)
+    assert reply.state == "done"
+    assert credentials.verify("operator", NEW)
+
+
+@pytest.mark.parametrize("username", ["old-secret", " new-secret "])
+def test_rename_cannot_publish_either_password(desk, username):
+    _, page = desk
+    reply = page.send("access.login", confirm=False, username=username,
+                      current="old-secret", new="new-secret", again="new-secret")
+    assert (reply.state, reply.field, reply.review) == ("refused", "username", "")
     assert web_lockout.status("127.0.0.1")["failed_attempts"] == 0
 
 
@@ -82,17 +140,9 @@ def test_rename_and_reset_keep_document_and_retire_files(desk, monkeypatch, capl
     with other.session_transaction() as cookie:
         cookie.update(user="first", csrf="other", authenticated=True, cred_gen=credentials.generation)
     assert other.get("/api/version").status_code == 200
-    wire = []
-    original = page.client.open
-
-    def capture(*args, **kwargs):
-        answer = original(*args, **kwargs)
-        wire.append((answer.get_data(as_text=True), str(answer.headers)))
-        return answer
-
-    monkeypatch.setattr(page.client, "open", capture)
+    audited = []
     monkeypatch.setattr(app.extensions["cc_field"], "audit",
-                        lambda *args, **kwargs: wire.append((args, kwargs)))
+                        lambda *args, **kwargs: audited.append((args, kwargs)))
     store = app.extensions["cc_staged"]
     monkeypatch.setattr(staging, "_temporary", BytesIO)
 
@@ -113,20 +163,82 @@ def test_rename_and_reset_keep_document_and_retire_files(desk, monkeypatch, capl
     assert credentials.verify("second", NEW)
     status = page.send("access.webStatus").result
     assert status["username"] == "second" and status["saved"]
+    assert status["active"] == "Saved here" and status["restart"] == "Saved password"
     for message in ("removed", "no saved password"):
         reply = page.send(status["reset"], current=NEW)
         assert reply.state == "done" and message in reply.result["words"], reply
         assert not page.send("access.webStatus").result["saved"]
     for password in (PASSWORD, NEW):
-        assert password.strip() not in repr((wire, page.unseen(), caplog.text))
+        assert password.strip() not in repr((audited, page.unseen(), caplog.text))
+
+
+def test_broken_record_is_present_but_will_not_supply_the_next_password(desk, data_root):
+    _, page = desk
+    data_root.mkdir(exist_ok=True)
+    (data_root / "web_auth.json").write_text("{", encoding="utf-8")
+    status = page.send("access.webStatus").result
+    assert status["saved"] and status["restart"] == "Environment or generated"
+    assert "The saved password file cannot be used at startup." in status["notes"]
+
+
+def viewer_status(page):
+    reply = page.send("access.webStatus")
+    assert reply.state == "done", reply
+    status = reply.result
+    assert status["login"] is None and status["reset"] is None
+    assert PASSWORD.strip() not in repr(status)
+    return status
 
 
 def test_network_server_only_offers_viewer_access(desk, monkeypatch):
     app, page = desk
     monkeypatch.setattr(app.extensions["cc_field"], "local_only", False)
-    assert page.send("access.webStatus").state == "refused"
+    status = viewer_status(page)
+    assert status["server"] == "Open to the network" and status["notes"][0] == NETWORK
+    panel = next(p for p in page.description()["panels"] if p["name"] == "web-sign-in")
+    assert [command["id"] for command in panel["commands"]] == ["access.webStatus"]
+    assert set(panel["absent"]) == {"access.login", "access.reset"}
     assert page.send("access.login", **FIELDS).state == "refused"
+    assert page.send("access.reset", current=PASSWORD).state == "refused"
     assert web_lockout.status("127.0.0.1")["failed_attempts"] == 0
+
+
+@pytest.mark.parametrize("local", [True, False])
+def test_proxy_takes_priority_over_network(desk, monkeypatch, local):
+    app, page = desk
+    field = app.extensions["cc_field"]
+    monkeypatch.setattr(field, "behind_proxy", True)
+    monkeypatch.setattr(field, "local_only", local)
+    app.extensions["cc_web_credentials"].source = "generated"
+    status = viewer_status(page)
+    assert status["proxy"] and status["notes"][0] == PROXY
+    assert "Remote Access" not in str(status["notes"])
+
+
+def test_local_server_with_a_different_host_explains_where_to_change_the_login(desk, monkeypatch):
+    app, _ = desk
+    monkeypatch.setitem(app.config, "SERVER_NAME", "other.example")
+    assert viewer_status(browser_page(app))["notes"][0].startswith(HERE)
+
+
+def test_cooldown_points_to_the_gate(data_root, tmp_path, monkeypatch):
+    from src.security import access_gate
+    from src.security import physical_key as pk
+    from tests.support.gate_home import GateHome
+    from tests.workspace.test_app_gate import Desk, password
+
+    monkeypatch.setattr(access_gate, "_CURRENT_VAULT", None)
+    monkeypatch.setattr(access_gate, "_UNLOCKED_WITH_RECOVERY", False)
+    home = GateHome.make(tmp_path, monkeypatch)
+    monkeypatch.setenv("CC_WEB_PASS", PASSWORD)
+    with workspace_app() as app:
+        actor = Desk(app, home, monkeypatch)
+        password(actor)
+        monkeypatch.setattr(pk, "_LOCKOUT_AFTER", 5)
+        for _ in range(5):
+            assert actor.press("remove", current="not it").state == "refused"
+        assert viewer_status(actor.page())["notes"][0] == COOLDOWN
+        assert PASSWORD.strip() not in repr(actor.wire)
 
 
 def test_server_port_is_independent_of_host_and_blank_keeps_name(desk, monkeypatch):
@@ -167,14 +279,10 @@ def test_short_current_and_failed_save_use_fixed_words(desk, monkeypatch, caplog
 
 def test_browser_rename_retains_the_open_document_owner(desk):
     app, desktop = desk
-    browser = app.test_client()
-    with browser.session_transaction() as cookie:
-        cookie.update(authenticated=True, user="first", csrf="browser",
-                      cred_gen=app.extensions["cc_web_credentials"].generation)
-    page = Bench(browser, "access")
+    page = browser_page(app)
     assert page.send("access.login", **FIELDS).state == "done"
     assert page.send("access.webStatus").result["username"] == "second"
-    with browser.session_transaction() as cookie:
+    with page.client.session_transaction() as cookie:
         assert cookie["user"] == "first"
     assert desktop.client.get("/api/version").status_code == 401
 

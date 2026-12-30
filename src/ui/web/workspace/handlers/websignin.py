@@ -7,6 +7,7 @@ from flask import current_app
 from flask import request as http
 
 from src.security import web_auth, web_lockout
+from src.ui.web import gate_api
 from src.ui.web.web_login import Outcome, WebLogin
 
 from ..kit.commands import (
@@ -39,7 +40,7 @@ SAVE = ("Save this web login here for now and after restart?" + ENDS +
 RESET = ("Forget the saved web password? The running login still works until restart. "
          "Next start uses the environment login or a generated password." + ENDS)
 CURRENT = Annotated[Secret, Shown(label="Current web password")]
-SOURCES = {"env": "Environment password", "saved": "Previously saved password",
+SOURCES = {"env": "Environment password", "saved": "Saved here",
            "generated": "Made by the app at startup"}
 
 
@@ -79,8 +80,8 @@ class Status:
     port: str
     notes: Annotated[list[str], Shown(label="")]
     guide: Annotated[str, Shown(view="mobile-guide")]
-    login: Offer
-    reset: Offer
+    login: Offer | None
+    reset: Offer | None
 
 
 def _login() -> WebLogin:
@@ -92,8 +93,11 @@ def _subjects(call, request):
     if isinstance(request, Login):
         if request.new != request.again:
             raise Refused("invalid", "The two passwords are not the same.", field="again")
-        name = (request.username or "").strip() or facts.username
-        if name in (request.current, request.new):
+        typed = request.username or ""
+        if ":" in typed or not typed.isprintable():
+            raise Refused("invalid", "Use a printable login name without a colon.", field="username")
+        name = typed.strip()
+        if name and name != facts.username and name in (request.current, request.new):
             raise Refused("invalid", "Keep the public login name separate from passwords.",
                           field="username")
     return (Subject("web-login", call.command["id"], (
@@ -134,12 +138,29 @@ def reset(call, request: Reset) -> Result:
     return _answer(_login().change(request.current, reset=True))
 
 
-@PANEL.query("access.webStatus", label="Refresh", menu=MENU, context=CONTEXT,
-             roles=("operator",), load="open")
+def _viewer_note(call) -> str:
+    field = call.services.field
+    if field.behind_proxy:
+        return ("While a proxy is trusted, no request counts as made at this computer, so the web "
+                "login cannot be changed from any page. Start the server without the trusted proxy, "
+                "then change it at this computer.")
+    if not field.local_only:
+        return ("While the server is open to the network, this page only shows. To change the web "
+                "login, use the older Settings page at the computer running the app, under Remote Access.")
+    if not call.access.capabilities.get("madeHere"):
+        return gate_api.only_here("The web login is changed", False)
+    return "The workspace only shows now, and changes nothing. The Access gate panel says why."
+
+
+@PANEL.query("access.webStatus", label="Refresh", menu=MENU, context=CONTEXT, load="open")
 def status(call, request: Empty) -> Status:
     facts = _login().facts()
     field = call.services.field
-    notes = []
+    operator = call.access.role == "operator"
+    notes = [] if operator else [_viewer_note(call)]
+    usable = facts.saved and web_auth.load_stored_credentials() is not None
+    if facts.saved and not usable:
+        notes.append("The saved password file cannot be used at startup.")
     if facts.source == "generated" and field.local_only and not field.behind_proxy:
         notes.append("This start's password was made by the app. At this computer the older "
                      "Settings page shows it under Remote Access.")
@@ -152,7 +173,8 @@ def status(call, request: Empty) -> Status:
         "lockout period. Restarting does not clear a lockout or recover a forgotten password.",
     ])
     return Status(facts.username, SOURCES[facts.source], facts.saved,
-                  "Saved password" if facts.saved else "Environment or generated",
+                  "Saved password" if usable else "Environment or generated",
                   "This computer only" if field.local_only else "Open to the network",
                   field.behind_proxy, http.is_secure, str(http.environ.get("SERVER_PORT") or "Unknown"),
-                  notes, "docs/MOBILE-REMOTE.md", login.offer(), reset.offer())
+                  notes, "docs/MOBILE-REMOTE.md", login.offer() if operator else None,
+                  reset.offer() if operator else None)
