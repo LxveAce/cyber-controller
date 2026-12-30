@@ -184,6 +184,8 @@ def test_a_refused_row_is_counted_and_the_good_ones_stay(tmp_path, both):
         first, second = (both.records(id, OBSERVATIONS, part=part) for part in (1, 2))
         assert [[one.seq for one in part] for part in (first, second)] == [[1], [3, 4]]
         assert (first.damaged, second.damaged) == (1, 0)
+        with pytest.raises(ValueError, match="evidence has no record"):
+            both.records(id, EVIDENCE)
         if home is Home.FOLDER:
             move(both, id)
 
@@ -279,29 +281,37 @@ def test_a_map_of_every_drive_gives_each_home_half(tmp_path, store, both):
     assert sum(point.count for point in found.points) == found.total
 
 
-def test_a_map_joins_what_the_two_homes_cover(tmp_path, store, both):
+@pytest.mark.parametrize("lat, lon, covered", [
+    (10.0, 20.0, Bounds(10.0, -73.0, 40.0, 20.0)),
+    (50.0, -100.0, Bounds(40.0, -100.0, 50.0, -73.0))])
+def test_a_map_joins_what_the_two_homes_cover(tmp_path, store, both, lat, lon, covered):
     moved = drives.clean_full(tmp_path).name
     move(both, moved)
     id = drives.clean_full(tmp_path).name
     file = store.folder(id) / "observations.jsonl"
     rows = [json.loads(line) for line in file.read_bytes().splitlines()]
-    file.write_text("".join(json.dumps(dict(row, lat=10.0, lon=20.0)) + "\n" for row in rows))
-    assert both.area(WORLD, layers=frozenset({"wifi"})).bounds == Bounds(10.0, -73.0, 40.0, 20.0)
+    file.write_text("".join(json.dumps(dict(row, lat=lat, lon=lon)) + "\n" for row in rows))
+    assert both.area(WORLD, layers=frozenset({"wifi"})).bounds == covered
     assert both.area(Bounds(0, 0, 1, 1)) == Area((), 0, 0, None)
 
 
-def test_a_drive_that_moves_during_the_question_is_listed_once(tmp_path, store, both):
+@pytest.mark.parametrize("moment", ["after the folders", "before the database"])
+def test_a_drive_that_moves_during_the_question_is_listed_once(tmp_path, both, moment):
     id = drives.clean_full(tmp_path).name
-    listing = store.list
+    first = moment == "after the folders"
+    home = both.folders if first else both.database
+    question = "list" if first else "sessions"
+    listing = getattr(home, question)
 
-    def moves_after():
-        found = listing()
+    def moving():
+        found = listing() if first else None
         if both.home(id) is Home.FOLDER:
             move(both, id)
-        return found
+        return found if first else listing()
 
-    with patch.object(store, "list", moves_after):
+    with patch.object(home, question, moving):
         assert [drive.id for drive in both.sessions()] == [id]
+    assert both.home(id) is Home.DATABASE
 
 
 def test_an_unreadable_folder_is_named_until_its_drive_has_moved(tmp_path, both):
