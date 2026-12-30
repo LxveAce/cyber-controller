@@ -103,6 +103,12 @@ def test_a_panel_its_page_draws_is_not_listed(tmp_path):
     assert module == page()
 
 
+# Each script asks once for the described list again after it changed what the list shows. It draws no
+# control for it.
+REREADS = [("pages/operate/macros.js", "macros.list"),
+           ("pages/operate/macros/wire-macros.js", "macros.runs")]
+
+
 def test_no_command_has_a_described_panel_and_a_form_in_its_page_s_own_script():
     book = bindings.catalogue(routes.ROOT)
     twice = []
@@ -114,8 +120,9 @@ def test_no_command_has_a_described_panel_and_a_form_in_its_page_s_own_script():
                    if path and not path.endswith((".panel.js", ".view.js"))]
         for path in scripts:
             text = (routes.ROOT / path).read_text(encoding="utf-8")
-            twice += [(path, id) for id in sorted(ids) if f'"{id}"' in text or f"'{id}'" in text]
-    assert twice == []
+            twice += [(path, id) for id in sorted(ids)
+                      for _ in range(text.count(f'"{id}"') + text.count(f"'{id}'"))]
+    assert sorted(twice) == REREADS
 
 
 def test_place_before_existing_or_declared_panel(tmp_path):
