@@ -19,7 +19,6 @@ def test_preview_pages_have_a_destination_or_an_explicit_unbuilt_state():
             "graph": "hunt",
             "recovery": "crack",
             "targets": "hunt",
-            "rules": "device",
             "missions": None,
         }
         assert boot["legacyPages"] == expected

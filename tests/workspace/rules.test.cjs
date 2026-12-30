@@ -2,270 +2,147 @@
 
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { readFileSync, writeFileSync } = require("node:fs");
 const path = require("node:path");
-const { withOfflinePage } = require("./headless.cjs");
-const { createRegistry } = require("../../src/ui/web/workspace/kit/registry.js");
-const routes = require("../../src/ui/web/workspace/kit/routes.json");
-const manifest = require("../../src/ui/web/workspace/pages/operate/rules.json");
+const {open} = require("./panel-page.cjs");
 
-const catalog = {
-  pages: ["rules"], roles: ["operator", "viewer"], contexts: ["rules"],
-  handlers: manifest.commands.map(item => item.handler), capabilities: ["fixture"],
-};
-const snapshot = { version: 1, revision: "demo", commands: manifest.commands, disabled: {} };
-const access = { host: "browser", context: "rules", role: "operator", capabilities: { fixture: true } };
+const config = {server: "tests.workspace.rules_shell", path: "/work/operate/rules", hasTouch: true};
 
-test("Operate owns Rules and only operators can change a simulated policy", () => {
-  assert.equal(manifest.slug, "rules");
-  assert.ok(routes.stages.find(s => s.id === "operate").pages.some(p => p.slug === manifest.slug));
-  const registry = createRegistry(snapshot, catalog);
-  for (const item of registry.commands) {
-    assert.equal(item.page, "rules");
-    assert.equal(registry.reason(item.id, access), null);
-    assert.ok(registry.reason(item.id, { ...access, capabilities: { fixture: false } }));
-    const read = item.dangerClass.includes("READ");
-    assert.equal(item.confirmation, read ? "none" : "required");
-    assert.equal(!registry.reason(item.id, { ...access, role: "viewer" }), read);
+function parts(page) {
+  const panel = page.locator("section").filter({has: page.getByRole("heading", {name: "Rules", exact: true})}).last();
+  const button = (name, exact = true) => panel.getByRole("button", {name, exact});
+  return {panel, button, table: panel.getByRole("grid", {name: "Rules", exact: true}),
+    row: name => panel.getByRole("row").filter({has: page.getByRole("gridcell", {name, exact: true})}),
+    box: name => panel.getByLabel(name),
+    says: words => panel.getByText(words, {exact: true}),
+    add: button("Add rule · WRITES + TX"),
+    dialog: page.locator("dialog[open]"),
+    confirm: page.locator("dialog[open]").getByRole("button", {name: "Confirm", exact: true})};
+}
+
+async function shot(page, name) {
+  for (const width of process.env.RULES_SHOTS ? [390, 1280] : []) {
+    await page.setViewportSize({width, height: 900});
+    await page.screenshot({path: path.join(process.env.RULES_SHOTS, name + "-" + width + ".png"), fullPage: true});
   }
-  const risk = id => registry.commands.find(c => c.id === id).dangerClass;
-  for (const id of ["rules.add", "rules.enable"]) {
-    assert.ok(risk(id).includes("TX") && risk(id).includes("WRITES"));
-  }
-  assert.deepEqual(risk("rules.disable"), ["WRITES"]);
-  assert.deepEqual(risk("rules.remove"), ["ERASES"]);
-  assert.deepEqual(risk("rules.clearHistory"), ["ERASES"]);
+}
+
+async function ready(t, at = config.path) {
+  const view = await open(t, config);
+  await view.page.goto(view.origin + at);
+  await view.page.waitForURL("**" + config.path);
+  await view.page.waitForFunction(() => typeof window.workspace?.attempt === "function");
+  return {view, page: view.page, at: parts(view.page)};
+}
+
+async function fill(at, name, line) {
+  await at.box("Name", {exact: true}).first().fill(name);
+  await at.box(/^Send to/).selectOption("COM7");
+  await at.box(/^Line to send/).fill(line);
+}
+
+test("a person adds, arms, turns off and removes a rule", async t => {
+  const {view, page, at} = await ready(t, "/#subtab-xcomm-rules");
+  await at.says("No rule yet.").waitFor();
+  assert.ok(await at.add.isDisabled());
+  await at.panel.getByText(/^A rule that is on sends its line by itself/).waitFor();
+  await shot(page, "empty");
+
+  await fill(at, "names", "scanap");
+  await at.add.tap();
+  await at.confirm.waitFor();
+  const safe = await at.dialog.innerText();
+  for (const words of [/scanap/, /Sends to COM7 \(marauder\)\./, /Any target\. It waits 30 s/,
+    /It is on as soon as it is added\./]) assert.match(safe, words);
+  await shot(page, "review");
+  await page.keyboard.press("Escape");
+  await at.dialog.waitFor({state: "detached"});
+  assert.equal(await at.row("names").count(), 0);
+  await at.add.tap();
+  await at.confirm.tap();
+  await at.says("Rule added. It is on.").waitFor();
+  await at.row("names").waitFor();
+  assert.match(await at.row("names").innerText(), /On\s+scanap\s+COM7/);
+
+  await fill(at, "deauth", "attack -t deauth");
+  await at.add.tap();
+  await at.confirm.waitFor();
+  assert.match(await at.dialog.innerText(), /This line reads as: Lab only\.\s+It is added off\. Enable arms it\./);
+  await at.confirm.tap();
+  await at.says("Rule added. It is off. Enable arms it.").waitFor();
+  const enable = at.row("deauth").getByRole("button", {name: "Enable · WRITES + TX · lab only", exact: true});
+  await enable.waitFor();
+  assert.match(await at.row("deauth").innerText(), /Off\s+attack -t deauth/);
+  assert.deepEqual(await view.tell("see"), ["scanap"]);
+
+  await enable.tap();
+  await at.confirm.waitFor();
+  assert.match(await at.dialog.innerText(), /“deauth” sends: attack -t deauth/);
+  await shot(page, "arm");
+  await at.confirm.tap();
+  await at.says("“deauth” is armed.").waitFor();
+  await at.row("deauth").getByRole("gridcell", {name: "Armed", exact: true}).waitFor();
+  assert.match(await at.row("names").innerText(), /Sent\. 20\d\d/);
+  await shot(page, "armed");
+
+  await at.button("Turn all off").tap();
+  await at.says("2 rules turned off.").waitFor();
+  await at.row("deauth").getByRole("gridcell", {name: "Off", exact: true}).waitFor();
+  const stops = view.invokes.filter(sent => sent.id === "rules.allOff");
+  assert.deepEqual(stops.map(sent => [sent.status, sent.decision]), [[200, null]]);
+
+  await at.row("names").getByRole("button", {name: /^Remove/}).tap();
+  await at.confirm.waitFor();
+  assert.match(await at.dialog.innerText(), /Removes “names”\. Its state is: Off\./);
+  await at.confirm.tap();
+  await at.says("“names” is removed.").waitFor();
+  await page.waitForFunction(() => !/names/.test(document.querySelector("[data-result='rules.list']")?.innerText || ""));
+  assert.equal(await at.row("names").count(), 0);
+  await at.row("deauth").waitFor();
+  assert.deepEqual(view.errors, []);
 });
 
-const rule = {
-  name: "Workshop review", enabled: false, offensive: true, danger: "lab-only",
-  target_type: "ap", ssid_pattern: "Workshop", min_rssi: -75, cooldown: 30,
-  device_port: "Demo A", command_template: "Sample A",
-};
+test("one rule is turned off with the keys, without a question", async t => {
+  const {view, page, at} = await ready(t);
+  await fill(at, "names", "scanap");
+  await at.add.press("Enter");
+  await at.confirm.press("Enter");
+  const off = at.row("names").getByRole("button", {name: "Disable", exact: true});
+  await off.press("Enter");
+  await at.says("“names” is off.").waitFor();
+  await at.row("names").getByRole("button", {name: /^Enable/}).waitFor();
+  assert.equal(await at.dialog.count(), 0);
+  assert.deepEqual(await view.tell("see"), []);
+  assert.deepEqual(view.errors, []);
+});
 
-function specimen() {
-  const read = file => readFileSync(path.join(__dirname, "../../src/ui/web/workspace", file), "utf8");
-  const styles = ["kit/frame", "kit/tokens", "kit/grid", "pages/operate/rules"];
-  const scripts = ["kit/routes", "kit/tokens", "kit/frame", "kit/registry", "kit/grid", "pages/operate/rules"];
-  const html = read("shell.html")
-    .replace(/<link rel="stylesheet".*?>/, () => styles.map(name =>
-      "<style>" + read(name + ".css") + "</style>").join(""))
-    .replace("{{ frame | tojson }}", () => read("kit/frame.json"))
-    .replace(/<script defer.*?<\/script>/, "")
-    .replace(/{% if standalone %}.*?{% endif %}/, " data-workspace")
-    .replace("</body>", () => scripts.map(name =>
-      "<script>" + read(name + ".js") + "</script>").join("") + "</body>");
-  return { html, fixtures: {}, mount() {} };
-}
+test("a name that is there is marked and nothing is asked", async t => {
+  const {view, page, at} = await ready(t);
+  await fill(at, "names", "scanap");
+  await at.add.click();
+  await at.confirm.click();
+  await at.row("names").waitFor();
+  await fill(at, "names", "scanall");
+  await at.add.click();
+  await at.says("Refused. A rule has this name. Remove it first, or choose another name.").first().waitFor();
+  assert.equal(await at.dialog.count(), 0);
+  assert.equal(await at.row("names").count(), 1);
+  assert.deepEqual(view.errors, []);
+});
 
-async function open(page) {
-  await page.evaluate(async ({ rule, access, catalog, snapshot, routes }) => {
-    const devices = ["Demo A", "Demo B"].map(port => ({ id: port, port, connected: true }));
-    const initial = { ...access, documentId: "sample", revision: 1, devices,
-      session: "Offline rehearsal", page: "Rules", breadcrumb: "Operate / Rules",
-      connected: true, safety: null };
-    const frame = WorkspaceFrame.mount(document, { initial, fetch: async () => Response.json({}) });
-    document.querySelector(".stage").replaceChildren(CCWorkspaceTokens.symbol("operate"),
-      "Operate", document.getElementById("device-count"));
-    const actions = [
-      { id: "a", time: "09:42:18", action: "Record", target: "Office", device: "Demo B", status: "Unknown" },
-      { id: "b", time: "09:40:03", action: "Mark", target: "West", device: "Demo B", status: "Refused" },
-    ];
-    const fixture = {
-      synthetic: true, events: ["09:42:18   Waiting for a device report", "09:40:03   Action refused"],
-      rules: [rule, { ...rule, name: "Office log", enabled: true, offensive: false, danger: "",
-        ssid_pattern: "Office", device_port: "Demo B", command_template: "Sample B" }],
-      templates: [{ command_template: "Sample A", offensive: true, danger: "lab-only" }],
-    };
-    window.calls = [];
-    window.queries = [];
-    window.source = {
-      ...initial, fixture, registry: CCCommandRegistry.createRegistry(snapshot, catalog),
-      requestStop: frame.requestStop,
-      rehearse(event) {
-        window.calls.push(event);
-        if (window.reply?.fixture) {
-          window.source = { ...source, fixture: reply.fixture, revision: reply.revision };
-        }
-        return window.reply;
-      },
-      async post(url, request) {
-        window.queries.push([url, request]);
-        return { valid: true, page: actions, total: actions.length, matched: actions.length,
-          revision: request.revision, requestRevision: request.requestRevision, nextCursor: null };
-      },
-    };
-    const router = WorkspaceRoutes.createRouter(routes);
-    window.panel = await router.mountPage("rules", CCRules, document.getElementById("document"), source);
-    window.change = patch => {
-      window.source = { ...source, revision: source.revision + 1, ...patch };
-      panel.update(source);
-    };
-  }, { rule, access, catalog, snapshot, routes });
-}
-
-async function fits(page) {
-  const overflow = await page.evaluate(() => {
-    const nodes = [document.documentElement, document.querySelector("main"),
-      ...document.querySelectorAll(".rules, .rules :is(dialog, .rules-band, label, button, dd)")];
-    return nodes.filter(el => el.scrollWidth > el.clientWidth + 1).map(el => el.outerHTML.slice(0, 90));
-  });
-  assert.deepEqual(overflow, []);
-}
-
-async function review(page) {
-  const enable = page.getByRole("button", { name: /^Enable/ });
-  await enable.focus();
-  await page.keyboard.press("Enter");
-  const dialog = page.getByRole("dialog", { name: /Arm the offensive rule/ });
-  assert.ok(await dialog.isVisible());
-  assert.match(await dialog.innerText(), /Demo A/);
-  assert.match(await dialog.innerText(), /lab-only/);
-  assert.match(await dialog.innerText(), /Workshop review/);
-  assert.ok(await dialog.getByRole("button", { name: /^Enable/ }).isDisabled());
-  assert.equal(await page.evaluate(() => document.activeElement.textContent), "Cancel");
-  await fits(page);
-  await page.keyboard.press("Escape");
-  assert.ok(await enable.evaluate(node => node === document.activeElement && node.matches(":focus-visible")));
-  await page.keyboard.press("Space");
-  await dialog.getByRole("checkbox").check();
-  await page.evaluate(() => {
-    const staleButton = document.querySelector("dialog[open] .rules-actions button:last-child");
-    change({ fixture: { ...source.fixture, rules: source.fixture.rules.map(row =>
-      ({ ...row, device_port: "Demo B", ssid_pattern: "Room 2" })) } });
-    staleButton.click();
-  });
-  assert.equal(await dialog.count(), 0);
-  assert.deepEqual(await page.evaluate(() => calls), []);
-  await enable.click();
-  assert.match(await dialog.innerText(), /Room 2/);
-  assert.ok(!await dialog.getByRole("checkbox").isChecked());
-  await dialog.getByRole("checkbox").check();
-  await dialog.getByRole("button", { name: /^Enable/ }).click();
-  assert.deepEqual(await page.evaluate(() => calls.map(e =>
-    [e.id, e.revision, e.request.device_port, e.request.ssid_pattern])),
-  [["rules.enable", 2, "Demo B", "Room 2"]]);
-  assert.match(await page.locator(".rules-note[role=status]").innerText(), /Unknown result/);
-}
-
-async function edit(page) {
-  const button = name => page.locator(".rules").getByRole("button", { name });
-  await button(/^Add rule/i).click();
-  await button(/^OK/).click();
-  assert.match(await page.locator(".rules").innerText(), /Invalid Rule/);
-  await page.getByLabel("Rule name").fill("New sample");
-  await page.getByLabel("Rule command").fill("Sample A");
-  await button(/^OK/).click();
-  assert.match(await page.locator(".rules").innerText(), /device port/i);
-  await page.getByLabel("Rule device").selectOption("Demo B");
-  await page.getByLabel("Minimum RSSI", { exact: false }).fill("0");
-  await page.getByLabel("Per-target cooldown", { exact: false }).fill("0");
-  await button(/^OK/).click();
-  const dialog = page.getByRole("dialog");
-  assert.match(await dialog.innerText(), /disabled/);
-  await dialog.getByRole("checkbox").check();
-  await page.evaluate(() => {
-    const input = document.querySelector('[aria-label="SSID contains"]');
-    input.value = "Changed";
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  assert.equal(await dialog.count(), 0);
-  await button(/^OK/).click();
-  assert.ok(!await dialog.getByRole("checkbox").isChecked());
-  await dialog.getByRole("checkbox").check();
-  await page.evaluate(() => {
-    window.reply = { status: "added", offensive: true, enabled: false, revision: source.revision + 1,
-      fixture: { ...source.fixture, rules: [...source.fixture.rules,
-        { ...source.fixture.rules[0], name: "New sample", device_port: "Demo B",
-          ssid_pattern: "Changed", min_rssi: 0, cooldown: 0 }] } };
-  });
-  await dialog.getByRole("button", { name: /^Add rule/i }).click();
-  assert.match(await page.locator(".rules [role=status]").first().innerText(), /disabled/i);
-  assert.ok(await page.getByRole("radio", { name: /New sample.*Disabled/ }).isVisible());
-  assert.deepEqual(await page.evaluate(() => calls.map(e =>
-    [e.id, e.request.min_rssi, e.request.cooldown, e.request.ssid_pattern])),
-  [["rules.add", 0, 0, "Changed"]]);
-}
-
-async function checkAccess(page) {
-  await page.evaluate(() => change({ role: "viewer" }));
-  assert.ok(await page.getByRole("button", { name: /^Enable/ }).isDisabled());
-  await page.evaluate(({ snapshot, catalog }) => {
-    window.full = source.registry;
-    const commands = snapshot.commands.filter(c => c.roles.includes("viewer"));
-    change({ registry: CCCommandRegistry.createRegistry({ ...snapshot, commands }, catalog) });
-  }, { snapshot, catalog });
-  assert.ok(await page.getByRole("radio", { name: /Workshop review/ }).isVisible());
-  assert.equal(await page.getByRole("button", { name: /WRITES|ERASES/ }).count(), 0);
-  await page.getByRole("button", { name: "Clear Log" }).click();
-  assert.match(await page.getByRole("log").innerText(), /Waiting for events/);
-  await page.evaluate(() => change({ role: "operator", registry: full }));
-}
-
-async function checkResults(page) {
-  const button = name => page.locator(".rules").getByRole("button", { name });
-  await page.getByRole("radio", { name: /Office log/ }).check();
-  for (const [action, reply, expected] of [
-    [/^Disable/, { status: "ok", enabled: false }, /Rule disabled/],
-    [/^Remove Rule/, { status: "not_found" }, /Rule not found/],
-    [/^Clear History/, { status: "denied" }, /Access denied/],
-  ]) {
-    await page.evaluate(reply => { window.reply = reply; }, reply);
-    await button(action).click();
-    await page.getByRole("dialog").getByRole("button", { name: action }).click();
-    assert.match(await page.locator(".rules-note[role=status]").innerText(), expected);
-  }
-  await button(/^Remove Rule/).click();
-  await page.evaluate(() => { window.reply = new Promise(resolve => { window.finish = resolve; }); });
-  await page.getByRole("dialog").getByRole("button", { name: /^Remove Rule/ }).click();
-  await page.evaluate(() => {
-    change({ connected: false });
-    finish({ status: "removed" });
-    panel.update({ ...source, revision: source.revision - 1, connected: true });
-  });
-  assert.ok(await button(/^Remove Rule/).isDisabled());
-  assert.doesNotMatch(await page.locator(".rules").innerText(), /Rule removed/);
-  await page.evaluate(() => change({ connected: true }));
-  await page.getByRole("radio", { name: /Workshop review/ }).check();
-}
-
-test("Rules in the offline shell preserves scope, review, focus and layout", async t => {
-  const { chromium } = require("playwright-core");
-  const browser = await chromium.launch({ channel: "chrome", headless: true,
-    args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"] });
-  t.after(() => browser.close());
-  let png;
-  for (const [mode, width, height] of [["dark", 1440, 900], ["light", 1024, 768],
-    ["forced", 1024, 768], ["zoom", 512, 384]]) {
-    const options = { viewport: { width, height }, deviceScaleFactor: mode === "zoom" ? 2 : 1,
-      forcedColors: mode === "forced" ? "active" : "none", reducedMotion: "reduce" };
-    await withOfflinePage(browser, options, specimen(), async page => {
-      await open(page);
-      if (mode === "light") await page.evaluate(() => { document.body.dataset.theme = "light"; });
-      assert.deepEqual(await page.evaluate(() => calls), []);
-      assert.equal(await page.evaluate(() => queries[0][0]), "/api/work/query");
-      assert.ok(await page.getByRole("gridcell", { name: "Refused" }).isVisible());
-      await fits(page);
-      const selected = page.getByRole("radio", { name: /Workshop review/ });
-      await selected.focus();
-      await page.keyboard.press("ArrowDown");
-      assert.ok(await page.getByRole("button", { name: /^Disable/ }).isVisible());
-      await page.keyboard.press("ArrowUp");
-      if (mode === "dark") png = await page.screenshot();
-      if (mode === "light") await edit(page);
-      else await review(page);
-      await checkAccess(page);
-      if (mode === "dark") await checkResults(page);
-      await page.getByRole("button", { name: /^Enable/ }).click();
-      await page.keyboard.press("Control+Shift+F12");
-      assert.equal(await page.getByRole("dialog").count(), 0);
-      await page.evaluate(() => change({ role: "denied" }));
-      assert.doesNotMatch(await page.locator(".rules").innerText(), /Workshop review/);
-      await page.evaluate(() => panel.destroy());
-      assert.equal(await page.locator(".rules").count(), 0);
-      t.diagnostic(mode + " passed keyboard and overflow checks");
-    });
-  }
-  t.diagnostic("Screenshot SHA-256 " + require("node:crypto").createHash("sha256").update(png).digest("hex"));
-  if (process.env.RULES_PROOF) writeFileSync(process.env.RULES_PROOF, png, { flag: "wx" });
+test("a viewer reads the rules and can still turn them all off", async t => {
+  const {view, page, at} = await ready(t);
+  await fill(at, "names", "scanap");
+  await at.add.click();
+  await at.confirm.click();
+  await at.row("names").waitFor();
+  await view.tell("viewer");
+  await page.goto(view.origin + config.path);
+  await at.row("names").waitFor();
+  assert.equal(await at.table.getByRole("button", {name: /Enable|Disable|Remove/}).count(), 0);
+  assert.equal(await at.add.count(), 0);
+  await shot(page, "viewer");
+  await at.button("Turn all off").click();
+  await at.says("1 rule turned off.").waitFor();
+  assert.deepEqual(await view.tell("see"), []);
+  assert.deepEqual(view.errors, []);
 });

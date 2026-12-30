@@ -59,9 +59,9 @@ test("the older view opens the requested tab or explains what is missing", async
     for (const [key, view, closed, from = "/"] of [
       ["hunt-targets", "hunt", "#subpanel-hunt-ble"],
       ["xcomm-pool", "device", "#view-hunt"],
-      // "/" sends this tab to the workspace's own Survey page.
+      // "/" sends these tabs to the workspace's own pages.
       ["scanners-plan", "scanners", "#subpanel-scanners-boards", "/reform?workspace=legacy"],
-      ["xcomm-rules", "device", "#subpanel-xcomm-pool"]
+      ["xcomm-rules", "device", "#subpanel-xcomm-pool", "/reform?workspace=legacy"]
     ]) {
       await t.test(key + " opens in Pro", async () => {
         await page.goto(from + "#subtab-" + key);
@@ -131,7 +131,7 @@ test("the older view opens the requested tab or explains what is missing", async
     await t.test("Simple mode explains a Pro tab until the next view change", async () => {
       await page.goto("/reform?workspace=legacy");
       await setMode("simple");
-      await page.goto("/#subtab-xcomm-rules");
+      await page.goto("/reform?workspace=legacy#subtab-xcomm-rules");
       await page.waitForURL("**/reform?workspace=legacy#*");
       assert.equal(await depth.getAttribute("data-depth"), "simple");
       assert.ok(await page.locator("#view-device").isVisible());
@@ -147,7 +147,7 @@ test("the older view opens the requested tab or explains what is missing", async
       await page.locator("#railtab-device").click();
       await page.locator("#subtab-device-fw").click();
       assert.ok(await page.locator("#subpanel-device-fw").isVisible());
-      await page.goto("/#subtab-xcomm-rules");
+      await page.goto("/reform?workspace=legacy#subtab-xcomm-rules");
       await page.waitForURL("**/reform?workspace=legacy#*");
       assert.ok(await page.locator("#subpanel-device-dash").isVisible(), "Dashboard is hidden");
       assert.ok(await page.locator("#subpanel-xcomm-pool").isVisible());
@@ -155,7 +155,7 @@ test("the older view opens the requested tab or explains what is missing", async
     });
 
     await t.test("choosing a different tab cancels the request before switching to Pro", async () => {
-      await page.goto("/#subtab-xcomm-rules");
+      await page.goto("/reform?workspace=legacy#subtab-xcomm-rules");
       await page.locator("#subtab-status").waitFor();
       await page.locator("#subtab-device-fw").click();
       assert.equal(new URL(page.url()).hash, "#device");
@@ -166,7 +166,7 @@ test("the older view opens the requested tab or explains what is missing", async
     });
 
     await t.test("choosing Pro opens the addressed tab and clears its hint", async () => {
-      await page.goto("/#subtab-xcomm-rules");
+      await page.goto("/reform?workspace=legacy#subtab-xcomm-rules");
       await page.locator("#subtab-status").waitFor();
       await setMode("pro");
       assert.ok(await page.locator("#subpanel-xcomm-rules").isVisible(), "Rules is hidden after Pro");
@@ -203,7 +203,6 @@ test("workspace navigation replaces fixture-only pages", async t => {
     ["Graph", "analyze/graph", "hunt", "hunt-graph"],
     ["Recovery", "analyze/recovery", "crack"],
     ["Targets", "scan/targets", "hunt", "hunt-targets"],
-    ["Rules", "operate/rules", "device", "xcomm-rules"],
   ];
   const unbuilt = [
     ["Missions", "operate/missions"],

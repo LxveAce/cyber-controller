@@ -10,6 +10,7 @@ import pytest
 
 from src.config import settings
 from src.core import safety
+from src.core.cross_comm import AutoRouter, EventBus
 from src.core.device_manager import DeviceManager
 from src.core.drive.store import SessionStore
 from src.models.device import Device
@@ -280,6 +281,7 @@ def test_no_stop_waits_for_the_saved_settings(tmp_path):
         field = app.extensions["cc_field"]
         field._services["drive_store"] = SessionStore(tmp_path)
         field._attempted.add("drive_store")
+        app.extensions["cc_auto_router"] = AutoRouter(EventBus(), lambda port, command: None)
         client, headers = sign_in(app)
         for name, item in stops.items():
             page = item["page"]
@@ -585,7 +587,8 @@ UNASKED = {
     "broadcast.transmit", "broadcast.transmitIllegal", "broadcast.transmitLab",
     "console.sendChange", "console.sendIllegal", "console.sendLab", "drive.begin", "hosts.run",
     "inventory.driveStart", "library.resume", "macros.playChange", "macros.playIllegal",
-    "macros.playLab", "mesh.send", "scanners.check",
+    "macros.playLab", "mesh.send", "rules.add", "rules.enable", "rules.enableIllegal",
+    "rules.enableLab", "scanners.check",
     "scanners.close-pairing", "scanners.identify", "scanners.pair", "survey.start", "surveySession.start",
     "terminal.lineChange", "terminal.lineIllegal", "terminal.lineLab",
 }
