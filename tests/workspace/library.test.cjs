@@ -34,7 +34,10 @@ const interrupted = { id: '20250102-081000', name: 'Riverside', origin: 'recover
 const imported = { id: '20250101-123000', name: 'East ridge', origin: 'import', state: 'stopped',
   counts: { rows: 84 }, files: [{ name: 'ridge.csv', rows_ok: 84, rows_bad: 2, bytes: 8800,
     kind: 'wigle', sha256: 'cd'.repeat(32), privacy: 'shareable' }],
-  outcomes: { 'ridge.csv': { wigle: { state: 'retry', detail: 'Service unavailable' } } } };
+  outcomes: { 'ridge.csv': {
+    wigle: { state: 'retry', detail: 'Service unavailable' },
+    wdgwars: { state: 'unconfirmed', ref: '42' }
+  } } };
 const fixtures = {
   sessions: { rows: [track, interrupted, imported] },
   logs: { files: [{ name: 'sample.log', size: 0, current: true, written: 1735689600 }] }
@@ -142,6 +145,7 @@ test('offline shell, keyboard, artifacts and responsive layout', async t => {
       }), true);
       assert.match(await text(), /Missing annotation file/);
       assert.match(await text(), /Retry needed/);
+      assert.match(await text(), /wdgwars · Answered without confirming · Job 42/);
       assert.match(await text(), /Unknown dropped/);
       assert.match(await text(), /0 dropped/);
       assert.equal(await host.locator('[data-command="library.resume"]').count(), 0);

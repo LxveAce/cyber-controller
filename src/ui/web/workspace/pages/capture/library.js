@@ -6,6 +6,7 @@
     waiting: 'Waiting', stopping: 'Stopping', discarded: 'Discarded' };
   const origins = { import: 'Imported', live: 'Recorded', recovered: 'Recovered' };
   const outcomes = { pending: 'Pending', retry: 'Retry needed', auth: 'Authentication needed',
+    unconfirmed: 'Answered without confirming',
     done: 'Uploaded', duplicate: 'Duplicate', rejected: 'Rejected', nothing: 'Nothing to upload' };
   const alignment = { aligned: 'Aligned', missing_pair: 'Missing annotation file',
     rate_mismatch: 'Sample rates differ', unknown_phone_time: 'Unknown start time' };
@@ -149,8 +150,9 @@
       if (!receipts) note(box, 'Upload history unknown.');
       else if (!Object.keys(receipts).length) note(box, 'No upload recorded.');
       else for (const [service, result] of Object.entries(receipts)) {
+        const reference = result.state === 'unconfirmed' ? 'Job ' : 'Receipt ';
         add(box, 'p', [service, label(outcomes, result.state), result.detail,
-          result.ref && 'Receipt ' + result.ref, time(result.time)].filter(Boolean).join(' · '));
+          result.ref && reference + result.ref, time(result.time)].filter(Boolean).join(' · '));
       }
     }
 
