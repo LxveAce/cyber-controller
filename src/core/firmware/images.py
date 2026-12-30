@@ -6,6 +6,7 @@ import hashlib
 import io
 import os
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import PureWindowsPath
 
@@ -16,6 +17,7 @@ from src.core.firmware.fetch import KeptFile
 from src.core.firmware.outcome import Refused
 from src.core.firmware.plan import BoardRead, Expect
 from src.core.firmware.readers import ImageError, uf
+from src.core.firmware.readers import hex as intel_hex
 
 _MIB = 1024 * 1024
 MAX_IMAGE_BYTES = 64 * _MIB
@@ -24,6 +26,17 @@ _KINDS = frozenset({
     ff.DFUSE, ff.NRF_DFU_PACKAGE, ff.FLIPPER_PACKAGE, ff.ARCHIVE,
 })
 _ESP_LAYOUTS = (ff.APP, "bootloader", ff.WHOLE, ff.ESP8266_IMAGE)
+
+
+@dataclass(frozen=True, slots=True)
+class _Reader:
+    read: Callable[[memoryview], str | None]
+    overrules: frozenset[str]
+
+
+_READERS = {
+    ff.INTEL_HEX: _Reader(intel_hex.read, frozenset({ff.UNKNOWN})),
+}
 
 
 @dataclass(frozen=True, slots=True, init=False)
@@ -124,8 +137,20 @@ def _structure(view: memoryview, layout: str, chip: str, notes: list[str]) -> bo
     if layout == ff.UF2:
         notes.extend(uf.read(view).notes)
         return True
+    if reader := _READERS.get(layout):
+        note = reader.read(view)
+        if note is not None:
+            notes.append(note)
+            return False
+        return True
     notes.append(f"No structure was checked for {layout or 'unknown'} bytes.")
     return False
+
+
+def _tool_refusal(name: str, kind: str, takes: frozenset[str]) -> Refused | None:
+    if takes and kind not in takes:
+        return Refused(f"The selected tool cannot use {name} ({kind}).", "kind")
+    return None
 
 
 def _inspect(path: str, name: str, expect: Expect, takes: frozenset[str],
@@ -147,15 +172,18 @@ def _inspect(path: str, name: str, expect: Expect, takes: frozenset[str],
         proved.add("pin")
 
     found = ff.read(head)
+    kind = found.kind
     layout = expect.kind
-    if layout != "raw" and found.kind != ff.UNKNOWN:
-        if (layout in _KINDS and layout != found.kind
-                and (layout, found.kind) != (ff.WHOLE, ff.ESP8266_IMAGE)):
-            return Refused(f"{name} has the wrong file type. Found {found.kind}, "
+    reader = _READERS.get(layout)
+    defer_kind = reader is not None and kind in reader.overrules
+    if layout != "raw" and kind != ff.UNKNOWN and not defer_kind:
+        if (layout in _KINDS and layout != kind
+                and (layout, kind) != (ff.WHOLE, ff.ESP8266_IMAGE)):
+            return Refused(f"{name} has the wrong file type. Found {kind}, "
                            f"expected {layout}.", "kind")
-        if takes and found.kind not in takes:
-            return Refused(f"The selected tool cannot use {name} ({found.kind}).", "kind")
-        layout = found.kind
+        if refusal := _tool_refusal(name, kind, takes):
+            return refusal
+        layout = kind
 
     notes = []
     if data is None:
@@ -169,7 +197,11 @@ def _inspect(path: str, name: str, expect: Expect, takes: frozenset[str],
         except esp.ImageError as exc:
             where = f" at 0x{exc.offset:x}" if exc.rule in ("checksum", "hash") else ""
             return Refused(f"In {name}{where} the {exc}.", exc.rule)
-    return _Findings(found.kind, found.chip, frozenset(proved), tuple(notes))
+    if defer_kind and "structure" in proved:
+        kind = layout
+        if refusal := _tool_refusal(name, kind, takes):
+            return refusal
+    return _Findings(kind, found.chip, frozenset(proved), tuple(notes))
 
 
 def _fit(file: KeptFile, mb: int | None, chip: str = "") -> Refused | None:
