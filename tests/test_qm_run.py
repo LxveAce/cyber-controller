@@ -255,3 +255,27 @@ def test_a_start_after_a_stop_sends_the_plan_again(first, second, answer, left):
     assert new[0] > old[0] and new[1] == second
     assert said["nodes"][ident]["run_state"] == "run"
     run.stop()
+
+
+@pytest.mark.parametrize("choice", [{"bands": [], "ble": True}, {"bands": ["5"], "ble": False}],
+                         ids=["Bluetooth alone", "5 GHz alone"])
+def test_a_board_that_can_scan_nothing_chosen_is_sent_nothing(choice):
+    links = Links()
+    run = ScannerRun(links, real_registry("001122334455"), None)
+    request = {"country": "US", **choice}
+    assert run.preview(request) == {}
+    assert run.start(None, request)["nodes"] == {}
+    run._reconcile()
+    assert links.calls == []
+    run.stop()
+
+
+def test_a_board_whose_last_choice_is_switched_off_is_told():
+    board = {**node("001122334455"), "capabilities": ["wifi24", "ble"], "ble_enabled": True}
+    links = Links()
+    run = ScannerRun(links, Registry([board]), None)
+    run.start(None, {"country": "US", "bands": [], "ble": True})
+    board["ble_enabled"] = False
+    run._reconcile()
+    assert [args[-1] for _, command, args, _ in links.calls if command == "PLAN"] == [1, 0]
+    run.stop()

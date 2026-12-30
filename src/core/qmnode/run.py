@@ -15,6 +15,10 @@ STOPPED_STARTING = "Stopped while the boards were being started."
 OWNED_ELSEWHERE = "A Drive recording or an Evidence survey runs these boards. Stop it there."
 
 
+def _scans(plan):
+    return bool(plan.channels or plan.ble)
+
+
 class ScannerRun:
     def __init__(self, links, registry, ctx):
         self._links = links
@@ -107,9 +111,10 @@ class ScannerRun:
     def preview(self, request: dict) -> dict[str, NodePlan]:
         """The plans a start with *request* would send now. Takes no lock: a round holds it
         while a board is silent."""
-        return planner.plan(self._ready(request), request.get("country", "US"),
-                            request.get("bands"), request.get("ble", False), {},
-                            after=self._spent)
+        plans = planner.plan(self._ready(request), request.get("country", "US"),
+                             request.get("bands"), request.get("ble", False), {},
+                             after=self._spent)
+        return {key: plan for key, plan in plans.items() if _scans(plan)}
 
     def _reconcile(self):
         with self._lock:
@@ -121,6 +126,9 @@ class ScannerRun:
                                      self._request.get("bands"),
                                      self._request.get("ble", False), self._plans,
                                      after=self._spent)
+                # A board already in this run is still told that nothing is left for it to scan.
+                plans = {key: plan for key, plan in plans.items()
+                         if _scans(plan) or key in self._plans}
             except (TypeError, ValueError):
                 return
             for node_id, plan in plans.items():

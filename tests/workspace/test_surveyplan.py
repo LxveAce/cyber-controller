@@ -213,6 +213,20 @@ def test_bluetooth_alone_is_a_plan(rig):  # noqa: F811
     assert (seen["boards"][0]["channels"], seen["boards"][0]["bluetooth"]) == ("—", True)
 
 
+def test_a_board_that_can_scan_nothing_chosen_is_left_out(rig):  # noqa: F811
+    opened(rig)
+    rig.nodes.save(BOARD, name="North", ble=False, led=None)
+    page = desk(rig)
+    seen = page.send("survey.preview", country="US", bands=[], ble=True).result
+    assert seen["boards"] == []
+    assert seen["says"] == "No ready board can scan this choice. A survey started now waits for one."
+    started = page.send(seen["start"])
+    assert "No ready board can scan this choice." in started.review
+    assert started.result["status"] == "Survey started. It waits for a saved board."
+    assert not sent(rig, "PLAN", "START")
+    assert page.send("survey.state").result["boards"][0]["state"] == "—"
+
+
 def test_the_countries_offered_are_the_ones_with_channels(rig):  # noqa: F811
     panel, = desk(rig).description()["panels"]
     form = next(item for item in panel["commands"] if item["id"] == "survey.preview")["request"]

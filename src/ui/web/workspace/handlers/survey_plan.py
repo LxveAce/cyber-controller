@@ -124,6 +124,13 @@ def _boards(count):
     return f"{count} board" if count == 1 else f"{count} boards"
 
 
+def _none(call):
+    links = _service(call, "qm_links")
+    ready = any(node.saved and node.link_state == "ready" and links.reach(node.id)
+                for node in _service(call, "node_registry").snapshot())
+    return "No ready board can scan this choice." if ready else ""
+
+
 def _classify(call, request):
     if not request.bands and not request.ble:
         raise Refused("invalid", NOTHING, field="bands")
@@ -176,7 +183,7 @@ def state(call, request: Empty) -> Reply[State]:
 def preview(call, request: Options) -> Preview:
     rows = _planned(call, request)
     says = f"{_boards(len(rows))} planned." if rows else (
-        "No saved board is ready. A survey started now waits for one.")
+        f"{_none(call) or 'No saved board is ready.'} A survey started now waits for one.")
     begin = None
     if call.access.role == "operator":
         begin = start.offer(**asdict(request), blocked=_busy(_service(call, "scanners")))
@@ -197,7 +204,7 @@ def _review(call, request):
     lines = [f"Country {NO_COUNTRY.get(request.country, request.country)}. {', '.join(chosen)}."]
     lines += [f"{row.board} ({row.id}). {row.route.rstrip('.')}. Channels {row.channels}. "
               f"Bluetooth {'on' if row.bluetooth else 'off'}." for row in rows] or [
-                  "No board is ready now."]
+                  _none(call) or "No board is ready now."]
     lines.append(PROBES)
     lines += [f"Stop cannot reach {row.board} from here." for row in rows
               if _radio_only(links, row.id)]
