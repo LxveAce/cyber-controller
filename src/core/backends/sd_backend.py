@@ -1106,10 +1106,9 @@ def cache_dir_if_there(name: str) -> str | None:
 
 def private_cache_dir(name: str, on_line: Optional[Line] = None) -> str:
     """Make the private cache on first use and announce its path once per run."""
-    d = cache_dir_if_there(name)
     if platform.system() not in ("Linux", "Darwin"):
         d = kept_files.Kept(name, "").folder()
-    elif d is None:
+    elif (d := cache_dir_if_there(name)) is None:
         app = _image_root()
         d = str(app / name)
         for path in (str(app), d):

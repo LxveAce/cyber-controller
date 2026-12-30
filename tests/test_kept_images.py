@@ -50,6 +50,26 @@ def files(root):
     return {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows directory junction")
+@pytest.mark.parametrize("operation", ["fetch", "work"])
+def test_images_behind_a_junction(cache, tmp_path, monkeypatch, operation):
+    import _winapi
+
+    moved = tmp_path / "moved"
+    moved.mkdir()
+    _winapi.CreateJunction(str(moved), str(cache))
+    if operation == "fetch":
+        serve(monkeypatch, response())
+        result = obtain(tmp_path / "job")
+        assert not isinstance(result, Refused), result
+        assert Path(result.path).read_bytes() == path_of(moved, Purpose.OS).read_bytes() == b"abc"
+    else:
+        with drive_images.work_folder() as work:
+            assert Path(work).is_dir() and Path(work).parent.samefile(moved / "os_work")
+    found = kept.inventory()
+    assert not found.images and found.skipped
+
+
 def test_releases_companions_and_pi_survive_separate_jobs(cache, pair, tmp_path, monkeypatch):
     packed = gzip.compress(RAW)
     serve(monkeypatch, *[response() for _ in range(5)], answer(RAW, len(RAW)),
