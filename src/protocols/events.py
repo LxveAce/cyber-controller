@@ -19,10 +19,13 @@ import typing
 from collections.abc import Callable, Mapping
 from enum import Enum
 
+from src.core.hearing import Standing
+
 __all__ = [
-    "AlprSeen", "ApListed", "ApSeen", "BleReport", "BleSeen", "BoardSaid", "ClientSeen", "Event",
-    "Length", "LineKind", "Mac", "NfcSeen", "Range", "ReportForm", "RfidSeen", "Sighting",
-    "SubGhzSeen", "TextLine", "channel_of", "name_hex_of", "number_of", "record", "rssi_of",
+    "AlprSeen", "ApListed", "ApSeen", "ArmSaid", "ArmWord", "AttackStarted", "AttackStopped",
+    "BleReport", "BleSeen", "BoardSaid", "ClientSeen", "Event", "InfoSaid", "Length", "LineKind",
+    "Mac", "NfcSeen", "Range", "ReportForm", "RfidSeen", "Sighting", "StopAnswer", "SubGhzSeen",
+    "TextLine", "channel_of", "name_hex_of", "number_of", "record", "rssi_of",
 ]
 
 log = logging.getLogger(__name__)
@@ -472,6 +475,7 @@ _Name = typing.Annotated[str, Length(0, 64)]
 # One token: a number as the board wrote it, a few hex digits, a word from a short list.
 _Word = typing.Annotated[str, Length(0, 32)]
 _GivenWord = typing.Annotated[str, Length(1, 32)]
+_GivenName = typing.Annotated[str, Length(1, 64)]
 # A board's word for how a network is secured. The drive's store, where the word ends up
 # untouched, takes this much (core/field/codec.py, note), and no label the host's own
 # sweep writes is longer (core/hostradio/wifi_sweep.py, _security).
@@ -495,6 +499,118 @@ class TextLine(Event):
     @property
     def event_type(self) -> str:
         return self.kind.value
+
+
+class ArmWord(Enum):
+    """What a board's word on its gate means to the app."""
+
+    SAFE = "safe"
+    PENDING = "pending"
+    ARMED = "armed"
+    TX_DISABLED = "tx_disabled"
+    #: A word the app does not know. It is shown as the board printed it.
+    OTHER = "other"
+
+
+@record
+class ArmSaid(BoardSaid):
+    """The state of a board's gate on its attacks, in the board's word."""
+
+    OLD = "arm_state"
+    OLD_KEYS = {"said": "state", "token": "token", "window_s": "window"}
+    #: The word as the board printed it.
+    said: _GivenWord
+    #: The code the board asks to be typed back, and the seconds it gives for that.
+    token: _Number | None
+    window_s: typing.Annotated[int, Range(1, 86_400)] | None
+    standing: Standing = Standing.UNASKED
+
+    @property
+    def word(self) -> ArmWord:
+        try:
+            return ArmWord(self.said)
+        except ValueError:
+            return ArmWord.OTHER
+
+
+@record
+class AttackStarted(BoardSaid):
+    """An attack a board said it started. It raises care, so it has no standing."""
+
+    OLD = "attack_seen"
+    OLD_KEYS = {"name": "started"}
+    #: From the parser's own table, never from a line.
+    name: _GivenName
+
+
+@record
+class AttackStopped(BoardSaid):
+    """The attacks a board said it ended, or cannot run."""
+
+    OLD = "attack_seen"
+    OLD_KEYS = {"names": "stopped"}
+    #: From the parser's own table, never from a line.
+    names: typing.Annotated[tuple[_GivenName, ...], Length(1, 16)]
+    standing: Standing = Standing.UNASKED
+
+
+@record
+class StopAnswer(BoardSaid):
+    """A line that a firmware's table reads as the answer to a stop."""
+
+    OLD = "info"
+    OLD_KEYS = {"words": "message"}
+    #: The whole line.
+    words: typing.Annotated[str, Length(1, 256)]
+    standing: Standing = Standing.UNASKED
+
+
+@record
+class InfoSaid(BoardSaid):
+    """What a board says it is, what it can do and how its gate stands. None is what the line
+    did not say."""
+
+    OLD = "device_info"
+    OLD_KEYS = {"fw": "fw", "board": "board", "chip": "chip", "ui": "ui", "panel": "panel",
+                "target_said": "target_said", "ops_attach": "ops_attach", "heap": "heap",
+                "proto_version": "proto_version", "tx": "tx", "capabilities": "caps_tokens",
+                "arm": "arm"}
+    fw: _Name | None
+    board: _Name | None
+    chip: _Name | None
+    ui: _Name | None
+    panel: _Name | None
+    #: The firmware a relay says its board runs. It is shown, and binds nothing.
+    target_said: _Name | None
+    #: How many operations are ready, how many are planned, and how many are neither: those that
+    #: need a module attached and those the board cannot run. All three or none.
+    ops_ready: _Number | None
+    ops_planned: _Number | None
+    ops_other: _Number | None
+    #: How many of ops_other need a module attached.
+    ops_attach: _Number | None
+    #: Free memory, in bytes.
+    heap: _Number | None
+    proto_version: _Number | None
+    #: Whether the build can transmit attacks at all.
+    tx: bool | None
+    capabilities: typing.Annotated[tuple[_GivenWord, ...], Length(0, 64)] | None
+    #: The board's word on its gate, and the standing of that word alone.
+    arm: _GivenWord | None
+    standing: Standing = Standing.UNASKED
+
+    @property
+    def data(self) -> dict:
+        data = _old_data(self)
+        if self.ops_ready is not None:
+            data["ops"] = {"ready": self.ops_ready, "planned": self.ops_planned,
+                           "attachable_unavailable": self.ops_other}
+        return data
+
+    def check(self) -> None:
+        counts = (self.ops_ready, self.ops_planned, self.ops_other)
+        if None in counts and counts != (None, None, None):
+            raise ValueError("InfoSaid takes all three counts of operations, or none")
 
 
 @record

@@ -30,8 +30,10 @@ def imported(source: str) -> set[str]:
 
 def parsers(source: str) -> set[str]:
     """The modules of src/protocols that *source* imports, by any form. The package itself,
-    with its registry, is not one."""
+    with its registry, is not one, and neither is the module of the records, which reads no
+    line."""
     return {name for name in imported(source) if name.startswith("src.protocols.")
+            and name != "src.protocols.events"
             and (ROOT / (name.replace(".", "/") + ".py")).is_file()}
 
 
@@ -49,6 +51,14 @@ def test_every_form_of_importing_a_parser_is_seen(source):
 
 def test_the_registry_of_the_package_is_no_parser():
     assert parsers("from src.protocols import PROTOCOLS, get_protocol") == set()
+
+
+@pytest.mark.parametrize("source", [
+    "from src.protocols import events", "import src.protocols.events",
+    "def take():\n    from src.protocols.events import ArmSaid"])
+def test_the_module_of_the_records_is_no_parser_and_imports_none(source):
+    assert parsers(source) == set()
+    assert parsers(read("src/protocols/events.py")) == set()
 
 
 @pytest.mark.parametrize("path", ["src/core/arm_gate.py", "src/models/device.py"])

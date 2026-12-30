@@ -12,16 +12,22 @@ from typing import Annotated, Any, ClassVar, get_args, get_type_hints
 
 import pytest
 
+from src.core.hearing import Standing
 from src.protocols import events
 from src.protocols.events import (
     AlprSeen,
     ApListed,
     ApSeen,
+    ArmSaid,
+    ArmWord,
+    AttackStarted,
+    AttackStopped,
     BleReport,
     BleSeen,
     BoardSaid,
     ClientSeen,
     Event,
+    InfoSaid,
     Length,
     LineKind,
     Mac,
@@ -30,6 +36,7 @@ from src.protocols.events import (
     ReportForm,
     RfidSeen,
     Sighting,
+    StopAnswer,
     SubGhzSeen,
     TextLine,
     channel_of,
@@ -66,6 +73,13 @@ GOOD = {
     SubGhzSeen: dict(frequency="433.92MHz", protocol="", code="", rssi=None),
     NfcSeen: dict(uid="04AB", tag_type="", atqa="", sak=""),
     RfidSeen: dict(serial="1234", tag_type="", contents=""),
+    ArmSaid: dict(said="armed", token=None, window_s=None),
+    AttackStarted: dict(name="the evil portal"),
+    AttackStopped: dict(names=("the evil portal",)),
+    StopAnswer: dict(words="badble stopped"),
+    InfoSaid: dict(fw=None, board=None, chip=None, ui=None, panel=None, target_said=None,
+                   ops_ready=None, ops_planned=None, ops_other=None, ops_attach=None, heap=None,
+                   proto_version=None, tx=None, capabilities=None, arm=None),
 }
 
 
@@ -82,13 +96,15 @@ def report(**given) -> BleReport:
     return build(BleReport, **given)
 
 
-def test_the_module_declares_these_records_and_no_board_said_one():
+def test_the_module_declares_these_records_under_their_roots():
     assert {kind.__name__ for kind in made_here()} == {
         "TextLine", "ApSeen", "ApListed", "ClientSeen", "BleSeen", "BleReport", "AlprSeen",
-        "SubGhzSeen", "NfcSeen", "RfidSeen"}
-    assert [kind for kind in made_here() if issubclass(kind, BoardSaid)] == []
-    assert {kind.__name__ for kind in made_here() if not issubclass(kind, Sighting)} == {
-        "TextLine"}
+        "SubGhzSeen", "NfcSeen", "RfidSeen", "ArmSaid", "AttackStarted", "AttackStopped",
+        "StopAnswer", "InfoSaid"}
+    assert {kind for kind in made_here() if issubclass(kind, BoardSaid)} == {
+        ArmSaid, AttackStarted, AttackStopped, StopAnswer, InfoSaid}
+    assert {kind for kind in made_here() if not issubclass(kind, (Sighting, BoardSaid))} == {
+        TextLine}
 
 
 @pytest.mark.parametrize("kind", made_here(), ids=lambda kind: kind.__name__)
@@ -525,7 +541,8 @@ def refusals(monkeypatch, caplog):
     return Refusals(caplog)
 
 
-@pytest.mark.parametrize("kind", [ApSeen, ApListed, ClientSeen, BleSeen, BleReport, TextLine])
+@pytest.mark.parametrize("kind", [ApSeen, ApListed, ClientSeen, BleSeen, BleReport, TextLine,
+                                  ArmSaid, AttackStarted, AttackStopped, StopAnswer, InfoSaid])
 def test_of_gives_the_record_its_class_builds_and_logs_nothing(kind, refusals):
     made = kind.of("a_parser", **GOOD[kind])
 
@@ -874,14 +891,117 @@ def test_the_other_first_records_give_their_old_names_and_keys():
     assert tag.data == {"uid": "04AB", "nfc_type": "NTAG215", "atqa": "0044", "sak": "00"}
 
 
-def test_only_the_stated_flags_have_a_default():
+def test_only_the_stated_flags_and_a_standing_have_a_default():
     defaults = {(kind.__name__, field.name): field.default for kind in made_here()
                 for field in dataclasses.fields(kind) if field.default is not dataclasses.MISSING}
 
     assert defaults == {("ApSeen", "name_incomplete"): False, ("ApSeen", "rogue"): False,
                         ("ApListed", "name_incomplete"): False,
                         ("BleSeen", "name_incomplete"): False,
-                        ("BleSeen", "label_incomplete"): False, ("BleSeen", "tracker"): False}
+                        ("BleSeen", "label_incomplete"): False, ("BleSeen", "tracker"): False,
+                        ("ArmSaid", "standing"): Standing.UNASKED,
+                        ("AttackStopped", "standing"): Standing.UNASKED,
+                        ("StopAnswer", "standing"): Standing.UNASKED,
+                        ("InfoSaid", "standing"): Standing.UNASKED}
+
+
+MOST = 999_999_999
+OPS = ("ops_ready", "ops_planned", "ops_other")
+
+
+@pytest.mark.parametrize("kind, field, least, most", [
+    (ArmSaid, "said", 1, 32), (AttackStarted, "name", 1, 64), (StopAnswer, "words", 1, 256),
+    *((InfoSaid, field, 0, 64)
+      for field in ("fw", "board", "chip", "ui", "panel", "target_said")),
+    (InfoSaid, "arm", 1, 32)])
+def test_the_text_of_what_a_board_says_is_held_at_its_bounds(kind, field, least, most):
+    for size in (least, most):
+        assert getattr(build(kind, **{field: "x" * size}), field) == "x" * size
+    for size in {least - 1, most + 1} - {-1}:
+        with pytest.raises(ValueError, match=rf"^{kind.__name__}\.{field} "):
+            build(kind, **{field: "x" * size})
+
+
+@pytest.mark.parametrize("kind, field, least, most", [
+    (ArmSaid, "token", 0, MOST), (ArmSaid, "window_s", 1, 86_400),
+    *((InfoSaid, field, 0, MOST) for field in (*OPS, "ops_attach", "heap", "proto_version"))])
+def test_the_numbers_a_board_says_are_held_at_their_bounds(kind, field, least, most):
+    beside = dict.fromkeys(OPS, 1) if field in OPS else {}
+    for number in (least, most):
+        assert getattr(build(kind, **{**beside, field: number}), field) == number
+    for number in (least - 1, most + 1):
+        with pytest.raises(ValueError, match=rf"^{kind.__name__}\.{field} "):
+            build(kind, **{**beside, field: number})
+    with pytest.raises(TypeError, match=rf"^{kind.__name__}\.{field} "):
+        build(kind, **{**beside, field: True})
+
+
+@pytest.mark.parametrize("kind, field, least, most, longest", [
+    (AttackStopped, "names", 1, 16, 64), (InfoSaid, "capabilities", 0, 64, 32)])
+def test_the_lists_a_board_says_are_held_at_their_bounds(kind, field, least, most, longest):
+    for given in (("x",) * least, ("x" * longest,) * most):
+        assert getattr(build(kind, **{field: given}), field) == given
+    for given in (("x",) * (most + 1), ("",), ("x" * (longest + 1),), *([()] if least else [])):
+        with pytest.raises(ValueError, match=rf"^{kind.__name__}\.{field} "):
+            build(kind, **{field: given})
+
+
+@pytest.mark.parametrize("said, word", [
+    ("safe", ArmWord.SAFE), ("pending", ArmWord.PENDING), ("armed", ArmWord.ARMED),
+    ("tx_disabled", ArmWord.TX_DISABLED), ("cooling", ArmWord.OTHER), ("ARMED", ArmWord.OTHER),
+    ("other", ArmWord.OTHER)])
+def test_the_word_of_the_gate_is_read_from_what_the_board_printed(said, word):
+    made = build(ArmSaid, said=said)
+    assert (made.word, made.said) == (word, said)
+
+
+@pytest.mark.parametrize("kind", [ArmSaid, AttackStopped, StopAnswer, InfoSaid])
+def test_a_standing_is_the_enum_and_no_word_a_line_could_hold(kind, refusals):
+    for given in ("taken", None, True, {"answer": {}}):
+        assert kind.of("a_parser", **GOOD[kind], standing=given) is None
+    assert events._told == {(kind.__name__, "standing", "kind")}
+    assert build(kind, standing=Standing.TAKEN).standing is Standing.TAKEN
+
+
+@pytest.mark.parametrize("given", [
+    dict(zip(OPS, row, strict=True)) for row in (
+        (1, None, None), (None, 1, None), (None, None, 1), (1, 1, None), (1, None, 1),
+        (None, 1, 1))], ids=str)
+def test_the_three_counts_of_operations_come_together_or_not_at_all(given, refusals):
+    assert InfoSaid.of("a_parser", **{**GOOD[InfoSaid], **given}) is None
+    assert events._told == {("InfoSaid", "check()", "check")}
+
+
+def test_what_a_board_says_of_itself_gives_its_old_names_and_keys():
+    armed = ArmSaid(said="pending", token=1234, window_s=30, standing=Standing.TAKEN)
+    stopped = AttackStopped(names=("the evil portal", "the karma access point"))
+
+    assert (armed.event_type, armed.data) == (
+        "arm_state", {"state": "pending", "token": 1234, "window": 30})
+    assert build(ArmSaid).data == {"state": "armed"}
+    assert (build(AttackStarted).event_type, build(AttackStarted).data) == (
+        "attack_seen", {"started": "the evil portal"})
+    assert (stopped.event_type, stopped.data) == (
+        "attack_seen", {"stopped": ("the evil portal", "the karma access point")})
+    assert (build(StopAnswer).event_type, build(StopAnswer).data) == (
+        "info", {"message": "badble stopped"})
+
+
+def test_what_a_board_says_it_is_gives_the_old_keys_and_leaves_out_what_it_did_not_say():
+    whole = InfoSaid(fw="1.4.0", board="cyd", chip="esp32", ui="lvgl", panel="ili9341",
+                     target_said="marauder", ops_ready=0, ops_planned=2, ops_other=3,
+                     ops_attach=1, heap=0, proto_version=1, tx=False,
+                     capabilities=("wifi", "ble"), arm="safe", standing=Standing.AIR)
+
+    assert whole.event_type == "device_info"
+    assert whole.data == {
+        "fw": "1.4.0", "board": "cyd", "chip": "esp32", "ui": "lvgl", "panel": "ili9341",
+        "target_said": "marauder",
+        "ops": {"ready": 0, "planned": 2, "attachable_unavailable": 3}, "ops_attach": 1,
+        "heap": 0, "proto_version": 1, "tx": False, "caps_tokens": ("wifi", "ble"),
+        "arm": "safe"}
+    assert build(InfoSaid).data == {}
+    assert build(InfoSaid, capabilities=()).data == {"caps_tokens": ()}, "it said it has none"
 
 
 @pytest.mark.parametrize("value", ["0", "xy", "00 01", "ff" * 65])
@@ -916,8 +1036,8 @@ def test_no_public_name_is_a_public_name_of_the_panel_kit():
     assert _star(events) == own, "__all__ is what the module declares"
     assert "Line" in _star(commands)
     assert _star(events) & _star(commands) == set()
-    assert not {"StopAnswer", "ArmSaid", "Standing", "Delivered", "Refused", "Uncertain"} & set(
-        vars(events))
+    assert not {"Delivered", "Refused", "Uncertain"} & set(vars(events))
+    assert "Standing" not in _star(events), "it is the hearing record's"
 
 
 #: A name whose text does not say what it resolves to.

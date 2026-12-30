@@ -3,10 +3,16 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
+from typing import TYPE_CHECKING
 
 from src.core.hearing import Standing, standing_of
+
+if TYPE_CHECKING:
+    from src.core.observe.feed import Heard
+    from src.protocols.events import BoardSaid
 
 
 class BoardType(Enum):
@@ -150,6 +156,28 @@ class Device:
         if not self.name:
             self.name = f"Device@{self.port}"
 
+    def take(self, event: BoardSaid, heard: Heard) -> None:
+        """Take what the board said, as a record, heard when *heard* says.
+
+        Raises:
+            TypeError: No rule here takes a record of its class, so whoever registered this
+                for it is at fault.
+        """
+        # Lazy: src.protocols loads the device manager, which imports this module.
+        from src.protocols.events import ArmSaid, AttackStarted, AttackStopped, InfoSaid
+        match event:
+            case ArmSaid():
+                self._take_gate(event.said, event.window_s, event.standing, heard.at)
+            case AttackStarted():
+                self._take_attacks(event.name, (), Standing.UNASKED)
+            case AttackStopped():
+                self._take_attacks(None, event.names, event.standing)
+            case InfoSaid():
+                self._take_info(event.capabilities, event.data, event.arm or "", event.standing,
+                                heard.at)
+            case _:
+                raise TypeError(f"Device.take has no rule for {type(event).__name__}")
+
     def apply_device_info(self, data: dict) -> bool:
         """Update runtime_capabilities from decoded caps_tokens and refresh telemetry.
         Return True on change. Skip absent fields so a shorter info reply can follow a
@@ -157,23 +185,31 @@ class Device:
         """
         if not isinstance(data, dict):
             return False
-        changed = False
         tokens = data.get("caps_tokens")
-        if isinstance(tokens, (list, tuple, set, frozenset)):
-            new_caps = frozenset(str(t) for t in tokens)
+        if not isinstance(tokens, (list, tuple, set, frozenset)):
+            tokens = None
+        arm = data.get("arm")
+        return self._take_info(tokens, data, arm if isinstance(arm, str) else "",
+                               standing_of(data), time.monotonic())
+
+    def _take_info(self, capabilities: Collection[object] | None, telemetry: Mapping[str, object],
+                   arm: str, standing: Standing, at: float) -> bool:
+        """What the board says it is. *standing* is that of *arm*, its word on its gate, "" when
+        it said none. Whether anything changed."""
+        changed = False
+        if capabilities is not None:
+            new_caps = frozenset(str(token) for token in capabilities)
             if new_caps != self.runtime_capabilities:
                 self.runtime_capabilities = new_caps
                 changed = True
         for key in self._TELEMETRY_KEYS:
-            if key in data and self.telemetry.get(key) != data[key]:
-                self.telemetry[key] = data[key]
+            if key in telemetry and self.telemetry.get(key) != telemetry[key]:
+                self.telemetry[key] = telemetry[key]
                 changed = True
         # A reboot or timeout can disarm the board without an event. Apply status replies
-        # through the same validator so a missing arm value leaves the current state intact.
-        if data.get("arm"):
-            changed = self.apply_arm_state(
-                {"state": data["arm"], "answer": data.get("answer"), "air": data.get("air")}
-            ) or changed
+        # through the same rule so a missing arm value leaves the current state intact.
+        if arm:
+            changed = self._take_gate(arm, None, standing, at) or changed
         return changed
 
     #: Keep unknown states for display without assigning a color.
@@ -193,10 +229,15 @@ class Device:
         state = data.get("state")
         if not isinstance(state, str) or not state:
             return False
+        window = data.get("window")
+        return self._take_gate(state, window if isinstance(window, int) and window > 0 else None,
+                               standing_of(data), time.monotonic())
+
+    def _take_gate(self, state: str, window_s: int | None, standing: Standing, at: float) -> bool:
+        """The board's word *state* on its gate, said at *at*. Whether the state changed."""
         # A name another device chose can carry a whole line of the board's. Such a line costs
         # only care when it makes the app more careful, so only that kind is taken unasked.
         if self._lowers(state):
-            standing = standing_of(data)
             if standing is Standing.UNASKED:
                 return False
             if standing.doubted:
@@ -204,10 +245,9 @@ class Device:
                 self.arm_said += 1
                 return False
         self.not_taken = ""
-        self.arm_state_at = time.monotonic()
+        self.arm_state_at = at
         self.arm_said += 1
-        window = data.get("window")
-        self.arm_window_s = window if isinstance(window, int) and window > 0 else None
+        self.arm_window_s = window_s
         # A request gives a new code and a new window, whatever the state was before.
         if state != self.arm_state or self.arm_window_s is not None:
             self.arm_state_since = self.arm_state_at
@@ -255,9 +295,13 @@ class Device:
         anywhere, or those it ended, in this connection or before it. What ended is taken only
         as the board's answer to the app's own stop, as a word that would make the app less
         careful is (:meth:`apply_arm_state`)."""
-        stopped = data.get("stopped", ())
+        self._take_attacks(data.get("started"), data.get("stopped", ()), standing_of(data))
+
+    def _take_attacks(self, started: str | None, stopped: Collection[str],
+                      standing: Standing) -> None:
+        """The attack the board *started*, if any, and those it *stopped*, whose standing this
+        is."""
         if stopped:
-            standing = standing_of(data)
             if standing is Standing.UNASKED:
                 return
             if standing.doubted:
@@ -267,7 +311,6 @@ class Device:
         self.running_when_ended = tuple(n for n in self.running_when_ended if n not in stopped)
         self.may_be_another = self.may_be_another and bool(self.running_when_ended)
         running = tuple(name for name in self.seen_running if name not in stopped)
-        started = data.get("started")
         if started and started not in running:
             running += (started,)
         self.seen_running = running
