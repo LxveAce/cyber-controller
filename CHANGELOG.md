@@ -4,6 +4,10 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 ## Unreleased
 
+- HaleHound Wi-Fi and BLE reports use uppercase MAC addresses and omit out-of-range signal strengths and Wi-Fi channels.
+- The app drops HaleHound lines and BW16 status or text lines over 65,536 characters. A dropped line can still make a BW16 scan doubtful.
+- The offline folder checker reports structural errors in recognized UF2 and Intel HEX files up to 64 MiB, with the offset of the affected block, record or end of file.
+- On Windows, STOP ALL now prevents a pending deep scan from claiming another adapter for a check.
 - STOP ALL now also refuses a receiver, sweep, check, listening session, audio recording, host Bluetooth or deep scan start that was still on its way when you pressed it.
 - Tail Detect counts sightings when they are received, treats an address written in either case as one device, keeps complete names and reports failed reads.
 - The Bluetooth page shows which of your boards heard each device, with each board's own signal and age, and how many devices and reports the live lists dropped. You can remove one live scan report or clear them all.
