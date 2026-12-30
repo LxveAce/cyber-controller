@@ -1,0 +1,255 @@
+"""Preview, start and stop a survey by the saved scanner boards."""
+
+from collections import Counter
+from dataclasses import asdict, astuple, dataclass
+from typing import Annotated, Literal
+
+from src.core.qmnode import link, planner
+from src.core.qmnode.run import OWNED_ELSEWHERE, STOPPED_STARTING
+
+from ..kit.commands import (
+    STOP,
+    TX,
+    Limit,
+    Offer,
+    Panel,
+    Refused,
+    Reply,
+    Shown,
+    Words,
+)
+from .scanner_nodes import _service, _subject
+
+PROBES = "An active scan sends probe requests."
+RUNNING = "A survey is running. Stop it before starting another."
+NOTHING = "Tick a band or Bluetooth LE. A plan with neither scans nothing."
+LATER = ("A saved board that becomes ready later is planned and started too, until the survey "
+         "is stopped.")
+RADIO_ONLY = "It takes the plan by radio. Start and Stop go by cable only."
+BY_USB = "It may still be scanning. Stop it by USB on Scanner nodes."
+STATES = {"run": "Sweeping", "starting": "Start sent, no answer yet", "idle": "Idle",
+          "unsent": "Not started", "err": "The board refused its start",
+          "unanswered": "No answer", "waiting": "No answer"}
+NO_COUNTRY = {"01": "01 · no country: 1 to 11 and 36 to 64"}
+BANDS = {"2.4": "2.4 GHz", "5": "5 GHz"}
+DOC = ("document",)
+RUN = ("Run", "Operate", "Survey")
+
+plan = Panel("survey", "plan", "Survey plan", note=PROBES)
+Country = Literal[*planner.countries()]
+
+
+@dataclass(frozen=True)
+class Empty:
+    pass
+
+
+@dataclass(frozen=True)
+class Options:
+    country: Annotated[Country, Words(NO_COUNTRY)]
+    bands: Annotated[list[Annotated[Literal["2.4", "5"], Words(BANDS)]], Limit(high=2)]
+    ble: Annotated[bool, Shown(label="Bluetooth LE")]
+
+
+@dataclass(frozen=True)
+class BoardPlan:
+    id: str
+    board: str
+    route: str
+    channels: str
+    bluetooth: bool
+
+
+@dataclass(frozen=True)
+class Preview:
+    says: Annotated[str, Shown(label="")]
+    start: Offer | None
+    boards: Annotated[list[BoardPlan], Shown(label="Planned boards", empty="")]
+
+
+@dataclass(frozen=True)
+class BoardState:
+    id: str
+    board: str
+    route: str
+    channels: str
+    plan: str
+    state: str
+
+
+@dataclass(frozen=True)
+class State:
+    says: Annotated[str, Shown(label="")]
+    # The panel's own Stop stands beside the form, so this one is not drawn a second time.
+    stop: Annotated[Offer | None, Shown(hidden=True)]
+    boards: Annotated[list[BoardState], Shown(empty="No saved board. Save one on Scanner nodes.")]
+
+
+@dataclass(frozen=True)
+class Status:
+    status: Annotated[str, Shown(label="")]
+
+
+@dataclass(frozen=True)
+class Stopped:
+    says: Annotated[str, Shown(label="")]
+    unconfirmed: Annotated[list[str], Shown(tone="warning", empty="")]
+
+
+def _busy(run):
+    if not run.running():
+        return ""
+    # status() waits for the round in progress. A stop has to end that round, not wait for it.
+    return OWNED_ELSEWHERE if run._session_id is not None else RUNNING
+
+
+def _route(links, key):
+    route = links.reach(key)
+    if route is None:
+        return "—"
+    return f"Radio through hub {route['via']}" if route["via"] else f"Cable on {route['port']}"
+
+
+def _radio_only(links, key):
+    """Whether *key* is reached through a hub that passes no Start on, nor a Stop."""
+    route = links.reach(key)
+    return bool(route and route["via"]) and "START" not in link.RELAYED_COMMANDS
+
+
+def _channels(channels):
+    return ", ".join(map(str, channels or ())) or "—"
+
+
+def _boards(count):
+    return f"{count} board" if count == 1 else f"{count} boards"
+
+
+def _classify(call, request):
+    if not request.bands and not request.ble:
+        raise Refused("invalid", NOTHING, field="bands")
+    return {TX}, set()
+
+
+def _planned(call, request):
+    _classify(call, request)
+    plans = _service(call, "scanners").preview(asdict(request))
+    links = _service(call, "qm_links")
+    names = {node.id: node.name for node in _service(call, "node_registry").snapshot()}
+    return [BoardPlan(key, names.get(key, key),
+                      _route(links, key) + (f". {RADIO_ONLY}" if _radio_only(links, key) else ""),
+                      _channels(found.channels), found.ble)
+            for key, found in plans.items()]
+
+
+@plan.query("survey.state", label="Refresh", load="open", context=DOC,
+            menu=("View", "Operate", "Survey"))
+def state(call, request: Empty) -> Reply[State]:
+    links = _service(call, "qm_links")
+    run = _service(call, "scanners")
+    said = run.status()
+    boards = []
+    for node in _service(call, "node_registry").snapshot():
+        row = said["nodes"].get(node.id)
+        if not node.saved and row is None:
+            continue
+        health = node.health
+        kind, _, detail = health.plan_state.partition(":")
+        words = "No plan" if kind == "none" else f"Plan {health.plan_version} " + (
+            f"refused: {detail}" if kind == "rejected" else kind)
+        doing = STATES.get(row["run_state"], row["run_state"]) if row else "—"
+        if row and row["run_state"] == "unsent" and _radio_only(links, node.id):
+            doing += f". {RADIO_ONLY}"
+        boards.append(BoardState(node.id, node.name, _route(links, node.id),
+                                 _channels(run.channels(node.id)), words, doing))
+    if not said["running"]:
+        return Reply(State("Idle.", None, boards))
+    owned = said["session_id"] is not None
+    sweeping = sum(row["run_state"] == "run" for row in said["nodes"].values())
+    says = OWNED_ELSEWHERE if owned else (
+        f"Running. {sweeping} of {len(said['nodes'])} boards sweeping.")
+    end = stop.offer(blocked=OWNED_ELSEWHERE if owned else "") if call.access.role == "operator" else None
+    return Reply(State(says, end, boards), again=2)
+
+
+@plan.query("survey.preview", label="Preview", load="edit", context=DOC,
+            menu=("Tools", "Operate", "Survey"))
+def preview(call, request: Options) -> Preview:
+    rows = _planned(call, request)
+    says = f"{_boards(len(rows))} planned." if rows else (
+        "No saved board is ready. A survey started now waits for one.")
+    begin = None
+    if call.access.role == "operator":
+        begin = start.offer(**asdict(request), blocked=_busy(_service(call, "scanners")))
+    return Preview(says, begin, rows)
+
+
+def _subjects(call, request):
+    return (_subject("survey", request.country, asdict(request),
+                     *map(astuple, _planned(call, request))),)
+
+
+def _review(call, request):
+    if busy := _busy(_service(call, "scanners")):
+        raise Refused("conflict", busy)
+    links = _service(call, "qm_links")
+    rows = _planned(call, request)
+    chosen = [BANDS[band] for band in request.bands] + ["Bluetooth LE"] * request.ble
+    lines = [f"Country {NO_COUNTRY.get(request.country, request.country)}. {', '.join(chosen)}."]
+    lines += [f"{row.board} ({row.id}). {row.route.rstrip('.')}. Channels {row.channels}. "
+              f"Bluetooth {'on' if row.bluetooth else 'off'}." for row in rows] or [
+                  "No board is ready now."]
+    lines.append(PROBES)
+    lines += [f"Stop cannot reach {row.board} from here." for row in rows
+              if _radio_only(links, row.id)]
+    return "\n".join([*lines, LATER])
+
+
+@plan.action("survey.start", TX, label="Start run", context=DOC,
+             menu_path=(*RUN, "Start run"), classify=_classify, subjects=_subjects, review=_review)
+def start(call, request: Options) -> Status:
+    with call.services.field.starting() as ready:
+        if not ready:
+            raise Refused("closed", "The application is closing.")
+        run = _service(call, "scanners")
+        if busy := _busy(run):
+            raise Refused("conflict", busy)
+        planned = _planned(call, request)
+        said = run.start(None, asdict(request), stopped=call.stopped)
+    if not said["ok"]:
+        # Lines went out before that stop, so this is not a start that sent nothing.
+        if said["reason"] == STOPPED_STARTING:
+            return Status(STOPPED_STARTING)
+        raise Refused("conflict", said["reason"])
+    counts = Counter(STATES.get(row["run_state"], row["run_state"]) for row in said["nodes"].values())
+    # The run keeps no state for a board whose plan it could not write.
+    counts.update(STATES["unsent"] for row in planned if row.id not in said["nodes"])
+    return Status("Survey started. " + (" ".join(f"{words}: {count}." for words, count in counts.items())
+                                        or "It waits for a saved board."))
+
+
+@plan.action("survey.stop", STOP, label="Stop run", context=DOC, menu=RUN)
+def stop(call, request: Empty) -> Stopped:
+    run = _service(call, "scanners")
+    busy = _busy(run)
+    if not busy:
+        return Stopped("No survey was running.", [])
+    if busy == OWNED_ELSEWHERE:
+        raise Refused("conflict", busy)
+    said = run.stop()["nodes"]
+    links = _service(call, "qm_links")
+    confirmed, unconfirmed = 0, []
+    for node in _service(call, "node_registry").snapshot():
+        row = said.get(node.id)
+        if row is None:
+            continue
+        if _radio_only(links, node.id):
+            if row["plan_state"] in ("sent", "accepted"):
+                unconfirmed.append(f"Stop cannot reach {node.name} through its hub. {BY_USB}")
+        elif row["run_state"] != "idle":
+            heard = (f"{node.name} answered with an error." if row["run_state"] == "err"
+                     else f"No answer from {node.name}.")
+            unconfirmed.append(f"{heard} {BY_USB}")
+        elif row["plan_state"] == "accepted":
+            confirmed += 1
+    return Stopped(f"Survey stopped. {_boards(confirmed) if confirmed else 'No board'} confirmed.",
+                   unconfirmed)

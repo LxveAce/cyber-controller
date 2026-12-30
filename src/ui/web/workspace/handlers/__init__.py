@@ -18,4 +18,5 @@ DECLARED = (
     "incidents",
     "sensing",
     "macros",
+    "survey_plan",
 )

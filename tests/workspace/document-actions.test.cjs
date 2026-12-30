@@ -252,11 +252,11 @@ test("an operator sees missing support instead of an access warning on disconnec
   for (const [path, message] of Object.entries(messages)) {
     assert.match(message || "", /not connected|No installed handler/i, path + " " + JSON.stringify(messages));
   }
-  // These two have nothing but previews here, so the app sends each to the older view its entry names
+  // This one has nothing but previews here, so the app sends it to the older view its entry names
   // and the workspace never mounts: the loop above would wait for a page that does not come.
   await page.route("**/reform?workspace=legacy", route =>
     route.fulfill({contentType: "text/html", body: "<title>Existing pages</title>"}));
-  for (const [path, anchor] of [["scan/targets", "subtab-hunt-targets"], ["operate/survey", "subtab-scanners-plan"]]) {
+  for (const [path, anchor] of [["scan/targets", "subtab-hunt-targets"]]) {
     await page.goto("/work/" + path);
     await page.waitForURL("**/reform?workspace=legacy#" + anchor);
   }

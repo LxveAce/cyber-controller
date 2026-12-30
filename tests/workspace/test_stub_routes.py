@@ -18,7 +18,6 @@ def test_preview_pages_have_a_destination_or_an_explicit_unbuilt_state():
         expected = {
             "followers": "hunt",
             "graph": "hunt",
-            "survey": "scanners",
             "recovery": "crack",
             "targets": "hunt",
             "rules": "device",
