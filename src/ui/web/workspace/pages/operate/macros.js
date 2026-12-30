@@ -12,6 +12,9 @@
   const blank = () => ({name: "", description: "", device_protocol: "", steps: [step()]});
   // The app counts characters, and a script counts an emoji as two.
   const long = (text, limit) => [...text].length > limit;
+  // What a draft says, whatever order its fields came in.
+  const text = macro => JSON.stringify([macro.name, macro.description, macro.device_protocol,
+    macro.steps.map(item => FIELDS.map(([name]) => item[name]))]);
   const squash = name => name.toLowerCase().replace(/[\s_-]/g, "");
 
   // The names in {{…}}, in the order they first appear.
@@ -52,10 +55,13 @@
     let state = initial;
     let firmwares = [];
     let draft = blank();
-    let saved = JSON.stringify(draft);
+    let saved = text(draft);
     // The saved macro the draft came from, or null for one that was never saved.
     let origin = null;
     let sending = false;
+    // A save whose stored copy is being read back: its entry and revision, its draft and what
+    // that said.
+    let settling = null;
 
     function add(parent, tag, text = "", className = "") {
       const node = parent.appendChild(doc.createElement(tag));
@@ -119,7 +125,7 @@
     const status = add(page, "p", "", "mc-status");
     status.setAttribute("role", "status");
 
-    const dirty = () => JSON.stringify(draft) !== saved;
+    const dirty = () => text(draft) !== saved;
 
     function say(words, wrong = false) {
       status.textContent = words;
@@ -243,13 +249,29 @@
       draft = structuredClone(macro);
       origin = entry && {entry, revision, name: draft.name};
       // What came from a file or a recording is lost if it is left, so it counts as unsaved.
-      saved = next && !entry ? "" : JSON.stringify(draft);
+      saved = next && !entry ? "" : text(draft);
       notes.replaceChildren();
       for (const note of words) add(notes, "p", note, "ws-warning");
       say("");
       draw();
       if (next) title.focus();
       else inputs.name.focus();
+    }
+
+    // Saving can change a macro: the app takes a password out of a step. The editor must hold what
+    // was stored, or it shows the password as if it were in the file.
+    function settle({from, before}, {entry, revision, notes: words, ...stored}) {
+      if (draft !== from) return;
+      saved = text(stored);
+      // What was typed since the save was sent stays, and counts as unsaved.
+      if (text(draft) !== before || before === saved) return tell();
+      const changed = text({...draft, steps: stored.steps}) !== before;
+      draft = structuredClone(stored);
+      draw();
+      if (changed) {
+        add(notes, "p", "The app took a password out of the steps. It asks for it when the macro " +
+          "is played.", "ws-warning");
+      }
     }
 
     async function save(id) {
@@ -267,39 +289,38 @@
         say("This macro was not saved before. Press Save as new.", true);
         return;
       }
-      const from = origin;
-      const before = JSON.stringify(draft);
+      const from = draft;
+      const before = text(draft);
       sending = true;
       enable();
       say("");
       const outcome = await state.attempt(id, id === "macros.save"
-        ? {entry: from.entry, revision: from.revision, macro} : {macro});
+        ? {entry: origin.entry, revision: origin.revision, macro} : {macro});
       sending = false;
       if (signal.aborted) return;
       enable();
+      // The editor may hold another draft by now. That one has nothing to do with this reply.
+      const mine = draft === from;
       if (outcome?.state === "refused") {
-        say("Not saved. " + (outcome.reason || ""), true);
+        say((mine ? "Not saved. " : "“" + macro.name + "” was not saved. ") + (outcome.reason || ""), true);
         return;
       }
-      // Opening another macro while this one was saved leaves the editor with that one.
-      const mine = origin === from;
       if (outcome?.state !== "done") {
         say("It is not known whether “" + macro.name + "” was saved. Look for it in the list " +
           "before you save again.", true);
-      } else if (mine) {
-        const {entry, revision} = outcome.result;
-        origin = {entry, revision, name: macro.name};
-        if (JSON.stringify(draft) === before) {
-          draft.name = inputs.name.value = macro.name;
-        }
-        saved = JSON.stringify(macro);
-        notes.replaceChildren();
+      } else {
         say("“" + macro.name + "” is saved.");
-        tell();
       }
-      const list = {id: "macros.list", documentId: state.documentId, revision: state.revision,
-        registryRevision: state.registry.revision, request: {sift: null}};
-      state.emit({type: "invoke", command: list});
+      state.emit({type: "invoke", command: {id: "macros.list", request: {sift: null},
+        documentId: state.documentId, revision: state.revision,
+        registryRevision: state.registry.revision}});
+      if (outcome?.state !== "done" || !mine) return;
+      const {entry, revision, open} = outcome.result;
+      origin = {entry, revision, name: macro.name};
+      notes.replaceChildren();
+      tell();
+      settling = {entry, revision, from, before};
+      doc.dispatchEvent(new doc.defaultView.CustomEvent("macroReopen", {detail: open}));
     }
 
     for (const [name, input] of Object.entries(inputs)) {
@@ -310,8 +331,18 @@
     }
     doc.addEventListener("macroDraft", event => {
       event.preventDefault();
-      take(event.detail);
+      const next = event.detail;
+      const from = settling;
+      settling = null;
+      if (from && from.entry === next.entry && from.revision === next.revision) settle(from, next);
+      else take(next);
     }, {signal});
+    // The shell says these on its own element, and they do not bubble.
+    for (const name of ["workspaceCommandRefused", "workspaceCommandUnknown"]) {
+      doc.addEventListener(name, event => {
+        if (event.detail === "macros.open") settling = null;
+      }, {capture: true, signal});
+    }
     doc.addEventListener("macroFirmwares", event => {
       firmwares = event.detail;
       drawFirmwares();

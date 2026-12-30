@@ -184,3 +184,80 @@ test("a save whose reply is lost is not called saved, and Raw holds no step", as
   assert.equal((await view.tell({})).evening.description, "Later");
   assert.deepEqual(view.errors, []);
 });
+
+test("a reply that comes late belongs to the draft it was sent for", async t => {
+  const view = await open(t, {server: "tests.workspace.macros_shell", path: "/work/operate/macros", hasTouch: true});
+  const {page} = view;
+  const editor = page.getByRole("region", {name: "Editor", exact: true});
+  const status = editor.getByRole("status");
+  const dialog = page.locator("dialog[open]");
+  const press = name => editor.getByRole("button", {name, exact: true}).tap();
+  const write = async (name, command) => {
+    await editor.getByLabel("Name").fill(name);
+    await editor.getByLabel("Command").fill(command);
+  };
+  const confirm = () => dialog.getByRole("button", {name: "Confirm", exact: true}).tap();
+  const sent = () => view.hold(event => event.id === "macros.copy" && event.status === 200);
+
+  await write("First", "one");
+  await press("Save as new");
+  let reply = sent();
+  await confirm();
+  await reply.arrived;
+  await press("New macro");
+  await press("Discard changes");
+  await write("Second", "two");
+  reply.release();
+  await status.filter({hasText: "“First” is saved."}).waitFor();
+  await editor.getByText("Not saved yet · Unsaved changes").waitFor();
+  assert.equal(await editor.getByLabel("Name").inputValue(), "Second");
+  await press("Save");
+  await status.filter({hasText: "Press Save as new."}).waitFor();
+  await press("Save as new");
+  reply = sent();
+  await confirm();
+  await reply.arrived;
+  // What is typed while the save is on its way stays, and is not called saved.
+  await editor.getByLabel("Command").fill("two more");
+  reply.release();
+  await editor.getByText("Opened: Second · Unsaved changes").waitFor();
+  await page.getByRole("row", {name: /Second/}).waitFor();
+  assert.equal(await editor.getByLabel("Command").inputValue(), "two more");
+  const files = await view.tell({});
+  assert.deepEqual([files.first.steps[0].command, files.second.steps[0].command], ["one", "two"]);
+  assert.deepEqual(view.errors, []);
+});
+
+test("after a save the editor holds what was stored", async t => {
+  const view = await open(t, {server: "tests.workspace.macros_shell", path: "/work/operate/macros", hasTouch: true});
+  const {page} = view;
+  const editor = page.getByRole("region", {name: "Editor", exact: true});
+  const command = editor.getByLabel("Command");
+  const save = async name => {
+    await editor.getByRole("button", {name, exact: true}).tap();
+    await page.locator("dialog[open]").getByRole("button", {name: "Confirm", exact: true}).tap();
+  };
+  await editor.getByLabel("Name").fill("  Example ");
+  await command.fill("join -a 0 -p TESTONLY_28102");
+  await save("Save as new");
+  await editor.getByText("Opened: Example", {exact: true}).waitFor();
+  const stored = (await view.tell({})).example.steps[0].command;
+  assert.match(stored, /\{\{SECRET_1\}\}/);
+  assert.equal(await command.inputValue(), stored);
+  assert.equal(await editor.getByLabel("Name").inputValue(), "Example");
+  await editor.getByText("Asks for SECRET_1 when it is played.").waitFor();
+  await editor.getByText(/took a password out of the steps/).waitFor();
+  await editor.getByRole("status").filter({hasText: "“Example” is saved."}).waitFor();
+  await page.getByRole("button", {name: "Raw", exact: true}).tap();
+  for (const summary of await page.locator("#document summary").all()) await summary.tap();
+  assert.ok(!(await page.locator("#document").textContent()).includes("join -a"));
+
+  // When the stored copy cannot be read back, the draft is not called clean.
+  await command.fill("scanap");
+  await page.route("**/api/work/invoke", route =>
+    route.request().postDataJSON().id === "macros.open" ? route.abort() : route.fallback());
+  await save("Save");
+  await editor.getByRole("status").filter({hasText: "“Example” is saved."}).waitFor();
+  await editor.getByText("Opened: Example · Unsaved changes").waitFor();
+  assert.deepEqual(view.errors, []);
+});

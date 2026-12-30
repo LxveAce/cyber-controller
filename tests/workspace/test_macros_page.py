@@ -4,12 +4,14 @@ import hashlib
 import json
 import re
 from functools import partial
+from threading import Thread
 from unittest.mock import patch
 
 import pytest
 
+from src.config import settings
 from src.core import macro_recorder
-from src.core.macro_catalog import MAX_FILE_BYTES
+from src.core.macro_catalog import MAX_FILE_BYTES, MacroCatalog
 from src.security import secure_store, win_acl
 from src.ui.web import macro_api
 from src.ui.web.workspace.handlers import macros
@@ -39,6 +41,7 @@ class Page:
     def __init__(self, app, folder, sink):
         self.app = app
         self.folder = folder
+        self.sink = sink
         self.audited = sink.wrote
         self.bench = signed_in(app, "macros")
 
@@ -154,6 +157,7 @@ def test_open_save_save_as_new_and_delete_keep_the_files_in_step(page):
 
     gone = page.send(page.rows()["plain:second"]["delete"])
     assert gone.state == "done", gone
+    assert gone.result == {"entry": "plain:second"}
     assert "Second" in gone.review and "2 steps" in gone.review
     assert page.names() == ["evening.json"]
     assert saves(page) == ["macro_saved"] * 3 + ["macro_deleted"]
@@ -228,6 +232,65 @@ def test_an_encrypted_macro_says_where_it_is_kept(page, monkeypatch):
     assert row["store"] == "secure"
     assert "encrypted" in page.send(row["delete"]).review
     assert page.rows() == {} and page.names() == []
+
+
+def test_every_field_of_a_step_reaches_the_editor(page):
+    body = draft("Timed", ("scanap", "stopscan"))
+    body["steps"][0].update(delay_ms=1500, expected_response="^OK$")
+    page.put(body, "timed")
+    opened = page.send("macros.open", entry="plain:timed").result["macro"]
+    picked = page.pick(json.dumps(body).encode())
+    imported = page.send("macros.import", file=picked.json["key"]).result["macro"]
+    assert opened["steps"] == imported["steps"] == body["steps"]
+
+
+def switched_off(page, monkeypatch, when):
+    """Encryption is on for the review. It goes off once the review is answered, or once the
+    confirmed save is written to the record as started."""
+    on = [True]
+    vault = FakeVault()
+    monkeypatch.setattr(secure_store, "enabled", lambda: on[0])
+    monkeypatch.setattr("src.security.access_gate.get_current_vault", lambda: vault)
+    write, post = page.sink.record, page.bench.client.post
+
+    def record(action, details):
+        write(action, details)
+        if action == when:
+            on[0] = False
+
+    def answered(*args, **options):
+        reply = post(*args, **options)
+        if when == "reviewed" and reply.status_code == 428:
+            on[0] = False
+        return reply
+    monkeypatch.setattr(page.sink, "record", record)
+    monkeypatch.setattr(page.bench.client, "post", answered)
+
+
+@pytest.mark.parametrize("when", ["reviewed", "workspace_started"])
+def test_a_save_reviewed_as_encrypted_never_becomes_a_plain_file(page, monkeypatch, when):
+    switched_off(page, monkeypatch, when)
+    reply = page.send("macros.copy", macro=draft())
+    assert "encrypted" in reply.review
+    assert (reply.state, page.names(), saves(page)) == ("refused", [], []), reply
+
+
+def test_the_choice_of_store_cannot_change_while_a_new_macro_is_saved(page, monkeypatch):
+    create = MacroCatalog.create
+    free = []
+
+    def watched(self, data):
+        def change():
+            free.append(settings._WRITE_LOCK.acquire(blocking=False))
+            if free[0]:
+                settings._WRITE_LOCK.release()
+        other = Thread(target=change)
+        other.start()
+        other.join()
+        return create(self, data)
+    monkeypatch.setattr(MacroCatalog, "create", watched)
+    assert page.send("macros.copy", macro=draft()).state == "done"
+    assert free == [False]
 
 
 def test_a_file_comes_into_the_editor_and_is_not_saved(page):

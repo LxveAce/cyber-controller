@@ -17,6 +17,7 @@ from urllib.parse import quote
 from flask import current_app
 from werkzeug.exceptions import HTTPException
 
+from src.config import settings
 from src.core.macro_catalog import (
     MAX_COMMAND,
     MAX_DESCRIPTION,
@@ -26,6 +27,7 @@ from src.core.macro_catalog import (
     MAX_PROTOCOL,
 )
 from src.core.macro_recorder import MAX_DELAY_MS, MAX_STEPS
+from src.security import secure_store
 from src.ui.web import macro_api
 
 from ..kit import staging
@@ -150,7 +152,7 @@ class Library:
     warnings: Annotated[list[str], Shown(label="Macros that need a look", empty="", tone="warning")]
     skipped: Annotated[list[str], Shown(label="Files left out", empty="", tone="warning")]
     # The editor offers these. Reading them again for it would be a second list.
-    firmwares: Annotated[list[Firmware], Shown(label="", view="macro-firmwares")]
+    firmwares: Annotated[list[Firmware], Shown(label="", view="macro-editor")]
 
 
 @dataclass(frozen=True)
@@ -181,6 +183,7 @@ class Opened:
 class Stored:
     entry: str
     revision: str
+    open: Offer
     # A review shows the request without the fields the reply withholds. This name is the draft's.
     macro: Annotated[str, Shown(hidden=True)] = ""
 
@@ -249,7 +252,7 @@ def _loaded(macro: dict, notes: list[str], entry: str | None = None,
 
 
 def _kept(entry: dict) -> Stored:
-    return Stored(entry["id"], entry["revision"])
+    return Stored(entry["id"], entry["revision"], open_macro.offer(entry=entry["id"]))
 
 
 def _writes(call, request):
@@ -275,14 +278,16 @@ def save(call, request: Save) -> Stored:
 
 
 def _draft_subjects(call, request):
-    return (Subject("macro-draft", _mark(json.dumps(_wire(request.macro), sort_keys=True))),)
+    store = "secure" if secure_store.enabled() else "plain"
+    return (Subject("macro-draft", _mark(json.dumps(_wire(request.macro), sort_keys=True)),
+                    (("store", store),)),)
 
 
 def _copy_review(call, request):
-    store = _ask("api_macros", reads=True)["store"]
-    if store["encrypting"] and not store["unlocked"]:
+    encrypting = secure_store.enabled()
+    if encrypting and not secure_store.opened():
         raise Refused("conflict", macro_api.LOCKED)
-    kept = KEPT["secure"] if store["encrypting"] else "as " + KEPT["plain"]
+    kept = KEPT["secure"] if encrypting else "as " + KEPT["plain"]
     return (f"Saves “{request.macro.name.strip()}”, {_count(len(request.macro.steps), 'step')}, as a "
             f"new macro.\nIt is kept {kept}.")
 
@@ -292,7 +297,12 @@ def _copy_review(call, request):
                withheld=("macro",), classify=_writes, subjects=_draft_subjects, review=_copy_review)
 def copy(call, request: SaveNew) -> Stored:
     body = json.dumps({"macro": _wire(request.macro)}).encode()
-    return _kept(_ask("api_macro_create", body=body, within="macro.")["entry"])
+    # The route picks the store as it saves. The setting it asks must stay the one reviewed until
+    # then, or a macro that was to be encrypted is written as a plain file.
+    with settings._WRITE_LOCK:
+        if _draft_subjects(call, request)[0].encode() not in call.subjects:
+            raise Refused("stale", "Where new macros are kept has changed. Review the save again.")
+        return _kept(_ask("api_macro_create", body=body, within="macro.")["entry"])
 
 
 @library.query("macros.import", label="Import macro", menu=FILE, context=CONTEXT, load="edit",
