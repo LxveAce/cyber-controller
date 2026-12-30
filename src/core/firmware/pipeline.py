@@ -97,7 +97,7 @@ from src.core.firmware.toolrun import (
     observed_in,
     tells_of_writes,
 )
-from src.core.port_arbitration import canonical_port
+from src.core.port_arbitration import PortBusy, PortLease, PortUnavailable, canonical_port
 from src.core.storage import paths
 from src.security import win_acl
 from src.security.win_acl import Protection
@@ -379,6 +379,8 @@ _NO_FOLDER = ("The app found no folder that it can close to other accounts on th
 _NOT_THE_PLAN = "What the app would do now is not what was reviewed. Look at the plan again."
 _A_PATH = "The plan names a file on this computer that the app did not check."
 _NOT_A_WRITE = "The plan does not say that its tool writes the board."
+_NO_VERDICT = ("The app cannot tell from how {tool} ends whether it did its work, so it was not "
+               "started.")
 _ANOTHER_WAY = "This build is flashed another way than its firmware. Choose the build by its name."
 _NO_RECORD = ("{name} has no record of the chip it was taken from and of its SHA-256, so it cannot "
               "be held against the board.")
@@ -430,22 +432,27 @@ class Held:
 
 @contextmanager
 def _hold(request: Request, backend: str, engine: FlashEngine) -> Iterator[Held | Refused]:
-    """Hold what *request* goes to, for as long as the block lasts. It opens nothing. A job with no
-    port is held as *backend*, so that two through one tool do not run at once."""
+    """Hold what *request* goes to, for as long as the block lasts. It opens nothing. A tool that
+    finds its board itself is held by its name, whatever the request names: the port says nothing
+    of which board it writes, so two of its jobs may never run at once."""
     kind, target = _JOB_KINDS[type(request.job)], request.target
     named = target.port if isinstance(target, OnPort) else ""
-    port = named or flash_backends.held_as(backend)
+    by_port = named and backends()[backend].port == "handed"
+    port = named if by_port else flash_backends.held_as(backend)
     with ExitStack() as at_the_end:
         try:
+            if named and not by_port:
+                # Reserved and not held as work: a stop has to reach the work that has the tool.
+                at_the_end.callback(_reserved(named, engine).close)
             at_the_end.enter_context(engine._port_guard(
                 port, kind, request.work_id, target.same_board if named else None))
         except engine.Busy as taken:
             words = str(taken) or (
-                f"Port {port} is busy with another flash, backup or erase." if named
+                f"Port {port} is busy with another flash, backup or erase." if by_port
                 else flash_backends.another_flash(backend))
             answer = _refused(kind, words, "busy")
         except tool_process.TargetChanged as changed:
-            answer = _refused(kind, _another_board(changed, port), "another board")
+            answer = _refused(kind, _another_board(changed, named or port), "another board")
         else:
             answer = object.__new__(Held)
             answer.port, answer._thread = canonical_port(port), threading.get_ident()
@@ -453,6 +460,14 @@ def _hold(request: Request, backend: str, engine: FlashEngine) -> Iterator[Held 
             # The folders are put on the stack later, so they are removed before this.
             at_the_end.callback(setattr, answer, "_open", False)
         yield answer
+
+
+def _reserved(port: str, engine: FlashEngine) -> PortLease:
+    """*port* kept from other work, and refused in the words of ``_port_guard``."""
+    try:
+        return engine._arbiter.reserve(port, require_unbound=True)
+    except (PortBusy, PortUnavailable, ValueError) as error:
+        raise engine.Busy(str(error)) from error
 
 
 def _refused(kind: JobKind, words: str, why: str) -> Refused:
@@ -490,7 +505,8 @@ def run(request: Request, tell: Line, *, engine: FlashEngine,
         except (NotAdmitted, tool_process.StaleMark) as error:
             outcome = _refused(kind, str(error), "not admitted")
         except tool_process.TargetChanged as changed:
-            outcome = _refused(kind, _another_board(changed, held.port), "another board")
+            port = canonical_port(target.port) if isinstance(target, OnPort) else held.port
+            outcome = _refused(kind, _another_board(changed, port), "another board")
         except downloads.Cancelled:
             outcome = _cancelled(kind)
     return Result(kind, outcome, **known_so_far)
@@ -503,7 +519,7 @@ def _steps(held: Held, request: Request, how: How, registry: Registry, engine: F
     kind = _JOB_KINDS[type(request.job)]
     record, board = backends()[how.with_], None
     if record.reads_board:
-        if not isinstance(request.target, OnPort):
+        if not isinstance(request.target, OnPort) or record.port != "handed":
             return _refused(kind, "Choose a serial port for this job.", "no port")
         board = held.read_board(tell)
         known_so_far.update(chip=board.chip, not_read=board.why)
@@ -527,6 +543,10 @@ def _steps(held: Held, request: Request, how: How, registry: Registry, engine: F
         return _refused(kind, _ANOTHER_WAY, "another way")
     if _names_a_path(plan):
         return _refused(kind, _A_PATH, "not checked")
+    if kind != "backup" and not isinstance(plan.write, Refused) and not _writes(plan):
+        return _refused(kind, _NOT_A_WRITE, "not a write")
+    if record.ended is None:
+        return _refused(kind, _NO_VERDICT.format(tool=record.tool or record.label), "no verdict")
 
     checked = _checked_files(held, request, plan, record, tell)
     if isinstance(checked, Refused):
@@ -542,8 +562,9 @@ def _steps(held: Held, request: Request, how: How, registry: Registry, engine: F
     known_so_far["plan"] = plan
     if isinstance(plan.write, Refused):
         return plan.write
-    if not isinstance(plan.write, RunTool):
-        return _refused(kind, _NOT_A_WRITE, "not a write")
+    # The version is asked of the tool itself, and no tool starts for a write that gets no pass.
+    if refusal := _unfit(held, plan, checked):
+        return refusal
     version = _version_of(record, plan.write.program, tell)
     cleared = _clear(held, plan, checked, engine)
     if isinstance(cleared, Refused):
@@ -613,13 +634,20 @@ def _own_file(job: OwnFile | Restore) -> Build | Refused:
 
 
 def _names_a_path(plan: Plan) -> bool:
-    """Whether a start of *plan* has a file of this computer among its words. A word with no dot and
-    no slash is not looked for: a file that lies about can be called as a command of a tool is."""
-    words = {part for step in (*plan.reads, plan.write) if isinstance(step, RunTool)
-             for word in step.argv if isinstance(word, str)
-             for part in (word, word.rpartition("=")[2])}
-    return any(os.path.isabs(word) or any(sign in word for sign in "./\\") and os.path.isfile(word)
-               for word in words)
+    """Whether a start of *plan* has a file of this computer among its words. A command with
+    the name of a file that lies where the app was started is refused too: nothing tells the two
+    apart."""
+    words = {word for step in (*plan.reads, plan.write) if isinstance(step, RunTool)
+             for word in step.argv if isinstance(word, str)}
+    # As tools take a file in one word: --file=name, -fname and @name.
+    parts = {part.removeprefix("@") for word in words
+             for part in (word, word.rpartition("=")[2],
+                          word[2:] if word.startswith("-") and word[1:2] != "-" else word)}
+    return any(os.path.isabs(part) or os.path.isfile(part) for part in parts)
+
+
+def _writes(plan: Plan) -> bool:
+    return isinstance(plan.write, RunTool) and plan.write.touches == "writes board"
 
 
 def _checked_files(held: Held, request: Request, plan: Plan, record: Backend, tell: Line,
@@ -711,11 +739,29 @@ def _read_first(held: Held, request: Request, plan: Plan, known: Known,
     size = known.board.flash_mb
     place = firmware_file.app_place(table, size * _MIB if size else None)
     again = resolve(request, replace(known, board=replace(known.board, place=place)))
-    # A file that was checked for the first plan proves nothing of another one of its role.
-    if isinstance(again, Plan) and (
-            any(ref not in plan.files for ref in again.files) or _names_a_path(again)):
+    if isinstance(again, Plan) and again != _filled(plan, place):
         return _refused(kind, _NOT_THE_PLAN, "another plan")
     return again
+
+
+def _filled(plan: Plan, place: firmware_file.AppPlace | firmware_file.NoPlace) -> Plan:
+    """*plan* with what the board's table may change in it, and nothing else: the two places of the
+    write, or on a board with one app the slot data taken out with its file."""
+    if not isinstance(plan.write, RunTool) or not isinstance(place, firmware_file.AppPlace):
+        return plan
+    argv, files, words = [], plan.files, iter(plan.write.argv)
+    for word in words:
+        if word == FromBoard("app place"):
+            word = hex(place.offset)
+        elif word == FromBoard("slot data place"):
+            if place.which_slot is None:
+                gone = next(words, None)
+                files = tuple(ref for ref in files
+                              if not isinstance(gone, File) or ref.role != gone.role)
+                continue
+            word = hex(place.which_slot)
+        argv.append(word)
+    return replace(plan, files=files, write=replace(plan.write, argv=tuple(argv)))
 
 
 def _not_read_well(kind: JobKind, end: ToolEnd, record: Backend) -> Refused | None:
@@ -845,20 +891,20 @@ def _version_of(record: Backend, program: Program, tell: Line) -> str:
     return ""
 
 
-def _clear(held: Held, plan: Plan, checked: Mapping[str, Checked],
-           engine: FlashEngine) -> tuple[Admitted, tuple[str, ...]] | Refused:
-    """The pass for the write of *plan*, and the words that start its tool. Each file of the write
-    is copied into a folder of its own, and the tool is handed the copy that was held to what was
-    checked. The mark is asked for last, in one step with a look at whether the work was asked to
-    stop."""
+def _files_of(write: RunTool) -> tuple[set[str], list[Folder]]:
+    return ({word.role for word in write.argv if isinstance(word, File)},
+            [word for word in write.argv if isinstance(word, Folder)])
+
+
+def _unfit(held: Held, plan: Plan, checked: Mapping[str, Checked]) -> Refused | None:
+    """Why the write of *plan* gets no pass, as far as that shows before a file is copied."""
     kind, write = _JOB_KINDS[type(plan.job)], plan.write
     if not held._is_here():
         return _refused(kind, "The write was asked for by work that does not hold the port.",
                         "not held")
-    if not isinstance(write, RunTool) or write.touches != "writes board":
+    if not _writes(plan):
         return _refused(kind, _NOT_A_WRITE, "not a write")
-    singles = {word.role for word in write.argv if isinstance(word, File)}
-    folders = [word for word in write.argv if isinstance(word, Folder)]
+    singles, folders = _files_of(write)
     for role in sorted(singles.union(*(folder.roles for folder in folders))):
         proof = checked.get(role)
         if not isinstance(proof, Checked):
@@ -867,9 +913,22 @@ def _clear(held: Held, plan: Plan, checked: Mapping[str, Checked],
             return _refused(kind, f"The {role} file was not checked against this board.",
                             "not checked")
     if any(isinstance(word, FromBoard) for word in write.argv):
-        # ``_argv`` words it, and here no file is copied for it first.
+        # ``_argv`` words it.
         refusal = _argv(write, held.port, dict.fromkeys((*singles, *folders), ""))
         return replace(refusal, reason=f"{_NOT_DONE[kind]} {refusal.reason}")
+    return None
+
+
+def _clear(held: Held, plan: Plan, checked: Mapping[str, Checked],
+           engine: FlashEngine) -> tuple[Admitted, tuple[str, ...]] | Refused:
+    """The pass for the write of *plan*, and the words that start its tool. Each file of the write
+    is copied into a folder of its own, and the tool is handed the copy that was held to what was
+    checked. The mark is asked for last, in one step with a look at whether the work was asked to
+    stop."""
+    kind, write = _JOB_KINDS[type(plan.job)], plan.write
+    if refusal := _unfit(held, plan, checked):
+        return refusal
+    singles, folders = _files_of(write)
 
     folder, staged = None, {}
     where: dict[str | Folder, str] = {}

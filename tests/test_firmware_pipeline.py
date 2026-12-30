@@ -79,7 +79,7 @@ from src.core.flash_engine import FlashEngine
 from src.core.port_arbitration import PortArbiter
 from src.core.storage import paths
 from src.security.win_acl import Protection
-from tests.esp_image_vectors import binary_partition_table, esp_image_bytes
+from tests.esp_image_vectors import binary_partition_table, esp_image_bytes, partitions_for
 from tests.github_stand_in import serve
 
 PORT, MIB = "COM7", 1024 * 1024
@@ -90,6 +90,8 @@ PROGRAM = Program(("demo-tool",), "PATH")
 WRITE = ("--port", Port(), "send", File("app"))
 BOARD = flash_core.Board("esp32s3", 8)
 YES = frozenset(Confirm)
+#: Where the table of ``partitions_for`` has the app and the data that names its slot.
+APP_AT, SLOTS_AT = 0x20000, 0xF000
 NOTHING = "Nothing was written."
 
 
@@ -112,6 +114,7 @@ class Engine:
         self.taken: str | None = None
         self.left = ""
         self.same_board = lambda: True
+        self._arbiter = PortArbiter()
 
     @contextmanager
     def _port_guard(self, port, kind="", work_id="", same_board=None):
@@ -374,11 +377,15 @@ def test_a_plan_that_names_a_file_itself_is_refused(bench, tmp_path, form, relat
     assert not bench.did("fetch")
 
 
-def test_a_command_is_not_taken_for_a_file_that_is_called_the_same(bench, tmp_path):
-    (tmp_path / "send").write_bytes(b"")
+@pytest.mark.parametrize("word", ["payload", "--file=payload", "-fpayload", "@payload"])
+def test_a_file_whose_name_has_no_ending_is_refused_too(bench, tmp_path, word):
+    (tmp_path / "payload").write_bytes(BODY)
     bench.patch.chdir(tmp_path)
+    bench.write = tool("send", word)
 
-    assert bench.run().outcome == Written(False)
+    refused(bench, bench.run(), "did not check", "not checked")
+
+    assert not bench.did("fetch")
 
 
 @pytest.mark.parametrize("touches", ["computer", "reads board"])
@@ -584,6 +591,79 @@ def test_a_copy_that_was_kept_is_told_with_its_day(bench):
     result = bench.run(network=False)
 
     assert result.outcome == Written(False) and result.kept_copy
+
+
+def one_through_a_tool_that_finds_its_board(bench, port, first, second):
+    """Run a job on *second* while the tool of one on *first* runs, with one engine for both."""
+    engine = FlashEngine(arbiter=PortArbiter())
+    bench.record = replace(bench.record, name="dfu", port=port, reads_board=frozenset())
+    bench.write = tool("-D", File("app"))
+    during = []
+
+    def does(argv):
+        if not during:
+            during.append(None)
+            during[0] = second(engine)
+        return 0
+
+    bench.does = does
+    assert bench.run(target=first, engine=engine).outcome == Written(False)
+    assert not engine.close_work() and not engine._arbiter.is_reserved(PORT)
+    assert len(bench.did("write")) == 1
+    return during[0]
+
+
+@pytest.mark.parametrize("port", ["none", "freed"])
+@pytest.mark.parametrize("first, second", [
+    (OnPort(PORT), FoundByTool()), (FoundByTool(), OnPort(PORT)), (OnPort(PORT), OnPort("COM8"))])
+def test_two_jobs_through_a_tool_that_finds_its_board_do_not_run_at_once(
+        bench, port, first, second):
+    result = one_through_a_tool_that_finds_its_board(
+        bench, port, first, lambda engine: bench.run(target=second, engine=engine))
+
+    assert isinstance(result.outcome, Refused) and result.outcome.why == "busy"
+    assert "Another flash with dfu-util is running" in result.outcome.reason
+
+
+def test_a_port_that_was_named_to_such_a_tool_is_kept_from_other_work(bench):
+    def other(engine):
+        with pytest.raises(engine.Busy), engine._port_guard(PORT, "flash", "w2"):
+            pytest.fail("the port was given twice")
+
+    one_through_a_tool_that_finds_its_board(bench, "freed", OnPort(PORT), other)
+
+
+def test_such_a_tool_waits_for_other_work_on_the_port_that_was_named(bench):
+    engine = FlashEngine(arbiter=PortArbiter())
+    bench.record = replace(bench.record, name="dfu", port="none", reads_board=frozenset())
+    bench.write = tool("-D", File("app"))
+    with engine._port_guard(PORT, "flash", "w2"):
+        refused(bench, bench.run(engine=engine), "reserved by another operation", "busy")
+    assert bench.run(engine=engine).outcome == Written(False)
+
+
+def test_a_fault_in_the_look_at_the_board_is_not_told_as_a_busy_port(bench):
+    def same_board():
+        raise ValueError("a fault")
+
+    with pytest.raises(ValueError, match="a fault"):
+        bench.run(target=OnPort(PORT, same_board), engine=FlashEngine(arbiter=PortArbiter()))
+
+
+def test_an_option_is_not_taken_for_a_file_that_is_called_as_its_end(bench, tmp_path):
+    (tmp_path / "verify").write_bytes(b"")
+    bench.patch.chdir(tmp_path)
+    bench.write = tool("--verify", *WRITE)
+
+    assert bench.run().outcome == Written(False)
+
+
+def test_a_tool_that_is_handed_no_port_is_no_way_to_read_a_board(bench):
+    bench.record = replace(bench.record, port="freed")
+
+    refused(bench, bench.run(), "Choose a serial port", "no port")
+
+    assert not bench.did("read board")
 
 
 def test_what_a_tool_left_on_the_port_stops_the_write(bench):
@@ -815,6 +895,74 @@ def test_a_plan_made_again_from_the_table_keeps_the_checked_files(bench, tmp_pat
     assert not bench.did("mark")
 
 
+@pytest.mark.parametrize("change", [
+    lambda plan: replace(plan, write=replace(
+        plan.write, argv=(*plan.write.argv, "--erase-all"))),
+    lambda plan: replace(plan, write=replace(plan.write, argv=tuple(
+        "0x1" if word == hex(APP_AT) else word for word in plan.write.argv))),
+    lambda plan: replace(plan, write=replace(plan.write, touches="computer")),
+    lambda plan: replace(plan, write=replace(plan.write, program=Program(("other-tool",)))),
+    lambda plan: replace(plan, reads=()),
+    lambda plan: replace(plan, files=()),
+    lambda plan: replace(plan, mode="full"),
+], ids=["an option", "another place", "what it touches", "the program", "the reads", "no file",
+        "the mode"])
+def test_only_the_places_of_the_table_change_a_plan_that_is_made_again(bench, change):
+    table = binary_partition_table(8 * MIB)
+    first = []
+    make = pipeline.resolve
+
+    def resolve(request, known):
+        plan = make(request, known)
+        first.append(plan)
+        return plan if len(first) == 1 else change(plan)
+
+    bench.patch.setattr(pipeline, "resolve", resolve)
+    bench.write = lambda asked: tool(
+        "send", hex(asked.board.place.offset) if asked.board and asked.board.place
+        else FromBoard("app place"), File("app"))
+    bench.reads = (READ_TABLE,)
+    bench.does = lambda argv: (
+        Path(argv[-1]).write_bytes(table) and 0 if argv[1] == "table" else 0)
+
+    refused(bench, bench.run(), "not what was reviewed", "another plan")
+
+    assert len(first) == 2 and not bench.did("mark")
+
+
+@pytest.mark.parametrize("slots", [True, False], ids=["with slots", "with one app"])
+def test_a_table_with_one_app_takes_the_slot_data_out_of_the_write(bench, slots):
+    whole = partitions_for(8 * MIB)
+    entries = whole if slots else tuple(
+        replace(each, subtype=0) if each.name == "ota_0" else each
+        for each in whole if each.name not in ("otadata", "ota_1"))
+    table = binary_partition_table(8 * MIB, entries=entries)
+    emptied = FileRef("boot data", Expect("raw"), "slots.bin", f"{FROM}/slots.bin")
+    bench.github.files[emptied.url] = b"\xff" * 16
+    app = FileRef("app", Expect("raw"), "app.bin", URL)
+
+    def plan(asked):
+        place = asked.board.place
+        placed = [("slot data place", emptied), ("app place", app)]
+        if place:
+            at = {"slot data place": place.which_slot, "app place": place.offset}
+            words = [(hex(at[what]), file) for what, file in placed if at[what] is not None]
+        else:
+            words = [(FromBoard(what), file) for what, file in placed]
+        return Planned(tuple(file for _at, file in words), tool("send", *(
+            word for at, file in words for word in (at, File(file.role)))), (READ_TABLE,))
+
+    bench.plan = plan
+    bench.does = lambda argv: (
+        Path(argv[-1]).write_bytes(table) and 0 if argv[1] == "table" else 0)
+
+    assert bench.run().outcome == Written(False)
+
+    (sent,) = bench.did("write")
+    places = [word for word in sent if word.startswith("0x")]
+    assert places == ([hex(SLOTS_AT)] if slots else []) + [hex(APP_AT)]
+
+
 def test_a_read_that_failed_stops_the_write(bench):
     bench.reads, bench.does = (READ_TABLE,), lambda argv: 2 if argv[1] == "table" else 0
 
@@ -844,6 +992,54 @@ def test_a_version_the_tool_prints_picks_the_table(bench):
     bench.run()
 
     assert asked == [tables["1.2"], None]
+
+
+PRINTS = FromTool({"demo-tool": (("--version",),)}, r"demo ([0-9.]+)")
+
+
+@pytest.mark.parametrize("write, words", [
+    (tool("send", touches="computer"), "does not say that its tool writes the board"),
+    (tool("send", FromBoard("app place")), "has not told the app place"),
+    (tool("send", File("other")), "has not checked the other file"),
+], ids=["no write", "a value that is not read", "a file that is not checked"])
+def test_no_tool_is_started_for_a_write_that_is_refused(bench, write, words):
+    bench.record = replace(bench.record, version=PRINTS)
+    bench.write = write
+
+    refused(bench, bench.run(), words)
+
+    assert not bench.did("start", "mark")
+
+
+def test_a_plan_that_does_not_write_the_board_is_refused_before_its_reads(bench):
+    bench.reads, bench.write = (READ_TABLE,), tool("send", touches="computer")
+
+    refused(bench, bench.run(), "does not say that its tool writes the board", "not a write")
+
+    assert not bench.did("fetch", "start")
+
+
+@pytest.mark.parametrize("job", [Firmware("demo"), Backup(), Erase()], ids=["flash", "backup",
+                                                                         "erase"])
+def test_a_tool_whose_end_nobody_can_judge_is_not_started(bench, job):
+    bench.record = replace(bench.record, ended=None)
+    if isinstance(job, Backup):
+        bench.reads, bench.write, bench.files = (READ_ALL,), None, ()
+
+    refused(bench, bench.run(job), "cannot tell from how demo-tool ends", "no verdict")
+
+    assert not bench.did("fetch", "start", "mark")
+
+
+def test_the_bundled_esptool_is_refused_until_its_end_can_be_judged(bench):
+    bench.record = replace(esptool.BACKEND, reads_board=frozenset({"chip"}))
+
+    result = bench.run()
+
+    if esptool.BACKEND.ended is None:
+        refused(bench, result, "cannot tell from how esptool bundled ends", "no verdict")
+    else:
+        assert result.outcome == Written(False)
 
 
 def test_a_job_is_held_and_marked_by_the_engine_itself(bench):
