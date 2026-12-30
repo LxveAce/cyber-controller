@@ -625,6 +625,20 @@ def test_a_node_that_does_not_confirm_is_asked_by_its_health(ctx, recon):
     # Its health still reads idle from its HELLO, and its link is there.
     second, = recon.stop()["inputs"]
     assert second["state"] == "released"
+    assert [call[1] for call in ctx.links.calls].count("STOP") == 2
+
+
+def test_a_second_stop_of_a_survey_leaves_a_later_scan_alone(ctx, recon):
+    from tests.test_qm_run import Ticket
+    ctx.links.answers[NODE, "STOP"] = Ticket("unanswered")
+    ctx.nodes(NODE)
+    recon.start(Plan(nodes=(NODE,), scan={"country": "US"}))
+    reaches(recon, f"node:{NODE}", "running")
+    recon.stop()
+    run = ctx.services["scanners"]
+    assert run.start(None, {"country": "US"})["ok"]
+    recon.stop()
+    assert run.running() and [call[1] for call in ctx.links.calls].count("STOP") == 1
 
 
 def test_the_detector_link_is_left_alone(ctx, recon):
@@ -806,3 +820,45 @@ def test_an_app_that_was_killed_leaves_no_end(tmp_path, monkeypatch, point):
             assert len(rows) == 4 and not any("mark" in row for row in rows[1:])
     finally:
         ctx.close()
+
+
+FIVE = {"country": "US", "bands": ["5"], "ble": False}
+
+
+def test_a_survey_whose_only_node_can_scan_nothing_chosen_is_refused(ctx, recon):
+    ctx.nodes(NODE)
+    answer = recon.start(Plan(nodes=(NODE,), scan=FIVE, minutes=1))
+    assert (answer["ok"], answer["reason"]) == (False, "This node can scan nothing that was chosen.")
+    until(lambda: not recon.running())
+    assert not ctx.links.calls and not ctx.services["scanners"].running()
+
+
+def test_a_node_that_can_scan_nothing_chosen_is_refused_beside_a_board(ctx, recon):
+    ctx.nodes(NODE)
+    recon.start(Plan(boards=("COM7",), nodes=(NODE,), scan=FIVE, minutes=1))
+    refused = reaches(recon, f"node:{NODE}", "refused")
+    assert refused["reason"] == "This node can scan nothing that was chosen."
+    assert recon.state()["ends"] and held(recon)["board:COM7"]["state"] == "running"
+
+
+def test_a_node_whose_plan_could_not_be_written_still_waits(ctx, recon):
+    from tests.test_qm_run import Ticket
+    ctx.links.answers[NODE, "PLAN"] = Ticket("unsent")
+    ctx.nodes(NODE)
+    recon.start(Plan(boards=("COM7",), nodes=(NODE,), scan={"country": "US"}))
+    looked(recon)
+    assert held(recon)[f"node:{NODE}"]["state"] == "starting"
+
+
+@pytest.mark.parametrize("answer, state", [("ok", "refused"), ("unanswered", "unconfirmed")])
+def test_a_node_that_ran_and_refused_a_later_plan_is_stopped(ctx, recon, answer, state):
+    from tests.test_qm_run import Ticket
+    ctx.nodes(NODE)
+    recon.start(Plan(boards=("COM7",), nodes=(NODE,), scan={"country": "US"}))
+    reaches(recon, f"node:{NODE}", "running")
+    ctx.links.answers[NODE, "STOP"] = Ticket(answer)
+    ctx.services["node_registry"].set_plan_state(NODE, 1, "rejected:busy")
+    reaches(recon, f"node:{NODE}", "refused")
+    recon.stop()
+    assert ctx.links.calls[-1][:2] == (NODE, "STOP")
+    assert held(recon)[f"node:{NODE}"]["state"] == state

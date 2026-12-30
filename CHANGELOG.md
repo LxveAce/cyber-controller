@@ -5,9 +5,10 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 ## Unreleased
 
 - Operate > Survey previews, starts and stops scanner-board surveys and names boards whose stop is unconfirmed. Starting another survey after Stop no longer skips boards that accepted the previous plan.
-- Drive and Evidence now skip scanner boards that cannot scan any selected band or Bluetooth LE.
-- HaleHound Wi-Fi and BLE reports use uppercase MAC addresses and omit out-of-range signal strengths and Wi-Fi channels.
-- The app drops HaleHound lines and BW16 status or text lines over 65,536 characters. A dropped line can still make a BW16 scan doubtful.
+- Drive and Evidence now skip scanner boards that cannot scan any selected band or Bluetooth LE. Evidence names a skipped board, and does not start when no other input can run.
+- Stopping a scanner run now reaches a board that kept scanning after it refused a later plan or start, and asks again any board that did not confirm the last stop. The older Scanners preview shows the plan the next run sends.
+- HaleHound Wi-Fi and BLE reports use uppercase MAC addresses and omit signal strengths outside -128 to 127 and Wi-Fi channels outside 1 to 233.
+- The app takes no report from a HaleHound line over 65,536 characters, and no status from a BW16 line that long. The end of such a line can still appear as plain text, and the line can still make a BW16 scan doubtful.
 - The offline folder checker reports structural errors in recognized UF2 and Intel HEX files up to 64 MiB, with the offset of the affected block, record or end of file.
 - On Windows, STOP ALL now prevents a pending deep scan from claiming another adapter for a check.
 - STOP ALL now also refuses a receiver, sweep, check, listening session, audio recording, host Bluetooth or deep scan start that was still on its way when you pressed it.

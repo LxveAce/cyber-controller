@@ -20,6 +20,7 @@ from tests.workspace.test_scanner_nodes import make_hub, opened, rig  # noqa: F4
 
 COMMANDS = ["survey.preview", "survey.start", "survey.state", "survey.stop"]
 US = dict(country="US", bands=["2.4"], ble=False)
+BLUETOOTH = {**US, "bands": [], "ble": True}
 LOW = ", ".join(map(str, range(1, 12)))
 RADIO_ONLY = "It takes the plan by radio. Start and Stop go by cable only."
 
@@ -305,12 +306,84 @@ def test_a_board_that_refuses_its_plan_says_why(rig):  # noqa: F811
 
 
 def test_a_board_that_refuses_its_start_is_not_called_silent(rig):  # noqa: F811
-    north(rig).refuses["START"] = "busy"
+    board = north(rig)
+    board.refuses.update(START="busy", STOP="busy")
     page = desk(rig)
     page.send("survey.start", **US)
     assert page.send("survey.state").result["boards"][0]["state"] == "The board refused its start"
     assert page.send("survey.stop").result["unconfirmed"] == [
         "North answered with an error. It may still be scanning. Stop it by USB on Scanner nodes."]
+    assert len(sent(rig, "STOP")) == 1
+
+
+def test_a_board_that_refused_its_start_is_stopped_all_the_same(rig):  # noqa: F811
+    north(rig).refuses["START"] = "busy"
+    page = desk(rig)
+    page.send("survey.start", **US)
+    assert page.send("survey.stop").result == {
+        "says": "Survey stopped. 1 board confirmed.", "unconfirmed": []}
+    assert len(sent(rig, "STOP")) == 1
+
+
+def replanned(rig, board, key=BOARD, name="North"):  # noqa: F811
+    """Has *board* refuse the plan that follows a change to its saved settings."""
+    board.refuses["PLAN"] = "busy"
+    rig.nodes.save(key, name=name, ble=False, led=None)
+    rig.field.service("scanners")._reconcile()
+
+
+@pytest.mark.parametrize("silent", [False, True], ids=["answers", "silent"])
+def test_a_running_board_that_refuses_its_next_plan_is_stopped_and_told_of(rig, silent):  # noqa: F811
+    board = north(rig)
+    page = desk(rig)
+    page.send("survey.start", **BLUETOOTH)
+    replanned(rig, board)
+    row = page.send("survey.state").result["boards"][0]
+    assert (row["plan"], row["state"]) == ("Plan 2 refused: busy", "Sweeping")
+    if silent:
+        silent_to(board, "STOP")
+    assert page.send("survey.stop").result == ({
+        "says": "Survey stopped. No board confirmed.",
+        "unconfirmed": ["No answer from North. It may still be scanning. Stop it by USB on Scanner nodes."],
+    } if silent else {"says": "Survey stopped. 1 board confirmed.", "unconfirmed": []})
+    assert len(sent(rig, "STOP")) == 1
+
+
+def test_a_board_behind_a_hub_that_refuses_its_next_plan_is_told_of(rig):  # noqa: F811
+    hub = west(rig)
+    page = desk(rig)
+    page.send("survey.start", **US)
+    rig.nodes.set_plan_state(CHILD, 1, "rejected:busy")
+    assert page.send("survey.stop").result["unconfirmed"] == [
+        "Stop cannot reach West through its hub. It may still be scanning. "
+        "Stop it by USB on Scanner nodes."]
+    assert hub and not sent(rig, "STOP")
+
+
+def test_a_board_that_left_the_list_while_it_scanned_is_told_of(rig):  # noqa: F811
+    north(rig)
+    page = desk(rig)
+    page.send("survey.start", **US)
+    rig.nodes.remove(BOARD)
+    rig.conns["COM7"].disconnect()
+    rig.links.pump()
+    assert BOARD not in [node.id for node in rig.nodes.snapshot()]
+    assert page.send("survey.stop").result["unconfirmed"] == [
+        f"No answer from {BOARD}. It may still be scanning. Stop it by USB on Scanner nodes."]
+
+
+def test_a_second_stop_asks_a_silent_board_again(rig):  # noqa: F811
+    board = north(rig)
+    page = desk(rig)
+    page.send("survey.start", **US)
+    answer = board.answer
+    silent_to(board, "STOP")
+    assert page.send("survey.stop").result["unconfirmed"]
+    board.answer = answer
+    assert page.send("survey.stop").result == {
+        "says": "Survey stopped. 1 board confirmed.", "unconfirmed": []}
+    assert len(sent(rig, "STOP")) == 2
+    assert page.send("survey.stop").result["says"] == "No survey was running."
 
 
 def test_a_board_behind_a_hub_says_what_stop_cannot_reach(rig):  # noqa: F811

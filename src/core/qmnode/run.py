@@ -36,6 +36,12 @@ class ScannerRun:
         # it again would take that board for planned, and send it nothing.
         self._spent = 0
         self._states = {}
+        self._unstarted = set()
+        # Boards that may be scanning on a plan of this object. Only a board's own answer to STOP
+        # takes it out, so the next stop reaches one that stayed silent, in a later run too. Each
+        # keeps the STOPs it has yet to answer since its last start: a link gives an answer to the
+        # oldest command waiting for one.
+        self._unstopped = {}
         self._running = False
         self._stopped = None
 
@@ -65,6 +71,7 @@ class ScannerRun:
                 self._session_id = session_id
                 self._plans = {}
                 self._states = {}
+                self._unstarted = set()
                 self._halt.clear()
                 self._wake.clear()
                 self._running = True
@@ -137,7 +144,7 @@ class ScannerRun:
                     return
                 health = next(node["health"] for node in ready if node["id"] == node_id)
                 if health["plan_version"] == plan.version and health["plan_state"] == "accepted":
-                    if self._states.get(node_id, {}).get("run_state") == "idle":
+                    if node_id in self._unstarted:
                         self._start_node(node_id)
                     continue
                 if health["plan_version"] == plan.version and (
@@ -153,18 +160,29 @@ class ScannerRun:
                 if ticket.state == "unsent":
                     continue
                 self._registry.set_plan_state(node_id, plan.version, "sent")
-                self._states[node_id] = {"run_state": "idle"}
-                if ticket.wait(3.0) != "ok":
-                    if ticket.state == "err":
-                        field = ticket.detail if re.fullmatch(r"[a-zA-Z0-9_]{1,55}", ticket.detail) else "unknown"
-                        self._registry.set_plan_state(node_id, plan.version, f"rejected:{field}")
+                self._unstarted.add(node_id)
+                # A board goes on with what it did before until this plan is started.
+                self._states.setdefault(node_id, {
+                    "run_state": "unanswered" if node_id in self._unstopped else "idle"})
+                if ticket.wait(3.0) != "ok" and ticket.state == "err":
+                    field = ticket.detail if re.fullmatch(r"[a-zA-Z0-9_]{1,55}", ticket.detail) else "unknown"
+                    self._registry.set_plan_state(node_id, plan.version, f"rejected:{field}")
+                    continue
+                if (self._links.reach(node_id) or {}).get("via"):
+                    # No hub passes START on, and whether such a board scans on its plan alone is
+                    # not known.
+                    self._unstopped[node_id] = []
+                if ticket.state != "ok":
                     continue
                 self._registry.set_plan_state(node_id, plan.version, "accepted")
                 self._start_node(node_id)
 
     def _start_node(self, node_id):
+        self._unstarted.discard(node_id)
         started = self._send(node_id, "START")
         outcome = started.wait(3.0)
+        if outcome != "unsent":
+            self._unstopped[node_id] = []
         self._states.setdefault(node_id, {})["run_state"] = (
             "run" if outcome == "ok" else
             "starting" if outcome in ("waiting", "unanswered") else outcome)
@@ -174,8 +192,8 @@ class ScannerRun:
         self._halt.set()
         self._wake.set()
         with self._lock:
-            if not self._running:
-                return {"ok": True, **self.status()}
+            if not self._running and not self._unstopped:
+                return {"ok": True, "confirmed": [], "unconfirmed": [], **self.status()}
             self._halt.set()
             self._wake.set()
             worker = self._worker
@@ -183,20 +201,26 @@ class ScannerRun:
             worker.join(timeout=3.0)
         with self._lock:
             tickets = {key: self._links.send(key, "STOP", origin=Origin.STEP)
-                       for key, state in self._states.items()
-                       if state["run_state"] in ("run", "starting")}
+                       for key in sorted(self._unstopped)}
             deadline = time.monotonic() + 3.0
+            confirmed = []
             for key, ticket in tickets.items():
-                self._states[key]["run_state"] = (
-                    "idle" if ticket.wait(max(0.0, deadline - time.monotonic())) == "ok"
-                    else ticket.state)
+                asked = [*self._unstopped.pop(key), ticket]
+                if any(each.wait(max(0.0, deadline - time.monotonic())) == "ok" for each in asked):
+                    confirmed.append(key)
+                else:
+                    self._unstopped[key] = [each for each in asked if each.state == "waiting"]
+                self._states.setdefault(key, {})["run_state"] = ticket.state
+            for key in self._states.keys() - self._unstopped.keys():
+                self._states[key]["run_state"] = "idle"
             if self._unsubscribe:
                 self._unsubscribe()
                 self._unsubscribe = None
             self._running = False
             self._worker = None
             self._session_id = None
-            return {"ok": True, **self.status()}
+            return {"ok": True, "confirmed": confirmed, "unconfirmed": sorted(self._unstopped),
+                    **self.status()}
 
     def status(self) -> dict:
         with self._lock:

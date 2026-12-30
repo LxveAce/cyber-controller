@@ -329,7 +329,8 @@ class _Nodes(_Source):
     one is unplugged, and it sends a node that is back its plan and start again."""
 
     def __init__(self, ctx, id, nodes, scan):
-        self.ctx, self.id, self.nodes, self.scan = ctx, id, nodes, scan
+        self.ctx, self.id = ctx, id
+        self.request = {**(scan or {}), "nodes": list(nodes)}
         self.inputs = [_Input("node", node, "scanner node " + node) for node in nodes]
 
     @staticmethod
@@ -341,7 +342,7 @@ class _Nodes(_Source):
         if run is None:
             return _all(self.inputs, "refused", _unavailable(self.ctx, "scanners"))
         self.begun = True
-        result = run.start(self.id, {**(self.scan or {}), "nodes": list(self.nodes)}, stopped=stopped)
+        result = run.start(self.id, self.request, stopped=stopped)
         if result.get("ok") is False:
             reason = result.get("reason") or "The scanner nodes did not start."
             if reason == "Already running":
@@ -355,17 +356,24 @@ class _Nodes(_Source):
                 if node.link_state == "ready" and links.reach(node.id)}
 
     def look(self):
-        status = self.ctx.service("scanners").status()
+        run = self.ctx.service("scanners")
+        status = run.status()
         if status.get("session_id") != self.id:
             return _all(self.inputs, "lost", "The scan was stopped elsewhere.")
+        # Read before the plans, so that a node linked in between is in both.
         linked = self._linked()
-        return {entry: self._read(entry, status["nodes"].get(entry.key, {}), entry.key in linked)
-                for entry in self.inputs}
+        planned = run.preview(self.request)
+        return {entry: self._read(status["nodes"].get(entry.key), entry.key in linked,
+                                  entry.key in planned) for entry in self.inputs}
 
     @staticmethod
-    def _read(entry, node, linked):
+    def _read(node, linked, planned):
         if not linked:
             return _Look("lost", "The node is not connected.")
+        if node is None:
+            # The run keeps no state for a node it has sent no plan.
+            return (_Look("starting", "The node has not confirmed its start.") if planned
+                    else _Look("refused", "This node can scan nothing that was chosen."))
         plan = node.get("plan_state") or ""
         if plan.startswith("rejected:"):
             return _Look("refused", f"The node refused its plan: {plan.partition(':')[2]}.")
@@ -395,7 +403,11 @@ class _Nodes(_Source):
                 else _Look("unconfirmed", "The node did not answer the stop.") for entry in self.inputs}
 
     def again(self):
-        # A second stop sends a node nothing, so its own health answers in its place.
+        run = self.ctx.service("scanners")
+        # A run that began since is another's.
+        if not run.running():
+            run.stop()
+        # The node's own health answers, so one that said it is idle in a later report counts.
         linked = self._linked()
         return {entry: _Look("released") if entry.key in linked
                 and linked[entry.key].health.run_state == "idle"
@@ -761,7 +773,8 @@ class ReconMode:
             looks = self._asked(source, source.stop, "unconfirmed", "The stop failed.")
             with self._changed:
                 for entry, look in looks.items():
-                    if entry.state != "refused":
+                    # A node can refuse a later plan while it runs the one before.
+                    if entry.state != "refused" or entry.since and look.state == "unconfirmed":
                         entry.state, entry.reason = look.state, look.reason
                 self._changed.notify_all()
 

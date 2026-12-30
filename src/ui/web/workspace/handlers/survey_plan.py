@@ -238,25 +238,22 @@ def start(call, request: Options) -> Status:
 def stop(call, request: Empty) -> Stopped:
     run = _service(call, "scanners")
     busy = _busy(run)
-    if not busy:
-        return Stopped("No survey was running.", [])
     if busy == OWNED_ELSEWHERE:
         raise Refused("conflict", busy)
-    said = run.stop()["nodes"]
+    # A board that did not confirm the last stop is asked again.
+    if not busy and all(row["run_state"] == "idle" for row in run.status()["nodes"].values()):
+        return Stopped("No survey was running.", [])
+    said = run.stop()
     links = _service(call, "qm_links")
-    confirmed, unconfirmed = 0, []
-    for node in _service(call, "node_registry").snapshot():
-        row = said.get(node.id)
-        if row is None:
-            continue
-        if _radio_only(links, node.id):
-            if row["plan_state"] in ("sent", "accepted"):
-                unconfirmed.append(f"Stop cannot reach {node.name} through its hub. {BY_USB}")
-        elif row["run_state"] != "idle":
-            heard = (f"{node.name} answered with an error." if row["run_state"] == "err"
-                     else f"No answer from {node.name}.")
-            unconfirmed.append(f"{heard} {BY_USB}")
-        elif row["plan_state"] == "accepted":
-            confirmed += 1
+    names = {node.id: node.name for node in _service(call, "node_registry").snapshot()}
+    confirmed, unconfirmed = len(said["confirmed"]), []
+    for key in said["unconfirmed"]:
+        # A board can leave the list while it scans.
+        name = names.get(key, key)
+        heard = (f"Stop cannot reach {name} through its hub." if _radio_only(links, key)
+                 else f"{name} answered with an error."
+                 if said["nodes"].get(key, {}).get("run_state") == "err"
+                 else f"No answer from {name}.")
+        unconfirmed.append(f"{heard} {BY_USB}")
     return Stopped(f"Survey stopped. {_boards(confirmed) if confirmed else 'No board'} confirmed.",
                    unconfirmed)

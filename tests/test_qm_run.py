@@ -279,3 +279,106 @@ def test_a_board_whose_last_choice_is_switched_off_is_told():
     run._reconcile()
     assert [args[-1] for _, command, args, _ in links.calls if command == "PLAN"] == [1, 0]
     run.stop()
+
+
+def ble_board(ident="001122334455"):
+    return {**node(ident), "capabilities": ["wifi24", "ble"], "ble_enabled": True}
+
+
+BOTH = {"country": "US", "bands": ["2.4"], "ble": True}
+
+
+@pytest.mark.parametrize("command, answer, state", [
+    ("PLAN", Ticket("err", "busy"), "run"),
+    ("PLAN", Ticket("unanswered"), "run"),
+    ("START", Ticket("err", "busy"), "err"),
+    ("START", Ticket("unsent"), "unsent"),
+], ids=["plan refused", "plan unanswered", "start refused", "start not written"])
+def test_a_running_board_is_stopped_whatever_became_of_its_next_plan(command, answer, state):
+    board = ble_board()
+    links = Links()
+    run = ScannerRun(links, Registry([board]), None)
+    run.start(None, BOTH)
+    links.answers[board["id"], command] = answer
+    board["ble_enabled"] = False
+    run._reconcile()
+    assert run.status()["nodes"][board["id"]]["run_state"] == state
+    stopped = run.stop()
+    assert [call[1] for call in links.calls].count("STOP") == 1
+    assert stopped["nodes"][board["id"]]["run_state"] == "idle"
+    assert stopped["confirmed"] == [board["id"]]
+
+
+def test_a_later_plan_taken_late_is_still_started():
+    board = ble_board()
+    links = Links()
+    registry = Registry([board])
+    run = ScannerRun(links, registry, None)
+    run.start(None, BOTH)
+    links.answers[board["id"], "PLAN"] = Ticket("waiting")
+    board["ble_enabled"] = False
+    run._reconcile()
+    registry.set_plan_state(board["id"], board["health"]["plan_version"], "accepted")
+    run._reconcile()
+    run._reconcile()
+    assert [call[1] for call in links.calls] == ["PLAN", "START", "PLAN", "START"]
+    run.stop()
+
+
+def test_a_board_that_was_never_sent_a_start_is_idle_after_the_stop():
+    ident = "001122334455"
+    links = Links({(ident, "START"): Ticket("unsent")})
+    run = ScannerRun(links, Registry([node(ident)]), None)
+    assert run.start(None, {})["nodes"][ident]["run_state"] == "unsent"
+    stopped = run.stop()
+    assert "STOP" not in [call[1] for call in links.calls]
+    assert stopped["nodes"][ident]["run_state"] == "idle"
+    assert stopped["confirmed"] == stopped["unconfirmed"] == []
+
+
+def test_a_board_behind_a_hub_that_took_a_plan_is_never_called_stopped():
+    ident = "001122334455"
+    links = Links({(ident, "START"): Ticket("unsent"), (ident, "STOP"): Ticket("unsent")})
+    links.reach = lambda ident: {"state": "ready", "via": "aabbccddeeff"}
+    run = ScannerRun(links, Registry([node(ident)]), None)
+    run.start(None, {})
+    stopped = run.stop()
+    assert stopped["unconfirmed"] == [ident] and stopped["nodes"][ident]["run_state"] == "unsent"
+
+
+def test_a_board_that_refused_its_only_plan_is_sent_no_stop():
+    ident = "001122334455"
+    links = Links({(ident, "PLAN"): Ticket("err", "country")})
+    run = ScannerRun(links, Registry([node(ident)]), None)
+    run.start(None, {})
+    stopped = run.stop()
+    assert [call[1] for call in links.calls] == ["PLAN"]
+    assert stopped["confirmed"] == [] and stopped["nodes"][ident]["run_state"] == "idle"
+
+
+def test_a_board_that_never_confirmed_its_stop_is_sent_the_next_one():
+    ident = "001122334455"
+    links = Links({(ident, "STOP"): Ticket("unanswered")})
+    run = ScannerRun(links, Registry([node(ident)]), None)
+    run.start(None, {})
+    assert run.stop()["nodes"][ident]["run_state"] == "unanswered"
+    # This run gives the board nothing, and its stop is the one that board hears.
+    assert run.start(None, {"bands": [], "ble": True})["nodes"] == {}
+    assert run.stop()["nodes"][ident]["run_state"] == "unanswered"
+    links.answers.clear()
+    links.calls.clear()
+    run.cancel_all()
+    run.cancel_all()
+    assert [call[1] for call in links.calls] == ["STOP"]
+    assert run.status()["nodes"][ident]["run_state"] == "idle"
+
+
+def test_a_board_whose_stop_is_unconfirmed_is_not_called_idle_by_the_next_run():
+    ident = "001122334455"
+    links = Links({(ident, "STOP"): Ticket("unanswered")})
+    run = ScannerRun(links, Registry([node(ident)]), None)
+    run.start(None, {})
+    run.stop()
+    links.answers[ident, "PLAN"] = Ticket("err", "busy")
+    assert run.start(None, {})["nodes"][ident]["run_state"] == "unanswered"
+    run.stop()
