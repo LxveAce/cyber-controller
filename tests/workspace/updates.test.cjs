@@ -6,7 +6,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { withOfflinePage } = require("./headless.cjs");
 const updates = require("../../src/ui/web/workspace/pages/settings/updates.js");
-const manifest = require("../../src/ui/web/workspace/pages/settings/updates.json");
+const pageManifest = require("../../src/ui/web/workspace/pages/settings/updates.json");
+const commands = require("./declared_items.json").commands.filter(item => item.id === "updates.check");
+const manifest = { ...pageManifest, commands };
 const routes = require("../../src/ui/web/workspace/kit/routes.json");
 
 const current = "2.4.0";
@@ -25,21 +27,19 @@ const sample = {
 };
 
 test("the legacy Updates page leaves release and installation commands to the panel", () => {
+  assert.deepEqual(pageManifest.commands, []);
   const registry = updates.createRegistry(manifest);
   const here = { role: "operator", host: "webview", context: "document",
-    capabilities: { localOnly: true, madeHere: true } };
+    capabilities: { local: true } };
   assert.equal(routes.stages.find(s => s.id === "settings").pages.find(p => p.slug === manifest.slug).label, "Updates");
-  for (const item of registry.commands) {
-    assert.equal(item.page, "updates");
-    assert.equal(item.id, item.handler);
-    assert.equal(registry.reason(item.id, here), null);
-    assert.ok(registry.reason(item.id, { ...here, role: "guest" }));
-    assert.equal(item.id, "updates.check");
-  }
-  for (const key of ["release", "download", "restart", "rollback"]) {
-    const id = "updates." + key;
-    assert.ok(!registry.commands.some(item => item.id === id));
-  }
+  assert.equal(registry.commands.length, 1);
+  const [item] = registry.commands;
+  assert.equal(item.page, "updates");
+  assert.equal(item.handler, "updates.check");
+  assert.equal(registry.reason(item.id, here), null);
+  assert.ok(registry.reason(item.id, { ...here, role: "viewer" }));
+  assert.ok(registry.reason(item.id, { ...here, capabilities: { local: false } }));
+  assert.ok(registry.reason(item.id, { ...here, role: "guest" }));
 });
 
 test("offline, malformed and conflicting checks cannot authorize installation", () => {
@@ -85,7 +85,7 @@ function shell() {
   return { html, fixtures: {}, async mount() {
     const initial = { page: "Updates", breadcrumb: "Settings / Updates", session: "Sample session",
       documentId: "example", revision: 1, connected: false, host: "webview", role: "operator",
-      capabilities: { localOnly: true, madeHere: true } };
+      capabilities: { local: true } };
     const frame = WorkspaceFrame.mount(document, { initial });
     document.querySelector(".stage").textContent = "Settings";
     window.calls = [];

@@ -42,10 +42,7 @@ def _review(call, request):
             "No project files or credentials are sent. Nothing is downloaded, installed or restarted.")
 
 
-@upkeep.action("upkeep.check", SHARES, label="Check releases", menu=MENU, context=("document",),
-               needs=(Need("local", "Use this computer in local-only mode."),),
-               subjects=_subject, review=_review)
-def check(call, request: Empty) -> Accepted:
+def _check(call, request: Empty) -> Accepted:
     runtime_id = call.subjects[0].removeprefix("release-check:")
     admitted = call.services.get(SERVICE).check(runtime_id)
     outcome = admitted.outcome
@@ -61,6 +58,16 @@ def check(call, request: Empty) -> Accepted:
     }[outcome.reason]
     pair = f"{admitted.view.runtime_id}.{admitted.view.operation_id}"
     return Accepted(status, Run(pair, status, follow=read.offer(operation=pair)))
+
+
+def _check_action(command, label):
+    return upkeep.action(command, SHARES, label=label, menu=MENU, context=("document",),
+                         needs=(Need("local", "Use this computer in local-only mode."),),
+                         subjects=_subject, review=_review)(_check)
+
+
+check = _check_action("upkeep.check", "Check releases")
+_check_action("updates.check", "Check now")
 
 
 @upkeep.query("upkeep.read", label="Refresh local status", menu=MENU, context=("document",), load="open")

@@ -35,6 +35,7 @@ test("Check now in the Updates menu reviews and follows the release check", asyn
   });
   const result = page.locator("[data-result='upkeep.read']");
   await result.getByText("v9.1.0", {exact: true}).first().waitFor();
+  assert.equal(await page.getByRole("button", {name: /^Check now/}).count(), 0);
   await page.keyboard.press("F10");
   for (const name of ["Tools", "Settings", "Updates"]) {
     await page.getByRole("menuitem", {name, exact: true}).press("Enter");

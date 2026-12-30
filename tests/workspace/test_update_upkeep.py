@@ -226,6 +226,7 @@ def test_readers_get_no_offers_or_local_file_evidence(desk, monkeypatch, remote)
         assert reply.result["build"] == dict(running=version.__version__, state="", observed="",
                                              description="Review local changes on the operator's computer.")
     assert send(CHECK).state == "refused"
+    assert send("updates.check").state == "refused"
     assert desk.calls == 1
 
 

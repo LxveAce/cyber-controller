@@ -34,9 +34,8 @@
     if (slug !== "updates") throw Error("Wrong page.");
     return commands.createRegistry({ version, commands: items, revision: "updates-v1", disabled: {} }, {
       pages: [slug], contexts: ["document", slug], roles: ["operator", "viewer"],
-      capabilities: ["localOnly", "madeHere"],
-      handlers: ["check"]
-        .map(key => "updates." + key)
+      capabilities: ["local"],
+      handlers: ["updates.check"]
     });
   }
 
