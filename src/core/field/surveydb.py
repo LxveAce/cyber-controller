@@ -619,6 +619,10 @@ def _differences(connection: sqlite3.Connection, session: int) -> Iterator[str]:
             (session, stream)).fetchone()
         if head < highest:
             yield f"{entry.name}: last row number"
+    # An imported file can have a part and no rows, in a database where no stream has any.
+    streams_kept = {entry.name: stream for entry, stream in found}
+    yield from _part_differences(connection, session,
+                                 streams_kept.get(survey_rows.selecting().name, 0))
 
 
 def _stream_differences(connection: sqlite3.Connection, session: int, entry: Stream, stream: int,
@@ -653,6 +657,9 @@ def _stream_differences(connection: sqlite3.Connection, session: int, entry: Str
         want = survey_rows.columns_of(entry, row)
         # The recorder names a device that the declaration has no key for.
         yield from _differing(where, want if want.key else want._replace(key=kept[0]), kept)
+
+
+def _part_differences(connection: sqlite3.Connection, session: int, stream: int) -> Iterator[str]:
     parts = connection.execute(
         "SELECT idx, kind, filename, rows, bytes, sha256 FROM part"
         " WHERE session = ? AND state <> 'active' ORDER BY idx", (session,)).fetchall()
@@ -678,9 +685,9 @@ def _stream_differences(connection: sqlite3.Connection, session: int, entry: Str
 
 def _listed(connection: sqlite3.Connection, session: int) -> set[tuple]:
     """The files the drive lists, as an imported part names its own."""
-    id, = connection.execute("SELECT id FROM session WHERE n = ?", (session,)).fetchone()
-    return {(file.name, file.kind, file.bytes, file.sha256)
-            for file in _load(connection, id).files}
+    row = connection.execute(f"SELECT {_COLUMNS} FROM session WHERE n = ?", (session,)).fetchone()
+    # Without its parts, since one that no reader takes is a difference to be named.
+    return {(file.name, file.kind, file.bytes, file.sha256) for file in _drive(row, ()).files}
 
 
 def _table_differences(connection: sqlite3.Connection, session: int, table: Table, stream: int,

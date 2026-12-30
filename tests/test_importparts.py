@@ -394,13 +394,17 @@ def test_a_recorded_part_is_still_named_and_measured_by_its_lines(survey):
 @pytest.mark.parametrize(("change", "told"), [
     ("rows = rows + 1", "rows"), ("rows = 0", "rows"), ("bytes = bytes + 1", "original"),
     ("filename = 'other.csv'", "original"), (f"sha256 = '{'ab' * 32}'", "original"),
-    ("sha256 = NULL, bytes = 9", None)])
+    ("sha256 = NULL, bytes = 9", None), ("sha256 = 'short'", "original"),
+    ("bytes = -1", "original"), ("filename = ''", "original"), ("rows = -1", "rows")])
 def test_check_names_an_imported_part_that_differs(survey, change, told):
     (first, some), (second, more) = original(FIRST, SMALL), original(SECOND, csv(True))
     id = importing(survey, first, second)
     send(survey, id, first, some)
     send(survey, id, second, more, 4)
     finish(survey, id)
+    other = importing(survey, first, second)
+    send(survey, other, first, some)
+    send(survey, other, second, more, 4)
     assert survey.check(id) == ()
     tamper(survey.folder, f"UPDATE part SET {change} WHERE idx = 2")
     assert survey.check(id) == ((f"part 2: {told}",) if told else ())
@@ -418,3 +422,16 @@ def test_check_names_a_part_whose_original_is_not_listed(survey):
     survey.detach(id, file.name)
     assert survey.check(id) == ("part 1: original",)
     assert ask(survey.folder, "SELECT count(*) FROM event WHERE part = 1") == [(2,)]
+
+
+def test_check_names_a_part_of_a_drive_that_has_no_rows(tmp_path, survey):
+    folder = SessionStore(tmp_path / "old", app_version="2.1.0")
+    importer = Importer(folder, tmp_path / "imports")
+    old = importer.commit([importer.stage(FIRST, csv())["id"]], {"name": "Trip"})
+    with closing(opened(tmp_path / "scratch")) as stage:
+        id = admit_from(survey, agreed(staged_folder(
+            survey, stage, read_folder(folder.session_dir(old.id))))).id
+    assert survey.check(id) == ()
+    assert ask(survey.folder, "SELECT n FROM stream WHERE name = 'observations'") == []
+    survey.detach(id, FIRST)
+    assert survey.check(id) == ("part 1: original",)
