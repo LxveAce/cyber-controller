@@ -95,13 +95,14 @@ class UploadFile:
     """A finished file and the name the ledger files its outcomes under.
 
     ``sent`` is how much of it a service confirmed on an earlier try, for a provider that can go
-    on from there. The queue supplies the offset and the stop check for this attempt."""
+    on from there. The queue supplies the offset, stop check and job callback for this attempt."""
     key: str
     path: Path
     name: str
     kind: str
     sent: int = 0
     check_stop: Callable[[], None] | None = None
+    posted: Callable[[dict[str, str]], None] | None = None
 
 
 def _check_key(provider) -> dict:
@@ -194,7 +195,7 @@ class ServiceProvider:
 
         return wardrive_upload.send_file(
             self.service, file.path, self._token(), kind=file.kind, name=file.name,
-            transport=request, progress=progress, sent=file.sent,
+            transport=request, progress=progress, sent=file.sent, posted=file.posted,
         )
 
     def test_key(self) -> dict:
@@ -580,11 +581,12 @@ class UploadQueue:
         return {"queued": queued, "skipped": skipped}
 
     def _mark(self, file_key: str, service: str, state: str, detail: str, ref: str = "",
-              sent: int | None = None, sha256: str | None = None) -> bool:
+              sent: int | None = None, sha256: str | None = None, *, tried: bool = True) -> bool:
         # One more try before giving up: a virus scanner can hold the ledger for a moment.
         for _ in range(2):
             try:
-                self._ledger.set(file_key, service, state, detail, ref, sent=sent, sha256=sha256)
+                self._ledger.set(file_key, service, state, detail, ref, sent=sent, sha256=sha256,
+                                 tried=tried)
                 return True
             except OSError:
                 continue
@@ -675,7 +677,7 @@ class UploadQueue:
                         and (file.key, service) in self._jobs):
                     result.update(state=PENDING, detail="Waiting to continue")
                 saved = self._mark(file.key, service, result["state"], result["detail"], result["ref"],
-                                   result.get("sent"))
+                                   result.get("sent"), tried=result.get("tried", True))
                 if result["state"] in (DONE, DUPLICATE, NOTHING, UNCONFIRMED):
                     self._jobs.pop((file.key, service), None)
             if not saved or result["state"] == RETRY:
@@ -693,6 +695,14 @@ class UploadQueue:
         if _digest(file.path) != entry.get("sha256"):
             return None
         confirmed = entry.get("sent", 0)
+        job = None
+
+        def posted(outcome):
+            nonlocal job
+            # Even a stop during the POST cannot take the file back from the service.
+            with self._lock:
+                saved = self._mark(file.key, service, **outcome)
+            job = {**outcome, "tried": not saved}
 
         def check_stop():
             if self._closed or self._stops != selected_at:
@@ -705,7 +715,7 @@ class UploadQueue:
             if done < total:
                 check_stop()
 
-        ready = replace(file, sent=confirmed, check_stop=check_stop)
+        ready = replace(file, sent=confirmed, check_stop=check_stop, posted=posted)
         provider = self._providers[service]
         with self._lock:
             if self._stopping or self._stops != selected_at:
@@ -713,17 +723,23 @@ class UploadQueue:
         try:
             answer = provider.send(ready, progress=progress)
         except wardrive_upload.UploadStopped:
+            if job is not None:
+                return job
             return {"state": RETRY, "stopped": True, "detail": "Upload stopped. Queue the file again to continue.",
                     "ref": "", "sent": confirmed}
         except FileNotFoundError:
-            return None
+            return job
         except Exception:
             log.warning("Upload stopped unexpectedly, failures %d", self._failed())
-            return {"state": RETRY, "detail": "The upload stopped unexpectedly", "ref": ""}
+            return job or {"state": RETRY, "detail": "The upload stopped unexpectedly", "ref": ""}
         state = answer.get("state") if isinstance(answer, Mapping) else None
+        if job is not None and state not in (DONE, REJECTED):
+            return job
         if state not in STATES or state == PENDING:
             return {"state": RETRY, "detail": "The service gave no clear answer", "ref": ""}
         result = {"state": state, "detail": str(answer.get("detail") or ""), "ref": str(answer.get("ref") or "")}
+        if job is not None:
+            result["tried"] = job["tried"]
         if isinstance(answer.get("sent"), int):
             result["sent"] = answer["sent"]
         elif confirmed > ready.sent and state in (DONE, DUPLICATE, RETRY):

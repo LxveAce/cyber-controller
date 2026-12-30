@@ -166,9 +166,10 @@ class Ledger:
             }
 
     def set(self, file_key: str, service: str, state: str, detail: str, ref: str, *,
-            sent: int | None = None, sha256: str | None = None) -> dict:
+            sent: int | None = None, sha256: str | None = None, tried: bool = True) -> dict:
         """Record where the file stands at a service and save. ``sha256`` is the digest of the
-        file's bytes; left out, the one already recorded stays. Raises ``OSError`` when the
+        file's bytes; left out, the one already recorded stays. Use ``tried=False`` when a job's
+        answer belongs to an attempt already counted. Raises ``OSError`` when the
         ledger could not be saved; nothing is changed then."""
         if state not in STATES:
             raise ValueError("unknown upload state")
@@ -182,7 +183,7 @@ class Ledger:
                 "detail": _short(detail, DETAIL_LIMIT),
                 "ref": _short(ref, REF_LIMIT),
                 "time": int(time.time()),
-                "tries": before.get("tries", 0) + (state != PENDING),
+                "tries": before.get("tries", 0) + (tried and state != PENDING),
             }
             confirmed = before.get("sent") if sent is None else sent
             if confirmed is not None:

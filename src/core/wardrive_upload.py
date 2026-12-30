@@ -447,18 +447,20 @@ def _attachment_name(name: str) -> str:
 
 
 def _send_wdgwars_file(name: str, data: bytes, auth: Tuple[str, str], file_type: str,
-                       transport, timeout: float) -> dict[str, str]:
+                       transport, timeout: float, posted) -> dict[str, str]:
     content_type, body = build_multipart(name, data, file_type=file_type)
     headers = _headers(auth, content_type)
     for path in _WDGWARS_FILE_PATHS:
         status, text = _call(transport, "POST", _WDGWARS + path, headers, body, timeout)
         if status not in (404, 405):
             break
-    posted = wdgwars_outcome(status, text, path=path)
-    if not posted["ref"]:
-        return posted
+    queued = wdgwars_outcome(status, text, path=path)
+    if not queued["ref"]:
+        return queued
+    if posted is not None:
+        posted(queued)
 
-    job = int(posted["ref"])
+    job = int(queued["ref"])
     url = f"{_WDGWARS}/api/v2/upload-job/{job}"
     for delay in _JOB_WAITS:
         _pause(delay)
@@ -471,7 +473,7 @@ def _send_wdgwars_file(name: str, data: bytes, auth: Tuple[str, str], file_type:
         result = wdgwars_job_outcome(status, text, job)
         if result is not None:
             return result
-    return posted
+    return queued
 
 
 def _send_wdgwars_mesh(data: bytes, key: str, auth: "Tuple[str, str]", transport, progress,
@@ -505,7 +507,8 @@ def _send_wdgwars_mesh(data: bytes, key: str, auth: "Tuple[str, str]", transport
 def send_file(service: str, path: "str | os.PathLike[str]", token: str, *, kind: str, name: str = "",
               transport=https_request, progress: "Callable[[int, int], None] | None" = None,
               sent: int = 0, donate: bool = False, any_format: bool = False,
-              timeout: float = SEND_TIMEOUT) -> dict[str, str]:
+              timeout: float = SEND_TIMEOUT,
+              posted: Callable[[dict[str, str]], None] | None = None) -> dict[str, str]:
     """Send one finished file to ``service`` and say how it went, as ``{"state", "detail", "ref"}``.
 
     ``kind`` is the file's kind as the field records name it (``wigle``, ``aircraft_gz``,
@@ -513,7 +516,8 @@ def send_file(service: str, path: "str | os.PathLike[str]", token: str, *, kind:
     appears in the answer. For mesh files, ``sent`` counts eligible nodes already processed.
     With ``any_format`` a nonempty file can go in place of a CSV and the result names its format.
     A missing file raises ``FileNotFoundError``. A stop before sending raises ``UploadStopped``.
-    After a job was created, a stop leaves the job number for the person to check."""
+    WDG Wars can take the file before it finishes the job. ``posted`` receives that job's
+    unconfirmed outcome before the first wait, so an interruption need not lose the number."""
     provider = PROVIDERS.get(service)
     if provider is None or service not in ACCEPTS:
         return outcome(REJECTED, "Unknown upload service")
@@ -540,7 +544,7 @@ def send_file(service: str, path: "str | os.PathLike[str]", token: str, *, kind:
             return outcome(NOTHING, "Nothing to send. The file has no rows")
     try:
         result = _deliver(provider, kind, _attachment_name(Path(name or path).name), data, key,
-                          _keeping_back(transport, key), progress, sent, donate, timeout)
+                          _keeping_back(transport, key), progress, sent, donate, timeout, posted)
     except (AnswerLost, _Unreachable) as exc:
         if isinstance(exc, AnswerLost) and kind != "mesh_gz":
             result = outcome(UNCONFIRMED, LOST.format(label=provider.label))
@@ -552,7 +556,7 @@ def send_file(service: str, path: "str | os.PathLike[str]", token: str, *, kind:
 
 
 def _deliver(provider: Provider, kind: str, name: str, data: bytes, key: str, transport, progress,
-             sent: int, donate: bool, timeout: float) -> dict[str, str]:
+             sent: int, donate: bool, timeout: float, posted) -> dict[str, str]:
     auth = provider.auth_header(key)
     if kind == "mesh_gz":
         return _send_wdgwars_mesh(data, key, auth, transport, progress, sent)
@@ -562,7 +566,7 @@ def _deliver(provider: Provider, kind: str, name: str, data: bytes, key: str, tr
         status, text = _call(transport, "POST", provider.url, headers, body, timeout)
         return wigle_outcome(status, text)
     file_type = "application/gzip" if kind == "aircraft_gz" else "text/csv"
-    return _send_wdgwars_file(name, data, auth, file_type, transport, timeout)
+    return _send_wdgwars_file(name, data, auth, file_type, transport, timeout, posted)
 
 
 def test_key(provider: str, token: str, *, transport=https_request) -> Dict[str, Any]:
