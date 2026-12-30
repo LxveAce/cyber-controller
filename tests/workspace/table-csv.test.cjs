@@ -92,7 +92,13 @@ test("CSV of a result table", async t => {
     const values = [59, 58, 57, 56, 55, 54, 53, 52, 51, 50, 45, 35, 25, 15, 5];
     await download(page, ["Name,Value (ms)", ...values.map(i => "Item " + i + "," + -i)].join("\r\n"));
     assert.match(await box.textContent(), /Try later\./);
-    assert.match(await box.textContent(), /These rows are from before the last change\./);
+    const warning = /The saved or copied rows are from before the last change\./;
+    const notice = box.locator(".ct-status");
+    assert.match(await notice.innerText(), warning);
+    await page.evaluate(() => { rows[5].name = "Item 5 refreshed"; draw(); });
+    assert.equal(await page.locator("[data-result=read]").getAttribute("data-stale"), null);
+    assert.ok(await box.getByText("Item 5 refreshed", {exact: true}).isVisible());
+    assert.match(await notice.innerText(), warning);
     await input.fill("x".repeat(201));
     await csv(page).click();
     assert.match(await box.textContent(), /Shorten the filter first\./);

@@ -151,7 +151,7 @@
       return lines(rows.map(entry => entry.row), fields, kind === "csv");
     }
     function report(words) {
-      if (box.closest("[data-stale]")) words += " These rows are from before the last change.";
+      if (box.closest("[data-stale]")) words += " The saved or copied rows are from before the last change.";
       feedback.textContent = words;
     }
     csv.onclick = () => {

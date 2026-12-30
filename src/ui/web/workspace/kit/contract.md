@@ -98,6 +98,13 @@ Keep action labels short. The
 caption need not repeat the first column. Use Left and Right on the
 headers to read a wide column before moving to the next one.
 
+Drag a column grip or press Shift+Left/Right on its header. Reset widths
+restores automatic sizing. Widths last until the table closes. Pick rows
+toggles selection. Space marks a focused row. Copy picked writes
+tab-separated values without headings. CSV includes all loaded matches
+in displayed order. Both omit IDs, hidden fields, actions, runs and
+custom views.
+
 The table hides the ID. Use `Shown(hidden=True)` for other values that
 belong in Raw only. A hidden request field must accept null or be a
 `Key` that an offer fills. For sizes, use a number with `Shown(unit="B")`
