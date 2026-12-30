@@ -441,3 +441,47 @@ def test_a_second_such_command_that_was_not_written_leaves_the_wait_for_the_firs
     proto.note_command("stopscan")
     proto.forget_command("stopscan")
     assert [place(one) for one in records(proto, *network(3))] == [(HOME_MAC, None, None)]
+
+
+def fails(route, command: str) -> None:
+    route.ingestor.note_command_writing(route.conn.port, command)()
+
+
+@pytest.mark.parametrize("failed", [
+    ["scanap", "stopscan"], ["stopscan", "scanap"], ["scanap", "sweep", "reboot", "scanall"]])
+@pytest.mark.parametrize("prompt", ["ghost> ", ""])
+def test_the_late_echo_of_any_failed_write_takes_the_numbers_off_again(
+        route, failed, prompt) -> None:
+    station = "AA:BB:CC:DD:EE:F0"
+    route.conn.feed(*network(3), *STATION)
+    for command in failed:
+        fails(route, command)
+    route.conn.feed(*STATION)
+    assert numbers(route) == {HOME_MAC: None, station: 3}
+
+    route.conn.feed(prompt + "scanap")
+    assert numbers(route) == {HOME_MAC: None, station: None}
+    route.conn.feed(*STATION)
+    assert numbers(route) == {HOME_MAC: None, station: None}
+    route.conn.feed(*network(5), *STATION)
+    assert numbers(route) == {HOME_MAC: 5, station: 5}
+
+
+def test_each_late_echo_of_one_command_that_failed_twice_takes_the_numbers_off(route) -> None:
+    station = "AA:BB:CC:DD:EE:F0"
+    fails(route, "scanap")
+    fails(route, "scanap")
+    for number in (3, 4):
+        route.conn.feed("ghost> scanap", *STATION)
+        assert numbers(route)[station] is None
+        route.conn.feed(*network(number), *STATION)
+        assert numbers(route) == {HOME_MAC: number, station: number}
+
+
+def test_the_echo_of_a_command_written_again_after_it_failed_takes_the_numbers_off(route) -> None:
+    fails(route, "scanap")
+    route.ingestor.note_command_writing(route.conn.port, "scanap")
+    route.conn.feed("ghost> scanap", *network(3))
+    assert numbers(route) == {HOME_MAC: 3}
+    route.conn.feed("ghost> scanap")
+    assert numbers(route) == {HOME_MAC: None}

@@ -53,6 +53,16 @@ class CommandEchoed(Event):
 
 
 @record
+class ListRestarted(Event):
+    """The echo of a command that starts the board's list again, whose write had failed: the board
+    read it after all. The old name has the target list drop this port's numbers."""
+
+    OLD = "ap_list_restarted"
+    OLD_KEYS = {"command": "command"}
+    command: _Said
+
+
+@record
 class DeauthHeard(Event):
     """A deauthentication frame the board heard. None is an address that does not read as one:
     the frame is still worth an alert."""
@@ -282,9 +292,10 @@ class GhostESPProtocol(BaseProtocol):
         # How many notes from the oldest on the board is past: it reads one command after the
         # other, so an echo says it is past every command written before it too.
         self._past = 0
-        # The last command that starts the board's list again whose note was taken back unread.
-        # A write can fail after its bytes went, and the board's echo is then the only sign.
-        self._taken_back = ""
+        # The commands that start the board's list again whose write failed before their echo. A
+        # write can fail after its bytes went, and the echo is then the only sign. None is let go:
+        # one command can fail twice, and how many of them the board will still read is not known.
+        self._taken_back: set[str] = set()
         self._notes_lock = threading.Lock()
         # Bytes of a print of names from the air that may still come; below 0 when none can.
         # Only the bytes that pass make it smaller.
@@ -322,26 +333,31 @@ class GhostESPProtocol(BaseProtocol):
             if words in self._notes:
                 self._take_note(words)
                 if self.restarts_list(words):
-                    self._taken_back = words
+                    self._taken_back.add(words)
 
     def _echoed(self, command: str) -> bool:
         """True, and the note taken, when *command* is one the app wrote and has not seen echoed.
         The run rises when the board is now past a command that starts its list again."""
         words = " ".join(command.split())
         with self._notes_lock:
-            noted = words in self._notes
-            if noted:
-                before, at = self._past, self._take_note(words)
-                read = [words, *self._notes[before:at]]
-                self._past = max(self._past, at)
-            elif words and words == self._taken_back:
-                read, self._taken_back = [words], ""
-            else:
+            if words not in self._notes:
                 return False
+            before, at = self._past, self._take_note(words)
+            read = [words, *self._notes[before:at]]
+            self._past = max(self._past, at)
         if any(map(self.restarts_list, read)):
             with self._list_lock:
                 self._start_run()
-        return noted
+        return True
+
+    def _went_after_all(self, command: str) -> bool:
+        """True, and a run started, when *command* is one whose write failed."""
+        with self._notes_lock:
+            if " ".join(command.split()) not in self._taken_back:
+                return False
+        with self._list_lock:
+            self._start_run()
+        return True
 
     def _take_note(self, words: str) -> int:
         """Take the oldest note of *words* the board is not past, or one it is past when there
@@ -482,6 +498,9 @@ class GhostESPProtocol(BaseProtocol):
         if self._echoed(rest):
             self._record = None
             return CommandEchoed.of(_SOURCE, command=rest)
+        if self._went_after_all(rest):
+            self._record = None
+            return ListRestarted.of(_SOURCE, command=rest)
         line = rest
         if self._record is not None and self._take(line):
             return self._give(line)
