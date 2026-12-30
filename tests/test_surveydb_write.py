@@ -1036,6 +1036,35 @@ def test_a_save_that_says_nothing_of_the_drive_raises_what_it_had(survey, drive)
     assert (said.counts, said.warnings) == (dict(dropped=3), (LOW,))
 
 
+@pytest.mark.parametrize("given", [False, True], ids=["the drive's own", "given"])
+def test_a_warning_that_was_acknowledged_does_not_answer_for_a_later_loss(
+        folder, survey, drive, given):
+    seen = [replace(GONE, acknowledged=True), LOW]
+    survey.flush(Batch(drive.id, "1", counts=dict(dropped=1), warnings=seen))
+    before = survey.revision(drive.id)
+    later = replace(GONE, since=500.0)
+    batch = Batch(drive.id, "2", rows={TRACK: [fix("\ud800")]}, if_lost=later,
+                  warnings=seen if given else None)
+    said = survey.flush(batch).session
+    assert said == survey.session(drive.id)
+    assert (said.counts, said.warnings) == (dict(dropped=2), (LOW, later))
+    assert survey.revision(drive.id) == before + 1
+    after = dump(folder)
+    assert survey.flush(batch).repeated
+    assert dump(folder) == after
+
+
+@pytest.mark.parametrize("given", [False, True], ids=["the drive's own", "given"])
+@pytest.mark.parametrize("acknowledged, lost", [(False, 1), (True, 0)], ids=["unread", "no loss"])
+def test_a_warning_stands_as_it_was(survey, drive, given, acknowledged, lost):
+    stood = [replace(GONE, acknowledged=acknowledged), LOW]
+    survey.flush(Batch(drive.id, "1", counts=dict(dropped=1), warnings=stood))
+    said = survey.flush(Batch(
+        drive.id, "2", rows={TRACK: [fix("\ud800" if lost else 1.0)]},
+        if_lost=replace(GONE, since=500.0), warnings=stood if given else None)).session
+    assert (said.counts, said.warnings) == (dict(dropped=1 + lost), tuple(stood))
+
+
 @pytest.mark.parametrize("wrong", ["Some rows are missing.", GONE.to_json(), True])
 def test_what_to_warn_is_a_warning(folder, survey, drive, wrong):
     before = dump(folder)

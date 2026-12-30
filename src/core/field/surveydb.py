@@ -1008,8 +1008,10 @@ class Survey:
             stored = _load(drive._connection, batch.session)
             counts = stored.counts if counts is None else counts
             warnings = tuple(stored.warnings if batch.warnings is None else batch.warnings)
-            if batch.if_lost.text not in [one.text for one in warnings]:
-                warnings += (batch.if_lost,)
+            said = [one for one in warnings if one.text == batch.if_lost.text]
+            # One that was acknowledged does not answer for a loss after it.
+            if all(one.acknowledged for one in said):
+                warnings = (*(one for one in warnings if one not in said), batch.if_lost)
             values.update(counts={**counts, "dropped": counts.get("dropped", 0) + lost},
                           warnings=warnings)
         for table, keys in ready.dropped:
