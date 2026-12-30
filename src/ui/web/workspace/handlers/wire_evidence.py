@@ -13,11 +13,11 @@ from flask import abort, current_app, g, request, session
 from src.core import local_paths
 from src.core.alerts.categories import load_categories, maker_evidence
 from src.core.alerts.classify import classify_ble, classify_wifi
-from src.core.alerts.evidence_log import read_jsonl
+from src.core.alerts.evidence_log import EvidenceNotPrivate, read_jsonl, too_long
 from src.core.drive.recorder import drive_evidence
 from src.core.field import files
 from src.core.field.alert import Alert
-from src.core.field.observation import Observation
+from src.core.field.streams import ALERTS, OBSERVATIONS
 from src.core.toolkit.event_review import build_event_review
 from src.core.toolkit.reference_index import ReferenceEntry, ReferenceIndex
 
@@ -51,7 +51,7 @@ def _classify(call):
     return {"READ"}, set()
 
 
-def _references(store, saved, gaps):
+def _references(front, saved, gaps):
     """Only index a catalogue listed in this recording, with its original digest."""
     entries = []
     for source in saved.files:
@@ -60,7 +60,7 @@ def _references(store, saved, gaps):
         try:
             if source.bytes > 256 * 1024:
                 raise ValueError
-            data = store.read_file(saved.id, "originals", source.name)
+            data = front.read_file(saved.id, "originals", source.name)
             if len(data) != source.bytes or sha256(data).hexdigest() != source.sha256:
                 raise ValueError
             records = json.loads(data, object_pairs_hook=_unique_keys)
@@ -90,48 +90,43 @@ def _references(store, saved, gaps):
             for m in matches]
 
 
-def _reports(store, saved, gaps):
-    log = drive_evidence(store, saved.id)
-    if not log._size():
-        return []
+def _reports(front, saved, gaps):
+    try:
+        lines = drive_evidence(front, saved.id).lines()
+    except EvidenceNotPrivate as error:
+        abort(503, str(error))
     reports = []
-    # entries() skips damaged lines silently. Count them and honor withholding before decoding.
-    with log.path.open("rb") as stream:
-        for index in range(_LIMIT + 1):
-            line = stream.readline(65539)
-            if not line:
-                break
-            if index == _LIMIT or len(line) > 65538:
-                gaps["truncated"].append("reports")
-                break
-            try:
-                if not line.endswith(b"\n"):
-                    raise ValueError
-                raw = line.decode("utf-8")
-                row = json.loads(raw, object_pairs_hook=_unique_keys)
-                if not isinstance(row, dict):
-                    raise ValueError
-                if row.get("withheld") or row.get("session_id") != saved.id:
-                    gaps["withheld"] += 1
-                    continue
-                alert, = read_jsonl(raw)
-                reports.append(alert)
-            except (ValueError, RecursionError):
-                gaps["damaged"] += 1
+    for index, line in enumerate(lines):
+        if index == _LIMIT or too_long(line):
+            gaps["truncated"].append("reports")
+            break
+        if line.text is None:
+            gaps["damaged"] += 1
+            continue
+        try:
+            # Withholding is honored before the row is read as an alert.
+            row = json.loads(line.text, object_pairs_hook=_unique_keys)
+            if row.get("withheld") or row.get("session_id") != saved.id:
+                gaps["withheld"] += 1
+                continue
+            alert, = read_jsonl(line.text)
+            reports.append(alert)
+        except (ValueError, RecursionError):
+            gaps["damaged"] += 1
     return reports
 
 
-def _stream(store, saved, stream, record, gaps):
-    page = store.read(saved.id, stream, 0, _LIMIT + 1)
+def _stream(front, saved, source, gaps):
+    page = front.page(saved.id, source, 0, _LIMIT + 1)
     gaps["damaged"] += page.dropped
     if len(page.rows) > _LIMIT:
-        gaps["truncated"].append(stream)
+        gaps["truncated"].append(source.name)
     for row in page.rows[:_LIMIT]:
         if row.get("withheld") or row.get("session_id") not in (None, saved.id):
             gaps["withheld"] += 1
             continue
         try:
-            yield record.from_json(row)
+            yield source.record.from_json(row)
         except ValueError:
             gaps["damaged"] += 1
 
@@ -205,11 +200,12 @@ def _review(services, call):
     library = services.document(call.user, "library", {})
     if library is None:
         abort(403)
-    store = services.field.service("drive_store")
-    if store is None:
+    front = services.field.service("survey")
+    if front is None:
         abort(503, "Local storage unavailable.")
     allowed = set(library.objects)
-    saved = {s.id: s for s in store.list() if s.id in allowed and s.state in ("stopped", "incomplete")}
+    saved = {s.id: s for s in front.sessions()
+             if s.id in allowed and s.state in ("stopped", "incomplete")}
     if record == "latest":
         record = next(iter(saved), "")
     if record not in saved and record not in ("recent", "survey", ""):
@@ -228,12 +224,12 @@ def _review(services, call):
                     interrupted=recording.state == "incomplete" or any(
                         p.state != "complete" for p in recording.parts),
                     storageWarning=any(w.code == "storage" for w in recording.warnings))
-        reports = _reports(store, recording, gaps)
-        revisions = _stream(store, recording, "alerts", Alert, gaps)
+        reports = _reports(front, recording, gaps)
+        revisions = _stream(front, recording, ALERTS, gaps)
         notices = list({a.id: a for a in revisions}.values())
-        for obs in _stream(store, recording, "observations", Observation, gaps):
+        for obs in _stream(front, recording, OBSERVATIONS, gaps):
             rows.append(_observation(obs, categories))
-        references = _references(store, recording, gaps)
+        references = _references(front, recording, gaps)
     elif record == "recent":
         watch = services.field.service("alert_watch")
         if watch is None:
@@ -320,8 +316,7 @@ def bind(services):
         result = history(call)
         if result["proof"] != call.request["proof"]:
             abort(409, "The evidence changed. Review the current entries before exporting.")
-        store = services.field.service("drive_store")
-        folder = _folder(store)
+        folder = _folder(services.field.service("survey").folders)
         data = _export_bytes(result)
         target = folder / ("evidence-" + sha256(data).hexdigest()[:20] + ".json")
         if target.is_symlink() or target.is_junction() or target.exists():
@@ -341,7 +336,8 @@ def bind(services):
     def save(call):
         plan = g.evidence_export
         target = plan.target
-        if call.subjects != plan.subjects or _folder(services.field.service("drive_store")) != target.parent:
+        store = services.field.service("survey").folders
+        if call.subjects != plan.subjects or _folder(store) != target.parent:
             abort(409, "The export changed. Review the evidence again.")
         stage = target.with_name(uuid4().hex + ".part")
         try:

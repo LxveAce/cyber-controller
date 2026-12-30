@@ -66,7 +66,7 @@ def desktop(root):
             drive_store=store, survey=Front(store, None, ""), drive=drive, receiver_owner=owner,
             boards=BoardSource(feed, field.hub, field.device_manager),
             position=SimpleNamespace(status=lambda: dict(usable=False, age_seconds=123)),
-            alert_watch=DriveWatch(field.hub, field.load_settings, root, store=store),
+            alert_watch=DriveWatch(field.hub, field.load_settings, root, front=Front(store, None, "")),
             uploads=UploadQueue(ledger, {}, field.audit, {}),
         )
         write_log(root, 2)

@@ -15,6 +15,7 @@ from src.core.alerts import drive_watch, quiet_hours
 from src.core.alerts.classify import Verdict
 from src.core.alerts.drive_watch import DriveWatch
 from src.core.alerts.evidence_log import EvidenceLog
+from src.core.drive.front import Front
 from src.core.drive.store import SessionStore
 from src.core.field.source import SourceRef
 from src.ui.web.workspace.handlers import parity_alert_audio, survey_session, wire_notifications
@@ -37,7 +38,7 @@ def offline(root):
         hub.publish.side_effect = AssertionError("Unexpected delivery")
         store = SessionStore(root)
         field._services["drive_store"] = store
-        watch = DriveWatch(hub, field.load_settings, root, field.patch_settings, store=store)
+        watch = DriveWatch(hub, field.load_settings, root, field.patch_settings, front=Front(store, None, ""))
         field._services["alert_watch"] = watch
         with (patch.object(watch, "start", side_effect=AssertionError) as start,
               patch.object(watch, "set_lists", wraps=watch.set_lists) as changes):

@@ -6,13 +6,21 @@ import stat
 from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
+from threading import Lock
+from typing import Protocol
 
 from src.core.alerts.classify import own_label
 from src.core.field.alert import Alert
 from src.core.field.codec import csv_field
 from src.core.field.files import LineBuffer, append_private_lines
+from src.core.field.lines import Line
+from src.core.field.streams import EVIDENCE
+from src.core.field.survey_rows import object_of
+from src.core.field.surveydb import Survey, SurveyReadOnly
 
 _MAX_LINE = 65536
+# The longest line that is read whole, with its line end.
+_WHOLE = _MAX_LINE + 2
 _PIECE = 65536
 _MARK = 1024
 _ENTRY_END = b'"session_id":null}\n'
@@ -30,13 +38,108 @@ def free_bytes(folder: Path) -> int:
     return shutil.disk_usage(probe).free
 
 
-class EvidenceLog:
-    def __init__(self, path: Path):
-        self.path = Path(path)
+class EvidenceNotPrivate(PermissionError):
+    """Other accounts may open the database's folder. The text is the sentence a page shows."""
+
+    def __init__(self):
+        super().__init__("Alert evidence cannot be saved or read until the drive folder is open to "
+                         "your account only: fix its permissions, then restart Cyber Controller.")
+
+
+class DriveEvidence(Protocol):
+    """What a drive's evidence answers, whichever home holds the drive."""
+
+    saved: int
+    dropped: int
+    errors: int
+    last_error: str
+
+    def append(self, alert: Alert) -> bool: ...
+
+    def lines(self) -> Iterator[Line]:
+        """The kept lines exactly, damaged ones included. Of one that is ``too_long`` only the
+        start is given."""
+
+
+def too_long(line: Line) -> bool:
+    return line.raw is not None and len(line.raw) > _WHOLE
+
+
+def _bounded(line: Line) -> Line:
+    data = line.raw if line.text is None else line.text.encode()
+    if len(data) + line.ended <= _WHOLE:
+        return line
+    return Line(line.ord, None, (data + b"\n")[:_WHOLE + 1], False)
+
+
+class _CountedLog:
+    """Keeps a row or counts why it did not."""
+
+    def __init__(self, folder: Path):
+        self._folder = folder
         self.errors = 0
         self.dropped = 0
         self.saved = 0
         self.last_error = ""
+
+    def append(self, alert: Alert) -> bool:
+        written = self._write(alert.to_json())
+        self.saved += written
+        return written
+
+    def _write(self, row: dict) -> bool:
+        try:
+            if free_bytes(self._folder) < 32 * 1024 * 1024:
+                self.dropped += 1
+                return False
+            line = json.dumps(row, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
+            if len(line) > _MAX_LINE:
+                raise ValueError("evidence line too large")
+            self._keep(row, line)
+            return True
+        except (OSError, SurveyReadOnly, TypeError, ValueError) as error:
+            self.errors += 1
+            # The text of an OSError names the file, and its strerror does not.
+            named = isinstance(error, OSError) and not isinstance(error, EvidenceNotPrivate)
+            words = error.strerror if named else str(error)
+            self.last_error = words or "The log could not be written."
+            return False
+
+    def _keep(self, row: dict, line: str) -> None:
+        raise NotImplementedError
+
+
+class DatabaseEvidence(_CountedLog):
+    """The evidence of a drive that the survey database holds."""
+
+    def __init__(self, database: Survey, session_id: str):
+        super().__init__(database.folder)
+        self._database = database
+        self._session = session_id
+
+    def _refuse_unprotected(self) -> None:
+        if not self._database.opened.private:
+            raise EvidenceNotPrivate
+
+    def _keep(self, row: dict, line: str) -> None:
+        self._refuse_unprotected()
+        if not self._database.append(self._session, EVIDENCE, [row]):
+            raise ValueError("The database could not hold the row.")
+
+    def lines(self) -> Iterator[Line]:
+        self._refuse_unprotected()
+        return map(_bounded, self._database.lines(self._session, EVIDENCE))
+
+
+# Windows refuses the writer while a reader has the file open, and the other way round. The app's
+# own threads take turns, so that neither costs the other a row.
+_turn = Lock()
+
+
+class EvidenceLog(_CountedLog):
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        super().__init__(self.path.parent)
 
     def _size(self) -> int:
         try:
@@ -48,10 +151,24 @@ class EvidenceLog:
         return info.st_size
 
     def _piece(self, offset: int, length: int) -> bytes:
-        # The Windows writer needs exclusive access while a reader pauses between rows.
-        with self.path.open("rb") as stream:
+        # The file is not held open while a reader pauses between rows.
+        with _turn, self.path.open("rb") as stream:
             stream.seek(offset)
             return stream.read(length)
+
+    def lines(self) -> Iterator[Line]:
+        with _turn:
+            size = self._size()
+        number, rest = 0, b""
+        for offset in range(0, size, _PIECE):
+            *whole, rest = (rest + self._piece(offset, min(_PIECE, size - offset))).split(b"\n")
+            for number, data in enumerate(whole, number + 1):
+                text = None if object_of(data) is None else data.decode()
+                yield _bounded(Line(number, text, data if text is None else None))
+            # A line that is too long is not gathered any further.
+            rest = rest[:_WHOLE + 1]
+        if rest:
+            yield _bounded(Line(number + 1, None, rest, False))
 
     def entries(self) -> Iterator[Alert]:
         """Read complete records in append order, including after an interrupted write."""
@@ -136,34 +253,16 @@ class EvidenceLog:
         return (_mark(first[0] if len(first) == 2 else b"", "start"),
                 _mark(last[-2] if whole else b"", "end"))
 
-    def append(self, alert: Alert) -> bool:
-        written = self._write(alert.to_json())
-        self.saved += written
-        return written
-
     def mark(self, name: str, **facts) -> bool:
         """Write a line that is no alert, so that `entries` passes over it."""
         return self._write({"mark": name, **facts})
 
-    def _write(self, row: dict) -> bool:
-        try:
-            if free_bytes(self.path.parent) < 32 * 1024 * 1024:
-                self.dropped += 1
-                return False
-            line = json.dumps(row, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
-            if len(line) > _MAX_LINE:
-                raise ValueError("evidence line too large")
-            size = self._size()
-            if size and self._piece(size - 1, 1) != b"\n":
-                line = "\n" + line
+    def _keep(self, row: dict, line: str) -> None:
+        size = self._size()
+        if size and self._piece(size - 1, 1) != b"\n":
+            line = "\n" + line
+        with _turn:
             append_private_lines(self.path, [line])
-            return True
-        except (OSError, TypeError, ValueError) as error:
-            self.errors += 1
-            # The text of an OSError names the file, and its strerror does not.
-            words = error.strerror if isinstance(error, OSError) else str(error)
-            self.last_error = words or "The log could not be written."
-            return False
 
 
 def _mark(line: bytes, name: str) -> dict | None:

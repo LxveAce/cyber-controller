@@ -11,6 +11,7 @@ import pytest
 from src.core.alerts import drive_watch, evidence_log
 from src.core.alerts.dragon import DragonLink
 from src.core.drive import recorder, service
+from src.core.drive.front import Front
 from src.core.drive.recorder import (
     DriveRecorder,
     IgnoreList,
@@ -282,7 +283,7 @@ def test_joined_alert_keeps_one_identity_across_checkpoints_and_resume(tmp_path)
     reopened = SessionStore(tmp_path)
     saved = recover(reopened, session.id)
     assert saved.counts["alerts"] == 1
-    assert latest_alerts(reopened, session.id) == [third]
+    assert latest_alerts(Front(reopened, None, ""), session.id) == [third]
     assert [row["count"] for row in reopened.read(session.id, "alerts", 0, 10).rows] == [2, 3]
 
     resumed = DriveRecorder(reopened, saved, None, {}, None)
@@ -291,14 +292,14 @@ def test_joined_alert_keeps_one_identity_across_checkpoints_and_resume(tmp_path)
     resumed.on_alert(fourth)
     assert resumed.finish(keep=True).counts["alerts"] == 1
     assert not resumed.update_alert(replace(fourth, count=5))
-    assert latest_alerts(reopened, session.id) == [fourth]
+    assert latest_alerts(Front(reopened, None, ""), session.id) == [fourth]
 
 
 def test_drive_saves_each_sighting_before_publishing_merged_cards(tmp_path):
     store = SessionStore(tmp_path)
     radio = SimpleNamespace(status=lambda: {}, start=lambda *_: None,
                             stop_session=lambda *_, **__: None)
-    services = {"drive_store": store, "hostradio": radio}
+    services = {"drive_store": store, "survey": Front(store, None, ""), "hostradio": radio}
     hub = FieldHub()
     ctx = SimpleNamespace(hub=hub, service=services.get, health=lambda: {},
                           load_settings=lambda: {"alerts": {"watch": ["test"]}}, patch_settings=None)
@@ -312,7 +313,7 @@ def test_drive_saves_each_sighting_before_publishing_merged_cards(tmp_path):
     reports = []
     hub.subscribe("detector", reports.append)
     session = drive.start({"sources": ["hostradio"], "ignore": ["02:00:00:00:00:01"]})
-    log = drive_evidence(store, session.id)
+    log = drive_evidence(Front(store, None, ""), session.id)
     seen = []
     hub.subscribe("alert", lambda card: seen.append((card.count, len(list(log.entries())))))
     first = replace(sighting(session.started_at, rssi=-42), lat=1.0, lon=2.0)
@@ -330,11 +331,11 @@ def test_drive_saves_each_sighting_before_publishing_merged_cards(tmp_path):
     assert hub.callback_errors == 0 and watch.status()["errors"] == 0
     assert seen == [(1, 1), (2, 2), (1, 3)]
     assert saved.counts["alerts"] == 2
-    card, dragon = latest_alerts(store, session.id)
+    card, dragon = latest_alerts(Front(store, None, ""), session.id)
     assert (card.count, card.rssi_peak, card.sources) == (2, -42, (first.source, second.source))
     assert dragon.transport == "dragon"
     assert watch.feed().rows == [card.to_json(), dragon.to_json()]
-    rows = list(drive_evidence(SessionStore(tmp_path), session.id).entries())
+    rows = list(drive_evidence(Front(SessionStore(tmp_path), None, ""), session.id).entries())
     assert len({r.id for r in rows}) == 3
     assert [r.count for r in rows] == [1, 1, 1]
     assert [r.rssi_peak for r in rows] == [-42, -75, -57]
@@ -348,7 +349,7 @@ def test_related_reports_keep_their_own_keys_and_sources_on_one_card(tmp_path):
     store = SessionStore(tmp_path)
     session = store.create("live", "survey")
     hub = FieldHub()
-    watch = drive_watch.DriveWatch(hub, lambda: {"alerts": {"watch": ["test"]}}, tmp_path, store=store)
+    watch = drive_watch.DriveWatch(hub, lambda: {"alerts": {"watch": ["test"]}}, tmp_path, front=Front(store, None, ""))
     t = session.started_at
     first = sighting(t)
     second = replace(sighting(t + 1, 1), kind="ble", address_type="public",
@@ -369,7 +370,7 @@ def test_related_reports_keep_their_own_keys_and_sources_on_one_card(tmp_path):
 
     card, = watch.feed().rows
     assert card["count"] == 4 and len(card["sources"]) == 3
-    rows = list(drive_evidence(store, session.id).entries())
+    rows = list(drive_evidence(Front(store, None, ""), session.id).entries())
     assert [r.key for r in rows] == [first.address, second.address, report.key, first.address]
     assert [r.transport for r in rows] == ["wifi", "ble", "dragon", "wifi"]
     assert rows[2] == replace(report, session_id=session.id)
@@ -381,12 +382,12 @@ def test_restart_keeps_complete_evidence_once_and_separates_the_torn_tail(tmp_pa
     session = store.create("live", "survey")
     hub = FieldHub()
     settings = {"alerts": {"watch": ["test"]}}
-    watch = drive_watch.DriveWatch(hub, lambda: settings, tmp_path, store=store)
+    watch = drive_watch.DriveWatch(hub, lambda: settings, tmp_path, front=Front(store, None, ""))
     watch.start(session.id)
     for offset in (0, 1):
         hub.publish("observation", sighting(session.started_at + offset))
     watch.stop()
-    log = drive_evidence(store, session.id)
+    log = drive_evidence(Front(store, None, ""), session.id)
     original = list(log.entries())
     assert len(original) == 2
     files.append_bytes(log.path, b'{"id":"torn\xe2')
@@ -395,8 +396,8 @@ def test_restart_keeps_complete_evidence_once_and_separates_the_torn_tail(tmp_pa
     reopened = SessionStore(tmp_path)
     for _ in range(2):
         recover(reopened, session.id)
-        assert list(drive_evidence(reopened, session.id).entries()) == original
-    resumed = drive_watch.DriveWatch(hub, lambda: settings, tmp_path, store=reopened)
+        assert list(drive_evidence(Front(reopened, None, ""), session.id).entries()) == original
+    resumed = drive_watch.DriveWatch(hub, lambda: settings, tmp_path, front=Front(reopened, None, ""))
     resumed.start(session.id)
     hub.publish("observation", sighting(session.started_at + 2))
     resumed.stop()
@@ -411,11 +412,11 @@ def test_full_storage_reports_missed_evidence_and_preserves_prior_rows(tmp_path,
     store = SessionStore(tmp_path)
     session = store.create("live", "survey")
     hub = FieldHub()
-    watch = drive_watch.DriveWatch(hub, lambda: {"alerts": {"watch": ["test"]}}, tmp_path, store=store)
+    watch = drive_watch.DriveWatch(hub, lambda: {"alerts": {"watch": ["test"]}}, tmp_path, front=Front(store, None, ""))
     watch.start(session.id)
     hub.publish("observation", sighting(session.started_at))
     watch.stop()
-    log = drive_evidence(store, session.id)
+    log = drive_evidence(Front(store, None, ""), session.id)
     before = log.path.read_bytes()
     recorder = DriveRecorder(store, session, None, {}, None)
 
@@ -445,7 +446,7 @@ def test_evidence_respects_session_ignore_and_signal_filters_before_merging(tmp_
     session = store.create("live", "survey")
     hub = FieldHub()
     settings = {"alerts": {"watch": ["test*"], "floor": -80}, "drive": {"ignore": ["test private"]}}
-    watch = drive_watch.DriveWatch(hub, lambda: settings, tmp_path, store=store)
+    watch = drive_watch.DriveWatch(hub, lambda: settings, tmp_path, front=Front(store, None, ""))
     watch.start(session.id)
     watch.quiet(1)
     hit = sighting(session.started_at)
@@ -453,7 +454,7 @@ def test_evidence_respects_session_ignore_and_signal_filters_before_merging(tmp_
                 replace(hit, session_id="other"), replace(hit, heard_at=hit.heard_at + 1)):
         hub.publish("observation", row)
     watch.stop()
-    rows = list(drive_evidence(store, session.id).entries())
+    rows = list(drive_evidence(Front(store, None, ""), session.id).entries())
     assert [r.state for r in rows] == ["silenced", "silenced"]
     assert watch.feed().rows[0]["count"] == 2
 
@@ -517,7 +518,7 @@ def test_a_held_recorder_makes_its_drive_with_the_first_thing_heard(tmp_path, ca
     saved = recorder.refuse()
     assert saved.state == "stopped" and other.load(session.id) == saved
     if case == "evidence":
-        assert list(drive_evidence(other, session.id).entries()) == [alert]
+        assert list(drive_evidence(Front(other, None, ""), session.id).entries()) == [alert]
     elif case == "unsettled":
         assert any(w.lasting for w in saved.warnings)
     elif case in ("ignored", "dropped", "alert_suppressed"):

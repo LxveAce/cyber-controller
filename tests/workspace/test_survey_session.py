@@ -25,6 +25,7 @@ from src.core.alerts.dragon import DragonLink
 from src.core.alerts.drive_watch import DriveWatch
 from src.core.alerts.recon import ReconMode
 from src.core.drive.board_feed import BoardSource
+from src.core.drive.front import Front
 from src.core.drive.recorder import DriveRecorder
 from src.core.drive.service import DriveService
 from src.core.drive.store import SessionStore
@@ -205,7 +206,7 @@ def opened(root, changes):
             drive_store=store, position=position, drive=DriveService(field),
             boards=BoardSource(inputs, field.hub, field.device_manager),
             dragon=DragonLink(inputs, None, field.hub), recon=ReconMode(field),
-            alert_watch=DriveWatch(field.hub, field.load_settings, root / "alerts", store=store))
+            alert_watch=DriveWatch(field.hub, field.load_settings, root / "alerts", front=Front(store, None, "")))
         client, _ = sign_in(app)
         with patch.object(field.device_manager, "send_text", side_effect=AssertionError) as send:
             desk = Desk(app, field, client, prefs, radios, links, readings)

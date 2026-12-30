@@ -7,6 +7,7 @@ from uuid import uuid4
 import pytest
 
 from src.core.alerts.drive_watch import DriveWatch
+from src.core.drive.front import Front
 from src.core.drive.recorder import DriveRecorder
 from src.core.drive.store import SessionStore
 from src.core.field.alert import Alert
@@ -112,7 +113,7 @@ def test_discard_keeps_last_tally(watch):
 
 @pytest.mark.parametrize("method", ["stop", "cancel", "watch_first", "broken"])
 def test_service_ends_after_inputs(field, tmp_path, method):
-    watch = DriveWatch(field.hub, dict, tmp_path, store=field.service("drive_store"))
+    watch = DriveWatch(field.hub, dict, tmp_path, front=Front(field.service("drive_store"), None, ""))
     field.services["alert_watch"] = watch
     session = field.drive.start({"sources": ["hostradio"]})
     assert watch.notices({}).current.phase == "live"

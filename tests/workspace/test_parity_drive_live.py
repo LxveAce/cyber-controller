@@ -45,7 +45,7 @@ class Replay:
         }
         self.store = SessionStore(root)
         self.boards = BoardSource(self.ingestor, field.hub, field.device_manager)
-        self.watch = DriveWatch(field.hub, field.load_settings, root, store=self.store)
+        self.watch = DriveWatch(field.hub, field.load_settings, root, front=Front(self.store, None, ""))
         self.drive = service.build(field)
         field._services.update(boards=self.boards, drive_store=self.store,
                                survey=Front(self.store, None, ""),

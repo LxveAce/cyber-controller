@@ -132,12 +132,12 @@ class Quiet:
 
 
 class DriveWatch:
-    def __init__(self, hub, load_settings, alerts_dir, patch_settings=None, *, store=None):
+    def __init__(self, hub, load_settings, alerts_dir, patch_settings=None, *, front=None):
         self.hub = hub
         self.load_settings = load_settings
         self.patch_settings = patch_settings
         self.alerts_dir = Path(alerts_dir)
-        self._store = store
+        self._front = front
         self._recorder = None
         self._evidence = None
         self._inbox = queue.Queue(maxsize=512)
@@ -179,14 +179,15 @@ class DriveWatch:
             self._settings = loaded.get("alerts", {}) if isinstance(loaded, dict) else {}
             self._drive_settings = loaded.get("drive", {}) if isinstance(loaded, dict) else {}
             prior = self._tally()
-            recorder = DriveRecorder.active(self._store, session_id)
+            recorder = (DriveRecorder.active(self._front.folders, session_id)
+                        if self._front is not None else None)
             self._recorder = recorder
             if recorder is not None:
                 recorder.count_alerts()
                 self._drive_settings = recorder.prefs
                 self._evidence = recorder.evidence
-            elif self._store is not None:
-                self._evidence = drive_evidence(self._store, session_id)
+            elif self._front is not None:
+                self._evidence = drive_evidence(self._front, session_id)
             else:
                 self._evidence = EvidenceLog(self.alerts_dir / f"drive_{session_id}.jsonl")
             if prior and prior.phase in ("ended", "incomplete"):
@@ -687,4 +688,4 @@ def build(ctx):
     from src.core import install
 
     return DriveWatch(ctx.hub, ctx.load_settings, install.alerts_dir(), ctx.patch_settings,
-                      store=ctx.service("drive_store"))
+                      front=ctx.service("survey"))

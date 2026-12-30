@@ -18,6 +18,7 @@ from src.core.alerts.dragon import DragonLink
 from src.core.alerts.drive_watch import DriveWatch
 from src.core.drive import service
 from src.core.drive.board_feed import BoardSource
+from src.core.drive.front import Front
 from src.core.drive.recorder import latest_alerts
 from src.core.drive.store import SessionStore
 from src.core.field.alert import Alert
@@ -70,7 +71,7 @@ class Recording:
         self.hub = field.hub
         self.store = field.service("drive_store")
         self.drive = service.build(field)
-        self.watch = DriveWatch(self.hub, field.load_settings, self.store.root, store=self.store)
+        self.watch = DriveWatch(self.hub, field.load_settings, self.store.root, front=Front(self.store, None, ""))
         self.boards = BoardSource(self.inputs, self.hub, field.device_manager)
         self.link = DragonLink(self.inputs.detectors, None, self.hub)
         field._services.update(boards=self.boards, alert_watch=self.watch, drive=self.drive,
@@ -172,7 +173,7 @@ def test_same_recording_and_evidence(desktop):
         "sample-1:axon", "sample-5:axon", "sample-7:axon"]
     assert live.link.status()["alerts"] == 7
     assert live.drive.stop(record, keep=True).state == "stopped"
-    assert [r.id for r in latest_alerts(live.store, record)] == [r.id for r in live.received]
+    assert [r.id for r in latest_alerts(Front(live.store, None, ""), record)] == [r.id for r in live.received]
     evidence = list(live.watch._evidence.entries())
     assert len({r.id for r in evidence}) == len(evidence) == 14
     assert all(r.session_id == record for r in evidence)

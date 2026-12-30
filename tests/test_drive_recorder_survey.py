@@ -15,6 +15,7 @@ import pytest
 
 from src.core.alerts.notices import NoticeBook
 from src.core.drive import recorder
+from src.core.drive.front import Front
 from src.core.drive.recorder import DriveRecorder, latest_alerts, recover
 from src.core.drive.store import SessionStore
 from src.core.field import streams
@@ -186,7 +187,7 @@ class Twin:
         for name, table in streams.snapshots().items():
             kept = [row for _, row in self.store.read_snapshot(self.id, name).rows]
             assert list(self.survey.rows(self.id, table)) == kept, name
-        cards = latest_alerts(self.store, self.id)
+        cards = latest_alerts(Front(self.store, None, ""), self.id)
         assert [Alert.from_json(row) for row in self.survey.rows(self.id, LATEST)] == cards
 
     def same(self, interrupted=False):
@@ -459,7 +460,7 @@ def test_a_resumed_drive_agrees_and_reads_no_stream(twin, monkeypatch, policy, e
         pair.resume()
     assert asked and not any(isinstance(source, Stream) for source in asked)
     pair.same()
-    known = latest_alerts(pair.store, pair.id)[0]
+    known = latest_alerts(Front(pair.store, None, ""), pair.id)[0]
     assert not pair.both("update_alert", known)
     assert pair.both("update_alert", replace(known, count=known.count + 1))
     for _ in everything(pair):
@@ -870,11 +871,14 @@ def test_the_database_home_touches_no_folder(survey, monkeypatch, held):
     asked = []
     monkeypatch.setattr(recorder.shutil, "disk_usage",
                         lambda folder: asked.append(folder) or SimpleNamespace(free=2**40))
+    assert live.evidence.append(an_alert()) is True
+    survey.opened = replace(survey.opened, private=False)
     assert live.evidence.append(an_alert()) is False
     live.checkpoint()
     assert [w.text for w in live.warnings()] == [NO_EVIDENCE]
     saved = live.finish(True)
     assert [w.text for w in saved.warnings] == [NO_EVIDENCE]
+    assert len(list(survey.lines(saved.id, streams.EVIDENCE))) == 1
     assert set(asked) == {survey.folder}
     again = on_database(survey, saved)
     again.finish(False)

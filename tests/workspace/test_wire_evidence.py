@@ -18,6 +18,7 @@ from src.core.alerts.drive_watch import DriveWatch
 from src.core.alerts.evidence_log import EvidenceLog
 from src.core.alerts.recon import Plan, ReconMode
 from src.core.drive.board_feed import _detector
+from src.core.drive.front import Front
 from src.core.drive.recorder import DriveRecorder, drive_evidence
 from src.core.field.alert import Alert
 from src.core.field.mesh import MeshPacket
@@ -56,7 +57,7 @@ def detector(when, signal, category):
 
 def seed(store, second):
     saved = store.create("live", "private-trip")
-    log = drive_evidence(store, saved.id)
+    log = drive_evidence(Front(store, None, ""), saved.id)
     a = detector(BASE + 10, -35, "camera")
     b = detector(BASE + second, -60, "ring")
     assert log.append(replace(a, session_id=saved.id))
@@ -85,7 +86,8 @@ def seed(store, second):
 def workspace(root):
     with opened(root) as (client, headers, field, ingestor):
         store = field.service("drive_store")
-        watch = DriveWatch(field.hub, lambda: {}, root, store=store)
+        front = field._services["survey"] = Front(store, None, "")
+        watch = DriveWatch(field.hub, lambda: {}, root, front=front)
         survey = ReconMode(field)
         field._services.update(alert_watch=watch, recon=survey)
         first, second = seed(store, 20), seed(store, 5)
@@ -120,7 +122,7 @@ def read(client, headers, record, **options):
 
 def compare_saved(store, result):
     saved = result["recording"]
-    originals = [a for a in drive_evidence(store, saved).entries()
+    originals = [a for a in drive_evidence(Front(store, None, ""), saved).entries()
                  if a.session_id == saved and a.category in ("camera", "ring")]
     review = build_event_review(dragon_alerts=originals)
     rows = result["history"]["rows"]
@@ -208,7 +210,7 @@ def recording(field):
     saved = store.create("live", "private")
     watch = field.service("alert_watch")
     watch._session = saved.id
-    watch._evidence = drive_evidence(store, saved.id)
+    watch._evidence = drive_evidence(Front(store, None, ""), saved.id)
     watch._settings = {"min": "low", "categories": [
         "lorawan", "camera", "ring", "eviltwin", "deauth", "hacker", "axon"]}
     store.save(replace(saved, state="stopped", started_at=BASE))
@@ -297,7 +299,7 @@ def measured(field, saved=None):
     if saved is None:
         saved = replace(store.create("live", "Counters"), started_at=BASE + 1)
     settings = {"alerts": {"categories": ["hacker"], "min": "low"}}
-    watch = DriveWatch(field.hub, lambda: settings, store.root, store=store)
+    watch = DriveWatch(field.hub, lambda: settings, store.root, front=Front(store, None, ""))
     # Drive the actual queue synchronously so the test controls every wait.
     with (patch("threading.Thread.start"), patch("threading.Thread.join"),
           patch("src.core.alerts.drive_watch.monotonic", return_value=10) as clock,
@@ -371,7 +373,7 @@ def detector_pair(field):
     saved = store.create("live", "Two detectors")
     heard = replace(HEARD, firmware="drone-mesh", port=BOARD.id, wall=BASE + 12)
     report = _detector(DroneMeshProtocol().parse_line(_FULL), heard, saved.id)
-    log = drive_evidence(store, saved.id)
+    log = drive_evidence(Front(store, None, ""), saved.id)
     assert log.append(report)
     assert log.append(replace(detector(BASE + 8, -52, "drone"), session_id=saved.id))
     store.save(replace(saved, state="stopped", started_at=BASE - 10))
@@ -493,7 +495,7 @@ def test_export_review_binds_source_and_bytes(tmp_path):
         assert send(review.json["decision"]).status_code == 403
         token = send().json["decision"]
         store = field.service("drive_store")
-        log = drive_evidence(store, records[0])
+        log = drive_evidence(Front(store, None, ""), records[0])
         assert log.append(replace(detector(BASE + 45, -72, "camera"), session_id=records[0]))
         assert send(token).status_code == 409
         assert not folder.exists()

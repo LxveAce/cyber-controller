@@ -18,7 +18,7 @@ from threading import Event, Lock, Thread
 from typing import TYPE_CHECKING, Literal
 from uuid import uuid4
 
-from src.core.alerts.evidence_log import EvidenceLog
+from src.core.alerts.evidence_log import DatabaseEvidence, DriveEvidence, EvidenceLog
 from src.core.alerts.notices import tell
 from src.core.field import files, streams
 from src.core.field.aircraft import Aircraft
@@ -32,6 +32,7 @@ from src.core.field.security import keep_label
 from src.core.field.source import FileKind
 from src.core.field.survey_rows import MAX_BODY, Batch, Choice, Flushed, PartWrite
 
+from .front import Front, Home
 from .store import SessionStore
 
 if TYPE_CHECKING:
@@ -290,26 +291,16 @@ def _append_missing(store, session_id, stream, cursor, rows):
     return page.next_cursor + len(missing)
 
 
-def drive_evidence(store: SessionStore, session_id: str) -> EvidenceLog:
+def drive_evidence(front: Front, session_id: str) -> DriveEvidence:
     """Original sightings live with the drive, independent of display checkpoints."""
-    return EvidenceLog(store.session_dir(session_id) / f"{streams.EVIDENCE.name}.jsonl")
+    if front.home(session_id) is Home.DATABASE:
+        return DatabaseEvidence(front.database, session_id)
+    return EvidenceLog(front.folders.session_dir(session_id) / f"{streams.EVIDENCE.name}.jsonl")
 
 
-def latest_alerts(store: SessionStore, session_id: str) -> list[Alert]:
+def latest_alerts(front: Front, session_id: str) -> list[Alert]:
     """Read the last revision of each alert in first notification order."""
-    latest = {}
-    cursor = 0
-    while True:
-        page = store.read(session_id, streams.ALERTS.name, cursor, 10_000)
-        for row in page.rows:
-            try:
-                alert = Alert.from_json(row)
-            except ValueError:
-                continue
-            latest[alert.id] = alert
-        if len(page.rows) < 10_000:
-            return list(latest.values())
-        cursor = page.next_cursor
+    return list({one.id: one for one in front.records(session_id, streams.ALERTS)}.values())
 
 
 def _part_rows(data, id):
@@ -527,16 +518,6 @@ class _Changes:
         return list(rows.values()), gone
 
 
-class _NoEvidence:
-    """Counts alert evidence as not saved, since the database has no place for it yet."""
-
-    saved = errors = dropped = 0
-
-    def append(self, alert: Alert) -> bool:
-        self.dropped += 1
-        return False
-
-
 @dataclass(frozen=True)
 class _Occurrence:
     warning: DriveWarning
@@ -563,7 +544,7 @@ class DriveRecorder:
                 raise ValueError("This drive keeps its row policy.")
             if type(self) is not DriveRecorder:
                 raise ValueError("This recorder keeps totals that only a drive folder holds.")
-            self.evidence = _NoEvidence()
+            self.evidence = DatabaseEvidence(survey, session.id)
         else:
             self.evidence = EvidenceLog(store.folder(session.id) / f"{streams.EVIDENCE.name}.jsonl")
         self.survey = survey

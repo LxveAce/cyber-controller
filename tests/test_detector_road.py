@@ -11,6 +11,7 @@ from src.core.alerts.dragon import DragonLink
 from src.core.alerts.drive_watch import DriveWatch
 from src.core.alerts.quiet_hours import DEFAULT_HOURS
 from src.core.drive import board_feed
+from src.core.drive.front import Front
 from src.core.drive.recorder import DriveRecorder, drive_evidence, latest_alerts
 from src.core.drive.store import SessionStore
 from src.core.field.alert import Alert
@@ -221,7 +222,7 @@ def test_drive_reopens_originals_separately_from_notices(board, tmp_path, mode):
     settings = {"quiet_hours": DEFAULT_HOURS}
     if mode != "default":
         settings["categories"] = ["drone"]
-    watch = DriveWatch(board.hub, lambda: {"alerts": settings}, tmp_path, store=store)
+    watch = DriveWatch(board.hub, lambda: {"alerts": settings}, tmp_path, front=Front(store, None, ""))
     processed = Event()
     seen = []
     try:
@@ -251,9 +252,9 @@ def test_drive_reopens_originals_separately_from_notices(board, tmp_path, mode):
     assert seen == [r for r in board.detector if r.session_id == saved.id]
     assert len({r.id for r in seen}) == 2
     reopened = SessionStore(tmp_path)
-    originals = list(drive_evidence(reopened, saved.id).entries())
+    originals = list(drive_evidence(Front(reopened, None, ""), saved.id).entries())
     assert originals == ([] if mode == "default" else seen)
-    notices = latest_alerts(reopened, saved.id)
+    notices = latest_alerts(Front(reopened, None, ""), saved.id)
     assert len(notices) == len(watch.feed().rows) == int(mode == "all")
     assert {r.id for r in board.alert} == {r.id for r in notices}
     if notices:

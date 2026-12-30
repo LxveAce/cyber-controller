@@ -12,6 +12,7 @@ import pytest
 
 from src.core.alerts.drive_watch import DriveWatch
 from src.core.drive import recorder
+from src.core.drive.front import Front
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap
 from tests.workspace.test_wire_drive_live import PAGE, opened
 
@@ -30,7 +31,7 @@ def recording(root):
         store = field.service("drive_store")
         session = drive.start(START)
         active = recorder.DriveRecorder.active(store, session.id)
-        watch = DriveWatch(None, dict, root, store=store)
+        watch = DriveWatch(None, dict, root, front=Front(store, None, ""))
         watch.quiet(10)
         field.service("alert_watch").status = watch.status
         position = field.service("position")

@@ -15,6 +15,7 @@ import pytest
 from src.core.aircraft import feed, service
 from src.core.aircraft.captures import CaptureLibrary
 from src.core.alerts.drive_watch import DriveWatch
+from src.core.drive.front import Front
 from src.core.field.geo import Fix
 from src.core.field.sdr import Receiver
 from src.core.lora import session
@@ -109,7 +110,7 @@ def desktop(root):
         store = field.service("drive_store")
         field._services.update(receiver_owner=owner, capture_library=CaptureLibrary(root / "air"),
                                alert_watch=DriveWatch(field.hub, field.load_settings,
-                                                      root / "alerts", store=store))
+                                                      root / "alerts", front=Front(store, None, "")))
         aircraft = field._services["aircraft"] = service.build(field)
         field._services["lora"] = session.build(field)
         field._services["sdr"] = sdr.build(field)

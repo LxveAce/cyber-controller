@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 import pytest
 
 from src.core.alerts import drive_watch
+from src.core.drive.front import Front
 from src.core.drive.recorder import DriveRecorder
 from src.core.drive.store import SessionStore
 from src.core.field.alert import Alert
@@ -89,7 +90,7 @@ def test_denied_priority_yields_without_losing_drive_rows(tmp_path, monkeypatch)
         store = SessionStore(tmp_path)
         session = store.create("live", "synthetic")
         recorder = DriveRecorder(store, session, None, {"row_policy": "full"}, None)
-        watch = drive_watch.DriveWatch(field.hub, field.load_settings, tmp_path, store=store)
+        watch = drive_watch.DriveWatch(field.hub, field.load_settings, tmp_path, front=Front(store, None, ""))
         field._services["alert_watch"] = watch
         field.hub.subscribe("observation", recorder.on_observation)
         field.hub.subscribe("alert", recorder.on_alert)

@@ -4,6 +4,11 @@
       "reason": "NOT_DATA",
       "counts": {"a slice kept": 1},
       "why": "The last bytes read are carried to the next piece to count an entry that crosses both, and the log file is only read."
+    },
+    "EvidenceLog.lines": {
+      "reason": "NOT_DATA",
+      "counts": {"a slice kept": 1},
+      "why": "Of a line that is too long only the start is held while the rest is read past, and the log file is only read."
     }
   }
 }

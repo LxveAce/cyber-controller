@@ -9,6 +9,7 @@ from unittest.mock import Mock
 import pytest
 
 from src.core.drive import board_feed, service
+from src.core.drive.front import Front
 from src.core.drive.recorder import DriveRecorder, drive_evidence
 from src.core.drive.store import SessionStore
 from src.core.field import files
@@ -659,7 +660,7 @@ def test_start_recovers_a_recording_left_without_a_manifest(field, stream, monke
             assert recovered.name == saved.name and recovered.sources == saved.sources
             assert store.read(session.id, "observations", 0, 2).rows == [row]
         elif stream == "evidence":
-            assert [entry.id for entry in drive_evidence(store, session.id).entries()] == ["event"]
+            assert [entry.id for entry in drive_evidence(Front(store, None, ""), session.id).entries()] == ["event"]
         elif stream.startswith("part-") or stream == "observations":
             if stream.startswith("part-"):
                 assert store.read_file(session.id, "parts", path.name) == original
