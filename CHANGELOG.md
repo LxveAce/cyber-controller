@@ -91,7 +91,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - In Reports > Diagnostics, the local preview shows each feed reader's mailbox use, dropped records, omitted lines and slowest completed call.
 - From a source checkout, `python -m src.core.firmware.images <folder>` checks the ESP firmware files in a folder offline. It reports damaged images and does not take a missing hash for a wrong one.
 - The app keeps one bounded live table of the access points, clients and Bluetooth devices its boards hear, and which boards heard each. Pages do not show it yet.
-- The flash preview, which no page shows yet, plans a UF2 copy when no board on a port answers. A file that is one board's own names that board. A build whose name says two chips is offered to no board.
+- The flash preview, which no page shows yet, plans a UF2 copy when no board on a port answers. A file that is one board's own names that board. A build whose name says two chips is offered to no board, except for firmware that is built for one chip only.
 
 ### Changed
 
