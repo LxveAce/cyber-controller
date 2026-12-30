@@ -4,6 +4,8 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 ## Unreleased
 
+- STOP ALL now also refuses a receiver, sweep, check, listening session, audio recording, host Bluetooth or deep scan start that was still on its way when you pressed it.
+- Tail Detect counts sightings when they are received, treats an address written in either case as one device, keeps complete names and reports failed reads.
 - The Bluetooth page shows which of your boards heard each device, with each board's own signal and age, and how many devices and reports the live lists dropped. You can remove one live scan report or clear them all.
 - STOP ALL no longer waits for slow survey, radio or scanner starts. Failed deep scan listeners no longer prevent another start.
 - Pi image downloads now reject incomplete files, check published hashes and keep checked images for reuse.
