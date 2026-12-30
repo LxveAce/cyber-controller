@@ -113,7 +113,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - The README lists P4 for Bruce, and C3, P4 and S31 for M5Launcher. Flask is held below version 4. The build and its resource check now choose tool packs by one rule.
 - On Linux and macOS, the app now locks a serial port while it uses it, and says so when another program holds the port. A mission sends only on the connections it opened and checked.
 - The full MIT license notices for the bundled Socket.IO client and SecLists wordlists now come with the app.
-- In Targets, a camera address reported by a Flock board is shown in capitals, and a signal, channel or mesh reading the board did not send stays unknown. Saved addresses keep their spelling.
+- Targets shows Flock camera addresses in capitals. Saved camera addresses keep their spelling.
 
 ### Fixed
 
@@ -280,7 +280,7 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 - A deeply nested line in an incident log counts as one bad line instead of failing the whole file.
 - Pi, OS and Tails downloads check the address that is actually requested, so a redirect cannot pass the host check and connect somewhere else. Pi image listings check each redirect too.
 - A LxveOS arm line carrying a stray answer field no longer raises an error or fills the log.
-- Check now under Tools > Settings > Updates is no longer greyed out. It runs the same confirmed release check as the Updates page.
+- Check now under Tools > Settings > Updates is no longer greyed out. In local-only mode an operator can use it for the same confirmed release check as the Updates page.
 
 ### Removed
 
