@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from src.core.drive.front import Front
 from src.core.drive.store import SessionStore
 from src.core.field.geo import TrackPoint
 from src.core.geo.place_drive import DriveProjection
@@ -49,7 +50,8 @@ def generate(store, gap):
 def opened(root):
     with offline() as (client, csrf):
         store = SessionStore(root)
-        client.application.extensions["cc_field"]._services["drive_store"] = store
+        client.application.extensions["cc_field"]._services.update(
+            drive_store=store, survey=Front(store, None, ""))
         paths = (generate(store, False), generate(store, True))
         with (patch.object(coverage_grid, "build_grid", wraps=coverage_grid.build_grid) as grid,
               patch.object(fix_quality, "join_samples", wraps=fix_quality.join_samples) as join):

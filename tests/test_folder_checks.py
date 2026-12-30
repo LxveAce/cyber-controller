@@ -56,7 +56,7 @@ def test_projected_part_selector(tmp_path):
         old.part_of(folder, manifest=replace(manifest, id="20261201-000000"))
 
 
-PENDING = ("exports", "finished_files", "report", "map", "alerts", "evidence", "boards")
+PENDING = ("exports", "finished_files", "report", "alerts", "evidence", "boards")
 CRASHES = (drives.crash_after_part_file, drives.crash_after_snapshots, drives.crash_after_journal,
            drives.crash_after_appends, drives.crash_after_manifest)
 

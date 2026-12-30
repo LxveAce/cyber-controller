@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from flask import abort, current_app, request, session
 
 from src.core.field.observation import Observation
+from src.core.field.streams import OBSERVATIONS, TRACK
 from src.core.geo.place_join import JoinPolicy, join_places
 from src.core.geo.place_privacy import _rows
 from src.core.toolkit import coverage_grid, fix_quality
@@ -62,9 +63,9 @@ class _Coverage:
                     recordingInterrupted=self.interrupted, credits=self.credits)
 
 
-def _saved(store, saved):
-    observations = store.read(saved.id, "observations", 0, _LIMIT + 1)
-    track = store.read(saved.id, "track", 0, _LIMIT + 1)
+def _saved(front, saved):
+    observations = front.page(saved.id, OBSERVATIONS, 0, _LIMIT + 1)
+    track = front.page(saved.id, TRACK, 0, _LIMIT + 1)
     if max(len(observations.rows), len(track.rows)) > _LIMIT:
         abort(413, "Choose a shorter recording for coverage.")
     fixes, _, breaks, damaged = _track(track)
@@ -198,16 +199,17 @@ def bind(services):
                     abort(403)
                 report = _reviewed(host, call)
             else:
-                store = services.field.service("drive_store")
-                if store is None:
+                front = services.field.service("survey")
+                if front is None:
                     abort(503, "Drive storage is unavailable.")
-                saved = {s.id: s for s in store.list() if s.state in {"stopped", "incomplete"}}
+                saved = {s.id: s for s in front.sessions() if s.state in {"stopped", "incomplete"}}
                 if not record:
                     return dict(kind="coverageSources", records=list(saved))
                 if record not in saved:
                     abort(403)
-                report = _saved(store, saved[record])
-                if store.load(saved[record].id) != saved[record]:
+                revision = front.revision(record)
+                report = _saved(front, saved[record])
+                if front.session(record) != saved[record] or front.revision(record) != revision:
                     abort(409, "The recording changed. Reopen Map.")
             result = report.result()
             if host.access(call.document_id) != access:

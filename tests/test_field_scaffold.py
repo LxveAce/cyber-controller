@@ -101,7 +101,7 @@ def test_failed_services_explain_their_own_routes_without_exception_text(monkeyp
     for path, status, name, key in [
         ("lora/state", 200, "lora", "message"),
         ("aircraft/state", 503, "aircraft", "reason"),
-        ("geo/layers", 503, "drive_store", "error"),
+        ("geo/layers", 503, "survey", "error"),
         ("alerts/state", 200, "alert_watch", "reason"),
         ("uploads/state", 503, "uploads", "message"),
         ("scanners/state", 200, "qm_links", "reason"),

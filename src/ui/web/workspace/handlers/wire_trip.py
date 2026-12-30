@@ -7,6 +7,7 @@ from flask import abort, current_app, request, session
 from src.core.field.codec import epoch
 from src.core.field.geo import TrackPoint
 from src.core.field.observation import Observation
+from src.core.field.streams import OBSERVATIONS, TRACK
 from src.core.toolkit import fix_quality
 
 _MAX_AGE = 5
@@ -67,9 +68,9 @@ def _track(page):
     return tuple(fixes) if not damaged else (), segments, breaks, damaged
 
 
-def _reconstruct(store, saved):
-    observations = store.read(saved.id, "observations", 0, _LIMIT + 1)
-    track = store.read(saved.id, "track", 0, _LIMIT + 1)
+def _reconstruct(front, saved):
+    observations = front.page(saved.id, OBSERVATIONS, 0, _LIMIT + 1)
+    track = front.page(saved.id, TRACK, 0, _LIMIT + 1)
     fixes, segments, breaks, damaged_track = _track(track)
     streams = defaultdict(list)
     damaged = observations.dropped
@@ -128,14 +129,14 @@ def _reconstruct(store, saved):
 
 def bind(services):
     def positions(call):
-        store = services.field.service("drive_store")
-        if store is None:
+        front = services.field.service("survey")
+        if front is None:
             abort(503, "Drive storage is unavailable.")
         try:
-            saved = store.load(call.request["record"])
+            saved = front.session(call.request["record"])
             if saved.state not in ("stopped", "incomplete"):
                 abort(409, "Choose a saved recording.")
-            return _reconstruct(store, saved)
+            return _reconstruct(front, saved)
         except (OSError, ValueError, RecursionError):
             abort(409, "Cannot read the saved recording. Reopen Drive.")
 

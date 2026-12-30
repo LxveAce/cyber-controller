@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from src.core.drive.front import Front
 from src.core.field.geo import TrackPoint
 from src.core.toolkit import fix_quality
 from tests.test_board_road import board_rows
@@ -44,6 +45,7 @@ def point(offset, accuracy):
 def workspace(root):
     with opened(root) as (client, headers, field, ingestor):
         store = field.service("drive_store")
+        field._services["survey"] = Front(store, None, "")
         track = [point(t, radius) if radius is not None else
                  dict(time_utc=BASE + t, quality="none") for t, radius in TRACK]
         record = recording(store, "River crossing", TIMES, track, loss=True)

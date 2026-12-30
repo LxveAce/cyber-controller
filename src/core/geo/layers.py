@@ -139,8 +139,8 @@ def _samples(row):
     return sorted(result, key=lambda p: p["time"] or 0)
 
 
-def _route(store, session):
-    rows = _rows(store, session, streams.TRACK.name)
+def _route(front, session):
+    rows = front.rows(session, streams.TRACK)
     points, total = sample_route(_position(row, row.get("time_utc")) for row in rows)
     return dict(session=session, points=points, total=total)
 
@@ -166,17 +166,18 @@ def sample_route(fixes):
     return points, total
 
 
-def tracks(store, session, icao=None) -> dict:
+def tracks(front, session, icao=None) -> dict:
     result = []
     if icao is not None:
         icao = _icao(icao.upper())
-    for sid in _sessions(store, session):
+    sessions = (session,) if session else (item.id for item in front.sessions())
+    for sid in sessions:
         if icao is None:
-            route = _route(store, sid)
+            route = _route(front, sid)
             if route["points"]:
                 result.append(route)
         else:
-            for row in _rows(store, sid, streams.AIRCRAFT.name):
+            for row in front.rows(sid, streams.AIRCRAFT):
                 if row.get("icao") == icao:
                     samples = _samples(row)
                     if samples:

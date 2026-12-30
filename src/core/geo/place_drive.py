@@ -4,19 +4,19 @@ Read each stream independently. Keep the original recording for raw clock,
 label and file lookups. Apply audience filtering before returning any places.
 """
 
+import hmac
+import io
+import json
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from hashlib import sha256
-import hmac
-import io
 from itertools import batched
-import json
 
 from .. import map_trails
 from ..drive import summary_csv
-from ..drive.store import SessionStore
-from ..field import codec
+from ..drive.front import Front
+from ..field import codec, streams
 from ..field.geo import TrackPoint
 from ..field.observation import Observation
 from ..wardrive_import import ROW_LIMIT, TEXT_FILE_LIMIT
@@ -37,6 +37,7 @@ class DrivePage:
     cursor: int
     next_cursor: int
     rows: tuple[DriveRow, ...]
+    damaged: int = 0
 
     @property
     def dropped_spans(self) -> tuple[range, ...]:
@@ -57,21 +58,6 @@ class DrivePage:
     @property
     def places(self) -> tuple[Place, ...]:
         return tuple(place for row in self.rows for place in row.places)
-
-
-def _located(read, cursor, rows, end):
-    """A full store read ends on a good line. Bisect only damaged ranges."""
-    if end - cursor == len(rows):
-        yield from enumerate(rows, cursor + 1)
-    elif len(rows) == 1:
-        yield end, rows[0]
-    elif rows:
-        half = len(rows) // 2
-        left = read(cursor, half)
-        if left.rows != rows[:half] or not cursor < left.next_cursor < end:
-            raise ValueError("Drive changed during read")
-        yield from _located(read, cursor, left.rows, left.next_cursor)
-        yield from _located(read, left.next_cursor, rows[half:], end)
 
 
 @dataclass
@@ -151,46 +137,31 @@ class DriveProjection:
             return Position(role=position.role, state="withheld")
         return position
 
-    def session_pages(self, store: SessionStore, session_id: str, stream: str, *,
+    def session_pages(self, front: Front, session_id: str, stream: str, *,
                       page_size: int = 4096, track_basis: str = "imported_utc") -> Iterator[DrivePage]:
         """TrackPoint records UTC but cannot establish which receiver supplied it."""
-        codec.choice("observations", "track")(stream)
+        codec.choice(streams.OBSERVATIONS.name, streams.TRACK.name)(stream)
+        source = streams.stream(stream)
         codec.choice("gps", "host", "imported_utc")(track_basis)
         codec.integer(page_size, 1, 4096)
         session = self._ref("session", session_id)
         continuity = _Continuity(self._ref(session, stream))
 
-        def read(cursor, limit):
-            return store.read(session_id, stream, cursor, limit)
-
         cursor = 0
         while True:
-            page = read(cursor, page_size)
-            if page.next_cursor == cursor:
-                return
-            end = page.next_cursor
-            if page.dropped and 0 < len(page.rows) < page_size:
-                # A short batch can include a torn tail after its last valid row.
-                full = read(cursor, len(page.rows))
-                if full.rows != page.rows:
-                    raise ValueError("Drive changed during read")
-                end = full.next_cursor
+            page = front.kept(session_id, source, cursor, page_size)
             rows = []
-            for ordinal, raw in _located(read, cursor, page.rows, end):
-                try:
-                    if stream == "observations":
-                        sample = Observation.from_json(raw)
-                        if sample.session_id not in (None, session_id):
-                            continue
-                    else:
-                        sample = TrackPoint.from_json(raw)
-                except ValueError:
+            for kept in page:
+                sample = kept.record
+                if isinstance(sample, Observation) and sample.session_id not in (None, session_id):
                     continue
-                row = self._sample(session, ordinal, sample, continuity, track_basis, raw)
+                row = self._sample(session, kept.ord, sample, continuity, track_basis, kept.row)
                 rows.append(row)
                 continuity.previous = row
-            yield DrivePage(cursor, page.next_cursor, tuple(rows))
-            if len(page.rows) < page_size:
+            if page.next_cursor == cursor:
+                return
+            yield DrivePage(cursor, page.next_cursor, tuple(rows), page.damaged)
+            if page.next_cursor < cursor + page_size:
                 return
             cursor = page.next_cursor
 
@@ -223,9 +194,11 @@ class DriveProjection:
             clock = continuity.clock(source, track_basis, sample.time_utc, gap=gap)
             seen = dict(kind="track", speedMps=sample.speed_mps)
         event = self._ref(session, source.stream, ordinal)
+        position = (Position(role="receiver", state="withheld") if raw.get("withheld")
+                    else self._position(_receiver(sample)))
         place = Place(scope_key=self.scope_key, event=event, source=source,
                       links=Links(session=session, subject=subject), time=clock,
-                      position=self._position(_receiver(sample)), seen=seen, handling=self.handling)
+                      position=position, seen=seen, handling=self.handling)
         return DriveRow(ordinal, (place,), seq)
 
     def summary_pages(self, data: bytes, *, page_size: int = 4096,

@@ -472,7 +472,7 @@ def test_folders_tell_what_became_of_each(tmp_path, importer, monkeypatch):
     keep.refuse(main, refused.name, (keep.FileStamp("session.json", 1, "0" * 64, (1, 1, 1),
                                                     0, 0, False),),
                 (keep.Difference("bytes", "file-1", None, None, None),
-                 keep.Difference("map", "pending", None, None, None)))
+                 keep.Difference("boards", "pending", None, None, None)))
     gone.rename(tmp_path / "aside")
     main.rename(edited.name, "new name")
     with (changed / "track.jsonl").open("ab") as file:

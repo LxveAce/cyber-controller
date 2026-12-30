@@ -1,18 +1,18 @@
 """Offline projections of synthetic drive records and kept trail bytes."""
 
-from dataclasses import replace
 import json
+from dataclasses import replace
 
 import pytest
 
 from src.core import map_trails
 from src.core.drive import summary_csv
+from src.core.drive.front import Front
 from src.core.drive.store import SessionStore
 from src.core.field.observation import Observation
 from src.core.geo.place_drive import DriveProjection
 from src.core.geo.place_record import Handling, Place
 from src.core.geo.position import PositionService
-
 
 DOC = DriveProjection(scope_key=b"synthetic-doc", revision="v3", receiver="r1")
 
@@ -30,7 +30,7 @@ def offline(monkeypatch):
 def drive(tmp_path):
     store = SessionStore(tmp_path)
     session = store.create("live", "private-session")
-    return store, session.id
+    return store, session.id, Front(store, None, "")
 
 
 def observation(seq, board="private-board", **changes):
@@ -53,7 +53,7 @@ def places(pages):
 
 @pytest.mark.parametrize("size", [1, 2, 3, 4, 4096])
 def test_partial_stream_keeps_physical_slots_and_breaks_across_pages(drive, size):
-    store, sid = drive
+    store, sid, front = drive
     store.append(sid, "track", [track(1), track(2)])
     path = store.session_dir(sid) / "track.jsonl"
     with path.open("ab") as out:
@@ -62,7 +62,7 @@ def test_partial_stream_keeps_physical_slots_and_breaks_across_pages(drive, size
     with path.open("ab") as out:
         out.write(b'\xff\n{"time_utc":7}')
     original = path.read_bytes()
-    pages = list(DOC.session_pages(store, sid, "track", page_size=size))
+    pages = list(DOC.session_pages(front, sid, "track", page_size=size))
     assert pages[0].cursor == 0 and pages[-1].next_cursor == 10
     assert sum(page.dropped for page in pages) == 5
     assert [i for page in pages for span in page.dropped_spans for i in span] == [3, 4, 6, 9, 10]
@@ -71,21 +71,21 @@ def test_partial_stream_keeps_physical_slots_and_breaks_across_pages(drive, size
     assert [p.time.breakReason for p in points] == [None, None, "dropped", "dropped", None]
     assert [p.time.gapBefore for p in points] == [False, False, True, True, False]
     assert len({p.time.segment for p in points}) == 3
-    assert points == places(DOC.session_pages(store, sid, "track", page_size=1))
+    assert points == places(DOC.session_pages(front, sid, "track", page_size=1))
     assert path.read_bytes() == original
 
 
 def test_no_decodable_line_is_still_a_counted_page(drive):
-    store, sid = drive
+    store, sid, front = drive
     (store.session_dir(sid) / "track.jsonl").write_bytes(b"[]\nnull\n{")
-    page, = DOC.session_pages(store, sid, "track")
+    page, = DOC.session_pages(front, sid, "track")
     assert page.dropped_spans == (range(1, 4),)
     assert page.dropped == 3 and not page.places
-    assert list(DOC.session_pages(store, sid, "observations")) == []
+    assert list(DOC.session_pages(front, sid, "observations")) == []
 
 
 def test_mixed_boards_and_identical_labels_keep_individual_evidence(drive):
-    store, sid = drive
+    store, sid, front = drive
     label = dict(kind="ble", address=None, label="private-label", band="", channel=None,
                  frequency_mhz=None, name="", rssi=None, lat=None, lon=None, alt_m=None,
                  accuracy_m=None)
@@ -96,7 +96,7 @@ def test_mixed_boards_and_identical_labels_keep_individual_evidence(drive):
         observation(19, source=dict(family="import", id="private-file", via="", air=False)),
     ])
     store.append(sid, "track", [track(10.125)])
-    pages = list(DOC.session_pages(store, sid, "observations", page_size=2))
+    pages = list(DOC.session_pages(front, sid, "observations", page_size=2))
     assert [(r.ordinal, r.seq) for page in pages for r in page.rows] == [
         (1, 11), (2, 12), (3, 13), (4, 14), (7, 19)]
     assert sum(page.dropped for page in pages) == 2
@@ -119,7 +119,7 @@ def test_mixed_boards_and_identical_labels_keep_individual_evidence(drive):
     assert first.seen["frequencyMHz"] == 2437 and other.seen["signal"] == -41
     assert imported.source.file and imported.time.basis == "imported_utc"
     assert imported.time.breakReason == "dropped"
-    point, = places(DOC.session_pages(store, sid, "track"))
+    point, = places(DOC.session_pages(front, sid, "track"))
     assert point.id not in {p.id for p in observations}
     assert point.links.session == first.links.session
     for p in observations:
@@ -129,12 +129,12 @@ def test_mixed_boards_and_identical_labels_keep_individual_evidence(drive):
 
 
 def test_track_uses_recorded_times_and_never_connects_across_breaks(drive):
-    store, sid = drive
+    store, sid, front = drive
     store.append(sid, "track", [
         track(4.125), track(5), track(3), track(34), track(35, gap_before=True),
         track(36, receiver="private-second"), track(37, receiver="private-second"),
     ])
-    points = places(DOC.session_pages(store, sid, "track", track_basis="gps", page_size=2))
+    points = places(DOC.session_pages(front, sid, "track", track_basis="gps", page_size=2))
     assert [p.time.breakReason for p in points] == [
         None, None, "reversal", "gap", "recorded", "receiver_change", None]
     assert len({p.time.clockRun for p in points}) == 2
@@ -147,22 +147,22 @@ def test_track_uses_recorded_times_and_never_connects_across_breaks(drive):
 
 
 def test_append_preserves_identity_and_scope_separates_documents(drive):
-    store, sid = drive
+    store, sid, front = drive
     store.append(sid, "observations", [observation(1)])
-    first, = places(DOC.session_pages(store, sid, "observations"))
+    first, = places(DOC.session_pages(front, sid, "observations"))
     store.append(sid, "observations", [observation(4)])
-    prior, later = places(DOC.session_pages(store, sid, "observations"))
+    prior, later = places(DOC.session_pages(front, sid, "observations"))
     assert first == prior and later.time.breakReason == "sequence"
     another = replace(DOC, scope_key=b"other-document")
-    other = places(another.session_pages(store, sid, "observations"))[0]
+    other = places(another.session_pages(front, sid, "observations"))[0]
     assert first.id != other.id and first.source.device != other.source.device
     assert first.links.session != other.links.session
     with pytest.raises(ValueError):
-        list(DOC.session_pages(store, sid, "alerts"))
+        list(DOC.session_pages(front, sid, "alerts"))
 
 
 def test_withholding_survives_all_four_reads(drive):
-    store, sid = drive
+    store, sid, front = drive
     restricted = replace(DOC, handling=Handling(scope="local", withheld=("geometry",)))
     sample = observation(1)
     store.append(sid, "observations", [sample])
@@ -170,8 +170,8 @@ def test_withholding_survives_all_four_reads(drive):
     summary = summary_csv.summarize([Observation.from_json(sample)]).encode()
     trail = json.dumps(map_trails.to_geojson([(1, 2), (3, 4)])).encode()
     pages = [
-        *restricted.session_pages(store, sid, "observations"),
-        *restricted.session_pages(store, sid, "track"),
+        *restricted.session_pages(front, sid, "observations"),
+        *restricted.session_pages(front, sid, "track"),
         *restricted.summary_pages(summary),
         restricted.legacy_trail(trail),
     ]

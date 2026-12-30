@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import pytest
 from flask import Flask
 
+from src.core.drive.front import Front
 from src.core.drive.store import SessionStore
 from src.core.geo import layers
 from src.core.map_tiles import lonlat_to_tile_frac
@@ -40,7 +41,7 @@ def test_layers_keep_only_placed_rows_and_do_not_join_sessions(tmp_path):
     assert [p["label"] for p in view["points"]] == ["<img>", "Peer"]
     assert layers.points(store, layers.WORLD, ["alert"], a)["total"] == 0
     assert layers.points(store, layers.WORLD, ["alert"], None)["total"] == 1
-    routes = layers.tracks(store, None)["tracks"]
+    routes = layers.tracks(Front(store, None, ""), None)["tracks"]
     assert {r["session"] for r in routes} == {a, b}
     assert all([p["time"] for p in r["points"]] == [0, 1] for r in routes)
 
@@ -114,7 +115,7 @@ def test_aircraft_query_returns_only_recorded_samples(tmp_path):
         dict(icao="ABC456", lat=1, lon=2, position_valid=False),
     ])
     assert layers.points(store, layers.WORLD, ["aircraft"], sid)["total"] == 1
-    route, = layers.tracks(store, sid, "abc123")["tracks"]
+    route, = layers.tracks(Front(store, None, ""), sid, "abc123")["tracks"]
     assert route["snapshot_only"]
     assert [p["lat"] for p in route["points"]] == [19, 20]
 
@@ -135,7 +136,7 @@ def test_routes_use_shared_store_and_reject_bad_queries(tmp_path):
     app = Flask(__name__)
     store = SessionStore(tmp_path)
     sid = store.create("live", "Trip").id
-    ctx = SimpleNamespace(requires_auth=lambda f: f, service={"drive_store": store}.get)
+    ctx = SimpleNamespace(requires_auth=lambda f: f, service={"survey": Front(store, None, "")}.get)
     geo_api.register(app, ctx)
     client = app.test_client()
     assert client.get("/api/geo/layers").json["sessions"][0]["id"] == sid
