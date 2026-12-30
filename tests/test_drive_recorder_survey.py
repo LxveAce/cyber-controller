@@ -25,6 +25,7 @@ from src.core.field.geo import Fix, TrackPoint
 from src.core.field.mesh import MeshPacket, MeshPeer
 from src.core.field.source import SourceRef
 from src.core.field.streams import AIRCRAFT, ALERTS, MESH_NODES, OBSERVATIONS, TRACK, Stream, Table
+from src.core.field.survey_rows import MAX_BODY
 from src.core.field.surveydb import Survey, open_survey
 from src.security import win_acl
 from tests.test_drive_recorder import sighting
@@ -483,7 +484,10 @@ def home(request, tmp_path, survey):
 
 @POLICIES
 @pytest.mark.parametrize("known", [False, True], ids=["unplaced", "placed"])
-@pytest.mark.parametrize("spoiled", [{"name": "\ud800"}, {"rssi": float("nan")}])
+@pytest.mark.parametrize("spoiled", [
+    {"name": "\ud800"}, {"rssi": float("nan")}, {"auth_raw": {"auth": b"x"}},
+    {"name": "x" * MAX_BODY},
+], ids=["text", "number", "bytes", "length"])
 def test_one_sighting_that_cannot_be_written_costs_itself_alone(home, policy, known, spoiled):
     live, kept = home(policy)
     heard = [(placed if known else sighting)(100 + i, i) for i in range(5)]
@@ -499,6 +503,7 @@ def test_one_sighting_that_cannot_be_written_costs_itself_alone(home, policy, kn
     assert [w.text for w in saved.warnings] == [FULL]
     stored, rows = kept()
     assert stored == saved
+    assert live.counters()["stored"] == sum(part.rows for part in saved.parts) == len(rows)
     assert [(row["heard_at"], row["seq"]) for row in rows] == [
         (100, 1), (102, 2), (103, 3), (104, 4)]
 
@@ -510,6 +515,57 @@ def test_a_sighting_that_cannot_be_written_changes_nothing_of_its_device(home):
     assert live.finish(True).counts["dropped"] == 1
     _, (row,) = kept()
     assert (row["rssi"], row["name"]) == (-60, "test")
+
+
+@pytest.mark.parametrize("policy", ["representative", "full"])
+def test_a_sighting_that_grows_by_the_words_of_another_is_still_kept(survey, policy):
+    drive = begin(survey, policy)
+    live = on_database(survey, drive)
+    half = "x" * (MAX_BODY // 2 - 2000)
+    live.on_observation(placed(100, rssi=-40, rcois=half))
+    live.on_observation(placed(101, rssi=-42, rcois=half, name="", auth=""))
+    live.on_observation(placed(140, rssi=-60, name=half))
+    saved = live.finish(True)
+    rows = survey.page(drive.id, OBSERVATIONS).rows
+    assert saved.counts["dropped"] == 0
+    assert live.counters()["stored"] == saved.counts["rows"] == len(rows) >= 2
+
+
+@pytest.mark.parametrize("policy", ["representative", "full"])
+def test_a_sighting_too_long_to_take_the_words_of_another_is_counted(home, policy):
+    live, kept = home(policy)
+    long = "x" * (MAX_BODY * 3 // 5)
+    live.on_observation(placed(100, rssi=-40, rcois=long))
+    live.on_observation(placed(140, rssi=-60, name=long))
+    live.on_observation(placed(180, rssi=-50))
+    saved = live.finish(True)
+    assert (saved.counts["dropped"], saved.counts["rows"], len(kept()[1])) == (2, 1, 1)
+
+
+@pytest.mark.parametrize("refused", [False, True])
+def test_what_a_caller_changes_later_is_not_in_the_save(twin, refused):
+    pair = twin()
+    at = pair.clock[0]
+    packet = replace(a_packet(at), decoded={"text": ["first"]})
+    alert = replace(an_alert(1, at), receiver={"lat": 1.0, "lon": 2.0})
+    peer = replace(a_peer(at), reported={"lat": 1.0, "lon": 2.0, "time": at})
+    heard = replace(sighting(at), auth_raw={"auth": 1, "pairwise": 2, "group": 3})
+    pair.both("on_mesh_packet", packet)
+    pair.both("on_alert", alert)
+    pair.both("on_mesh_node", peer)
+    pair.hear(heard)
+    if refused:
+        pair.refuse_one_save()
+    packet.decoded["text"].append("second")
+    alert.receiver["lat"] = peer.reported["lat"] = 9.0
+    heard.auth_raw["auth"] = 9
+    pair.tick()
+    for entry, name, value in ((streams.MESH_PACKETS, "decoded", {"text": ["first"]}),
+                               (ALERTS, "receiver", {"lat": 1.0, "lon": 2.0}),
+                               (MESH_NODES, "reported", {"lat": 1.0, "lon": 2.0, "time": at}),
+                               (OBSERVATIONS, "auth_raw", {"auth": 1, "pairwise": 2, "group": 3})):
+        row, = pair.survey.rows(pair.id, entry)
+        assert row[name] == value
 
 
 @pytest.mark.parametrize("saves", [1, 2])
@@ -787,16 +843,50 @@ def test_a_row_the_store_could_not_keep_is_counted(survey):
     assert survey.page(drive.id, TRACK).rows == []
 
 
-def test_a_count_first_lost_at_the_stop_is_in_the_stored_drive(survey):
+@pytest.mark.parametrize("ends", ["stopped", "interrupted"])
+def test_a_loss_is_in_the_save_that_lost_the_row(tmp_path, monkeypatch, ends):
+    spoiled = SimpleNamespace(time_utc=100.0, lat=float("nan"), lon=2.0, alt_m=None,
+                              speed_mps=None, accuracy_m=None)
+    with closing(open_survey(tmp_path, app_version="")) as store:
+        drive = begin(store)
+        live = on_database(store, drive)
+        live._track(spoiled)
+        live.on_mesh_packet(replace(a_packet(100), decoded={"raw": b"x"}))
+        live.on_aircraft(replace(a_plane(100), callsign="\ud800"))
+        live.on_observation(sighting(100))
+        # The disk takes one more save and then no other.
+        flush, taken = store.flush, []
+
+        def once(batch):
+            taken.append(batch)
+            if len(taken) > 1:
+                raise OSError("full")
+            return flush(batch)
+
+        monkeypatch.setattr(store, "flush", once)
+        if ends == "stopped":
+            saved = live.finish(True)
+            assert saved == store.session(drive.id) and saved.state == "stopped"
+        else:
+            live.checkpoint()
+        assert live.counters()["dropped"] == 3
+    with closing(open_survey(tmp_path, app_version="")) as store:
+        stored = store.session(drive.id)
+        assert (stored.counts["dropped"], stored.counts["rows"]) == (3, 1)
+        assert FULL in [w.text for w in stored.warnings]
+        assert store.check(drive.id) == ()
+
+
+def test_a_loss_only_the_store_finds_is_counted_by_the_next_save(survey, monkeypatch):
     drive = begin(survey)
     live = on_database(survey, drive)
-    live._track(SimpleNamespace(time_utc=100.0, lat=float("nan"), lon=2.0, alt_m=None,
-                                speed_mps=None, accuracy_m=None))
-    live.on_observation(sighting(100))
-    saved = live.finish(True)
-    assert survey.session(drive.id) == saved
-    assert (saved.state, saved.counts["dropped"], saved.counts["rows"]) == ("stopped", 1, 1)
-    assert [w.text for w in saved.warnings] == [FULL]
+    flush = survey.flush
+    with monkeypatch.context() as patch:
+        patch.setattr(survey, "flush", lambda batch: replace(flush(batch), lost=2))
+        live.checkpoint()
+    live.checkpoint()
+    assert survey.session(drive.id).counts["dropped"] == 2
+    live.finish(True)
 
 
 def test_the_notice_passes_the_sentence_the_store_wrote(tmp_path):

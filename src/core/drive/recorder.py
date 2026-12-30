@@ -10,6 +10,7 @@ import shutil
 import time
 import weakref
 from collections import Counter
+from copy import copy, deepcopy
 from dataclasses import dataclass, field, replace
 from hashlib import sha256
 from itertools import islice
@@ -29,7 +30,7 @@ from src.core.field.mesh import MeshPacket, MeshPeer
 from src.core.field.observation import Observation
 from src.core.field.security import keep_label
 from src.core.field.source import FileKind
-from src.core.field.survey_rows import Batch, Choice, Flushed, PartWrite
+from src.core.field.survey_rows import MAX_BODY, Batch, Choice, Flushed, PartWrite, kept_of
 
 from .store import SessionStore
 
@@ -169,11 +170,13 @@ class _Part:
         self.given = {}  # what each choice was when it was last given
 
     def add(self, obs) -> bool:
-        """Whether the sighting can be a line. One that cannot takes no place here, since every
-        later save would fail on it again."""
+        """False for a sighting that cannot be a line, since every later save would fail on it."""
         try:
             size = len(_encode(obs.to_json())) + 1
-        except ValueError:
+        except (TypeError, ValueError):
+            return False
+        # The words of another sighting may join the line later, and it still has to fit.
+        if size > MAX_BODY // 2:
             return False
         key = (obs.kind, obs.key)
         if obs.lat is None:
@@ -206,7 +209,6 @@ class _Part:
         return [dict(obs.to_json(), seq=i) for i, obs in enumerate(rows, offset + 1)]
 
     def changes(self, closes: Literal["complete"] | None) -> PartWrite:
-        """What the part gained and gave up since the last call."""
         standing, kept = {}, []
         for (kind, key), point in self.points.items():
             # A slot is a role, which a choice keeps when the other one settles.
@@ -501,10 +503,8 @@ class _Changes:
     """What a bounded table gained and gave up since the database was last sent its rows."""
 
     def __init__(self, table):
-        self._table = table
-        self._retired = 0
-        self._rows = {}
-        self._gone = []
+        self._table, self._retired = table, 0
+        self._rows, self._gone = {}, []
         self.stored = set()
 
     def put(self, key, record):
@@ -687,10 +687,8 @@ class DriveRecorder:
                 except (ValueError, RecursionError):
                     damaged += 1
 
-        latest = next(entry for entry in streams.declared()
-                      if isinstance(entry, streams.Table) and entry.of is streams.ALERTS)
-        self._alert_versions.update(
-            (alert.id, (alert.count, alert.last_seen)) for _, alert in readable(latest))
+        latest, = (one for one in streams.declared() if getattr(one, "of", None) is streams.ALERTS)
+        self._alert_versions.update((one.id, (one.count, one.last_seen)) for _, one in readable(latest))
         self._changes = {name: _Changes(table) for name, table in self._snapshots.items()}
         for name, entry in streams.snapshots().items():
             for row, _ in islice(readable(entry), _SNAPSHOT_LIMIT):
@@ -728,7 +726,7 @@ class DriveRecorder:
             self._counts[obs.kind] += 1
             self._counts["unplaced" if obs.lat is None else "placed"] += 1
             seq = self._counts["placed"] + self._counts["unplaced"]
-            obs = obs.kept_as(session_id=self.session.id, seq=seq)
+            obs = replace(obs, auth_raw=copy(obs.auth_raw)).kept_as(session_id=self.session.id, seq=seq)
             self._pending[streams.OBSERVATIONS.name].append(obs)
             self._recent.add(obs.to_json())
             self._track(fix)
@@ -775,14 +773,14 @@ class DriveRecorder:
                 row = record.to_json()
                 key = entry.key(row)
                 if self.survey is not None:
-                    self._changes[entry.name].put(key, record)
+                    self._changes[entry.name].put(key, deepcopy(record))
                 self._snapshots[entry.name].put(key, row)
                 self._dirty = True
 
     def on_mesh_packet(self, p: MeshPacket):
         with self._lock:
             if not self._stop.is_set() and self._room(streams.MESH_PACKETS.name):
-                self._pending[streams.MESH_PACKETS.name].append(p)
+                self._pending[streams.MESH_PACKETS.name].append(deepcopy(p))
 
     def on_alert(self, alert: Alert):
         self._queue_alert(alert, update_only=False)
@@ -805,7 +803,7 @@ class DriveRecorder:
             rows = self._pending[streams.ALERTS.name]
             if alert.id not in rows and not self._room(streams.ALERTS.name):
                 return False
-            rows[alert.id] = replace(alert, session_id=self.session.id)
+            rows[alert.id] = replace(deepcopy(alert), session_id=self.session.id)
             self._alert_versions[alert.id] = (alert.count, alert.last_seen)
             if previous is None:
                 self._counts[streams.ALERTS.name] += 1
@@ -1079,14 +1077,25 @@ class DriveRecorder:
         self._closed_rows += sum(
             len(part.rows) + len(part.given) for part in parts if part is not self._part)
         counts["rows"] = self._closed_rows + len(self._part.rows) + len(self._part.given)
+        rows = {entry: pending[entry.name] for entry in _journal_streams() if not entry.selects}
+        tables = {entry: changed for entry, (changed, _) in changes.items()}
+        lost = 0
+        # Left out here, so that the save without a row is the one that counts it.
+        for given in (rows, tables):
+            for entry, records in given.items():
+                given[entry] = [one for one in records if kept_of(entry, one) is not None]
+                lost += len(records) - len(given[entry])
+        if lost:
+            counts["dropped"] += lost
+            with self._lock:
+                self._lose(lost)
         warnings = [w for w in self.warnings() if w.text not in (_WRITE_ERROR, _BATTERY_ERROR)]
         if self._battery_due:
             warnings.append(DriveWarning("source", _BATTERY, time.time(), False, False))
         return Batch(
             self.session.id, uuid4().hex, taken_at,
             parts=[one for one in writes if one.closes or one.rows or one.kept or one.gone],
-            rows={entry: pending[entry.name] for entry in _journal_streams() if not entry.selects},
-            tables={entry: rows for entry, (rows, _) in changes.items()},
+            rows=rows, tables=tables,
             dropped={entry: gone for entry, (_, gone) in changes.items()},
             state=state, stopped_at=None if state == "running" else time.time(),
             counts=counts, warnings=warnings,
@@ -1101,27 +1110,18 @@ class DriveRecorder:
             # The same batch goes again at every tick, and would say this each time.
             if self._fault != batch.token:
                 self._fault = batch.token
-                logging.getLogger(__name__).exception(
-                    "Drive %s: the database refused a save.", batch.session)
+                logging.getLogger(__name__).exception("Drive %s: the database refused a save.", batch.session)
             raise OSError("The database refused a save.") from exc
 
     def _send(self):
         batch = self._batch
         flushed = self._write(batch)
-        running = batch.state == "running"
-        self._saved(flushed.session, batch.counts["rows"], len(self._part.given) if running else 0)
-        if not flushed.lost:
-            return
-        with self._lock:
-            self._dirty = True
-            self._lose(flushed.lost)
-            counts = self._totals()
-        if not running:
-            # No later save would bring the count into the stored drive.
-            flushed = self._write(Batch(batch.session, uuid4().hex, counts=counts,
-                                        warnings=self.warnings()))
+        active = len(self._part.given) if batch.state == "running" else 0
+        self._saved(flushed.session, batch.counts["rows"], active)
+        if flushed.lost:
             with self._lock:
-                self.session = flushed.session
+                self._dirty = True
+                self._lose(flushed.lost)
 
     def _heard(self) -> bool:
         # Position sampling can run before any input has agreed to start.
