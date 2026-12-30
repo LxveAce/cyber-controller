@@ -55,14 +55,15 @@
     let state = initial;
     let firmwares = [];
     let draft = blank();
-    // What the file holds, or null while that is not known.
-    let saved = text(draft);
-    // The saved macro the draft came from, or null for one that was never saved.
+    // The saved macro the draft came from, or null for one that was never saved. While the
+    // stored copy of the save that made its revision is still to be read, `sent` is what the
+    // draft said when that save went; otherwise it is null.
     let origin = null;
-    let sending = false;
-    // A save whose stored copy is being read back: its entry and revision, its draft and what
-    // that said.
-    let settling = null;
+    // What the file at that revision says, or for a draft never saved what it said when it came
+    // here. null while that is not known.
+    let file = text(draft);
+    // The draft a save is out for. One save at a time.
+    let out = null;
 
     function add(parent, tag, text = "", className = "") {
       const node = parent.appendChild(doc.createElement(tag));
@@ -126,7 +127,8 @@
     const status = add(page, "p", "", "mc-status");
     status.setAttribute("role", "status");
 
-    const dirty = () => text(draft) !== saved;
+    // While a save is out nothing typed is known to match the file, whatever it said before.
+    const dirty = () => out === draft || file === null || text(draft) !== file;
 
     function say(words, wrong = false) {
       status.textContent = words;
@@ -136,7 +138,7 @@
     function enable() {
       const reasons = Object.keys(buttons).map(id => {
         const reason = state.registry.reason(id, state);
-        buttons[id].disabled = sending || !!reason;
+        buttons[id].disabled = !!out || !!reason;
         buttons[id].title = reason || "";
         return reason;
       });
@@ -246,11 +248,11 @@
         drop.focus();
         return;
       }
-      const {entry = null, revision = null, notes: words = [], ...macro} = next || blank();
+      const {entry = null, revision = null, notes: words = [], reading, ...macro} = next || blank();
       draft = structuredClone(macro);
-      origin = entry && {entry, revision, name: draft.name};
+      origin = entry && {entry, revision, name: draft.name, sent: null};
       // What came from a file or a recording is lost if it is left, so it counts as unsaved.
-      saved = next && !entry ? null : text(draft);
+      file = next && !entry ? null : text(draft);
       notes.replaceChildren();
       for (const note of words) add(notes, "p", note, "ws-warning");
       say("");
@@ -259,20 +261,27 @@
       else inputs.name.focus();
     }
 
-    // Saving can change a macro: the app takes a password out of a step. The editor must hold what
-    // was stored, or it shows the password as if it were in the file.
-    function settle({from, before}, {entry, revision, notes: words, ...stored}) {
-      if (draft !== from) return;
-      saved = text(stored);
-      // What was typed since the save was sent stays, and counts as unsaved.
-      if (text(draft) !== before || before === saved) return tell();
-      const changed = text({...draft, steps: stored.steps}) !== before;
-      draft = structuredClone(stored);
-      draw();
-      if (changed) {
-        add(notes, "p", "The app took a password out of the steps. It asks for it when the macro " +
-          "is played.", "ws-warning");
+    // The stored copy of a save, read back. It speaks for one revision: after another save, or
+    // with another macro in the editor, it says nothing about the file now.
+    function stored({entry, revision, notes: words, reading, ...macro}) {
+      if (!origin || origin.sent === null) return;
+      if (origin.entry !== entry || origin.revision !== revision) return;
+      const {sent} = origin;
+      origin.sent = null;
+      file = text(macro);
+      // Saving can change a macro: the app takes a password out of a step. An editor that still
+      // holds what it sent shows what was stored, in the same draft, so a save that is out for
+      // it finds it again.
+      if (text(draft) === sent && sent !== file) {
+        const changed = text({...draft, steps: macro.steps}) !== sent;
+        Object.assign(draft, structuredClone(macro));
+        draw();
+        if (changed) {
+          add(notes, "p", "The app took a password out of the steps. It asks for it when the macro " +
+            "is played.", "ws-warning");
+        }
       }
+      tell();
     }
 
     async function save(id) {
@@ -290,31 +299,31 @@
         say("This macro was not saved before. Press Save as new.", true);
         return;
       }
-      const from = draft;
-      const before = text(draft);
-      const known = saved;
-      // From here the file may change, so nothing typed is known to match it. Only a refusal, or
-      // the stored copy read back, says what it holds.
-      saved = null;
-      sending = true;
+      const sent = text(draft);
+      out = draft;
       enable();
+      tell();
       say("");
       const outcome = await state.attempt(id, id === "macros.save"
         ? {entry: origin.entry, revision: origin.revision, macro} : {macro});
-      sending = false;
+      // The editor may hold another draft by now. That one has nothing to do with this reply.
+      const mine = draft === out;
+      out = null;
       if (signal.aborted) return;
       enable();
-      // The editor may hold another draft by now. That one has nothing to do with this reply.
-      const mine = draft === from;
       if (outcome?.state === "refused") {
-        if (mine) {
-          saved = known;
-          tell();
-        }
+        // Nothing was written, so the file says what it said.
+        if (mine) tell();
         say((mine ? "Not saved. " : "“" + macro.name + "” was not saved. ") + (outcome.reason || ""), true);
         return;
       }
       if (outcome?.state !== "done") {
+        // The file may have changed, and a copy read before this save no longer speaks for it.
+        if (mine) {
+          file = null;
+          if (origin) origin.sent = null;
+          tell();
+        }
         say("It is not known whether “" + macro.name + "” was saved. Look for it in the list " +
           "before you save again.", true);
       } else {
@@ -325,10 +334,10 @@
         registryRevision: state.registry.revision}});
       if (outcome?.state !== "done" || !mine) return;
       const {entry, revision, open} = outcome.result;
-      origin = {entry, revision, name: macro.name};
+      origin = {entry, revision, name: macro.name, sent};
+      file = null;
       notes.replaceChildren();
       tell();
-      settling = {entry, revision, from, before};
       doc.dispatchEvent(new doc.defaultView.CustomEvent("macroReopen", {detail: open}));
     }
 
@@ -340,18 +349,10 @@
     }
     doc.addEventListener("macroDraft", event => {
       event.preventDefault();
-      const next = event.detail;
-      const from = settling;
-      settling = null;
-      if (from && from.entry === next.entry && from.revision === next.revision) settle(from, next);
-      else take(next);
+      // The reply says which it is: a save's stored copy, or a macro someone asked to open.
+      if (event.detail.reading) stored(event.detail);
+      else take(event.detail);
     }, {signal});
-    // The shell says these on its own element, and they do not bubble.
-    for (const name of ["workspaceCommandRefused", "workspaceCommandUnknown"]) {
-      doc.addEventListener(name, event => {
-        if (event.detail === "macros.open") settling = null;
-      }, {capture: true, signal});
-    }
     doc.addEventListener("macroFirmwares", event => {
       firmwares = event.detail;
       drawFirmwares();

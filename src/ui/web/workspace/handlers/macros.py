@@ -97,6 +97,9 @@ class Ask:
 @dataclass(frozen=True)
 class OneMacro:
     entry: EntryKey
+    # The revision a save made, set by that save's own offer. The reply is then the save's stored
+    # copy, for the editor to compare with what it holds, and not a macro someone asked to open.
+    saved: Annotated[Key | None, re.compile(r"[0-9a-f]{64}"), Shown(hidden=True)] = None
 
 
 @dataclass(frozen=True)
@@ -171,6 +174,7 @@ class Loaded:
     device_protocol: Annotated[str, Named("device_protocol")]
     steps: list[SavedStep]
     notes: list[str]
+    reading: bool = False
 
 
 @dataclass(frozen=True)
@@ -244,14 +248,15 @@ def _count(number: int, what: str) -> str:
 
 
 def _loaded(macro: dict, notes: list[str], entry: str | None = None,
-            revision: str | None = None) -> Opened:
+            revision: str | None = None, reading: bool = False) -> Opened:
     return Opened(Loaded(entry, revision, macro["name"], macro["description"],
                          macro["device_protocol"], [SavedStep(**step) for step in macro["steps"]],
-                         notes))
+                         notes, reading))
 
 
 def _kept(entry: dict) -> Stored:
-    return Stored(entry["id"], entry["revision"], open_macro.offer(entry=entry["id"]))
+    return Stored(entry["id"], entry["revision"],
+                  open_macro.offer(entry=entry["id"], saved=entry["revision"]))
 
 
 def _writes(call, request):
@@ -327,7 +332,7 @@ def open_macro(call, request: OneMacro) -> Opened:
     data = _macro(request.entry)
     entry = data["entry"]
     notes = [entry["warning"]] if "warning" in entry else []
-    return _loaded(data["macro"], notes, entry["id"], entry["revision"])
+    return _loaded(data["macro"], notes, entry["id"], entry["revision"], request.saved is not None)
 
 
 def _delete_review(call, request):

@@ -323,3 +323,128 @@ test("a value put back while its save is out still counts as unsaved", async t =
   await asks();
   assert.deepEqual(view.errors, []);
 });
+
+// AP scan is saved as "One", and the reply with that save's stored copy is still on its way.
+async function saved(t) {
+  const view = await open(t, {server: "tests.workspace.macros_shell", path: "/work/operate/macros", hasTouch: true});
+  const {page} = view;
+  const editor = page.getByRole("region", {name: "Editor", exact: true});
+  const dialog = page.locator("dialog[open]");
+  const press = name => editor.getByRole("button", {name, exact: true}).tap();
+  const answer = name => dialog.getByRole("button", {name, exact: true}).tap();
+  const ask = editor.getByRole("group", {name: "Unsaved changes"});
+  const description = editor.getByLabel("Description");
+  const opened = editor.getByText(/^Opened: /);
+  const status = words => editor.getByRole("status").filter({hasText: words}).waitFor();
+  const disk = async () => (await view.tell({})).ap_scan.description;
+  await page.getByRole("row", {name: /AP scan/}).getByRole("button", {name: "Open", exact: true}).tap();
+  await editor.getByText("Opened: AP scan", {exact: true}).waitFor();
+  await description.fill("One");
+  const copy = view.hold(event => event.id === "macros.open" && event.status === 200);
+  await press("Save");
+  await answer("Confirm");
+  await copy.arrived;
+  await status("“AP scan” is saved.");
+
+  // Ends once the editor has dealt with the copy, whatever it made of it.
+  async function lands() {
+    await page.evaluate(() => {
+      window.landed = new Promise(done => document.addEventListener("macroDraft",
+        event => done(event.detail.description), {once: true}));
+    });
+    copy.release();
+    assert.equal(await page.evaluate(() => window.landed), "One");
+  }
+  async function asks() {
+    await press("New macro");
+    assert.ok(await ask.isVisible(), "New macro dropped an edit without a question");
+    assert.equal(await description.inputValue(), "One");
+  }
+  return {view, page, editor, dialog, press, answer, ask, description, opened, status, disk, lands, asks};
+}
+
+const UNSAVED = "Opened: AP scan · Unsaved changes";
+
+for (const [when, done] of [["is on its way", false], ["is done and its copy is not read", true]]) {
+  test("an older save's copy does not speak for a later save that " + when, async t => {
+    const at = await saved(t);
+    await at.description.fill("Two");
+    await at.press("Save");
+    await at.dialog.waitFor();
+    await at.lands();
+    const reply = at.view.hold(event => event.id === "macros.save" && event.status === 200);
+    await at.answer("Confirm");
+    await reply.arrived;
+    await at.description.fill("One");
+    if (done) {
+      await at.page.route("**/api/work/invoke", route =>
+        route.request().postDataJSON().id === "macros.open" ? route.abort() : route.fallback());
+      const unread = at.page.waitForEvent("requestfailed", request =>
+        request.postDataJSON()?.id === "macros.open");
+      reply.release();
+      await unread;
+      await at.status("“AP scan” is saved.");
+    }
+    assert.equal(await at.disk(), "Two");
+    assert.equal(await at.opened.textContent(), UNSAVED);
+    await at.asks();
+    reply.release();
+    assert.deepEqual(at.view.errors, []);
+  });
+}
+
+test("an older save's copy does not speak for a later save that may have been made", async t => {
+  const at = await saved(t);
+  await at.description.fill("Two");
+  await at.press("Save");
+  await at.dialog.waitFor();
+  await at.page.route("**/api/work/invoke", route => route.abort(), {times: 1});
+  await at.answer("Confirm");
+  await at.status("It is not known whether");
+  await at.description.fill("One");
+  await at.lands();
+  assert.equal(await at.opened.textContent(), UNSAVED);
+  await at.asks();
+  assert.deepEqual(at.view.errors, []);
+});
+
+test("a later save that is cancelled leaves the older save's copy the saved one", async t => {
+  const at = await saved(t);
+  await at.description.fill("Two");
+  await at.press("Save");
+  await at.dialog.waitFor();
+  await at.lands();
+  await at.answer("Cancel");
+  await at.status("Not saved.");
+  assert.equal(await at.opened.textContent(), UNSAVED);
+  await at.description.fill("One");
+  assert.equal(await at.opened.textContent(), "Opened: AP scan");
+  assert.equal(await at.disk(), "One");
+  assert.deepEqual(at.view.errors, []);
+});
+
+test("a save's copy that comes after New macro leaves the new draft alone", async t => {
+  const at = await saved(t);
+  await at.press("New macro");
+  await at.press("Discard changes");
+  await at.editor.getByText("Not saved yet", {exact: true}).waitFor();
+  await at.lands();
+  assert.equal(await at.editor.getByLabel("Name").inputValue(), "");
+  assert.equal(await at.ask.isVisible(), false);
+  await at.editor.getByText("Not saved yet", {exact: true}).waitFor();
+  assert.deepEqual(at.view.errors, []);
+});
+
+test("a copy of another revision says nothing about this one", async t => {
+  const at = await saved(t);
+  await at.page.evaluate(() => document.dispatchEvent(new CustomEvent("macroDraft", {cancelable: true,
+    detail: {entry: "plain:ap_scan", revision: "0".repeat(64), name: "AP scan", description: "Zero",
+      device_protocol: "marauder", steps: [{command: "scanap", delay_ms: 0, expected_response: ""}],
+      notes: [], reading: true}})));
+  assert.equal(await at.description.inputValue(), "One");
+  assert.equal(await at.opened.textContent(), UNSAVED);
+  assert.equal(await at.ask.isVisible(), false);
+  await at.lands();
+  assert.equal(await at.opened.textContent(), "Opened: AP scan");
+  assert.deepEqual(at.view.errors, []);
+});

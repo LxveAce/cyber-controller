@@ -161,6 +161,23 @@ def test_open_save_save_as_new_and_delete_keep_the_files_in_step(page):
     assert saves(page) == ["macro_saved"] * 3 + ["macro_deleted"]
 
 
+def test_only_the_read_a_save_offers_is_marked_as_its_stored_copy(page):
+    page.put(draft(), "ap_scan")
+    offer = page.rows()["plain:ap_scan"]["open"]
+    opened = page.send(offer).result["macro"]
+    assert offer["fixed"] == {"entry": "plain:ap_scan"} and opened["reading"] is False
+    saved = page.send("macros.save", entry=opened["entry"], revision=opened["revision"],
+                      macro=draft(commands=("scanap",)))
+    copied = page.send("macros.copy", macro=draft("Second"))
+    for reply in (saved, copied):
+        offer, revision = reply.result["open"], reply.result["revision"]
+        assert offer["fixed"] == {"entry": reply.result["entry"], "saved": revision}
+        stored = page.send(offer).result["macro"]
+        assert (stored["reading"], stored["revision"]) == (True, revision)
+    picked = page.pick(json.dumps(draft("Shared")).encode())
+    assert page.send("macros.import", file=picked.json["key"]).result["macro"]["reading"] is False
+
+
 def test_an_empty_field_of_the_form_is_saved_as_empty_text(page):
     body = draft()
     body["description"] = None
