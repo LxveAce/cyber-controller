@@ -569,6 +569,23 @@ def test_a_tool_that_finds_its_board_is_held_by_its_name(bench):
     assert bench.log[0][1] == "hackrf_spiflash (no port)"
 
 
+def test_a_board_that_has_to_be_read_needs_a_port(bench):
+    bench.write = tool("send", File("app"))
+
+    refused(bench, bench.run(target=FoundByTool()), "Choose a serial port", "no port")
+
+    assert not bench.did("read board", "fetch")
+
+
+def test_a_copy_that_was_kept_is_told_with_its_day(bench):
+    assert bench.run().kept_copy == ""
+    bench.github.files.clear()
+
+    result = bench.run(network=False)
+
+    assert result.outcome == Written(False) and result.kept_copy
+
+
 def test_what_a_tool_left_on_the_port_stops_the_write(bench):
     bench.engine.left = "A tool has not gone yet."
 
@@ -764,6 +781,37 @@ def test_the_boards_own_table_fills_the_place_of_the_app(bench):
     bench.log.clear()
     bench.reads = ()
     refused(bench, bench.run(), "has not told the app place", "not read")
+    assert not bench.did("mark")
+
+
+@pytest.mark.parametrize("change", ["another file", "a path"])
+def test_a_plan_made_again_from_the_table_keeps_the_checked_files(bench, tmp_path, change):
+    table = binary_partition_table(8 * MIB)
+    path = tmp_path / "other.bin"
+    path.write_bytes(BODY)
+
+    def write(asked):
+        if not asked.board.place:
+            return tool(*WRITE)
+        if change == "a path":
+            return tool("send", str(path), File("app"))
+        bench.files = (FileRef("app", Expect("raw"), "other.bin", URL),)
+        return tool(*WRITE)
+
+    bench.files = (FileRef("app", Expect("raw"), "app.bin", URL),)
+    bench.write, bench.reads = write, (READ_TABLE,)
+    bench.does = lambda argv: (
+        Path(argv[-1]).write_bytes(table) and 0 if argv[1] == "table" else 0)
+    plan = bench.plan
+
+    def planned(asked):
+        made = plan(asked)
+        return replace(made, files=bench.files)
+
+    bench.plan = planned
+
+    refused(bench, bench.run(), "not what was reviewed", "another plan")
+
     assert not bench.did("mark")
 
 

@@ -107,6 +107,8 @@ if TYPE_CHECKING:
     from src.core.flash_engine import FlashEngine
 
 log = logging.getLogger(__name__)
+# A path names the account, and the log can be exported.
+log.addFilter(toolrun._short_paths)
 
 JobKind = Literal["flash", "backup", "restore", "erase", "flash-file"]
 
@@ -500,7 +502,9 @@ def _steps(held: Held, request: Request, how: How, registry: Registry, engine: F
     ``Result``, which stay where a later step raises."""
     kind = _JOB_KINDS[type(request.job)]
     record, board = backends()[how.with_], None
-    if record.reads_board and isinstance(request.target, OnPort):
+    if record.reads_board:
+        if not isinstance(request.target, OnPort):
+            return _refused(kind, "Choose a serial port for this job.", "no port")
         board = held.read_board(tell)
         known_so_far.update(chip=board.chip, not_read=board.why)
         if tool_process.stop_asked():
@@ -706,7 +710,12 @@ def _read_first(held: Held, request: Request, plan: Plan, known: Known,
         return plan
     size = known.board.flash_mb
     place = firmware_file.app_place(table, size * _MIB if size else None)
-    return resolve(request, replace(known, board=replace(known.board, place=place)))
+    again = resolve(request, replace(known, board=replace(known.board, place=place)))
+    # A file that was checked for the first plan proves nothing of another one of its role.
+    if isinstance(again, Plan) and (
+            any(ref not in plan.files for ref in again.files) or _names_a_path(again)):
+        return _refused(kind, _NOT_THE_PLAN, "another plan")
+    return again
 
 
 def _not_read_well(kind: JobKind, end: ToolEnd, record: Backend) -> Refused | None:
