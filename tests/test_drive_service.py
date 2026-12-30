@@ -94,6 +94,27 @@ def test_preflight_refuses_before_creating_a_session(field):
     assert not field.ingestor.feed.handlers() and not field.service("drive_store").list()
 
 
+def test_a_drive_stops_while_a_review_reads_the_settings(field):
+    record = field.drive.start({"sources": ["boards"]}).id
+    read, reading, let_go = field.load_settings, Event(), Event()
+
+    def held():
+        reading.set()
+        assert let_go.wait(30)
+        return read()
+
+    field.load_settings = held
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        review = pool.submit(field.drive.review, {"sources": ["boards"]})
+        try:
+            assert reading.wait(10)
+            stopped = pool.submit(field.drive.stop, record, keep=True).result(timeout=10)
+            assert stopped.state == "stopped" and not field.drive.running()
+        finally:
+            let_go.set()
+    assert review.result()["current"] is None
+
+
 def test_start_once_and_stop_in_reverse_order(field):
     drive = field.drive
     session = drive.start({"sources": ["hostradio", "aircraft"], "aircraft": {"source": "auto"}})

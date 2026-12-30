@@ -481,23 +481,23 @@ class DriveService:
                     sources=sources, selected=selected, disk_free_bytes=free, preferences=prefs)
 
     def review(self, draft) -> dict:
-        with self._lock:
-            check = self.preflight({**draft, **draft.get("drive", {})})
-            names = check["selected"]
-            prefs = check["preferences"]
-            if not prefs:
-                raise ValueError("Invalid recording preferences.")
-            requested = _choices(names, prefs["drive"], prefs, active=False)
-            for spec in drive_sources.reviewed():
-                requested[spec.name].update(draft.get(spec.name, {}))
-            return {
-                "ok": check["ok"],
-                "issues": check["issues"],
-                "current": deepcopy(self._active.choices) if self._active else None,
-                "requested": requested,
-                "sources": check["sources"],
-                "usable": [name for name in names if check["sources"][name]["ok"]],
-            }
+        check = self.preflight({**draft, **draft.get("drive", {})})
+        names = check["selected"]
+        prefs = check["preferences"]
+        if not prefs:
+            raise ValueError("Invalid recording preferences.")
+        requested = _choices(names, prefs["drive"], prefs, active=False)
+        for spec in drive_sources.reviewed():
+            requested[spec.name].update(draft.get(spec.name, {}))
+        active = self._active
+        return {
+            "ok": check["ok"],
+            "issues": check["issues"],
+            "current": deepcopy(active.choices) if active else None,
+            "requested": requested,
+            "sources": check["sources"],
+            "usable": [name for name in names if check["sources"][name]["ok"]],
+        }
 
     def start(self, request) -> DriveSession:
         with self._lock:
