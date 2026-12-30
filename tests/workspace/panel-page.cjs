@@ -21,7 +21,7 @@ async function open(t, {server = "tests.workspace.panel_shell",
   const {chromium} = require("playwright-core");
   const browser = await chromium.launch({channel: "chrome", headless: true,
     args: ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND"]});
-  const child = spawn("py", ["-3.12", "-m", server,
+  const child = spawn("py", ["-3.12", "-X", "utf8", "-m", server,
     ...(second ? ["--second"] : [])], {
     windowsHide: true, stdio: ["pipe", "pipe", "inherit"]
   });

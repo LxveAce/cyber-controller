@@ -234,6 +234,6 @@ test("test messages and page requests receive their own answers", async t => {
   const view = await open(t, {server: "tests.workspace.second_panel"});
   const [one, result, two] = await Promise.all([view.tell(1),
     view.page.evaluate(async () => (await workspace.attempt("second.levels", {})).state),
-    view.tell({nested: 2})]);
-  assert.deepEqual([one, result, two], [1, "done", {nested: 2}]);
+    view.tell({nested: "café"})]);
+  assert.deepEqual([one, result, two], [1, "done", {nested: "café"}]);
 });
