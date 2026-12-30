@@ -11,6 +11,7 @@ import pytest
 from flask import Flask
 
 from src.core import flash_badges, flash_core, profile_loader, safety
+from src.core.stop_order import StopOrder
 from src.integrations.quartermaster import firmware
 from src.protocols import PROTOCOLS
 from src.ui.web import scanners_api
@@ -333,7 +334,8 @@ def test_missing_update_file_prevents_handoff(folder, board, monkeypatch):
 def test_folder_route_checks_both_manifests_and_does_not_trust_a_posted_layout(folder):
     app = Flask(__name__)
     ctx = SimpleNamespace(requires_auth=lambda f: f, requires_csrf=lambda f: f,
-                          service=lambda name: None, local_only=True, behind_proxy=False)
+                          service=lambda name: None, admit=StopOrder().admit,
+                          local_only=True, behind_proxy=False)
     scanners_api.register(app, ctx)
     client = app.test_client()
     route = "/api/scanners/firmware/folder"

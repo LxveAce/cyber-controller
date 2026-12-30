@@ -8,6 +8,7 @@ from flask import Flask
 from src.core import local_paths, tool_process
 from src.core.hostradio import deepscan
 from src.core.sdr import programs
+from src.core.stop_order import StopOrder
 from src.ui.web import qm_import_api, scanners_api
 from tests.receiver_binary import binary
 
@@ -23,7 +24,8 @@ def workspace(monkeypatch):
     services = {"drive_store": object()}
     ctx = SimpleNamespace(requires_auth=lambda f: f, requires_csrf=lambda f: f,
                           requires_csrf_header=lambda f: f, local_only=True,
-                          behind_proxy=False, service=Mock(side_effect=services.get))
+                          behind_proxy=False, admit=StopOrder().admit,
+                          service=Mock(side_effect=services.get))
     scanners_api.register(app, ctx)
     qm_import_api.register(app, ctx)
     ctx.service.reset_mock()

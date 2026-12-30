@@ -5,6 +5,7 @@ from flask import Flask
 
 from src.core.field.hub import FieldHub
 from src.core.qmnode import feed, registry, wire
+from src.core.stop_order import StopOrder
 from src.ui.web import scanners_api
 from src.ui.web.workspace.kit.routes import discover
 
@@ -41,7 +42,7 @@ def desk(monkeypatch):
     app = Flask(__name__)
     links = SimpleNamespace(links=list, candidates=list, on_record=lambda callback: None)
     ctx = SimpleNamespace(requires_auth=lambda f: f, requires_csrf=lambda f: f,
-                          loaded_service=lambda key: None,
+                          loaded_service=lambda key: None, admit=StopOrder().admit,
                           service={"node_registry": nodes, "qm_links": links}.get)
     monkeypatch.setattr(scanners_api.firmware, "offered", lambda: {"version": "1.3.0"})
     scanners_api.register(app, ctx)
