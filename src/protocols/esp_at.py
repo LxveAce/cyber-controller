@@ -29,7 +29,29 @@ Example serial exchange:
 
 from __future__ import annotations
 
-from src.protocols.base import BaseProtocol, CommandInfo, ParsedEvent
+from typing import Annotated
+
+from src.protocols.base import BaseProtocol, CommandInfo
+from src.protocols.events import Event, Length, LineKind, TextLine, record
+
+_Text = Annotated[str, Length(0, 65536)]
+
+
+@record
+class AtStatus(Event):
+    OLD = "status"
+    OLD_KEYS = {"ok": "ok", "ready": "ready", "message": "message"}
+    ok: bool
+    ready: bool | None = None
+    message: _Text | None = None
+
+
+@record
+class AtResponse(Event):
+    OLD = "info"
+    OLD_KEYS = {"response": "response", "value": "value"}
+    response: _Text
+    value: _Text | None
 
 
 class EspAtProtocol(BaseProtocol):
@@ -46,33 +68,22 @@ class EspAtProtocol(BaseProtocol):
     def protocol_name(self) -> str:
         return "esp_at"
 
-    def parse_line(self, line: str) -> ParsedEvent | None:
-        line = line.strip()
-        if not line:
+    def parse_line(self, line: str) -> Event | None:
+        text = line.strip()
+        if not text:
             return None
-
-        # Boot-complete banner: ESP-AT prints a bare "ready" once the AT interface is up.
-        if line == "ready":
-            return ParsedEvent(event_type="status", data={"ok": True, "ready": True}, raw=line)
-
-        # Terminal SUCCESS status.
-        if line == "OK":
-            return ParsedEvent(event_type="status", data={"ok": True}, raw=line)
-
-        # Terminal FAILURE status: "ERROR" or the "busy p..." still-processing reply.
-        if line == "ERROR" or line.lower().startswith("busy"):
-            return ParsedEvent(event_type="status", data={"ok": False, "message": line}, raw=line)
-
-        # Structured "+<CMD>:<payload>" response lines (e.g. +CWLAP, +CIFSR, +CWMODE, +GMR fields).
-        if line.startswith("+"):
-            head, sep, rest = line[1:].partition(":")
-            data: dict[str, object] = {"response": head.strip()}
-            if sep:
-                data["value"] = rest.strip()
-            return ParsedEvent(event_type="info", data=data, raw=line)
-
-        # Command echo + any other non-empty line → plain info (never a fabricated event).
-        return ParsedEvent(event_type="info", data={"message": line}, raw=line)
+        if text == "ready":
+            return AtStatus.of("esp_at", ok=True, ready=True)
+        if text == "OK":
+            return AtStatus.of("esp_at", ok=True)
+        if text == "ERROR" or text.lower().startswith("busy"):
+            return AtStatus.of("esp_at", ok=False, message=text)
+        if text.startswith("+"):
+            head, sep, rest = text[1:].partition(":")
+            return AtResponse.of("esp_at", response=head.strip(),
+                                 value=rest.strip() if sep else None)
+        return TextLine.of("esp_at", kind=LineKind.INFO,
+                           text=str(line) if len(line) > 65536 else text)
 
     def get_commands(self) -> list[CommandInfo]:
         """ESP-AT command set, verified against Espressif's AT command reference.

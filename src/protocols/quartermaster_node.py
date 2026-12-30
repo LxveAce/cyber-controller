@@ -3,10 +3,9 @@ devices it hears as checksummed lines, alone on a serial port or as the hub of o
 
 The line grammar is :mod:`src.core.qmnode.wire`. This parser hands each marked line on as one
 event. A network or a device heard is ``ap_found`` or ``ble_found``, so it reaches the Hunt tables
-like any other board's. Every other record is ``qm_record``. A marked line whose checksum is wrong
-or whose fields cannot be used is ``qm_damaged``. Each event carries the line's
-:class:`~src.core.qmnode.wire.Frame` under ``frame``, and all but ``qm_damaged`` the decoded record
-under ``qm``, still inside its ``Relayed`` wrapper when a hub passed it on.
+like any other board's. Every other report is ``qm_record``. A marked line whose checksum is wrong
+or whose fields cannot be used is ``qm_damaged``. The link reads the original line separately
+to count each board's reports, including sightings that could not be displayed.
 
 A command is ``#NAME,argument,...``. The board takes it with or without the ``*HH`` checksum;
 :func:`command_line` writes it with one.
@@ -14,9 +13,13 @@ A command is ``#NAME,argument,...``. The board takes it with or without the ``*H
 
 from __future__ import annotations
 
+from enum import Enum
+from typing import Annotated
+
 from src.core.hearing import Hears
 from src.core.qmnode import wire
-from src.protocols.base import BaseProtocol, CommandInfo, ParsedEvent
+from src.protocols.base import BaseProtocol, CommandInfo
+from src.protocols.events import ApSeen, BleSeen, Event, Length, Mac, channel_of, record
 
 NAME = "quartermaster-node"
 
@@ -72,23 +75,51 @@ def is_hello(line: str) -> bool:
     return isinstance(record_of(line), wire.Hello)
 
 
-def _network(seen: wire.WifiSeen) -> dict:
-    return {
-        "bssid": seen.bssid,
-        "ssid": "" if seen.hidden else seen.ssid,
-        "rssi": seen.rssi,
-        "channel": seen.channel,
-        "encryption": _AUTH_NAMES[seen.auth] if seen.auth < len(_AUTH_NAMES) else "",
-    }
+class NodeLine(Enum):
+    HELLO = "H"
+    NETWORK = "W"
+    DEVICE = "B"
+    STATUS = "S"
+    ACK = "A"
+    NOTE = "L"
+    CLUSTER = "C"
+    MEMBER = "N"
+    CANDIDATE = "J"
 
 
-def _device(seen: wire.BleSeen) -> dict:
-    return {
-        "mac": seen.address,
-        "name": seen.name,
-        "rssi": None if seen.rssi == _NO_RSSI else seen.rssi,
-        "type": _ADDRESS_TYPES[seen.address_type],
-    }
+_Origin = Annotated[str, Length(12, 12)] | None
+
+
+@record
+class NodeSaid(Event):
+    OLD = "qm_record"
+    OLD_KEYS = {}
+    what: NodeLine
+    origin: _Origin
+
+
+@record
+class NodeDamaged(Event):
+    OLD = "qm_damaged"
+    OLD_KEYS = {}
+    origin: _Origin
+
+
+def _network(seen: wire.WifiSeen) -> ApSeen | None:
+    return ApSeen.of(
+        "quartermaster_node", address=Mac.of(seen.bssid), name="" if seen.hidden else seen.ssid,
+        rssi=seen.rssi, channel=channel_of(seen.channel), band="", run=None, number=None,
+        auth=_AUTH_NAMES[seen.auth] if seen.auth < len(_AUTH_NAMES) else "",
+    )
+
+
+def _device(seen: wire.BleSeen) -> BleSeen | None:
+    return BleSeen.of(
+        "quartermaster_node", address=Mac.of(seen.address), name=seen.name, name_hex=None,
+        address_type=_ADDRESS_TYPES[seen.address_type],
+        rssi=None if seen.rssi == _NO_RSSI else seen.rssi,
+        label="", company=None, appearance=None, seen_as="",
+    )
 
 
 class QuartermasterNodeProtocol(BaseProtocol):
@@ -103,21 +134,25 @@ class QuartermasterNodeProtocol(BaseProtocol):
     def protocol_name(self) -> str:
         return NAME
 
-    def parse_line(self, line: str) -> ParsedEvent | None:
+    def parse_line(self, line: str) -> Event | None:
         frame = wire.parse(line)
         if frame is None:
             return None
         try:
-            record = wire.decode(frame)
+            report = wire.decode(frame)
         except ValueError:
-            return ParsedEvent("qm_damaged", {"frame": frame}, line)
-        carried = {"qm": record, "frame": frame}
-        seen = record.record if isinstance(record, wire.Relayed) else record
+            return NodeDamaged.of("quartermaster_node", origin=frame.relay_origin)
+        relayed = isinstance(report, wire.Relayed)
+        seen = report.record if relayed else report
+        sighting = None
         if isinstance(seen, wire.WifiSeen):
-            return ParsedEvent("ap_found", _network(seen) | carried, line)
-        if isinstance(seen, wire.BleSeen):
-            return ParsedEvent("ble_found", _device(seen) | carried, line)
-        return ParsedEvent("qm_record", carried, line)
+            sighting = _network(seen)
+        elif isinstance(seen, wire.BleSeen):
+            sighting = _device(seen)
+        if sighting is not None:
+            return sighting
+        marker = frame.fields[1].removeprefix("@") if relayed else frame.type
+        return NodeSaid.of("quartermaster_node", what=NodeLine(marker), origin=frame.relay_origin)
 
     def get_commands(self) -> list[CommandInfo]:
         return [

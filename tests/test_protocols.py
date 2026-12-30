@@ -97,11 +97,19 @@ _SAMPLES = [
     ids=[s[0] for s in _SAMPLES],
 )
 def test_parse_line_event_type(name: str, line: str, expected_type: str) -> None:
+    from src.protocols.events import ApSeen, LineKind, TextLine
+    from src.protocols.quartermaster_node import NAME
+
     proto = protocols.get_protocol(name)
     event = proto.parse_line(line)
-    assert isinstance(event, ParsedEvent)
+    if name == "meshtastic":
+        assert event == TextLine(kind=LineKind.INFO, text=line)
+    elif name == NAME:
+        assert isinstance(event, ApSeen) and event.name == "Coffee"
+    else:
+        assert isinstance(event, ParsedEvent)
+        assert event.raw == line
     assert event.event_type == expected_type
-    assert event.raw == line
 
 
 def test_parse_line_empty_returns_none() -> None:
@@ -110,6 +118,8 @@ def test_parse_line_empty_returns_none() -> None:
 
 
 def test_generic_parse_line_emits_info() -> None:
+    from src.protocols.events import LineKind, TextLine
+
     event = protocols.get_protocol("raw").parse_line("anything at all")
-    assert isinstance(event, ParsedEvent)
+    assert event == TextLine(kind=LineKind.INFO, text="anything at all")
     assert event.event_type == "info"

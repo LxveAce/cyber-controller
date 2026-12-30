@@ -19,6 +19,7 @@ from src.protocols.drone_mesh import DroneMeshProtocol
 from src.protocols.esp32_div import Esp32DivProtocol
 from src.protocols.esp32_div_serial import Esp32DivSerialProtocol
 from src.protocols.esp_at import EspAtProtocol
+from src.protocols.events import Event, LineKind, TextLine
 from src.protocols.flipper import FlipperProtocol
 from src.protocols.flock_you import FlockYouProtocol
 from src.protocols.ghost_esp import GhostESPProtocol
@@ -43,11 +44,12 @@ class GenericProtocol(BaseProtocol):
     def protocol_name(self) -> str:
         return "generic"
 
-    def parse_line(self, line: str) -> ParsedEvent | None:
-        line = line.strip()
-        if not line:
+    def parse_line(self, line: str) -> Event | None:
+        text = line.strip()
+        if not text:
             return None
-        return ParsedEvent(event_type="info", data={"message": line}, raw=line)
+        return TextLine.of("protocols", kind=LineKind.INFO,
+                           text=str(line) if len(line) > 65536 else text)
 
     def get_commands(self) -> list[CommandInfo]:
         return []

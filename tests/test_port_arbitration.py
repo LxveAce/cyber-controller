@@ -327,10 +327,11 @@ def test_scanner_serial_writer_and_flash_take_turns(bench):
     b = bench
     assert b.links.open_port(PORT, "scanner")["ok"]
     node = "a1b2c3d4e5f6"
-    hello = wire.Hello(1, node, "1.0", "test", 8, 0, "fake", (), "US", 1, "idle")
-    for kind, record in (("A", wire.Ack(1, "HELLO", "ok", "")), ("H", hello)):
-        frame = wire.Frame(kind, (), True, None, None)
-        b.links._on_event(SimpleNamespace(data={"frame": frame, "qm": record}), PORT)
+    from tests.test_qm_link import identity, marked
+
+    for line in (marked("A,1,HELLO,ok,"), identity(node)):
+        assert wire.parse(line).sum_ok
+        b.links._on_event(SimpleNamespace(raw=line), PORT)
     assert b.links.reach(node)["state"] == "ready"
     ticket = b.links.send(node, "HELLO", origin=Origin.PERSON)
     assert ticket.state == "waiting"

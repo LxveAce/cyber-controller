@@ -610,9 +610,8 @@ class QmLinks:
         link.waiting = [ticket for ticket in link.waiting if _owed(ticket)]
 
     def _on_event(self, event: Any, port: str) -> None:
-        data = getattr(event, "data", None)
-        frame = data.get("frame") if isinstance(data, dict) else None
-        if not isinstance(frame, wire.Frame):
+        frame = wire.parse(event.raw)
+        if frame is None:
             return
         at = self._wall()
         with self._lock:
@@ -621,8 +620,9 @@ class QmLinks:
                 return
             # A marked line shows the board is there, damaged or not.
             link.heard, link.last_heard_at = self._clock(), at
-        record = data.get("qm")
-        if record is None:
+        try:
+            record = wire.decode(frame)
+        except ValueError:
             with self._lock:
                 link.damaged += 1
             self._registry.apply(port, frame, at)

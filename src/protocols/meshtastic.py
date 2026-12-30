@@ -9,7 +9,8 @@ from __future__ import annotations
 
 from src.models.action import TargetAction
 from src.models.target import TargetType
-from src.protocols.base import BaseProtocol, CommandInfo, ParsedEvent
+from src.protocols.base import BaseProtocol, CommandInfo
+from src.protocols.events import Event, LineKind, TextLine
 
 
 class MeshtasticProtocol(BaseProtocol):
@@ -24,14 +25,15 @@ class MeshtasticProtocol(BaseProtocol):
     # The protobuf StreamAPI discards plain text writes.
     driver_type = "stream"
 
-    def parse_line(self, line: str) -> ParsedEvent | None:
+    def parse_line(self, line: str) -> Event | None:
         """Report non-empty lines verbatim as info. Blank lines return None. Only the
         protobuf stream can establish nodes, positions and messages.
         """
-        line = line.strip()
-        if not line:
+        text = line.strip()
+        if not text:
             return None
-        return ParsedEvent(event_type="info", data={"message": line}, raw=line)
+        return TextLine.of("meshtastic", kind=LineKind.INFO,
+                           text=str(line) if len(line) > 65536 else text)
 
     def get_commands(self) -> list[CommandInfo]:
         """Return an empty list so the UI offers no text commands the firmware would

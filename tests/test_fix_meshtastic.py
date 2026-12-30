@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from src.models.target import TargetType
 from src.protocols import get_protocol, meshtastic
-from src.protocols.base import ParsedEvent
+from src.protocols.events import LineKind, TextLine
 from src.protocols.meshtastic import MeshtasticProtocol
 
 
@@ -44,9 +44,7 @@ def test_parse_line_emits_generic_info_only() -> None:
     """
     line = "Node: !a1b2c3d4 | Name: BaseCamp | SNR: 9.5 | Battery: 92%"
     event = MeshtasticProtocol().parse_line(line)
-    assert isinstance(event, ParsedEvent)
-    assert event.event_type == "info"
-    assert event.raw == line
+    assert event == TextLine(kind=LineKind.INFO, text=line)
     # No structured telemetry claims.
     assert set(event.data.keys()) <= {"message"}
     for fabricated in ("snr", "battery", "node_id", "lat", "lon"):

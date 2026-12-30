@@ -116,12 +116,18 @@ class Bench:
     def say(self, port, line):
         """The board on *port* prints *line*: to the port's listeners, and through the node's
         parser once the port is named a node's."""
+        from src.core.observe.bridge import OldView
+        from src.core.observe.feed import Heard, Link
+
         for cb in list(self.connections[port].listeners):
             cb(line)
         event = self.parser.parse_line(line) if self.devices[port].firmware == NAME else None
         if event is not None:
+            heard = Heard(session=1, seq=1, port=port, firmware=NAME, link=Link.WIRED,
+                          at=0.0, wall=0.0)
+            view = OldView(event, heard, line)
             for cb in list(self.observers):
-                cb(event, port)
+                cb(view, port)
 
 
 class Clock:
