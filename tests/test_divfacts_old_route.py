@@ -58,17 +58,22 @@ def row(kind: str, mac: str, name: str = "", rssi: int = 0, channel: int = 0,
                 port=PORT, extra=extra)
 
 
+#: What a record always says of a network and of a Bluetooth device, though the line does not.
+AP_BLANKS = {"name_incomplete": False, "band": ""}
+BLE_BLANKS = {"type": "", "name_incomplete": False, "label": "", "label_incomplete": False,
+              "kind": "", "tracker": False}
+
 STOCK = [
     (f"[WiFi] AP: SSID=Coffee Shop BSSID={AP} CH=6 RSSI=-40 ENC=WPA2", "ap_found",
      {"ssid": "Coffee Shop", "bssid": AP, "channel": 6, "rssi": -40, "encryption": "WPA2",
-      "index": 0}),
+      "run": 1, "index": 0, **AP_BLANKS}),
     (f"SSID: Second | BSSID: {OTHER} | CH: 11 | RSSI: -71", "ap_found",
      {"ssid": "Second", "bssid": OTHER, "channel": 11, "rssi": -71, "encryption": "",
-      "index": 1}),
+      "run": 1, "index": 1, **AP_BLANKS}),
     (f"[WiFi] STA: MAC={STATION} BSSID={AP} RSSI=-50", "client_found",
-     {"mac": STATION, "bssid": AP, "rssi": -50, "index": 0}),
+     {"client_mac": STATION, "ap_mac": AP, "rssi": -50, "run": 1, "index": 0}),
     (f"[BLE] DEV: MAC={BLE} Name=My Watch RSSI=-60", "ble_found",
-     {"mac": BLE, "name": "My Watch", "rssi": -60}),
+     {"mac": BLE, "name": "My Watch", "rssi": -60, **BLE_BLANKS}),
     (f"[PMKID] {AP} deadbeefcafe", "pmkid_captured", {"bssid": AP, "pmkid": "deadbeefcafe"}),
     (f"Handshake captured from {AP}", "handshake_captured", {"bssid": AP}),
     (f"Deauth sent {AP}", "deauth_sent", {"target": AP}),
@@ -89,8 +94,8 @@ STOCK = [
     ("free heap 180000", "info", {"message": "free heap 180000"}),
 ]
 STOCK_ROWS = [
-    row("ap", AP, "Coffee Shop", -40, 6, "WPA2", index=0),
-    row("ap", OTHER, "Second", -71, 11, index=1),
+    row("ap", AP, "Coffee Shop", -40, 6, "WPA2", run=1, index=0),
+    row("ap", OTHER, "Second", -71, 11, run=1, index=1),
     row("client", STATION, rssi=-50, index=0, ap_mac=AP.lower()),
     row("ble", BLE.lower(), "My Watch", -60),
 ]
@@ -100,11 +105,11 @@ SERIAL = [
     (BANNER, "status", {"message": BANNER}),
     (f"AP idx=3 ssid=Cafe bssid={AP} ch=11 rssi=-52 enc=WPA2", "ap_found",
      {"ssid": "Cafe", "bssid": AP, "channel": 11, "rssi": -52, "encryption": "WPA2",
-      "index": 3}),
+      "run": 1, "index": 3, **AP_BLANKS}),
     (f"STA idx=1 mac={STATION} ap={AP} rssi=-60", "client_found",
-     {"mac": STATION, "bssid": AP, "rssi": -60, "index": 1}),
+     {"client_mac": STATION, "ap_mac": AP, "rssi": -60, "run": 1, "index": 1}),
     (f"BLE idx=0 mac={BLE} name=Watch rssi=-44", "ble_found",
-     {"mac": BLE, "name": "Watch", "rssi": -44, "index": 0}),
+     {"mac": BLE, "name": "Watch", "rssi": -44, **BLE_BLANKS}),
     (f"PMKID bssid={AP} pmkid=deadbeefcafe", "pmkid_captured",
      {"bssid": AP, "pmkid": "deadbeefcafe"}),
     (f"EAPOL bssid={AP} sta={STATION} msg=2", "handshake_captured", {"bssid": AP}),
@@ -117,7 +122,7 @@ SERIAL = [
      {"message": "JAM state=stub reason=owner-completes"}),
 ]
 SERIAL_ROWS = [
-    row("ap", AP, "Cafe", -52, 11, "WPA2", index=3),
+    row("ap", AP, "Cafe", -52, 11, "WPA2", run=1, index=3),
     row("client", STATION, rssi=-60, index=1, ap_mac=AP.lower()),
     row("ble", BLE.lower(), "Watch", -44),
 ]
@@ -134,22 +139,19 @@ def test_each_kind_of_line_gives_the_same_name_dict_and_rows(firmware, corpus, r
 @pytest.mark.parametrize("line, given, rows", [
     # The network's name holds an address and a number of its own.
     (f"AP idx=3 bssid={AP} ch=6 rssi=-40 enc=WPA2 ssid=cafe idx=0 bssid={OTHER}",
-     [("ap_found", {"ssid": "cafe", "bssid": OTHER, "channel": 6, "rssi": -40,
-                    "encryption": "WPA2", "index": 0})],
-     [row("ap", OTHER, "cafe", -40, 6, "WPA2", index=0)]),
-    ("AP ssid=x",
-     [("ap_found", {"ssid": "x", "bssid": "", "channel": 0, "rssi": 0, "encryption": "",
-                    "index": 0})],
-     [row("ap", f"idx:{PORT}:0", "x", index=0)]),
+     [("ap_found", {"ssid": "cafe", "bssid": AP, "channel": 6, "rssi": -40,
+                    "encryption": "WPA2", "run": 1, "index": 3, **AP_BLANKS})],
+     [row("ap", AP, "cafe", -40, 6, "WPA2", run=1, index=3)]),
+    ("AP ssid=x", [], []),
     # A row with a number and no address keeps what it says of the network's security.
     ("AP idx=5 ssid=x ch=6 rssi=-40 enc=WPA2",
-     [("ap_found", {"ssid": "x", "bssid": "", "channel": 6, "rssi": -40, "encryption": "WPA2",
-                    "index": 5})],
-     [row("ap", f"idx:{PORT}:5", "x", -40, 6, "WPA2", index=5)]),
+     [("ap_found", {"ssid": "x", "said_bssid": "", "name_incomplete": False, "channel": 6,
+                    "rssi": -40, "encryption": "WPA2", "run": 1, "index": 5})],
+     [row("ap", f"idx:{PORT}:5", "x", -40, 6, "WPA2", run=1, index=5, said_bssid="")]),
     (f"AP idx=4 ssid=x bssid={AP.lower()} ch=0 rssi=-200 enc=",
-     [("ap_found", {"ssid": "x", "bssid": AP.lower(), "channel": 0, "rssi": -200,
-                    "encryption": "", "index": 4})],
-     [row("ap", AP.lower(), "x", -200, index=4)]),
+     [("ap_found", {"ssid": "x", "bssid": AP, "encryption": "", "run": 1, "index": 4,
+                    **AP_BLANKS})],
+     [row("ap", AP, "x", run=1, index=4)]),
 ])
 def test_a_serial_row_that_is_short_or_carries_a_misleading_name(line, given, rows):
     assert through("esp32-div-serial", line) == (given, rows)

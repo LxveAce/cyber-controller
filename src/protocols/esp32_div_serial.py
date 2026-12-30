@@ -7,36 +7,58 @@ only addition, authored by LxveAce, with cifertech's credits and MIT license car
 a line-based serial CLI: it answers with an ``ESP32-DIV serial/1`` identity banner and emits structured
 ``TAG key=val`` result lines.
 
-The parser is pure and unit-tested against canned lines (no hardware). Data keys match the stock DIV parser
-(``ap_found``/``client_found``/``ble_found`` etc.) so the target pool / analyzers populate identically; the
-fork supplies its own stable ``idx`` per target (used by ``select ap/sta/ble <n>``).
+The records are the stock DIV parser's, so the target pool and the analyzers fill the same way. The fork
+prints its own ``idx`` for each target, which ``select ap/sta/ble <n>`` takes.
 """
 from __future__ import annotations
 
 import re
 
 from src.protocols.base import BaseProtocol, CommandInfo, ParsedEvent
+from src.protocols.esp32_div import DeauthSent, Packet, Rows
+from src.protocols.events import Event, LineKind, Mac, number_of
 
 # The serial marker distinguishes the fork from stock ESP32-DIV during identification.
 _RE_IDENT = re.compile(r"ESP32-DIV\s+serial/\d", re.IGNORECASE)
 
 
-def _kv(rest: str) -> dict[str, str]:
-    """Parse the ``key=val`` pairs of a structured result line into a dict. Values are unquoted single tokens
-    (SSIDs with spaces are the last field in their tag, so `_kv` keeps it simple: split on whitespace)."""
-    out: dict[str, str] = {}
-    for tok in rest.split():
-        if "=" in tok:
-            k, v = tok.split("=", 1)
-            out[k] = v
-    return out
+def _fields(rest: str, name: str = "") -> dict[str, str]:
+    """The ``key=value`` words of a result line, where the field *name* holds what a nearby
+    network or device calls itself. A value is one word.
+
+    A key's first value holds, so nothing a name says replaces a field the board printed
+    before it. A name can also hold words that read as the fields the board prints after it.
+    The board's own come last, so of those the last value holds.
+    """
+    pairs = [word.split("=", 1) for word in rest.split() if "=" in word]
+    at = next((place for place, (key, _) in enumerate(pairs) if key == name), len(pairs))
+    fields: dict[str, str] = {}
+    for key, value in pairs[:at + 1] + pairs[:at:-1]:
+        fields.setdefault(key, value)
+    return fields
 
 
-def _int(d: dict[str, str], key: str) -> int:
-    try:
-        return int(d.get(key, ""))
-    except (TypeError, ValueError):
-        return 0
+class _BoardList:
+    """The numbers the board gave the rows of one of its lists, and the run they belong to."""
+
+    def __init__(self) -> None:
+        self.run = 1
+        self._given: dict[int, Mac] = {}
+
+    def restart(self) -> None:
+        self.run += 1
+        self._given.clear()
+
+    def place(self, number: int | None, address: Mac | None) -> dict[str, int | None]:
+        """The run and the number of a row, or neither when the board gave no number. A
+        number that comes back with another address shows that the list started again."""
+        if number is None:
+            return {"run": None, "number": None}
+        if address is not None:
+            if self._given.get(number, address) != address:
+                self.restart()
+            self._given[number] = address
+        return {"run": self.run, "number": number}
 
 
 class Esp32DivSerialProtocol(BaseProtocol):
@@ -46,6 +68,21 @@ class Esp32DivSerialProtocol(BaseProtocol):
     capabilities: "frozenset[str]" = frozenset({"wifi", "ble", "nrf24", "gps"})
     driver_type = "text-cli"
 
+    def __init__(self) -> None:
+        super().__init__()
+        self._rows = Rows("esp32_div_serial")
+        self._networks = _BoardList()
+        self._stations = _BoardList()
+
+    def reset_scan_index(self) -> None:
+        """Start a new run of the network list. The ingestor calls it when a command it sent
+        cleared that list or restarted the board."""
+        self._networks.restart()
+
+    def reset_station_index(self) -> None:
+        """Start a new run of the station list, as ``reset_scan_index`` does of the networks."""
+        self._stations.restart()
+
     @property
     def protocol_name(self) -> str:
         return "esp32-div-serial"
@@ -53,82 +90,58 @@ class Esp32DivSerialProtocol(BaseProtocol):
     def identify(self, line: str) -> bool:
         return bool(_RE_IDENT.search(line.strip()))
 
-    def parse_line(self, line: str) -> ParsedEvent | None:
+    def parse_line(self, line: str) -> Event | ParsedEvent | None:
         line = line.strip()
         if not line:
             return None
 
         # The identity/status banner (also the poll-safe `status` reply).
         if _RE_IDENT.search(line):
-            return ParsedEvent(event_type="status", data={"message": line}, raw=line)
+            return self._rows.text(LineKind.STATUS, line, line)
 
         tag, _, rest = line.partition(" ")
         tag = tag.upper()
 
         if tag == "AP":
-            d = _kv(rest)
-            return ParsedEvent(
-                event_type="ap_found",
-                data={
-                    "ssid": d.get("ssid", ""),
-                    "bssid": d.get("bssid", ""),
-                    "channel": _int(d, "ch"),
-                    "rssi": _int(d, "rssi"),
-                    "encryption": d.get("enc", ""),
-                    "index": _int(d, "idx"),
-                },
-                raw=line,
-            )
+            d = _fields(rest, "ssid")
+            address = Mac.of(d.get("bssid"))
+            return self._rows.access_point(
+                line, address=address, name=d.get("ssid", ""), channel=d.get("ch"),
+                rssi=d.get("rssi"), auth=d.get("enc", ""),
+                **self._networks.place(number_of(d.get("idx")), address))
         if tag == "STA":
-            d = _kv(rest)
-            return ParsedEvent(
-                event_type="client_found",
-                data={
-                    "mac": d.get("mac", ""),
-                    "bssid": d.get("ap", ""),  # the AP this station is associated with
-                    "rssi": _int(d, "rssi"),
-                    "index": _int(d, "idx"),
-                },
-                raw=line,
-            )
+            d = _fields(rest)
+            address = Mac.of(d.get("mac"))
+            return self._rows.station(
+                address=address, ap=d.get("ap"), rssi=d.get("rssi"),
+                **self._stations.place(number_of(d.get("idx")), address))
         if tag == "BLE":
-            d = _kv(rest)
-            return ParsedEvent(
-                event_type="ble_found",
-                data={
-                    "mac": d.get("mac", ""),
-                    "name": d.get("name", ""),
-                    "rssi": _int(d, "rssi"),
-                    "index": _int(d, "idx"),
-                },
-                raw=line,
-            )
+            d = _fields(rest, "name")
+            return self._rows.bluetooth(address=d.get("mac"), name=d.get("name", ""),
+                                        rssi=d.get("rssi"))
         if tag == "PMKID":
-            d = _kv(rest)
+            d = _fields(rest)
             return ParsedEvent(
                 event_type="pmkid_captured",
                 data={"bssid": d.get("bssid", ""), "pmkid": d.get("pmkid", "")},
                 raw=line,
             )
         if tag == "EAPOL":
-            d = _kv(rest)
             return ParsedEvent(
                 event_type="handshake_captured",
-                data={"bssid": d.get("bssid", "")},
+                data={"bssid": _fields(rest).get("bssid", "")},
                 raw=line,
             )
         if tag == "ATTACK":
-            d = _kv(rest)
+            d = _fields(rest)
             # A started deauth registers as deauth activity; other attack tags are informational.
             if d.get("verb", "").startswith("deauth") and d.get("state") == "start":
-                return ParsedEvent(event_type="deauth_sent", data={"target": d.get("target", "")}, raw=line)
-            return ParsedEvent(event_type="info", data={"message": line}, raw=line)
+                return DeauthSent.of("esp32_div_serial", target=d.get("target", ""))
         if tag == "PKT":
-            d = _kv(rest)
-            return ParsedEvent(event_type="packet", data={"info": rest.strip()}, raw=line)
+            return Packet.of("esp32_div_serial", info=rest.strip())
 
         # BLESPAM / JAM / anything else -> raw passthrough (surfaces in the serial monitor).
-        return ParsedEvent(event_type="info", data={"message": line}, raw=line)
+        return self._rows.text(LineKind.INFO, line, line)
 
     def get_commands(self) -> list[CommandInfo]:
         return [

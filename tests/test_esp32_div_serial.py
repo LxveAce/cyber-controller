@@ -47,8 +47,8 @@ def test_ap_line_populates_ap_found_with_matching_keys():
 def test_station_line_is_client_found():
     ev = _p().parse_line("STA idx=1 mac=11:22:33:44:55:66 ap=AA:BB:CC:DD:EE:FF rssi=-60")
     assert ev.event_type == "client_found"
-    assert ev.data["mac"] == "11:22:33:44:55:66"
-    assert ev.data["bssid"] == "AA:BB:CC:DD:EE:FF" and ev.data["rssi"] == -60
+    assert ev.data["client_mac"] == "11:22:33:44:55:66"
+    assert ev.data["ap_mac"] == "AA:BB:CC:DD:EE:FF" and ev.data["rssi"] == -60
 
 
 def test_ble_line_is_ble_found():

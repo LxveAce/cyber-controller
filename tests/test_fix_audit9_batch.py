@@ -29,7 +29,7 @@ def test_esp32div_genuine_ap_still_ap_found():
     p = get_protocol("esp32-div")
     ev = p.parse_line("[WiFi] AP: SSID=HomeNet BSSID=aa:bb:cc:dd:ee:ff CH=6 RSSI=-40")
     assert ev is not None and ev.event_type == "ap_found"
-    assert ev.data["bssid"] == "aa:bb:cc:dd:ee:ff"
+    assert ev.data["bssid"] == "AA:BB:CC:DD:EE:FF"
 
 
 def test_ghostesp_ap_redos_line_parses_promptly():
