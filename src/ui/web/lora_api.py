@@ -65,6 +65,8 @@ def start_listening(ctx, radio_id, data, **checks):
     service = ctx.service("lora")
     if service is None:
         return {"error": "LoRa is unavailable."}, 503
+    # A stop does not wait for the start lock. One that comes while this waits for it has to count.
+    checks = {"stops": service.stops, "stopped": lambda: False, **checks}
     with ctx.starting() as ready:
         if not ready:
             return {"error": "The app is closing."}, 503
@@ -94,16 +96,12 @@ def stop_listening(ctx):
     service = ctx.service("lora")
     if service is None:
         return {"error": "LoRa is unavailable."}, 503
-    with ctx.starting() as ready:
-        if not ready:
-            return {"error": "The app is closing."}, 503
-        state = service.status()
-        if state.get("session_id") is not None:
-            return {"error": "Drive controls this radio. Stop the session in Drive."}, 409
-        result = service.stop(standalone=True)
-        if not result.get("ok"):
-            return {"error": result["reason"]}, 409
-        return result, 200
+    if service.status().get("session_id") is not None:
+        return {"error": "Drive controls this radio. Stop the session in Drive."}, 409
+    result = service.stop(standalone=True)
+    if not result.get("ok"):
+        return {"error": result["reason"]}, 409
+    return result, 200
 
 
 def register(app, ctx):
@@ -131,11 +129,13 @@ def register(app, ctx):
             return {"error": "Could not check USB radios."}, 503
         return _snapshot(rows)
 
+    admitted_on_arrival(app, "lora_listen", "stopped", lambda: ctx.admit())
+
     @app.route("/api/lora/listen", methods=["POST"])
     @ctx.requires_auth
     @ctx.requires_csrf
     @gate_api.refusals
-    def lora_listen():
+    def lora_listen(*, stopped=not_admitted):
         gate_api.asked_here(ctx.local_only, ctx.behind_proxy, "A LoRa radio can be opened")
         data = _body("country", "networks", "lorawan", "radio_id")
         if data is None:
@@ -145,7 +145,7 @@ def register(app, ctx):
             return {"error": "Choose a USB radio or automatic selection."}, 400
         if ctx.limited():
             return {"error": "Too many requests."}, 429
-        result, status = start_listening(ctx, radio_id, data)
+        result, status = start_listening(ctx, radio_id, data, stopped=stopped)
         if status == 500:
             return {"error": result["error"]}, status
         return result, status

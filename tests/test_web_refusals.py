@@ -72,7 +72,8 @@ PEER = Form("network", {}, peer="192.0.2.7")
 LAN = Form("open to network", {"host_shell_loopback": False})
 PLACES = (FORWARDED, BEHIND_A_PROXY, RELAYED, HEADERLESS, PEER, LAN)
 FIELD = {"api_arm_step", "api_broadcast", "api_broadcast_intent", "api_command", "api_macros_run",
-         "api_target_action", "hostradio_sweep", "lora_send", "recon_start", "workspace.invoke"}
+         "api_target_action", "hostradio_sweep", "lora_listen", "lora_send", "recon_start",
+         "workspace.invoke"}
 
 
 def _block(name):

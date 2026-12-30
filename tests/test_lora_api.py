@@ -1,3 +1,4 @@
+import json
 from contextlib import nullcontext
 from functools import wraps
 from threading import RLock
@@ -9,8 +10,13 @@ from flask import Flask, request
 
 from src.config import settings as app_settings
 from src.core.field.codec import Page
+from src.core.field.hub import FieldHub
 from src.core.field.mesh import LoraOperator, MeshMessage
+from src.core.lora import session
+from src.core.sdr.owner import ReceiverOwner
+from src.core.stop_order import StopOrder
 from src.ui.web import lora_api
+from tests.test_stop_before_the_body import Body
 
 
 @pytest.fixture
@@ -66,7 +72,7 @@ def test_saved_plan_is_unreadable(web, data_root):
 
 
 def test_listener_uses_local_radio_and_leaves_drive_in_control(web, monkeypatch):
-    client, post, radio, _ = web
+    client, post, radio, sender = web
     monkeypatch.setattr(lora_api.radios, "list_radios", lambda: [
         {"bus": 1, "address": 2, "product": "USB", "serial": "private"},
     ])
@@ -78,11 +84,72 @@ def test_listener_uses_local_radio_and_leaves_drive_in_control(web, monkeypatch)
     radio.start.assert_not_called()
     radio.start.return_value = {"ok": True, "running": True}
     assert post("listen", options).json["running"]
-    radio.start.assert_called_once_with(None, options)
+    radio.start.assert_called_once_with(None, options, stops=radio.stops, stopped=sender.stopped)
     assert client.get("/api/lora/state").json["country"] == "GB"
     radio.status.return_value = {"running": True, "session_id": "drive"}
     assert post("listen/stop").status_code == post("listen", options).status_code == 409
     radio.stop.assert_not_called()
+
+
+@pytest.fixture
+def listening(web, monkeypatch):
+    """The app's own listener behind the page, over a USB radio that does not exist."""
+    client, post, _, _ = web
+    ctx = client.application.extensions["cc_field"]
+    order, services = StopOrder(), {}
+    ctx.hub, ctx.event_bus, ctx.service = FieldHub(), Mock(), services.get
+    ctx.admit = order.admit
+    services["lora"] = listener = session.LoraService(ReceiverOwner(), None, ctx)
+    radio = Mock()
+    radio.receive.side_effect = lambda timeout: listener._stop.wait(timeout)
+    device = {"port": "1-2", "bus": 1, "address": 2, "serial": "", "product": "Stick",
+              "kind": "generic"}
+    monkeypatch.setattr(session.radios, "list_radios", lambda: [device])
+    monkeypatch.setattr(session.radios, "open_radio", opened := Mock(return_value=radio))
+    yield SimpleNamespace(client=client, post=post, ctx=ctx, order=order, listener=listener,
+                          opened=opened)
+    listener.close()
+
+
+PLAN = {"radio_id": "lora:1-2", "country": "US", "networks": ["longfast"], "lorawan": False}
+
+
+def test_a_stop_that_lands_before_the_listener_is_asked_keeps_it_from_listening(listening):
+    load, stops = listening.ctx.load_settings, []
+
+    def pressed():
+        listening.ctx.load_settings = load
+        stops.append(lora_api.stop_listening(listening.ctx))
+        return load()
+
+    listening.ctx.load_settings = pressed
+    answer = listening.post("listen", PLAN).json
+    assert stops == [({"ok": True}, 200)]
+    assert answer == {"ok": False, "reason": "Stopped before listening started."}
+    listening.opened.assert_not_called()
+    assert listening.post("listen", PLAN).json["running"]
+    listening.opened.assert_called_once()
+
+
+def test_a_listen_whose_body_arrives_during_stop_all_does_not_start(listening):
+    def press():
+        listening.order.ask()
+
+    body = Body(json.dumps(PLAN).encode(), press)
+    answer = listening.client.post(
+        "/api/lora/listen", data=body._data.getvalue(), content_type="application/json",
+        headers={"X-CSRF-Token": "test"}, environ_overrides={"wsgi.input": body})
+    assert answer.json == {"ok": False, "reason": "Stopped before listening started."}
+    assert not listening.listener.running()
+    listening.opened.assert_not_called()
+    assert listening.post("listen", PLAN).json["running"]
+
+
+def test_a_stop_is_not_refused_because_the_app_is_closing(listening):
+    assert listening.post("listen", PLAN).json["running"]
+    listening.ctx.starting = lambda: nullcontext(False)
+    assert listening.post("listen/stop").status_code == 200
+    assert not listening.listener.running()
 
 
 def test_live_pages_and_pending_chat_have_independent_progress(web):
