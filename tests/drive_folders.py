@@ -209,3 +209,16 @@ def journal_link(tmp_path):
     except OSError as exc:
         pytest.skip(f"Cannot make a journal link: {exc}")
     return path
+
+
+def refused_row(tmp_path):
+    class Backwards(Position):
+        def nearest(self, t):
+            fix = super().nearest(t)
+            return replace(fix, speed_mps=-1.0) if t == self.start + 101 else fix
+
+    heard = sighting
+    # Nothing checks a value on its way in, so a recorder keeps both rows as it heard them.
+    with patch.dict(globals(), Position=Backwards, sighting=lambda t, i: replace(
+            heard(t, i), rssi=1 if i == 1 else -50)):
+        return _record(tmp_path)

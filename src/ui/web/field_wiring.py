@@ -29,6 +29,7 @@ SERVICE_MODULES = {
     "position": "src.core.geo.position",
     "handheld_logs": "src.core.handheld_logs",
     "drive_store": "src.core.drive.store",
+    "survey": "src.core.drive.front",
     "drive": "src.core.drive.service",
     "boards": "src.core.drive.board_feed",
     "hostradio": "src.core.hostradio.service",
