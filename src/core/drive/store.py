@@ -7,7 +7,7 @@ import logging
 import os
 import re
 import time
-from collections.abc import Collection, Generator
+from collections.abc import Collection, Generator, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -212,6 +212,12 @@ class SessionStore:
                 raise OSError("Could not lock the recording.")
             if not held:
                 raise ValueError("This drive is already in use.")
+            yield
+
+    @contextmanager
+    def writer_locked(self) -> Iterator[None]:
+        """Keep every write through this store out while a folder's last check and copy run."""
+        with self._io:
             yield
 
     def recording_parts(self, id):

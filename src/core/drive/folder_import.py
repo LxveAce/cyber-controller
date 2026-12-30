@@ -1,4 +1,4 @@
-"""Compare a recording with a private survey while its folder stays home."""
+"""Move a recording into the survey only after its folder and a private copy agree."""
 
 import errno
 import logging
@@ -6,12 +6,15 @@ import secrets
 import shutil
 import sqlite3
 import time
-from contextlib import contextmanager
-from dataclasses import astuple, dataclass, field
+from collections.abc import Callable
+from contextlib import ExitStack, contextmanager
+from dataclasses import astuple, dataclass, field, replace
+from pathlib import Path
 from threading import Lock
 from typing import Literal
 
 from src.core.field import streams
+from src.core.field.drive import DriveSession
 from src.core.field.survey_keep import (
     CHECKS,
     CheckResult,
@@ -21,10 +24,13 @@ from src.core.field.survey_keep import (
     PartNote,
     Staged,
     Verified,
+    admit_from,
     adopt,
     keep_lines,
     mark,
     receipt,
+    receipt_ids,
+    refuse,
 )
 from src.core.field.surveydb import Survey, SurveyReadOnly, open_survey
 
@@ -47,7 +53,7 @@ from .checks import (
     untouched,
 )
 from .recorder import DriveRecorder
-from .store import SessionStore
+from .store import SessionStore, _session_id
 
 MODULES = {
     "untouched": untouched, "bytes": bytes, "parts": parts, "manifest": manifest,
@@ -56,6 +62,18 @@ MODULES = {
     "recovery": recovery,
 }
 Waiting = Literal["recording", "space", "busy"]
+_WAITING = {
+    "recording": "This drive is recording. It can move after it stops.",
+    "space": "Not enough room to move this drive.",
+    "busy": "Another drive is being moved.",
+}
+_SAY = {
+    "waiting": "This drive has not moved yet.",
+    "admitted": "This drive has moved. Its old folder is unchanged.",
+    "changed": "This drive has moved. Its old folder is missing or has changed since.",
+    "returned": "This drive was sent back to its folder.",
+    "retired": "This drive was removed.",
+}
 
 
 @dataclass(frozen=True)
@@ -64,6 +82,15 @@ class Refused:
     differences: tuple[Difference, ...]
     files: tuple[FileStamp, ...] = field(repr=False)
     notes: tuple[PartNote, ...] = ()
+
+
+@dataclass(frozen=True)
+class FolderState:
+    session_id: str
+    path: Path
+    state: Literal["waiting", "admitted", "refused", "unreadable",
+                   "changed", "returned", "retired"]
+    say: str
 
 
 class ImportWaiting(Exception):
@@ -115,6 +142,54 @@ def _identity(path):
     return stat.st_dev, stat.st_ino
 
 
+def _spelled(path):
+    with old._reading("session folder"):
+        names = [entry.name for entry in path.iterdir()]
+    if any(name != name.casefold() and old._role(name.casefold()) for name in names):
+        raise old.FolderUnreadable("unexpected spelling of a recording file")
+
+
+def _same_files(path, files):
+    try:
+        untouched.no_links(path)
+        entries = old._files(path)
+        return (entries.keys() == {stamp.name for stamp in files}
+                and all(untouched._matches(stamp, entries[stamp.name].lstat()) for stamp in files))
+    except (OSError, old.FolderUnreadable):
+        return False
+
+
+def _why_unreadable(reason):
+    return f"This drive stays in its folder: {reason}."
+
+
+def _why_refused(differences):
+    found = [one for one in differences if one.file != "pending"]
+    first = (found or differences)[0]
+    check = first.check.replace("_", " ")
+    if not found:
+        return f"The {check} check is not ready. The drive stays in its folder."
+    where = "the folder" if first.file == "folder" else first.file.replace("-", " ")
+    line = f", line {first.line}" if first.line else ""
+    more = len(differences) - 1
+    others = f" There {'is' if more == 1 else 'are'} {more} more." if more else ""
+    return (f"The {check} check found a difference in {where}{line}.{others}"
+            " The drive stays in its folder.")
+
+
+@contextmanager
+def _plain_errors():
+    try:
+        yield
+    except _NotPrivate:
+        raise
+    except OSError as exc:
+        if exc.errno == errno.ENOSPC or getattr(
+                exc.__cause__, "sqlite_errorcode", None) == sqlite3.SQLITE_FULL:
+            raise ImportWaiting("space") from None
+        raise OSError("Could not read or write the drive.") from None
+
+
 class FolderImporter:
     def __init__(self, survey: Survey, store: SessionStore) -> None:
         if _identity(store.root) != _identity(survey.folder):
@@ -130,16 +205,28 @@ class FolderImporter:
         if not self._guard.acquire(False):
             raise ImportWaiting("busy")
         try:
-            yield
-        except _NotPrivate:
-            raise
-        except OSError as exc:
-            if exc.errno == errno.ENOSPC or getattr(
-                    exc.__cause__, "sqlite_errorcode", None) == sqlite3.SQLITE_FULL:
-                raise ImportWaiting("space") from None
-            raise OSError("Could not read or write the drive.") from None
+            with _plain_errors():
+                yield
         finally:
             self._guard.release()
+
+    def _has_drive(self, session_id):
+        try:
+            self.survey.revision(session_id)
+        except FileNotFoundError:
+            return False
+        return True
+
+    def _claimed(self, session_id):
+        # Only taking the claim tells of a recording. A fault while it is held does not.
+        claim = ExitStack()
+        try:
+            claim.enter_context(self.store.claim(session_id))
+        except ValueError as exc:
+            if exc.args == ("This drive is already in use.",):
+                raise ImportWaiting("recording") from None
+            raise old.FolderUnreadable("invalid recording lock") from None
+        return claim
 
     def _eligible(self, session_id):
         untouched.no_links(self.store.root)
@@ -152,25 +239,67 @@ class FolderImporter:
         prior = receipt(self.survey, session_id)
         if prior and prior.state != "refused":
             raise old.FolderUnreadable("this folder has already moved")
-        try:
-            self.survey.revision(session_id)
-        except FileNotFoundError:
-            pass
-        else:
+        if self._has_drive(session_id):
             raise old.FolderUnreadable("this drive already exists")
         if DriveRecorder.active(self.store, session_id) is not None:
             raise ImportWaiting("recording")
-        try:
-            with self.store.claim(session_id):
-                pass
-        except ValueError as exc:
-            if exc.args == ("This drive is already in use.",):
-                raise ImportWaiting("recording") from None
-            raise old.FolderUnreadable("invalid recording lock") from None
-        for entry in path.iterdir():
-            if entry.name != entry.name.casefold() and old._role(entry.name.casefold()):
-                raise old.FolderUnreadable("unexpected spelling of a recording file")
+        with self._claimed(session_id):
+            pass
+        _spelled(path)
         return path
+
+    def folders(self) -> list[FolderState]:
+        return [state for _, state in self._listed()]
+
+    def _listed(self):
+        with _plain_errors():
+            sessions = self.store.root / "sessions"
+            untouched.no_links(sessions)
+            names = set(receipt_ids(self.survey))
+            if sessions.is_dir():
+                names.update(entry.name for entry in sessions.iterdir() if entry.is_symlink()
+                             or entry.is_junction() or entry.is_dir())
+            return [self._look(name, sessions / name) for name in sorted(names)]
+
+    def _look(self, name, path):
+        def listed(state, say=None, started=0.0):
+            return started, FolderState(name, path, state, say or _SAY[state])
+
+        try:
+            _session_id(name)
+        except ValueError:
+            return listed("unreadable", _why_unreadable("invalid session folder"))
+        kept, homed = receipt(self.survey, name), self._has_drive(name)
+        if homed:
+            # The drive may have moved between the two reads.
+            kept = receipt(self.survey, name)
+        if kept and kept.state != "refused":
+            if homed != (kept.state == "admitted"):
+                raise OSError("a receipt does not match its drive")
+            changed = homed and not _same_files(path, kept.files)
+            return listed("changed" if changed else kept.state)
+        if homed:
+            return listed("unreadable", _why_unreadable("this drive already exists"))
+        if not kept and DriveRecorder.active(self.store, name) is not None:
+            return listed("waiting", _WAITING["recording"])
+        try:
+            session = self._manifest(path)
+        except old.FolderUnreadable as exc:
+            return listed("unreadable", _why_unreadable(exc.reason))
+        if kept:
+            return listed("refused", _why_refused(kept.differences))
+        return listed("waiting", started=session.started_at)
+
+    def _manifest(self, path):
+        entries = old._files(path)
+        _spelled(path)
+        if "session.json" not in entries:
+            raise old.FolderUnreadable("session.json is missing or unreadable")
+        with old._reading("session.json"):
+            try:
+                return self.store.load(path.name)
+            except (ValueError, RecursionError):
+                raise old.FolderUnreadable("invalid session.json") from None
 
     def _open(self, files):
         _writable(self.survey, any(f.name == "evidence.jsonl" and f.size for f in files))
@@ -255,6 +384,67 @@ class FolderImporter:
             finally:
                 if not self._verified:
                     self._discard()
+
+    def admit(self, verified: Verified) -> DriveSession | Refused:
+        with self._exclusive():
+            if not self._verified or self._verified is not verified:
+                raise ValueError("expected the current compared drive")
+            staged = verified.staged
+            try:
+                self._owned_child()
+                with self._claimed(staged.session), self.store.writer_locked():
+                    if DriveRecorder.active(self.store, staged.session) is not None:
+                        raise ImportWaiting("recording")
+                    changed = untouched.inventory(self._pair.folder.path, staged.files)
+                    if changed:
+                        return Refused(staged.session, changed, staged.files, verified.notes)
+                    try:
+                        return admit_from(self.survey, verified)
+                    except KeepError as exc:
+                        return Refused(staged.session, (exc.difference,), staged.files,
+                                       verified.notes)
+                    except FileExistsError:
+                        raise old.FolderUnreadable("this drive already exists") from None
+            finally:
+                self._discard()
+
+    def import_folder(self, session_id: str) -> DriveSession | Refused:
+        result = self.stage(session_id)
+        if isinstance(result, Staged):
+            result = self.compare(result)
+        if isinstance(result, Verified):
+            result = self.admit(result)
+        if isinstance(result, Refused):
+            with _plain_errors():
+                try:
+                    refuse(self.survey, session_id, result.files, result.differences,
+                           notes=result.notes)
+                except FileExistsError:
+                    raise old.FolderUnreadable("this drive already exists") from None
+        return result
+
+    def import_all(self, *, cancelled: Callable[[], bool] | None = None) -> list[FolderState]:
+        """Try each waiting folder once, oldest first. A refused one is only tried again by name."""
+        listed = self._listed()
+        states = {state.session_id: state for _, state in listed}
+        waiting = sorted((started, state.session_id) for started, state in listed
+                         if state.state == "waiting")
+        for _, name in waiting:
+            if cancelled and cancelled():
+                break
+            try:
+                result = self.import_folder(name)
+            except old.FolderUnreadable as exc:
+                state, say = "unreadable", _why_unreadable(exc.reason)
+            except ImportWaiting as exc:
+                state, say = "waiting", _WAITING[exc.reason]
+            else:
+                if isinstance(result, Refused):
+                    state, say = "refused", _why_refused(result.differences)
+                else:
+                    state, say = "admitted", _SAY["admitted"]
+            states[name] = replace(states[name], state=state, say=say)
+        return list(states.values())
 
     def _discard(self):
         try:
