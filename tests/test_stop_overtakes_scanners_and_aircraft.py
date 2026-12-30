@@ -23,6 +23,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from src.core import safety, stop_gate
 from src.core.aircraft import service as aircraft
+from src.core.alerts import recon
 from src.core.qmnode import link
 from src.core.qmnode.run import ScannerRun
 from src.core.stop_order import Admission
@@ -35,6 +36,7 @@ from tests.test_stop_before_the_body import INTENT, WAIT, Sender, soon
 from tests.test_web_locked_gate import gate, wrong, ws  # noqa: F401
 from tests.test_web_target_actions import _creds, safety_settings  # noqa: F401
 from tests.workspace import test_wire_capture as packets
+from tests.workspace import test_wire_fleet as fleet_rig
 from tests.workspace.bench import INVOKE, Bench
 from tests.workspace.scanner_shell import told
 from tests.workspace.test_flight_source import document, drive, offline
@@ -603,6 +605,66 @@ def packet_capture(request):
                    lambda: pressed(Bench(client, "capture-packets"), packets.STOP, reviewed=False,
                                    runId=service.latest.id),
                    over=lambda: service.latest and service.latest.thread.join(WAIT))
+
+
+# The reports a board already gives, read by the page.
+
+def board_feed(command, choose, page=lambda row: fleet_rig.HOME):
+    def opener(request):
+        with fleet_rig.desktop() as d:
+            def ask():
+                row = fleet_rig.post(d, fleet_rig.event_for(d)).json["result"]["devices"][0]
+                event = fleet_rig.event_for(d, page(row))
+                return INVOKE, event | dict(id=command, request=choose(row)), {}
+            yield Door(d.client, "board feed", ask, d.source.running,
+                       lambda: d.source.status()["running"], "boards")
+    return opener
+
+
+way("board feed")(board_feed("inventory.passiveSelection", lambda row: {"device": row["id"]}))
+way("board feed, by its port")(board_feed(
+    "inventory.passive", lambda row: {"mode": "passive", "port": row["port"]},
+    lambda row: fleet_rig.HOME + "?pane=terminal&device=" + row["id"]))
+
+
+def test_a_survey_and_a_page_can_ask_for_the_board_feed_together():
+    """A survey takes the gate and then the feed's lock. A page that took them the other way
+    round would hold up every later start for ever."""
+    with fleet_rig.desktop() as d:
+        in_gate, at_gate = threading.Event(), threading.Event()
+        gate, start = stop_gate._gate, d.source.start
+
+        class Gate:
+            def __enter__(self):
+                if threading.current_thread() is asking:
+                    at_gate.set()
+                assert gate.acquire(timeout=WAIT)
+
+            def __exit__(self, *_):
+                gate.release()
+
+        def survey_start(session, request):
+            in_gate.set()
+            assert at_gate.wait(WAIT)
+            return start(session, request)
+
+        event = fleet_rig.event_for(d)
+        row = fleet_rig.post(d, event).json["result"]["devices"][0]
+        event |= dict(id="inventory.passiveSelection", request={"device": row["id"]})
+        answers = []
+        asking = threading.Thread(
+            daemon=True, target=lambda: answers.append(fleet_rig.post(d, event)))
+        survey = threading.Thread(daemon=True, target=lambda: recon._Boards(
+            d.field, "survey", (row["port"],)).start(lambda: False))
+        with (patch.object(stop_gate, "_gate", Gate()),
+              patch.object(d.source, "start", survey_start)):
+            survey.start()
+            assert in_gate.wait(WAIT)
+            asking.start()
+            survey.join(3 * WAIT)
+            asking.join(3 * WAIT)
+            assert not survey.is_alive() and not asking.is_alive()
+        assert answers[0].status_code == 409 and d.source.status()["session_id"] == "survey"
 
 
 # Every door above.

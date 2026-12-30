@@ -1,7 +1,10 @@
 """Registered inputs only. A passive observer shares the web connection."""
 
+from contextlib import ExitStack
+
 from flask import abort
 
+from src.core import safety, stop_gate
 from src.core.device_manager import PortState
 from src.core.port_arbitration import canonical_port
 
@@ -47,20 +50,28 @@ def _reason(field, row, owners, status, inputs):
     return _connection_reason(field, row["port"])
 
 
-def _start(field, source, port):
+def _start(field, source, port, stopped):
+    if _connection_reason(field, port):
+        abort(409)
     # BoardSource.start returns the existing run when another caller wins.
     # Keep its observer lock through admission and the final owner check.
-    with source._lock:
-        if source.status()["running"] or _connection_reason(field, port):
-            abort(409)
-        result = source.start(None, {"ports": [port]})
-        if result.get("running"):
-            if result["session_id"] is not None or tuple(result["ports"] or ()) != (port,):
+    # A survey takes the gate before this lock. The other order could hold up both for ever.
+    with ExitStack() as gate:
+        late = gate.enter_context(stop_gate.beginning(stopped))
+        with source._lock:
+            if source.status()["running"]:
                 abort(409)
-            if _connection_reason(field, port):
-                source.stop()
-                abort(409)
-        return result
+            if late:
+                abort(409, description=safety.STOPPED_FIRST.format("board feed"))
+            result = source.start(None, {"ports": [port]})
+            gate.close()
+            if result.get("running"):
+                if result["session_id"] is not None or tuple(result["ports"] or ()) != (port,):
+                    abort(409)
+                if _connection_reason(field, port):
+                    source.stop()
+                    abort(409)
+            return result
 
 
 def bind(services):
@@ -137,7 +148,7 @@ def bind(services):
                     owners = ", ".join(device["owners"] or [])
                     why = device["reason"] + (f" In use by {owners}." if owners else "")
                     abort(409, description=why)
-                return _start(field, source, port)
+                return _start(field, source, port, call.stopped)
 
     passive.classify = classify
     return {"inventory.owners": inventory, "inventory.passive": passive,
