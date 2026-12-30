@@ -14,23 +14,14 @@ _OS_URL = "https://cdimage.kali.org/x.iso"
 _SD_URL = "https://github.com/o/r/releases/download/v1/pi.img"
 
 
-def _resp(chunks, *, declared):
-    class _R:
-        is_redirect = False
-        is_permanent_redirect = False
-        headers = {"content-length": str(declared)} if declared is not None else {}
-        closed = False
-
-        def raise_for_status(self):
-            pass
-
-        def iter_content(self, chunk_size=1):
-            return iter(chunks)
-
-        def close(self):
-            self.closed = True
-
-    return _R()
+def _pi_download(monkeypatch, job, body):
+    response = oc.requests.Response()
+    response.status_code = 200
+    response.raw = BytesIO(body)
+    response.headers["Content-Length"] = "6"
+    monkeypatch.setattr(oc.requests, "get", lambda *a, **k: response)
+    asset = {"name": "pi.img", "url": _SD_URL}
+    return sd.obtain_image("raspyjack", asset, str(job), _noline, network=True)
 
 
 def _noline(*_a, **_k):
@@ -57,23 +48,21 @@ def test_os_download_length(tmp_path, monkeypatch, data_root, body, declared):
             assert fh.read() == body
 
 
-def test_sd_download_truncated_raises(tmp_path, monkeypatch):
-    monkeypatch.setattr(sd.requests, "get", lambda *a, **k: _resp([b"abc"], declared=6))
-    with pytest.raises(ValueError, match="incomplete"):
-        sd.download_image(_SD_URL, str(tmp_path), _noline)
+def test_sd_download_truncated_raises(tmp_path, monkeypatch, data_root):
+    result = _pi_download(monkeypatch, tmp_path, b"abc")
+    assert result.why == "not fetched" and "ended early" in result.reason
 
 
-def test_sd_download_truncated_leaves_no_cache_file(tmp_path, monkeypatch):
-    monkeypatch.setattr(sd.requests, "get", lambda *a, **k: _resp([b"abc"], declared=6))
-    with pytest.raises(ValueError):
-        sd.download_image(_SD_URL, str(tmp_path), _noline)
-    assert list(tmp_path.iterdir()) == [], "truncated download must not reach the cache"
+def test_sd_download_truncated_leaves_no_cache_file(tmp_path, monkeypatch, data_root):
+    result = _pi_download(monkeypatch, tmp_path, b"abc")
+    assert result.why == "not fetched"
+    assert not list(tmp_path.rglob("pi.img"))
+    assert not list(data_root.rglob("*.meta"))
 
 
-def test_sd_download_complete_succeeds(tmp_path, monkeypatch):
-    monkeypatch.setattr(sd.requests, "get", lambda *a, **k: _resp([b"abc", b"def"], declared=6))
-    out = sd.download_image(_SD_URL, str(tmp_path), _noline)
-    with open(out, "rb") as fh:
+def test_sd_download_complete_succeeds(tmp_path, monkeypatch, data_root):
+    out = _pi_download(monkeypatch, tmp_path, b"abcdef")
+    with open(out.path, "rb") as fh:
         assert fh.read() == b"abcdef"
 
 

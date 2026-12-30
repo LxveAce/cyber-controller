@@ -722,21 +722,18 @@ def _pi_image(drive, device, ending, monkeypatch, progress) -> bool:
             _stop(engine, device, CANNOT_STOP)
             stop_checked = True
 
-    def download(*args):
+    def obtain(profile, asset, into, on_line, **kwargs):
         if ending == "download-failed":
             raise OSError(5, "Download failed")
         if ending == "stopped-in-download":
             _stop(engine, device, ASKED)
-        return str(folder / "archive.gz")
-
-    def decompress(*args):
+        on_line("[sd] decompressing image...")
         if ending != "image-gone":
             drive.image.write_bytes(drive.data)
-        return str(drive.image)
+        return SimpleNamespace(path=str(drive.image))
 
     monkeypatch.setattr(sd, "sd_cache_dir", lambda on_line: str(folder))
-    monkeypatch.setattr(sd, "download_image", download)
-    monkeypatch.setattr(sd, "decompress", decompress)
+    monkeypatch.setattr(sd, "obtain_image", obtain)
     asset = {"name": "archive.gz", "url": "https://example.invalid/archive.gz"}
     with engine._port_guard(device) if ending == "drive-busy" else nullcontext():
         ok = engine.flash_sd_image("pi", asset, device, during_write,

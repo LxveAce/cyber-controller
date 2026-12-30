@@ -112,15 +112,6 @@ REMOVALS = {
                                    "in staging and removed once that one is in its place, or "
                                    "moved back."),
     },
-    "src/core/backends/sd_backend.py": {
-        "_publish": Removal(WRITES_ITS_NEW_COPY, {"replace": 1, "unlink": 1},
-                            "A downloaded or unpacked image written whole beside the cached one "
-                            "of its name and moved over it. The part file goes when the "
-                            "download or unpacking failed or came short."),
-        "decompress": Removal(WRITES_ITS_NEW_COPY, {"unlink": 1},
-                              "The note naming the archive an unpacked image came from, taken "
-                              "away before that image is unpacked again."),
-    },
     "src/core/backup.py": {
         "let_go": Removal(NEVER_FINISHED, {"os.remove": 1},
                           "What a backup that failed left under the name held for it."),

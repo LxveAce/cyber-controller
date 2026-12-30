@@ -576,16 +576,19 @@ class _Network(GitHub):
 
 
 class _Reply:
-    is_redirect = is_permanent_redirect = False
+    status_code = 200
 
     def __init__(self, answer: Answer) -> None:
-        self.answer, self.headers = answer, {"content-length": answer.headers["Content-Length"]}
+        self.raw, self.headers = answer, answer.headers
+
+    def close(self) -> None:
+        self.raw.__exit__(None, None, None)
 
     def raise_for_status(self) -> None:
         """Nothing that is served is an error."""
 
     def iter_content(self, chunk_size: int) -> Iterator[bytes]:
-        while piece := self.answer.read(chunk_size):
+        while piece := self.raw.read(chunk_size):
             yield piece
 
 

@@ -6,7 +6,7 @@
 "custom/chip not read/backup": {"starts": [{"program": ["<python>", "-m", "esptool"], "args": ["--port", "PORTX", "flash_id"], "touches": "board read", "environment": {"NO_COLOR": "1", "PYTHONIOENCODING": "utf-8:replace", "PYTHONUNBUFFERED": "1"}}], "refused": {"message": "No backup was made. The board did not answer, so its chip is not known. Hold BOOT while you start it again, and check the cable and the port.", "not_read": "no answer"}},
 "custom/chip not read/drive/four.zip/at drive two": {"files": [{"place": "drive two", "role": "drive image", "name": "four.img", "source": "https://github.com/someone/image/releases/download/v1/four.zip"}]},
 "custom/chip not read/drive/one.img/at drive one": {"files": [{"place": "drive one", "role": "drive image", "name": "one.img", "source": "https://github.com/someone/image/releases/download/v1/one.img"}]},
-"custom/chip not read/drive/one.img/at drive one/nothing kept": {"refused": {"message": "[sd] flash failed: the network is out of reach"}},
+"custom/chip not read/drive/one.img/at drive one/nothing kept": {"refused": {"message": "[sd] flash failed: The download failed. Check the connection."}},
 "custom/chip not read/drive/one.img/at drive two": {"files": [{"place": "drive two", "role": "drive image", "name": "one.img", "source": "https://github.com/someone/image/releases/download/v1/one.img"}]},
 "custom/chip not read/drive/other.bin/at drive one": {"refused": {"message": "[sd] flash failed: unsupported archive format: other.bin"}},
 "custom/chip not read/drive/three.img.gz/at drive two/Darwin": {"files": [{"place": "drive two", "role": "drive image", "name": "three.img", "source": "https://github.com/someone/image/releases/download/v1/three.img.gz"}]},

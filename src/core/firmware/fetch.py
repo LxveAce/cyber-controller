@@ -179,11 +179,12 @@ _NOT_ALLOWED = Refused("This download destination is not allowed for firmware.",
 
 
 def obtain(ref: FileRef, *, purpose: Purpose, into: str, network: bool, said: downloads.Said,
-           on_line: Callable[[str], None], require_length: bool = False) -> KeptFile | Refused:
+           on_line: Callable[[str], None], require_length: bool = False,
+           on_progress: Callable[[float], None] | None = None) -> KeptFile | Refused:
     """Take a private copy of the planned file, trying another address only for absence."""
     if purpose is not Purpose.FIRMWARE:
         roles = {Purpose.OS: ("drive image", "signature", "checksums", "checksums signature"),
-                 Purpose.TAILS: ("drive image",)}
+                 Purpose.TAILS: ("drive image",), Purpose.PI: ("drive image",)}
         if ref.role not in roles.get(purpose, ()) or ref.expect.kind != ref.role:
             return _NOT_ALLOWED
         if ref.member or ref.else_from:
@@ -203,7 +204,7 @@ def obtain(ref: FileRef, *, purpose: Purpose, into: str, network: bool, said: do
             return result
         path, size, digest, record = result
         made = object.__new__(KeptFile)
-        for field, value in (("path", path), ("name", ref.name), ("role", ref.role),
+        for field, value in (("path", path), ("name", os.path.basename(path)), ("role", ref.role),
                              ("sha256", digest), ("size", size), ("release", record.release),
                              ("kept_on", record.fetched), ("from_kept", not network),
                              ("archive", record.archive)):
@@ -214,7 +215,8 @@ def obtain(ref: FileRef, *, purpose: Purpose, into: str, network: bool, said: do
         from src.core.firmware import drive_images
 
         return checked(drive_images.take(ref, purpose=purpose, into=into, network=network,
-                                         said=said, on_line=on_line, require_length=require_length))
+                                         said=said, on_line=on_line, require_length=require_length,
+                                         on_progress=on_progress))
     if said.archive and not ref.member:
         return Refused("The plan names an archive but no file inside it.", "not the file")
 

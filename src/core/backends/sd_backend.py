@@ -25,20 +25,19 @@ import re
 import stat
 import subprocess
 import tempfile
-import threading
 import uuid
 import zipfile
-from contextlib import ExitStack
+import zlib
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, fields
 from pathlib import Path
 from subprocess import TimeoutExpired
-from typing import BinaryIO, Callable, Dict, List, Mapping, Optional, Tuple
+from typing import Callable, Dict, List, Mapping, Optional, Tuple
 
-import requests
-
+from src.core import downloads, kept_files
 from src.core import host_platform as platform
-from src.core import kept_files
 from src.core.firmware import fetch
+from src.core.firmware.outcome import Refused
 from src.core.storage import paths
 
 log = logging.getLogger(__name__)
@@ -113,7 +112,7 @@ _UA = {"User-Agent": "universal-flasher"}
 
 
 def _github_release_assets(repo: str) -> Tuple[str, List[Dict]]:
-    """GET /repos/{repo}/releases/latest and return (tag, [{name, url, size}, ...])."""
+    """GET /repos/{repo}/releases/latest and return its tag and listed asset facts."""
     api_url = f"https://api.github.com/repos/{repo}/releases/latest"
     resp = fetch.open_url(api_url, purpose=fetch.Purpose.PI, headers=_UA, timeout=30)
     try:
@@ -121,7 +120,7 @@ def _github_release_assets(repo: str) -> Tuple[str, List[Dict]]:
         data = resp.json()
     finally:
         resp.close()
-    tag = data.get("tag_name", "latest")
+    tag = data.get("tag_name") or ""
     assets = []
     for a in data.get("assets", []):
         url = a.get("browser_download_url", "")
@@ -130,9 +129,10 @@ def _github_release_assets(repo: str) -> Tuple[str, List[Dict]]:
         assets.append({
             "name": a.get("name", ""),
             "url": url,
-            "size": a.get("size", 0),
+            "release": tag,
+            **downloads.what_a_release_lists(a),
         })
-    return tag, assets
+    return tag or "latest", assets
 
 
 def discover_images(profile_id: str, on_line: Line) -> List[Dict]:
@@ -150,231 +150,68 @@ def discover_images(profile_id: str, on_line: Line) -> List[Dict]:
     return []
 
 
-def download_image(url: str, dest_dir: str, on_line: Line,
-                   on_progress: Optional[Callable[[float], None]] = None) -> str:
-    """Download url into dest_dir with streaming progress. Returns the local path."""
-    _require_allowed_url(url)
-    os.makedirs(dest_dir, exist_ok=True)
-    name = _safe_filename(url.rsplit("/", 1)[-1].split("?")[0])
-    dest = os.path.join(dest_dir, name)
-    real_dir = os.path.realpath(dest_dir)
-    real_dest = os.path.realpath(dest)
-    if not (real_dest == os.path.join(real_dir, name) or real_dest.startswith(real_dir + os.sep)):
-        raise ValueError(f"refusing download dest that escapes the cache dir: {dest!r}")
-    on_line(f"[download] {name}")
-    resp = requests.get(url, headers=_UA, stream=True, timeout=60,
-                        allow_redirects=False)
-    max_redirects = 10
-    for _ in range(max_redirects):
-        if not (resp.is_redirect or resp.is_permanent_redirect):
-            break
-        redirect_url = resp.headers.get("Location", "")
-        _require_allowed_url(redirect_url)
-        resp = requests.get(redirect_url, headers=_UA, stream=True, timeout=60,
-                            allow_redirects=False)
-    else:
-        if resp.is_redirect or resp.is_permanent_redirect:
-            raise ValueError(f"too many redirects (>{max_redirects}) downloading {url!r}")
-    resp.raise_for_status()
-    written = save_download(resp, dest, on_progress)
-    on_line(f"[download] {written} bytes -> {dest}")
-    return dest
+def obtain_image(profile_id: str, asset: dict, into: str, on_line: Line, *,
+                 network: bool, on_progress: Callable[[float], None] | None = None
+                 ) -> fetch.KeptFile | Refused:
+    from src.core.firmware.plan import Expect, FileRef
+
+    name = asset["name"]
+    listed = downloads.what_a_release_lists(asset)
+    ref = FileRef("drive image", Expect("drive image"), name, asset["url"],
+                  size=listed.get("size"), digest=listed.get("digest", ""))
+    said = downloads.Said(firmware=profile_id, release=asset.get("release") or "", build=name,
+                          updated_at=listed.get("updated_at", ""))
+    return fetch.obtain(ref, purpose=fetch.Purpose.PI, into=into, network=network,
+                        said=said, on_line=on_line, require_length=ref.size is None,
+                        on_progress=on_progress)
 
 
-def _publish(dest: str, fill: Callable[[BinaryIO], None]) -> None:
-    """Have *fill* write into a new temporary file beside *dest*, then move it to *dest* whole.
+def image_name(name: str) -> str:
+    low = name.lower()
+    if low.endswith((".img.xz", ".img.gz")):
+        return name[:-3]
+    if low.endswith(".zip"):
+        return name[:-4] + ".img"
+    if low.endswith(".img"):
+        return name
+    raise ValueError(f"unsupported archive format: {name}")
 
-    *fill* gets the file ``mkstemp`` opened, and nothing is opened by its name before the move:
-    a link put in its place in between would turn a write by root onto the file it points at.
-    Another job may be reading *dest*; it never sees a truncated or half-written file. What
-    *fill* raises leaves *dest* as it was."""
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(dest) or ".",
-                               prefix=os.path.basename(dest) + ".", suffix=".part")
+
+@dataclass(frozen=True)
+class _Image:
+    read: Callable[[int], bytes]
+    size: int | None = None
+
+
+@contextmanager
+def unpacked(path: str, name: str, on_line: Line):
+    """Read the first image in place. A member name never supplies a disk path."""
+    suffix = name.rpartition(".")[2].lower()
+    on_line("[sd] decompressing image...")
+    on_line(f"[decompress] {suffix}: {name}")
     try:
-        with os.fdopen(fd, "wb") as f:
-            fill(f)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, dest)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError as exc:
-            log.warning("could not remove the unfinished file %s: %s", tmp, exc)
-        raise
-
-
-def save_download(resp, dest: str, on_progress: Optional[Callable[[float], None]] = None, *,
-                  require_length: bool = False,
-                  cancelled: Optional[Callable[[], bool]] = None) -> int:
-    """Save the body of the streamed response *resp* to *dest* and return its byte count.
-
-    *dest* appears only once the whole body is in. A body whose length differs from its
-    content-length fails with both numbers: iter_content can stop early without raising."""
-    total = int(resp.headers.get("content-length", 0) or 0)
-    if require_length and total <= 0:
-        raise ValueError("download has no known content length")
-    written = 0
-
-    def fill(f: BinaryIO) -> None:
-        nonlocal written
-        for chunk in resp.iter_content(chunk_size=_CHUNK):
-            if cancelled and cancelled():
-                raise RuntimeError("download cancelled before writing")
-            f.write(chunk)
-            written += len(chunk)
-            if on_progress and total > 0:
-                on_progress(min(written / total, 1.0))
-        if total and written != total:
-            raise ValueError(f"incomplete download: got {written} of {total} bytes")
-
-    _publish(dest, fill)
-    return written
-
-
-def _copy_out(fin, fout: BinaryIO, on_progress: Optional[Callable[[float], None]],
-              total: int) -> None:
-    written = 0
-    for chunk in iter(lambda: fin.read(_CHUNK), b""):
-        fout.write(chunk)
-        written += len(chunk)
-        if on_progress and total > 0:
-            on_progress(min(written / total, 1.0))
-
-
-def _decompress_xz(src: str, fout: BinaryIO, on_line: Line,
-                   on_progress: Optional[Callable[[float], None]] = None) -> None:
-    """Decompress .xz into *fout*, streaming chunk-by-chunk."""
-    on_line(f"[decompress] xz: {os.path.basename(src)}")
-    # The compressed size is a rough measure of the image; progress is clamped to 1.0.
-    with lzma.open(src, "rb") as fin:
-        _copy_out(fin, fout, on_progress, os.path.getsize(src) * 3)
-
-
-def _decompress_gz(src: str, fout: BinaryIO, on_line: Line,
-                   on_progress: Optional[Callable[[float], None]] = None) -> None:
-    """Decompress .gz into *fout*, streaming chunk-by-chunk."""
-    on_line(f"[decompress] gz: {os.path.basename(src)}")
-    with gzip.open(src, "rb") as fin:
-        _copy_out(fin, fout, on_progress, os.path.getsize(src) * 3)
-
-
-def _decompress_zip(src: str, fout: BinaryIO, on_line: Line,
-                    on_progress: Optional[Callable[[float], None]] = None) -> None:
-    """Extract the first .img of a zip archive into *fout*, streaming."""
-    on_line(f"[decompress] zip: {os.path.basename(src)}")
-    with zipfile.ZipFile(src, "r") as zf:
-        imgs = [n for n in zf.namelist() if n.lower().endswith(".img")]
-        if not imgs:
-            raise ValueError(f"no .img file found inside {src}")
-        img_name = imgs[0]
-        total = zf.getinfo(img_name).file_size
-        on_line(f"[decompress] extracting {img_name} ({total} bytes)")
-        with zf.open(img_name) as fin:
-            _copy_out(fin, fout, on_progress, total)
-
-
-class _Hashing:
-    """A binary file that also takes the SHA-256 and the length of what is written to it."""
-
-    def __init__(self, f: BinaryIO):
-        self._f = f
-        self.sha256 = hashlib.sha256()
-        self.size = 0
-
-    def write(self, data: bytes) -> int:
-        self.sha256.update(data)
-        self.size += len(data)
-        return self._f.write(data)
-
-
-def decompress(src: str, dest_dir: str, on_line: Line,
-               on_progress: Optional[Callable[[float], None]] = None) -> str:
-    """Auto-detect compression and decompress src into dest_dir. Returns .img path."""
-    os.makedirs(dest_dir, exist_ok=True)
-    base = os.path.basename(src)
-    # Match discover_images() case-insensitively so a downloaded .IMG.XZ still opens. Slice the
-    # original name to preserve its case.
-    low = base.lower()
-    if low.endswith(".img.xz"):
-        img_name = base[:-3]
-    elif low.endswith(".img.gz"):
-        img_name = base[:-3]
-    elif low.endswith(".zip"):
-        img_name = base[:-4] + ".img"
-    elif low.endswith(".img"):
-        on_line("[decompress] already an .img, no decompression needed")
-        return src
-    else:
-        raise ValueError(f"unsupported archive format: {base}")
-    dest = os.path.join(dest_dir, _safe_filename(img_name))
-    if low.endswith(".img.xz"):
-        unpack = _decompress_xz
-    elif low.endswith(".img.gz"):
-        unpack = _decompress_gz
-    else:
-        unpack = _decompress_zip
-    # Jobs on different cards can write the same image at once. One unpacks while the other
-    # waits, then finds the finished image and reuses it. The card is checked against this
-    # same file afterwards, so a reused image is hashed again and must be what was unpacked.
-    with _image_lock(dest):
-        archive = _sha256_of(src)
-        stamp_path = dest + ".source"
-        stamp = _read_stamp(stamp_path)
-        if stamp.get("archive") == archive and os.path.isfile(dest):
-            if (os.path.getsize(dest) == stamp.get("size")
-                    and _sha256_of(dest) == stamp.get("image")):
-                on_line(f"[decompress] {os.path.basename(dest)} is already unpacked from "
-                        "this archive")
-                return dest
-            on_line(f"[decompress] {os.path.basename(dest)} changed since it was unpacked; "
-                    "unpacking it again")
-        if os.path.exists(stamp_path):
-            os.unlink(stamp_path)
-        image: Dict[str, object] = {}
-
-        def fill(f: BinaryIO) -> None:
-            out = _Hashing(f)
-            unpack(src, out, on_line, on_progress)
-            image.update(image=out.sha256.hexdigest(), size=out.size)
-
-        _publish(dest, fill)
-        record = json.dumps({"archive": archive, **image}).encode("ascii")
-        _publish(stamp_path, lambda f: f.write(record))
-    on_line(f"[decompress] -> {dest} ({os.path.getsize(dest)} bytes)")
-    return dest
-
-
-_IMAGE_LOCKS: Dict[str, threading.Lock] = {}
-_IMAGE_LOCKS_GUARD = threading.Lock()
-
-
-def _image_lock(path: str) -> threading.Lock:
-    key = os.path.normcase(os.path.realpath(path))
-    with _IMAGE_LOCKS_GUARD:
-        return _IMAGE_LOCKS.setdefault(key, threading.Lock())
-
-
-def _sha256_of(path: str) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as fh:
-        for chunk in iter(lambda: fh.read(_CHUNK), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
-def _read_stamp(path: str) -> Dict:
-    """What the stamp beside an unpacked image says it was unpacked from; empty when there is
-    no stamp or it cannot be read, which unpacks the image again."""
-    try:
-        with open(path, "r", encoding="ascii") as fh:
-            stamp = json.loads(fh.read())
-    except FileNotFoundError:
-        return {}
-    except ValueError as exc:
-        log.warning("unreadable stamp %s, unpacking again: %s", path, exc)
-        return {}
-    return stamp if isinstance(stamp, dict) else {}
+        if suffix in ("xz", "gz"):
+            opener = lzma.open if suffix == "xz" else gzip.open
+            with opener(path, "rb") as stream:
+                yield _Image(stream.read)
+        elif suffix == "zip":
+            with zipfile.ZipFile(path) as archive:
+                entry = next((info for info in archive.infolist()
+                              if info.filename.lower().endswith(".img")), None)
+                if entry is None:
+                    raise downloads.Refused(f"no .img file found inside {name}")
+                kind = stat.S_IFMT(entry.external_attr >> 16)
+                if (entry.is_dir() or entry.external_attr & 0x10
+                        or kind not in (0, stat.S_IFREG)):
+                    raise downloads.Refused(f"The image inside {name} is not a regular file.")
+                on_line(f"[decompress] extracting {entry.filename} ({entry.file_size} bytes)")
+                with archive.open(entry) as stream:
+                    yield _Image(stream.read, entry.file_size)
+        else:
+            raise ValueError(f"unsupported archive format: {name}")
+    except (EOFError, lzma.LZMAError, gzip.BadGzipFile, zipfile.BadZipFile,
+            zlib.error, RuntimeError) as exc:
+        raise downloads.Refused(f"Could not unpack {name}. Check the archive.") from exc
 
 
 def _medium_id(disk_id, volumes) -> str:
@@ -1335,28 +1172,28 @@ def flash_sd(profile_id: str, asset: Dict, target: DriveTarget, on_line: Line,
     if not confirmed:
         raise ValueError("flash_sd requires confirmed=True — all data on the target will be destroyed")
 
-    cache = sd_cache_dir(on_line)
+    with tempfile.TemporaryDirectory(prefix="cc-sd-", dir=sd_cache_dir(on_line)) as work:
+        on_line(f"[sd] downloading {asset['name']}...")
+        result = obtain_image(profile_id, asset, work, on_line, network=True,
+                              on_progress=on_progress)
+        if isinstance(result, Refused):
+            raise ValueError(result.reason)
+        img_path = result.path
 
-    on_line(f"[sd] downloading {asset['name']}...")
-    archive_path = download_image(asset["url"], cache, on_line, on_progress)
+        on_line(f"[sd] writing to {target.device}...")
+        rc = write_image(img_path, target, on_line, on_progress, confirmed=True,
+                         before_open=before_open)
+        if rc != 0:
+            on_line(f"[sd] write FAILED (exit {rc})")
+            return rc
 
-    on_line("[sd] decompressing image...")
-    img_path = decompress(archive_path, cache, on_line, on_progress)
+        if verify:
+            on_line("[sd] verifying write...")
+            ok = verify_write(img_path, target.device, on_line, on_progress)
+            if not ok:
+                on_line("[sd] verification FAILED — the SD card may be corrupted")
+                return 1
+            on_line("[sd] verification passed")
 
-    on_line(f"[sd] writing to {target.device}...")
-    rc = write_image(img_path, target, on_line, on_progress, confirmed=True,
-                     before_open=before_open)
-    if rc != 0:
-        on_line(f"[sd] write FAILED (exit {rc})")
-        return rc
-
-    if verify:
-        on_line("[sd] verifying write...")
-        ok = verify_write(img_path, target.device, on_line, on_progress)
-        if not ok:
-            on_line("[sd] verification FAILED — the SD card may be corrupted")
-            return 1
-        on_line("[sd] verification passed")
-
-    on_line("[sd] done — SD card is ready")
-    return 0
+        on_line("[sd] done — SD card is ready")
+        return 0

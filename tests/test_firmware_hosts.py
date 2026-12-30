@@ -103,7 +103,7 @@ def test_pi_release_resolves_against_current_url_and_returns_assets(monkeypatch)
     replies = [_answer(301, location=MIRROR), _answer(308, location="current"), _answer(200, body)]
     calls = _serve(monkeypatch, *replies, headers=sd._UA, timeout=30)
     assert sd._github_release_assets(REPO) == (
-        "v2", [{"name": "pi.img", "url": "https://github.com/pi.img", "size": 7}])
+        "v2", [{"name": "pi.img", "url": "https://github.com/pi.img", "size": 7, "release": "v2"}])
     assert calls == [(API, False), (MIRROR, False),
                      ("https://mirror.kali.download/releases/current", False)]
     for reply in replies:
@@ -197,6 +197,17 @@ def _catalog_image(url, folder, on_line):
     return os_catalog.prepare_os_image(entry, folder, on_line, online=False).image_path
 
 
+def _pi_image(url, folder, on_line):
+    from src.core.firmware.outcome import Refused
+
+    asset = {"name": "file.img", "url": url}
+    result = sd.obtain_image("raspyjack", asset, folder, on_line, network=True)
+    if isinstance(result, Refused):
+        assert result.why == "not allowed"
+        raise ValueError(result.reason)
+    return result.path
+
+
 def _feed_image(url, folder, on_line):
     from src.core.firmware.outcome import Refused
 
@@ -208,7 +219,7 @@ def _feed_image(url, folder, on_line):
 
 
 @pytest.mark.parametrize("read, start, mirror, outside", [
-    (sd.download_image, "github.com", "mirror.kali.download", "archlinux.org"),
+    (_pi_image, "github.com", "mirror.kali.download", "archlinux.org"),
     (os_catalog._http_get_json, "archlinux.org", "kali.download", "mirror.kali.download"),
     (_catalog_image, "archlinux.org", "kali.download", "mirror.kali.download"),
     (tails._fetch_feed_json, "tails.net", "dl.amnesia.boum.org", "archlinux.org"),
@@ -216,7 +227,7 @@ def _feed_image(url, folder, on_line):
 ])
 @pytest.mark.parametrize("result", ["allowed", "outside", "http", "ambiguous"])
 def test_image_and_metadata_redirects(monkeypatch, tmp_path, read, start, mirror, outside, result):
-    if read in (_catalog_image, _feed_image):
+    if read in (_pi_image, _catalog_image, _feed_image):
         cache = tmp_path / "cache"
         cache.mkdir()
         monkeypatch.setattr(sd, "private_cache_dir", lambda *_: str(cache))
@@ -231,8 +242,10 @@ def test_image_and_metadata_redirects(monkeypatch, tmp_path, read, start, mirror
         "ambiguous": rf"https://evil.example\@{start}/file.img",
     }[result]
     body = b'{"version":2}'
-    calls = _serve(monkeypatch, _answer(302, location=hop), _answer(307, location=target),
-                   _answer(200, body))
+    final = _answer(200, body)
+    if read is _pi_image:
+        final.headers["Content-Length"] = str(len(body))
+    calls = _serve(monkeypatch, _answer(302, location=hop), _answer(307, location=target), final)
     metadata = read in (os_catalog._http_get_json, tails._fetch_feed_json)
     args = (url,) if metadata else (url, str(tmp_path), lambda _: None)
     if result == "allowed":

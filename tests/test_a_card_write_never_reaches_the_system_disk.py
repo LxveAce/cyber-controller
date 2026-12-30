@@ -13,13 +13,15 @@ import os
 import plistlib
 import stat
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from io import BytesIO
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from src.core import os_catalog, tails
+from src.core import downloads, os_catalog, tails
 from src.core.backends import sd_backend as sd
 from src.core.firmware.request import OnDrive, SystemImage, ask
 
@@ -213,8 +215,7 @@ def write_through_tails(image, target):
 
 def write_through_pi_image(image, target, monkeypatch):
     monkeypatch.setattr(sd, "sd_cache_dir", lambda *_a: str(image.parent))
-    monkeypatch.setattr(sd, "download_image", lambda *_a, **_k: str(image))
-    monkeypatch.setattr(sd, "decompress", lambda *_a, **_k: str(image))
+    monkeypatch.setattr(sd, "obtain_image", lambda *a, **k: SimpleNamespace(path=str(image)))
     asset = {"name": image.name, "url": "https://example.invalid/an-image.img"}
     return sd.flash_sd("pwnagotchi", asset, target, lambda _l: None, confirmed=True)
 
@@ -247,8 +248,7 @@ def test_the_engine_refuses_the_disk_the_computer_runs_from(monkeypatch, tmp_pat
     device = Device(monkeypatch, system, **listing)
     target = the_picked_drive(system)
     image = an_image(tmp_path)
-    monkeypatch.setattr(sd, "download_image", lambda *_a, **_k: str(image))
-    monkeypatch.setattr(sd, "decompress", lambda *_a, **_k: str(image))
+    monkeypatch.setattr(sd, "obtain_image", lambda *a, **k: SimpleNamespace(path=str(image)))
     monkeypatch.setattr(sd, "sd_cache_dir", lambda *_a: str(tmp_path))
     said = []
 
@@ -353,69 +353,73 @@ class Paused:
 
 @pytest.fixture()
 def an_archive(tmp_path, monkeypatch):
-    monkeypatch.setattr(sd, "_CHUNK", 4096)
-    archive = tmp_path / "image.img.gz"
-    archive.write_bytes(gzip.compress(IMAGE_BYTES))
+    monkeypatch.setattr(downloads, "_PIECE_BYTES", 4096)
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    monkeypatch.setattr(sd, "sd_cache_dir", lambda *_: str(cache))
+    archive = SimpleNamespace(body=gzip.compress(IMAGE_BYTES), requests=0, cache=cache)
+
+    def get(*args, **kwargs):
+        archive.requests += 1
+        response = tails.requests.Response()
+        response.status_code = 200
+        response.raw = BytesIO(archive.body)
+        return response
+
+    def obtain(job):
+        folder = tmp_path / job
+        folder.mkdir()
+        asset = {"name": "image.img.gz", "url": "https://github.com/a/image.img.gz",
+                 "size": len(archive.body), "digest": "sha256:" + hashlib.sha256(
+                     archive.body).hexdigest()}
+        result = sd.obtain_image("raspyjack", asset, str(folder), print, network=True)
+        return Path(result.path)
+
+    monkeypatch.setattr(tails.requests, "get", get)
+    archive.obtain = obtain
     return archive
 
 
 def test_a_second_decompression_never_truncates_the_image_a_first_job_reads(
-        tmp_path, monkeypatch, an_archive):
+        monkeypatch, an_archive):
+    first = an_archive.obtain("first")
+    kept, = an_archive.cache.glob("*/image.img")
+    an_archive.body = gzip.compress(b"new" * 10000)
     paused = Paused()
     monkeypatch.setattr(sd, "gzip", SimpleNamespace(open=paused.open))
-    cache = tmp_path / "cache"
-    first = sd.decompress(str(an_archive), str(cache), lambda _l: None)
-    second = {}
-
     paused.pause_next = True
-    job = threading.Thread(target=lambda: second.update(
-        path=sd.decompress(str(an_archive), str(cache), lambda _l: None)))
-    job.start()
-    paused.midway.wait(2)
-    with open(first, "rb") as fh:
-        read_by_the_first_job = fh.read()
-    paused.go.set()
-    job.join(10)
-
-    assert read_by_the_first_job == IMAGE_BYTES
-    with open(second["path"], "rb") as fh:
-        assert fh.read() == IMAGE_BYTES
+    with ThreadPoolExecutor(1) as pool:
+        second = pool.submit(an_archive.obtain, "second")
+        try:
+            assert paused.midway.wait(10)
+            assert kept.read_bytes() == first.read_bytes() == IMAGE_BYTES
+        finally:
+            paused.go.set()
+    assert second.result().read_bytes() == kept.read_bytes() == b"new" * 10000
+    assert first.read_bytes() == IMAGE_BYTES
 
 
-def test_two_concurrent_decompressions_of_one_image_both_end_complete(
-        tmp_path, monkeypatch, an_archive):
+def test_two_concurrent_decompressions_of_one_image_both_end_complete(monkeypatch, an_archive):
     paused = Paused()
     monkeypatch.setattr(sd, "gzip", SimpleNamespace(open=paused.open))
-    cache = tmp_path / "cache"
-    results = {}
-
-    def job(name):
-        results[name] = sd.decompress(str(an_archive), str(cache), lambda _l: None)
-
     paused.pause_next = True
-    first = threading.Thread(target=job, args=("first",))
-    first.start()
-    paused.midway.wait(2)
-    second = threading.Thread(target=job, args=("second",))
-    second.start()
-    second.join(0.5)
-    paused.go.set()
-    first.join(10)
-    second.join(10)
-
-    for name in ("first", "second"):
-        with open(results[name], "rb") as fh:
-            assert fh.read() == IMAGE_BYTES, name
-    assert [p.name for p in cache.iterdir() if p.suffix == ".part"] == []
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(an_archive.obtain, "first")
+        try:
+            assert paused.midway.wait(10)
+            second = pool.submit(an_archive.obtain, "second")
+        finally:
+            paused.go.set()
+    assert first.result() != second.result()
+    assert first.result().read_bytes() == second.result().read_bytes() == IMAGE_BYTES
+    assert an_archive.requests == 1
+    assert not list(an_archive.cache.rglob("*.part"))
 
 
-def test_a_changed_archive_is_decompressed_again(tmp_path, monkeypatch, an_archive):
-    cache = tmp_path / "cache"
-    sd.decompress(str(an_archive), str(cache), lambda _l: None)
-    an_archive.write_bytes(gzip.compress(b"new" * 1000))
-    out = sd.decompress(str(an_archive), str(cache), lambda _l: None)
-    with open(out, "rb") as fh:
-        assert fh.read() == b"new" * 1000
+def test_a_changed_archive_is_decompressed_again(an_archive):
+    an_archive.obtain("first")
+    an_archive.body = gzip.compress(b"new" * 1000)
+    assert an_archive.obtain("second").read_bytes() == b"new" * 1000
 
 
 @pytest.mark.parametrize("body", [b"abc", b"abcdef"])
@@ -551,28 +555,21 @@ def test_the_image_folder_must_be_private(mode, uid, problem):
     assert sd._private_dir_problem(mode, uid, 1000) == problem
 
 
-def test_a_cached_image_that_changed_is_unpacked_again(tmp_path, monkeypatch, an_archive):
-    cache = tmp_path / "cache"
-    said = []
-    out = sd.decompress(str(an_archive), str(cache), said.append)
+def test_a_cached_image_that_changed_is_unpacked_again(an_archive):
+    an_archive.obtain("first")
+    kept, = an_archive.cache.glob("*/image.img")
     changed = bytearray(IMAGE_BYTES)
     changed[100] ^= 0xFF
-    with open(out, "wb") as fh:
-        fh.write(changed)
-
-    again = sd.decompress(str(an_archive), str(cache), said.append)
-
-    with open(again, "rb") as fh:
-        assert fh.read() == IMAGE_BYTES
-    assert any("changed since it was unpacked" in line for line in said)
+    kept.write_bytes(changed)
+    assert an_archive.obtain("second").read_bytes() == IMAGE_BYTES
+    assert kept.read_bytes() == IMAGE_BYTES
+    assert an_archive.requests == 2
 
 
-def test_an_unchanged_cached_image_is_reused(tmp_path, monkeypatch, an_archive):
-    cache = tmp_path / "cache"
-    said = []
-    sd.decompress(str(an_archive), str(cache), said.append)
-    sd.decompress(str(an_archive), str(cache), said.append)
-    assert any("already unpacked" in line for line in said)
+def test_an_unchanged_cached_image_is_reused(an_archive):
+    assert an_archive.obtain("first").read_bytes() == IMAGE_BYTES
+    assert an_archive.obtain("second").read_bytes() == IMAGE_BYTES
+    assert an_archive.requests == 1
 
 
 @pytest.fixture()

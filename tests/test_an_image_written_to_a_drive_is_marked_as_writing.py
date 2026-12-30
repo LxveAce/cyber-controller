@@ -45,9 +45,8 @@ class Drive:
             run=self.step("a program started", None), Popen=self.step("a program started", None),
             PIPE=-1, STDOUT=-2, DEVNULL=-3))
         monkeypatch.setattr(sd_backend, "sd_cache_dir", lambda *_a: str(tmp_path))
-        monkeypatch.setattr(sd_backend, "download_image",
-                            self.step("download", str(tmp_path / ASSET["name"])))
-        monkeypatch.setattr(sd_backend, "decompress", self.step("decompress", str(self.image)))
+        monkeypatch.setattr(sd_backend, "obtain_image",
+                            self.step("download", SimpleNamespace(path=str(self.image))))
         monkeypatch.setattr(sd_backend, "detect_sd_cards", self.step("detect", cards))
         monkeypatch.setattr(sd_backend, "raw_write_permission_reason", lambda: None)
         monkeypatch.setattr(sd_backend, "_write_windows", self.step("write", 0))
@@ -103,7 +102,7 @@ def test_a_drive_being_written_is_writing_to_the_close_and_a_cancel_cannot_cut_i
     assert seen == {"close": the_close_sees(True), "cancel": "cannot stop",
                     "meant": "cannot stop", "stop asked": False,
                     "readback": the_close_sees(True)}
-    assert drive.done == ["download", "decompress", "detect", "write", "verify"]
+    assert drive.done == ["download", "detect", "write", "verify"]
 
 
 @pytest.mark.parametrize("system", SYSTEMS)
@@ -114,7 +113,7 @@ def test_a_stop_asked_before_the_write_writes_nothing(monkeypatch, tmp_path, sys
 
     assert write_an_image(engine, said) is False
     assert seen == {"close": the_close_sees(False), "cancel": "asked"}
-    assert drive.done == ["download", "decompress", "detect"]
+    assert drive.done == ["download", "detect"]
     assert said[-1] == "Cancelled. Nothing was written."
     assert not [line for line in said if "flash failed" in line or "write FAILED" in line]
 
@@ -126,7 +125,7 @@ def test_the_mark_comes_after_the_drive_is_checked_again(monkeypatch, tmp_path):
 
     assert write_an_image(engine, []) is False
     assert seen == {"close": the_close_sees(False)}
-    assert drive.done == ["download", "decompress", "detect"]
+    assert drive.done == ["download", "detect"]
 
 
 def the_picked(card: dict | None = None) -> sd_backend.DriveTarget:
@@ -201,5 +200,5 @@ def test_what_before_open_raises_passes_up_out_of_flash_sd_with_nothing_written(
         sd_backend.flash_sd("pwnagotchi", ASSET, the_picked(), lines.append, confirmed=True,
                             before_open=stopped_on_purpose)
 
-    assert drive.done == ["download", "decompress", "detect"]
+    assert drive.done == ["download", "detect"]
     assert not [line for line in lines if "write FAILED" in line]

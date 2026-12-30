@@ -61,39 +61,53 @@ def _key(ref: FileRef, purpose: Purpose, address: str, said: downloads.Said) -> 
 
 
 class _Body:
-    def __init__(self, response: requests.Response, name: str):
-        self.headers = response.headers
-        self._raw = response.raw
+    def __init__(self, read: Callable[[int], bytes], name: str, size: int | None,
+                 on_progress: Callable[[float], None] | None, estimate: int = 0):
+        self.headers = {"Content-Length": str(size)} if size is not None else {}
+        self._read = read
         self._name = name
-        self._empty = True
+        self._total = size or estimate
+        self._progress = on_progress
+        self._received = 0
 
     def read(self, count: int) -> bytes:
         from src.core import downloads
 
-        try:
-            piece = self._raw.read(count)
-        except OSError as exc:
-            raise requests.ConnectionError from exc
-        if self._empty and not piece:
+        piece = self._read(count)
+        if not self._received and not piece:
             raise downloads.Refused(f"The download of {self._name} was empty. Try again.")
-        self._empty = False
+        self._received += len(piece)
+        if piece and self._progress and self._total:
+            self._progress(min(1.0, self._received / self._total))
         return piece
 
 
 @contextmanager
-def _source(address: str, purpose: Purpose, name: str, size: int | None, require_length: bool):
+def _source(address: str, purpose: Purpose, name: str, size: int | None, require_length: bool,
+            on_progress: Callable[[float], None] | None):
     from src.core import downloads
+    from src.core.backends import sd_backend as sd
 
     if size == 0:
         raise downloads.Refused(f"The listed size of {name} is zero.")
+    headers = {"Accept-Encoding": "identity"}
+    if purpose is Purpose.PI:
+        headers.update(sd._UA)
     try:
-        response = fetch.open_url(address, purpose=purpose, headers={"Accept-Encoding": "identity"},
+        response = fetch.open_url(address, purpose=purpose, headers=headers,
                                   timeout=120 if purpose is Purpose.OS else 60,
-                                  stream=True, max_redirects=7)
+                                  stream=True, max_redirects=10 if purpose is Purpose.PI else 7)
     except ValueError as exc:
         raise _DestinationError from exc
     except OSError as exc:
         raise requests.ConnectionError from exc
+
+    def read(count: int) -> bytes:
+        try:
+            return response.raw.read(count)
+        except OSError as exc:
+            raise requests.ConnectionError from exc
+
     try:
         if response.status_code >= 400:
             raise downloads.Refused("The server refused the download.")
@@ -104,7 +118,7 @@ def _source(address: str, purpose: Purpose, name: str, size: int | None, require
             raise downloads.Refused(f"The length of {name} differs from the listed size.")
         if require_length and size is None and declared is None:
             raise downloads.Refused(f"The download of {name} has no known length.")
-        yield _Body(response, name)
+        yield _Body(read, name, size if size is not None else declared, on_progress)
     except BaseException:
         with suppress(OSError, HTTPError, HTTPException):
             response.close()
@@ -117,7 +131,35 @@ class _DestinationError(Exception):
     """A redirect did not pass the same checks as the first address."""
 
 
-def _copy(path: str, destination: str, address: str, facts: downloads.Said, network: bool
+def _keep_archive(source: Callable, path: str, address: str, facts: downloads.Said, most: int,
+                  root: str, name: str, on_line: Callable[[str], None],
+                  on_progress: Callable[[float], None] | None) -> downloads.Record:
+    from src.core import downloads
+    from src.core.backends import sd_backend as sd
+
+    if facts.size is not None:
+        downloads._held_to_the_limits(name, facts.size, most, most)
+    fd, part = tempfile.mkstemp(dir=os.path.dirname(path), suffix=".part")
+    try:
+        with os.fdopen(fd, "wb") as out:
+            length, archive = downloads.read_into(source, out, name, most, on_line)
+        if facts.digest and facts.digest != "sha256:" + archive:
+            raise downloads.Refused(f"{name} does not match the published SHA-256.")
+
+        @contextmanager
+        def image():
+            with sd.unpacked(part, name, on_line) as reader:
+                yield _Body(reader.read, os.path.basename(path), reader.size, on_progress,
+                            estimate=length * 3)
+
+        raw = facts._replace(size=None, digest="", archive=archive)
+        return downloads.keep(image, path, address, raw, most, on_line, image_root=root)
+    finally:
+        os.unlink(part)
+
+
+def _copy(path: str, destination: str, address: str, facts: downloads.Said, network: bool,
+          archived: bool, warn: Callable[[str], None] | None
           ) -> tuple[str, int, Sha256, downloads.Record] | Refused:
     from src.core import downloads
 
@@ -145,13 +187,22 @@ def _copy(path: str, destination: str, address: str, facts: downloads.Said, netw
                 != (address, facts.firmware, facts.release, facts.build)):
             return Refused(f"The kept copy of {name} is from another source or release.",
                            "not the file")
-        if (record.archive or (facts.size is not None and size != facts.size)
-                or facts.digest and facts.digest != "sha256:" + sha256
+        if archived:
+            from src.core.flash_core import valid_sha256
+
+            matches = valid_sha256(record.archive)
+            listed_hash = record.archive
+        else:
+            matches = not record.archive and (facts.size is None or size == facts.size)
+            listed_hash = sha256
+        if (not matches or facts.digest and facts.digest != "sha256:" + listed_hash
                 or facts.pin and facts.pin != sha256):
             return Refused(f"{name} does not match the requested file.", "not the file")
         if (not network and facts.updated_at and record.updated_at
                 and facts.updated_at != record.updated_at):
             return Refused(f"The kept copy of {name} has a different update time.", "not the file")
+        if warn and not facts.digest and not facts.pin:
+            warn(f"[sd] {name} is unverified. No publisher SHA-256 was available.")
         cleanup.pop_all()
         return destination, size, sha256, record
 
@@ -182,12 +233,19 @@ def _locked_folder(folder: str, name: str, network: bool):
 
 
 def take(ref: FileRef, *, purpose: Purpose, into: str, network: bool,
-         said: downloads.Said, on_line: Callable[[str], None], require_length: bool
+         said: downloads.Said, on_line: Callable[[str], None], require_length: bool,
+         on_progress: Callable[[float], None] | None = None
          ) -> tuple[str, int, Sha256, downloads.Record] | Refused:
     from src.core import downloads, os_catalog
     from src.core.backends import sd_backend as sd
 
-    name = ref.name
+    try:
+        name = sd.image_name(ref.name) if purpose is Purpose.PI else ref.name
+    except ValueError as exc:
+        return Refused(str(exc), "not allowed")
+    archived = name != ref.name
+    if archived and ref.size == 0:
+        return Refused(f"The listed size of {ref.name} is zero.", "not fetched")
     denied = Refused(f"The download source for {name} is not allowed.", "not allowed")
     try:
         address = downloads.Address(fetch.require_url(ref.url, purpose=purpose))
@@ -201,12 +259,16 @@ def take(ref: FileRef, *, purpose: Purpose, into: str, network: bool,
             if not any(entry.id == said.firmware for entry in os_catalog.load_catalog()):
                 return denied
             root = sd.private_cache_dir(f"os_{said.firmware}", on_line)
+        elif purpose is Purpose.PI:
+            root = sd.sd_cache_dir(on_line)
         else:
             root = sd.private_cache_dir("tails_images", on_line)
         destination = os.path.join(into, name)
+        work = os.path.realpath(into)
+        scratch = purpose is Purpose.PI and os.path.basename(work).startswith("cc-sd-")
         if (os.path.islink(into) or os.path.isjunction(into) or not os.path.isdir(into)
                 or os.path.samefile(into, root)
-                or os.path.samefile(os.path.dirname(os.path.realpath(into)), root)
+                or (not scratch and os.path.samefile(os.path.dirname(work), root))
                 or os.path.lexists(destination)):
             return Refused(f"Choose a separate work folder with room for a new copy of {name}.",
                            "not fetched")
@@ -214,8 +276,9 @@ def take(ref: FileRef, *, purpose: Purpose, into: str, network: bool,
         path = os.path.join(folder, name)
 
         def source():
-            return _source(address, purpose, name, facts.size, require_length)
+            return _source(address, purpose, ref.name, facts.size, require_length, on_progress)
 
+        warn = on_line if purpose is Purpose.PI else None
         with _locked_folder(folder, name, network):
             if os.path.islink(path) or os.path.islink(path + ".meta"):
                 return Refused(f"The kept file or record for {name} is a link.", "not fetched")
@@ -225,15 +288,20 @@ def take(ref: FileRef, *, purpose: Purpose, into: str, network: bool,
                 this_run = record is not None and _published.get(path) == record
             pair = os.path.isfile(path) and os.path.isfile(path + ".meta")
             if pair and (not network or facts.digest or facts.pin or this_run):
-                result = _copy(path, destination, address, facts, network)
+                result = _copy(path, destination, address, facts, network, archived, warn)
                 if not network or not isinstance(result, Refused):
                     return result
             if not network:
                 return Refused(f"No matching copy of {name} was kept on this computer.", "not kept")
-            record = downloads.keep(source, path, address, facts, most, on_line, image_root=root)
+            if archived:
+                record = _keep_archive(source, path, address, facts, most, root, ref.name,
+                                       on_line, on_progress)
+            else:
+                record = downloads.keep(source, path, address, facts, most, on_line,
+                                        image_root=root)
             with _guard:
                 _published[path] = record
-            return _copy(path, destination, address, facts, network)
+            return _copy(path, destination, address, facts, network, archived, warn)
     except _DestinationError:
         return denied
     except downloads.Refused as exc:

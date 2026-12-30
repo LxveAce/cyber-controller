@@ -1,5 +1,10 @@
 {
   "src/core/firmware/drive_images.py": {
+    "_keep_archive": {
+      "reason": "WORKING_STATE",
+      "counts": {"unlink": 1},
+      "why": "The temporary compressed download belongs to this job. Only the unpacked image and its record are kept."
+    },
     "_locked_folder": {
       "reason": "NEVER_FINISHED",
       "counts": {"rmdir": 1},

@@ -1,6 +1,7 @@
 """SD safety checks use temporary files and never write to a card."""
 
 import copy
+import lzma
 import pickle
 from dataclasses import FrozenInstanceError, asdict, fields, replace
 
@@ -206,52 +207,24 @@ def test_configure_kernel32_marshals_handle_without_overflow():
     assert ctypes.sizeof(wintypes.HANDLE) == ctypes.sizeof(ctypes.c_void_p)
 
 
-def test_decompress_img_passthrough(tmp_path):
-    src = str(tmp_path / "already.img")
-    out = sd.decompress(src, str(tmp_path / "out"), lambda _l: None)
-    assert out == src
+@pytest.mark.parametrize("name", ["already.img", "Already.IMG"])
+def test_image_name_passthrough(name):
+    assert sd.image_name(name) == name
 
 
-def test_decompress_unsupported_format_raises(tmp_path):
-    with pytest.raises(ValueError):
-        sd.decompress(str(tmp_path / "archive.tar"), str(tmp_path / "out"), lambda _l: None)
+def test_unsupported_format_raises():
+    with pytest.raises(ValueError, match="unsupported archive format: archive.tar"):
+        sd.image_name("archive.tar")
 
 
-def test_decompress_xz_dispatch_and_name(tmp_path, monkeypatch):
-    calls = {}
-
-    def fake_xz(src, fout, on_line, on_progress):
-        calls["out"] = fout
-        fout.write(b"image")
-
-    monkeypatch.setattr(sd, "_decompress_xz", fake_xz)
-    (tmp_path / "kali.img.xz").write_bytes(b"archive")
-    out = sd.decompress(str(tmp_path / "kali.img.xz"), str(tmp_path / "out"), lambda _l: None)
-    assert out.endswith("kali.img")
-    # The image is unpacked into a file it was handed, then moved to its name whole.
-    with open(out, "rb") as fh:
-        assert fh.read() == b"image"
-
-
-def test_decompress_matches_extension_case_insensitively(tmp_path, monkeypatch):
-    # Discovery ignores case and keeps the asset name, so decompression must accept uppercase
-    # extensions.
-    routed = {}
-
-    def fake_xz(src, fout, on_line, on_progress):
-        routed["out"] = fout
-
-    monkeypatch.setattr(sd, "_decompress_xz", fake_xz)
-    (tmp_path / "Raspyjack-v2.0.IMG.XZ").write_bytes(b"archive")
-    out = sd.decompress(str(tmp_path / "Raspyjack-v2.0.IMG.XZ"), str(tmp_path / "out"), lambda _l: None)
-    assert out.endswith("Raspyjack-v2.0.IMG")
-    assert "out" in routed
-
-
-def test_decompress_uppercase_img_passthrough(tmp_path):
-    src = str(tmp_path / "Already.IMG")
-    out = sd.decompress(src, str(tmp_path / "out"), lambda _l: None)
-    assert out == src
+@pytest.mark.parametrize("name", ["kali.img.xz", "Raspyjack-v2.0.IMG.XZ"])
+def test_xz_dispatch_and_name(tmp_path, name):
+    path = tmp_path / "archive.part"
+    path.write_bytes(lzma.compress(b"image"))
+    assert sd.image_name(name) == name[:-3]
+    with sd.unpacked(str(path), name, _noline) as reader:
+        assert reader.size is None
+        assert reader.read(5) == b"image"
 
 
 def test_get_pi_profile_known_and_unknown():
@@ -264,34 +237,26 @@ def test_max_sd_bytes_is_256_gib():
     assert sd._MAX_SD_BYTES == 256 * (1 << 30)
 
 
-def test_download_image_streams_to_temp_not_the_shared_dest(tmp_path, monkeypatch):
-    """Concurrent downloads share a cache path. Publishing only the complete file keeps readers
-    from seeing partial or interleaved writes.
-    """
-    url = "https://github.com/o/r/releases/download/v1/pi.img"
-    dest = tmp_path / "pi.img"
-    seen = {"dest_existed_mid_stream": None}
+def test_download_image_streams_to_temp_not_the_shared_dest(tmp_path, monkeypatch, data_root):
+    import requests
 
-    class FakeResp:
-        is_redirect = False
-        is_permanent_redirect = False
-        headers = {"content-length": "6"}
+    asset = {"name": "pi.img", "url": "https://github.com/o/r/releases/download/v1/pi.img"}
+    response = requests.Response()
+    response.status_code = 200
+    response.headers["Content-Length"] = "6"
 
-        def raise_for_status(self):
-            pass
+    class Chunks(io.BytesIO):
+        def read(self, count):
+            assert not list(data_root.rglob("pi.img"))
+            assert not (tmp_path / "pi.img").exists()
+            return super().read(min(count, 3))
 
-        def iter_content(self, chunk_size=1):
-            for c in (b"abc", b"def"):
-                seen["dest_existed_mid_stream"] = dest.exists()
-                yield c
-
-    monkeypatch.setattr(sd.requests, "get", lambda *a, **k: FakeResp())
-
-    out = sd.download_image(url, str(tmp_path), _noline)
-
-    assert out == str(dest)
-    assert dest.read_bytes() == b"abcdef"
-    assert seen["dest_existed_mid_stream"] is False
+    response.raw = Chunks(b"abcdef")
+    monkeypatch.setattr(requests, "get", lambda *a, **k: response)
+    out = sd.obtain_image("raspyjack", asset, str(tmp_path), _noline, network=True)
+    assert out.path == str(tmp_path / "pi.img")
+    kept, = data_root.rglob("pi.img")
+    assert kept.read_bytes() == (tmp_path / "pi.img").read_bytes() == b"abcdef"
 
 
 # Linux verification must bypass cached data and read with the same privileges as the write. A
