@@ -4,6 +4,8 @@ This log covers notable changes to Cyber Controller. Releases follow [Semantic V
 
 ## Unreleased
 
+- Operate > Survey previews, starts and stops scanner-board surveys and names boards whose stop is unconfirmed. Starting another survey after Stop no longer skips boards that accepted the previous plan.
+- Drive and Evidence now skip scanner boards that cannot scan any selected band or Bluetooth LE.
 - HaleHound Wi-Fi and BLE reports use uppercase MAC addresses and omit out-of-range signal strengths and Wi-Fi channels.
 - The app drops HaleHound lines and BW16 status or text lines over 65,536 characters. A dropped line can still make a BW16 scan doubtful.
 - The offline folder checker reports structural errors in recognized UF2 and Intel HEX files up to 64 MiB, with the offset of the affected block, record or end of file.

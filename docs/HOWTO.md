@@ -106,6 +106,8 @@ For a WiGLE CSV in a terminal, use `cyber-controller --wardrive-summary <CSV>` f
 
 In **Scanner Nodes**, open **Boards** to check each scanner's health and connection. The hub connects to the computer by USB and talks to other boards by radio. Open **Hub** to review members and pending requests. In **Plan**, check each board's reply to see whether it applied the survey plan.
 
+In Operate → Survey, review the preview before confirming. Saved boards can join later. Start and Stop require a cable. If Stop is unconfirmed, the board may still be scanning. Stop it by USB in Scanner nodes.
+
 Map shows session tracks and position sources. Check the age and confidence of a fix before centering the map. Street tiles already saved on this computer still show. The app saves no new ones, because the map providers' terms do not allow keeping areas for offline use. A local GPS heatmap and community camera records have different sources. Review camera GeoJSON and keep attribution with saved copies.
 
 ## Check radio reports
