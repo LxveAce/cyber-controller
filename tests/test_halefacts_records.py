@@ -5,16 +5,18 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import threading
 
 import pytest
 
 from src.core.cross_comm import EventBus, TargetPool
 from src.core.observe.bridge import typed
 from src.core.observe.feed import AtClose
-from src.core.serial_handler import _CappedLine
+from src.core.serial_handler import SerialConnection, _CappedLine
 from src.core.target_ingest import TargetIngestor
 from src.protocols import events, get_protocol, halehound
 from src.protocols.events import BoardSaid, Event, LineKind, Mac, Sighting, TextLine
+from tests.test_fix_cc_sub_audit import _run, _Scripted
 
 ADDRESS = "AA:BB:CC:DD:EE:01"
 LONG = "n" * 65
@@ -193,3 +195,33 @@ def test_a_line_a_record_refuses_costs_that_line_alone_and_is_logged(line, monke
     assert [event.data for event in made] == [{"message": "next"}]
     (told,) = [entry.getMessage() for entry in caplog.records]
     assert told.startswith("halehound gave no ")
+
+
+@pytest.mark.parametrize("said, kept", [
+    ("1", 1), ("14", 14), ("177", 177), ("233", 233), ("0", None), ("234", None), ("9999", None)])
+def test_a_channel_outside_every_wi_fi_band_is_left_out(said, kept):
+    for line in (ap_line(channel=said), rogue_line(channel=said)):
+        (made,), _seen, _pool = through(line)
+        assert made.channel == kept
+
+
+@pytest.mark.parametrize("line", [case[0] for case in CASES], ids=lambda line: line[:24])
+def test_the_end_of_a_line_the_reader_cut_is_text_and_no_report(line):
+    (made,), _seen, pool = through(_CappedLine(line))
+    assert made == TextLine(text=line, kind=LineKind.INFO)
+    assert pool.all() == []
+
+
+def test_the_reader_marks_the_end_of_a_line_past_its_cap():
+    lines, whole = [], threading.Event()
+    conn = SerialConnection("SYNTHETIC_HALE")
+    conn.on_line(lambda line: (lines.append(line), whole.set() if len(lines) == 3 else None))
+    conn._serial = _Scripted([b"x" * 1024] * 65 + [ap_line().encode() + b"\n" + ble_line().encode() + b"\n"])
+    reader = _run(conn)
+    try:
+        assert whole.wait(5.0)
+    finally:
+        conn._stop_event.set()
+        reader.join(5.0)
+    made, _seen, _pool = through(*lines)
+    assert [type(event).__name__ for event in made] == ["TextLine", "BleSeen"]

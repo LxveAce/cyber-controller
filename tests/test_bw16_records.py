@@ -160,3 +160,17 @@ def test_an_answer_past_the_bound_costs_that_line_alone_and_is_logged(head, monk
     assert [event.data for event in made] == [{"message": "next"}]
     (told,) = [entry.getMessage() for entry in caplog.records]
     assert told.startswith("bw16 gave no ")
+
+
+@pytest.mark.parametrize("line", ["[ERROR] SSID not found", "OK", "[SCAN] Results:"])
+def test_the_end_of_a_line_the_reader_cut_is_text_and_no_answer(line):
+    made, _seen = through(_CappedLine(line))
+    assert made == [TextLine(text=line, kind=LineKind.INFO)]
+
+
+def test_a_scan_head_at_the_end_of_a_cut_line_opens_no_run():
+    parser = bw16.BW16Protocol()
+    parser.note_command("AT+SCAN")
+    parser.parse_line(_CappedLine("[SCAN] Results:"))
+    row = parser.parse_line("0: Home (CH 1, RSSI -42)")
+    assert row.data["run"] is None and row.data["doubt"]

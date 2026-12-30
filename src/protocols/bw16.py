@@ -43,6 +43,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Annotated
 
+from src.core.serial_handler import _CappedLine
 from src.models.action import ActionCategory, TargetAction
 from src.models.target import TargetType
 from src.protocols.base import BaseProtocol, CommandInfo, ParsedEvent
@@ -228,6 +229,7 @@ class BW16Protocol(BaseProtocol):
         :class:`TextLine` for any other non-empty line (boot / SDK noise, unknown
         output). A blank line returns ``None``, and so does a line past 65,536 characters
         that is no scan-list entry. That one ends a run or makes it doubtful, and opens none.
+        So does the end of a line the reader cut, which is otherwise plain text.
 
         A whole line ``[SCAN] Results:`` begins a run, and the next tag line or a restart of
         the list (:meth:`reset_scan_index`) ends it. A run whose head is not the first since a
@@ -244,6 +246,7 @@ class BW16Protocol(BaseProtocol):
         if not line:
             return None
 
+        cut = len(whole) > _LINE or isinstance(whole, _CappedLine)
         run = self._run
         # Scan-list AP entry (confirmed Vampire format first, then fork fallback).
         for pattern in (_RE_AP_VAMPIRE, _RE_AP_BRACKET):
@@ -266,7 +269,7 @@ class BW16Protocol(BaseProtocol):
             self._run = None
             # Before the head is looked for: a run that a cut line opened would hold rows with
             # no doubt on them.
-            if len(whole) > _LINE:
+            if cut:
                 return self._too_long(whole)
             if line == _HEAD:
                 self._runs += 1
@@ -289,7 +292,7 @@ class BW16Protocol(BaseProtocol):
             return ParsedEvent(event_type="scan_doubt",
                                data={"run": run.number, "doubt": run.said()}, raw=line)
 
-        if len(whole) > _LINE:
+        if cut:
             return self._too_long(whole)
 
         # Bare AT acknowledgement: OK / ERROR.
@@ -303,8 +306,8 @@ class BW16Protocol(BaseProtocol):
 
     @staticmethod
     def _too_long(line: str) -> TextLine | None:
-        """Take nothing of *line*, which the reader may have cut. The record refuses the whole
-        line, and that is logged."""
+        """Take no answer of *line*, which the reader may have cut. The record refuses one past
+        the bound, and that is logged. A shorter end of a cut line is plain text."""
         return TextLine.of("bw16", text=str(line), kind=LineKind.INFO)
 
     @staticmethod

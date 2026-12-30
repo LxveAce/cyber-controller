@@ -30,6 +30,7 @@ from __future__ import annotations
 import re
 from typing import Annotated
 
+from src.core.serial_handler import _CappedLine
 from src.models.action import TargetAction
 from src.models.target import TargetType
 from src.protocols.base import BaseProtocol, CommandInfo
@@ -111,6 +112,8 @@ _RE_GUARDIAN = re.compile(
 
 # What a record keeps of a name.
 _NAME = 64
+# The highest channel number of any Wi-Fi band, in 6 GHz.
+_LAST_CHANNEL = 233
 _Text = Annotated[str, Length(0, _LINE)]
 
 
@@ -167,9 +170,9 @@ class HaleHoundProtocol(BaseProtocol):
         text = line.strip()
         if not text:
             return None
-        if len(line) > _LINE:
-            # The reader may have cut it, so no part of it is taken. The record refuses the
-            # whole line, and that is logged.
+        if len(line) > _LINE or isinstance(line, _CappedLine):
+            # The reader may have cut it, so no part of it is taken for a report. The record
+            # refuses one past the bound, and that is logged.
             return TextLine.of("halehound", text=str(line), kind=LineKind.INFO)
 
         m = _RE_WIFI_AP.search(text)
@@ -225,8 +228,11 @@ class HaleHoundProtocol(BaseProtocol):
     @staticmethod
     def _access_point(m: re.Match[str], *, rogue: bool) -> ApSeen | None:
         name = m.group(1).strip()
+        channel = channel_of(m.group(3))
+        if channel is not None and channel > _LAST_CHANNEL:
+            channel = None
         return ApSeen.of("halehound", address=Mac.of(m.group(2)), name=name[:_NAME],
-                         name_incomplete=len(name) > _NAME, channel=channel_of(m.group(3)),
+                         name_incomplete=len(name) > _NAME, channel=channel,
                          rssi=rssi_of(m.group(4)), auth="", band="", rogue=rogue, run=None,
                          number=None)
 
