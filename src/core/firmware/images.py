@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import os
 import sys
 from dataclasses import dataclass
@@ -211,6 +212,8 @@ def against_board(checked: Checked, board: BoardRead, *,
 
 
 def main(argv: list[str] | None = None) -> int:
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(errors="backslashreplace")
     parser = argparse.ArgumentParser(description="Check ESP images in a local folder.")
     parser.add_argument("folder")
     parser.add_argument("--kind", choices=_ESP_LAYOUTS, default="")

@@ -18,6 +18,8 @@ from src.core.firmware.plan import BoardRead, Expect
 from src.core.firmware.schema import Sha256
 from tests.esp_image_vectors import (
     MIB,
+    PARTITION_TABLE_OFFSET,
+    PARTITIONS_4MB,
     arduino_esp8266_bytes,
     binary_partition_table,
     esp8266_rom_image_bytes,
@@ -265,6 +267,46 @@ def test_every_populated_partition_is_bounded(stage, chip, mb, boot, app):
         refused(inspect(flip(bad_second, app + 23)), "checksum")
 
 
+def test_populated_data_partition_is_not_an_app(stage):
+    from src.core.firmware import images
+
+    data = bytearray(merged_image_bytes(chip="esp32", flash_size_bytes=4 * MIB)[0])
+    nvs = next(part for part in PARTITIONS_4MB if part.name == "nvs")
+    data[nvs.offset:nvs.offset + 4] = b"data"
+    result = images.check(stage(data), Expect(ff.WHOLE), takes=frozenset())
+    assert isinstance(result, images.Checked)
+    assert result.proved == {"structure"} and not result.notes
+
+
+def test_complete_app_crossing_its_partition_is_truncated(stage):
+    from src.core.firmware import images
+
+    data = bytearray(merged_image_bytes(
+        chip="esp32", flash_size_bytes=4 * MIB, app_extra_segments=((0x40080100, bytes(4096)),)
+    )[0])
+    expect = Expect(ff.WHOLE)
+    assert images.check(stage(data), expect, takes=frozenset()).proved == {"structure"}
+    entries = tuple(replace(part, size=4096) if part.type == 0 else part
+                    for part in PARTITIONS_4MB)
+    table = binary_partition_table(4 * MIB, entries=entries)
+    data[PARTITION_TABLE_OFFSET:PARTITION_TABLE_OFFSET + len(table)] = table
+    result = images.check(stage(data), expect, takes=frozenset())
+    refused(result, "truncated")
+    assert "app segment" in result.reason
+
+
+@pytest.mark.parametrize("start", [0x1000, 0x10000], ids=["bootloader", "app"])
+@pytest.mark.parametrize("field,value,note", [(1, 17, "segment count"), (23, 2, "flag")])
+def test_unsupported_merged_header_withholds_structure(stage, start, field, value, note):
+    from src.core.firmware import images
+
+    data = bytearray(merged_image_bytes(chip="esp32", flash_size_bytes=4 * MIB)[0])
+    data[start + field] = value
+    result = images.check(stage(data), Expect(ff.WHOLE, "esp32"), takes=frozenset())
+    assert result.proved == frozenset()
+    assert any(hex(start) in line and note in line for line in result.notes)
+
+
 def test_whole_without_a_known_offset(stage):
     from src.core.firmware import images
 
@@ -372,6 +414,29 @@ def test_folder_matches_checker_without_changing_files(stage, tmp_path):
             assert ("structure" in decision.proved) == (name == "b.bin")
     assert lines[:-1] == failures
     assert {p.name: p.read_bytes() for p in folder.iterdir() if p.is_file()} == files
+
+
+def test_folder_escapes_unencodable_names_and_finishes(tmp_path, monkeypatch):
+    monkeypatch.setenv("PYTHONIOENCODING", "cp1252")
+    (tmp_path / "a-\u6f22.bin").write_bytes(flip(APP, -1))
+    (tmp_path / "b.bin").write_bytes(flip(APP, -33))
+    run = command(tmp_path)
+    assert run.returncode == 1 and not run.stderr
+    first, second, totals = run.stdout.splitlines()
+    assert first.startswith("hash: ") and r"a-\u6f22.bin" in first
+    assert second.startswith("checksum: ") and "b.bin" in second
+    assert totals == "0 checked, 0 unknown, 2 refused."
+
+
+def test_folder_unreadable_file_makes_inspection_incomplete(tmp_path, monkeypatch, capsys):
+    from src.core.firmware import images
+
+    (tmp_path / "denied.bin").write_bytes(APP)
+    monkeypatch.setattr(images, "open", Mock(side_effect=PermissionError), raising=False)
+    assert images.main([str(tmp_path)]) == 2
+    failure, totals = capsys.readouterr().out.splitlines()
+    assert failure.startswith("unreadable: ") and "denied.bin" in failure
+    assert totals == "0 checked, 0 unknown, 1 refused."
 
 
 def test_folder_forced_layout_and_incomplete_inspection(tmp_path):
