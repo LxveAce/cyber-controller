@@ -1,10 +1,15 @@
 "use strict";
 
 WorkspaceRoutes.registerExtension("ble", "wire-ble-reports", (root, initial) => {
-  const read = "ble.liveReports", start = "ble.startSurvey", stop = "ble.stopSurvey";
+  const read = "ble.liveReports", start = "ble.startSurvey", stop = "ble.stopSurvey",
+    remove = "ble.removeReport", clear = "ble.clearLiveReports";
+  const unavailable = "Live Bluetooth reports are unavailable.";
+  // Columns the app has no order of their own for, and what a press on their heading sorts by.
+  const sortedBy = {trace: "rssi", cut: "name"};
   const life = new AbortController();
   const options = {signal: life.signal};
-  let context, timer, running, waiting, pending, followed, startReason;
+  let context = initial, timer, running, waiting, pending, followed, startReason;
+  let asked, available, picked, reported = [];
   root.className = "ble-page";
 
   function add(parent, tag, text, style = "") {
@@ -37,52 +42,118 @@ WorkspaceRoutes.registerExtension("ble", "wire-ble-reports", (root, initial) => 
   const result = add(root, "p", "", "ble-notice");
   result.setAttribute("role", "status");
 
-  function table(name, label, rowKey, columns) {
-    let rows = [];
-    const host = add(root, "div", "", "ble-grid");
-    const grid = CCGrid.mount(host, {
+  const given = value => value ?? "not given";
+
+  function table(host, name, label, rowKey, columns, post, emit = initial.selectedRows) {
+    return CCGrid.mount(host, {
       documentId: initial.documentId, revision: initial.revision, table: name,
-      schemaVersion: 1, label, rowKey, outputOnly: true, emit: initial.selectedRows,
-      fields: columns.map(([id, label, type = "string", width = 150]) => ({id, label, type, width})),
-      post(_, {revision, cursor, limit, sort}) {
-        const order = sort[0];
-        const values = order ? [...rows].sort((a, b) => {
-          const left = a[order.id], right = b[order.id];
-          if (left == null || right == null) return Number(left == null) - Number(right == null);
-          const diff = typeof left === "number" ? left - right :
-            left.localeCompare(right, undefined, {numeric: true});
-          return order.direction === "desc" ? -diff : diff;
-        }) : rows;
-        const offset = Number(cursor) || 0;
-        return {revision, valid: true, total: values.length, matched: values.length,
-          page: values.slice(offset, offset + limit)};
-      }
+      schemaVersion: 1, label, rowKey, outputOnly: true, emit, post,
+      fields: columns.map(([id, label, type = "string", width = 150]) => ({id, label, type, width}))
     });
-    return {show(next) { rows = next; grid.load(); }, destroy: () => grid.destroy()};
   }
 
-  add(root, "p", "Hunt lists a device only when a board reports a device address. Reports combine all boards. " +
-    "Hunt shows traces for up to six devices. Each trace shows the latest " +
-    "12 samples from the last minute, oldest first.");
-  const devices = table("ble.devices", "BLE devices", "addr", [
-    ["addr", "Address", "string", 182], ["name", "Name"], ["rssi", "Signal (dBm)", "number"],
-    ["trace", "Signal trace"], ["vendor", "Vendor"],
-    ["first", "First seen (s ago)", "number"], ["last", "Last seen (s ago)", "number"]
-  ]);
+  // With the revision named the grid looks for each selected row in the new page, so a row that
+  // went is no longer copied. With no value for it the grid does not scroll after its first row.
+  const reload = grid => grid.load({revision: undefined});
+
+  function reportPage(_, {revision, cursor, limit, sort}) {
+    const order = sort[0];
+    const values = order ? [...reported].sort((a, b) => {
+      const left = a[order.id], right = b[order.id];
+      if (left == null || right == null) return Number(left == null) - Number(right == null);
+      const diff = typeof left === "number" ? left - right :
+        left.localeCompare(right, undefined, {numeric: true});
+      return order.direction === "desc" ? -diff : diff;
+    }) : reported;
+    const offset = Number(cursor) || 0;
+    return {revision, valid: true, total: values.length, matched: values.length,
+      page: values.slice(offset, offset + limit).map(row =>
+        ({...row, scan_epoch: given(row.scan_epoch), reported_index: given(row.reported_index)}))};
+  }
+
+  function deviceCells(row, now) {
+    const age = at => Math.max(0, Math.floor(now - at));
+    const heard = row.seenBy.map(board => board.port + " (" + board.firmware + "), session " +
+      board.session + ", " + age(board.last) + " s ago, heard " + board.count + ", " +
+      (board.rssi == null ? "signal not given" : board.rssi + " dBm"));
+    if (row.boardsGone > 0) heard.push("Earlier board entries dropped: " + row.boardsGone);
+    const cut = [row.nameIncomplete && "name", row.labelIncomplete && "label"].filter(Boolean);
+    return {
+      addr: row.addr, name: row.name || (row.label && row.label + " (label)"),
+      rssi: given(row.rssi), heardBy: heard.join("; "), vendor: row.vendor,
+      first: age(row.first_seen), last: age(row.last_seen),
+      cut: cut.length ? cut.join(" and ") + " incomplete" : "",
+      trace: row.samples.map(({rssi}) =>
+        "▁▂▃▄▅▆▇█"[Math.max(0, Math.min(7, Math.floor((rssi + 100) / 10)))]).join("")
+    };
+  }
+
+  // Only the device grid asks for a read, so a scroll, a sort, a refresh and the timer each end
+  // the read before them. The reports and the counts come from the same answer.
+  async function devicePage(_, {revision, cursor, sort}) {
+    clearTimeout(timer);
+    const order = sort[0], current = context;
+    const request = waiting = asked = {offset: Number(cursor) || 0,
+      sort: order ? sortedBy[order.id] || order.id : "recent",
+      down: order ? order.direction === "desc" : true};
+    controls();
+    const data = blocked() ? null : await current.invoke(read, request);
+    if (request !== waiting || current !== context || life.signal.aborted) return {status: "stale"};
+    waiting = null;
+    show(data);
+    controls();
+    if (data && !pending) timer = setTimeout(updateReports, 3000);
+    const {rows, total, next} = data?.devices || {rows: [], total: 0};
+    return {revision, valid: true, total, matched: total, nextCursor: next?.fixed.offset,
+      page: rows.map(row => deviceCells(row, data.now))};
+  }
+
+  add(root, "p", "Hunt lists a device only when a board reports a device address. Heard by gives each " +
+    "board's own reading, the board that heard the device last first. Each trace shows the latest " +
+    "12 readings from the last minute, oldest first.");
+  const deviceHost = add(root, "div", "", "ble-grid");
+  const deviceCount = add(root, "p", "");
   add(root, "p", "Scan reports · A board can print a name or an address in the same field. Labels cannot identify devices.");
   const notice = add(root, "p", "", "ble-notice");
-  const reports = table("ble.observations", "BLE scan reports", "observation_id", [
+  const erase = add(root, "div", "", "ble-line");
+  const drop = add(erase, "button", "Remove report · ERASES");
+  const empty = add(erase, "button", "Clear live reports · ERASES");
+  const reportHost = add(root, "div", "", "ble-grid");
+  const reportCount = add(root, "p", "");
+  add(root, "p", "For feed losses, see Diagnostics, live store.");
+  add(root, "p", "These controls affect only this live list. The older Hunt page (/reform) keeps its " +
+    "own list until it is cleared there or the app closes.");
+
+  function selected(event) {
+    if (event.type === "select") {
+      picked = event.keys.length === 1 && !event.hidden ? event.keys[0] : undefined;
+      controls();
+    }
+    return initial.selectedRows(event);
+  }
+
+  const reports = table(reportHost, "ble.observations", "BLE scan reports", "observation_id", [
     ["label", "Reported label"], ["rssi", "Signal (dBm)", "number"],
     ["device_source", "Board"], ["observed_at", "Observed", "string", 272], ["format", "Format"],
-    ["connection_epoch", "Connection"], ["scan_epoch", "Scan"]
-  ]);
+    ["connection_epoch", "Connection"], ["scan_epoch", "List scan"],
+    ["reported_index", "List number"], ["cut", "Incomplete"]
+  ], reportPage, selected);
+
+  function blocked() {
+    return context.connected ? context.registry.reason(read, context) : "Offline.";
+  }
+
+  function offer(id, control, request) {
+    if (control.disabled) delete context.requests[id];
+    else context.requests[id] = request;
+  }
 
   function controls() {
-    const unavailable = context.connected ? context.registry.reason(read, context) : "Offline.";
+    const closed = blocked();
     const busy = pending ? "Waiting for a reply." : "";
-    disable(refresh, unavailable || busy || (waiting ? "Refreshing reports." : ""));
+    disable(refresh, closed || busy);
     disable(board, busy || (board.length < 2 ? "Connect a Marauder board in Inventory." : ""));
-    disable(begin, context.registry.reason(start, context) || unavailable || busy || startReason || board.title ||
+    disable(begin, context.registry.reason(start, context) || closed || busy || startReason || board.title ||
       (!running ? "Survey status unavailable." : !board.value ? "Choose a board." :
         running.some(run => run.port === board.value) ? "This board is already scanning." : ""));
     const why = !running ? "Survey status unavailable." :
@@ -90,13 +161,17 @@ WorkspaceRoutes.registerExtension("ble", "wire-ble-reports", (root, initial) => 
     disable(select, why || busy);
     disable(halt, context.registry.reason(stop, context) || select.title ||
       (select.value ? "" : "Choose a running survey."));
-    if (begin.disabled) delete context.requests[start];
-    else context.requests[start] = {port: board.value};
-    if (halt.disabled) delete context.requests[stop];
-    else context.requests[stop] = {runId: select.value};
-    if (refresh.disabled) delete context.requests[read];
-    else context.requests[read] = {};
-    if (unavailable) status.textContent = unavailable;
+    const missing = closed || busy || (available ? "" : unavailable);
+    disable(drop, context.registry.reason(remove, context) || missing ||
+      (picked ? "" : "Select one scan report."));
+    disable(empty, context.registry.reason(clear, context) || missing ||
+      (reported.length ? "" : "There are no live scan reports."));
+    offer(start, begin, {port: board.value});
+    offer(stop, halt, {runId: select.value});
+    offer(read, refresh, asked);
+    offer(remove, drop, {record: picked});
+    offer(clear, empty, {});
+    if (closed) status.textContent = closed;
   }
 
   function choices(control, items, placeholder) {
@@ -111,7 +186,26 @@ WorkspaceRoutes.registerExtension("ble", "wire-ble-reports", (root, initial) => 
     if (items.some(([id]) => id === before)) control.value = before;
   }
 
+  function tally(node, name, counts, removed) {
+    node.textContent = !counts ? "" : name + " held " + counts.held + " of " + counts.cap +
+      ". Dropped at capacity " + counts.dropped + "." +
+      (removed ? " Removed " + counts.removed + "." : "");
+  }
+
   function show(data) {
+    available = data?.available;
+    reported = (data?.reports.rows || []).map(row =>
+      ({...row, cut: row.label_truncated ? "label incomplete" : ""}));
+    reload(reports);
+    // Nothing removes a device from the live table yet, so a zero would only raise the question.
+    tally(deviceCount, "Devices", data?.deviceCounts, data?.deviceCounts?.removed);
+    tally(reportCount, "Scan reports", data?.reportCounts, true);
+    notice.textContent = data && !available ? unavailable : "";
+    if (!data) {
+      board.replaceChildren();
+      status.textContent = "Refresh failed. Survey status may be out of date. Refresh reports to retry.";
+      return;
+    }
     startReason = data.startReason;
     storage.textContent = startReason || "Recon saves this survey to disk separately from BLE history.";
     choices(board, data.boards.map(port => [port, port]), data.boards.length ? "Choose a board" : "None");
@@ -123,37 +217,12 @@ WorkspaceRoutes.registerExtension("ble", "wire-ble-reports", (root, initial) => 
       result.textContent = "Survey " + ended.state + " on " + ended.port + ". " + ended.message;
       followed = null;
     }
-    devices.show(data.devices.map(row => ({
-      ...row, name: row.name || null, vendor: row.vendor || null,
-      first: Math.floor(data.now - row.first_seen), last: Math.floor(data.now - row.last_seen),
-      trace: row.samples.slice(-12).map(([, value]) =>
-        "▁▂▃▄▅▆▇█"[Math.max(0, Math.min(7, Math.floor((value + 100) / 10)))]).join("") || null
-    })));
-    reports.show(data.reports.observations.slice().reverse());
-    notice.textContent = data.reports.available ? data.reports.message || "" :
-      "Scan report collection is unavailable.";
     status.textContent = running ? "" : "Survey status unavailable.";
   }
 
-  async function updateReports() {
+  function updateReports() {
     clearTimeout(timer);
-    if (refresh.disabled) return;
-    const current = context;
-    const request = waiting = {};
-    controls();
-    const data = await current.invoke(read, {});
-    if (request !== waiting || life.signal.aborted) return;
-    waiting = false;
-    if (data) show(data);
-    else {
-      devices.show([]);
-      reports.show([]);
-      board.replaceChildren();
-      notice.textContent = "";
-      status.textContent = "Refresh failed. Survey status may be out of date. Refresh reports to retry.";
-    }
-    controls();
-    if (data) timer = setTimeout(updateReports, 3000);
+    if (!pending) reload(devices);
   }
 
   function stopRequested(runId) {
@@ -161,14 +230,15 @@ WorkspaceRoutes.registerExtension("ble", "wire-ble-reports", (root, initial) => 
     result.textContent = "Stop requested. Check the board for confirmation.";
   }
 
-  function surveyResult({detail}) {
+  function commandResult({detail}) {
     if (!pending && detail?.state === "stopping" && running?.some(run => run.runId === detail.runId)) {
       stopRequested(detail.runId);
-      waiting = null;
-      controls();
       updateReports();
       return;
     }
+    // The palette's own refresh or removal answers the shell. This page's reads also pass here,
+    // and those are still waited for.
+    if (!pending && (Number.isInteger(detail?.removed) || detail?.devices && !waiting)) updateReports();
     if (detail?.kind !== "bleStart") return;
     followed = detail.runId;
     select.prepend(new Option(detail.port, followed));
@@ -190,40 +260,38 @@ WorkspaceRoutes.registerExtension("ble", "wire-ble-reports", (root, initial) => 
     controls();
     const reply = await current.attempt(id, request);
     if (current !== context || life.signal.aborted) return;
+    const survey = id === start || id === stop;
     if (reply.state === "unknown") {
-      result.textContent = "Outcome unknown. Check the running surveys before trying again.";
+      result.textContent = "Outcome unknown. Check the " + (survey ? "running surveys" : "scan reports") +
+        " before trying again.";
     } else if (reply.state === "refused") {
-      result.textContent = root.ownerDocument.getElementById("command-announcement").textContent ||
-        "Command cancelled.";
+      result.textContent = reply.reason || "Command cancelled.";
     } else if (id === stop) {
       stopRequested(request.runId);
+    } else if (!survey) {
+      const {removed} = reply.result;
+      result.textContent = "Removed " + removed + (removed === 1 ? " scan report." : " scan reports.");
     }
     pending = null;
-    controls();
-    if (reply.state !== "refused") updateReports();
-    else timer = setTimeout(updateReports, 3000);
-  }
-
-  function reset() {
-    pending = waiting = followed = null;
-    board.replaceChildren();
-    select.replaceChildren();
-    running = undefined;
-    storage.textContent = startReason = "";
-    devices.show([]);
-    reports.show([]);
-    notice.textContent = status.textContent = "";
-  }
-
-  function update(next) {
-    context = next;
-    result.textContent = "";
-    reset();
     controls();
     updateReports();
   }
 
-  root.closest("#document").addEventListener("result", surveyResult, options);
+  function update(next) {
+    context = next;
+    pending = waiting = followed = picked = available = null;
+    board.replaceChildren();
+    select.replaceChildren();
+    running = undefined;
+    reported = [];
+    reload(reports);
+    for (const node of [result, storage, notice, status, deviceCount, reportCount]) node.textContent = "";
+    startReason = "";
+    controls();
+    updateReports();
+  }
+
+  root.closest("#document").addEventListener("result", commandResult, options);
   board.addEventListener("change", () => {
     select.value = running?.find(run => run.port === board.value)?.runId || "";
     controls();
@@ -236,13 +304,19 @@ WorkspaceRoutes.registerExtension("ble", "wire-ble-reports", (root, initial) => 
   refresh.addEventListener("click", updateReports, options);
   begin.addEventListener("click", () => act(start), options);
   halt.addEventListener("click", () => act(stop), options);
-  update(initial);
+  drop.addEventListener("click", () => act(remove), options);
+  empty.addEventListener("click", () => act(clear), options);
+  // Last, since the grid asks for its first page while it is mounted.
+  const devices = table(deviceHost, "ble.devices", "BLE devices", "addr", [
+    ["addr", "Address", "string", 182], ["name", "Name"], ["rssi", "Signal (dBm)", "number"],
+    ["heardBy", "Heard by", "string", 460], ["trace", "Signal trace"], ["vendor", "Vendor"],
+    ["first", "First seen (s ago)", "number"], ["last", "Last seen (s ago)", "number"],
+    ["cut", "Incomplete", "string", 210]
+  ], devicePage);
   return {update, unmount() {
     life.abort();
     clearTimeout(timer);
-    delete context.requests[read];
-    delete context.requests[start];
-    delete context.requests[stop];
+    for (const id of [read, start, stop, remove, clear]) delete context.requests[id];
     devices.destroy();
     reports.destroy();
   }};

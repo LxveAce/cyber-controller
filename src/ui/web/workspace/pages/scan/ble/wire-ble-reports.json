@@ -4,7 +4,8 @@
   "name": "wire-ble-reports",
   "title": "Bluetooth Low Energy",
   "replaces": {
-    "ble.liveReports": "ble.refresh", "ble.stopSurvey": "ble.stop", "ble.startSurvey": "ble.start"
+    "ble.liveReports": "ble.refresh", "ble.stopSurvey": "ble.stop", "ble.startSurvey": "ble.start",
+    "ble.removeReport": "ble.remove", "ble.clearLiveReports": "ble.clearReports"
   },
   "commands": [
     {
@@ -22,8 +23,26 @@
       "dangerClass": ["READ"], "qualifiers": [], "prerequisites": [],
       "roles": ["operator", "viewer"], "hosts": ["browser", "webview", "qtwebengine"],
       "context": ["document"], "handler": "ble.liveReports",
-      "requestSchema": {}, "confirmation": "none",
+      "requestSchema": {"offset": "integer", "sort": "string", "down": "boolean"}, "confirmation": "none",
       "outputs": [{"type": "reports", "redact": []}]
+    },
+    {
+      "id": "ble.removeReport", "label": "Remove report", "page": "ble",
+      "menuPath": ["Edit", "BLE", "Remove report · ERASES"], "shortcut": null,
+      "dangerClass": ["ERASES"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "ble.removeReport",
+      "requestSchema": {"record": "string"}, "confirmation": "required",
+      "outputs": [{"type": "changed", "redact": []}]
+    },
+    {
+      "id": "ble.clearLiveReports", "label": "Clear live reports", "page": "ble",
+      "menuPath": ["Edit", "BLE", "Clear live reports · ERASES"], "shortcut": null,
+      "dangerClass": ["ERASES"], "qualifiers": [], "prerequisites": [],
+      "roles": ["operator"], "hosts": ["browser", "webview", "qtwebengine"],
+      "context": ["document"], "handler": "ble.clearLiveReports",
+      "requestSchema": {}, "confirmation": "required",
+      "outputs": [{"type": "changed", "redact": []}]
     },
     {
       "id": "ble.stopSurvey", "label": "Stop survey", "page": "ble",

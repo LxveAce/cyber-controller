@@ -13,6 +13,7 @@ from src.core.ble_numbers import lookup_company
 from src.core.field.hub import FieldHub
 from src.core.field.observation import Observation
 from src.core.field.source import SourceRef
+from src.core.observe.store import ObservationStore
 
 
 SOURCE = SourceRef("import", "test", via="", hops=None, air=False)
@@ -268,21 +269,23 @@ def report(desk, company):
 
 def test_refresh_reports_shows_only_the_current_advertised_company():
     from tests.workspace.test_dispatch import COMMANDS, INVOKE, bootstrap
-    from tests.workspace.test_wire_ble_reports import PAGE, READ
+    from tests.workspace.test_wire_ble_reports import NEWEST, PAGE, READ, device, heard
     from tests.workspace.test_wire_fleet import desktop
 
     with desktop(ports=()) as desk:
         client = desk.client
+        store = client.application.extensions["cc_observed"] = ObservationStore()
         _, boot, _ = bootstrap(client, PAGE)
         assert not boot["capabilities"].get("fixture")
         call = dict(id=READ, documentId=boot["documentId"], revision=boot["revision"],
-                    registryRevision=client.get(COMMANDS).json["revision"], request={})
+                    registryRevision=client.get(COMMANDS).json["revision"], request=NEWEST)
         for company in (0x0C19, 0x02F2):
             report(desk, company)
+            store.take(device(1, company=company), heard(1))
             reply = client.post(INVOKE, headers=desk.headers, json=call)
             assert reply.status_code == 200
-            row, = reply.json["result"]["devices"]
-            assert lookup_company(company) and row["vendor"] == "ID hint: " + lookup_company(company)
+            row, = reply.json["result"]["devices"]["rows"]
+            assert lookup_company(company) and row["vendor"] == lookup_company(company)
             assert row["name"] == "" and "advertisement_hex" not in row
             saved, = client.get("/api/analyzers").json["ble"]["rows"]
             assert saved["assessment"]["category"] == "camera"

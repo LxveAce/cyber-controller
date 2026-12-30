@@ -5,7 +5,7 @@ import pytest
 from src.core import safety
 from tests.support.sim_gate import PROMPT
 from tests.workspace.test_dispatch import COMMANDS
-from tests.workspace.test_wire_ble_reports import PAGE, READ, STOP
+from tests.workspace.test_wire_ble_reports import NEWEST, PAGE, READ, STOP
 from tests.workspace.test_wire_wifi_survey import desktop
 
 START = "ble.startSurvey"
@@ -25,7 +25,7 @@ def review(page, port):
 
 @pytest.mark.parametrize(("port", "stop"), [("COM7", STOP), ("COM8", "stop-all")])
 def test_reviewed_ble_survey_and_stop_on_simulated_boards(page, port, stop):
-    initial = page.invoke(READ).json["result"]
+    initial = page.invoke(READ, **NEWEST).json["result"]
     assert sorted(initial["boards"]) == ["COM7", "COM8"]
     assert initial["running"] == []
     decision = review(page, port)
@@ -37,10 +37,10 @@ def test_reviewed_ble_survey_and_stop_on_simulated_boards(page, port, stop):
     run_id = reply.json["result"]["runId"]
     assert reply.json["result"] == {"kind": "bleStart", "port": port, "runId": run_id}
     page.wait_for_row(run_id)
-    live = page.invoke(READ).json["result"]
+    live = page.invoke(READ, **NEWEST).json["result"]
     assert [run["runId"] for run in live["running"]] == [run_id]
     assert port in live["running"][0]["board"]
-    first = live["reports"]["observations"][0]
+    first = live["reports"]["rows"][-1]
     assert (first["device_source"], first["label"], first["rssi"]) == (port, "Tracker", -60)
     assert page.boards[port].written == ["sniffbt\n"]
     assert not any(conn.written for key, conn in page.boards.items() if key != port)
@@ -52,14 +52,14 @@ def test_reviewed_ble_survey_and_stop_on_simulated_boards(page, port, stop):
     page.wait_for_end(run_id)
     assert page.boards[port].written == ["sniffbt\n", "stopscan\n"]
     assert not page.boards[port].board.scanning
-    assert page.invoke(READ).json["result"]["running"] == []
+    assert page.invoke(READ, **NEWEST).json["result"]["running"] == []
     assert page.service.get(run_id)[0].state == "done"
 
 
 @pytest.mark.parametrize("mode", [None, "disabled", "memory"])
 def test_no_survey_is_saved_without_ble_disk_consent(tmp_path, mode):
     with desktop(tmp_path, page_path=PAGE, history_mode=mode) as page:
-        live = page.invoke(READ).json["result"]
+        live = page.invoke(READ, **NEWEST).json["result"]
         reply = page.invoke(START, review(page, "COM7"), port="COM7")
         assert reply.status_code == 409, reply.json
         assert "BLE history" in live["startReason"]
@@ -69,7 +69,7 @@ def test_no_survey_is_saved_without_ble_disk_consent(tmp_path, mode):
 
 
 def test_ble_rechecks_disk_availability_after_confirmation(page):
-    assert not page.invoke(READ).json["result"]["startReason"]
+    assert not page.invoke(READ, **NEWEST).json["result"]["startReason"]
     decision = review(page, "COM7")
     with patch("src.ui.web.ble_history_runtime.BleHistoryRuntime.segments", side_effect=OSError):
         assert page.invoke(START, decision, port="COM7").status_code == 409
@@ -85,16 +85,16 @@ def test_ble_surveys_on_two_boards_keep_both_outcomes(page):
         run_id = reply.json["result"]["runId"]
         runs[run_id] = port
         page.wait_for_row(run_id)
-    live = page.invoke(READ).json["result"]
+    live = page.invoke(READ, **NEWEST).json["result"]
     for run_id, port in runs.items():
         assert page.invoke(STOP, runId=run_id).status_code == 200
         page.wait_for_end(run_id)
         assert not page.boards[port].board.scanning
-    latest = page.invoke(READ).json["result"]["latest"]
+    latest = page.invoke(READ, **NEWEST).json["result"]["latest"]
     assert {run["runId"] for run in latest} == set(runs)
     assert {run["runId"]: run["port"] for run in live["running"]} == runs
     assert all(run["board"].endswith(run["port"]) for run in live["running"])
-    assert {row["device_source"] for row in live["reports"]["observations"]} == set(page.boards)
+    assert {row["device_source"] for row in live["reports"]["rows"]} == set(page.boards)
 
 
 def test_ble_start_requires_review_of_this_board_and_revision(page):
@@ -140,7 +140,7 @@ def test_ble_reports_the_board_gate_refusal_after_start(page):
     reply = page.invoke(START, decision, port="COM7")
     assert reply.status_code == 200, reply.json
     page.wait_for_end(reply.json["result"]["runId"])
-    reports = page.invoke(READ).json["result"]
+    reports = page.invoke(READ, **NEWEST).json["result"]
     assert not reports["running"]
     latest, = reports["latest"]
     assert latest["runId"] == reply.json["result"]["runId"]

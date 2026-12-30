@@ -1,5 +1,6 @@
 """Wi-Fi surveys through the signed-in app and its simulated serial boards."""
 
+import time
 from contextlib import contextmanager
 from threading import Event
 from unittest.mock import patch
@@ -11,6 +12,7 @@ from src.core.cross_comm import EventBus, TargetPool
 from src.core.cross_comm_hub import CrossCommHub
 from src.core.device_manager import DeviceManager
 from src.core.flash_engine import FlashEngine
+from src.core.observe.store import Kind
 from src.core.port_arbitration import PortArbiter
 from src.core.recon.model import Scan
 from src.core.recon.radio import MODES
@@ -19,6 +21,7 @@ from src.core.recon.service import ReconService
 from src.models.device import Device
 from src.ui.web.app import create_app
 from src.ui.web.ble_history_runtime import BleHistoryRuntime
+from src.ui.web.workspace.handlers.wire_wifi_survey import survey_port
 from tests.support.sim_devices import plug
 from tests.support.sim_marauder import AccessPoint, Marauder, Station
 from tests.workspace.test_dispatch import COMMANDS, INVOKE, OfflineField, bootstrap, sign_in
@@ -72,6 +75,19 @@ class SurveyPage:
 
     def wait_for_row(self, run_id):
         assert self.service.heard[run_id].wait(60), f"No sighting for survey {run_id}"
+        scan, _ = self.service.get(run_id)
+        if scan.command == MODES["bluetooth"].command:
+            self.wait_for_report(survey_port(scan))
+
+    def wait_for_report(self, port):
+        """The survey hears a row before the row is published, so its own event says nothing of
+        what the live store holds."""
+        hub = self.app.config["cc_hub"]
+        until = time.monotonic() + 60
+        while not any(row.port == port for row in hub.store.table(Kind.BLE_REPORT).rows):
+            assert time.monotonic() < until, f"No live report from {port}"
+            time.sleep(0.01)
+        assert hub.feed.idle(10)
 
     def wait_for_end(self, run_id):
         assert self.service.ended[run_id].wait(60), f"Survey {run_id} did not finish"
@@ -125,7 +141,8 @@ def desktop(tmp_path, *, page_path=PAGE, history_mode=None):
             with patch("src.security.win_acl._run_icacls", return_value=False):
                 app, _ = create_app(dm, FlashEngine(), bus, pool, recon=recon, field=OfflineField,
                                     analyzer_ingestor=hub.ingestor, desktop_token="one-use",
-                                    host_shell_loopback=True, ble_history=history)
+                                    host_shell_loopback=True, ble_history=history,
+                                    observed=hub.store)
             app.config.update(WORKSPACE_ENABLED=True, cc_hub=hub)
             try:
                 yield SurveyPage(app, boards, page_path)
